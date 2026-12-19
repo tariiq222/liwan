@@ -34,7 +34,6 @@ export function productCreateBody(draft: ProductDraft, abilities: ProductAbiliti
     ...(draft.taxId !== null ? { taxes: [draft.taxId] } : {}),
     // Only a goods product that asks for tracking sends the key; the default is off.
     ...(draft.trackInventory ? { track_inventory: true } : {}),
-    ...(draft.invoicePolicy !== null ? { invoice_policy: draft.invoicePolicy } : {}),
   }
 }
 
@@ -49,7 +48,8 @@ function definitionPatch(product: Product, draft: ProductDraft): ProductPatch {
   const current = product.taxes ?? []
   if (draft.taxId !== null && !(current.length === 1 && current[0]!.id === draft.taxId)) patch.taxes = [draft.taxId]
   if (draft.trackInventory !== null && draft.trackInventory !== (product.track_inventory ?? false)) patch.track_inventory = draft.trackInventory
-  if (draft.invoicePolicy !== null && draft.invoicePolicy !== product.invoice_policy) patch.invoice_policy = draft.invoicePolicy
+  // A service that becomes goods takes the tenant's default on the server, unless the body names the policy the form shows.
+  if (draft.invoicePolicy !== null && (draft.type !== product.type || draft.invoicePolicy !== product.invoice_policy)) patch.invoice_policy = draft.invoicePolicy
   return patch
 }
 

@@ -88,9 +88,11 @@ describe('invoice_policy', () => {
   const goods: Product = { ...product, type: 'goods', invoice_policy: 'ordered' }
   const policy = (invoicePolicy: ProductDraft['invoicePolicy']): ProductDraft => ({ ...saved(), type: 'goods', invoicePolicy })
 
-  it('sends the policy on create only when the form holds one', () => {
-    expect(productCreateBody({ ...policy('delivered'), name: 'x' }, both)).toMatchObject({ invoice_policy: 'delivered' })
-    expect(productCreateBody({ ...policy(null), name: 'x' }, both)).not.toHaveProperty('invoice_policy')
+  it('sends the policy the form shows when a service becomes goods, so the server does not give it the default instead', () => {
+    const service: Product = { ...product, type: 'service', invoice_policy: 'ordered' }
+    expect(productPatchBody(service, policy('ordered'), manager)).toEqual({ type: 'goods', invoice_policy: 'ordered' })
+    expect(productPatchBody(service, policy('delivered'), manager)).toEqual({ type: 'goods', invoice_policy: 'delivered' })
+    expect(productPatchBody(service, policy(null), manager)).toEqual({ type: 'goods' })
   })
 
   it('sends it on edit only when it differs from the saved product, and never when the form does not offer it', () => {

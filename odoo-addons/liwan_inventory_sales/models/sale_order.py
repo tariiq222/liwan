@@ -7,6 +7,7 @@ from odoo.addons.liwan_inventory_sales.serializers.order_delivery import (
     dump_delivery,
 )
 from odoo.addons.liwan_sales.models.access_service import ORDERS_CONFIRM
+from odoo.addons.liwan_sales.models.sale_order import QUOTATION_STATES
 from odoo.addons.liwan_sales.models.staff_billing import refuse
 
 FEATURES = ('sales.enabled', 'inventory.enabled')
@@ -32,10 +33,10 @@ class SaleOrder(models.Model):
         )
 
     def _liwan_delivery_status(self, goods, to_procure):
-        """``none`` (not confirmed, or no goods), ``delivered``, ``partial`` (some quantity delivered), ``to_create`` (a goods
+        """``none`` (cancelled, or every delivery made was cancelled), ``delivered``, ``partial`` (some quantity delivered), ``to_create`` (a goods
         line without its delivery, while deliveries are on) or ``waiting`` (deliveries made, nothing delivered)."""
         digits = self.env['decimal.precision'].precision_get('Product Unit')
-        if self.state != CONFIRMED or not goods:
+        if self.state != CONFIRMED:
             return 'none'
         if all(float_compare(line.qty_delivered, line.product_uom_qty, precision_digits=digits) >= 0 for line in goods):
             return 'delivered'
@@ -60,12 +61,12 @@ class SaleOrder(models.Model):
         )
 
     def _liwan_delivery(self, user):
-        """The delivery block of the staff order shape for ``user``: None for an order without goods, and while deliveries are
-        off and no goods line has a delivery move. Quantities come from stock's own fields; the pickings, only for a caller
-        who reads Inventory pickings in the order's company."""
+        """The delivery block of the staff order shape for ``user``: None for a quotation, for an order without goods, and
+        while no goods line has a delivery move unless the order is confirmed and deliveries are on. Quantities come from
+        stock's own fields; the pickings, only for a caller who reads Inventory pickings in the order's company."""
         self.ensure_one()
         goods = self._liwan_goods_lines()
-        if not goods or not (self._liwan_delivers() or goods.move_ids):
+        if self.state in QUOTATION_STATES or not (goods.move_ids or (goods and self.state == CONFIRMED and self._liwan_delivers())):
             return None
         to_procure = self._liwan_lines_to_procure() if self.state == CONFIRMED else goods.browse()
         reads = self.env['liwan.access.service']._liwan_has_capability(user, STOCK_READ, company=self.company_id)
@@ -99,12 +100,21 @@ class SaleOrder(models.Model):
     def _liwan_staff_extras(self, user):
         return {**super()._liwan_staff_extras(user), 'delivery': self._liwan_delivery(user)}
 
+    def _liwan_goods_left(self):
+        """Whether a delivery of this order is done: its goods come back before it can be cancelled."""
+        self.ensure_one()
+        return any(picking.state == 'done' and picking.picking_type_code == 'outgoing' for picking in self.picking_ids)
+
+    def _action_cancel(self):
+        """403 ``transition_forbidden`` when the goods of one of these orders left, whoever asks: staff, the payments service
+        for a cart or a booking, or a job. Stock would cancel the order and leave its done delivery behind."""
+        if any(order._liwan_goods_left() for order in self):
+            refuse('transition_forbidden', 'an order with a done delivery is not cancelled', status=403)
+        return super()._action_cancel()
+
     def _liwan_actions(self, user):
         """The state table of Sales, with one rule added: an order with a delivery done to the customer is not cancelled
         (the goods come back first; customer returns are not in this version)."""
         actions = super()._liwan_actions(user)
-        if actions['cancel'] and self.state == CONFIRMED and any(
-            picking.state == 'done' and picking.picking_type_code == 'outgoing' for picking in self.picking_ids
-        ):
-            actions['cancel'] = False
+        actions['cancel'] = actions['cancel'] and not self._liwan_goods_left()
         return actions

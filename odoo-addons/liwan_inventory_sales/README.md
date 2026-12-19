@@ -5,7 +5,7 @@ of stock, and the settings, the route and the product key that go with it. It de
 accounting addon: Sales owns the order, Inventory owns stock and the pickings, and the bridge owns the two settings that join
 them. It extends hooks (the Sales settings parsers, wire extras and preset extras, `_liwan_staff_extras`, `_liwan_actions`,
 Inventory's `_liwan_delivery_pickings_enabled` and `_liwan_picking_source`, the product extension specs) and stock's
-`_get_sale_stock_move` and COGS helpers; it copies none of their methods (R9). It adds no capability and no feature key.
+`_get_sale_stock_move` and COGS helpers, `_action_cancel` and the three computes of what is left to bill; it copies none of their methods (R9). It adds no capability and no feature key.
 
 ## Modes
 
@@ -41,9 +41,23 @@ setting too.
 - To `none`: refused while any `stock.move` of a sale line is not done or cancelled (422 `open_deliveries`; `details.items`
   lists the first 50 the caller reads as `{picking: {id, name}, product: {id, name}}`, `details.hidden` counts the moves in
   branches the caller reads nothing of), and while any goods product is invoiced on delivery (422 `delivered_products_exist`,
-  `details.count`). Done deliveries survive the switch.
+  `details.count`, which counts the goods of every branch, archived ones too). Done deliveries survive the switch.
 - `goods_invoice_policy_default`: free; it applies from then on to new products.
 - Inventory taken out of the plan: new confirmations make no delivery, deliveries already made stay.
+
+## What is left to bill
+
+Stock bills goods of the `delivered` policy by their delivery moves alone. `sale.order.line._liwan_left_to_bill` corrects two
+lines that cannot wait for them, for the quantity (`qty_to_invoice`) and both amounts (`untaxed_amount_to_invoice`,
+`amount_to_invoice`, and so the customer's credit exposure):
+
+- No live move and an effective mode of `none` (Inventory left the plan): the ordered quantity less what is invoiced, drafts
+  included. The order is billed once.
+- Billed ahead of its delivery (the case above once Inventory is back, or goods whose policy changed after the invoice): nothing,
+  until the delivery is closed. A delivery closed short then leaves the undelivered quantity to credit.
+
+An order confirmed before the loss with an open delivery keeps it and is billed as it is delivered. Any other line keeps
+stock's figure.
 
 ## The route
 
@@ -56,8 +70,10 @@ nothing left, so the route is idempotent).
 
 The staff order shape gets `delivery`: `{status, lines, pickings, can_deliver}` with `status` one of `none`, `to_create`,
 `waiting`, `partial`, `delivered`. `pickings` is null for a caller without `inventory.stock.read` in the order's company, and
-the whole block is null while the effective mode is `none` and the order has no delivery move. An order with a done outgoing
-delivery is not cancelled (its `cancel` action is false); customer returns are not part of this version. An Inventory picking
+the whole block is null for a quotation, and while the effective mode is `none` and the order has no delivery move. An order
+with a done outgoing delivery is not cancelled: its `cancel` action is false, and `_action_cancel` refuses it (403
+`transition_forbidden`) on every path, so a cart of the Inbox or a booking cancelled through the payments service is refused too
+and nothing is written. Customer returns are not part of this version. An Inventory picking
 made for a sale names its order (`kind: 'sale_order'`) without reading the order's Sales fields.
 
 ## The product key
@@ -65,7 +81,9 @@ made for a sale names its order (`kind: 'sale_order'`) without reading the order
 While the effective mode is `picking`, the product shapes of `liwan_products` carry `invoice_policy` (`ordered` or `delivered`;
 stock's `order` and `delivery`). A new goods product takes the Sales default; a service has none (422 `invalid` for a value on a
 service); a service that becomes goods takes the default again (stock would reset it to `order`). Changing the policy of a goods
-product is refused (422 `policy_in_use`) while any confirmed line of it, in any company, is part invoiced.
+product is refused (422 `policy_in_use`), in both directions, while any confirmed invoiced line of it, in any company, would bill
+otherwise under the other policy. An invoiced line (a draft counts) does not hold the change when it is delivered exactly as
+ordered, or when it is billed whole and its delivery is still to come.
 
 ## The two elevated reads (R7)
 
@@ -78,13 +96,19 @@ Both are in `tools/arch_documented_sudo.json`, kind `required`, and neither can 
   posting what another seller sold. A finance-wide grant to read order lines would defeat that visibility. The read is per line,
   not per mode, because a done delivery outlives a switch back to `none` and must still feed the COGS. Only `stock.move` ids,
   lines of the poster's own ledger and numbers leave the elevated records; they are re-browsed in the caller's environment.
-- `product.template._liwan_count_billing_lines` (`sudo().search_count` on `sale.order.line` with a fixed domain): a policy
-  change must see the part invoiced lines of the product in every branch, which the caller may not read. Only a count leaves.
+- `product.template._liwan_count_billing_lines` (`sudo().search` on `sale.order.line` with a fixed domain): a policy change must
+  see the invoiced lines of the product in every branch, which the caller may not read. Only a count leaves.
+
+The switch to `none` counts open deliveries and goods of every branch through Inventory's own elevated count
+(`liwan.inventory.settings._liwan_count_everywhere`).
 
 ## Tests
 
 `tests/test_sales_modes.py` runs the existing `liwan_sales` and `liwan_sales_finance` suites again as subclasses under
-(`none`, `ordered`), (`picking`, `ordered`) and (`picking`, `delivered`), asserts that none of them collects zero tests, and adds
-the goods flows those suites lack. The mode is written in each class's own transaction, so it never reaches another class.
-`TestInvoiceConcurrency` is the one class left to its own suite (`EXCLUDED` gives the reason). The other test files cover the settings, the switch, the hook per company, the ledger access,
-the order delivery and the product key.
+(`none`, `ordered`), (`picking`, `ordered`) and (`picking`, `delivered`), and asserts that none of them collects zero tests. Those
+suites sell services, so the rerun proves that the modes leave service sales alone; the goods flows and the credit limit at a
+real delivery are added beside it. The mode is written in each class's own transaction, so it never reaches another class.
+The two races, `TestInvoiceConcurrency` and `TestDeliveryHoldRaces`, are left to their own suite (`EXCLUDED` gives the
+reasons). The other test files cover the settings, the switch, the hook per company, the ledger access,
+the order delivery, the product key, billing without stock, the refused cancel (Inbox included) and the seams with finance and
+valuation (`test_finance_seams.py`, skipped where `liwan_inventory_finance` is not installed).

@@ -5,6 +5,7 @@ from . import (
     picking_service,
     product_template,
     sale_order,
+    sale_order_line,
     sales_settings,
     stock_picking,
 )

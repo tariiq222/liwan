@@ -26,14 +26,11 @@ describe('the invoicing policy refusals', () => {
     expect(productFormField(new ApiError(422, 'invalid', 'bad', 'invoice_policy'))).toBe('invoice_policy')
   })
 
-  it('leaves policy_in_use and delivery_off to the top alert, with their own words', () => {
-    for (const code of ['policy_in_use', 'delivery_off']) {
-      const refusal = { status: 422, code, field: 'invoice_policy' }
-      expect(productFormField(refusal)).toBeNull()
-      expect(productAlertVisible(refusal, new Set<ProductFormField>(['name', 'invoice_policy']))).toBe(true)
-    }
+  it('leaves policy_in_use to the top alert, with its own words', () => {
+    const refusal = { status: 422, code: 'policy_in_use', field: 'invoice_policy' }
+    expect(productFormField(refusal)).toBeNull()
+    expect(productAlertVisible(refusal, new Set<ProductFormField>(['name', 'invoice_policy']))).toBe(true)
     expect(productPolicyRefusalKey({ status: 422, code: 'policy_in_use' })).toBe('products.form.errors.policyInUse')
-    expect(productPolicyRefusalKey({ status: 422, code: 'delivery_off' })).toBe('products.form.errors.deliveryOff')
   })
 
   it('leaves every other refusal to the generic message', () => {

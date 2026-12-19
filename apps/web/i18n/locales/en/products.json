@@ -103,7 +103,6 @@
         "taxes": "The system did not accept this tax",
         "productInUse": "Inventory tracking cannot be turned off and the product type cannot change: the product holds stock or has open moves.",
         "policyInUse": "The invoicing policy cannot change: the product is on confirmed order lines that are partly invoiced. Finish invoicing them or cancel them first.",
-        "deliveryOff": "Invoicing on the quantity delivered is not possible: order delivery is turned off in the Sales settings.",
         "invoice_policy": "The invoicing policy is not valid"
       },
       "trackInventory": "Track inventory",

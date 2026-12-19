@@ -87,11 +87,12 @@ class LiwanSalesSettings(models.Model):
 
     def _liwan_refuse_deliveries_off(self):
         """422 ``open_deliveries`` while a delivery move is open anywhere in the tenant (``details.items`` lists the first
-        ones the caller reads, ``details.hidden`` counts the others), and ``delivered_products_exist`` while a goods product
-        is invoiced on delivery: turning deliveries off must not strand either."""
+        ones the caller reads, ``details.hidden`` counts the others), and ``delivered_products_exist`` while a goods product of
+        any company, archived or not, is invoiced on delivery: turning deliveries off must not strand either."""
         Move = self.env['stock.move']
         moves = Move.search(OPEN_DELIVERIES, order='id', limit=LISTED_DELIVERIES)
-        hidden = self.env['liwan.inventory.settings']._liwan_count_everywhere('stock.move', OPEN_DELIVERIES) - Move.search_count(OPEN_DELIVERIES)
+        everywhere = self.env['liwan.inventory.settings'].with_context(active_test=False)._liwan_count_everywhere
+        hidden = everywhere('stock.move', OPEN_DELIVERIES) - Move.search_count(OPEN_DELIVERIES)
         if moves or hidden:
             items = [
                 {
@@ -101,8 +102,6 @@ class LiwanSalesSettings(models.Model):
                 for move in moves
             ]
             _refuse('open_deliveries', 'validate or cancel the open deliveries first', 'delivery_mode', {'items': items, 'hidden': hidden})
-        delivered = self.env['product.template'].with_context(active_test=False).search_count(
-            [('type', '=', 'consu'), ('invoice_policy', '=', 'delivery')],
-        )
+        delivered = everywhere('product.template', [('type', '=', 'consu'), ('invoice_policy', '=', 'delivery')])
         if delivered:
             _refuse('delivered_products_exist', 'goods are invoiced on delivery', 'delivery_mode', {'count': delivered})

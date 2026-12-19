@@ -9,9 +9,9 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.credit_limit import (
     CREDIT_LIMIT_WARNING,
-    credit_verdict,
     is_credit_limit_blocking,
     prepare_confirm_credit_check,
+    prepare_deliver_credit_check,
 )
 from odoo.addons.liwan_sales.models.sale_order import (
     ConfirmationHeld,
@@ -40,7 +40,7 @@ class SaleOrderCreditLimit(models.Model):
         super()._liwan_delivery_hold()
         if not self._liwan_credit_bridge_active():
             return
-        if credit_verdict(self, operation='deliver') == 'block':
+        if prepare_deliver_credit_check(self) == 'block':
             code = 'credit_limit_hold'
             raise LiwanAccessRule(code, DELIVERY_HELD_MSG, status=422)
 

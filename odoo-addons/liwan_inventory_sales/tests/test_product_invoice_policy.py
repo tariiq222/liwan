@@ -73,7 +73,7 @@ class TestProductInvoicePolicy(InventorySalesCase):
 
     def test_a_value_outside_the_two_is_a_422(self):
         product_id = self.create()['id']
-        for value in ('order', 'delivery', 'other', None, 1):
+        for value in ('order', 'delivery', 'other', None, 1, [], {}):
             with self.subTest(value=value):
                 refused = self.patch_product(product_id, expect=422, invoice_policy=value)
                 self.assertEqual((refused['code'], refused['field']), ('invalid', 'invoice_policy'))
@@ -150,6 +150,31 @@ class TestProductInvoicePolicy(InventorySalesCase):
         full.order_line.write({'qty_invoiced': 4.0})
         self.assertEqual(full.order_line.invoice_status, 'invoiced')
         self.assertEqual(self.patch_product(product_id, invoice_policy='delivered')['invoice_policy'], 'delivered')
+
+    def test_the_refusal_is_the_same_in_both_directions(self):
+        """Of 10 ordered, the pair (invoiced, delivered) and whether the delivery is closed: a change is refused when the
+        two policies bill the line differently, now or after the rest is delivered."""
+        cases = [
+            (4.0, 0.0, False, True), (4.0, 4.0, False, True), (4.0, 4.0, True, True), (4.0, 10.0, True, False),
+            (10.0, 0.0, False, False), (10.0, 4.0, False, False), (10.0, 4.0, True, True), (10.0, 0.0, True, True),
+            (10.0, 10.0, True, False), (10.0, 12.0, False, True), (12.0, 4.0, False, False), (9.999999, 4.0, False, False),
+            (0.0, 4.0, False, False), (0.0, 4.0, True, False),
+        ]
+        for current, other in (('ordered', 'delivered'), ('delivered', 'ordered')):
+            for number, (invoiced, delivered, closed, refused) in enumerate(cases):
+                with self.subTest(current=current, invoiced=invoiced, delivered=delivered, closed=closed):
+                    product_id = self.create(invoice_policy=current, name=f'Policy {current} {number}')['id']
+                    template = self.env['product.template'].browse(product_id)
+                    # The line sits in a branch the catalog manager reads nothing of.
+                    line = Command.create({'product_id': template.product_variant_id.id, 'product_uom_qty': 10, 'price_unit': 5.0})
+                    order = self.make_order(None, self.branch, lines=[line])
+                    order.action_confirm()
+                    if closed:
+                        order.picking_ids.action_cancel()
+                    order.order_line.write({'qty_invoiced': invoiced, 'qty_delivered': delivered})
+                    self.env.flush_all()
+                    body = self.patch_product(product_id, expect=422 if refused else 200, invoice_policy=other)
+                    self.assertEqual(body.get('code'), 'policy_in_use' if refused else None)
 
     def test_a_line_without_an_invoice_does_not_block(self):
         product_id = self.create(invoice_policy='ordered')['id']

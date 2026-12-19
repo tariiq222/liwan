@@ -19,7 +19,7 @@ export const SalesInventorySettingsShape = {
 } as const
 
 /**
- * Where the goods of the order stand: `none` (nothing to deliver, or not confirmed), `to_create` (goods lines without a
+ * Where the goods of the order stand: `none` (every delivery made was cancelled), `to_create` (goods lines without a
  * delivery yet), `waiting` (deliveries made, nothing delivered), `partial` (some delivered, some left) or `delivered`.
  */
 export const SalesDeliveryStatusSchema = z.enum(['none', 'to_create', 'waiting', 'partial', 'delivered'])
@@ -43,8 +43,8 @@ export const SalesOrderDeliveryPickingSchema = z.object({
 
 /**
  * The deliveries of a staff order. `pickings` is null for a caller who cannot read Inventory pickings, so no delivery name
- * reaches them. `can_deliver` says the caller may start the delivery now. The whole block is null while the effective mode is
- * `none` and the order has no delivery move.
+ * reaches them. `can_deliver` says the caller may start the delivery now. The whole block is null for a quotation
+ * (the goods are not due yet), and while the effective mode is `none` and the order has no delivery move.
  */
 export const SalesOrderDeliverySchema = z.object({
   status: SalesDeliveryStatusSchema,

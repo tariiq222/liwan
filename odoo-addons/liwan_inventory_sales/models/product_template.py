@@ -14,7 +14,7 @@ def _refuse(code, message):
 
 
 def _parse_invoice_policy(env, value, company):
-    if value not in STORED:
+    if not isinstance(value, str) or value not in STORED:
         _refuse('invalid', f'invoice_policy must be one of {sorted(STORED)}')
     return STORED[value]
 
@@ -48,7 +48,7 @@ class ProductTemplate(models.Model):
 
     def _liwan_store_invoice_policy(self, stored):
         """Store ``stored`` (stock's value), or the Sales default for a goods product when ``stored`` is None. 422 ``invalid`` for
-        a service, 422 ``policy_in_use`` when changing a policy a confirmed line of the product still bills by."""
+        a service, 422 ``policy_in_use`` when changing the policy would change what a confirmed line of the product bills."""
         self.ensure_one()
         if self.type != 'consu':
             if stored is not None:
@@ -69,10 +69,12 @@ class ProductTemplate(models.Model):
         return STORED['delivered' if delivered else 'ordered']
 
     def _liwan_count_billing_lines(self):
-        """How many confirmed order lines of this product, in any company of the tenant, are partly invoiced (a draft invoice
-        counts): a count only, never a record or a field, so that a policy change does not stop at the caller's branch fence or
-        at the Sales visibility. The domain is fixed here, so the elevation counts nothing else."""
+        """How many confirmed order lines of this product, in any company of the tenant, are invoiced (a draft invoice counts)
+        and would bill otherwise under the other policy (``sale.order.line._liwan_billed_alike``). Only the count leaves: the
+        lines are read elevated so that a policy change does not stop at the caller's branch fence or at the Sales visibility,
+        and the domain is fixed here, so the elevation reads nothing else."""
         variants = self.with_context(active_test=False).product_variant_ids.ids
-        return self.env['sale.order.line'].sudo().search_count([
-            ('product_id', 'in', variants), ('state', '=', 'sale'), ('qty_invoiced', '!=', 0), ('invoice_status', '!=', 'invoiced'),
+        lines = self.env['sale.order.line'].sudo().search([
+            ('product_id', 'in', variants), ('state', '=', 'sale'), ('qty_invoiced', '!=', 0),
         ])
+        return len(lines.filtered(lambda line: not line._liwan_billed_alike()))

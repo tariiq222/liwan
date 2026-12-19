@@ -28,7 +28,9 @@ class TestDeliverySettings(InventorySalesCase):
         self.assertEqual((body['delivery_mode'], body['goods_invoice_policy_default']), ('picking', 'ordered'))
 
     def test_an_unlisted_value_is_a_422_on_its_field(self):
-        for field, value in (('delivery_mode', 'ship'), ('delivery_mode', None), ('delivery_mode', True), ('goods_invoice_policy_default', 'order')):
+        cases = [('delivery_mode', value) for value in ('ship', None, True, [], {})]
+        cases += [('goods_invoice_policy_default', value) for value in ('order', [], {})]
+        for field, value in cases:
             with self.subTest(field=field, value=value):
                 self.refused(self.owner, 422, 'invalid', field, **{field: value})
         self.assertEqual(self.settings().delivery_mode, 'none')

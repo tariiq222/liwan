@@ -80,7 +80,21 @@ class TestOrderDelivery(InventorySalesCase):
         self.set_delivery('picking')
         order = self.seller_order(confirm=False)
         self.assertEqual(self.deliver_as(self.seller, order, expect=422)['code'], 'order_not_confirmed')
-        self.assertEqual(self.order_as(self.seller, order)['delivery']['status'], 'none')
+        self.assertIsNone(self.order_as(self.seller, order)['delivery'])
+
+    def test_the_block_starts_at_the_confirmation_and_outlives_a_cancel_that_had_a_delivery(self):
+        self.set_delivery('picking')
+        order = self.seller_order(confirm=False)
+        order.action_quotation_sent()
+        self.assertIsNone(self.order_as(self.seller, order)['delivery'])
+        order._action_cancel()
+        self.assertIsNone(self.order_as(self.seller, order)['delivery'])
+        order.action_draft()
+        order.action_confirm()
+        self.assertEqual(self.order_as(self.seller, order)['delivery']['status'], 'waiting')
+        order._action_cancel()
+        block = self.order_as(self.seller, order)['delivery']
+        self.assertEqual((block['status'], [picking['state'] for picking in block['pickings']]), ('none', ['cancelled']))
 
     def test_a_locked_order_is_refused(self):
         order = self.seller_order()

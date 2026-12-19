@@ -9,7 +9,7 @@ NEGATIVE_STOCK_MODES = ('allow', 'block')
 LISTED_NEGATIVES = 50
 
 # The only models the elevated count may read (see `_liwan_count_everywhere`).
-COUNTABLE_MODELS = frozenset({'stock.quant', 'stock.move'})
+COUNTABLE_MODELS = frozenset({'stock.quant', 'stock.move', 'product.template'})
 
 
 class LiwanInventorySettings(models.Model):
@@ -122,7 +122,7 @@ class LiwanInventorySettings(models.Model):
     def _liwan_count_everywhere(self, model, domain):
         """How many records of ``model`` match ``domain`` in every company of the tenant: a count only, never a record or
         a field, so that a check that protects stock across branches does not stop at the caller's branch fence. Only
-        the stock models the integrity checks count are accepted; any other model is a programming error."""
+        the models the integrity checks count are accepted; any other model is a programming error."""
         if model not in COUNTABLE_MODELS:
             raise ValueError(f'_liwan_count_everywhere counts only {sorted(COUNTABLE_MODELS)}, not {model!r}')
         return self.env[model].sudo().search_count(domain)

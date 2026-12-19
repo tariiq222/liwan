@@ -3,9 +3,11 @@
 
 The three modes are the pairs the settings allow: (``none``, ``ordered``) where nothing is delivered, (``picking``, ``ordered``)
 where an order is delivered and invoiced as ordered, and (``picking``, ``delivered``) where goods are invoiced as delivered.
-Every test class of the two suites, but the ones ``EXCLUDED`` names, is generated once per mode, so a Sales behaviour that only
-holds with the bridge off, or only with it on, fails here under the mode that breaks it. A generated class keeps the tags of
-its source.
+Every test class of the two suites, but the ones ``EXCLUDED`` names, is generated once per mode. Those suites sell services
+almost everywhere, so the rerun proves one thing: the three settings leave the quotation, the confirmation, the payment and the
+invoicing of a service sale as they are. It proves nothing about goods. The delivery of goods, how they are billed under each
+mode and the credit limit at their delivery are proved by the flows at the end of this file. A generated class keeps the tags
+of its source.
 """
 import inspect
 import sys
@@ -16,12 +18,16 @@ from odoo import Command
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inventory.tests.stock_support import (
     put_stock,
     storable_product,
     validate,
 )
 from odoo.addons.liwan_sales_finance.tests.common import SalesFinanceCase
+from odoo.addons.liwan_sales_finance.tests.test_credit_limit import (
+    _set_company_credit_mode,
+)
 from odoo.addons.liwan_sales_finance.tests.test_gateway_billing import (
     GatewayBillingCase,
 )
@@ -33,6 +39,10 @@ EXCLUDED = {
     'TestInvoiceConcurrency': (
         'It races committed transactions on the billing guard row of an order of one service, which no delivery mode touches; '
         'its own cursors write the settings row this class transaction would hold locked under the mode.'
+    ),
+    'TestDeliveryHoldRaces': (
+        'It races committed transactions on the credit hold of one customer; its own cursors never see the mode, which is written '
+        'in this class transaction and not committed, so three reruns would repeat one test.'
     ),
 }
 
@@ -137,17 +147,17 @@ class TestEverySuiteTestRunsUnderEveryMode(TransactionCase):
     def test_each_suite_has_test_classes_and_each_is_generated_once_per_mode(self):
         for addon in SUITES:
             with self.subTest(addon=addon):
-                sources = [source for source in _source_classes(addon) if source.__name__ != 'TestInvoiceConcurrency']
+                sources = [source for source in _source_classes(addon) if source.__name__ not in EXCLUDED]
                 self.assertTrue(sources, f'{addon} has no test class to run under the modes')
                 for source in sources:
                     for mode, policy in MODES:
                         case = GENERATED[_case_name(addon, source, mode, policy)].case
                         self.assertEqual((case.delivery_mode, case.goods_policy), (mode, policy))
 
-    def test_the_concurrency_race_is_the_only_class_left_out(self):
-        self.assertEqual(list(EXCLUDED), ['TestInvoiceConcurrency'])
+    def test_the_two_concurrency_races_are_the_only_classes_left_out(self):
+        self.assertEqual(sorted(EXCLUDED), ['TestDeliveryHoldRaces', 'TestInvoiceConcurrency'])
         left_out = [source.__name__ for addon in SUITES for source in _source_classes(addon) if source.__name__ in EXCLUDED]
-        self.assertEqual(left_out, ['TestInvoiceConcurrency'])
+        self.assertEqual(sorted(left_out), sorted(EXCLUDED))
         self.assertFalse([name for name, entry in GENERATED.items() if entry.source.__name__ in EXCLUDED])
 
     def test_each_generated_class_inherits_every_test_of_its_source(self):
@@ -312,4 +322,32 @@ class PrepaidTradingOrder:
 TestPrepaidTradingOrder_picking_delivered = _case(
     'TestPrepaidTradingOrder_picking_delivered', (PrepaidTradingOrder, GoodsFlows, GatewayBillingCase, ApiDeliveryMode),
     _own_tests(PrepaidTradingOrder), 'picking', 'delivered', 'liwan_sales_finance', 'liwan',
+)
+
+
+class CreditHeldDelivery:
+    """The customer's real credit limit at the validation of a real delivery, under (``picking``, ``ordered``)."""
+
+    def test_the_delivery_waits_while_the_customer_is_above_the_limit_without_it(self):
+        _set_company_credit_mode(self.env, self.fin, 'off')
+        partner = self.party('Held buyer')
+        partner.with_company(self.fin).credit_limit = 150.0
+        other, order = (self.confirmed(lines=[self.line(self.goods, quantity)], partner_id=partner.id) for quantity in (2, 1))
+        self.assertGreater(other.amount_total, 150.0)
+        _set_company_credit_mode(self.env, self.fin, 'block')
+        picking = order.picking_ids
+        with self.assertRaises(LiwanAccessRule) as caught, self.env.cr.savepoint():
+            self.deliver(order)
+        self.assertEqual((caught.exception.code, caught.exception.status), ('credit_limit_hold', 422))
+        self.env.invalidate_all()
+        self.assertNotEqual(picking.state, 'done')
+        self.assertEqual(order.order_line.qty_delivered, 0)
+        partner.with_company(self.fin).credit_limit = 1000.0
+        self.deliver(order)
+        self.assertEqual((picking.state, order.order_line.qty_delivered), ('done', 1))
+
+
+TestCreditHeldDelivery_picking_ordered = _case(
+    'TestCreditHeldDelivery_picking_ordered', (CreditHeldDelivery, GoodsFlows, SalesFinanceCase, ApiDeliveryMode),
+    _own_tests(CreditHeldDelivery), 'picking', 'ordered', 'liwan_sales_finance', 'liwan',
 )

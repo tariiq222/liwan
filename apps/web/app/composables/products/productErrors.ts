@@ -6,9 +6,9 @@ interface Refusal { status?: number; code?: string; field?: string; details?: un
 export type ProductFormField = 'name' | 'type' | 'list_price' | 'description' | 'image' | 'taxes' | 'invoice_policy'
 const FORM_FIELDS: readonly string[] = ['name', 'type', 'list_price', 'description', 'image', 'taxes', 'invoice_policy'] satisfies readonly ProductFormField[]
 // A refusal with its own words in the top alert, even when it names a field.
-const OWN_WORDS_CODES: readonly string[] = ['product_in_use', 'policy_in_use', 'delivery_off']
+const OWN_WORDS_CODES: readonly string[] = ['product_in_use', 'policy_in_use']
 
-/** The form field a create or edit refusal belongs to; null for any other refusal, and for the codes whose reason is the top alert's (`product_in_use`, `policy_in_use`, `delivery_off`). */
+/** The form field a create or edit refusal belongs to; null for any other refusal, and for the codes whose reason is the top alert's (`product_in_use`, `policy_in_use`). */
 export function productFormField(error: unknown): ProductFormField | null {
   const failure = error as Refusal | null
   if (failure?.status !== 422 || (failure.code && OWN_WORDS_CODES.includes(failure.code)) || !failure.field || !FORM_FIELDS.includes(failure.field)) return null
@@ -47,11 +47,8 @@ export function productInventoryRefusalKey(error: unknown): string | null {
   return null
 }
 
-/** The locale key of a refused invoicing policy: goods of this product are part invoiced on a confirmed order, or the tenant no longer delivers by picking. */
+/** The locale key of a refused invoicing policy: goods of this product are part invoiced on a confirmed order. */
 export function productPolicyRefusalKey(error: unknown): string | null {
   const failure = error as Refusal | null
-  if (failure?.status !== 422) return null
-  if (failure.code === 'policy_in_use') return 'products.form.errors.policyInUse'
-  if (failure.code === 'delivery_off') return 'products.form.errors.deliveryOff'
-  return null
+  return failure?.status === 422 && failure.code === 'policy_in_use' ? 'products.form.errors.policyInUse' : null
 }

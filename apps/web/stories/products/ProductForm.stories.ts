@@ -51,8 +51,3 @@ export const PolicyInUse: Story = {
   args: { product: deliveredGoods },
   parameters: refuse(422, { code: 'policy_in_use', message: 'policy in use', field: 'invoice_policy' }, deliveredGoods.id),
 }
-export const DeliveryOff: Story = {
-  name: 'رفض الفوترة على المسلّم: التسليم متوقف',
-  args: { product: deliveredGoods },
-  parameters: refuse(422, { code: 'delivery_off', message: 'delivery off', field: 'invoice_policy' }, deliveredGoods.id),
-}

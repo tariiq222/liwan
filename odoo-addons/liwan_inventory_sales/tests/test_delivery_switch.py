@@ -68,6 +68,14 @@ class TestDeliverySwitch(InventorySalesCase):
         self.goods.product_tmpl_id.invoice_policy = 'order'
         self.assertEqual(self.turn_off()['delivery_mode'], 'none')
 
+    def test_goods_of_a_branch_the_caller_does_not_read_refuse_it_too(self):
+        self.set_delivery('picking')
+        self.env['product.template'].create({
+            'name': 'Branch goods', 'type': 'consu', 'invoice_policy': 'delivery', 'company_id': self.branch.id,
+        })
+        refused = self.turn_off(expect=422)
+        self.assertEqual((refused['code'], refused['details']), ('delivered_products_exist', {'count': 1}))
+
     def test_a_service_does_not_count_as_goods_invoiced_on_delivery(self):
         self.set_delivery('picking')
         self.assertEqual(self.product.type, 'service')
