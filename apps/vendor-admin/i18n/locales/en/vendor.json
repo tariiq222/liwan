@@ -82,8 +82,6 @@
           "ar": "Arabic",
           "en": "English"
         },
-        "customer": "Linked customer",
-        "noCustomer": "Not linked to a customer",
         "messageTitle": "Message",
         "sourceTitle": "Source"
       },

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
   LEAD_PAGE_SIZE, leadAssigneeListSchema, leadDetailSchema, leadListSchema,
-  type LeadAssigneeList, type LeadDetail, type LeadList, type LeadListQuery, type LeadUpdateBody,
+  type LeadAssigneeList, type LeadAssigneeQuery, type LeadDetail, type LeadList, type LeadListQuery, type LeadUpdateBody,
 } from '@liwan/commercial-contracts'
 import { AdminAuthError, actorName } from '../admin-auth/accounts.js'
 import { accountCapabilities } from '../admin-auth/grants.js'
@@ -16,15 +16,14 @@ const contains = (value: string) => `%${value.replace(/[\\%_]/g, '\\$&')}%`
 const iso = (value: Date) => value.toISOString()
 
 const SELECT = `SELECT r.id, r.created_at, r.updated_at, r.name, r.email, r.company, r.mobile, r.users, r.message, r.lang, r.utm, r.status, r.revision,
-    r.assigned_to, a.display_name AS assignee_name, r.customer_id, c.name AS customer_name
+    r.assigned_to, a.display_name AS assignee_name
   FROM public_contact_requests r
-  LEFT JOIN vendor_accounts a ON a.id = r.assigned_to
-  LEFT JOIN customers c ON c.id = r.customer_id`
+  LEFT JOIN vendor_accounts a ON a.id = r.assigned_to`
 
 type Row = {
   id: string; created_at: Date; updated_at: Date; name: string; email: string; company: string | null; mobile: string | null; users: number | null
   message: string; lang: 'ar' | 'en'; utm: Record<string, string>; status: LeadDetail['status']; revision: number
-  assigned_to: string | null; assignee_name: string | null; customer_id: string | null; customer_name: string | null
+  assigned_to: string | null; assignee_name: string | null
 }
 
 const listItem = (row: Row) => ({
@@ -33,7 +32,6 @@ const listItem = (row: Row) => ({
 })
 const detail = (row: Row): LeadDetail => leadDetailSchema.parse({
   ...listItem(row), email: row.email, mobile: row.mobile, message: row.message, lang: row.lang, utm: row.utm, revision: row.revision,
-  customer: row.customer_id ? { id: row.customer_id, name: row.customer_name ?? '' } : null,
 })
 
 export async function listLeads(pool: Pool, query: LeadListQuery): Promise<LeadList> {
@@ -58,10 +56,14 @@ export async function getLead(pool: Pick<Pool, 'query'>, id: string): Promise<Le
   return detail(row)
 }
 
-/** Active accounts that hold the leads grant, by display name only. */
-export async function listAssignees(pool: Pool): Promise<LeadAssigneeList> {
-  const rows = (await pool.query(`SELECT a.id, a.display_name FROM vendor_accounts a
-    WHERE a.status = 'active' AND EXISTS (SELECT 1 FROM vendor_account_roles r WHERE r.account_id = a.id AND r.role = ANY($1::text[]))
+/**
+ * Active accounts that hold the leads grant, by display name only. With `filter` also every account that still has a lead assigned,
+ * so the list can be filtered by someone who lost the grant or was disabled; assigning to them stays refused.
+ */
+export async function listAssignees(pool: Pool, scope: LeadAssigneeQuery['for'] = 'assign'): Promise<LeadAssigneeList> {
+  const eligible = `(a.status = 'active' AND EXISTS (SELECT 1 FROM vendor_account_roles r WHERE r.account_id = a.id AND r.role = ANY($1::text[])))`
+  const holder = scope === 'filter' ? ' OR EXISTS (SELECT 1 FROM public_contact_requests l WHERE l.assigned_to = a.id)' : ''
+  const rows = (await pool.query(`SELECT a.id, a.display_name FROM vendor_accounts a WHERE ${eligible}${holder}
     ORDER BY a.display_name, a.id`, [rolesGranting('vendor.leads.manage')])).rows
   return leadAssigneeListSchema.parse({ items: rows.map(row => ({ id: Number(row.id), display_name: row.display_name })) })
 }

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { LEAD_STATUSES, leadAssigneeListSchema, leadDetailSchema, leadListQuerySchema, leadUpdateBodySchema, VENDOR_ROLES, vendorCapabilitySchema } from '../index'
+import { LEAD_STATUSES, leadAssigneeListSchema, leadAssigneeQuerySchema, leadDetailSchema, leadListQuerySchema, leadUpdateBodySchema, VENDOR_ROLES, vendorCapabilitySchema } from '../index'
 
 const at = '2026-12-01T10:00:00.000Z'
 const lead = { id: '00000000-0000-4000-8000-000000000001', created_at: at, updated_at: at, name: 'A', company: null, users: 5, status: 'new', assignee: null }
-const detail = { ...lead, email: 'a@acme.sa', mobile: null, message: 'hi', lang: 'ar', utm: {}, customer: null, revision: 1 }
+const detail = { ...lead, email: 'a@acme.sa', mobile: null, message: 'hi', lang: 'ar', utm: {}, revision: 1 }
 
 describe('leads contracts', () => {
   it('knows the five statuses', () => {
@@ -17,6 +17,12 @@ describe('leads contracts', () => {
   it('lists assignees by id and display name only, never an e-mail', () => {
     expect(leadAssigneeListSchema.safeParse({ items: [{ id: 3, display_name: 'Sara' }] }).success).toBe(true)
     expect(leadAssigneeListSchema.safeParse({ items: [{ id: 3, display_name: 'Sara', email: 's@liwanos.com' }] }).success).toBe(false)
+  })
+  it('asks for the assignee choices of the assignment or of the filter, nothing else', () => {
+    expect(leadAssigneeQuerySchema.safeParse({}).success).toBe(true)
+    expect(leadAssigneeQuerySchema.safeParse({ for: 'filter' }).success).toBe(true)
+    expect(leadAssigneeQuerySchema.safeParse({ for: 'all' }).success).toBe(false)
+    expect(leadAssigneeQuerySchema.safeParse({ scope: 'filter' }).success).toBe(false)
   })
   it('needs a revision and at least one change to update', () => {
     expect(leadUpdateBodySchema.safeParse({ revision: 1, status: 'won' }).success).toBe(true)

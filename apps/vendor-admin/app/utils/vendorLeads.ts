@@ -21,6 +21,9 @@ const TONES: Record<LeadStatus, StatusTone> = { new: 'info', contacted: 'warning
 const BADGES = Object.fromEntries(LEAD_STATUSES.map(status => [status, { tone: TONES[status], labelKey: `vendor.leads.status.${status}` }])) as Record<LeadStatus, StatusBadgeEntry>
 export const leadStatusBadge = (status: string): StatusBadgeEntry => statusBadgeEntry(BADGES, status)
 
+/** Someone else saved the lead first. */
+export const isLeadConflict = (cause: unknown): boolean => commercialFailure(cause).status === 409
+
 /** The message of a failed lead call; a 409 means someone else changed the lead first. */
 export function leadErrorKey(cause: unknown): string {
   const { status } = commercialFailure(cause)

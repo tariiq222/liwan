@@ -6,7 +6,8 @@ export function useVendorLeads() {
   const seg = encodeURIComponent
   return {
     list: (query: Record<string, unknown>) => request<LeadList>('leads', { query }),
-    assignees: () => request<LeadAssigneeList>('leads/assignees'),
+    /** `assign`: who may take a lead. `filter`: those, plus anyone who still holds a lead but can no longer take leads. */
+    assignees: (scope: 'assign' | 'filter' = 'assign') => request<LeadAssigneeList>('leads/assignees', { query: scope === 'filter' ? { for: 'filter' } : undefined }),
     lead: (id: string) => request<LeadDetail>(`leads/${seg(id)}`),
     update: (id: string, body: LeadUpdateBody) => request<LeadDetail>(`leads/${seg(id)}`, { method: 'PATCH', body }),
   }

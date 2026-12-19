@@ -1,5 +1,5 @@
 -- Sales team in the vendor console: the customer_success role becomes sales_manager (stored grants carry forward), and the
--- website's contact requests become a worked leads inbox (status, assignee, linked customer, edit revision).
+-- website's contact requests become a worked leads inbox (status, assignee, edit revision).
 ALTER TABLE vendor_account_roles DROP CONSTRAINT vendor_account_roles_role_check;
 UPDATE vendor_account_roles SET role = 'sales_manager' WHERE role = 'customer_success';
 ALTER TABLE vendor_account_roles
@@ -8,7 +8,6 @@ ALTER TABLE vendor_account_roles
 ALTER TABLE public_contact_requests
   ADD COLUMN status text NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','qualified','won','lost')),
   ADD COLUMN assigned_to bigint REFERENCES vendor_accounts(id) ON DELETE SET NULL,
-  ADD COLUMN customer_id uuid REFERENCES customers(id) ON DELETE SET NULL,
   ADD COLUMN revision integer NOT NULL DEFAULT 1 CHECK (revision >= 1),
   ADD COLUMN updated_at timestamptz;
 UPDATE public_contact_requests SET updated_at = created_at;

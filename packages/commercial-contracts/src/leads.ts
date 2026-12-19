@@ -13,7 +13,6 @@ const accountId = z.number().int().positive()
 
 /** An assignee as sales sees it: the display name only, never the account's e-mail. */
 export const leadAssigneeSchema = z.strictObject({ id: accountId, display_name: z.string() })
-export type LeadAssignee = z.infer<typeof leadAssigneeSchema>
 
 export const leadListQuerySchema = z.strictObject({
   status: leadStatusSchema.optional(),
@@ -36,7 +35,6 @@ export type LeadList = z.infer<typeof leadListSchema>
 export const leadDetailSchema = leadListItemSchema.extend({
   email: z.string(), mobile: z.string().nullable(), message: z.string(), lang: z.enum(['ar', 'en']),
   utm: z.record(z.string(), z.string()),
-  customer: z.strictObject({ id: z.uuid(), name: z.string() }).nullable(),
   /** The edit revision a change must quote; a stale one is refused with 409. */
   revision: z.number().int().positive(),
 })
@@ -50,6 +48,10 @@ export const leadUpdateBodySchema = z.strictObject({
 }).refine(body => body.status !== undefined || body.assignee_id !== undefined, { path: ['status'], message: 'Nothing to change' })
 export type LeadUpdateBody = z.infer<typeof leadUpdateBodySchema>
 
-/** Active accounts that can work leads, for the assignee choice. */
+/** `assign` (default): the active accounts that can take leads. `filter`: those, plus anyone who still holds a lead but can no longer work leads or is disabled. */
+export const leadAssigneeQuerySchema = z.strictObject({ for: z.enum(['assign', 'filter']).optional() })
+export type LeadAssigneeQuery = z.infer<typeof leadAssigneeQuerySchema>
+
+/** Display names only, never an e-mail. */
 export const leadAssigneeListSchema = z.strictObject({ items: z.array(leadAssigneeSchema) })
 export type LeadAssigneeList = z.infer<typeof leadAssigneeListSchema>

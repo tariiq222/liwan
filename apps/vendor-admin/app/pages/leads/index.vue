@@ -12,7 +12,7 @@ const assignee = computed(() => leadAssigneeFilter(route.query.assignee))
 const page = computed(() => Math.max(1, Number(route.query.page ?? 1) || 1))
 function patch(change: Record<string, unknown>) { void router.replace({ path: '/leads', query: { ...route.query, page: undefined, ...change } }) }
 const { data, error, pending, refresh } = await useAsyncData(() => `vendor:leads:${q.value}:${status.value}:${assignee.value}:${page.value}`, () => api.list(leadListQuery({ q: q.value, status: status.value, assignee: assignee.value, page: page.value })), { watch: [q, status, assignee, page] })
-const { data: assignees, error: assigneesError, refresh: refreshAssignees } = await useAsyncData('vendor:leads:assignees', () => api.assignees())
+const { data: assignees, error: assigneesError, refresh: refreshAssignees } = await useAsyncData('vendor:leads:assignee-filter', () => api.assignees('filter'))
 // The field keeps what is typed; the URL (the source of the filter) follows after a pause so each keystroke does not refetch.
 const search = ref(q.value)
 watch(q, value => { search.value = value })
@@ -56,18 +56,18 @@ const columns = computed<TableColumn<LeadListItem>[]>(() => [
     </SharedFilterBar></template>
 <p v-if="data" class="text-sm text-muted" data-testid="leads-result-count">{{ t('vendor.pagination.total', { count: data.total }, data.total) }}</p>
 <SharedDataTable :rows="items" :columns="columns" row-key="id" :row-to="to" :loading="pending" :error="error" :empty-text="t(filtered ? 'vendor.leads.noResults' : 'vendor.leads.empty')" :caption="t('vendor.leads.title')" :page="page" :pages="pages" @retry="refresh" @update:page="value => patch({ page: value })">
-  <template #name-cell="{ row: { original: l } }"><NuxtLink :to="to(l)" data-testid="lead-row" class="block min-w-0 truncate font-medium hover:underline">{{ l.name }}</NuxtLink></template>
-  <template #company-cell="{ row: { original: l } }"><span class="block min-w-0 truncate">{{ l.company ?? t('app.notAvailable') }}</span></template>
+  <template #name-cell="{ row: { original: l } }"><NuxtLink :to="to(l)" dir="auto" data-testid="lead-row" class="block min-w-0 truncate font-medium hover:underline">{{ l.name }}</NuxtLink></template>
+  <template #company-cell="{ row: { original: l } }"><span dir="auto" class="block min-w-0 truncate">{{ l.company ?? t('app.notAvailable') }}</span></template>
   <template #users-cell="{ row: { original: l } }"><span class="tabular-nums">{{ l.users ?? t('app.notAvailable') }}</span></template>
   <template #status-cell="{ row: { original: l } }"><SharedStatusBadge :tone="badge(l).tone" :label="t(badge(l).labelKey)" /></template>
   <template #assignee-cell="{ row: { original: l } }">{{ l.assignee?.display_name ?? t('vendor.leads.unassigned') }}</template>
   <template #received-cell="{ row: { original: l } }">{{ date(l.created_at) }}</template>
   <template #mobile-row="{ row: l }"><div class="flex flex-wrap items-start justify-between gap-4">
-            <h2 class="text-lg font-semibold"><NuxtLink data-testid="lead-row" :to="to(l)">{{ l.name }}</NuxtLink></h2>
+            <h2 dir="auto" class="min-w-0 text-lg font-semibold [overflow-wrap:anywhere]"><NuxtLink data-testid="lead-row" :to="to(l)">{{ l.name }}</NuxtLink></h2>
             <SharedStatusBadge :tone="badge(l).tone" :label="t(badge(l).labelKey)" />
           </div>
           <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div><dt class="text-muted">{{ t('vendor.leads.columns.company') }}</dt><dd>{{ l.company ?? t('app.notAvailable') }}</dd></div>
+            <div><dt class="text-muted">{{ t('vendor.leads.columns.company') }}</dt><dd dir="auto" class="[overflow-wrap:anywhere]">{{ l.company ?? t('app.notAvailable') }}</dd></div>
             <div><dt class="text-muted">{{ t('vendor.leads.columns.users') }}</dt><dd class="tabular-nums">{{ l.users ?? t('app.notAvailable') }}</dd></div>
             <div><dt class="text-muted">{{ t('vendor.leads.columns.assignee') }}</dt><dd>{{ l.assignee?.display_name ?? t('vendor.leads.unassigned') }}</dd></div>
             <div><dt class="text-muted">{{ t('vendor.leads.columns.received') }}</dt><dd>{{ date(l.created_at) }}</dd></div>

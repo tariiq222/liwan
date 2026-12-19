@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { z } from 'zod'
-import { leadListQuerySchema, leadUpdateBodySchema, type VendorCapability } from '@liwan/commercial-contracts'
+import { leadAssigneeQuerySchema, leadListQuerySchema, leadUpdateBodySchema, type VendorCapability } from '@liwan/commercial-contracts'
 import { AdminAuthError } from '../admin-auth/accounts.js'
 import { getLead, listAssignees, listLeads, updateLead } from './leads.js'
 
@@ -21,8 +21,13 @@ export async function leadsHttp(pool: Pool, input: Input): Promise<Result | null
   try {
     if (isList || isAssignees) {
       if (method !== 'GET') throw input.fail(404, 'not_found')
-      if (isAssignees) return { status: 200, data: await listAssignees(pool) }
-      const query = leadListQuerySchema.safeParse(Object.fromEntries(new URLSearchParams(input.search)))
+      const params = Object.fromEntries(new URLSearchParams(input.search))
+      if (isAssignees) {
+        const scope = leadAssigneeQuerySchema.safeParse(params)
+        if (!scope.success) throw input.fail(422, 'invalid')
+        return { status: 200, data: await listAssignees(pool, scope.data.for) }
+      }
+      const query = leadListQuerySchema.safeParse(params)
       if (!query.success) throw input.fail(422, 'invalid')
       return { status: 200, data: await listLeads(pool, query.data) }
     }

@@ -114,6 +114,24 @@ else describe('leads inbox', () => {
     })
   })
 
+  describe('assignee choices', () => {
+    it('offers, for the filter only, accounts that still hold a lead but lost the grant or were disabled, by display name only', async () => {
+      const lost = await vendorAccount(pool, ['finance'])
+      const disabled = await vendorAccount(pool, ['sales_manager'])
+      await pool.query("UPDATE vendor_accounts SET status='disabled', display_name='Disabled holder' WHERE id=$1", [disabled])
+      await pool.query("UPDATE vendor_accounts SET display_name='Lost the grant' WHERE id=$1", [lost])
+      const idLost = await seed(), idDisabled = await seed()
+      await pool.query('UPDATE public_contact_requests SET assigned_to=$2 WHERE id=$1', [idLost, lost])
+      await pool.query('UPDATE public_contact_requests SET assigned_to=$2 WHERE id=$1', [idDisabled, disabled])
+      const assign = (await call('sales_manager', 'GET', '/v1/leads/assignees')).body.items.map((a: { id: number }) => a.id)
+      expect(assign).not.toContain(lost); expect(assign).not.toContain(disabled)
+      const filter = (await call('sales_manager', 'GET', '/v1/leads/assignees?for=filter')).body
+      expect(filter.items.map((a: { id: number }) => a.id)).toEqual(expect.arrayContaining([lost, disabled, sessions.sales_manager.accountId]))
+      for (const item of filter.items) expect(Object.keys(item).sort()).toEqual(['display_name', 'id'])
+      expect((await call('sales_manager', 'GET', '/v1/leads/assignees?for=everyone')).status).toBe(422)
+    })
+  })
+
   describe('update', () => {
     it('writes an audit row in the same transaction with no personal data', async () => {
       const id = await seed()
@@ -154,6 +172,18 @@ else describe('leads inbox', () => {
       expect((await call('sales_manager', 'PATCH', `/v1/leads/${id}`, { revision: 1, status: 'won', name: 'x' })).status).toBe(422)
       expect((await call('sales_manager', 'PATCH', `/v1/leads/${randomUUID()}`, { revision: 1, status: 'won' })).status).toBe(404)
     })
+    it('keeps an assignee who can no longer take leads when only the status is saved, and still refuses assigning to them', async () => {
+      const former = await vendorAccount(pool, ['sales_manager'])
+      const id = await seed()
+      await pool.query('UPDATE public_contact_requests SET assigned_to=$2 WHERE id=$1', [id, former])
+      await pool.query("DELETE FROM vendor_account_roles WHERE account_id=$1", [former])
+      const r = await call('sales_manager', 'PATCH', `/v1/leads/${id}`, { revision: 1, status: 'qualified' })
+      expect(r.status).toBe(200)
+      expect(r.body.assignee.id).toBe(former)
+      expect((await call('sales_manager', 'PATCH', `/v1/leads/${id}`, { revision: 2, status: 'won', assignee_id: former })).status).toBe(200)
+      const other = await seed()
+      expect((await call('sales_manager', 'PATCH', `/v1/leads/${other}`, { revision: 1, assignee_id: former })).status).toBe(422)
+    })
     it('unassigns with null', async () => {
       const id = await seed()
       await call('sales_manager', 'PATCH', `/v1/leads/${id}`, { revision: 1, assignee_id: sessions.owner.accountId })
@@ -171,19 +201,16 @@ else describe('leads inbox', () => {
     expect(JSON.stringify(event)).not.toContain(PERSON.email)
   })
 
-  it('still deletes leads past retention when they are assigned and linked to a customer', async () => {
+  it('still deletes leads past retention when they are assigned', async () => {
     const id = await seed({ created: '2020-01-01T00:00:00Z' })
-    const customer = randomUUID()
-    await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Linked customer'])
-    await pool.query('UPDATE public_contact_requests SET customer_id=$2, assigned_to=$3, status=$4 WHERE id=$1', [id, customer, sessions.owner.accountId, 'won'])
+    await pool.query('UPDATE public_contact_requests SET assigned_to=$2, status=$3 WHERE id=$1', [id, sessions.owner.accountId, 'won'])
     expect(await purgeContactRequests(pool)).toBeGreaterThanOrEqual(1)
     expect((await pool.query('SELECT 1 FROM public_contact_requests WHERE id=$1', [id])).rowCount).toBe(0)
-    expect((await pool.query('SELECT 1 FROM customers WHERE id=$1', [customer])).rowCount).toBe(1)
   })
 
   it('keeps the public intake columns working with the defaults', async () => {
     const id = await seed()
-    expect((await pool.query('SELECT status,assigned_to,customer_id,revision,updated_at IS NOT NULL AS stamped FROM public_contact_requests WHERE id=$1', [id])).rows[0]).toEqual({ status: 'new', assigned_to: null, customer_id: null, revision: 1, stamped: true })
+    expect((await pool.query('SELECT status,assigned_to,revision,updated_at IS NOT NULL AS stamped FROM public_contact_requests WHERE id=$1', [id])).rows[0]).toEqual({ status: 'new', assigned_to: null, revision: 1, stamped: true })
   })
 
   describe('migration 094', () => {
@@ -194,7 +221,7 @@ else describe('leads inbox', () => {
       await pool.query('ALTER TABLE vendor_account_roles DROP CONSTRAINT vendor_account_roles_role_check')
       await pool.query("ALTER TABLE vendor_account_roles ADD CONSTRAINT vendor_account_roles_role_check CHECK (role IN ('owner','customer_success','finance','product','operations','support'))")
       await pool.query("INSERT INTO vendor_account_roles(account_id,role) VALUES($1,'customer_success')", [account])
-      await pool.query('ALTER TABLE public_contact_requests DROP COLUMN status, DROP COLUMN assigned_to, DROP COLUMN customer_id, DROP COLUMN revision, DROP COLUMN updated_at')
+      await pool.query('ALTER TABLE public_contact_requests DROP COLUMN status, DROP COLUMN assigned_to, DROP COLUMN revision, DROP COLUMN updated_at')
       await pool.query('DELETE FROM schema_migrations WHERE version=94')
       expect((await migrate(pool)).after).toBeGreaterThanOrEqual(94)
       expect((await pool.query('SELECT role FROM vendor_account_roles WHERE account_id=$1 ORDER BY role', [account])).rows.map(r => r.role)).toEqual(['finance', 'sales_manager'])
