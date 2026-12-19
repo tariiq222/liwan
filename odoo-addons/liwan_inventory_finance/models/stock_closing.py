@@ -11,11 +11,7 @@ import json
 from odoo import fields, models
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_finance.models.posting_gate import (
-    attempt,
-    is_period_locked,
-    require_open_period,
-)
+from odoo.addons.liwan_finance.models.posting_gate import attempt, is_period_locked
 
 
 def closing_digest(lines):
@@ -23,6 +19,16 @@ def closing_digest(lines):
     exactly what is about to be booked."""
     payload = [[account.id, debit, credit] for account, debit, credit in lines]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+BLOCKER_REFUSALS = {
+    'date_in_future': 'the closing date must not be in the future',
+    'date_before_last_closing': 'a closing entry already exists after this date',
+    'stock_accounts_missing': 'set the stock journal and accounts first',
+    'period_locked': 'the accounting period is locked for this date',
+    'nothing_to_close': 'everything is already closed for this date',
+}
+BLOCKER_FIELD = {**dict.fromkeys(BLOCKER_REFUSALS, 'date'), 'stock_accounts_missing': 'valuation'}
 
 
 class ResCompany(models.Model):
@@ -55,10 +61,7 @@ class ResCompany(models.Model):
             blockers.append('date_before_last_closing')
         if self._liwan_stock_accounts_missing():
             blockers.append('stock_accounts_missing')
-        # The elevated journal read (documented R7 case): a company's stock-journal field can name the parent's journal,
-        # which the company-scoped journal rules of a branch reader hide; only the lock verdict (a boolean) leaves.
-        elevated = self.sudo()
-        if is_period_locked(day, elevated.account_stock_journal_id, company=elevated):
+        if is_period_locked(day, self.account_stock_journal_id, company=self):
             blockers.append('period_locked')
         if not self._liwan_closing_lines(day):
             blockers.append('nothing_to_close')
@@ -80,17 +83,14 @@ class ResCompany(models.Model):
             raise LiwanAccessRule(
                 code, 'the closing preview changed; review it and post again', field='digest', status=409,
             )
-        code = 'nothing_to_close'
-        if not lines:
-            raise LiwanAccessRule(code, 'everything is already closed for this date', field='date', status=422)
-        # The elevated journal read (documented R7 case, as in ``_liwan_closing_blockers``): the lock verdict needs the
-        # stock journal, whose record a branch's closing manager may not read even in its own company's field.
-        elevated = self.sudo()
-        require_open_period(day, journal=elevated.account_stock_journal_id, company=elevated, field='date')
+        # The post refuses everything the preview names: the caller of a digest that still matches can only have
+        # reviewed a preview that showed the same blockers, and stock's own action would book some of them anyway.
+        for blocker in self._liwan_closing_blockers(day):
+            raise LiwanAccessRule(blocker, BLOCKER_REFUSALS[blocker], field=BLOCKER_FIELD[blocker], status=422)
         marked = self.env['account.move']._liwan_as_posting_kind('stock_closing')
         action = attempt(
             lambda: self.with_env(marked.env).action_close_stock_valuation(at_date=day, auto_post=True),
-            day=day, journal=elevated.account_stock_journal_id, company=elevated,
+            day=day, journal=self.account_stock_journal_id, company=self,
         )
         entry = self.env['account.move'].browse(action['res_id'])
         self.env['liwan.finance.audit.event']._liwan_log('entry_posted', entry, outcome='stock_closing', company=self)

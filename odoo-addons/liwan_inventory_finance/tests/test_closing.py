@@ -96,6 +96,17 @@ class TestStockClosing(InventoryFinanceCase):
         self.company.account_stock_journal_id = False
         self.assertIn('stock_accounts_missing', self.preview()['blockers'])
 
+    def test_a_future_date_is_refused_even_with_its_own_digest(self):
+        self.sell_stock()
+        future = self.today + timedelta(days=3)
+        found = self.preview(date=str(future))
+        self.assertEqual(found['blockers'], ['date_in_future'])
+        moves = self.env['account.move'].search([])
+        refused = self.post(found['digest'], date=str(future), expect=422)
+        self.assertEqual(refused['code'], 'date_in_future')
+        self.env.invalidate_all()
+        self.assertEqual(self.env['account.move'].search([]), moves)
+
     def test_a_refusal_never_leaves_a_draft(self):
         self.sell_stock()
         self.lock_through(self.company, self.today)

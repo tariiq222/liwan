@@ -64,16 +64,13 @@ class ResCompany(models.Model):
 
     def _liwan_stock_accounts_missing(self):
         """Which of the three parts real-time valuation needs are not set on this company: the stock journal, the stock
-        valuation account and that account's variation account (the Saudi chart sets all three).
-
-        The elevated read (documented R7 case): the variation account lives on the root company while a branch's closing
-        reader holds no ``account.account`` read there; only the three ids leave, never an account record.
-        """
+        valuation account and that account's variation account (the Saudi chart sets all three). Stock's own journal and
+        account record rules cover the whole establishment (``company_id parent_of``), so a branch's closing reader reads
+        its root's parts without elevation; only the three names leave."""
         self.ensure_one()
-        elevated = self.sudo()
-        valuation_account = elevated.account_stock_valuation_id
+        valuation_account = self.account_stock_valuation_id
         parts = (
-            ('stock_journal', elevated.account_stock_journal_id),
+            ('stock_journal', self.account_stock_journal_id),
             ('stock_valuation_account', valuation_account),
             ('stock_variation_account', valuation_account.account_stock_variation_id),
         )
