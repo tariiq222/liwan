@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
-import { isSellable } from '@liwan/commercial-contracts/server'
-import { createBundle, DERIVED_LIMITS, mutateBundle } from './bundles.js'
+import { DERIVED_LIMIT_KEYS, isSellable } from '@liwan/commercial-contracts/server'
+import { createBundle, mutateBundle } from './bundles.js'
 import { getRelease } from './catalog-releases.js'
 import { mutatePlan } from './plans.js'
 import { CommercialHttpError, type CommercialActor } from './lifecycle.js'
@@ -63,7 +63,7 @@ export async function seedDefaultBundles(pool: Pool, actor: CommercialActor, inp
   // A limit the release adds is seeded with the catalog's own ceiling for it (the free assistants' budget, 100 a month,
   // which is also what the seeded LiwanOS plan carries) and otherwise as null (unlimited fair use, owner decision
   // 2026-10-25), for the owner to tighten in the vendor console.
-  const declared = new Map(release.applications.filter(a => !a.selectable).flatMap(a => a.features.filter(f => f.kind === 'limit' && !DERIVED_LIMITS.includes(f.key)).map(f => [f.key, f] as const)))
+  const declared = new Map(release.applications.filter(a => !a.selectable).flatMap(a => a.features.filter(f => f.kind === 'limit' && !DERIVED_LIMIT_KEYS.has(f.key)).map(f => [f.key, f] as const)))
   const platformLimits: Record<string, number | null> = {}
   for (const [key, feature] of declared) {
     const kept = draft.platform_limits as Record<string, number | null>
