@@ -275,10 +275,7 @@ export function requestPlan(req, registry, token, codec) {
   const verifyPath = internal ? '/api/v1/auth/verify' : '/api/auth/verify'
   const readDevice = exact && ((method === 'POST' && url.pathname === devicePath)
     || (method === 'DELETE' && url.pathname === forgetPath))
-  const writeDevice = exact && method === 'POST' && (
-    [devicePath, verifyPath].includes(url.pathname)
-    || (!internal && url.pathname === '/api/invitations/accept')
-  )
+  const writeDevice = exact && method === 'POST' && [devicePath, verifyPath].includes(url.pathname)
   const devices = cookies.filter(value => value.startsWith(deviceCookieName))
   const device = readDevice && devices.length === 1 && deviceToken.test(devices[0].slice(deviceCookieName.length))
     ? devices[0] : null

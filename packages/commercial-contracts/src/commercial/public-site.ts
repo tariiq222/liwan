@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-/** The Turnstile widget settings the site and the "find my workspace" page show: `POST /v1/customer/public/human-check`. The secret never travels. */
+/** The Turnstile widget settings the "find my workspace" page shows: `POST /v1/customer/public/human-check`. The marketing site's contact form carries its own site key. The secret never travels. */
 export const publicHumanCheckSchema = z.strictObject({
   site_key: z.string().min(1).max(100),
   script_url: z.url(),

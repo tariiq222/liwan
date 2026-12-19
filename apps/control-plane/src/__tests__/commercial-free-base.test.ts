@@ -95,8 +95,8 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
   const request = () => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [bundle.id], cadence: monthly,
     requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480 })
 
-  /** A customer whose trial of the paid application ended a day before `now`, with the trial order applied. */
-  async function endedTrial(over: Record<string, unknown> = {}, bound = true, start = new Date(now.getTime() - 15 * 86_400_000), waitForFirstLogin = false) {
+  /** A customer whose trial has started at `start`, its order not yet applied. */
+  async function startedTrial(over: Record<string, unknown>, bound: boolean, start: Date) {
     const customer = randomUUID(), tenant = randomUUID()
     const slug = `t${tenant.replaceAll('-', '')}`
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,post_trial_supported,excess_supported) VALUES($1,'Free base','saas','shared_managed',$2,true,true,true)", [tenant, slug])
@@ -104,13 +104,16 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     const bind = () => pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, `liwan_scratch_${slug.slice(1)}`])
     if (bound) await bind()
     const principal = { actor_id: '7', kind: 'customer', customer_id: customer, tenant_id: tenant, capabilities: ['subscription.manage'] } as unknown as Principal
-    await startTrial(pool, { customer_id: customer, request: { ...request(), ...over }, principal, now: start, waitForFirstLogin })
-    if (waitForFirstLogin) return { customer, tenant, subscription: (await getSubscription(pool, customer)).id, bind, principal }
-    await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [customer])
-    await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [customer])
-    await pool.query("UPDATE commercial_outbox SET status='done' WHERE kind='fulfillment.enqueue' AND aggregate_id IN (SELECT id::text FROM orders WHERE customer_id=$1)", [customer])
-    const sub = await getSubscription(pool, customer)
-    return { customer, tenant, subscription: sub.id, bind, principal }
+    await startTrial(pool, { customer_id: customer, request: { ...request(), ...over }, principal, now: start })
+    return { customer, tenant, subscription: (await getSubscription(pool, customer)).id, bind, principal }
+  }
+  /** A customer whose trial of the paid application ended a day before `now`, with the trial order applied. */
+  async function endedTrial(over: Record<string, unknown> = {}, bound = true, start = new Date(now.getTime() - 15 * 86_400_000)) {
+    const started = await startedTrial(over, bound, start)
+    await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [started.customer])
+    await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [started.customer])
+    await pool.query("UPDATE commercial_outbox SET status='done' WHERE kind='fulfillment.enqueue' AND aggregate_id IN (SELECT id::text FROM orders WHERE customer_id=$1)", [started.customer])
+    return started
   }
   const row = async (id: string) => (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [id])).rows[0]
   /** What the shared worker would push to Odoo for the order, and the receipt it would return. */
@@ -215,9 +218,14 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     }
   })
 
+  /** The fixture's own start writes one `trial.started`; the first sign-in's activation, however often it runs, writes exactly one more. */
+  const STARTED_EVENTS_AFTER_ACTIVATION = 2
+
   /** A delivered public signup whose administrator (user 7) has not signed in yet. */
   async function unopenedSignup(over: Record<string, unknown> = {}) {
-    const f = await endedTrial(over, true, beforeEnd, true)
+    // The trial of a customer who signed up before sign-up was removed has no end date until its administrator signs in.
+    const f = await startedTrial(over, true, beforeEnd)
+    await pool.query('UPDATE subscriptions SET trial_ends_at=NULL,revision=revision+1 WHERE customer_id=$1', [f.customer])
     const first = (await pool.query('SELECT id FROM orders WHERE subscription_id=$1', [f.subscription])).rows[0].id
     await pool.query(`INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login,first_admin_user_id)
       VALUES($1,$2,$3,true,7)`, [f.customer, `${f.customer}@example.test`, `+9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`])
@@ -243,7 +251,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       .toEqual([{ state: 'applying', trial_ends_at: end }, { state: 'applying', trial_ends_at: end }])
     const activate = (await pool.query("SELECT id FROM orders WHERE subscription_id=$1 AND kind='change'", [f.subscription])).rows
     const events = await pool.query("SELECT action FROM audit_events WHERE subject=$1 AND action='trial.started'", [f.customer])
-    expect(events.rowCount).toBe(1)
+    expect(events.rowCount).toBe(STARTED_EVENTS_AFTER_ACTIVATION)
     expect(activate).toHaveLength(1)
     expect(await runJob(activate[0].id, async ({ job }) => {
       expect(job.authority.trial_ends_at).toBe(end)
@@ -271,7 +279,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     expect(await activateSignupTrial(pool, again)).toEqual({ state: 'failed', trial_ends_at: end })
     expect(await signupTrialActivation(pool, f.customer, '7')).toEqual({ state: 'failed', trial_ends_at: end })
     expect((await pool.query("SELECT 1 FROM orders WHERE subscription_id=$1 AND idempotency_key LIKE 'trial-bootstrap:%'", [f.subscription])).rowCount).toBe(1)
-    expect((await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='trial.started'", [f.customer])).rowCount).toBe(1)
+    expect((await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='trial.started'", [f.customer])).rowCount).toBe(STARTED_EVENTS_AFTER_ACTIVATION)
   })
 
   it('tells a sign-in that waited on the activating one that the trial policy is still applying', async () => {
@@ -292,7 +300,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     expect(await both).toEqual([{ state: 'applying', trial_ends_at: end }, { state: 'applying', trial_ends_at: end }])
     const events = await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='trial.started'", [f.customer])
     const bootstrap = await pool.query("SELECT 1 FROM orders WHERE subscription_id=$1 AND idempotency_key LIKE 'trial-bootstrap:%'", [f.subscription])
-    expect(events.rowCount).toBe(1)
+    expect(events.rowCount).toBe(STARTED_EVENTS_AFTER_ACTIVATION)
     expect(bootstrap.rowCount).toBe(1)
   })
 

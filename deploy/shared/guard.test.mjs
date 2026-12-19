@@ -151,18 +151,16 @@ test('remembered device cookies are scoped on both shared HTTP hops', async t =>
   }
 })
 
-test('invitation accept may write a remembered device and sealed session cookie on the external POST hop only', async t => {
+test('invitation accept never writes or reads a remembered device cookie, on any hop or method', async t => {
   const root = mkdtempSync(join(tmpdir(), 'liwan-guard-accept-device-'))
   const path = join(root, 'registry.json')
   writeFileSync(path, JSON.stringify(registry))
-  const device = 'liwan_device=founder-device-token-0123456789'
-  const validSession = 'session_id=' + codec.seal('founder-sid', targets[0])
+  const device = 'liwan_device=invited-device-token-0123456789'
   const calls = []
-  let replyCookies = [validSession + '; Path=/; HttpOnly; Secure; SameSite=Lax', device + '; Path=/; HttpOnly; Secure; SameSite=Lax']
   const backend = http.createServer((req, res) => {
     calls.push({ url: req.url, cookie: req.headers.cookie })
-    res.setHeader('set-cookie', replyCookies)
-    res.end(JSON.stringify({ login: 'founder@company.sa', signed_in: true }))
+    res.setHeader('set-cookie', [device + '; Path=/; HttpOnly; Secure; SameSite=Lax'])
+    res.end(JSON.stringify({ signed_in: false }))
   })
   const upstream = await listen(backend)
   const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream })
@@ -175,28 +173,16 @@ test('invitation accept may write a remembered device and sealed session cookie 
     'x-liwan-client-ip': '203.0.113.7',
     cookie: '__Host-' + device + '; other=value',
   }
-  const accepted = await call(url, '/api/invitations/accept', external, '{}')
-  assert.equal(accepted.status, 200)
-  assert.ok(!(calls.at(-1).cookie ?? '').includes('liwan_device='))
-  assert.ok(accepted.headers['set-cookie'].includes('__Host-' + validSession + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600'))
-  assert.ok(accepted.headers['set-cookie'].includes('__Host-' + device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
-
-  // A forged (unsealed) session_id is still dropped on /api/invitations/accept.
-  replyCookies = ['session_id=forged-raw-sid; Path=/; HttpOnly', device + '; Path=/; HttpOnly']
-  const forgedSession = await call(url, '/api/invitations/accept', external, '{}')
-  assert.equal(forgedSession.status, 200)
-  assert.ok(!(forgedSession.headers['set-cookie'] ?? []).some(cookie => cookie.includes('session_id=')))
-  assert.ok(forgedSession.headers['set-cookie'].includes('__Host-' + device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
-
-  // Trailing slash, GET, or internal hop never grants writeDevice on /api/invitations/accept.
-  replyCookies = [device + '; Path=/; HttpOnly']
+  const internal = { host: targets[0].host, 'content-type': 'application/json', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
   for (const [targetPath, headers, method, body] of [
+    ['/api/invitations/accept', external, 'POST', '{}'],
     ['/api/invitations/accept/', external, 'POST', '{}'],
     ['/api/invitations/accept', { host: targets[0].host }, 'GET', undefined],
-    ['/api/invitations/accept', { host: targets[0].host, 'content-type': 'application/json', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }, 'POST', '{}'],
+    ['/api/invitations/accept', internal, 'POST', '{}'],
   ]) {
     const res = await call(url, targetPath, headers, body, method)
-    assert.ok(!(res.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')))
+    assert.ok(!(res.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')), `${method} ${targetPath}`)
+    assert.ok(!(calls.at(-1).cookie ?? '').includes('liwan_device='), `${method} ${targetPath}`)
   }
 })
 
@@ -895,6 +881,24 @@ test('the common host serves the widget settings of the find-workspace page by P
   for (const [target, method] of [[path, 'GET'], [path, 'OPTIONS'], [path, 'PUT'], [`${path}?a=1`, 'POST'], [`${path}/x`, 'POST'], ['/api/commercial/public/human-check.json', 'POST']]) {
     assert.throws(() => prospectPlan(prospect(target, {}, method), 'app.liwan.test', token), undefined, `${method} ${target}`)
   }
+})
+
+test('the widget settings are served on the common host only: any other host never takes the prospect route, and an unknown host is refused', async t => {
+  const path = '/api/commercial/public/human-check'
+  assert.equal(prospectPlan(prospect(path, {}, 'POST', 'evil.test'), 'app.liwan.test', token), null)
+  assert.equal(prospectPlan(prospect(path, {}, 'POST', targets[0].host), 'app.liwan.test', token), null)
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-human-check-'))
+  const registryFile = join(root, 'registry.json')
+  writeFileSync(registryFile, JSON.stringify(registry))
+  const calls = []
+  const backend = http.createServer((req, res) => { calls.push(req.url); res.end('ok') })
+  const upstream = await listen(backend)
+  const guard = createGuard({ registryPath: registryFile, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, prospectHost: 'app.liwan.test' })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+  const res = await call(url, path, { host: 'evil.test', 'content-type': 'application/json' }, '{}')
+  assert.notEqual(res.status, 200)
+  assert.deepEqual(calls, [])
 })
 
 test('with release routing on, a restore host is refused instead of leased', async t => {

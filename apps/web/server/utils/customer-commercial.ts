@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { H3Event } from 'h3'
-import { publicHumanCheckSchema } from '@liwan/commercial-contracts'
+import { publicHumanCheckSchema, type PublicHumanCheck } from '@liwan/commercial-contracts'
 import { MeSchema } from '@liwan/contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { tenantRequest } from './tenantRequest'
@@ -434,17 +434,14 @@ export async function forwardWorkspaceLookup(event: H3Event): Promise<unknown> {
   return { ok: true }
 }
 
-/** `POST /api/commercial/public/human-check`: the widget settings the "find my workspace" page shows (site key and script address; the secret
- * never travels). Same trust path as the lookup: the prospect-host check with the shared proxy token and the same-origin check. The
- * control plane is asked with a fixed empty body, so nothing the visitor sent is forwarded. Without keys it answers unavailable, and so does this. */
-export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
-  const config = useRuntimeConfig(event) as CustomerConfig
-  const incoming = getRequestURL(event)
-  if (incoming.search || !HUMAN_CHECK_API.test(incoming.pathname) || !isProspectRequest({
-    host: getHeader(event, 'host'), proxyToken: getHeader(event, 'x-liwan-proxy-token'), pathname: incoming.pathname,
-  }, config)) fail(404, 'not_found', 'Not found')
-  setResponseHeader(event, 'cache-control', 'no-store')
-  if (getHeader(event, 'origin') !== new URL(config.customerCommercialPublicOrigin!).origin) fail(403, 'forbidden', 'Origin denied')
+const HUMAN_CHECK_CACHE_MS = 60_000
+let humanCheckCache: { at: number; settings: PublicHumanCheck } | null = null
+let humanCheckFetch: Promise<PublicHumanCheck> | null = null
+export function resetHumanCheckCacheForTests() { humanCheckCache = null; humanCheckFetch = null }
+
+/** Asks the control plane for the widget settings with a fixed empty body, so nothing the visitor sent is forwarded; the answer is checked
+ * against the contract, and anything else fails closed. */
+async function fetchHumanCheck(config: CustomerConfig): Promise<PublicHumanCheck> {
   const { key, issuer } = serviceSigning(config)
   const target = new URL('/v1/customer/public/human-check', customerControlBase(config))
   const signed = signServiceRequest({ method: 'POST', path: target.pathname, body: 'liwan-public-human-check:\n{}', actor: 'anonymous', anonymous: true, issuer, key })
@@ -458,6 +455,30 @@ export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
   const widget = response.ok ? publicHumanCheckSchema.safeParse(response._data) : null
   if (!widget?.success) fail(503, 'unavailable', 'Service unavailable')
   return widget.data
+}
+
+/** The settings are the same for every visitor, and the control plane spends one shared budget on each call: they are kept for a minute, only
+ * after a valid answer, and callers that arrive while one call is out wait for it instead of making their own. */
+function humanCheckSettings(config: CustomerConfig): Promise<PublicHumanCheck> {
+  if (humanCheckCache && Date.now() - humanCheckCache.at < HUMAN_CHECK_CACHE_MS) return Promise.resolve(humanCheckCache.settings)
+  humanCheckFetch ??= fetchHumanCheck(config)
+    .then(settings => { humanCheckCache = { at: Date.now(), settings }; return settings })
+    .finally(() => { humanCheckFetch = null })
+  return humanCheckFetch
+}
+
+/** `POST /api/commercial/public/human-check`: the widget settings the "find my workspace" page shows (site key and script address; the secret
+ * never travels). Same trust path as the lookup: the prospect-host check with the shared proxy token and the same-origin check. Without keys
+ * the control plane answers unavailable, and so does this. */
+export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
+  const config = useRuntimeConfig(event) as CustomerConfig
+  const incoming = getRequestURL(event)
+  if (incoming.search || !HUMAN_CHECK_API.test(incoming.pathname) || !isProspectRequest({
+    host: getHeader(event, 'host'), proxyToken: getHeader(event, 'x-liwan-proxy-token'), pathname: incoming.pathname,
+  }, config)) fail(404, 'not_found', 'Not found')
+  setResponseHeader(event, 'cache-control', 'no-store')
+  if (getHeader(event, 'origin') !== new URL(config.customerCommercialPublicOrigin!).origin) fail(403, 'forbidden', 'Origin denied')
+  return humanCheckSettings(config)
 }
 
 /** The edge (deploy/stack/Caddyfile) sets this from the client address on the invitation routes; the

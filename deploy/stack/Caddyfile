@@ -198,7 +198,7 @@
 				window 1m
 				ipv6_prefix 64
 			}
-			# The marketing site's contact form and the find-workspace page's widget settings (the control plane budgets each visitor again).
+			# The marketing site's contact form, and the widget settings the find-workspace page reads on the common host (the control plane budgets each visitor again).
 			zone liwan_public_site {
 				match {
 					path /api/commercial/public/*
