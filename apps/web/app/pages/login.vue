@@ -16,14 +16,14 @@ const { t } = useI18n()
 const { branding } = useBranding()
 const productName = computed(() => branding.value?.name ?? t('app.productName'))
 const route = useRoute()
-// `/find-workspace` is served only on the shared common host when commercial + public signup are enabled (see prospectHost.ts).
+// `/find-workspace` is served only on the shared common host when the commercial integration is enabled (see prospectHost.ts).
 // Resolved on the server from the configured `customerCommercialPublicOrigin` and transferred via `useState` so the client
 // never guesses a domain from `window.location` and receives no other server runtime config.
 const findWorkspaceHref = useState<string | null>('liwan:find-workspace-url', () => {
   if (!import.meta.server) return null
   if ((process.env.LIWAN_TENANCY_MODE ?? 'dedicated') !== 'shared') return null
   const config = useRuntimeConfig()
-  if (!flagEnabled(config.customerCommercialEnabled) || !flagEnabled(config.publicSignupEnabled)) return null
+  if (!flagEnabled(config.customerCommercialEnabled)) return null
   return findWorkspaceUrlFromOrigin(typeof config.customerCommercialPublicOrigin === 'string' ? config.customerCommercialPublicOrigin : '')
 })
 const { me, refresh } = useMe()

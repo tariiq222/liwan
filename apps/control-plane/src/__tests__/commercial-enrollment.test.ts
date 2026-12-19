@@ -185,7 +185,10 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     await sendWorkspaceDelayNotices(pool, { now: new Date(), mail })
     expect(notices()).toHaveLength(1)
     expect(notices()[0]).toMatchObject({ text: expect.stringContaining('LiwanOS') })
-    expect(notices()[0].text).toContain('عند أول دخول')
+    expect(notices()[0].text).toContain('بريد دعوة')
+    expect(notices()[0].text).toContain('invitation email')
+    expect(notices()[0].text).not.toContain('نسيت كلمة المرور')
+    expect(notices()[0].text).not.toContain('Forgot password')
     expect(notices()[0].text).not.toContain('تسليم المساحة')
     // The notice names the team handling it and the expected resolution window, and the vendor sees the failed order in attention.
     expect(notices()[0].text).toContain(WORKSPACE_RESOLUTION_WINDOW.ar)

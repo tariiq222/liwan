@@ -97,32 +97,19 @@ export function sessionCodec(keys, activeKid, now = () => Math.floor(Date.now() 
 }
 /**
  * The prospect origin belongs to no tenant. Only the listed public flows and built assets reach Nuxt.
- * Caddy replaces the signup client address with the socket peer. The guard is on the private network.
+ * Caddy sets the visitor address on the routes that need it, from the socket peer. The guard is on the private network.
  */
-const signupApi = /^\/api\/commercial\/signup\/(?:terms|offer|check-slug|check-email|start|resend|verify|complete|status|setup-draft)$/
-// The waiting page's "start a new signup": drops the handoff cookie on the common host; no control-plane route.
-const signupResetApi = /^\/api\/commercial\/signup-reset$/
-const signupHandoffPaths = new Set(['/api/commercial/signup/status', '/api/commercial/signup/setup-draft'])
-const SIGNUP_CLIENT_HEADER = 'x-liwan-signup-client'
-// The waiting page names its signup only through the HttpOnly cookie the `complete` answer set. The common host keeps no
-// session, so on the status and setup-draft calls alone that one pair is passed on and every other cookie is dropped.
-const signupCookiePair = /^__Host-liwan_signup=[A-Za-z0-9_.-]{1,300}$/
-function signupCookie(cookie) {
-  const pairs = (typeof cookie === 'string' ? cookie.split(';') : []).map(value => value.trim()).filter(value => signupCookiePair.test(value))
-  return pairs.length === 1 ? pairs[0] : undefined
-}
-// "Find my workspace" (the page, the common host's /login that leads to it, and its relay, which needs the visitor address).
+// "Find my workspace" (the page, the common host's /login that leads to it, its relay, which needs the visitor address, and the
+// widget settings the page reads, which need none).
 const findWorkspaceApi = '/api/invitations/find-workspace'
-// The marketing site's public pricing read and contact form (CORS preflight included); the form needs the visitor address like find-workspace.
-const publicPricingApi = '/api/commercial/public/pricing'
+const humanCheckApi = '/api/commercial/public/human-check'
+// The marketing site's contact form (CORS preflight included); the form needs the visitor address like find-workspace.
 const publicContactApi = '/api/commercial/public/contact'
 const prospectRoutes = [
-  [/^\/(?:payment-done|register|find-workspace|login)\/?$/, ['GET', 'HEAD']],
+  [/^\/(?:payment-done|find-workspace|login)\/?$/, ['GET', 'HEAD']],
   [/^\/api\/invitations\/find-workspace$/, ['POST']],
+  [/^\/api\/commercial\/public\/human-check$/, ['POST']],
   [/^\/api\/commercial\/payment-callback$/, ['GET', 'POST']],
-  [signupApi, ['POST']],
-  [signupResetApi, ['POST']],
-  [/^\/api\/commercial\/public\/pricing$/, ['GET']],
   [/^\/api\/commercial\/public\/contact$/, ['POST', 'OPTIONS']],
   [/^\/_nuxt\/[A-Za-z0-9._\-/]+$/, ['GET', 'HEAD']],
   [/^\/(?:fonts\/[A-Za-z0-9-]+\.woff2|favicon\.(?:ico|svg)|email\/(?:mark|sadu-tile)\.png)$/, ['GET', 'HEAD']],
@@ -136,7 +123,6 @@ export function prospectPlan(req, prospectHost, token) {
   const method = req.method ?? 'GET'
   if (url.pathname.includes('..') || !prospectRoutes.some(([pattern, methods]) => pattern.test(url.pathname) && methods.includes(method))) throw Error('forbidden_route')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
-  const signup = signupApi.test(url.pathname)
   const contact = url.pathname === publicContactApi
   const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (contact && method === 'POST')
   const headers = { ...req.headers }
@@ -146,14 +132,10 @@ export function prospectPlan(req, prospectHost, token) {
     if (forwardingHeader.test(key)) { delete headers[key]; continue }
     // Any other routing header the edge did not set for this route is a forgery: refused.
     // The contact form's preflight needs no address: one that arrives with it is dropped with the rest.
-    if (!browserHeaders.has(key) && !(signup && key === SIGNUP_CLIENT_HEADER) && !((addressed || contact) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
+    if (!browserHeaders.has(key) && !((addressed || contact) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
     delete headers[key]
   }
-  if (signup) {
-    const ip = req.headers[SIGNUP_CLIENT_HEADER]
-    if (url.search || typeof ip !== 'string' || !isIP(ip)) throw Error('forbidden_route')
-    headers[SIGNUP_CLIENT_HEADER] = ip
-  }
+  if (url.pathname === humanCheckApi && url.search) throw Error('forbidden_route')
   if (addressed) {
     const ip = req.headers[CLIENT_ADDRESS_HEADER]
     // The payment return names its attempt in the query; the other addressed routes take none.
@@ -161,10 +143,8 @@ export function prospectPlan(req, prospectHost, token) {
     headers[CLIENT_ADDRESS_HEADER] = ip
   }
   delete headers.authorization
-  // The waiting page resumes and saves its setup draft through the one HttpOnly cookie its own completion set; every other prospect request carries none.
-  const waiting = signupHandoffPaths.has(url.pathname) ? signupCookie(req.headers.cookie) : undefined
-  if (waiting) headers.cookie = waiting
-  else delete headers.cookie
+  // The common host keeps no session: no prospect request carries a cookie.
+  delete headers.cookie
   headers['x-liwan-proxy-token'] = token
   return { tenant: null, internal: false, odoo: false, prospect: true, headers, path: url.pathname + url.search, clearSession: false }
 }
@@ -457,7 +437,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     let releaseBody = () => {}
     // H3/radix accepts one trailing slash on these BFF routes. Bound the same aliases.
     const publicPath = p.path.split('?')[0].replace(/\/$/, '')
-    const publicBodyLimit = p.prospect && signupApi.test(publicPath) ? 4096 : p.internal ? undefined
+    const publicBodyLimit = p.prospect && publicPath === humanCheckApi ? 4096 : p.internal ? undefined
       : publicAuthBodyLimits[publicPath] ?? (publicPath.startsWith('/api/auth/') ? PUBLIC_AUTH_BODY_LIMIT : undefined)
     if ((p.odoo || publicBodyLimit !== undefined || p.path.startsWith('/api/auth/')) && !['GET', 'HEAD'].includes(req.method)) {
       try {

@@ -94,21 +94,21 @@ test('the guard image carries every module guard.mjs imports', () => {
   }
 })
 
-test('only the sign-up and find-workspace pages may load Cloudflare Turnstile, and only from its own origin', () => {
+test('only the find-workspace page may load Cloudflare Turnstile, and only from its own origin', () => {
   const origin = 'https://challenges.cloudflare.com'
   const other = applyDocumentHeaders({}, '/projects')['content-security-policy']
   assert.equal(other, DOCUMENT_SECURITY_HEADERS['content-security-policy'])
   assert.ok(!other.includes('cloudflare'))
-  for (const path of ['/register', '/register/', '/register?next=1', '/find-workspace', '/find-workspace/']) {
+  for (const path of ['/find-workspace', '/find-workspace/', '/find-workspace?next=1']) {
     const policy = applyDocumentHeaders({}, path)['content-security-policy']
     const directives = Object.fromEntries(policy.split('; ').map(d => [d.split(' ')[0], d.split(' ').slice(1)]))
     assert.deepEqual(directives['script-src'], ["'self'", origin, "'unsafe-inline'"])
     assert.deepEqual(directives['frame-src'], [origin])
     assert.deepEqual(directives['connect-src'], ["'self'", origin, 'wss:'])
-    // Nothing else changed: the register policy is the default one with those three directives swapped.
+    // Nothing else changed: the find-workspace policy is the default one with those three directives swapped.
     assert.equal(policy.replaceAll(` ${origin}`, '').replace('frame-src;', "frame-src 'none';"), DOCUMENT_SECURITY_HEADERS['content-security-policy'])
   }
-  for (const path of ['/register-other', '/find-workspace-other', '/login', '/find-workspace/x']) assert.equal(applyDocumentHeaders({}, path)['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'])
+  for (const path of ['/register', '/register/', '/register?next=1', '/find-workspace-other', '/login', '/find-workspace/x']) assert.equal(applyDocumentHeaders({}, path)['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'])
 })
 
 test('only the card payment page may call the payment provider API, and only through connect-src', () => {

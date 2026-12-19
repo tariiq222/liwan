@@ -8,7 +8,7 @@ final name exists only complete. A sealed template accepts no connection (``ALLO
 runtime role nothing: Odoo never lists it, serves it or runs its cron, and no session can block a clone.
 
 One implementation, two callers: the provision effect (``tools/shared_saas_lifecycle/odoo_effect.py``) builds the
-template when it is missing and clones it; the release command runs this file to build it ahead of the first sign-up
+template when it is missing and clones it; the release command runs this file to build it ahead of the first customer's workspace
 and to drop the templates of releases it no longer keeps::
 
     python3 -B deploy/release/tenant_template.py build --project P --compose-file F --env-file E \\
