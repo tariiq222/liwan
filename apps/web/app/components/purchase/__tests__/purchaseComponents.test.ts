@@ -3,11 +3,12 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Vue from 'vue'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
-import { PurchaseApprovalStateSchema, PurchaseBillingStatusSchema, PurchaseOrderSchema, PurchaseOrderStateSchema, PurchaseReceiptStateSchema, PurchaseReceiptStatusSchema } from '@liwan/contracts'
+import { PurchaseApprovalStateSchema, PurchaseBillingStatusSchema, PurchaseOrderListSchema, PurchaseOrderSchema, PurchaseOrderStateSchema, PurchaseReceiptStateSchema, PurchaseReceiptStatusSchema } from '@liwan/contracts'
 import * as purchaseReceiveDraft from '../../../composables/purchase/purchaseReceiveDraft'
 import * as purchaseErrors from '../../../composables/purchase/purchaseErrors'
 import ar from '../../../../i18n/locales/ar/purchase.json'
 import en from '../../../../i18n/locales/en/purchase.json'
+import * as purchaseStatus from '../purchaseStatus'
 import { PURCHASE_BILLING_TONE, PURCHASE_RECEIPT_STATE_TONE, PURCHASE_RECEIPT_TONE, PURCHASE_STATE_TONE, PURCHASE_APPROVAL_TONE } from '../purchaseStatus'
 
 const link = Vue.defineComponent({ inheritAttrs: false, props: ['to'], setup: (props, { attrs, slots }) => () => Vue.h('a', { href: typeof props.to === 'string' ? props.to : props.to.path, 'data-testid': attrs['data-testid'] }, slots.default?.()) })
@@ -27,25 +28,27 @@ flatten(ar.purchase, 'purchase')
 const modules = {
   '@liwan/ui/app/utils/formatDate': { formatDate: (day: string) => day.slice(0, 10) },
   '@/utils/formatCurrency': { formatCurrency: (amount: number, currency: string) => `${amount} ${currency}` },
+  './purchaseStatus': purchaseStatus,
 }
 const file = (name: string) => resolve(import.meta.dirname, `../${name}.vue`)
 const stubs = { NuxtLink: link, SharedStatusBadge: badge, SharedRecordSection: section, SharedPropertiesPanel: panel, SharedPropertyRow: row, SharedDataTable: table, UFormField: field, UInput: input }
 const fixture = (name: string) => JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../../../../packages/contracts/fixtures/purchase', `${name}.json`), 'utf8'))
 const order = PurchaseOrderSchema.parse(fixture('order-detail'))
-const partial = PurchaseOrderSchema.parse(fixture('order-receive'))
-const list = fixture('order-list') as { items: { id: number }[] }
+const pending = PurchaseOrderSchema.parse(fixture('order-detail'))
+const list = PurchaseOrderListSchema.parse(fixture('order-list'))
 
 describe('PurchaseOrderTable', () => {
   const render = (rows: unknown[]) => renderShared(file('PurchaseOrderTable'), { rows, loading: false, error: null, recordTo: (item: { id: number }) => `/purchase/${item.id}` }, {}, { hydrated: true, messages, stubs, modules })
 
   it('shows each order with its state, receipt and billing badges and its total', async () => {
     const html = await render(list.items.map(item => ({ ...item, original: item })))
-    expect(html).toContain('P00001')
-    expect(html).toContain(`data-badge="${ar.purchase.state.confirmed}"`)
-    expect(html).toContain(`data-badge="${ar.purchase.receiptStatus.partial}"`)
-    expect(html).toContain(`data-badge="${ar.purchase.billingStatus.none}"`)
-    expect(html).toContain('125 SAR')
-    expect(html).toContain('href="/purchase/1"')
+    const item = list.items[0]!
+    expect(html).toContain(item.number)
+    expect(html).toContain(`data-badge="${ar.purchase.state[item.state]}"`)
+    expect(html).toContain(`data-badge="${ar.purchase.receiptStatus[item.receipt_status]}"`)
+    expect(html).toContain(`data-badge="${ar.purchase.billingStatus[item.billing_status]}"`)
+    expect(html).toContain(`${item.amount_total} ${item.currency.name}`)
+    expect(html).toContain(`href="/purchase/${item.id}"`)
   })
 })
 
@@ -54,11 +57,11 @@ describe('PurchaseOrderLinesPanel', () => {
 
   it('shows each line with what was received and billed, and the total without a second untaxed row when they match', async () => {
     const html = await render(order)
-    expect(html).toContain('Paper A4')
+    expect(html).toContain(order.lines[0]!.description)
     expect(html).toContain('data-testid="purchase-record-line-0-progress"')
     expect(html).toContain('data-testid="purchase-total"')
     expect(html).not.toContain('data-testid="purchase-untaxed"')
-    expect(await render({ ...order, amount_total: 143.75 })).toContain('data-testid="purchase-untaxed"')
+    expect(await render({ ...order, amount_total: order.amount_untaxed + 10 })).toContain('data-testid="purchase-untaxed"')
   })
 
   it('says there are no lines', async () => {
@@ -71,9 +74,9 @@ describe('PurchaseOrderDetails', () => {
 
   it('shows the vendor and the receipts, and no approval panel for an order that never had one', async () => {
     const html = await render(order)
-    expect(html).toContain('Acme Supplies')
+    expect(html).toContain(order.vendor.name)
     expect(html).toContain('data-testid="purchase-receipts"')
-    expect(html).toContain('WH/IN/00004')
+    expect(html).toContain(order.receipts[0]!.name)
     expect(html).not.toContain('data-testid="purchase-approval"')
   })
 
@@ -107,14 +110,14 @@ describe('PurchaseReceivePanel', () => {
   })
 
   it('offers a quantity for each line with something left, starting at the whole remainder', async () => {
-    const html = await render(partial)
+    const html = await render(pending)
     expect(html).toContain('data-testid="purchase-receive-line-0"')
-    expect(html).toContain('value="6"')
+    expect(html).toContain(`value="${String(pending.lines[0]!.quantity)}"`)
     expect(html).toContain('data-testid="purchase-receive-submit"')
   })
 
   it('says nothing is left and turns the button off when every line is received', async () => {
-    const html = await render({ ...partial, lines: partial.lines.map(line => ({ ...line, received_quantity: line.quantity })) })
+    const html = await render({ ...pending, lines: pending.lines.map(line => ({ ...line, received_quantity: line.quantity })) })
     expect(html).toContain(ar.purchase.receive.nothingLeft)
     expect(html).not.toContain('data-testid="purchase-receive-line-0"')
     expect(html).toMatch(/data-testid="purchase-receive-submit"[^>]*disabled|disabled[^>]*data-testid="purchase-receive-submit"/)

@@ -5,7 +5,7 @@ import { PurchaseOrderCreateSchema, PurchaseOrderPatchSchema, PurchaseOrderSchem
 import { emptyPurchaseDraft, hasPurchaseDraftErrors, purchaseCreateBody, purchaseDraftFromOrder, purchaseLineAmount, purchaseLineWithProduct, purchasePatchBody, validatePurchaseDraft } from '../purchaseOrderDraft'
 
 const fixture = (name: string) => JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../../../../packages/contracts/fixtures/purchase', `${name}.json`), 'utf8'))
-const saved = PurchaseOrderSchema.parse({ ...fixture('order-detail'), state: 'draft', revision: 4 })
+const saved = PurchaseOrderSchema.parse({ ...fixture('order-detail'), lines: [fixture('order-detail').lines[0]], state: 'draft', revision: 4 })
 
 describe('the purchase order draft', () => {
   it('starts with one empty line and asks for a vendor and a product', () => {
@@ -34,10 +34,11 @@ describe('the purchase order draft', () => {
 
   it('reads a saved order back and patches it with the revision that was read', () => {
     const draft = purchaseDraftFromOrder(saved)
-    expect(draft).toMatchObject({ vendorId: 3, vendorName: 'Acme Supplies', expectedDate: '2026-12-10', vendorReference: 'INV-1' })
-    expect(draft.lines[0]).toMatchObject({ id: 1, productId: 2, quantity: '10', priceUnit: '12.5' })
+    const line = saved.lines[0]!
+    expect(draft).toMatchObject({ vendorId: saved.vendor.id, vendorName: saved.vendor.name, expectedDate: saved.expected_date, vendorReference: saved.vendor_reference ?? '' })
+    expect(draft.lines[0]).toMatchObject({ id: line.id, productId: line.product.id, quantity: String(line.quantity), priceUnit: String(line.unit_price) })
     const patch = purchasePatchBody(saved, { ...draft, vendorReference: '  ', expectedDate: null })
-    expect(patch).toEqual({ vendor_id: 3, expected_date: null, vendor_reference: null, note: '', lines: [{ id: 1, product_id: 2, quantity: 10, unit_price: 12.5 }], revision: 4 })
+    expect(patch).toEqual({ vendor_id: saved.vendor.id, expected_date: null, vendor_reference: null, note: '', lines: [{ id: line.id, product_id: line.product.id, quantity: line.quantity, unit_price: line.unit_price }], revision: saved.revision })
     expect(PurchaseOrderPatchSchema.parse(patch)).toEqual(patch)
   })
 
