@@ -138717,6 +138717,1659 @@
         ],
         "type": "object"
       },
+      "PurchaseApprovalDecisionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "approved",
+          "rejected"
+        ],
+        "type": "string"
+      },
+      "PurchaseApprovalStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "draft",
+          "pending",
+          "returned",
+          "rejected",
+          "withdrawn",
+          "done"
+        ],
+        "type": "string"
+      },
+      "PurchaseBillingStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "none",
+          "to_bill",
+          "billed"
+        ],
+        "type": "string"
+      },
+      "PurchaseCurrencySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "PurchaseErrorCodeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "forbidden",
+          "not_found",
+          "conflict",
+          "invalid",
+          "approval_required",
+          "approval_stale",
+          "approval_frozen",
+          "approval_process_missing",
+          "process_in_use",
+          "invalid_state",
+          "over_receipt",
+          "already_received",
+          "has_bills",
+          "product_not_purchasable",
+          "vendor_unavailable",
+          "pdf_unavailable"
+        ],
+        "type": "string"
+      },
+      "PurchaseErrorSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "forbidden",
+              "not_found",
+              "conflict",
+              "invalid",
+              "approval_required",
+              "approval_stale",
+              "approval_frozen",
+              "approval_process_missing",
+              "process_in_use",
+              "invalid_state",
+              "over_receipt",
+              "already_received",
+              "has_bills",
+              "product_not_purchasable",
+              "vendor_unavailable",
+              "pdf_unavailable"
+            ],
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderActionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderActionsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "cancel": {
+            "type": "boolean"
+          },
+          "confirm": {
+            "type": "boolean"
+          },
+          "edit": {
+            "type": "boolean"
+          },
+          "receive": {
+            "type": "boolean"
+          },
+          "reject": {
+            "type": "boolean"
+          },
+          "submit_approval": {
+            "type": "boolean"
+          },
+          "withdraw_approval": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit",
+          "submit_approval",
+          "withdraw_approval",
+          "approve",
+          "reject",
+          "confirm",
+          "cancel",
+          "receive"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderApprovalModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "off",
+          "always",
+          "above_threshold"
+        ],
+        "type": "string"
+      },
+      "PurchaseOrderApprovalSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "last_decision": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "comment": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "decided_at": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "decided_by": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "user_id": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "user_id"
+                    ],
+                    "type": "object"
+                  },
+                  "decision": {
+                    "enum": [
+                      "approved",
+                      "rejected"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "decision",
+                  "comment",
+                  "decided_by",
+                  "decided_at"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "draft",
+                  "pending",
+                  "returned",
+                  "rejected",
+                  "withdrawn",
+                  "done"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "required",
+          "state",
+          "request_id",
+          "last_decision"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "currency_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "expected_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "description": {
+                  "maxLength": 2000,
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "product_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "quantity": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000,
+                  "type": "number"
+                },
+                "unit_price": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "product_id",
+                "quantity"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "note": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "vendor_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "vendor_id"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderLineInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "product_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "quantity": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "type": "number"
+          },
+          "unit_price": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "billed_quantity": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "product": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "quantity": {
+            "type": "number"
+          },
+          "received_quantity": {
+            "type": "number"
+          },
+          "subtotal": {
+            "type": "number"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_price": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "product",
+          "description",
+          "quantity",
+          "unit",
+          "unit_price",
+          "subtotal",
+          "received_quantity",
+          "billed_quantity"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderListItemSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_total": {
+            "type": "number"
+          },
+          "amount_untaxed": {
+            "type": "number"
+          },
+          "billing_status": {
+            "enum": [
+              "none",
+              "to_bill",
+              "billed"
+            ],
+            "type": "string"
+          },
+          "currency": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "symbol"
+            ],
+            "type": "object"
+          },
+          "expected_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "number": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "order_date": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "receipt_status": {
+            "enum": [
+              "none",
+              "pending",
+              "partial",
+              "full"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "pending_approval",
+              "approved",
+              "confirmed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "vendor": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "vendor_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state",
+          "vendor",
+          "currency",
+          "order_date",
+          "expected_date",
+          "vendor_reference",
+          "amount_untaxed",
+          "amount_total",
+          "receipt_status",
+          "billing_status"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount_total": {
+                  "type": "number"
+                },
+                "amount_untaxed": {
+                  "type": "number"
+                },
+                "billing_status": {
+                  "enum": [
+                    "none",
+                    "to_bill",
+                    "billed"
+                  ],
+                  "type": "string"
+                },
+                "currency": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "symbol": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "symbol"
+                  ],
+                  "type": "object"
+                },
+                "expected_date": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "number": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "order_date": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "receipt_status": {
+                  "enum": [
+                    "none",
+                    "pending",
+                    "partial",
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "draft",
+                    "pending_approval",
+                    "approved",
+                    "confirmed",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                "vendor": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "vendor_reference": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "state",
+                "vendor",
+                "currency",
+                "order_date",
+                "expected_date",
+                "vendor_reference",
+                "amount_untaxed",
+                "amount_total",
+                "receipt_status",
+                "billing_status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "currency_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "expected_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "description": {
+                  "maxLength": 2000,
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "product_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "quantity": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000,
+                  "type": "number"
+                },
+                "unit_price": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "product_id",
+                "quantity"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "note": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "vendor_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderRejectSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "comment"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "additionalProperties": false,
+            "properties": {
+              "approve": {
+                "type": "boolean"
+              },
+              "cancel": {
+                "type": "boolean"
+              },
+              "confirm": {
+                "type": "boolean"
+              },
+              "edit": {
+                "type": "boolean"
+              },
+              "receive": {
+                "type": "boolean"
+              },
+              "reject": {
+                "type": "boolean"
+              },
+              "submit_approval": {
+                "type": "boolean"
+              },
+              "withdraw_approval": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "edit",
+              "submit_approval",
+              "withdraw_approval",
+              "approve",
+              "reject",
+              "confirm",
+              "cancel",
+              "receive"
+            ],
+            "type": "object"
+          },
+          "amount_total": {
+            "type": "number"
+          },
+          "amount_untaxed": {
+            "type": "number"
+          },
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "last_decision": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "comment": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "decided_at": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "decided_by": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "user_id": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "user_id"
+                        ],
+                        "type": "object"
+                      },
+                      "decision": {
+                        "enum": [
+                          "approved",
+                          "rejected"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "decision",
+                      "comment",
+                      "decided_by",
+                      "decided_at"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "request_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "state": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "draft",
+                      "pending",
+                      "returned",
+                      "rejected",
+                      "withdrawn",
+                      "done"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "required",
+              "state",
+              "request_id",
+              "last_decision"
+            ],
+            "type": "object"
+          },
+          "billing_status": {
+            "enum": [
+              "none",
+              "to_bill",
+              "billed"
+            ],
+            "type": "string"
+          },
+          "currency": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "symbol"
+            ],
+            "type": "object"
+          },
+          "expected_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "billed_quantity": {
+                  "type": "number"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "product": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "quantity": {
+                  "type": "number"
+                },
+                "received_quantity": {
+                  "type": "number"
+                },
+                "subtotal": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unit_price": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "product",
+                "description",
+                "quantity",
+                "unit",
+                "unit_price",
+                "subtotal",
+                "received_quantity",
+                "billed_quantity"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "note": {
+            "type": "string"
+          },
+          "number": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "order_date": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "receipt_status": {
+            "enum": [
+              "none",
+              "pending",
+              "partial",
+              "full"
+            ],
+            "type": "string"
+          },
+          "receipts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "received_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "expected",
+                    "received",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "state",
+                "received_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "pending_approval",
+              "approved",
+              "confirmed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "vendor": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
+          "vendor_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state",
+          "vendor",
+          "currency",
+          "order_date",
+          "expected_date",
+          "vendor_reference",
+          "amount_untaxed",
+          "amount_total",
+          "receipt_status",
+          "billing_status",
+          "note",
+          "lines",
+          "receipts",
+          "approval",
+          "actions",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "PurchaseOrderStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "draft",
+          "pending_approval",
+          "approved",
+          "confirmed",
+          "cancelled"
+        ],
+        "type": "string"
+      },
+      "PurchasePresetKeySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "services",
+          "trading",
+          "contracting",
+          "import_distribution"
+        ],
+        "type": "string"
+      },
+      "PurchaseReceiptModeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "manual"
+        ],
+        "type": "string"
+      },
+      "PurchaseReceiptSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "received_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "expected",
+              "received",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "received_at"
+        ],
+        "type": "object"
+      },
+      "PurchaseReceiptStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "expected",
+          "received",
+          "cancelled"
+        ],
+        "type": "string"
+      },
+      "PurchaseReceiptStatusSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "none",
+          "pending",
+          "partial",
+          "full"
+        ],
+        "type": "string"
+      },
+      "PurchaseReceiveLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "line_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "quantity": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "type": "number"
+          }
+        },
+        "required": [
+          "line_id",
+          "quantity"
+        ],
+        "type": "object"
+      },
+      "PurchaseReceiveSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "line_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "quantity": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "line_id",
+                "quantity"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lines",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "PurchaseSettingsApprovalSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "process": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ready": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "process",
+          "ready"
+        ],
+        "type": "object"
+      },
+      "PurchaseSettingsPatchSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "order_approval": {
+            "enum": [
+              "off",
+              "always",
+              "above_threshold"
+            ],
+            "type": "string"
+          },
+          "order_threshold": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "receipt_mode": {
+            "enum": [
+              "manual"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "PurchaseSettingsPresetListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "enum": [
+                    "services",
+                    "trading",
+                    "contracting",
+                    "import_distribution"
+                  ],
+                  "type": "string"
+                },
+                "matches": {
+                  "type": "boolean"
+                },
+                "values": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "receipt_mode": {
+                      "enum": [
+                        "manual"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "key",
+                "values",
+                "matches"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "PurchaseSettingsPresetSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "enum": [
+              "services",
+              "trading",
+              "contracting",
+              "import_distribution"
+            ],
+            "type": "string"
+          },
+          "matches": {
+            "type": "boolean"
+          },
+          "values": {
+            "additionalProperties": false,
+            "properties": {
+              "receipt_mode": {
+                "enum": [
+                  "manual"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "values",
+          "matches"
+        ],
+        "type": "object"
+      },
+      "PurchaseSettingsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "process": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ready": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "process",
+              "ready"
+            ],
+            "type": "object"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "currency": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "symbol"
+            ],
+            "type": "object"
+          },
+          "order_approval": {
+            "enum": [
+              "off",
+              "always",
+              "above_threshold"
+            ],
+            "type": "string"
+          },
+          "order_threshold": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "receipt_mode": {
+            "enum": [
+              "manual"
+            ],
+            "type": "string"
+          },
+          "receipt_mode_effective": {
+            "enum": [
+              "manual"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_approval",
+          "order_threshold",
+          "currency",
+          "receipt_mode",
+          "receipt_mode_effective",
+          "approval",
+          "revision",
+          "can_manage"
+        ],
+        "type": "object"
+      },
       "RefSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -212454,6 +214107,769 @@
         }
       }
     },
+    "/api/v1/purchase/orders": {
+      "get": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.list_orders.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_orders",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_orders",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.create_order.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}": {
+      "get": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.get_order.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_order",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.update_order.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "update_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "update_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/approval/approve": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseApprovalController.approve_order.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "approve_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseApprovalController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "approve_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/approval/reject": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseApprovalController.reject_order.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "reject_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseApprovalController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "reject_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/approval/withdraw": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseApprovalController.withdraw_approval.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "withdraw_approval",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseApprovalController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "withdraw_approval",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/cancel": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.cancel_order.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "cancel_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "cancel_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/confirm": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.confirm_order.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "confirm_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "confirm_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/pdf": {
+      "get": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.order_pdf.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The bilingual purchase order report of a readable order (``?lang=ar|en``), rendered as the caller.",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "order_pdf",
+          "readonly": true,
+          "route_type": "http"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/receive": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseOrdersController.receive_order.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "receive_order",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseOrdersController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "receive_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/orders/{order_id}/submit-approval": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseApprovalController.submit_approval.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "submit_approval",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseApprovalController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "submit_approval",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/settings": {
+      "get": {
+        "operationId": "liwan_purchase.PurchaseSettingsController.read_settings.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "read_settings",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseSettingsController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_settings",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "patch": {
+        "operationId": "liwan_purchase.PurchaseSettingsController.write_settings.patch",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "write_settings",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseSettingsController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "write_settings",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/settings/approval/default-process": {
+      "post": {
+        "operationId": "liwan_purchase.PurchaseApprovalController.create_default_process.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_default_process",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseApprovalController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "create_default_process",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/purchase/settings/presets": {
+      "get": {
+        "operationId": "liwan_purchase.PurchaseSettingsController.read_presets.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The sector presets: structured values the caller applies with an ordinary ``PATCH /settings``.",
+        "tags": [
+          "liwan_purchase"
+        ],
+        "x-liwan": {
+          "addon": "liwan_purchase",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "purchase",
+          "controller": "PurchaseSettingsController",
+          "feature_keys": [
+            "purchase.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_presets",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/reports/projects/analytics": {
       "get": {
         "operationId": "liwan_pmo.ProjectReportsController.project_dashboard_analytics.get",
@@ -218095,6 +220511,7 @@
     "liwan_pmo",
     "liwan_products",
     "liwan_products_account",
+    "liwan_purchase",
     "liwan_sales",
     "liwan_sales_crm",
     "liwan_sales_finance",

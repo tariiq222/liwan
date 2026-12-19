@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Stock Purchase gives every holder of its user group (implied by purchase.orders.read) the whole of the orders of all
+         the user's companies, and read, write, create and delete alike. These group rules narrow that to what the
+         capabilities hold in each company, because capability groups are a union over the user's companies and the stock
+         multi-company rule has no notion of an operation:
+         - read: the companies where the user holds purchase.orders.read;
+         - write: the companies where they hold purchase.orders.manage, .approve or purchase.receipts.manage (the receiver
+           and the approver leave chatter on the order, which is a write); order lines are written where they hold manage or
+           purchase.receipts.manage, never by an approver alone;
+         - create and delete: the companies where they hold purchase.orders.manage.
+         Users outside the capability group (the accountant who reads a bill's order) keep the stock rules alone.
+         models/res_users.py holds the company sets. -->
+    <record id="rule_purchase_order_read" model="ir.rule">
+        <field name="name">liwan Purchase orders: the companies where the user reads (read)</field>
+        <field name="model_id" ref="purchase.model_purchase_order"/>
+        <field name="groups" eval="[Command.link(ref('group_cap_purchase_orders_read'))]"/>
+        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_read_company_ids.ids)]</field>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+    </record>
+    <record id="rule_purchase_order_write" model="ir.rule">
+        <field name="name">liwan Purchase orders: the companies where the user acts on an order (write)</field>
+        <field name="model_id" ref="purchase.model_purchase_order"/>
+        <field name="groups" eval="[Command.link(ref('group_cap_purchase_orders_read'))]"/>
+        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_write_company_ids.ids)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+    </record>
+    <record id="rule_purchase_order_manage" model="ir.rule">
+        <field name="name">liwan Purchase orders: the companies where the user buys (create, delete)</field>
+        <field name="model_id" ref="purchase.model_purchase_order"/>
+        <field name="groups" eval="[Command.link(ref('group_cap_purchase_orders_read'))]"/>
+        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_manage_company_ids.ids)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="rule_purchase_order_line_read" model="ir.rule">
+        <field name="name">liwan Purchase order lines: the companies where the user reads (read)</field>
+        <field name="model_id" ref="purchase.model_purchase_order_line"/>
+        <field name="groups" eval="[Command.link(ref('group_cap_purchase_orders_read'))]"/>
+        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_read_company_ids.ids)]</field>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+    </record>
+    <record id="rule_purchase_order_line_write" model="ir.rule">
+        <field name="name">liwan Purchase order lines: the companies where the user buys or receives (write)</field>
+        <field name="model_id" ref="purchase.model_purchase_order_line"/>
+        <field name="groups" eval="[Command.link(ref('group_cap_purchase_orders_read'))]"/>
+        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_line_write_company_ids.ids)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+    </record>
+    <record id="rule_purchase_order_line_manage" model="ir.rule">
+        <field name="name">liwan Purchase order lines: the companies where the user buys (create, delete)</field>
+        <field name="model_id" ref="purchase.model_purchase_order_line"/>
+        <field name="groups" eval="[Command.link(ref('group_cap_purchase_orders_read'))]"/>
+        <field name="domain_force">[('company_id', 'in', user.liwan_purchase_manage_company_ids.ids)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <!-- Stock Purchase gives its user group (implied by purchase.orders.read) a read ACL on the analytic items, and no
+         rule of its own: analytic group rules are ORed per user, so a buyer who is also a project reader would lose
+         every item outside the project cost centers the moment liwan_pmo_finance's reader rule exists. The accountant
+         groups keep their own allow-all rule in stock account; this is the same floor for the purchase user. -->
+    <record id="rule_analytic_line_purchase_user_all" model="ir.rule">
+        <field name="name">liwan Purchase: purchase users keep every analytic item</field>
+        <field name="model_id" ref="analytic.model_account_analytic_line"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[Command.link(ref('purchase.group_purchase_user'))]"/>
+    </record>
+</odoo>
