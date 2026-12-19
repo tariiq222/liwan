@@ -71,4 +71,14 @@
         <field name="perm_create" eval="True"/>
         <field name="perm_unlink" eval="True"/>
     </record>
+    <!-- Stock Purchase gives its user group (implied by purchase.orders.read) a read ACL on the analytic items, and no
+         rule of its own: analytic group rules are ORed per user, so a buyer who is also a project reader would lose
+         every item outside the project cost centers the moment liwan_pmo_finance's reader rule exists. The accountant
+         groups keep their own allow-all rule in stock account; this is the same floor for the purchase user. -->
+    <record id="rule_analytic_line_purchase_user_all" model="ir.rule">
+        <field name="name">liwan Purchase: purchase users keep every analytic item</field>
+        <field name="model_id" ref="analytic.model_account_analytic_line"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[Command.link(ref('purchase.group_purchase_user'))]"/>
+    </record>
 </odoo>

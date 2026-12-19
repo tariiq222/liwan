@@ -233,6 +233,8 @@ test('a limit that is not an amount is refused before sending', async ({ page })
   await openSettings(page)
   await chooseOption(approvalCard(page), /اعتماد ما يتجاوز حدًّا/)
   await thresholdInput(page).fill('abc')
+  // The shared money field shows its validation once the reader leaves the field (payments settings do the same).
+  await thresholdInput(page).blur()
   await expect(page.getByTestId('purchase-order-threshold')).toContainText('اكتب مبلغًا صحيحًا لا يقل عن صفر.')
   await saveButton(page).click()
   expect(patches).toHaveLength(0)
