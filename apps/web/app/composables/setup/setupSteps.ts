@@ -1,7 +1,7 @@
 // Relative imports: unit-tested directly under plain vitest.
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
-import { isRootCompanySession } from '../../utils/customerCapabilities'
+import { isRootCompanySession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import { hasFeature } from '../../modules/registry'
 
 /** Path of the wizard and the capability that opens it (the server's `settings.company.manage`, on the root company). */
@@ -12,17 +12,44 @@ interface SetupTarget { to: string; path: string; capability?: string; feature?:
 const TARGETS: Record<SetupStepKey, SetupTarget> = {
   company: { to: '/settings/company', path: '/settings/company', capability: 'settings.company.read' },
   apps: { to: '/apps', path: '/apps' },
+  capacity: { to: '/subscription/change', path: '/subscription/change' },
   access: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
   team: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
   channels: { to: '/settings/apps/inbox?tab=channels#channels', path: '/settings/apps/inbox', capability: 'inbox.channels.manage', feature: 'inbox.enabled' },
   contacts: { to: '/customers', path: '/customers', capability: 'customers.read', feature: 'customers.enabled' },
 }
 
+/** Lucide icon for each setup step, shared between the welcome view and the step rail. */
+export const SETUP_STEP_ICONS: Record<SetupStepKey, string> = {
+  company: 'i-lucide-building-2',
+  apps: 'i-lucide-layout-grid',
+  capacity: 'i-lucide-sliders-horizontal',
+  access: 'i-lucide-shield-check',
+  team: 'i-lucide-users',
+  channels: 'i-lucide-message-square',
+  contacts: 'i-lucide-contact',
+}
+
 /** `open`: link to the page; `feature`: the tenant's plan does not include its application; `permission`: this user cannot open it. */
 export type SetupTargetAccess = { kind: 'open'; to: string } | { kind: 'feature' | 'permission' }
 
-export function setupTargetAccess(identity: AccessIdentity, key: SetupStepKey): SetupTargetAccess {
+export interface SetupTargetAccessOptions {
+  /** Whether commercial SaaS billing is active for this runtime and tenant. Pass `false` in `non_saas` (Rule R8). */
+  commercialEnabled?: boolean
+}
+
+export function setupTargetAccess(
+  identity: AccessIdentity,
+  key: SetupStepKey,
+  options?: SetupTargetAccessOptions,
+): SetupTargetAccess {
   const target = TARGETS[key]
+  if (key === 'capacity') {
+    if (options?.commercialEnabled === false) return { kind: 'feature' }
+    const canManageBilling = isRootCompanySession(identity)
+      && sessionCustomerCapabilities(identity).includes('subscription.manage')
+    return canManageBilling ? { kind: 'open', to: target.to } : { kind: 'permission' }
+  }
   const reachable = target.capability ? canReach(identity, target.capability, target.path, target.feature) : canReachPath(identity, target.path)
   if (reachable) return { kind: 'open', to: target.to }
   return { kind: hasFeature(identity, target.feature ?? null) ? 'permission' : 'feature' }
@@ -32,9 +59,14 @@ export function setupTargetAccess(identity: AccessIdentity, key: SetupStepKey): 
 export const handledSteps = (progress: SetupProgress): number => progress.steps.filter(step => step.outcome !== null).length
 export const SETUP_STEP_COUNT = SETUP_STEP_KEYS.length
 
+/** First step without an outcome yet, or null when all steps have been handled. */
+export function firstOpenStep(progress: SetupProgress | undefined): SetupStepKey | null {
+  return progress?.steps.find(step => step.outcome === null)?.key ?? null
+}
+
 /** The wizard belongs to the root company: a branch session never uses it, whatever it holds. */
 export const isBranchSession = (identity: AccessIdentity): boolean => !isRootCompanySession(identity)
 
-/** The home card shows while the wizard is open, the session is in the root company and the user may use its route. */
+/** The setup bar and wizard show while the wizard is open, the session is in the root company and the user may use its route. */
 export const canUseSetup = (identity: AccessIdentity): boolean => !isBranchSession(identity) && canReachPath(identity, SETUP_PATH)
 export const setupIsOpen = (progress: SetupProgress | undefined): progress is SetupProgress => progress !== undefined && progress.closed_at === null

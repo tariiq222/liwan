@@ -22,7 +22,6 @@ async function render({ cards = [{ id: 'tasks' }] as Array<{ id: string }>, capa
       '@/components/home/HomeAssistantBanner.vue': { __esModule: true, default: Marker('banner') },
       '@/components/home/HomeIndicators.vue': { __esModule: true, default: Marker('indicators') },
       '@/components/home/HomeFocus.vue': { __esModule: true, default: Marker('focus') },
-      '@/components/setup/SetupHomeCard.vue': { __esModule: true, default: Marker('setup-card') },
       '@/components/home/HomeApps.vue': { __esModule: true, default: Marker('home-apps') },
       '@/composables/useAppCards': { useAppCards: () => ({ cards: Vue.computed(() => cards) }) },
       '@/utils/accessPolicy': { postLoginPath: () => '/login' },
@@ -48,9 +47,9 @@ describe('home page', () => {
     expect((usePageHeader.mock.calls[0] as unknown as [() => string])[0]()).toBe('يومي')
   })
 
-  it('has no quick-action pills, no suggestions card and no separate applications link', async () => {
+  it('has no quick-action pills, no setup home card, no suggestions card and no separate applications link', async () => {
     const { html } = await render()
-    for (const gone of ['home-quick-actions', 'home-services', 'home-assistant-suggestions', 'home-all-apps', 'href="/apps"']) expect(html).not.toContain(gone)
+    for (const gone of ['setup-home-card', 'home-quick-actions', 'home-services', 'home-assistant-suggestions', 'home-all-apps', 'href="/apps"']) expect(html).not.toContain(gone)
   })
 
   it('with no reachable application, explains it and links to the account page', async () => {

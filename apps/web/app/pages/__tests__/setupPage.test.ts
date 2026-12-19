@@ -52,9 +52,10 @@ const SetupStepItemStub = Vue.defineComponent({
 const messages = {
   'app.productName': 'ليوان',
   'setup.title': 'إعداد ليوان',
-  'setup.description': 'ست خطوات قصيرة',
+  'setup.description': 'سبع خطوات قصيرة',
   'setup.progress': '{done} من {total} خطوات',
   'setup.progressLabel': 'تقدّم الإعداد',
+  'setup.actions.openInteractive': 'افتح المعالج التفاعلي',
   'setup.actions.finish': 'إنهاء الإعداد',
   'setup.actions.finishAndGoHome': 'إنهاء الإعداد والانتقال إلى يومي',
   'setup.actions.reopenWizard': 'إعادة فتح الإعداد',
@@ -115,29 +116,32 @@ async function renderPage(opts: {
       '@/components/setup/SetupStepItem.vue': { __esModule: true, default: SetupStepItemStub },
       '@/composables/setup/setupSteps': setupSteps,
       '@/composables/setup/useSetupProgress': { useSetupProgress, useChangeSetupProgress },
+      '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }), isSetupSaas: () => true },
     },
   })
   return { html, usePageHeader, useHead, navigateTo, useSetupProgress, mutate }
 }
 
 describe('setup page', () => {
-  it('sets page header and document title and renders all 6 steps indexed 1..6', async () => {
-    const { html, usePageHeader, useHead } = await renderPage({ progress: makeProgress(['done', 'skipped', null, null, null, null]) })
+  it('sets page header and document title and renders all 7 steps indexed 1..7', async () => {
+    const { html, usePageHeader, useHead } = await renderPage({ progress: makeProgress(['done', 'skipped', null, null, null, null, null]) })
     expect((usePageHeader.mock.calls[0] as [() => string])[0]()).toBe('إعداد ليوان')
     expect((useHead.mock.calls[0] as [() => { title: string }])[0]()).toEqual({ title: 'إعداد ليوان — ليوان' })
-    expect(html).toContain('2 من 6 خطوات')
+    expect(html).toContain('2 من 7 خطوات')
     expect(html).toContain('data-testid="step-stub-company" data-index="1"')
     expect(html).toContain('data-testid="step-stub-apps" data-index="2"')
-    expect(html).toContain('data-testid="step-stub-access" data-index="3"')
-    expect(html).toContain('data-testid="step-stub-team" data-index="4"')
-    expect(html).toContain('data-testid="step-stub-channels" data-index="5"')
-    expect(html).toContain('data-testid="step-stub-contacts" data-index="6"')
+    expect(html).toContain('data-testid="step-stub-capacity" data-index="3"')
+    expect(html).toContain('data-testid="step-stub-access" data-index="4"')
+    expect(html).toContain('data-testid="step-stub-team" data-index="5"')
+    expect(html).toContain('data-testid="step-stub-channels" data-index="6"')
+    expect(html).toContain('data-testid="step-stub-contacts" data-index="7"')
+    expect(html).toContain('data-testid="setup-open-wizard"')
     expect(html).not.toContain('setup-complete')
     expect(html).not.toContain('setup-closed')
   })
 
-  it('shows the completion alert with finish-and-go-home CTA when all 6 steps are handled while open', async () => {
-    const { html } = await renderPage({ progress: makeProgress(['done', 'skipped', 'done', 'done', 'done', 'done']) })
+  it('shows the completion alert with finish-and-go-home CTA when all 7 steps are handled while open', async () => {
+    const { html } = await renderPage({ progress: makeProgress(['done', 'skipped', 'done', 'done', 'done', 'done', 'done']) })
     expect(html).toContain('data-testid="setup-complete"')
     expect(html).toContain('اكتملت جميع خطوات الإعداد')
     expect(html).toContain('data-testid="setup-finish-home"')
@@ -145,11 +149,12 @@ describe('setup page', () => {
   })
 
   it('shows the closed state with a Today link and disables step mutations while closed', async () => {
-    const { html } = await renderPage({ progress: makeProgress(['done', null, null, null, null, null], '2026-11-20T10:00:00Z') })
+    const { html } = await renderPage({ progress: makeProgress(['done', null, null, null, null, null, null], '2026-11-20T10:00:00Z') })
     expect(html).toContain('data-testid="setup-closed"')
     expect(html).toContain('data-testid="setup-closed-home"')
     expect(html).toMatch(/href="\/"[^>]*>الانتقال إلى يومي/)
     expect(html).toContain('data-testid="step-stub-company" data-index="1" data-disabled="true"')
+    expect(html).not.toContain('data-testid="setup-open-wizard"')
     expect(html).not.toContain('data-testid="setup-complete"')
   })
 
@@ -201,7 +206,7 @@ describe('setup page', () => {
         return Vue.h('li', { 'data-testid': `step-stub-${props.stepKey}` })
       },
     })
-    const progress = Vue.ref(makeProgress(['done', 'done', 'done', 'done', 'done', 'done']))
+    const progress = Vue.ref(makeProgress(['done', 'done', 'done', 'done', 'done', 'done', 'done']))
     const comp = loadShared(file, {
       messages,
       stubs: { ...DEFAULT_STUBS, UButton: CapturingButton, SharedPageContainer, SharedPageHeader, SharedPageState, SharedEmptyState, SharedProgress },
@@ -214,6 +219,7 @@ describe('setup page', () => {
       modules: {
         '@/components/setup/SetupStepItem.vue': { __esModule: true, default: CapturingStep },
         '@/composables/setup/setupSteps': setupSteps,
+        '@/composables/setup/useSetupWizard': { useSetupWizard: () => ({ openWizard: vi.fn() }), isSetupSaas: () => true },
         '@/composables/setup/useSetupProgress': {
           useSetupProgress: () => ({ data: progress, isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
           useChangeSetupProgress: () => ({

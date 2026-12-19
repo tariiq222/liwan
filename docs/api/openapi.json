@@ -144680,6 +144680,7 @@
                 "enum": [
                   "company",
                   "apps",
+                  "capacity",
                   "access",
                   "team",
                   "channels",
@@ -144729,6 +144730,7 @@
                   "enum": [
                     "company",
                     "apps",
+                    "capacity",
                     "access",
                     "team",
                     "channels",
@@ -144790,8 +144792,8 @@
               ],
               "type": "object"
             },
-            "maxItems": 6,
-            "minItems": 6,
+            "maxItems": 7,
+            "minItems": 7,
             "type": "array"
           }
         },
@@ -144807,6 +144809,7 @@
         "enum": [
           "company",
           "apps",
+          "capacity",
           "access",
           "team",
           "channels",
@@ -144822,6 +144825,7 @@
             "enum": [
               "company",
               "apps",
+              "capacity",
               "access",
               "team",
               "channels",
