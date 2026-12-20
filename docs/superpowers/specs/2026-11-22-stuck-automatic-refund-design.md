@@ -1,5 +1,7 @@
 # Release a stuck automatic refund from the vendor console
 
+> Status note, 2026-12-19: implemented on `main` (`apps/control-plane/src/commercial/stuck-refund.ts` with the vendor-console actions); the branch `cp-audit-decisions` no longer exists. The "not built" line below is historical.
+
 > Design. Status: the owner approved building it and took the decisions of section 4 on 2026-11-22; not built.
 > Paths are under `apps/control-plane/src/commercial/` unless noted. The study read code only; nothing was run.
 

@@ -1,5 +1,7 @@
 # Phase 2 — The 14-day trial, its counter, and its enforcement
 
+> Status (2026-12-19): implemented in the control plane on `main` — the trial order path, expiry dunning and suspension are in `apps/control-plane/src/commercial/` (`trial.ts`, `trial-expiry.ts`, `suspension.ts`). The body below is the original plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A customer starts a 14-day trial from `/subscription` with no payment method, receives the applications it chose, sees the days remaining, gets a warning before the end, and is moved to `past_due` — then `suspended` in Odoo — when it does not pay.

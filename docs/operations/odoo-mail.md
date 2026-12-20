@@ -11,8 +11,8 @@ All of it goes through `ir.mail_server.send_email`, so one server-wide SMTP sett
 
 | Mail | Code | At launch |
 | --- | --- | --- |
-| Sign-in code by email | `liwan_core/models/sms_gateway.py:93` -> `account_mail.py:64` | Yes. The only other channel is SMS, and a user without a verified phone gets email |
-| Invitation and password-reset links | `liwan_core/models/access_service.py:798` -> `account_mail.py:41` | Yes |
+| Sign-in code by email | `liwan_core/models/sms_gateway.py:93` -> `account_mail.py:175` (`_liwan_send_code`) | Yes. The only other channel is SMS, and a user without a verified phone gets email |
+| Invitation and password-reset links | `liwan_core/models/access_service.py:855` (`_liwan_send_link`) -> `account_mail.py:39` (`_invite`) | Yes |
 | Storage warnings at 80% and 95% | `liwan_notify/models/storage_limit_notification.py:124` -> `notify_mail.py:21` | Yes |
 | Final payslip | `liwan_hr/models/hr_payslip.py:244` (`mail.mail`, queued by Odoo's mail cron) | Yes. Payroll is a section of the HR application `liwan_hr` (owner decision 2026-10-19, see `AGENTS.md`) |
 

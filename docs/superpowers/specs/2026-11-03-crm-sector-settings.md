@@ -1,5 +1,7 @@
 # إعدادات CRM قطاعية — 2026-11-03
 
+> **ملاحظة حالة 2026-12-19:** الفرع `crm-sector-settings` حُذف بعد دمج عمله في `main` (تحقق من فروع `origin` في 2026-12-19)؛ الإعدادات القطاعية للـ CRM منفّذة في `main` اليوم والنص أدناه يصفها تاريخيًا.
+
 الحالة: منفّذ ومختبر محليًا على الفرع `crm-sector-settings` (جُمع من `codex/crm-sector-settings` و`codex/crm-sale-path-tests` و`codex/docs-crm-register-truth`).
 
 ## الهدف

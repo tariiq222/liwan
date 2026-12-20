@@ -1,5 +1,7 @@
 # HR Saudi payroll linked to Finance — design
 
+> Status note, 2026-12-19: the owner approved payroll on 2026-10-19 (recorded in [AGENTS.md](../../../AGENTS.md)), superseding the "draft for owner approval" line below, and the payroll phase is implemented in `odoo-addons/liwan_hr/` (dedicated `hr.payroll.*` capabilities, the `hr.payroll` sub-feature, payroll migrations). This note changes no gate and no decision in the document.
+
 Date: 2026-10-20. Status: draft for owner approval. This is the payroll phase (phase 4) of
 [HR and Finance for the Saudi market](2026-10-18-hr-and-finance-saudi-design.md) and the
 "separately scoped request" for payroll that AGENTS.md requires. It does not change any

@@ -1,5 +1,7 @@
 # LiwanOS AI prepaid balance, free allowance, task router and conversation cost
 
+> Status note, 2026-12-19: the tenant prepaid balance lives in `odoo-addons/liwan_ai/models/ai_balance.py` and the control-plane CP ledger in `apps/control-plane/src/commercial/ai-ledger.ts`, so the "Nothing here is implemented in any branch" line below is historical. The customer top-up purchase page is not present on `main` as of 2026-12-19 (`AiLimitNotice` states the balance/top-up has no control on a customer page yet); the `subscription/ai.vue` path below is historical.
+
 Status: owner decisions taken in discussion on 2026-11-10 and reviewed against the code the same day. The owner first chose four fixed message plans, then replaced them with a prepaid balance charged at provider cost plus a margin; this document describes only the final model. Nothing here is implemented in any branch. Cost figures in §4 are one local measurement plus estimates, and each is marked.
 
 Builds on: [2026-11-04 LiwanOS AI agents](2026-11-04-liwan-ai-agents-design.md). It replaces that spec's monthly limits (§6.8) and its deferred model routing (§6.14); see §9.
@@ -114,7 +116,7 @@ Consequences for the design:
 - The vendor sets the top-up amounts on offer and a minimum (at launch: 25, 50, 100, 250 and 500 SAR, minimum 25). The customer pays in SAR.
 - Unused balance does not expire while the tenant is active. A top-up is refunded only inside the existing 14-day refund window and only if none of it was used (D13).
 - On payment, the control plane adds the amount to the customer's cumulative granted total and delivers the new total to the tenant with the entitlement. A refunded top-up lowers the total.
-- Purchase page: `apps/web/app/pages/subscription/ai.vue`, the only location rule R5 allows for customer commerce. `/ai`, the AI settings page and the stopped notice link to it and import nothing commercial.
+- Purchase page (not built on `main` as of 2026-12-19): `apps/web/app/pages/subscription/ai.vue`, the only location rule R5 allows for customer commerce. `/ai`, the AI settings page and the stopped notice link to it and import nothing commercial.
 - A tenant with no paid subscription buys through a zero-priced base plan revision. Slice 7 tests a top-up as the first order on such a tenant, including the rule that a paid first order needs a reachable manager.
 - The free and trial allowances and the margin are vendor-level settings, not plan-revision fields, because a renewal reuses the pinned revision and they must be changeable for every tenant.
 

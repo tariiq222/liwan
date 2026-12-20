@@ -1,5 +1,7 @@
 # PMO: closing the PMI/PMBOK gaps — master plan
 
+> Status (2026-12-19): phases 3 (change control), 4 (baselines) and 5 (EVM) are implemented on `main`; phases 6 (formal closure) and 8 (risk matrix) are not (see those plans' status notes). The body below is the original master plan.
+
 **Source:** the PMI coverage audit of `liwan_pmo` and `apps/web` projects pages done on 2026-10-15
 (read-only code review, no runtime evidence). It found a strong single-project base (charter
 wizard, tasks, RACI, risk/issue register, budget vs. actual, status updates) and these gaps, in

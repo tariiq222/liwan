@@ -1,5 +1,7 @@
 # Print and export invoices from the vendor console
 
+> Status note, 2026-12-19: built on `main` — the vendor invoice print page lives at `apps/vendor-admin/app/pages/invoices/print/`, and `InvoiceDocument` now sits in `packages/commercial-ui/app/components/shared/data/InvoiceDocument.vue` (the `apps/web` path in §1 is the pre-move state, historical). The "not built" line below is historical.
+
 > Design. Status: the owner approved building it and took the decisions of section 4 on 2026-11-22; not built.
 > The study read code only; nothing was run.
 

@@ -1,5 +1,7 @@
 # Telephony inbound flow implementation plan
 
+> Status (2026-12-19): implemented on `main` — the visual IVR is `telephony_ivr.py` and the related models in `odoo-addons/liwan_telephony`, with the flow editor at `apps/web/app/pages/settings/apps/telephony/ivr.vue`. The body below is the original plan.
+
 > Workers use subagent-driven development and focused regression tests.
 
 **Goal:** Give every company a visual inbound call flow with business hours, selectable IVR prompts and optional generation billed to the existing Liwan AI balance.

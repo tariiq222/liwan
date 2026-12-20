@@ -1,5 +1,7 @@
 # Pricing seed — operator runbook
 
+> Status (2026-12-19): implemented on `main`; the seeded amounts were later superseded by values edited from the vendor console. The body below is the original runbook.
+
 > The migration `apps/control-plane/src/migrations/schema_025.sql` seeds the **release 1 amounts**
 > (owner decision 2026-11-06). Every amount in it is a vendor-editable value the owner
 > replaces from the vendor console; nothing in the code carries a price.

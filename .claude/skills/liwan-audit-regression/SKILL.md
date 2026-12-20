@@ -19,7 +19,7 @@ python3 -B tools/audit/audit.py baseline --compare <run-id>             # later 
 
 | Layer | Command | Notes |
 | --- | --- | --- |
-| tools | `python3 -B -m unittest discover -s tools` | ~1,550 tests, a few minutes |
+| tools | `python3 -B -m unittest discover -s tools` | ~1,700 tests, a few minutes |
 | contracts / ui / commercial | `npm -w <pkg> run test` | needs `node_modules` in **this** lane |
 | apps (opt-in) | `npm -w <app> run test`, web type check | `--deep`; slow |
 | Odoo (opt-in) | `tools/odoo_test.py --all --shards 2` | `--include-odoo`; needs a scratch database |

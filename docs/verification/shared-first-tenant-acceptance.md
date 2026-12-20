@@ -1,5 +1,7 @@
 # Real shared SaaS first-tenant acceptance — 2026-10-01
 
+> **Historical record (note 2026-12-19):** This acceptance slice ran on a removed local worktree (`/Users/tariq/.codex/worktrees/saas-real-lifecycle/nasq`); its paths are kept as recorded evidence only. The owning record of current shared-SaaS hosting state and pending gates is [the unified closure record](../project-closure/saas-hosting-direction-status.md).
+
 Scope: local Docker only, on uncommitted `codex/saas-real-lifecycle`, based on
 `3899a095a3e6f608c90697faaead0b371ecbc9a3`. Worktree:
 `/Users/tariq/.codex/worktrees/saas-real-lifecycle/nasq`.

@@ -1,5 +1,7 @@
 # LiwanOS AI agents: tenant-contained state, memory, knowledge and per-app agents
 
+> Status note, 2026-12-19: implemented on `main` in `odoo-addons/liwan_ai/` (agents, memory, knowledge, per-app agents), so the "awaiting review of this document" line below is historical. Section 6.8's monthly limits were superseded by the prepaid balance in the [2026-11-10 plans and router design](2026-11-10-liwan-ai-plans-and-router-design.md). References to the removed `deploy/provision.sh` are historical.
+
 Status: design approved in discussion with the owner on 2026-11-04; awaiting review of this document. Amended 2026-11-05 by the owner: provider freedom, one acknowledgement and the outbound data policy (§6.8, §6.11, §6.12). Amended 2026-11-06: platform provider panel, free help agents (§6.13–6.15).
 Builds on: [2026-10-15 LiwanOS AI design](2026-10-15-liwan-ai-design.md) (phase 1, merged). This document amends that spec where stated in §11; the amendments are applied to the 2026-10-15 file in the same change that implements them, so one reference stays authoritative.
 

@@ -1,5 +1,5 @@
 # Finance
-pages: finance finance-invoice finance-bill finance-entry
+pages: finance
 
 ## Create a sales invoice
 page: /finance/sales/invoices/new

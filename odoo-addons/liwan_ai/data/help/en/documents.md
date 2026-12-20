@@ -1,5 +1,5 @@
 # Documents
-pages: documents document
+pages: documents
 
 ## Create a new document
 page: /documents/new

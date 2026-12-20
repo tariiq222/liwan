@@ -1,13 +1,14 @@
 # Human Resources
-pages: hr employee
+pages: hr
 
 ## Add a new employee
 page: /hr/employees/new
 1. Open «Human Resources», then «Employee directory».
 2. Press «New employee».
 3. Enter the «Name» (required) and optionally «Job title», «Work email» and «Work phone».
-4. Under «Organizational assignment» choose the «Department» and «Manager».
-5. Press «Create». The button may be hidden if you lack the permission.
+4. Choose the «Nationality»: payroll reads the GOSI class from it, and cannot compute GOSI for an employee without one.
+5. Under «Organizational assignment» choose the «Department» and «Manager».
+6. Press «Create». The button may be hidden if you lack the permission.
 
 ## Find or edit an employee
 page: /hr

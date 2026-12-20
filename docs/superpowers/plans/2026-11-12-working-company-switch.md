@@ -1,5 +1,7 @@
 # Working company switch implementation plan
 
+> Status (2026-12-19): implemented on `main` — `useSwitchCompany` in `apps/web/app/composables/useSwitchCompany.ts` and the server-side company switch in `liwan_api`. The `liwan_access_hr` and `deploy/releases/` paths this plan names were later moved or removed; those references are historical.
+
 > One branch in the main checkout, `api-working-company-switch`, and one pull request: the server, the contract and the web client change together. The change touches the session and authorization, so it takes the full path: an implementer per layer, a tester, and a reviewer separate from both. Built on that branch on 2026-11-12; the boxes below record what was done and what was not.
 
 ## Goal
@@ -23,7 +25,7 @@ Read on `main` at `b3db19af2` by two read-only passes on 2026-11-12. Each is rec
 - LiwanOS stores nothing in the session beyond the sign-in challenge (`liwan_api/controllers/auth.py:52`, `:91`). The one bearer route, `POST /api/v1/ai/usage`, runs `api_handler` with an empty session.
 - Every HR self-service route finds "my" employee in `env.company`. The lookup exists in four places: `liwan_hr/controllers/common.py:14`, `hr_leave.py:90`, `shifts/hr_shifts.py:137`, `assets/common.py:69`. Stock `hr.employee` allows one employee per user and company.
 - The bell selects rows by the caller's partner with no company filter; each application adds its own visibility rule (`liwan_notify/models/notify_service.py:113`). CRM spans the user's companies, PMO follows `env.company`.
-- A comparison header already exists. Finance fiscal writes send `X-Liwan-Expected-User-Id` and `X-Liwan-Expected-Company-Id`, and `require_expected_context` answers `409 request_context_changed` (`liwan_finance/controllers/finance_setup.py:47`). The Nuxt proxy allowlist and both edge guards already pass these two names (`apps/web/server/utils/tenantTransport.ts:300`, `deploy/shared/guard.mjs`, `deploy/releases/dedicated_guard.mjs`).
+- A comparison header already exists. Finance fiscal writes send `X-Liwan-Expected-User-Id` and `X-Liwan-Expected-Company-Id`, and `require_expected_context` (`liwan_api/controllers/common.py:476`) answers `409 request_context_changed` (`liwan_finance/controllers/finance_setup.py:47`). The Nuxt proxy allowlist and both edge guards already pass these two names (`apps/web/server/utils/tenantTransport.ts:332`, `deploy/shared/guard.mjs`, `deploy/shared/dedicated_guard.mjs`).
 - On the client, `/api/v1` calls go through `$api` and `$download` in `apps/web/app/composables/useApi.ts`, except `me` and `branding`, which use `useFetch` (`useMe.ts:43`, `useBranding.ts:10`). The identity key is user id plus company id (`apps/web/app/utils/sessionExpiry.ts:17`), so a new `me.company.id` already disposes the private query tree. The live socket does not resubscribe on a company change (`useBus.ts:353`, `:396`).
 
 ## Server tasks

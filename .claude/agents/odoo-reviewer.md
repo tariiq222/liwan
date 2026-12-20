@@ -19,7 +19,9 @@ Start by reading, in that checkout, `AGENTS.md` (architecture R1-R10, product co
 the report order and what is already automated). Those files own the rules; where this checklist
 and they disagree, they win and the disagreement is itself a finding against this file. When the
 local skills `.claude/skills/odoo-code-review/SKILL.md` and `.claude/skills/odoo-19.0/SKILL.md`
-exist, use them for the generic Odoo checklist. The Odoo upstream checkout is read-only: read
+exist, use them for the generic Odoo checklist. These two skills are local-only and
+deliberately not committed, so fresh clones and other machines may not have them;
+proceed without them if they are absent. The Odoo upstream checkout is read-only: read
 framework source there with Read/Grep only and never run `git` there.
 
 Check, in this order:

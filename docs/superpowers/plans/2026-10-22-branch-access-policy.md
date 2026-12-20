@@ -1,5 +1,7 @@
 # Branch Access Policy Implementation Plan
 
+> Status (2026-12-19): implemented on `main` — branch policies live in `liwan_core` (`models/access_branch.py`) with enforcement in the applications, including the HR rules in `odoo-addons/liwan_hr/models/ir_rule.py`. The body below is the original plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax.
 
 **Goal:** Implement the owner-approved branch access modes without cross-company permission leakage.

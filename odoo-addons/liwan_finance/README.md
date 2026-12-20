@@ -72,6 +72,8 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /audit-events` (`action`, `date_from`, `date_to`) | `finance.audit.read` |
 | `GET /partners` (`q`, `kind=customer\|vendor`, `archived=true\|false`), `GET /partners/<id>` | `finance.partners.read` |
 | `POST /partners` (201), `PATCH /partners/<id>`, `POST /partners/<id>/archive`, `/unarchive` | `finance.partners.manage` |
+| `GET /invoices/summary`, `GET /entries/summary`, `GET /budgets/summary`, `GET /assets/summary` (all tile counts for the list filters, independently of the selected state and page) | matching read (`finance.invoices.read`, `finance.entries.read`, `finance.budgets.read` with the `budgets` section, `finance.assets.read` with the `assets` section) |
+| `GET /branch-strictness`, `PATCH /branch-strictness` (`{enabled}`) | `finance.setup.read`; `PATCH` `finance.setup.manage` in the governing company |
 
 Every route also requires the `finance.enabled` feature (writes check it as a write). There is
 no partner delete: archive instead. Capability dependencies: `partners.manage` needs

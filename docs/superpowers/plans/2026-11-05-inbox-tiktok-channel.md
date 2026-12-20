@@ -1,5 +1,7 @@
 # Inbox TikTok Channel: one complete phase
 
+> Status (2026-12-19): implemented on `main` — TikTok is a channel kind in `odoo-addons/liwan_inbox` (`adapters/tiktok.py`) with the shared hook route `/api/v1/inbox/hooks/tiktok`. The removed compose/Caddy paths this plan names are historical.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan sub-task by sub-task. Steps use checkbox (`- [ ]`) syntax. Implementation is delegated through `opencode-executor` by default (AGENTS.md "Agent execution"); the coordinator reviews every patch and reruns the checks.
 
 **Goal:** Ship TikTok Business Messaging as a complete channel of the customer inbox in one phase: one-click connect, inbound and outbound messages, automation (welcome, away, rules, satisfaction survey, suggested questions, chat prompts), history import, and the shared SaaS relay that serves every tenant database from one platform TikTok app.
