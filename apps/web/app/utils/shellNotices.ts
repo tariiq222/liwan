@@ -27,6 +27,8 @@ export interface NoticeSubscription {
   pending_free_base_lock?: string | null
   /** The tenant's open workspace-deletion request: `confirmed` runs the withdrawal window, `due` is the final hold; `deleting` has stopped access. */
   deletion?: { state: string, due_at: string | null, hold_until: string | null } | null
+  /** A receipt the sales team recorded for an open invoice waits for finance (read by the shell only while the subscription is overdue or suspended). */
+  transfer_under_review?: boolean
 }
 
 export interface ShellNoticeInputs {
@@ -53,6 +55,8 @@ export const OVERDUE_FINAL_DAYS = 3
 /** From this many days before the end (inclusive) the trial notice can no longer be dismissed: the last day. */
 export const TRIAL_FINAL_DAYS = 1
 
+/** The one text every tenant place shows while a recorded transfer waits for finance. */
+const REVIEW_MESSAGE = 'subscription.bankTransfer.review.pending'
 const PAY = { labelKey: 'subscription.notice.actions.pay', to: '/subscription' }
 const REQUEST_ACCESS = { labelKey: 'subscription.notice.actions.requestAccess', to: '/subscription/requests/new' }
 const REVIEW_DELETION = { labelKey: 'subscription.notice.actions.reviewDeletion', to: '/subscription#delete-workspace' }
@@ -93,10 +97,12 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
   const { subscription: sub, canManage, now } = input
   const list: ShellNotice[] = []
   if (input.platformState === 'payment_suspended') {
+    // While a recorded transfer waits for finance there is nothing to pay: the notice says so and offers no action.
+    const review = input.subscription?.transfer_under_review === true
     list.push({
       key: 'payment_suspended', severity: 'error', params: {}, dismissible: false,
-      messageKey: canManage ? 'subscription.notice.paymentSuspended.manager' : 'subscription.notice.paymentSuspended.member',
-      ...(canManage ? { action: PAY } : {}),
+      messageKey: review ? REVIEW_MESSAGE : canManage ? 'subscription.notice.paymentSuspended.manager' : 'subscription.notice.paymentSuspended.member',
+      ...(canManage && !review ? { action: PAY } : {}),
     })
   }
   if (input.userReadOnly) {
@@ -106,9 +112,10 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
     const grace = sub.state === 'past_due' ? trialDaysRemaining(sub.grace_ends_at, now) : null
     if (grace !== null) {
       const final = grace <= OVERDUE_FINAL_DAYS
+      const review = sub.transfer_under_review === true
       list.push({
-        key: 'payment_overdue', level: final ? 'final' : 'early', severity: final ? 'error' : 'warning', action: PAY,
-        params: { date: sub.grace_ends_at!.slice(0, 10), days: grace }, messageKey: 'subscription.notice.paymentOverdue',
+        key: 'payment_overdue', level: final ? 'final' : 'early', severity: final ? 'error' : 'warning', ...(review ? {} : { action: PAY }),
+        params: { date: sub.grace_ends_at!.slice(0, 10), days: grace }, messageKey: review ? REVIEW_MESSAGE : 'subscription.notice.paymentOverdue',
         dismissible: final ? false : DAILY,
       })
     }

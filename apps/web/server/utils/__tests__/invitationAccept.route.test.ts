@@ -69,6 +69,34 @@ describe('invitation accept route', () => {
     expect(status).toBe(400)
   })
 
+  it('gives the identical answer for an expired, used, revoked or unknown token and for a malformed body', async () => {
+    const unusable = []
+    for (const upstreamStatus of [400, 404, 410, 422]) unusable.push(await accept(upstreamStatus))
+    const post = async (body: string) => {
+      const res = await fetch(`${base}/accept`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://app.example.test', 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': IP }, body })
+      return { status: res.status, body: await res.json() }
+    }
+    const before = calls
+    const malformed = []
+    for (const body of ['not json', '[1]', '{}', JSON.stringify({ token: 5, password: 'a-long-enough-password' }), JSON.stringify({ token: 'x'.repeat(513), password: 'a-long-enough-password' })]) malformed.push(await post(body))
+    expect(calls).toBe(before)
+    for (const answer of [...unusable, ...malformed]) {
+      expect(answer.status).toBe(400)
+      expect(answer.body.data).toEqual({ code: 'invalid_invitation', message: 'Invalid invitation' })
+    }
+  })
+
+  it('answers the login alone and sets no cookie, so accepting an invitation signs nobody in', async () => {
+    const res = await fetch(`${base}/accept`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://app.example.test', 'sec-fetch-site': 'same-origin', 'x-liwan-client-ip': IP, cookie: 'liwan_device=forged' },
+      body: JSON.stringify({ token: `status-200-${'x'.repeat(24)}`, password: 'a-long-enough-password' }),
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ login: 'invitee@example.test' })
+    expect(res.headers.get('set-cookie')).toBeNull()
+    expect(seen.cookie).toBeUndefined()
+  })
+
   it('signs the workspace and the edge-derived visitor address together for the control plane', async () => {
     await accept(200)
     expect(seen['x-liwan-tenant']).toBe(TENANT)

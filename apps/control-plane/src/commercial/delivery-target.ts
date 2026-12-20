@@ -5,7 +5,8 @@ import { enqueueReconfigureJob } from '../shared/job-store.js'
 
 /**
  * What a delivery to a tenant needs from the subscription's applied revision: the row, the registry binding and an order.
- * `newest` (the default, used by the expiry push) is the latest order of the revision, applied or not. `applied` is the
+ * `newest` (the default, used by the expiry push) is the latest order of the revision, applied or not, except a replacement nobody has paid and an
+ * order reversed before it was delivered: neither of them delivers anything. `applied` is the
  * order that actually applied the revision, never a newer unapplied one such as an outstanding renewal: an AI push is
  * authorised by the applied revision, so nothing pending may affect it.
  */
@@ -15,7 +16,8 @@ export async function appliedDeliveryTarget(client: Pick<PoolClient, 'query'>, s
     WHERE s.id=$1`, [subscription_id])).rows[0] as Record<string, any> | undefined
   if (!row) return null
   const binding = (await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true', [row.tenant_id])).rows[0] as Record<string, any> | undefined
-  const found = (await client.query(`SELECT id,fulfillment_state FROM orders WHERE subscription_id=$1 AND target_revision_id=$2${order === 'applied' ? " AND fulfillment_state='applied'" : ''} ORDER BY created_at DESC,id DESC LIMIT 1`, [subscription_id, row.applied_revision_id])).rows[0] as { id: string; fulfillment_state: string } | undefined
+  const found = (await client.query(`SELECT id,fulfillment_state FROM orders WHERE subscription_id=$1 AND target_revision_id=$2
+    AND ${order === 'applied' ? "fulfillment_state='applied'" : "NOT (replaces_order_id IS NOT NULL AND payment_state='awaiting_payment') AND NOT (payment_state='reversed' AND fulfillment_state<>'applied')"} ORDER BY created_at DESC,id DESC LIMIT 1`, [subscription_id, row.applied_revision_id])).rows[0] as { id: string; fulfillment_state: string } | undefined
   return { row, binding, order: found }
 }
 

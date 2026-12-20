@@ -46,6 +46,11 @@ describe.skipIf(!url)('public site routes on scratch PostgreSQL', () => {
       expect((await post(h, PUBLIC_HUMAN_CHECK_PATH, widgetRequest('{"x":1}'))).status).toBe(422)
       expect((await h(PUBLIC_HUMAN_CHECK_PATH, 'GET', '', {})).status).toBe(404)
     })
+    it('refuses a request signed with the key by another issuer', async () => {
+      const raw = '{}'
+      const foreign = { raw, headers: signServiceRequest({ method: 'POST', path: PUBLIC_HUMAN_CHECK_PATH, body: `liwan-public-human-check:\n${raw}`, actor: 'anonymous', anonymous: true, ...service, issuer: 'another-service' }) }
+      expect((await post(handler(), PUBLIC_HUMAN_CHECK_PATH, foreign)).status).toBe(403)
+    })
     it('answers 404 for the retired pricing path', async () => {
       expect((await handler()('/v1/customer/public/pricing', 'POST', '{}', {})).status).toBe(404)
     })

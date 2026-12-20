@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
-import { assertCustomerMutationOrigin, assertNoForgedFields, csrfMatches, customerPrincipal, customerCommercialEnabled, customerRoute, allowPaymentReturn, forwardCustomerRequest, forwardHumanCheck, issueCsrfCookie, PAYMENT_RETURN_LIMITS, paymentReturnStoreSize, rateLimitMutation, prospectLanding, relayPaymentReturn, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
+import { assertCustomerMutationOrigin, assertNoForgedFields, csrfMatches, customerPrincipal, customerCommercialEnabled, customerRoute, allowPaymentReturn, forwardCustomerRequest, forwardHumanCheck, issueCsrfCookie, resetHumanCheckCacheForTests, PAYMENT_RETURN_LIMITS, paymentReturnStoreSize, rateLimitMutation, prospectLanding, relayPaymentReturn, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
 import { deriveCustomerCapabilities } from '../../../app/utils/customerCapabilities'
 
 vi.mock('../tenantRequest', async (orig) => {
@@ -485,7 +485,8 @@ describe('issueCsrfCookie', () => {
 describe('human-check relay', () => {
   const PROXY_TOKEN = 'p'.repeat(40)
   const widget = { site_key: 'site-key-fixture', script_url: 'https://widget.example.test/api.js' }
-  afterEach(() => vi.unstubAllEnvs())
+  beforeEach(() => resetHumanCheckCacheForTests())
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
   function humanCheck(answer: { status: number; _data: unknown }, over: { headers?: Record<string, string>; cfg?: Record<string, unknown>; url?: string } = {}) {
     vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
     const raw = setup({
@@ -503,6 +504,26 @@ describe('human-check relay', () => {
     expect(options.body).toBe('{}')
     expect(options.headers.cookie).toBeUndefined()
     expect(verifyServiceRequest({ method: 'POST', path: '/v1/customer/public/human-check', body: 'liwan-public-human-check:\n{}', headers: options.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'customer-web', actor: 'anonymous' })
+  })
+  it('asks the control plane once for many visitors, and again after a minute', async () => {
+    const raw = humanCheck({ status: 200, _data: widget })
+    const answers = await Promise.all(Array.from({ length: 50 }, () => forwardHumanCheck({} as never)))
+    expect(answers.every(answer => JSON.stringify(answer) === JSON.stringify(widget))).toBe(true)
+    await expect(forwardHumanCheck({} as never)).resolves.toEqual(widget)
+    expect(raw).toHaveBeenCalledTimes(1)
+    const later = Date.now() + 61_000
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+    await expect(forwardHumanCheck({} as never)).resolves.toEqual(widget)
+    expect(raw).toHaveBeenCalledTimes(2)
+  })
+  it('never keeps a failure: the next visitor asks again', async () => {
+    humanCheck({ status: 503, _data: { code: 'unavailable' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503 })
+    humanCheck({ status: 200, _data: { ...widget, secret_key: 'leak' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503 })
+    const raw = humanCheck({ status: 200, _data: widget })
+    await expect(forwardHumanCheck({} as never)).resolves.toEqual(widget)
+    expect(raw).toHaveBeenCalledTimes(1)
   })
   it('fails closed on an answer that carries anything else, an unavailable control plane and a dead transport', async () => {
     humanCheck({ status: 200, _data: { ...widget, secret_key: 'leak' } })

@@ -1,14 +1,24 @@
--- A tenant asks for a subscription change instead of making one: its request is a lead in the sales inbox, under its customer.
--- The website's contact requests and these share one table; `source` says which, and `customer_id` ties a lead to the customer
--- (set on a tenant request, set by sales on a website lead).
--- The idempotency key and a digest of the body make a retried submit the same lead; a different body under the same key is a conflict.
-ALTER TABLE public_contact_requests
-  ADD COLUMN source text NOT NULL DEFAULT 'website' CHECK (source IN ('website','tenant_change')),
-  ADD COLUMN customer_id uuid REFERENCES customers(id) ON DELETE CASCADE,
-  ADD COLUMN request jsonb,
-  ADD COLUMN idempotency_key uuid,
-  ADD COLUMN request_digest text,
-  ADD CONSTRAINT public_contact_requests_tenant_change_check CHECK (
-    source <> 'tenant_change' OR (customer_id IS NOT NULL AND request IS NOT NULL AND idempotency_key IS NOT NULL AND request_digest IS NOT NULL)),
-  ADD CONSTRAINT public_contact_requests_idempotency_key UNIQUE (customer_id, idempotency_key);
-CREATE INDEX public_contact_requests_customer_idx ON public_contact_requests(customer_id, created_at DESC) WHERE customer_id IS NOT NULL;
+-- Public self sign-up is removed: customers are created by the vendor team. The sign-up challenge table (with the setup
+-- draft and the handoff secret it carried) and the code delivery history had no other reader, so they go.
+-- public_signup_trials stays: the customer's accepted terms, the administrator's verified mobile and the first-login trial of
+-- a customer who signed up earlier still read it, and a later part retires it with them.
+DROP TABLE public_signup_deliveries;
+DROP TABLE public_signups;
+
+-- The handoff invitation (a link shown on the sign-up status page, never emailed) existed only for sign-up. An accepted or
+-- expired one is a link that was handed over, which is the 'sent' state; nothing issues a 'handoff' row any more.
+UPDATE admin_invitations SET delivery_status='sent' WHERE delivery_status='handoff';
+ALTER TABLE admin_invitations DROP CONSTRAINT admin_invitations_delivery_status_check;
+ALTER TABLE admin_invitations
+  ADD CONSTRAINT admin_invitations_delivery_status_check
+  CHECK(delivery_status IN ('queued','sent','failed','local_capture'));
+
+-- The owner alert of a completed sign-up is gone with the event. A stored one (held in a burst, pending, failed or done) names an event
+-- the alert scan no longer knows: it would stop the scan and render an empty message, so every one is deleted, in every state.
+DELETE FROM commercial_outbox WHERE kind='vendor.alert' AND payload->>'event'='signup';
+
+-- A slug was held from sign-up completion until the workspace existed; nothing holds one now. A held slug is released so the label is free
+-- again (the customer's workspace is created with a label derived from its request), and the state leaves the check.
+DELETE FROM workspace_slugs WHERE state='held';
+ALTER TABLE workspace_slugs DROP CONSTRAINT workspace_slugs_state_check;
+ALTER TABLE workspace_slugs ADD CONSTRAINT workspace_slugs_state_check CHECK (state IN ('active','retired'));

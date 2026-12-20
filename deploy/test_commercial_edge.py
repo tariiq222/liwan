@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -77,6 +78,12 @@ def render(extra: dict | None = None, *, commercial: bool = True) -> dict:
 
 def mounts(service: dict) -> dict:
     return {m['target']: m for m in service.get('volumes', [])}
+
+
+def _caddy_bytes(size: str) -> int:
+    """A Caddy `max_size` value in bytes, the way its size parser reads it (decimal KB/MB, binary KiB/MiB)."""
+    number, unit = re.fullmatch(r'(\d+)([A-Za-z]*)', size).groups()
+    return int(number) * {'': 1, 'B': 1, 'KB': 1000, 'MB': 1000 ** 2, 'KiB': 1024, 'MiB': 1024 ** 2}[unit]
 
 
 class ComposeWiring(unittest.TestCase):
@@ -716,6 +723,29 @@ class CaddyAdminBehavior(unittest.TestCase):
         limits = next(h for h in inner if h['handler'] == 'rate_limit')
         self.assertLess(inner.index(limits), next(i for i, h in enumerate(inner) if h['handler'] == 'reverse_proxy'))
         self.assertEqual({zone['key'] for zone in limits['rate_limits'].values()}, {'{http.vars.client_ip}'})
+
+    def test_only_the_receipt_upload_may_carry_a_large_body(self) -> None:
+        """Static: the 5 MiB limit belongs to one POST path, and its matcher is the exact negation of the 64 KiB one.
+
+        Both `request_body` lines name a matcher, so neither wraps the other's requests. The limit equals the contract's
+        RECEIPT_MAX_BYTES. (The behavioral check needs the pinned Caddy image and cannot run without Docker.)
+        """
+        text = ADMIN_SNIPPET.read_text(encoding='utf-8')
+        contract = (ROOT / 'packages' / 'commercial-contracts' / 'src' / 'receipts.ts').read_text(encoding='utf-8')
+        match = re.search(r'export const RECEIPT_MAX_BYTES = (\d+) \* (\d+) \* (\d+)', contract)
+        self.assertTrue(match, 'RECEIPT_MAX_BYTES is no longer a product of three integers: update this test')
+        receipt_max = int(match.group(1)) * int(match.group(2)) * int(match.group(3))
+        upload = re.search(r"@receiptUpload expression `(.+)`", text)
+        other = re.search(r"@otherBodies expression `(.+)`", text)
+        self.assertTrue(upload and other)
+        self.assertEqual(other.group(1), f'!({upload.group(1)})')
+        self.assertIn("method('POST')", upload.group(1))
+        self.assertIn('/api/vendor/v1/commercial/invoices/[A-Za-z0-9_-]+/receipts$', upload.group(1))
+        limits = dict(re.findall(r'request_body @(\w+) \{\s*max_size (\S+)\s*\}', text))
+        # Caddy sizes: `KB` and `MB` are decimal, `KiB` and `MiB` binary. The upload limit must equal the contract's, byte for byte.
+        self.assertEqual(_caddy_bytes(limits['receiptUpload']), receipt_max)
+        self.assertEqual(limits['otherBodies'], '64KB')
+        self.assertEqual(len(re.findall(r'request_body', re.sub(r'#.*', '', text))), 2, 'no unmatched request_body may wrap every request')
 
     def test_only_the_hashed_build_assets_are_stored(self) -> None:
         """Behavioral: the real edge decides every case, with an upstream that sends its own Cache-Control.

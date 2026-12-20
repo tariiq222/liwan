@@ -36,7 +36,7 @@ const OFFSITE_SETTLE_SECONDS = 60
 const KILL_SWITCH_OFF = 'kill_switch_off'
 const DRY_RUN_EVERY_HOURS = 1
 /** Keys of a closed outbox payload or an audit record that name a recipient, a person or a secret code. */
-const PERSONAL_KEYS = ['to', 'email', 'recipient', 'admin_login', 'previous_admin_login', 'previous', 'current', 'admin_name', 'login', 'mobile', 'phone', 'code', 'token', 'client_address', 'address_hash', 'error']
+const PERSONAL_KEYS = ['to', 'email', 'recipient', 'admin_login', 'previous_admin_login', 'previous', 'current', 'admin_name', 'login', 'mobile', 'phone', 'code', 'token', 'client_address', 'address_hash', 'error', 'operator_reason']
 
 /** The kill switch: nothing destructive runs unless this is exactly `true`. */
 export type TenantDeletionDisabledReason = 'kill_switch_off' | 'mail_host_unset' | 'local_mail_capture'
@@ -688,7 +688,7 @@ async function finish(ctx: Ctx): Promise<Outcome> {
 /**
  * S14: once the final mail has really been delivered (a mail closed as stale, failed or never sent does not count; after FINAL_MAIL_DAYS or when it can no longer be
  * sent the contacts go anyway, with an alert) the administrator's name and login are removed, every pending mail of the customer is closed, and recipients, codes,
- * addresses and error texts are scrubbed from the closed outbox rows and audit records. What stays is listed in the runbook.
+ * addresses and error texts are scrubbed from the closed outbox rows and audit records, and the receipt files go (their digests stay). What stays is listed in the runbook.
  */
 async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
   return withTx(ctx, async (client, row, tenantId) => {
@@ -705,7 +705,8 @@ async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
       onboardings: (await client.query('UPDATE shared_onboardings SET admin_name=NULL,admin_login=NULL,admin_mobile=NULL WHERE control_tenant_id=$1', [tenantId])).rowCount,
       invitations: (await client.query('UPDATE admin_invitations SET admin_login=NULL WHERE tenant_id=$1', [tenantId])).rowCount,
       outbox: (await client.query(`UPDATE commercial_outbox SET payload = jsonb_strip_keys(payload, $3::text[]) WHERE status IN ('done','failed') AND (aggregate_id=ANY($1::text[]) OR payload->>'customer_id'=$2)`, [ids, row.customer_id, PERSONAL_KEYS])).rowCount,
-      audit: (await client.query(`UPDATE audit_events SET metadata = jsonb_strip_keys(metadata, $3::text[]) WHERE subject=ANY($1::text[]) OR metadata->>'customer_id'=$2`, [ids, row.customer_id, PERSONAL_KEYS])).rowCount,
+      audit: (await client.query(`UPDATE audit_events SET metadata = jsonb_strip_keys(metadata, $3::text[]) WHERE subject=ANY($1::text[]) OR metadata->>'customer_id'=$2 OR customer_id::text=$2`, [ids, row.customer_id, PERSONAL_KEYS])).rowCount,
+      receipts: (await client.query('UPDATE payment_receipts SET content=NULL,content_deleted_at=now() WHERE customer_id=$1 AND content IS NOT NULL', [row.customer_id])).rowCount,
     }
     if (!delivered) await markStuck(client, row, 'anonymise_contacts', 'final_mail_unsent')
     return { evidence: { ...evidence, final_mail_delivered: delivered }, keepAlert: !delivered }

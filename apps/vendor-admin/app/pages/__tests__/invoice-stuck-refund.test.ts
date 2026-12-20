@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { mountPage } from '../../__tests__/pageHarness'
+import { transferBindings } from '../../__tests__/transferBindings'
 import * as subscriptions from '../../utils/vendorSubscriptions'
 import * as ownerOnly from '../../utils/ownerOnly'
 import * as stuckRefund from '../../utils/stuckRefund'
@@ -24,6 +25,7 @@ const invoice = (adjustments: unknown[]) => ({ id: 'inv1', number: 'INV-1', orde
 async function invoicePage(adjustments: unknown[], grants = ['vendor.read', 'vendor.billing.manage']) {
   const api = { invoice: vi.fn(async () => invoice(adjustments)), paymentAttempts: vi.fn(async () => ({ items: [], total: 0 })) }
   const page = await mountPage('invoices/[id].vue', {
+    ...transferBindings,
     ...subscriptions, ...ownerOnly, ...stuckRefund, ...vendorCommercial, invoiceStatusBadge, adjustmentStatusBadge, paymentAttemptBadge, formatCommercialMoney, formatBusinessDate, formatBusinessDateTime,
     useRoute: () => ({ params: { id: 'inv1' }, query: {} }), useVendorContext: () => ({ can: (grant: string) => grants.includes(grant) }), useCopyLink: () => ({ copy: vi.fn(), outcomeFor: () => null }),
     useVendorSubscriptions: () => api,

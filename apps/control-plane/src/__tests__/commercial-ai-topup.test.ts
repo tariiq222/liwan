@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import type { Principal } from '@liwan/commercial-contracts'
+import { riyadhDate, type Principal } from '@liwan/commercial-contracts'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuote } from '../commercial/orders.js'
@@ -15,6 +15,8 @@ import { customerCatalog } from '../commercial/customer-http.js'
 import { deliveredEntitlement, grantedUnits, markTopupRefunded } from '../commercial/ai-ledger.js'
 import { processRefundOutbox, requestInvoiceRefund } from '../commercial/settlements.js'
 import { extendTrial, pushCommercialExpiry } from '../commercial/trial.js'
+import { uploadReceipt } from '../commercial/receipts.js'
+import { recordSalesTransfer } from '../commercial/transfer-review.js'
 import { transaction } from '../db.js'
 import { expireSharedLeases } from '../shared/job-worker.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
@@ -382,6 +384,19 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     // A ledger over the cap still delivers, clamped.
     await pool.query('UPDATE ai_topups SET units=1500000000 WHERE customer_id=$1', [id])
     expect((await deliveredEntitlement(pool, id, { features: {} as Record<string, unknown> })).features['ai.balance.granted']).toBe(1_000_000_000)
+  })
+
+  it('a recorded transfer nobody confirmed is refused when its top-up would pass the cap, and leaves no credit to pay out', async () => {
+    const id = await customer(), other = await customer('other@example.test')
+    const o = (await order(id, newRequest(free, 2500))).order
+    const filler = (await order(other, newRequest(free, 2500))).order
+    await pool.query("INSERT INTO ai_topups(id,customer_id,order_id,amount_minor,currency,usd_rate,units) VALUES($1,$2,$3,2500,'SAR',3.75,999999000)", [randomUUID(), id, filler.id])
+    const invoice = (await pool.query('SELECT * FROM invoices WHERE order_id=$1', [o.id])).rows[0]
+    const { receipt } = await uploadReceipt(pool, { invoice_id: invoice.id, content: Buffer.from(`%PDF-1.7 ${randomUUID()}`), media_type: 'application/pdf', actor: 'account:901' })
+    await expect(recordSalesTransfer(pool, { invoice_id: invoice.id, actor: 'account:901', body: { receipt_id: receipt.id, reference: `TRF-${randomUUID()}`, amount: Number(invoice.total_minor), value_date: riyadhDate(new Date()) } }))
+      .rejects.toMatchObject({ status: 409, code: 'order_not_payable' })
+    expect((await pool.query('SELECT payment_state FROM orders WHERE id=$1', [o.id])).rows).toEqual([{ payment_state: 'awaiting_payment' }])
+    expect((await pool.query('SELECT 1 FROM invoice_adjustments WHERE invoice_id=$1', [invoice.id])).rowCount).toBe(0)
   })
 
   it('a paid top-up that passed the cap is never delivered without its top-up: recovery releases it and queues the provider refund', async () => {

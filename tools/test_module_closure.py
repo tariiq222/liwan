@@ -238,6 +238,13 @@ class RealManifestClosureTest(unittest.TestCase):
             with self.subTest(alone=alone):
                 self.assertNotIn('liwan_sales_finance', module_closure.install_closure([ADDONS], BASE + [alone]))
 
+    def test_the_real_inventory_finance_bridge_joins_only_with_inventory_and_finance(self):
+        both = module_closure.install_closure([ADDONS], BASE + ['liwan_inventory', 'liwan_finance'])
+        self.assertIn('liwan_inventory_finance', both)
+        for alone in ('liwan_inventory', 'liwan_finance'):
+            with self.subTest(alone=alone):
+                self.assertNotIn('liwan_inventory_finance', module_closure.install_closure([ADDONS], BASE + [alone]))
+
     def test_the_real_api_account_bridge_joins_only_when_stock_account_is_installed(self):
         # liwan_api_account's other side is stock `account`, not a LiwanOS module: it joins a closure that holds
         # liwan_api and account (liwan_finance depends on both) and stays out of the foundation alone.

@@ -370,12 +370,14 @@ d('admin invitations', () => {
       expect(await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })).toEqual({ applied: true, replay: true })
       expect(await enqueued(s.sub)).toBe(1)
     })
-    it('a signup-trial customer gets no email invitation and a receipt without an observed administrator leaves the trial waiting', async () => {
+    it('a customer who signed up before sign-up was removed gets one email invitation when its workspace finishes provisioning, and a receipt without an observed administrator leaves the trial waiting', async () => {
       const email = `f${customer}@signup.test`, mobile = `+9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`
       await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login) VALUES($1,$2,$3,true)', [customer, email, mobile])
       const s = await firstActivation()
       await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })
-      expect(await enqueued(s.sub)).toBe(0)
+      expect(await enqueued(s.sub)).toBe(1)
+      await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })
+      expect(await enqueued(s.sub)).toBe(1)
       expect((await pool.query('SELECT first_admin_user_id FROM public_signup_trials WHERE customer_id=$1', [customer])).rows[0].first_admin_user_id).toBeNull()
     })
     it('accepting the invitation writes no first_admin_user_id; only the provisioning receipt does', async () => {

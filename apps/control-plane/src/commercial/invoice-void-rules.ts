@@ -32,13 +32,13 @@ export async function loadVoidSubject(client: Q, invoiceId: string, lock: boolea
 
 /**
  * Why this invoice cannot be voided now: `invoice_not_voidable` when it is not an unpaid renewal invoice of an ordinary renewal
- * (the action does not apply at all), otherwise the block the vendor can resolve. Null when it can be voided. Pure reads: the
+ * or it replaces the invoice of a period already delivered (the action does not apply at all), otherwise the block the vendor can resolve. Null when it can be voided. Pure reads: the
  * caller decides whether the rows are locked. A payment attempt is always the full total, so any live or succeeded attempt
  * means money may exist and the vendor reconciles it first.
  */
 export async function voidRefusal(client: Q, subject: VoidSubject): Promise<VoidBlock | 'invoice_not_voidable' | null> {
   const { subscription, order, invoice, renewal } = subject
-  if (!order || !renewal || invoice.kind !== 'renewal' || invoice.status !== 'issued' || renewal.status === 'superseded' || isTrialCheckout(order)) return 'invoice_not_voidable'
+  if (!order || !renewal || invoice.kind !== 'renewal' || invoice.status !== 'issued' || renewal.status === 'superseded' || isTrialCheckout(order) || order.replaces_order_id) return 'invoice_not_voidable'
   if ((await client.query(`SELECT ${tenantRetiringSql('$1')} AS retiring`, [subscription.customer_id])).rows[0].retiring === true) return 'tenant_retiring'
   if (await paidRenewalInFlight(client, subscription.id)) return 'renewal_in_progress'
   if (order.cancelled || order.payment_state !== 'awaiting_payment' || order.fulfillment_state !== 'not_started') return 'invoice_not_voidable'

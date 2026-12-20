@@ -1,6 +1,7 @@
 import http from 'node:http'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
+import { resetHumanCheckCacheForTests } from '../customer-commercial'
 import { createApp, createError, defineEventHandler, eventHandler, getHeader, getRequestURL, readRawBody, setResponseHeader, setResponseStatus, toNodeListener } from 'h3'
 
 let upstream: http.Server
@@ -53,6 +54,7 @@ afterAll(async () => {
 beforeEach(() => {
   process.env.LIWAN_TENANCY_MODE = 'shared'; process.env.LIWAN_SHARED_PROXY_TOKEN = TOKEN
   calls = []; answer = { status: 200, body: widget }; enabled = true
+  resetHumanCheckCacheForTests()
 })
 afterEach(() => {
   for (const [name, value] of [['LIWAN_TENANCY_MODE', saved.mode], ['LIWAN_SHARED_PROXY_TOKEN', saved.token]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
@@ -78,6 +80,19 @@ describe('POST /api/commercial/public/human-check', () => {
     expect(call!.headers.cookie).toBeUndefined()
     expect(verifyServiceRequest({ method: 'POST', path: call!.path, body: 'liwan-public-human-check:\n{}', headers: call!.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
   })
+  it('asks the control plane once for many concurrent visitors, and keeps nothing after a failure', async () => {
+    const answers = await Promise.all(Array.from({ length: 40 }, () => postHumanCheck()))
+    expect(answers.map(res => res.status)).toEqual(Array(40).fill(200))
+    expect(await answers[0]!.json()).toEqual(widget)
+    expect((await postHumanCheck()).status).toBe(200)
+    expect(calls).toHaveLength(1)
+    resetHumanCheckCacheForTests(); calls = []
+    answer = { status: 503, body: { code: 'unavailable' } }
+    expect((await postHumanCheck()).status).toBe(503)
+    answer = { status: 200, body: widget }
+    expect((await postHumanCheck()).status).toBe(200)
+    expect(calls).toHaveLength(2)
+  })
   it('refuses a foreign origin, a missing origin and an answer that is not the widget contract, so the page fails closed', async () => {
     expect((await postHumanCheck({ ...edge, origin: SITE })).status).toBe(403)
     expect((await postHumanCheck(edge)).status).toBe(403)
@@ -86,6 +101,15 @@ describe('POST /api/commercial/public/human-check', () => {
     expect((await postHumanCheck()).status).toBe(503)
     answer = { status: 503, body: { code: 'unavailable' } }
     expect((await postHumanCheck()).status).toBe(503)
+  })
+  it('refuses a query string and another host before the control plane is asked', async () => {
+    expect((await fetch(`${base}/api/commercial/public/human-check?x=1`, { method: 'POST', body: '{}', headers: { ...edge, origin: base, 'content-type': 'application/json' } })).status).toBe(404)
+    const wrongHost = await new Promise<number>((resolve, reject) => {
+      const req = http.request(`${base}/api/commercial/public/human-check`, { method: 'POST', headers: { ...edge, host: 'evil.example', origin: base, 'content-type': 'application/json' } }, res => { res.resume(); resolve(res.statusCode ?? 0) })
+      req.on('error', reject); req.end('{}')
+    })
+    expect(wrongHost).toBe(404)
+    expect(calls).toHaveLength(0)
   })
   it('is not served without the shared proxy token, with the integration off, or outside shared mode', async () => {
     expect((await postHumanCheck({ origin: base })).status).toBe(404)

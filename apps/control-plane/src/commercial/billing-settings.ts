@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
-import type { SellerIdentity } from '@liwan/commercial-contracts'
+import { transferActivationSchema, type SellerIdentity, type TransferActivation } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 
 export type BillingSettings = {
@@ -24,6 +24,8 @@ export type BillingSettings = {
   seller_country: string
   seller_email: string
   seller_phone: string
+  /** Whether a transfer sales recorded activates at once, or only when finance confirms it. */
+  transfer_activation: TransferActivation
 }
 
 const text = (max: number) => z.string().trim().max(max)
@@ -49,11 +51,12 @@ export const billingSettingsInputSchema = z.strictObject({
   seller_country: text(100).optional(),
   seller_email: z.union([z.literal(''), z.string().trim().max(200).pipe(z.email())]).optional(),
   seller_phone: text(40).optional(),
+  transfer_activation: transferActivationSchema.optional(),
   reason: z.string().trim().min(3).max(1000),
 })
 export type BillingSettingsInput = z.infer<typeof billingSettingsInputSchema>
 
-const COLUMNS = 'refund_window_days,onboarding_fee_minor,onboarding_currency,onboarding_exponent,bank_account_name,bank_account_number,bank_iban,bank_instructions_ar,bank_instructions_en,seller_legal_name_ar,seller_legal_name_en,seller_commercial_registration,seller_address,seller_city,seller_country,seller_email,seller_phone' as const
+const COLUMNS = 'refund_window_days,onboarding_fee_minor,onboarding_currency,onboarding_exponent,bank_account_name,bank_account_number,bank_iban,bank_instructions_ar,bank_instructions_en,seller_legal_name_ar,seller_legal_name_en,seller_commercial_registration,seller_address,seller_city,seller_country,seller_email,seller_phone,transfer_activation' as const
 function view(row: Record<string, any>): BillingSettings {
   return {
     refund_window_days: Number(row.refund_window_days),
@@ -73,6 +76,7 @@ function view(row: Record<string, any>): BillingSettings {
     seller_country: row.seller_country as string,
     seller_email: row.seller_email as string,
     seller_phone: row.seller_phone as string,
+    transfer_activation: transferActivationSchema.parse(row.transfer_activation),
   }
 }
 
@@ -114,12 +118,12 @@ export async function setBillingSettings(pool: Pool, input: BillingSettingsInput
     const next = { ...view(before), ...Object.fromEntries(Object.entries(parsed).filter(([key, value]) => key !== 'reason' && value !== undefined)) }
     const updated = (await client.query(`UPDATE billing_settings SET refund_window_days=$1,onboarding_fee_minor=$2,onboarding_currency=$3,onboarding_exponent=$4,
       bank_account_name=$5,bank_account_number=$6,bank_iban=$7,bank_instructions_ar=$8,bank_instructions_en=$9,
-      seller_legal_name_ar=$11,seller_legal_name_en=$12,seller_commercial_registration=$13,seller_address=$14,seller_city=$15,seller_country=$16,seller_email=$17,seller_phone=$18,
+      seller_legal_name_ar=$11,seller_legal_name_en=$12,seller_commercial_registration=$13,seller_address=$14,seller_city=$15,seller_country=$16,seller_email=$17,seller_phone=$18,transfer_activation=$19,
       updated_by=$10,updated_at=now() WHERE singleton RETURNING ${COLUMNS}`,
     [next.refund_window_days, next.onboarding_fee_minor, next.onboarding_currency, next.onboarding_exponent,
       next.bank_account_name, next.bank_account_number, next.bank_iban, next.bank_instructions_ar, next.bank_instructions_en, operator,
       next.seller_legal_name_ar, next.seller_legal_name_en, next.seller_commercial_registration, next.seller_address, next.seller_city,
-      next.seller_country, next.seller_email, next.seller_phone])).rows[0]
+      next.seller_country, next.seller_email, next.seller_phone, next.transfer_activation])).rows[0]
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
       [randomUUID(), operator, 'billing.settings_updated', 'billing_settings', reason, JSON.stringify({ before: view(before), after: view(updated) })])
     return view(updated)

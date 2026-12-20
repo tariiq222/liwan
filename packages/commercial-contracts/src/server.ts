@@ -46,8 +46,11 @@ export function signServiceRequest(input: ServiceSignInput): Record<string, stri
 
 export const SERVICE_ASSERTION_SKEW_SECONDS = 30
 
-export function verifyServiceRequest(input: Omit<ServiceSignInput, 'actor' | 'issuer' | 'timestamp' | 'nonce'> & { headers: Headers; actor?: number | string; issuer?: string; timestamp?: number; nonce?: string; now?: number }): { actor: number | 'anonymous'; issuer: string; nonce: string; timestamp: number } | null {
-  if (Buffer.byteLength(input.key) < 32) return null
+type ServiceAssertion = { actor: number | 'anonymous'; issuer: string; nonce: string; timestamp: number }
+type AssertionInput = { headers: Headers; actor?: number | string; issuer?: string; timestamp?: number; nonce?: string; now?: number; anonymous?: true }
+
+/** What a request claims before its signature is checked: null when a header is missing, malformed or stale. It proves nothing; it only refuses early. */
+export function readServiceAssertion(input: AssertionInput): (ServiceAssertion & { received: string }) | null {
   const issuer = input.issuer ?? value(input.headers, 'x-liwan-issuer')
   const actorText = String(input.actor ?? value(input.headers, 'x-liwan-actor') ?? '')
   const timestampText = String(input.timestamp ?? value(input.headers, 'x-liwan-timestamp') ?? '')
@@ -59,6 +62,14 @@ export function verifyServiceRequest(input: Omit<ServiceSignInput, 'actor' | 'is
   const actor = anonymous ? 'anonymous' : Number(actorText)
   const timestamp = Number(timestampText)
   if ((!anonymous && !Number.isSafeInteger(actor)) || !Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > SERVICE_ASSERTION_SKEW_SECONDS) return null
+  return { actor, issuer, nonce, timestamp, received }
+}
+
+export function verifyServiceRequest(input: Omit<ServiceSignInput, 'actor' | 'issuer' | 'timestamp' | 'nonce'> & AssertionInput): ServiceAssertion | null {
+  if (Buffer.byteLength(input.key) < 32) return null
+  const assertion = readServiceAssertion(input)
+  if (!assertion) return null
+  const { actor, issuer, nonce, timestamp, received } = assertion
   const expected = signature({ method: input.method, path: input.path, body: input.body ?? '', actor, issuer, key: input.key, timestamp, nonce })
   if (!timingSafeEqual(Buffer.from(received, 'hex'), Buffer.from(expected, 'hex'))) return null
   return { actor, issuer, nonce, timestamp }

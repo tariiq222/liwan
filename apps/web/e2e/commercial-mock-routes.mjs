@@ -20,6 +20,8 @@ const CHANGE_REQUEST_OUTCOME = process.env.LIWAN_MOCK_CHANGE_REQUEST
 const filedRequests = new Map()
 // LIWAN_MOCK_BRANCH_ROOM=1 serves the branches of an agreement that still has a free place; unset, every place is used.
 const withBranchRoom = branches => (process.env.LIWAN_MOCK_BRANCH_ROOM === '1' ? { ...branches, places: branches.places_used + 1 } : branches)
+// LIWAN_MOCK_REVIEW=1: a receipt the sales team recorded for the open invoice waits for finance, so the transfer details say `transfer_under_review`.
+const UNDER_REVIEW = process.env.LIWAN_MOCK_REVIEW === '1'
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
 const notFound = res => json(res, 404, { code: 'not_found', message: 'Not found' })
 const byId = (collection, id) => collection.items.find(item => item.id === id)
@@ -31,6 +33,13 @@ function customer(res, path) {
   if (rest === 'usage') return json(res, 200, fixtures.usage)
   if (rest === 'branches') return json(res, 200, withBranchRoom(fixtures.branches))
   if (rest === 'invoices') return json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })
+  const transfer = /^invoices\/([^/]+)\/bank-transfer$/.exec(rest)
+  if (transfer) {
+    const open = byId(fixtures.invoices, decodeURIComponent(transfer[1]))
+    return open ? json(res, 200, { invoice_id: open.id, status: open.status, reference: open.number ?? open.id, amount_minor: open.total.minor, currency: open.total.currency, exponent: open.total.exponent,
+      bank: { account_name: 'شركة ليوان', account_number: '1234567890', iban: 'SA4420000001234567891234', instructions_ar: 'اكتب رقم الفاتورة في خانة الملاحظات.', instructions_en: 'Write the invoice number in the notes.' },
+      claim: null, transfer_under_review: UNDER_REVIEW && open.status === 'issued' }) : notFound(res)
+  }
   const invoice = /^invoices\/(.+)$/.exec(rest)
   if (invoice) return byId(fixtures.invoices, decodeURIComponent(invoice[1])) ? json(res, 200, byId(fixtures.invoices, decodeURIComponent(invoice[1]))) : notFound(res)
   // The stub keeps one payable order for the pay page; any other order answers like one that is not the customer's.

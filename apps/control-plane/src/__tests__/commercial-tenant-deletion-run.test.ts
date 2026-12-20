@@ -23,6 +23,7 @@ import { publishRegistryMutation } from '../shared/registry-store.js'
 import { tenantDeletionActor } from '../shared/tenant-deletion-authority.js'
 import { lockTenantJobs } from '../shared/job-store.js'
 import { transaction } from '../db.js'
+import { recordStep } from '../commercial/process-log.js'
 import type { PaymentAdapter } from '../commercial/payment-adapter.js'
 import { removePaymentMethod } from '../commercial/payment-method-removal.js'
 import { renderMail } from '../commercial/mail-layout.js'
@@ -157,6 +158,14 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     return { customer, tenant, request, slug, database, card, backup, login: `${slug}@example.test` }
   }
   type Fx = Awaited<ReturnType<typeof fixture>>
+  /** An invoice of the customer with one stored receipt. */
+  async function receiptOf(f: { customer: string }) {
+    const invoice = randomUUID(), receipt = randomUUID()
+    await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
+      SELECT $1,$2,id,'initial','paid','SAR',2,100,0,100,'2026-01-01','2026-02-01',now() FROM subscriptions WHERE customer_id=$2`, [invoice, f.customer])
+    await pool.query("INSERT INTO payment_receipts(id,customer_id,invoice_id,content,media_type,size_bytes,sha256,uploaded_by) VALUES($1,$2,$3,'%PDF-','application/pdf',5,repeat('a',64),'account:7')", [receipt, f.customer, invoice])
+    return receipt
+  }
   const req = async (f: Fx) => (await pool.query('SELECT * FROM tenant_deletion_requests WHERE id=$1', [f.request])).rows[0]
   const steps = async (f: Fx) => Object.fromEntries((await pool.query('SELECT * FROM tenant_deletion_steps WHERE request_id=$1', [f.request])).rows.map(r => [r.step, r]))
   const binding = async (f: Fx) => (await pool.query('SELECT enabled,retired,registry_revision::int AS rev FROM shared_registry_bindings WHERE control_tenant_id=$1', [f.tenant])).rows[0]
@@ -292,6 +301,8 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await pool.query("INSERT INTO public_contact_requests(id,name,email,message,lang,customer_id) VALUES($1,'Tied','tied@example.test','Hi','en',$2)", [leadIds[0], f.customer])
     await pool.query("INSERT INTO public_contact_requests(id,name,email,message,lang) VALUES($1,'Same login',$2,'Hi','en')", [leadIds[1], f.login.toUpperCase()])
     await pool.query("INSERT INTO public_contact_requests(id,name,email,message,lang) VALUES($1,'Other',$2,'Hi','en')", [leadIds[2], other.login])
+    const receipts = await Promise.all([f, other].map(receiptOf))
+    await recordStep(pool, { step: 'receipt.uploaded', actor: 'account:7', customer_id: f.customer, subject: randomUUID(), reason: 'recorded', changes: {}, metadata: { operator_reason: 'Paid by Ahmed', reference: 'kept' } })
     await run()
     expect((await req(f)).state).toBe('deleted')
     // The final mail is still queued: nothing is anonymised and the step defers.
@@ -311,6 +322,11 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       UNION ALL SELECT 1 FROM audit_events WHERE subject=$2 AND metadata::text LIKE '%' || $1 || '%'`, [f.login, f.customer])
     expect(leftovers.rowCount).toBe(0)
     expect((await pool.query("SELECT payload FROM commercial_outbox WHERE aggregate_id=$1", [aggregate])).rows[0].payload).toEqual({ customer_id: f.customer, kept: 1 })
+    expect((await pool.query('SELECT metadata FROM audit_events WHERE customer_id=$1 AND step IS NOT NULL', [f.customer])).rows).toEqual([{ metadata: { reference: 'kept' } }])
+    // The receipt file goes and its digest row stays; another customer's file is untouched.
+    const files = (await pool.query('SELECT id,content IS NULL AS gone,content_deleted_at IS NOT NULL AS dated,size_bytes FROM payment_receipts WHERE id=ANY($1::uuid[])', [receipts])).rows
+    expect(files.find(r => r.id === receipts[0])).toMatchObject({ gone: true, dated: true, size_bytes: 5 })
+    expect(files.find(r => r.id === receipts[1])).toMatchObject({ gone: false, dated: false })
     expect((await pool.query('SELECT admin_login FROM customers WHERE id=$1', [other.customer])).rows[0].admin_login).toBe(other.login)
   })
 
@@ -530,7 +546,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect((await req(f)).state).toBe('due')
     expect(await state()).toMatchObject({ state: 'pending', error_code: 'no_payment_in_flight' })
     expect((await req(f)).stuck_code).toBeNull()
-    await pool.query("UPDATE payment_attempts SET status='failed'")
+    await pool.query("UPDATE payment_attempts SET status='failed' WHERE order_id IN (SELECT id FROM orders WHERE customer_id=$1)", [f.customer])
     const paid = await seed('succeeded', 'after')
     await settle(); await run()
     expect(await state()).toMatchObject({ error_code: 'no_payment_after_due' })

@@ -19,8 +19,16 @@
 	# No request logging here: cookies and query strings of the admin console must never reach a log. Caddy logs nothing
 	# unless a `log` directive is added, so none is declared on purpose.
 
-	# Same cap as the BFF and the control plane (64 KiB); larger bodies are refused with 413 before reaching the app.
-	request_body {
+	# Request bodies are capped here, then again by the BFF and the control plane; a larger body is refused with 413 before it
+	# reaches the app. One request is the exception: a payment receipt upload (a PDF, JPEG or PNG), which may be 5 MiB (5 * 1024 * 1024 bytes,
+	# the contract's RECEIPT_MAX_BYTES; Caddy reads `5MB` as 5,000,000 and would refuse a file the app accepts). The two matchers are exact opposites of one expression, so every request gets exactly
+	# one limit: the upload the large one, every other path and method the 64 KiB cap of the BFF and the control plane.
+	@receiptUpload expression `method('POST') && path_regexp('^/api/vendor/v1/commercial/invoices/[A-Za-z0-9_-]+/receipts$')`
+	@otherBodies expression `!(method('POST') && path_regexp('^/api/vendor/v1/commercial/invoices/[A-Za-z0-9_-]+/receipts$'))`
+	request_body @receiptUpload {
+		max_size 5MiB
+	}
+	request_body @otherBodies {
 		max_size 64KB
 	}
 

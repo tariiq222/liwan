@@ -112822,6 +112822,300 @@
         ],
         "type": "object"
       },
+      "InventoryClosingBlockerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "period_locked",
+          "stock_accounts_missing",
+          "date_before_last_closing",
+          "date_in_future",
+          "nothing_to_close"
+        ],
+        "type": "string"
+      },
+      "InventoryClosingBodySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "digest": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest"
+        ],
+        "type": "object"
+      },
+      "InventoryClosingLineSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "code",
+              "name"
+            ],
+            "type": "object"
+          },
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "debit": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "account",
+          "debit",
+          "credit"
+        ],
+        "type": "object"
+      },
+      "InventoryClosingPostSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "entry": {
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "id": {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "date"
+            ],
+            "type": "object"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "code",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "credit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "debit": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "account",
+                "debit",
+                "credit"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "totals": {
+            "additionalProperties": false,
+            "properties": {
+              "credit": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "debit": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "debit",
+              "credit"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "entry",
+          "lines",
+          "totals"
+        ],
+        "type": "object"
+      },
+      "InventoryClosingPreviewSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "blockers": {
+            "items": {
+              "enum": [
+                "period_locked",
+                "stock_accounts_missing",
+                "date_before_last_closing",
+                "date_in_future",
+                "nothing_to_close"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "digest": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "code",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "credit": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "debit": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "account",
+                "debit",
+                "credit"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "totals": {
+            "additionalProperties": false,
+            "properties": {
+              "credit": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "debit": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "debit",
+              "credit"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "date",
+          "lines",
+          "totals",
+          "digest",
+          "blockers"
+        ],
+        "type": "object"
+      },
+      "InventoryClosingTotalsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "credit": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "debit": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "debit",
+          "credit"
+        ],
+        "type": "object"
+      },
+      "InventoryCostMethodSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "standard",
+          "average",
+          "fifo"
+        ],
+        "type": "string"
+      },
       "InventoryLocationArchiveSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -114917,6 +115211,14 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "cost_method": {
+            "enum": [
+              "standard",
+              "average",
+              "fifo"
+            ],
+            "type": "string"
+          },
           "negative_stock": {
             "enum": [
               "allow",
@@ -114928,6 +115230,13 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "valuation": {
+            "enum": [
+              "periodic",
+              "real_time"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -114958,10 +115267,25 @@
                 "values": {
                   "additionalProperties": false,
                   "properties": {
+                    "cost_method": {
+                      "enum": [
+                        "standard",
+                        "average",
+                        "fifo"
+                      ],
+                      "type": "string"
+                    },
                     "negative_stock": {
                       "enum": [
                         "allow",
                         "block"
+                      ],
+                      "type": "string"
+                    },
+                    "valuation": {
+                      "enum": [
+                        "periodic",
+                        "real_time"
                       ],
                       "type": "string"
                     }
@@ -115012,10 +115336,25 @@
           "values": {
             "additionalProperties": false,
             "properties": {
+              "cost_method": {
+                "enum": [
+                  "standard",
+                  "average",
+                  "fifo"
+                ],
+                "type": "string"
+              },
               "negative_stock": {
                 "enum": [
                   "allow",
                   "block"
+                ],
+                "type": "string"
+              },
+              "valuation": {
+                "enum": [
+                  "periodic",
+                  "real_time"
                 ],
                 "type": "string"
               }
@@ -115040,6 +115379,17 @@
           "can_manage": {
             "type": "boolean"
           },
+          "can_manage_valuation": {
+            "type": "boolean"
+          },
+          "cost_method": {
+            "enum": [
+              "standard",
+              "average",
+              "fifo"
+            ],
+            "type": "string"
+          },
           "negative_stock": {
             "enum": [
               "allow",
@@ -115051,12 +115401,50 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "valuation": {
+            "enum": [
+              "periodic",
+              "real_time"
+            ],
+            "type": "string"
           }
         },
         "required": [
           "negative_stock",
           "revision",
           "can_manage"
+        ],
+        "type": "object"
+      },
+      "InventoryStockAccountSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "stock_journal",
+          "stock_valuation_account",
+          "stock_variation_account"
+        ],
+        "type": "string"
+      },
+      "InventoryStockAccountsMissingDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "missing": {
+            "items": {
+              "enum": [
+                "stock_journal",
+                "stock_valuation_account",
+                "stock_variation_account"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing"
         ],
         "type": "object"
       },
@@ -115311,6 +115699,162 @@
           "reserved",
           "available",
           "negative"
+        ],
+        "type": "object"
+      },
+      "InventoryValuationInUseDetailsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "next_step": {
+            "const": "stock_closing",
+            "type": "string"
+          },
+          "open_period_moves": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stock_on_hand": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unclosed_companies": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "stock_on_hand",
+          "open_period_moves",
+          "unclosed_companies",
+          "next_step"
+        ],
+        "type": "object"
+      },
+      "InventoryValuationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "periodic",
+          "real_time"
+        ],
+        "type": "string"
+      },
+      "InventoryValuationStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "can_close": {
+            "type": "boolean"
+          },
+          "closing": {
+            "additionalProperties": false,
+            "properties": {
+              "due": {
+                "type": "boolean"
+              },
+              "last_date": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lines": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total_debit": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "last_date",
+              "due",
+              "lines",
+              "total_debit"
+            ],
+            "type": "object"
+          },
+          "cost_method": {
+            "enum": [
+              "standard",
+              "average",
+              "fifo"
+            ],
+            "type": "string"
+          },
+          "deliveries_enabled": {
+            "type": "boolean"
+          },
+          "in_use": {
+            "additionalProperties": false,
+            "properties": {
+              "open_period_moves": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stock_on_hand": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "stock_on_hand",
+              "open_period_moves"
+            ],
+            "type": "object"
+          },
+          "readiness": {
+            "additionalProperties": false,
+            "properties": {
+              "missing": {
+                "items": {
+                  "enum": [
+                    "stock_journal",
+                    "stock_valuation_account",
+                    "stock_variation_account"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "ready": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "ready",
+              "missing"
+            ],
+            "type": "object"
+          },
+          "valuation": {
+            "enum": [
+              "periodic",
+              "real_time"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "valuation",
+          "cost_method",
+          "readiness",
+          "deliveries_enabled",
+          "in_use",
+          "closing",
+          "can_close"
         ],
         "type": "object"
       },
@@ -204011,6 +204555,129 @@
         }
       }
     },
+    "/api/v1/inventory/valuation": {
+      "get": {
+        "operationId": "liwan_inventory_finance.InventoryValuationController.read_valuation.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "read_valuation",
+        "tags": [
+          "liwan_inventory_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inventory_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inventory",
+          "controller": "InventoryValuationController",
+          "feature_keys": [
+            "inventory.enabled",
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "read_valuation",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/inventory/valuation/closing": {
+      "post": {
+        "operationId": "liwan_inventory_finance.InventoryValuationController.post_closing.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "post_closing",
+        "tags": [
+          "liwan_inventory_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inventory_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inventory",
+          "controller": "InventoryValuationController",
+          "feature_keys": [
+            "inventory.enabled",
+            "finance.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "post_closing",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/inventory/valuation/closing-preview": {
+      "get": {
+        "operationId": "liwan_inventory_finance.InventoryValuationController.preview_closing.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "preview_closing",
+        "tags": [
+          "liwan_inventory_finance"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inventory_finance",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "inventory",
+          "controller": "InventoryValuationController",
+          "feature_keys": [
+            "inventory.enabled",
+            "finance.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "preview_closing",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/inventory/warehouses": {
       "get": {
         "operationId": "liwan_inventory.InventoryWarehousesController.list_warehouses.get",
@@ -220503,6 +221170,7 @@
     "liwan_inbox",
     "liwan_integrations_sa",
     "liwan_inventory",
+    "liwan_inventory_finance",
     "liwan_meetings",
     "liwan_meetings_pmo",
     "liwan_notify",

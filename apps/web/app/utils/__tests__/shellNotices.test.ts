@@ -13,6 +13,23 @@ const memoryStorage = () => {
   return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v) }, removeItem: (k: string) => { data.delete(k) } }
 }
 
+describe('a recorded transfer that waits for finance', () => {
+  const REVIEW = 'subscription.bankTransfer.review.pending'
+  it('turns the overdue notice into the review text with no pay action', () => {
+    const notice = selectNotice(inputs({ subscription: sub({ state: 'past_due', grace_ends_at: day(5), transfer_under_review: true }) }))!
+    expect(notice).toMatchObject({ key: 'payment_overdue', messageKey: REVIEW })
+    expect(notice.action).toBeUndefined()
+  })
+  it('does the same for the payment suspension, for a manager and for a member', () => {
+    const manager = selectNotice(inputs({ platformState: 'payment_suspended', subscription: sub({ state: 'suspended', transfer_under_review: true }) }))!
+    expect(manager).toMatchObject({ key: 'payment_suspended', messageKey: REVIEW, dismissible: false })
+    expect(manager.action).toBeUndefined()
+  })
+  it('keeps the usual notice and its pay action when nothing waits for review', () => {
+    expect(selectNotice(inputs({ subscription: sub({ state: 'past_due', grace_ends_at: day(5) }) }))).toMatchObject({ messageKey: 'subscription.notice.paymentOverdue', action: { to: '/subscription' } })
+  })
+})
+
 describe('selectNotice rules', () => {
   it('shows nothing for a healthy subscription', () => expect(selectNotice(inputs())).toBeNull())
 

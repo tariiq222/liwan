@@ -57,14 +57,16 @@ export function verifiedContactAddress(headers: IncomingHttpHeaders, raw: string
   return signed?.issuer === service.issuer ? ip : null
 }
 
-const signedHumanCheck = (headers: IncomingHttpHeaders, raw: string, service: Service) =>
-  service.issuer && service.key
-    ? verifyServiceRequest({ method: 'POST', path: PUBLIC_HUMAN_CHECK_PATH, body: `liwan-public-human-check:\n${raw}`, headers, key: service.key, anonymous: true })
-    : null
+/** The signed request of the widget settings, or null unless the configured web service signed it with the body. */
+function signedHumanCheck(headers: IncomingHttpHeaders, raw: string, service: Service) {
+  if (!service.issuer || !service.key) return null
+  const signed = verifyServiceRequest({ method: 'POST', path: PUBLIC_HUMAN_CHECK_PATH, body: `liwan-public-human-check:\n${raw}`, headers, key: service.key, anonymous: true })
+  return signed?.issuer === service.issuer ? signed : null
+}
 
 /**
  * The two public routes of the Nuxt server, both signed by it (the control plane is never public). The human-check route
- * answers the Turnstile widget settings the contact form and "find my workspace" show. A contact request is checked in this order, cheapest first:
+ * answers the Turnstile widget settings the "find my workspace" page shows (the contact form carries its own site key). A contact request is checked in this order, cheapest first:
  * signature, per-address budget, shape, business address, human check; then it is stored with its owner notice.
  * Nothing the visitor typed is logged or echoed.
  */

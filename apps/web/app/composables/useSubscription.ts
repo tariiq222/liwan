@@ -1,4 +1,4 @@
-import { changeRequestReceiptSchema, formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type ChangeRequestBody, type TenantDeletion, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { changeRequestReceiptSchema, formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type ChangeRequestBody, type TenantDeletion, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot, type BankTransferInstructions } from '@liwan/commercial-contracts'
 import { canRequestChange, isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, rememberTrialActivationCheck, sanitizeBody, trialActivationCheck, trialReadyDestination, type TrialReadyReads } from '@/utils/subscription'
@@ -9,12 +9,7 @@ export type CustomerCatalog = { plans: Array<Record<string, any>>; bundles: Arra
 /** Read-only order status; the control plane answers 404 for an order that is not this customer's. */
 export type CustomerOrderStatus = Pick<Order, 'id' | 'kind' | 'payment_state' | 'fulfillment_state' | 'due_now' | 'created_at'> & { cancelled: boolean }
 export type CustomerOrderResult = { order: NonNullable<SubscriptionView['pending_order']> }
-/** What the customer needs to make a bank transfer for one unpaid invoice (the vendor sets the account). */
-export type BankTransferInstructions = {
-  invoice_id: string; status: string; reference: string; amount_minor: number; currency: string; exponent: number
-  bank: { account_name: string; account_number: string; iban: string; instructions_ar: string; instructions_en: string }
-  claim: BankTransferClaim | null
-}
+
 const CSRF_COOKIE = '__Host-liwan_csrf'
 /** Session cookie (no maxAge): the settled trial check dies with the browser session, like the identity it names. */
 const TRIAL_ACTIVATION_COOKIE = 'liwan_trial_activation_checked'

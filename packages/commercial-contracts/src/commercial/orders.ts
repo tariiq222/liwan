@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { moneySchema, revisionIdSchema } from './schemas.js'
 import { CommercialError } from './types.js'
 
-export const paymentStateSchema = z.enum(['not_required', 'awaiting_payment', 'paid', 'refund_pending', 'refunded'])
+/** `reversed`: the transfer that paid the order was rejected by finance. No money arrived, so nothing is ever refunded; a replacement order collects it. */
+export const paymentStateSchema = z.enum(['not_required', 'awaiting_payment', 'paid', 'refund_pending', 'refunded', 'reversed'])
 export const fulfillmentStateSchema = z.enum(['not_started', 'queued', 'applying', 'applied', 'failed', 'needs_intervention'])
 export const orderKindSchema = z.enum(['new', 'change', 'renewal', 'branch_add', 'branch_archive', 'branch_restore'])
 
@@ -87,7 +88,7 @@ export function nextOrderState(order: OrderStateInput, event: OrderEvent): Order
     case 'payment_succeeded':
       if (cancelled && p === 'awaiting_payment') return { ...cur, payment_state: 'refund_pending', reconcile: true }
       if (p === 'awaiting_payment') return { ...cur, payment_state: 'paid', fulfillment_state: f === 'not_started' ? 'queued' : f }
-      return ignore() // paid/not_required/refund_pending/refunded duplicates
+      return ignore() // paid/not_required/refund_pending/refunded/reversed duplicates
     case 'payment_refunded':
       if (p === 'paid' || p === 'refund_pending') return { ...cur, payment_state: 'refunded', reconcile: false }
       return ignore()

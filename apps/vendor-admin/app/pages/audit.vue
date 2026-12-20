@@ -2,7 +2,7 @@
 import type { TableColumn } from '@nuxt/ui'
 import type { AuditEvent, AuditList } from '@liwan/commercial-contracts'
 import { formatBusinessDateTime } from '@/utils/vendorTime'
-import { AUDIT_CATEGORIES, AUDIT_PAGE_SIZE, auditActionParts, auditActor, auditFilterCount, auditFilters, auditListQuery } from '@/utils/vendorAudit'
+import { AUDIT_CATEGORIES, AUDIT_PAGE_SIZE, auditActionParts, auditActorLabel, auditFilterCount, auditFilters, auditListQuery } from '@/utils/vendorAudit'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 definePageMeta({ capability: 'vendor.audit.read' })
 const { t } = useI18n(); const route = useRoute(); const router = useRouter(); const hydrated = useHydrated(); const { request } = useVendorApi()
@@ -36,12 +36,7 @@ function actionLabel(action: string): string {
   if ((AUDIT_CATEGORIES as readonly string[]).includes(action)) return t(`vendor.audit.categories.${action}`)
   return t(`vendor.audit.actions.${action}`, action)
 }
-function actorLabel(event: AuditEvent): string {
-  const actor = auditActor(event)
-  if (actor.kind === 'name') return actor.name
-  if (actor.kind === 'system') return t(`vendor.audit.actors.${actor.key}`)
-  return actor.kind === 'legacy' ? `${t('vendor.audit.actors.legacy')} ${actor.id}` : actor.id
-}
+const actorLabel = (event: AuditEvent): string => auditActorLabel(event, t)
 const customerLabel = computed(() => (customer.value?.name ? t('vendor.audit.customerFilter', { name: customer.value.name }) : t('vendor.audit.customerFilterUnknown')))
 
 const columns = computed<TableColumn<AuditEvent>[]>(() => [

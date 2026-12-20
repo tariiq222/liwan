@@ -22,6 +22,8 @@ import { hasReachableManager } from './orders.js'
 import { deliveredEntitlement } from './ai-ledger.js'
 import { trialEndsAt } from './renewals.js'
 import { WORKSPACE_DELAY_MS } from './workspace-delay-notice.js'
+import { recordSubscriptionState } from './process-log.js'
+import { trialHeld } from './invoice-due.js'
 import { logText } from '../log-text.js'
 
 /** The Odoo hard expiry: trial end plus the plan's grace, on the UTC calendar Odoo compares. */
@@ -83,7 +85,7 @@ export const FULFILLMENT_MAX_ATTEMPTS = 10
 export async function applyReceipt(pool: Pool, input: { order_id: string; receipt: SubscriptionReceipt; verifiedDigest?: string }) {
   try { return await transaction(pool, async client => {
     const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
-      r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
+      s.state AS subscription_state,s.manual_suspension,r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
       JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF o,s`, [input.order_id])
     const order = result.rows[0]
     if (!order) throw new Error('order_not_found')
@@ -102,6 +104,9 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
       trial_ends_at=CASE WHEN $3='renewal' THEN NULL ELSE trial_ends_at END,
       renewal_at=CASE WHEN applied_revision_id IS NULL OR $3='renewal' THEN COALESCE((SELECT period_end FROM renewals WHERE order_id=$5),$4::date,renewal_at) ELSE renewal_at END,
       revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, order.kind, order.snapshot.period_end??null, order.id])
+    if (order.subscription_state === 'suspended' && !order.manual_suspension) await recordSubscriptionState(client, { to: 'active',
+      subscription: { id: order.subscription_id, customer_id: order.customer_id, state: 'suspended' },
+      ...(String(order.idempotency_key).startsWith('free-base-lock:') ? { actor: 'system:free-base-lock', reason: 'free_base' } : { actor: 'system:billing', reason: 'payment_received' }) })
     // A plan that does not allow automatic renewal ends it the moment it is applied; the saved card stays.
     await disableAutoRenewIfPlanForbids(client, order.subscription_id)
     if(!order.applied_revision_id){
@@ -110,10 +115,9 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
       await client.query(`INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id,order_id,activated_at)
         VALUES($1,$2,$3,'المقر الرئيسي','hq','included','active',$4,$5,now()) ON CONFLICT DO NOTHING`,
         [randomUUID(),order.subscription_id,order.tenant_id,receipt.root_company_id,order.id])
-      // A team-created company is invited by email on first activation; a self-signup customer already holds
-      // its handoff link and gets no invitation.
-      if(!(await client.query('SELECT 1 FROM public_signup_trials WHERE customer_id=$1',[order.customer_id])).rowCount)
-        await enqueueOutbox(client,{kind:'invitation.issue',aggregate_id:order.subscription_id,dedupe_key:'first-activation',payload:{subscription_id:order.subscription_id}})
+      // Every company is invited by email on first activation, including one whose owner signed up before sign-up was removed:
+      // its handoff link is gone, so the invitation is the only way in.
+      await enqueueOutbox(client,{kind:'invitation.issue',aggregate_id:order.subscription_id,dedupe_key:'first-activation',payload:{subscription_id:order.subscription_id}})
       // The administrator user id provisioning observed binds the trial to its founder's first sign-in
       // (trial-first-login.ts). A receipt without it leaves the trial waiting; there is no second source to guess from.
       const adminUserId = receipt.admin_user_id
@@ -203,10 +207,10 @@ async function enrollNewOrder(pool: Pool, orderId: string, runtime?: EnrollmentR
     // mandatory applications; reconfigure applies the purchased entitlement later.
     // A self sign-up customer carries the mobile its SMS code verified; the administrator then skips the first-login gate.
     const adminMobile = signupAdminMobile((await client.query('SELECT mobile FROM public_signup_trials WHERE customer_id=$1', [customer.id])).rows[0]?.mobile)
-    // The host label: the slug a self sign-up chose, or a label derived from the request for a company created by the team.
-    const held = (await client.query("SELECT slug FROM workspace_slugs WHERE customer_id=$1 AND state IN ('held','active')", [customer.id])).rows[0]?.slug as string | undefined
+    // The host label: the slug the customer's earlier sign-up chose, or a label derived from the request for a company created by the team.
+    const chosen = (await client.query("SELECT slug FROM workspace_slugs WHERE customer_id=$1 AND state='active'", [customer.id])).rows[0]?.slug as string | undefined
     return { input: { request_id: requestId, name: customer.name, admin_name: customer.admin_name ?? customer.name.slice(0,120), admin_login: customer.admin_login,
-      ...(adminMobile ? { admin_mobile: adminMobile } : {}), slug: held ?? `w${requestId.replaceAll('-','').slice(0,12)}`,
+      ...(adminMobile ? { admin_mobile: adminMobile } : {}), slug: chosen ?? `w${requestId.replaceAll('-','').slice(0,12)}`,
       catalog_version: catalog.catalog_version, catalog_tier: 'core', reason: `Enroll paid subscription ${sub.id}` }, customerId, subscriptionId: sub.id }
   })
   if (!reservation || 'reason' in reservation) return reservation
@@ -329,7 +333,9 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         order.trial_ends_at=await startTrialAtDelivery(client,order,new Date())
         const lock = String(order.idempotency_key).startsWith('free-base-lock:')
         const deliveredCutoff = order.trial_lock_cutoff ?? order.trial_ends_at ?? (order.starts_on_login ? unopenedTrialCutoff : null)
-        const trialCutoff = deliveredCutoff && order.kind !== 'renewal' && !lock && (order.subscription_state === 'trialing' || order.suspended_from === 'trialing' || order.trial_lock_cutoff)
+        // The trial's own deadline stays lifted while a transfer waits for finance; a rejection sends it back.
+        const lifted = !order.trial_lock_cutoff && await trialHeld(client, order.subscription_id)
+        const trialCutoff = deliveredCutoff && !lifted && order.kind !== 'renewal' && !lock && (order.subscription_state === 'trialing' || order.suspended_from === 'trialing' || order.trial_lock_cutoff)
           ? new Date(deliveredCutoff) : null
         const trialPolicy = trialCutoff ? await trialAuthority(client, { ...order, id: order.subscription_id }, order.snapshot, trialCutoff)
           : { trial_ends_at: null, ...(lock ? { excess_settle: true as const } : {}) }

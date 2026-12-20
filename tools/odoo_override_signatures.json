@@ -1514,6 +1514,34 @@
       ]
     },
     {
+      "addon": "liwan_inventory_finance",
+      "file": "odoo-addons/liwan_inventory_finance/models/res_company.py",
+      "line": 20,
+      "class": "ResCompany",
+      "model": "res.company",
+      "method": "_get_company_root_delegated_field_names",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/company.py",
+          "line": 311,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c06d880fa2b84d63"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_company.py",
+          "line": 111,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "9e79e0420f291475"
+        }
+      ]
+    },
+    {
       "addon": "liwan_notify",
       "file": "odoo-addons/liwan_notify/models/mail_mail.py",
       "line": 83,

@@ -44,6 +44,14 @@ export function auditActor(event: Pick<AuditEvent, 'actor' | 'actor_name'>): { k
   return { kind: 'raw', id: event.actor }
 }
 
+/** The actor as a line of text: the account name, a named system actor, a former account or the raw id. */
+export function auditActorLabel(event: Pick<AuditEvent, 'actor' | 'actor_name'>, t: (key: string) => string): string {
+  const actor = auditActor(event)
+  if (actor.kind === 'name') return actor.name
+  if (actor.kind === 'system') return t(`vendor.audit.actors.${actor.key}`)
+  return actor.kind === 'legacy' ? `${t('vendor.audit.actors.legacy')} ${actor.id}` : actor.id
+}
+
 /** Where a subject opens, when the console has a page for it and the viewer may open it: invoices and leads need their own grants, so without one the subject is plain text. */
 export function auditSubjectTo(event: Pick<AuditEvent, 'subject' | 'subject_ref'>, can: (capability: 'vendor.invoices.read' | 'vendor.leads.manage') => boolean): RouteLocationRaw | null {
   const { kind, customer_id: customer, tenant_id: tenant, invoice_id: invoice } = event.subject_ref

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { transferActivationSchema, type TransferActivation } from '@liwan/commercial-contracts'
 import { commercialErrorKey, minorToInput, parseCount, parseVendorMoneyInput } from '@/utils/vendorCommercial'
 definePageMeta({ capability: 'vendor.billing.manage' })
 const { t } = useI18n(); const hydrated = useHydrated(); const { request } = useVendorApi(); const { can } = useVendorContext()
@@ -6,14 +7,14 @@ const canManage = computed(() => can('vendor.billing.manage'))
 const locked = computed(() => !hydrated.value || busy.value || !canManage.value)
 type Settings = {
   refund_window_days: number; onboarding_fee_minor: number; onboarding_exponent: number; bank_account_name: string; bank_account_number: string
-  bank_iban: string; bank_instructions_ar: string; bank_instructions_en: string
+  bank_iban: string; bank_instructions_ar: string; bank_instructions_en: string; transfer_activation: TransferActivation
 } & Record<SellerField, string>
 /** The seller identity printed on every invoice. There is no tax number: the vendor is not VAT-registered. */
 const SELLER_FIELDS = ['seller_legal_name_ar', 'seller_legal_name_en', 'seller_commercial_registration', 'seller_address', 'seller_city', 'seller_country', 'seller_email', 'seller_phone'] as const
 type SellerField = typeof SELLER_FIELDS[number]
 const emptySeller = () => Object.fromEntries(SELLER_FIELDS.map(field => [field, ''])) as Record<SellerField, string>
 const { data, error, pending, refresh } = await useAsyncData('vendor:billing-settings', () => request<Settings>('commercial/billing-settings'))
-const draft = reactive({ refund_window_days: '', onboarding_fee: '', bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '', ...emptySeller(), reason: '' })
+const draft = reactive({ refund_window_days: '', onboarding_fee: '', bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '', transfer_activation: 'on_record' as TransferActivation, ...emptySeller(), reason: '' })
 const original = ref('')
 const attempted = ref(false); const busy = ref(false); const failure = ref<unknown>(null); const saved = ref(false)
 // The audit reason is typed per save and never counts as an edit: only the settings themselves make the page "unsaved".
@@ -31,7 +32,7 @@ function reset() {
   Object.assign(draft, {
     refund_window_days: String(value.refund_window_days), onboarding_fee: loadedFeeText,
     bank_account_name: value.bank_account_name, bank_account_number: value.bank_account_number,
-    bank_iban: value.bank_iban, bank_instructions_ar: value.bank_instructions_ar, bank_instructions_en: value.bank_instructions_en,
+    bank_iban: value.bank_iban, bank_instructions_ar: value.bank_instructions_ar, bank_instructions_en: value.bank_instructions_en, transfer_activation: value.transfer_activation,
     ...Object.fromEntries(SELLER_FIELDS.map(field => [field, value[field]])), reason: '',
   })
   original.value = serialized(); attempted.value = false; failure.value = null
@@ -83,6 +84,10 @@ function onboardingFeeChange(): { onboarding_fee_minor?: number } {
   if (Boolean(loadedFee) && minor === loadedFee!.minor) return {}
   return { onboarding_fee_minor: minor }
 }
+/** Both choices, each explained: what the customer's account does when sales records a transfer with its receipt. */
+const activationOptions = computed(() => transferActivationSchema.options.map(value => ({
+  value, label: t(`vendor.billingSettings.transferActivation.${value}.label`), description: t(`vendor.billingSettings.transferActivation.${value}.description`),
+})))
 const summary = ref<{ focus: () => void } | null>(null)
 /** The error summary: one line per wrong field, in form order, each a link to its field (the field's `name`). */
 const FORM_ORDER = ['window', 'iban', 'sellerEmail', 'onboardingFee', 'reason']
@@ -97,7 +102,7 @@ async function submit() {
     await request('commercial/billing-settings', { method: 'PATCH', body: {
       refund_window_days: parseCount(draft.refund_window_days, 365), ...onboardingFeeChange(), bank_account_name: draft.bank_account_name.trim(),
       bank_account_number: draft.bank_account_number.trim(), bank_iban: normalizedIban(),
-      bank_instructions_ar: draft.bank_instructions_ar.trim(), bank_instructions_en: draft.bank_instructions_en.trim(),
+      bank_instructions_ar: draft.bank_instructions_ar.trim(), bank_instructions_en: draft.bank_instructions_en.trim(), transfer_activation: draft.transfer_activation,
       ...Object.fromEntries(SELLER_FIELDS.map(field => [field, draft[field].trim()])), reason: draft.reason.trim(),
     } })
   } catch (cause) { failure.value = cause; busy.value = false; return }
@@ -141,6 +146,9 @@ async function submit() {
             <SharedFormField name="instructionsAr" :label="t('vendor.billingSettings.fields.instructionsAr')"><UTextarea v-model="draft.bank_instructions_ar" :maxlength="500" class="w-full" :disabled="locked" /></SharedFormField>
             <SharedFormField name="instructionsEn" :label="t('vendor.billingSettings.fields.instructionsEn')"><UTextarea v-model="draft.bank_instructions_en" :maxlength="500" dir="ltr" class="w-full" :disabled="locked" /></SharedFormField>
           </div>
+        </SharedRecordSection>
+        <SharedRecordSection :title="t('vendor.billingSettings.sections.transfer')" :description="t('vendor.billingSettings.sections.transferHint')">
+          <SharedOptionCards :model-value="draft.transfer_activation" @update:model-value="draft.transfer_activation = transferActivationSchema.parse($event)" :options="activationOptions" :label="t('vendor.billingSettings.fields.transferActivation')" :disabled="locked" name="transfer-activation" data-testid="transfer-activation" />
         </SharedRecordSection>
         <SharedRecordSection :title="t('vendor.billingSettings.sections.seller')" :description="t('vendor.billingSettings.sections.sellerHint')">
           <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">

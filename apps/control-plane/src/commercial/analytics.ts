@@ -9,6 +9,7 @@ import {
 import { owesAtRenewal } from './free-base.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { creditedMinorSql } from './refund-credit.js'
+import { invoiceDueSql } from './invoice-due.js'
 import { usageOf, type SnapshotRow } from './usage.js'
 
 const FALLBACK_CURRENCY = { currency: 'SAR', exponent: 2 }
@@ -88,10 +89,10 @@ async function collection(db: Ask, unit: Money, period: Period, now: Date) {
        FROM invoices WHERE currency = $3`, [from, to, unit.currency])).rows[0]
   const open = (await db.query(
     `SELECT COALESCE(SUM(subtotal_minor), 0) AS outstanding,
-            COALESCE(SUM(subtotal_minor) FILTER (WHERE due_at < $1 AND $1 - due_at <= interval '30 days'), 0) AS late_30,
-            COALESCE(SUM(subtotal_minor) FILTER (WHERE $1 - due_at > interval '30 days' AND $1 - due_at <= interval '60 days'), 0) AS late_60,
-            COALESCE(SUM(subtotal_minor) FILTER (WHERE $1 - due_at > interval '60 days'), 0) AS late_over
-       FROM invoices
+            COALESCE(SUM(subtotal_minor) FILTER (WHERE due < $1 AND $1 - due <= interval '30 days'), 0) AS late_30,
+            COALESCE(SUM(subtotal_minor) FILTER (WHERE $1 - due > interval '30 days' AND $1 - due <= interval '60 days'), 0) AS late_60,
+            COALESCE(SUM(subtotal_minor) FILTER (WHERE $1 - due > interval '60 days'), 0) AS late_over
+       FROM (SELECT invoices.*, ${invoiceDueSql('invoices')} AS due FROM invoices) invoices
       WHERE currency = $2 AND issued_at < $1 AND status IN ('issued', 'paid') AND (paid_at IS NULL OR paid_at >= $1)`, [asOf, unit.currency])).rows[0]
   const attempts = (await db.query(
     `SELECT count(*) FILTER (WHERE status = 'succeeded') AS ok, count(*) FILTER (WHERE status = 'failed') AS bad
