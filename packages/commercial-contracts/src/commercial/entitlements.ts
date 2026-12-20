@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { canonicalJson } from './calendar.js'
 import { AI_ENTITLEMENT_KEYS } from './ai-topup.js'
-import { admitsRequiredAdmin, USERS_LIMIT_KEY, usersWithinCap } from './schemas.js'
+import { admitsRequiredAdmin, USERS_LIMIT_KEY } from './schemas.js'
 import { CommercialError } from './types.js'
 import type { CapacityMap, CatalogApplication, CatalogRelease, EntitlementSnapshot } from './types.js'
 
@@ -124,8 +124,6 @@ export function compileEntitlements(input: EntitlementInput): EntitlementSnapsho
   for (const k of AI_ENTITLEMENT_KEYS) if (platformKeys.has(k)) features[k] = 0
   if (!admitsRequiredAdmin(quantities.users))
     throw new CommercialError('users_limit_admin_required', 'quantities')
-  // The entitlement a tenant receives never exceeds the release cap, whatever its agreement asks for.
-  if (!usersWithinCap(quantities.users)) throw new CommercialError('users_limit_exceeded', 'quantities')
   features['branches.extra_limit'] = quantities.extra_branches
 
   // Release-complete: every key of every application is present. A left-out application

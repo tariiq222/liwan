@@ -13,6 +13,7 @@ export const AUDIT_PAGE_SIZE = 25
  */
 export const AUDIT_ACTIONS = [
   'account.dev_owner', 'account.disabled', 'account.enabled', 'account.enrolled', 'account.invited', 'account.reset_completed', 'account.reset_issued', 'account.roles_set',
+  'agreement.activated', 'agreement.approved', 'agreement.created', 'agreement.ended', 'agreement.issued', 'agreement.scheduled', 'agreement.withdrawn',
   'ai.platform_provider.models_listed', 'ai.platform_provider.redelivered', 'ai.platform_provider.saved', 'ai.platform_provider.tested', 'ai_billing.settings_updated', 'ai_topup.refunded',
   'auth.failed', 'auth.locked', 'auth.passkey_registered', 'auth.signed_in', 'auth.signed_out', 'auth.step_up',
   'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated',
@@ -64,7 +65,7 @@ export const auditListQuerySchema = z.strictObject({
 }).refine(query => !query.from || !query.to || query.from <= query.to, { path: ['to'], message: 'The end day precedes the start day' })
 export type AuditListQuery = z.infer<typeof auditListQuerySchema>
 
-export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'lead', 'shared_job', 'plan', 'bundle', 'catalog', 'other'])
+export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'lead', 'shared_job', 'agreement', 'plan', 'bundle', 'catalog', 'other'])
 export type AuditSubjectKind = z.infer<typeof auditSubjectKindSchema>
 
 /** What the stored subject string refers to; `name` is resolved server-side and null when the record is gone or unnamed. */
@@ -90,6 +91,7 @@ export type AuditList = z.infer<typeof auditListSchema>
 export const PROCESS_STEPS = [
   'receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'transfer.claim_dismissed', 'payment.bank_transfer_received', 'invoice.replaced',
   'invoice.voided', 'subscription.suspended', 'subscription.resumed', 'subscription.ended', 'trial.extended', 'trial.reopened',
+  'agreement.created', 'agreement.approved', 'agreement.issued', 'agreement.withdrawn', 'agreement.activated', 'agreement.scheduled', 'agreement.ended',
 ] as const satisfies readonly AuditAction[]
 export const processStepSchema = z.enum(PROCESS_STEPS)
 export type ProcessStep = z.infer<typeof processStepSchema>
@@ -100,6 +102,8 @@ export type ProcessReason = z.infer<typeof processReasonSchema>
 export const processChangeFieldSchema = z.enum([
   'amount_minor', 'size_bytes', 'value_date', 'due_at', 'trial_ends_at', 'payment_state', 'invoice_status', 'subscription_state', 'review_state', 'end_cause',
   'order_id', 'attempt_id', 'credit_note_id', 'replacement_order_id', 'replacement_invoice_id',
+  // An agreement step: the deal's version, amounts, quantities and dates, never its guide price, floor or the people's names.
+  'agreement_id', 'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'trial_days', 'starts_on',
 ])
 export type ProcessChangeField = z.infer<typeof processChangeFieldSchema>
 const changeValue = z.union([z.number().int(), z.string().max(64)]).nullable()

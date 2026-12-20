@@ -9,7 +9,7 @@ import type { BundleRevision, CapacityMap, CatalogRelease, CustomerTermsRevision
  * applications, the quantities and one limits map) and keeps every refusal they carried, with the same code and field,
  * and the same fault winning when several apply. Delete this file with the plans and bundles themselves.
  */
-const LIMIT_STAGE_CODES = new Set(['platform_limit_derived', 'limit_not_supported', 'platform_limit_missing', 'users_limit_admin_required', 'users_limit_exceeded'])
+const LIMIT_STAGE_CODES = new Set(['platform_limit_derived', 'limit_not_supported', 'platform_limit_missing', 'users_limit_admin_required'])
 
 export function compilePlanEntitlements(input: {
   release: CatalogRelease; plan: PlanRevision; bundles: BundleRevision[]; terms: CustomerTermsRevision | null

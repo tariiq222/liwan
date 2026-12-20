@@ -34,7 +34,7 @@ const REFUSALS: Record<string, string> = {
   domain_limit_derived_ai_key: 'platform_limit_derived:domain_limits',
   domain_limit_not_supported: 'limit_not_supported:domain_limits',
   domain_limit_ambiguous: 'ambiguous_limit:domain_limits',
-  domain_limit_before_users_cap: 'invalid_limit_scope:domain_limits',
+  domain_limit_before_quantities: 'invalid_limit_scope:domain_limits',
   plan_limit_derived: 'platform_limit_derived:platform_limits',
   plan_limit_names_a_domain_key: 'limit_not_supported:platform_limits',
   plan_limit_names_an_unselected_domain_key: 'limit_not_supported:platform_limits',
@@ -42,11 +42,10 @@ const REFUSALS: Record<string, string> = {
   plan_limit_missing_before_terms_derived: 'platform_limit_missing:platform_limits',
   plan_limit_missing_filled_by_terms: 'platform_limit_missing:platform_limits',
   terms_limit_derived: 'platform_limit_derived:limits',
-  terms_limit_derived_before_users_cap: 'platform_limit_derived:limits',
+  terms_limit_derived_before_quantities: 'platform_limit_derived:limits',
   terms_limit_not_supported: 'limit_not_supported:limits',
   users_limit_admin_required: 'users_limit_admin_required:quantities',
-  users_limit_exceeded: 'users_limit_exceeded:quantities',
-  dependency_missing_before_users_cap: 'dependency_missing:selections',
+  dependency_missing_before_quantities: 'dependency_missing:selections',
 }
 
 const refusal = (input: CaseInput) => {

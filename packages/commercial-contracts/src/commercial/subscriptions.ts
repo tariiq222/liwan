@@ -11,6 +11,8 @@ export const subscriptionStateSchema = z.enum(['pending', 'trialing', 'active', 
 export const subscriptionRevisionSchema = z.strictObject({
   id: revisionIdSchema, subscription_id: z.string().min(1), revision: z.number().int().positive(),
   customer_id: z.string().min(1), tenant_id: z.string().min(1),
+  /** The agreement this revision runs; the order that targets the revision reaches its agreement through it. */
+  agreement_id: z.uuid(),
   plan_revision_id: revisionIdSchema, bundle_revision_ids: z.array(revisionIdSchema),
   terms_revision_id: revisionIdSchema.nullable(), policy_revision_id: revisionIdSchema,
   cadence: cadenceSchema, term_start: isoDate, term_end: isoDate, period_start: isoDate, period_end: isoDate,

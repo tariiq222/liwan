@@ -62,10 +62,10 @@ describe('compileEntitlements takes applications, quantities and limits', () => 
     expect(compile({ quantities: { users: 3, storage_mb: 0, extra_branches: 4 } }).features['branches.extra_limit']).toBe(4)
     for (const bad of [Number.NaN, undefined, -5, 2.5, Infinity, Number.MAX_SAFE_INTEGER + 2, '3']) expect(branches(bad), String(bad)).toBe('invalid_quantity:quantities')
   })
-  it('refuses a bad quantity, no administrator seat and more users than the cap', () => {
+  it('refuses a bad quantity and no administrator seat, and sets no cap on users', () => {
     expect(refusal({ quantities: { users: 3.5, storage_mb: 0, extra_branches: 0 } })).toBe('invalid_quantity:quantities')
     expect(refusal({ quantities: { users: 3, storage_mb: -1, extra_branches: 0 } })).toBe('invalid_quantity:quantities')
     expect(refusal({ quantities: { users: 0, storage_mb: 0, extra_branches: 0 } })).toBe('users_limit_admin_required:quantities')
-    expect(refusal({ quantities: { users: 101, storage_mb: 0, extra_branches: 0 } })).toBe('users_limit_exceeded:quantities')
+    expect(compile({ quantities: { users: 5000, storage_mb: 0, extra_branches: 0 } }).features['users.limit']).toBe(5000)
   })
 })
