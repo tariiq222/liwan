@@ -1,13 +1,16 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
+import { riyadhDate } from '@liwan/commercial-contracts'
 import { claimBankTransfer } from '../commercial/bank-transfer.js'
 import { appliedAgreement } from '../commercial/agreement-records.js'
 import { attention } from '../commercial/attention.js'
 import { sendBillingNotices } from '../commercial/billing-notices.js'
 import { cancelNow } from '../commercial/cancellation.js'
 import { failFulfillment } from '../commercial/fulfillment.js'
+import { getSubscription } from '../commercial/subscriptions.js'
 import { applyConfirmedEvent } from '../commercial/payments.js'
+import { processRefundOutbox } from '../commercial/settlements.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { url } from './commercial-helpers.js'
 import { agreementStage, type AgreementStage } from './helpers/agreements.js'
@@ -24,7 +27,7 @@ suite('agreements after the first day', () => {
     s = await agreementStage(pool)
   })
   beforeEach(async () => { vi.useFakeTimers({ toFake: ['Date'], now: new Date() }); await s.setGuide() })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(async () => { vi.useRealTimers(); await pool.query('UPDATE ai_billing_settings SET monthly_allowance_minor=0') })
   afterAll(async () => { await s?.close(); await pool.end(); delete process.env.LIWAN_PAYMENT_PROVIDER; delete process.env.LIWAN_PAYMENT_RETURN_ORIGINS })
 
   /** The newest sample of how many users the workspace has. */
@@ -32,6 +35,34 @@ suite('agreements after the first day', () => {
     [tenant, new Date(), JSON.stringify({ 'users.limit': users, 'storage.limit_mb': 1 }), JSON.stringify({ 'users.limit': [], 'storage.limit_mb': [] })])
   const changes = async (customer: string) => (await s.ordersOf(customer)).filter(o => o.kind === 'change')
   const raised = async (customer: string) => (await attention(pool, true, customer)).items.map(item => item.kind)
+
+  /** The payment provider gives the money of a paid order back by itself: all of it, or so much of it in total. */
+  async function refundedAtProvider(orderId: string, minor?: number) {
+    const attempt = await s.row('SELECT a.* FROM payment_attempts a JOIN orders o ON o.paid_attempt_id=a.id WHERE o.id=$1', orderId)
+    const amount = { minor: Number(attempt.amount_minor), currency: attempt.currency, exponent: attempt.exponent }
+    await applyConfirmedEvent(pool, { provider: attempt.provider, event_id: randomUUID(), provider_ref: attempt.provider_ref, payment_id: 'pay-back', status: 'refunded', amount, refunded: { ...amount, minor: minor ?? amount.minor }, live: attempt.mode === 'live' } as never)
+  }
+  /** The provider's refund worker credits what was given back. */
+  const notes = async (orderId: string) => (await pool.query("SELECT a.amount_minor::int AS minor,a.status,i.status AS invoice FROM invoice_adjustments a JOIN invoices i ON i.id=a.invoice_id WHERE i.order_id=$1 AND a.kind='credit_note'", [orderId])).rows
+  /** What the notices sent now tell this customer about an agreement that did not start. */
+  async function mailed(customer: string) {
+    const sent: { to: string; text: string }[] = []
+    await pool.query('UPDATE customers SET admin_login=$2 WHERE id=$1', [customer, `${customer}@example.test`])
+    await sendBillingNotices(pool, { now: new Date(), mail: { send: async (m: any) => { sent.push(m); return { accepted: true, provider_message_id: 'p' } } } as never })
+    return sent.filter(m => m.to === `${customer}@example.test` && m.text.includes('Your new agreement has not started yet')).map(m => m.text)
+  }
+  /** Hands the order to the shared worker and lets the workspace fail it. */
+  async function failDelivery(orderId: string, tenant: string, code: string, may_have_written: boolean) {
+    const host = `t${tenant.replaceAll('-', '')}`
+    await pool.query(`INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision)
+      VALUES($1,$2,$2||'.test','liwan_scratch_'||$2,'liwan_scratch_'||$2,true,1) ON CONFLICT DO NOTHING`, [tenant, host])
+    await s.rollOver()
+    const effect = await s.row('SELECT job_id,operation_id FROM fulfillment_effects WHERE order_id=$1', orderId)
+    await pool.query("UPDATE shared_jobs SET state='needs_intervention',journal=$2 WHERE id=$1", [effect.job_id, { stage: 'needs_intervention', operation_id: effect.operation_id, error_code: code, may_have_written }])
+    await failFulfillment(pool, { order_id: orderId, code })
+    await recoverPaidFulfillment(pool, new Date(Date.now() + 1000))
+    return effect.job_id as string
+  }
 
   describe('the agreement that waits for the renewal day', () => {
     it('starts with an order that asks nothing, and the renewal is billed at its amount, once for two runs', async () => {
@@ -83,6 +114,10 @@ suite('agreements after the first day', () => {
       expect(await s.row("SELECT changes->'limit_key'->>'to' AS key,changes->'limit_used'->>'to' AS used,changes->'limit_agreed'->>'to' AS agreed FROM audit_events WHERE step='agreement.deferred' AND customer_id=$1", c.id))
         .toEqual({ key: 'users.limit', used: '4', agreed: '3' })
       expect((await attention(pool, true, c.id)).items).toContainEqual(expect.objectContaining({ kind: 'agreement_deferred', agreement_id: lower.body.agreement.id, detail: 'users.limit 4/3' }))
+      const told = await mailed(c.id)
+      expect(told).toHaveLength(1)
+      expect(told[0]).toContain('For users you have 4 and the new agreement allows 3.'); expect(told[0]).toContain('This renewal invoice is 800.00 SAR')
+      expect(told[0]).toContain('عدد المستخدمين: لديك 4، والاتفاق الجديد يسمح بـ 3.')
       await s.renewed(c.id)
       expect((await s.stepsOf(c.id)).filter(step => step === 'agreement.deferred')).toHaveLength(1)
       await s.pay(first[0].id); await s.rollOver()
@@ -96,6 +131,243 @@ suite('agreements after the first day', () => {
       await s.pay(second.id); await s.rollOver()
       await s.day('2027-06-01')
       expect(await s.amounts((await s.renewed(c.id)).orders[2].id)).toEqual([{ kind: 'base', minor: 50000 }])
+    })
+
+    /** A customer on its renewal day, whose lower agreement fits the last sample and was ordered. */
+    async function placed() {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000, users: 5 })
+      await uses(c.tenant, 3)
+      const lower = (await s.sell(c.id, { recurring_minor: 50000, users: 3, starts: 'renewal' })).body.agreement
+      await s.day('2027-04-01'); await uses(c.tenant, 3)
+      expect((await s.renewed(c.id)).orders).toEqual([])
+      return { ...c, lower, change: (await changes(c.id))[0] }
+    }
+    it('that the workspace refuses before writing is taken back: the renewal is billed as before, the customer is told first, and the next renewal tries again', async () => {
+      const c = await placed()
+      const job = await failDelivery(c.change.id, c.tenant, 'downgrade_below_usage', false)
+      expect(await s.row('SELECT cancelled,fulfillment_state FROM orders WHERE id=$1', c.change.id)).toEqual({ cancelled: true, fulfillment_state: 'failed' })
+      expect((await s.row('SELECT state FROM shared_jobs WHERE id=$1', job)).state).toBe('failed')
+      expect((await s.subscription(c.id)).target_revision_id).toBeNull()
+      expect([await s.statusOf(c.agreement.id), await s.statusOf(c.lower.id)]).toEqual(['active', 'issued'])
+      expect((await attention(pool, true, c.id)).items).toContainEqual(expect.objectContaining({ kind: 'agreement_deferred', agreement_id: c.lower.id, detail: 'downgrade_below_usage' }))
+      // The notice leaves before the renewal exists.
+      const [told] = await mailed(c.id)
+      expect(told).toContain('because you use more than it allows'); expect(told).toContain('This renewal invoice is 800.00 SAR'); expect(told).toContain('800.00 ر.س.')
+      const { orders: [first] } = await s.renewed(c.id)
+      expect(await s.amounts(first.id)).toEqual([{ kind: 'base', minor: 80000 }])
+      await s.renewed(c.id)
+      expect(await changes(c.id)).toHaveLength(1)
+      expect((await s.stepsOf(c.id)).filter(step => step === 'agreement.deferred')).toHaveLength(1)
+      await s.pay(first.id); await s.rollOver()
+      await s.day('2027-05-01'); await uses(c.tenant, 3)
+      await s.renewed(c.id)
+      const again = (await changes(c.id))[1]
+      expect(again).toMatchObject({ cancelled: false, payment_state: 'not_required' })
+      expect(await raised(c.id)).not.toContain('agreement_deferred')
+      await s.deliver(again.id)
+      expect(await s.statusOf(c.lower.id)).toBe('active')
+      expect(await s.amounts((await s.renewed(c.id)).orders[1].id)).toEqual([{ kind: 'base', minor: 50000 }])
+    })
+    it('names the limit when a sample taken since shows it', async () => {
+      const c = await placed()
+      await s.day('2027-04-01'); vi.setSystemTime(new Date(Date.now() + 60_000)); await uses(c.tenant, 4)
+      await failDelivery(c.change.id, c.tenant, 'downgrade_below_usage', false)
+      expect((await attention(pool, true, c.id)).items).toContainEqual(expect.objectContaining({ kind: 'agreement_deferred', detail: 'users.limit 4/3' }))
+      expect(await mailed(c.id)).toEqual([expect.stringContaining('For users you have 4 and the new agreement allows 3.')])
+    })
+    it('holds the renewal, and says so, while the workspace may have been changed', async () => {
+      const c = await placed()
+      await failDelivery(c.change.id, c.tenant, 'observed_mismatch', true)
+      expect((await s.row('SELECT cancelled FROM orders WHERE id=$1', c.change.id)).cancelled).toBe(false)
+      await pool.query("UPDATE orders SET fulfillment_state='needs_intervention' WHERE id=$1", [c.change.id])
+      await expect(s.renewed(c.id)).rejects.toMatchObject({ code: 'scheduled_start_unsettled' })
+      expect((await attention(pool, true, c.id)).items).toContainEqual(expect.objectContaining({ kind: 'renewal_failed', detail: 'scheduled_start_unsettled' }))
+      await pool.query("UPDATE orders SET fulfillment_state='queued' WHERE id=$1", [c.change.id]); await s.deliver(c.change.id)
+      expect(await s.amounts((await s.renewed(c.id)).orders[0].id)).toEqual([{ kind: 'base', minor: 50000 }])
+      expect(await raised(c.id)).not.toContain('renewal_failed')
+    })
+  })
+
+  describe('a renewal after its first period', () => {
+    it('moves the period the subscription view answers, which a change is billed for', async () => {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000 })
+      expect((await getSubscription(pool, c.id))!.current_period).toEqual({ start: '2027-03-01', end: '2027-04-01' })
+      await s.day('2027-04-01')
+      await s.pay((await s.renewed(c.id)).orders[0].id); await s.rollOver()
+      const view = (await getSubscription(pool, c.id))!
+      expect(view.applied!.period_end).toBe('2027-04-01')
+      expect(view.current_period).toEqual({ start: '2027-04-01', end: '2027-05-01' })
+    })
+    it('is billed again when its money went back before it was delivered, and credited once', async () => {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000 })
+      await s.day('2027-04-01')
+      const { orders: [first] } = await s.renewed(c.id)
+      await s.pay(first.id); await refundedAtProvider(first.id)
+      for (let i = 0; i < 2; i++) await processRefundOutbox(pool)
+      expect(await notes(first.id)).toEqual([{ minor: 80000, status: 'pending', invoice: 'credit_pending' }])
+      await s.rollOver()
+      const again = (await s.renewed(c.id)).orders
+      expect(again).toHaveLength(2)
+      expect(again[0]).toMatchObject({ cancelled: true, payment_state: 'refunded' })
+      await s.pay(again[1].id); await s.rollOver()
+      expect((await s.subscription(c.id)).renews).toBe('2027-05-01')
+    })
+  })
+
+  describe('a payment that goes back before its order is delivered', () => {
+    const state = (id: string) => s.row('SELECT payment_state,cancelled FROM orders WHERE id=$1', id)
+    const credits = async (id: string) => (await notes(id)).map(note => note.minor).sort((a, b) => a - b)
+    const partial = async (customer: string) => (await raised(customer)).filter(kind => kind === 'refund_partial').length
+    /** Each cumulative figure reaches the server twice, as two events. */
+    async function back(orderId: string, ...figures: number[]) {
+      for (const minor of figures) for (let i = 0; i < 2; i++) { await refundedAtProvider(orderId, minor); await processRefundOutbox(pool) }
+    }
+    const WHOLE = [['in two parts', 20000], ['at once', null]] as const
+    const figuresOf = (first: number | null, total: number) => first ? [first, total] : [total]
+    const creditsOf = (first: number | null, total: number) => first ? [first, total - first].sort((a, b) => a - b) : [total]
+
+    it('in part: a first deal stays paid, starts, and renews for its next period only', async () => {
+      await s.day('2027-03-01')
+      const c = await s.customer(), { agreement, order } = (await s.sell(c.id)).body
+      await s.pay(order.id); await back(order.id, 20000)
+      expect(await state(order.id)).toEqual({ payment_state: 'paid', cancelled: false })
+      expect(await notes(order.id)).toEqual([{ minor: 20000, status: 'pending', invoice: 'credit_pending' }])
+      expect(await partial(c.id)).toBe(1)
+      expect((await attention(pool, false, c.id)).items.some(item => item.kind === 'refund_partial')).toBe(false)
+      expect(await s.withdraw(agreement.id)).toMatchObject({ status: 409, body: { code: 'agreement_paid' } })
+      await s.deliver(order.id)
+      expect(await s.statusOf(agreement.id)).toBe('active')
+      expect((await s.renewed(c.id)).orders).toEqual([])
+      await s.day('2027-04-01')
+      const { orders } = await s.renewed(c.id)
+      expect(orders).toHaveLength(1)
+      expect(await s.amounts(orders[0].id)).toEqual([{ kind: 'base', minor: 50000 }])
+      expect(await credits(order.id)).toEqual([20000])
+      await pool.query("UPDATE invoice_adjustments SET status='refunded',refund_reference=$2,refunded_by='account:1',refunded_at=now() WHERE invoice_id=$1", [(await s.invoiceOf(order.id)).id, randomUUID()])
+      expect(await partial(c.id)).toBe(0)
+    })
+    it.each(WHOLE)('whole, %s: a first deal can be withdrawn and bills nothing', async (_, first) => {
+      await s.day('2027-03-01')
+      const c = await s.customer(), { agreement, order } = (await s.sell(c.id)).body
+      await s.pay(order.id); await back(order.id, ...figuresOf(first, 50000))
+      expect((await state(order.id)).payment_state).toBe('refunded')
+      expect(await credits(order.id)).toEqual(creditsOf(first, 50000))
+      expect(await partial(c.id)).toBe(0)
+      expect((await s.withdraw(agreement.id)).status).toBe(200)
+      await s.day('2027-04-01')
+      expect((await s.renewed(c.id)).orders).toEqual([])
+    })
+
+    /** A customer half way through its month, that paid for a higher agreement. */
+    async function raisedDeal() {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 50000 })
+      await s.day('2027-03-16')
+      const { agreement, order } = (await s.sell(c.id, { recurring_minor: 150000 })).body
+      await s.pay(order.id)
+      return { ...c, next: agreement, change: order, total: Number((await s.invoiceOf(order.id)).total_minor) }
+    }
+    it('in part: a change stays paid, is delivered, and the next renewal bills the new amount', async () => {
+      const c = await raisedDeal()
+      await back(c.change.id, 20000)
+      expect(await state(c.change.id)).toEqual({ payment_state: 'paid', cancelled: false })
+      expect(await credits(c.change.id)).toEqual([20000])
+      expect(await partial(c.id)).toBe(1)
+      expect(await s.withdraw(c.next.id)).toMatchObject({ status: 409, body: { code: 'agreement_paid' } })
+      await s.deliver(c.change.id)
+      await s.day('2027-04-01')
+      const { orders } = await s.renewed(c.id)
+      expect(orders).toHaveLength(1)
+      expect(await s.amounts(orders[0].id)).toEqual([{ kind: 'base', minor: 150000 }])
+    })
+    it.each(WHOLE)('whole, %s: a change is withdrawn, and the renewal bills the agreement that runs', async (_, first) => {
+      const c = await raisedDeal()
+      await back(c.change.id, ...figuresOf(first, c.total))
+      expect((await state(c.change.id)).payment_state).toBe('refunded')
+      expect(await credits(c.change.id)).toEqual(creditsOf(first, c.total))
+      expect((await s.withdraw(c.next.id)).status).toBe(200)
+      await s.day('2027-04-01')
+      const { orders } = await s.renewed(c.id)
+      expect(orders).toHaveLength(1)
+      expect(await s.amounts(orders[0].id)).toEqual([{ kind: 'base', minor: 50000 }])
+    })
+
+    async function paidRenewal() {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000 })
+      await s.day('2027-04-01')
+      const { orders: [order] } = await s.renewed(c.id)
+      await s.pay(order.id)
+      return { ...c, renewal: order }
+    }
+    it('in part: a renewal keeps its period, which is never billed again', async () => {
+      const c = await paidRenewal()
+      await back(c.renewal.id, 20000)
+      expect(await state(c.renewal.id)).toEqual({ payment_state: 'paid', cancelled: false })
+      expect(await credits(c.renewal.id)).toEqual([20000])
+      expect(await partial(c.id)).toBe(1)
+      expect((await s.renewed(c.id)).orders).toHaveLength(1)
+      await s.rollOver()
+      expect((await s.subscription(c.id)).renews).toBe('2027-05-01')
+      expect((await s.renewed(c.id)).orders).toHaveLength(1)
+      await s.day('2027-05-01')
+      const { orders } = await s.renewed(c.id)
+      expect(orders).toHaveLength(2)
+      expect(await s.amounts(orders[1].id)).toEqual([{ kind: 'base', minor: 80000 }])
+    })
+    it.each(WHOLE)('whole, %s: a renewal is closed and its period billed again, once', async (_, first) => {
+      const c = await paidRenewal()
+      await back(c.renewal.id, ...figuresOf(first, 80000))
+      expect(await state(c.renewal.id)).toEqual({ payment_state: 'refunded', cancelled: true })
+      expect(await credits(c.renewal.id)).toEqual(creditsOf(first, 80000))
+      await s.renewed(c.id)
+      const { orders } = await s.renewed(c.id)
+      expect(orders).toHaveLength(2)
+      expect(await s.amounts(orders[1].id)).toEqual([{ kind: 'base', minor: 80000 }])
+      expect((await s.subscription(c.id)).renews).toBe('2027-04-01')
+      await s.pay(orders[1].id); await s.rollOver()
+      expect((await s.subscription(c.id)).renews).toBe('2027-05-01')
+    })
+  })
+
+  describe('the end of an agreement', () => {
+    const ending = async (customer: string, mayDeal = true) => (await attention(pool, true, customer, false, mayDeal)).items.filter(item => item.kind === 'agreement_ending')
+    it('stops no renewal, at the same amount', async () => {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000, term_months: null, end_date: '2027-04-15' })
+      for (const date of ['2027-04-01', '2027-05-01']) {
+        await s.day(date)
+        const order = (await s.renewed(c.id)).orders.at(-1)
+        expect(await s.amounts(order.id)).toEqual([{ kind: 'base', minor: 80000 }])
+        await s.pay(order.id); await s.rollOver()
+      }
+    })
+    it('is raised to sales from 30 days before it until something follows it', async () => {
+      const c = await s.running({ recurring_minor: 80000 }), on = (days: number) => riyadhDate(new Date(Date.now() + days * 86_400_000))
+      /** Runs the same agreement with another end, as if that many days were left. */
+      const endsIn = async (days: number) => {
+        const id = randomUUID()
+        await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id)
+          SELECT $2,r.subscription_id,s.revision+1,jsonb_set(r.snapshot,'{term_end}',to_jsonb($3::text)),r.charge_id,r.agreement_id
+          FROM subscription_revisions r JOIN subscriptions s ON s.applied_revision_id=r.id WHERE s.customer_id=$1`, [c.id, id, on(days)])
+        await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE customer_id=$1', [c.id, id])
+      }
+      await endsIn(31)
+      expect(await ending(c.id)).toEqual([])
+      await endsIn(30)
+      expect(await ending(c.id)).toEqual([expect.objectContaining({ agreement_id: c.agreement.id, customer_id: c.id, detail: on(30) })])
+      expect(await ending(c.id, false)).toEqual([])
+      await endsIn(-20)
+      expect(await ending(c.id)).toHaveLength(1)
+      const next = (await s.draft(c.id, { recurring_minor: 90000 })).body
+      expect(await ending(c.id)).toHaveLength(1)
+      await s.issue(next); expect(await ending(c.id)).toEqual([])
+      await s.withdraw(next.id); expect(await ending(c.id)).toHaveLength(1)
+      await pool.query("UPDATE subscriptions SET cancel_requested_at=now(),cancel_requested_by='customer',revision=revision+1 WHERE customer_id=$1", [c.id])
+      expect(await ending(c.id)).toEqual([])
     })
   })
 
@@ -179,21 +451,34 @@ suite('agreements after the first day', () => {
       expect(await s.withdraw(agreement.id)).toMatchObject({ status: 409, body: { code: 'transfer_claimed' } })
       expect((await s.invoiceOf(order.id)).status).toBe('issued')
     })
-    /** The payment provider gives the money of a paid order back by itself. */
-    async function refundedAtProvider(orderId: string) {
-      const attempt = await s.row('SELECT a.* FROM payment_attempts a JOIN orders o ON o.paid_attempt_id=a.id WHERE o.id=$1', orderId)
-      const amount = { minor: Number(attempt.amount_minor), currency: attempt.currency, exponent: attempt.exponent }
-      await applyConfirmedEvent(pool, { provider: attempt.provider, event_id: randomUUID(), provider_ref: attempt.provider_ref, payment_id: 'pay-back', status: 'refunded', amount, refunded: amount, live: attempt.mode === 'live' } as never)
-    }
     it('can be withdrawn once its money went back undelivered, and the customer can be sold another', async () => {
       const c = await s.customer(), { agreement, order } = (await s.sell(c.id)).body
       await s.pay(order.id); await refundedAtProvider(order.id)
       expect((await s.row('SELECT payment_state FROM orders WHERE id=$1', order.id)).payment_state).toBe('refunded')
+      await processRefundOutbox(pool)
+      expect(await notes(order.id)).toEqual([{ minor: 50000, status: 'pending', invoice: 'credit_pending' }])
       expect(await s.withdraw(agreement.id)).toMatchObject({ status: 200, body: { status: 'withdrawn' } })
       const next = await s.sell(c.id, { recurring_minor: 70000 })
       expect(next.status, JSON.stringify(next.body)).toBe(201)
       await s.pay(next.body.order.id); await s.deliver(next.body.order.id)
       expect((await appliedAgreement(pool as never, (await s.subscription(c.id)).id))!.id).toBe(next.body.agreement.id)
+    })
+    it('is offered for withdrawal exactly while the server takes it back', async () => {
+      const c = await s.customer(), made = (await s.draft(c.id)).body
+      const offered = async () => (await s.sales('GET', `/agreements/${made.id}`)).body.withdrawable
+      expect(made.withdrawable).toBe(false)
+      const { body: { order } } = await s.issue(made)
+      expect(await offered()).toBe(true)
+      await s.pay(order.id)
+      expect(await offered()).toBe(false)
+      expect(await s.withdraw(made.id)).toMatchObject({ status: 409, body: { code: 'agreement_paid' } })
+      await pool.query("UPDATE orders SET payment_state='refunded',fulfillment_state='applying' WHERE id=$1", [order.id])
+      expect(await offered()).toBe(false)
+      expect(await s.withdraw(made.id)).toMatchObject({ status: 409, body: { code: 'subscription_change_pending' } })
+      await pool.query("UPDATE orders SET fulfillment_state='failed' WHERE id=$1", [order.id])
+      expect(await offered()).toBe(true)
+      expect((await s.withdraw(made.id)).status).toBe(200)
+      expect(await offered()).toBe(false)
     })
     it('never starts after the subscription ended: the paid change that failed goes back', async () => {
       const c = await s.running(), { agreement, order } = (await s.sell(c.id, { recurring_minor: 80000 })).body, sub = await s.subscription(c.id)

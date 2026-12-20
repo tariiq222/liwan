@@ -43,6 +43,7 @@ export type OrderStateInput = {
 export type OrderEvent =
   | { type: 'payment_pending' }
   | { type: 'payment_succeeded' }
+  /** The whole payment went back. A part of it is no event of an order that is not delivered yet: that one stays paid. */
   | { type: 'payment_refunded' }
   | { type: 'order_cancelled' }
   | { type: 'fulfillment_started' }

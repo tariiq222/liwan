@@ -150,12 +150,12 @@ async function refundThroughProvider(pool: Pool, adapter: PaymentAdapter | undef
       const invoice = (await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [attempt.invoice_id])).rows[0]
       const note = (await client.query(`SELECT id FROM invoice_adjustments WHERE invoice_id=$1 AND kind='credit_note'
         AND status='pending' AND cause='fulfillment_failure' ORDER BY created_at DESC,id LIMIT 1 FOR UPDATE`, [invoice.id])).rows[0]
-      // The customer's own pending refund request for the whole invoice is this same money: close it instead of leaving it to be paid twice.
-      const vendorNote = note ? undefined : (await client.query(`SELECT id FROM invoice_adjustments WHERE invoice_id=$1 AND kind='credit_note'
-        AND status='pending' AND origin='vendor' AND amount_minor=$2 ORDER BY created_at,id LIMIT 1 FOR UPDATE`, [invoice.id, invoice.total_minor])).rows[0]
-      if (note || vendorNote) {
+      // A pending refund request for the whole invoice, or the note of the provider's own refund event, is this same money: close it instead of leaving it to be paid twice.
+      const pendingNote = note ? undefined : (await client.query(`SELECT id FROM invoice_adjustments WHERE invoice_id=$1 AND kind='credit_note'
+        AND status='pending' AND (origin='vendor' OR cause='provider_refund') AND amount_minor=$2 ORDER BY created_at,id LIMIT 1 FOR UPDATE`, [invoice.id, invoice.total_minor])).rows[0]
+      if (note || pendingNote) {
         await client.query(`UPDATE invoice_adjustments SET status='refunded',refund_reference=$2,refunded_by='system',refunded_at=now()
-          WHERE id=$1`, [(note ?? vendorNote).id, paymentId])
+          WHERE id=$1`, [(note ?? pendingNote).id, paymentId])
       } else {
         const credited = Number((await client.query(`SELECT ${creditedMinorSql('$1')} AS amount`, [invoice.id])).rows[0].amount)
         if (credited < total) await client.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,
@@ -307,7 +307,7 @@ async function lockAttempt(client: PoolClient, attemptId: unknown) {
 }
 
 /**
- * The provider refunded the payment of a paid invoice whose order was fulfilled: the money is gone.
+ * The provider refunded the payment of a paid invoice, whether its order was fulfilled or not: the money is gone.
  * The event carries the provider's cumulative refunded figure, and the note is only the part not credited yet, so a
  * replay credits nothing and each further partial refund credits its own part. A figure above what the attempt paid, or
  * in another currency, is rejected for the operator instead of crediting money that was never taken. The pending note

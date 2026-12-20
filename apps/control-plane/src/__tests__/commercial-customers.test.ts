@@ -14,7 +14,7 @@ function listUrl(query: Record<string, string>) {
 it.each([1, 200])('returns a %d-row page using exactly one query', async size => {
   const rows = Array.from({ length: size }, (_, index) => ({
     customer: { id: `customer-${index}`, terms_version: null }, id: `subscription-${index}`, customer_id: `customer-${index}`, tenant_id: null,
-    state: 'pending', revision: 0, applied_revision_id: null, applied_row: null, target_row: null, pending_order: null,
+    state: 'pending', revision: 0, applied_revision_id: null, applied_row: null, current_period_row: null, target_row: null, pending_order: null,
     order_cancelled: false, renewal_at: null, auto_renew_enabled: false, auto_renew_consent_at: null, payment_method: null,
     trial_ends_at: null, grace_ends_at: null, deletion_row: null, total: 201,
   }))

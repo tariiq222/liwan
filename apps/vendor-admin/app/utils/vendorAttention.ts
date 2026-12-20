@@ -44,6 +44,8 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       return { to: item.invoice_id ? { path: `/invoices/${item.invoice_id}` } : customerTab(item, 'invoices'), tone: 'destructive', icon: 'i-lucide-undo-2', actionKey: action(item.kind) }
     case 'refund_unrecorded':
       return { to: item.invoice_id ? { path: `/invoices/${item.invoice_id}` } : customerTab(item, 'invoices'), tone: 'destructive', icon: 'i-lucide-undo-2', actionKey: action(item.kind) }
+    case 'refund_partial':
+      return { to: item.invoice_id ? { path: `/invoices/${item.invoice_id}` } : customerTab(item, 'invoices'), tone: 'warning', icon: 'i-lucide-undo-2', actionKey: action(item.kind) }
     case 'bank_transfer_claimed':
       return { to: item.invoice_id ? { path: `/invoices/${item.invoice_id}` } : customerTab(item, 'invoices'), tone: 'warning', icon: 'i-lucide-landmark', actionKey: action(item.kind) }
     case 'transfer_review_pending':
@@ -54,6 +56,9 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-handshake', actionKey: action(item.kind) }
     case 'agreement_deferred':
       return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-calendar-x', actionKey: action(item.kind) }
+    case 'agreement_ending':
+      // The next agreement starts from the subscription, so it opens there rather than on the one that ends.
+      return { to: customerTab(item, 'subscription'), tone: 'warning', icon: 'i-lucide-calendar-clock', actionKey: action(item.kind) }
     case 'trial_end_overdue':
       return { to: customerTab(item, 'subscription'), tone: 'destructive', icon: 'i-lucide-timer-off', actionKey: action(item.kind) }
     case 'renewal_failed':
@@ -108,6 +113,8 @@ export function attentionTab(item: AttentionItem): ClientTab | null {
   return clientTab(to.query?.tab, CUSTOMER_TABS)
 }
 
+/** The refusal of a workspace that is above a limit it does not name. */
+const ABOVE_LIMIT = 'downgrade_below_usage'
 /** The limit a scheduled agreement no longer fits, read from its `<limit key> <used>/<agreed>`; null when it reads otherwise. */
 export type DeferredLimit = { key: string; field: string | null; used: number; agreed: number }
 function deferredLimit(detail: string | null): DeferredLimit | null {
@@ -124,13 +131,19 @@ export function attentionMessage(item: AttentionItem, now: Date): { key: string,
     case 'refund_rejected': return { key: 'refund_rejected', days: null, operation: item.detail }
     case 'refund_not_sent': return { key: 'refund_not_sent', days: null, operation: item.detail }
     case 'refund_unrecorded': return { key: 'refund_unrecorded', days: null, operation: null }
+    case 'refund_partial': return { key: 'refund_partial', days: null, operation: null }
     case 'bank_transfer_claimed': return { key: 'bank_transfer_claimed', days: null, operation: item.detail }
     case 'transfer_review_pending': return { key: 'transfer_review_pending', days: null, operation: item.detail }
     case 'billing_blocked': return { key: 'billing_blocked', days: Math.max(0, daysBetween(item.since, now)), operation: null }
     case 'agreement_approval': return { key: 'agreement_approval', days: null, operation: null }
     case 'agreement_deferred': {
       const limit = deferredLimit(item.detail)
-      return { key: limit ? 'agreement_deferred' : 'agreement_deferred_unknown', days: null, operation: null, ...(limit ? { limit } : {}) }
+      if (limit) return { key: 'agreement_deferred', days: null, operation: null, limit }
+      return item.detail === null || item.detail === ABOVE_LIMIT ? { key: 'agreement_deferred_unknown', days: null, operation: null } : { key: 'agreement_deferred_refused', days: null, operation: item.detail }
+    }
+    case 'agreement_ending': {
+      const left = businessDay(Date.parse(item.since)) - businessDay(now.getTime())
+      return left > 0 ? { key: 'agreement_ending', days: left, operation: null } : { key: 'agreement_ended', days: -left, operation: null }
     }
     case 'trial_end_overdue': return { key: 'trial_end_overdue', days: Math.max(0, daysBetween(item.since, now)), operation: null }
     case 'renewal_failed': return { key: 'renewal_failed', days: null, operation: item.detail }

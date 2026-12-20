@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg'
-import type { AppliedConfiguration, CatalogRelease, Charge } from '@liwan/commercial-contracts'
+import { firstInvoiceTotalMinor, type AppliedConfiguration, type CatalogRelease, type Charge } from '@liwan/commercial-contracts'
 import { chargeOfAgreement } from './agreement-charge.js'
 import { appliedAgreement, setupFeeBilled } from './agreement-records.js'
 import { recompiledEntitlementOn } from './catalog-entitlements.js'
@@ -14,4 +14,10 @@ export async function renewalChargeOf(client: PoolClient, sub: Record<string, an
   const charge = chargeOfAgreement(agreement, { id: sub.id, revision: sub.revision }, { period, setup: !await setupFeeBilled(client, agreement.id) })
   await storeCharge(client, charge)
   return charge
+}
+
+/** What the next renewal of the applied agreement will ask for, before it is billed. */
+export async function nextRenewalTotal(client: PoolClient, sub: Record<string, any>): Promise<{ minor: number; currency: string; exponent: number }> {
+  const { id, terms } = (await appliedAgreement(client, sub.id))!
+  return { minor: await setupFeeBilled(client, id) ? terms.recurring_minor : firstInvoiceTotalMinor(terms), currency: terms.currency, exponent: terms.exponent }
 }

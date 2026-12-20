@@ -49,7 +49,7 @@ test('a change that starts on the renewal day shows beside the agreement in forc
 })
 
 test('an unpaid first deal is one card with the first invoice total and the way to pay it', async ({ page }) => {
-  await reopenSubscription(page, { active: null, pending: waiting({ version: 1, setup_fee_minor: 100000 }) }, { ...subscription, state: 'pending', applied: null, target: null, renewal_at: null })
+  await reopenSubscription(page, { active: null, pending: waiting({ version: 1, setup_fee_minor: 100000 }) }, { ...subscription, state: 'pending', current_period: null, applied: null, target: null, renewal_at: null })
   const pending = page.getByTestId('pending-agreement')
   await expect(pending.getByTestId('agreement-setup-fee')).toContainText('1,000.00')
   await expect(pending.getByTestId('agreement-amount')).toContainText('1,500.00')

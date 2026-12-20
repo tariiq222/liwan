@@ -6,7 +6,7 @@ import { activeAgreement, agreementBadge, agreementPath, changeDraft, dealFigure
 const typed = (over: Partial<ReturnType<typeof emptyDealDraft>> = {}) => ({ ...emptyDealDraft(), apps: ['crm'], recurring: '500', ...over })
 const changeBase = (over: Partial<ChangeBase> = {}): ChangeBase => ({ terms: dealTerms(), in_trial: false, trial_ends_on: null, renewal_at: '2027-01-01', ...over })
 const NOW = new Date('2026-12-20T08:00:00Z')
-const subscription = (over: Record<string, unknown> = {}) => ({ state: 'active', renewal_at: '2027-01-01', trial_ends_at: null, applied: { period_start: '2026-12-01', period_end: '2027-01-01' }, ...over }) as unknown as SubscriptionView
+const subscription = (over: Record<string, unknown> = {}) => ({ state: 'active', renewal_at: '2027-01-01', trial_ends_at: null, applied: { period_start: '2026-11-01', period_end: '2026-12-01' }, current_period: { start: '2026-12-01', end: '2027-01-01' }, ...over }) as unknown as SubscriptionView
 
 describe('an agreement in the lists', () => {
   it('has a badge for each state the contract derives', () => {
@@ -82,6 +82,10 @@ describe('the figures shown before confirming', () => {
   })
   it('a trial bills the same at its end and nothing now', () => {
     expect(dealFigures(dealTerms({ trial_days: 14 }), null, null, NOW)).toEqual({ kind: 'trial', first_invoice_minor: 70000, due_now_minor: 0, due_on: '2027-01-03', starts_on: '2026-12-20' })
+  })
+  it('says the due amount is unknown rather than failing when no paid period is left to count in', () => {
+    for (const current_period of [{ start: '2026-11-01', end: '2026-12-01' }, null])
+      expect(dealFigures(dealTerms({ recurring_minor: 81000 }), dealTerms(), subscription({ current_period }), NOW)).toEqual({ kind: 'increase', first_invoice_minor: null, due_now_minor: null, due_on: null, starts_on: null })
   })
   it('an increase now bills the difference for the days left of the paid period', () => {
     // 12 of the 31 days of the period are left on 20 December: 31000 * 12 / 31.

@@ -13,6 +13,7 @@ import { CommercialHttpError } from './lifecycle.js'
 import { logText } from '../log-text.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
 import { withdrawAgreementOf } from './agreement-records.js'
+import { isScheduledStart, releaseScheduled } from './scheduled-agreement.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
 
 const RETRY_MINUTES = [5, 15, 60]
@@ -33,7 +34,7 @@ const withinFirstTrialWindow = (order: Record<string, any>, now: Date) =>
 const PROVISION_STUCK = 'provision_needs_intervention'
 
 const permanentFailure = (code: string | null, order: Record<string, any>) =>
-  Boolean(code && (PERMANENT.includes(code) || (code.startsWith('retries_exhausted:') && !isFirstTrial(order))))
+  Boolean(code && (PERMANENT.includes(code) || (code === 'downgrade_below_usage' && isScheduledStart(order as { idempotency_key: string })) || (code.startsWith('retries_exhausted:') && !isFirstTrial(order))))
 
 /** A known non-retryable refusal releases the target on the next pass. Others retry at 5, 15 and 60 minutes. */
 export async function scheduleFulfillmentRecovery(client: PoolClient, order: Record<string, any>, code: string) {
@@ -175,6 +176,12 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
           return
         }
         const paid = order.payment_state === 'paid'
+        if (!ended && isScheduledStart(order)) {
+          // Nothing was written, so the renewal is billed as before and the agreement waits for the next one.
+          if (job?.state === 'needs_intervention') await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
+          await releaseScheduled(client, subscription, order, order.fulfillment_failure_code ?? 'fulfillment_not_delivered')
+          return
+        }
         if (!paid && !ended) {
           // Nothing was paid, so nothing is refunded; the customer was promised the change, so it is not dropped out of sight either.
           await deferRecovery(client, order.id, now)

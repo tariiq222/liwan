@@ -4,7 +4,7 @@ import * as card from '@liwan/commercial-ui/app/utils/paymentMethod'
 import { loadSfc } from './sfc'
 
 const noop = () => ''
-const view = (paymentMethod: unknown, enabled = true) => ({ state: 'active', applied: null, target: null, pending_order: null, renewal_at: null, trial_ends_at: null, grace_ends_at: null, auto_renew: { enabled, consent_at: null, payment_method: paymentMethod } })
+const view = (paymentMethod: unknown, enabled = true) => ({ state: 'active', current_period: null, applied: null, target: null, pending_order: null, renewal_at: null, trial_ends_at: null, grace_ends_at: null, auto_renew: { enabled, consent_at: null, payment_method: paymentMethod } })
 const savedCard = { id: 'pm-secret-id', brand: 'visa', last_four: '4242', exp_month: 3, exp_year: 2099, status: 'active', is_default: true }
 const sfc = loadSfc('components/vendor/SubscriptionSummary.vue', {
   useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),

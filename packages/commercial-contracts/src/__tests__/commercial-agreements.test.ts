@@ -14,7 +14,7 @@ const terms: AgreementTerms = {
 }
 const agreement: Agreement = {
   id: id(2), customer_id: id(3), version: 1, origin: 'deal', status: 'draft', edit_revision: 1, seller: { id: 7, display_name: 'Sara' }, terms, digest: 'a'.repeat(64),
-  issued_at: null, guide_minor: 90000, floor_minor: 60000, needs_approval: false, approval: null, created_at: at,
+  issued_at: null, guide_minor: 90000, floor_minor: 60000, needs_approval: false, approval: null, withdrawable: false, created_at: at,
 }
 const accepts = (change: Record<string, unknown>) => agreementTermsSchema.safeParse({ ...terms, ...change }).success
 

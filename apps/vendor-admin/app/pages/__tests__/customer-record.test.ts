@@ -42,7 +42,7 @@ async function customerPage(path: string, query: Record<string, string> = {}, op
   mounted.push(page)
   return { page, route, api, catalog, deals }
 }
-const ownSubscription = { id: 's1', applied: null, target: null, pending_order: null, revision: 1, auto_renew: { enabled: false, consent_at: null, payment_method: null } }
+const ownSubscription = { id: 's1', current_period: null, applied: null, target: null, pending_order: null, revision: 1, auto_renew: { enabled: false, consent_at: null, payment_method: null } }
 function attentionItem(kind: string) { return { kind, customer_id: 'c1', tenant_id: 't1', operation_id: null, invoice_id: null, agreement_id: null, name: 'Acme', since: '2026-11-01T00:00:00Z', detail: null } }
 
 it('guards the renewal and card reasons of the customer page', async () => {

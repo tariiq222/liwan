@@ -11,9 +11,12 @@ import { TOKEN_DELETE_FAILURE_CODES, TOKEN_DELETE_UNMATCHED_ACTION, TOKEN_DELETE
 import { invoiceDueSql, invoiceHeldSql, invoiceOverdueSql } from './invoice-due.js'
 import { TOKEN_DELETE_KIND } from './payment-token.js'
 import { draftsAwaitingApproval } from './agreements.js'
+import { waitsForRenewalSql } from './agreement-records.js'
 
 export const RENEWAL_WINDOW_DAYS = 7
 export const STALLED_HOURS = 24
+/** An agreement that ends is raised this many days before its end, and stays raised after it. */
+export const AGREEMENT_END_NOTICE_DAYS = 30
 /** Two normal trial-end scans without a state change. */
 const TRIAL_END_OVERDUE_MINUTES = 10
 
@@ -79,6 +82,12 @@ const subjectsSql = `WITH latest AS (
   WHERE ob.kind = 'reconcile.refund' AND ob.status = 'pending' AND ob.payload->>'provider_refund' IN ('attempted','returned')
     AND ob.created_at < now() - interval '24 hours'
   ORDER BY c.id, ob.created_at
+), partial_refunds AS (
+  -- The provider gave back a part of a payment whose order stays paid: finance checks why and records the credit note, which takes it off the list.
+  SELECT c.id AS customer_id, c.name, c.tenant_id, i.id AS invoice_id, min(n.created_at) AS at
+  FROM invoice_adjustments n JOIN invoices i ON i.id=n.invoice_id JOIN orders o ON o.id=i.order_id JOIN customers c ON c.id=i.customer_id
+  WHERE n.kind='credit_note' AND n.cause='provider_refund' AND n.status='pending' AND o.payment_state='paid'
+  GROUP BY c.id, i.id
 ), claimed_transfers AS (
   -- The customer says it transferred; the vendor still has to confirm it. It leaves the list when the invoice is paid, voided or cancelled.
   SELECT c.id AS customer_id, c.name, c.tenant_id, i.id AS invoice_id, k.claimed_at, k.value_date::text AS value_date
@@ -99,12 +108,20 @@ const subjectsSql = `WITH latest AS (
 ), approvals AS (
   SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, a.created_at FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.id=ANY($4::uuid[])
 ), deferred AS (
-  -- A scheduled agreement whose renewal day came while the customer used more than it allows: the old one renewed, and this one waits until it starts or is withdrawn.
+  -- A scheduled agreement that did not start on its renewal day, because the customer uses more than it allows or the workspace refused it: the old one renewed, and
+  -- this one waits until it starts or is withdrawn. The detail is the limit, or the workspace's refusal when no limit is known.
   SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, d.created_at AS at,
-    (d.changes#>>'{limit_key,to}') || ' ' || (d.changes#>>'{limit_used,to}') || '/' || (d.changes#>>'{limit_agreed,to}') AS detail
-  FROM agreements a JOIN customers c ON c.id=a.customer_id JOIN LATERAL (SELECT e.created_at, e.changes FROM audit_events e
+    COALESCE((d.changes#>>'{limit_key,to}') || ' ' || (d.changes#>>'{limit_used,to}') || '/' || (d.changes#>>'{limit_agreed,to}'), d.metadata->>'refusal') AS detail
+  FROM agreements a JOIN customers c ON c.id=a.customer_id JOIN LATERAL (SELECT e.created_at, e.changes, e.metadata FROM audit_events e
     WHERE e.customer_id=a.customer_id AND e.step='agreement.deferred' AND e.subject=a.id::text ORDER BY e.created_at DESC LIMIT 1) d ON true
-  WHERE a.status='issued' AND NOT EXISTS (SELECT 1 FROM subscription_revisions r WHERE r.agreement_id=a.id)
+  WHERE ${waitsForRenewalSql('a')}
+), ending AS (
+  -- An agreement near or past its end. Renewals go on at its amount, so sales agrees on the next one: until it is issued, or the subscription is set to end.
+  SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, r.snapshot->>'term_end' AS detail, ((r.snapshot->>'term_end')::timestamp AT TIME ZONE '${BUSINESS_TIME_ZONE}') AS at
+  FROM subscriptions s JOIN customers c ON c.id=s.customer_id JOIN subscription_revisions r ON r.id=s.applied_revision_id JOIN agreements a ON a.id=r.agreement_id
+  WHERE a.status='active' AND s.state<>'cancelled' AND s.cancel_requested_at IS NULL AND NOT ${tenantRetiringSql('s.customer_id')}
+    AND (r.snapshot->>'term_end')::date <= ${businessToday} + ${AGREEMENT_END_NOTICE_DAYS}
+    AND NOT EXISTS (SELECT 1 FROM agreements n WHERE n.customer_id=a.customer_id AND n.status='issued')
 ), charge_refusals AS (
   -- A saved-card charge the provider refused as a request (not a decline): it is retried only by the schedule, so the vendor must see it
   -- until the invoice is paid or its order is cancelled.
@@ -267,6 +284,7 @@ const subjectsSql = `WITH latest AS (
   UNION ALL SELECT 2,'refund_rejected', customer_id, tenant_id, NULL, invoice_id, name, ${iso('processed_at')}, reason, processed_at FROM rejected_refunds WHERE money_left AND $3::boolean
   UNION ALL SELECT 2,'refund_not_sent', customer_id, tenant_id, NULL, invoice_id, name, ${iso('processed_at')}, reason, processed_at FROM rejected_refunds WHERE NOT money_left AND $3::boolean
   UNION ALL SELECT 2,'refund_unrecorded', customer_id, tenant_id, NULL, invoice_id, name, ${iso('created_at')}, reason, created_at FROM unrecorded_refunds WHERE $3::boolean
+  UNION ALL SELECT 2,'refund_partial', customer_id, tenant_id, NULL, invoice_id, name, ${iso('at')}, NULL, at FROM partial_refunds WHERE $3::boolean
   UNION ALL SELECT 2,'bank_transfer_claimed', customer_id, tenant_id, NULL, invoice_id, name, ${iso('claimed_at')}, value_date, claimed_at FROM claimed_transfers WHERE $3::boolean
   UNION ALL SELECT 2,'transfer_review_pending', customer_id, tenant_id, NULL, invoice_id, name, ${iso('at')}, value_date, at FROM transfer_reviews WHERE $3::boolean
   UNION ALL SELECT 2,'suspension_undelivered', customer_id, tenant_id, NULL, NULL, name,
@@ -295,6 +313,7 @@ const subjectsSql = `WITH latest AS (
   SELECT *, NULL::uuid AS agreement_id FROM others
   UNION ALL SELECT 3,'agreement_approval', customer_id, tenant_id, NULL, NULL, name, ${iso('created_at')}, NULL, created_at, id FROM approvals
   UNION ALL SELECT 3,'agreement_deferred', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at, id FROM deferred
+  UNION ALL SELECT 8,'agreement_ending', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at, id FROM ending WHERE $5::boolean
 )`
 
 const countsSql = `SELECT
@@ -316,15 +335,15 @@ async function serviceDownItems(pool: Pick<Pool, 'query'>) {
   } catch (e) { console.error('service health unreadable: %s', logText(e)); return [] }
 }
 
-/** GET /v1/commercial/attention (vendor.read): a bounded, prioritized list of what needs the vendor today; `customer_id` limits it to one customer's items (the counts stay global). Overdue invoices, refunds, claimed transfers, transfers awaiting review, card payment review and saved-card refusals are billing detail: only `includeBilling` callers get them. Drafts that wait for approval go only to a caller who may approve them. */
-export async function attention(pool: Pool, includeBilling: boolean, customerId: string | null = null, mayApprove = false) {
+/** GET /v1/commercial/attention (vendor.read): a bounded, prioritized list of what needs the vendor today; `customer_id` limits it to one customer's items (the counts stay global). Overdue invoices, refunds, claimed transfers, transfers awaiting review, card payment review and saved-card refusals are billing detail: only `includeBilling` callers get them. Drafts that wait for approval go only to a caller who may approve them, and agreements that end only to one who may make a deal. */
+export async function attention(pool: Pool, includeBilling: boolean, customerId: string | null = null, mayApprove = false, mayDeal = false) {
   const params = [STALLED_HOURS, RENEWAL_WINDOW_DAYS, includeBilling], drafts = mayApprove ? await draftsAwaitingApproval(pool) : []
   const [services, list, counts] = await Promise.all([
     customerId ? [] : serviceDownItems(pool),
-    pool.query(`${subjectsSql}, scoped AS (SELECT * FROM subjects WHERE $5::uuid IS NULL OR customer_id = $5::uuid)
+    pool.query(`${subjectsSql}, scoped AS (SELECT * FROM subjects WHERE $6::uuid IS NULL OR customer_id = $6::uuid)
       SELECT (SELECT count(*)::int FROM scoped) AS total,
         COALESCE((SELECT jsonb_agg(to_jsonb(p)-'rank'-'sort_at' ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id)
-          FROM (SELECT * FROM scoped ORDER BY rank,sort_at,customer_id,tenant_id LIMIT ${ATTENTION_LIMIT}) p),'[]'::jsonb) AS items`, [...params, drafts, customerId]),
+          FROM (SELECT * FROM scoped ORDER BY rank,sort_at,customer_id,tenant_id LIMIT ${ATTENTION_LIMIT}) p),'[]'::jsonb) AS items`, [...params, drafts, mayDeal, customerId]),
     pool.query(countsSql, params),
   ])
   return attentionSchema.parse({ items: [...services, ...list.rows[0].items].slice(0, ATTENTION_LIMIT), total: services.length + list.rows[0].total, counts: counts.rows[0] })
@@ -333,6 +352,6 @@ export async function attention(pool: Pool, includeBilling: boolean, customerId:
 /** Every item `attention` would list without the cap (billing items included), most urgent first: the alert scan must see what the capped list hides. */
 export async function allAttentionItems(pool: Pick<Pool, 'query'>) {
   const list = await pool.query(`${subjectsSql}
-    SELECT to_jsonb(p)-'rank'-'sort_at' AS item FROM subjects p ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id`, [STALLED_HOURS, RENEWAL_WINDOW_DAYS, true, await draftsAwaitingApproval(pool)])
+    SELECT to_jsonb(p)-'rank'-'sort_at' AS item FROM subjects p ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id`, [STALLED_HOURS, RENEWAL_WINDOW_DAYS, true, await draftsAwaitingApproval(pool), true])
   return [...await serviceDownItems(pool), ...list.rows.map(row => attentionItemSchema.parse(row.item))]
 }

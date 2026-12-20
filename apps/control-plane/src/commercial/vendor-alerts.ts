@@ -67,10 +67,12 @@ const ATTENTION_ALERT_EVENT: Partial<Record<AttentionKind, AlertEvent>> = { bank
 const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'service_down', 'alert_failed']
 const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'service_down' | 'alert_failed'>, string> = {
   transfer_review_pending: 'تحويل سجّلته المبيعات ينتظر مراجعة المالية',
+  refund_partial: 'أعاد مزود الدفع جزءًا من دفعة، والطلب ما زال مدفوعًا',
   billing_blocked: 'الفوترة موقوفة لهذا العميل',
   renewal_failed: 'فشل تجديد الاشتراك',
   agreement_approval: 'اتفاق ينتظر موافقتك',
-  agreement_deferred: 'اتفاق مجدول لم يبدأ عند التجديد لأن استخدام العميل أعلى منه',
+  agreement_deferred: 'اتفاق مجدول لم يبدأ عند التجديد واستمر المبلغ السابق',
+  agreement_ending: 'اتفاق عميل قارب نهايته أو تجاوزها',
   trial_end_overdue: 'تجربة انتهت ولم تُغلق',
   suspension_undelivered: 'التعليق لم يصل إلى مساحة العميل',
   resume_undelivered: 'استئناف الاشتراك لم يصل إلى مساحة العميل',

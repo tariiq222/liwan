@@ -382,17 +382,16 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect((await pool.query('SELECT status FROM renewals WHERE order_id=$1', [renewalOrder])).rows[0].status).toBe('superseded')
     expect(await stateOf(f.sub)).toBe('cancelled')
   })
-  it('turns no provider refund of an order still being delivered into a credit note', async () => {
-    // A provider refund becomes a note only after delivery (`flagProviderRefundForCredit` returns for any other state);
-    // the vendor's own request waits for delivery too (the next test), so no refund note is recorded while the order is in flight.
+  it('turns the provider refund of an order still being delivered into one credit note', async () => {
+    // The money is gone whether or not the order was delivered; only the vendor's own request waits for delivery (the next test).
     const f = await deliveredFirstPayment()
     await pool.query("UPDATE orders SET fulfillment_state='queued' WHERE id=$1", [f.order])
     const amount = { currency: 'SAR', exponent: 2, minor: f.total }
     await applyConfirmedEvent(pool, { provider: 'moyasar', event_id: randomUUID(), provider_ref: `moy-${f.attempt}`, payment_id: 'pay-in-flight', attempt_id: f.attempt,
       merchant_account: 'fixture', live: true, status: 'refunded', amount, refunded: amount, occurred_at: new Date().toISOString() } as never)
-    expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='payment.intervention' AND aggregate_id=$1", [f.order])).rowCount).toBe(0)
-    await processRefundOutbox(pool)
-    expect(await notesOf(f.invoice)).toHaveLength(0)
+    expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='payment.intervention' AND aggregate_id=$1", [f.order])).rowCount).toBe(1)
+    for (let i = 0; i < 2; i++) await processRefundOutbox(pool)
+    expect(await notesOf(f.invoice)).toHaveLength(1)
     // The provider's money is already back and the order no longer counts as paid, so it is never delivered: nothing paid stays.
     expect((await pool.query('SELECT payment_state FROM orders WHERE id=$1', [f.order])).rows[0].payment_state).not.toBe('paid')
     expect(await stateOf(f.sub)).toBe('active')

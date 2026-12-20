@@ -24,6 +24,7 @@ import { searchUnreportedFormPayment, FORM_SEARCH_MIN_AGE_MS } from './form-paym
 import { FORM_ATTEMPT_LIFETIME_MS, LIVE_ATTEMPT_STATUSES, lockSettlement, assertAutoRenewAllowed, callbackWithSecret, cancelIntentQuietly, closeUnpaidFormAttempt, formSession, intentMayHoldPayment,
   intentUsable, isPaymentHint, newCallbackSecret, readIntent, rejectFormPayment, resolveFormPayment, retireLiveFormAttempt } from './form-payments.js'
 import { isAcceptedConsentTextVersion, type FormPaymentSession, type PaymentAttemptRequest } from '@liwan/commercial-contracts'
+import { creditedMinorSql } from './refund-credit.js'
 import { logCode } from '../log-text.js'
 
 export function paymentAttemptView(row: any) {
@@ -81,9 +82,10 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
       [randomUUID(),'system','payment.duplicate_refunded',order.id,'Duplicate payment refunded at the provider',JSON.stringify({ attempt_id: attempt.id, event_id: event.event_id, payment_id: event.payment_id })])
     return 'accepted'
   }
-  // A further refund of the payment that paid the order (a second partial refund) finds the order already refunded,
-  // which the order state machine ignores; the money still has to reach the operator.
-  if (event.status === 'refunded' && order.paid_attempt_id === attempt.id && order.payment_state === 'refunded') {
+  // Two refunds move no order and still reach the operator. A part of an undelivered order's payment: the vendor keeps the rest, so the order stays
+  // paid, its period stays billed and its delivery goes on. And a further refund of an order that is already refunded.
+  const partOfUndelivered = event.status === 'refunded' && order.payment_state === 'paid' && order.fulfillment_state !== 'applied' && !await wholePaymentReturned(client, attempt, event)
+  if (partOfUndelivered || (event.status === 'refunded' && order.paid_attempt_id === attempt.id && order.payment_state === 'refunded')) {
     await flagProviderRefundForCredit(client, order, attempt, event)
     await noticeRefund(client, order, attempt, event)
     return 'accepted'
@@ -150,8 +152,26 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     await markTopupRefunded(client, order.id, 'system', 'payment refunded at the provider')
     await flagProviderRefundForCredit(client, order, attempt, event)
     await noticeRefund(client, order, attempt, event)
+    if (order.kind === 'renewal' && order.fulfillment_state !== 'applied') await releaseRefundedRenewal(client, order.id)
   }
   return 'accepted'
+}
+
+/**
+ * Whether the whole payment of the attempt is back. The provider's figure is cumulative and the invoice's credits are that same money (see
+ * `creditProviderRefund`), so the larger of the two counts. A refund with no figure, or in another currency, proves nothing: the refund worker rejects it visibly.
+ */
+async function wholePaymentReturned(client: PoolClient, attempt: any, event: ProviderEvent): Promise<boolean> {
+  const refunded = refundedAmount(event)
+  const reported = refunded && refunded.currency === attempt.currency && refunded.exponent === attempt.exponent ? refunded.minor : 0
+  const credited = Number((await client.query(`SELECT ${creditedMinorSql('$1')} AS amount`, [attempt.invoice_id])).rows[0].amount)
+  return Math.max(reported, credited) >= Number(attempt.amount_minor)
+}
+
+/** A renewal whose whole payment went back before its period was delivered buys nothing: its order closes and the period is free, so the next run bills it again. */
+async function releaseRefundedRenewal(client: PoolClient, orderId: string) {
+  await client.query('UPDATE orders SET cancelled=true,fulfillment_retry_at=NULL WHERE id=$1', [orderId])
+  await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [orderId])
 }
 
 /** Whether paying the order leaves nothing to fulfil: it collects the money of one the customer still has, or it is a top-up. */
@@ -170,11 +190,10 @@ async function noticeRefund(client: PoolClient, order: any, attempt: any, event:
 }
 
 /**
- * The provider refunded the payment of a paid invoice whose order is applied: the money is gone, so the invoice is flagged for crediting. One outbox row per distinct cumulative refunded figure (a replay of the same state adds nothing, a further
- * partial refund adds one); the refund worker turns it into a pending credit note for the new part.
+ * The provider refunded the payment of a paid invoice, delivered or not: the money is gone, so the invoice is flagged for crediting. One outbox row per distinct cumulative refunded figure (a replay of the same state adds nothing, a further
+ * partial refund adds one); the refund worker turns it into a pending credit note for the part no note covers yet.
  */
 async function flagProviderRefundForCredit(client: PoolClient, order: any, attempt: any, event: ProviderEvent) {
-  if (order.fulfillment_state !== 'applied') return
   const refunded = refundedAmount(event)
   const reason = 'Payment refunded by the provider — manual review'
   // A refund the provider gave no figure for is still queued, so the refund worker rejects it visibly (`refund_amount_missing`).

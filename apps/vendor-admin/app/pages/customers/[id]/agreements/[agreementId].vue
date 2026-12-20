@@ -111,7 +111,7 @@ function useStored() { form.rebase(stored(), true); merged.value = false }
             <SharedInlineConfirm v-if="opened === 'issue'" color="primary" :title="t(`vendor.agreements.actions.${issueKind}.title`)" :description="t(`vendor.agreements.actions.${issueKind}.hint`)" :confirm-label="t(`vendor.agreements.actions.${issueKind}.action`)" :pending="busy === 'issue'" :disabled="locked || form.dirty.value" @confirm="issue" @cancel="opened = null" />
             <UButton v-else block icon="i-lucide-send" :disabled="locked || form.dirty.value" data-testid="agreement-issue" @click="open('issue')">{{ t(`vendor.agreements.actions.${issueKind}.action`) }}</UButton>
           </template>
-          <template v-else-if="agreement.status === 'issued' && canWrite">
+          <template v-else-if="agreement.withdrawable && canWrite">
             <SharedInlineConfirm v-if="opened === 'withdraw'" color="error" :title="t('vendor.agreements.actions.withdraw.title')" :description="t('vendor.agreements.actions.withdraw.hint')" :confirm-label="t('vendor.agreements.actions.withdraw.action')" :pending="busy === 'withdraw'" :disabled="locked" @confirm="withReason('withdraw')" @cancel="opened = null">
               <SharedFormField class="mt-3" name="withdraw_reason" :label="t('vendor.common.reason')" required :error="reasonError" :submitted="reasonTried"><UTextarea v-model="reason" :maxlength="1000" class="w-full" :disabled="busy !== null" /></SharedFormField>
             </SharedInlineConfirm>

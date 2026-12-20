@@ -30,7 +30,7 @@ const order = computed(() => props.subscription.pending_order)
       <SharedPropertyRow :label="t('vendor.customers.sub.ownState')">{{ t(`vendor.customers.sub.ownStates.${subscription.state}`) }}</SharedPropertyRow>
       <SharedPropertyRow v-if="agreed" :label="t('vendor.agreements.fields.recurring')" data-slot="agreed-amount"><bdi dir="ltr" class="tabular-nums">{{ formatCommercialMoney(sar(agreed.recurring_minor), locale) }}</bdi></SharedPropertyRow>
       <SharedPropertyRow :label="t('vendor.agreements.fields.cadence')" :value="subscription.applied ? cadenceLabel(subscription.applied.cadence, t) : null" />
-      <SharedPropertyRow :label="t('vendor.customers.sub.period')" :value="subscription.applied ? t('vendor.customers.sub.periodRange', { from: date(subscription.applied.period_start), to: date(subscription.applied.period_end) }) : null" />
+      <SharedPropertyRow :label="t('vendor.customers.sub.period')" :value="subscription.current_period ? t('vendor.customers.sub.periodRange', { from: date(subscription.current_period.start), to: date(subscription.current_period.end) }) : null" />
       <SharedPropertyRow :label="t('vendor.customers.renewal')" :value="date(subscription.renewal_at)" />
       <SharedPropertyRow :label="t('vendor.customers.sub.autoRenew')" :value="subscription.auto_renew.enabled ? t('vendor.common.yes') : t('vendor.common.no')" />
       <SharedPropertyRow :label="t('vendor.customers.sub.card')" data-slot="saved-card">

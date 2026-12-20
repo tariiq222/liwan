@@ -42,6 +42,7 @@ function view(deals, row) {
   return contracts.agreementSchema.parse({
     ...row, digest, ...guide, needs_approval: contracts.needsApproval(row.terms, deals.guidePrices, AI_DEFAULT_UNITS),
     approval: row.approval?.digest === digest ? { by: row.approval.by, at: row.approval.at } : null,
+    withdrawable: row.status === 'issued',
   })
 }
 const row = (id, customer_id, status, over = {}) => ({
@@ -55,7 +56,7 @@ function liveCustomer(id, name, state, agreementId) {
   const revision = { ...base.applied, subscription_id: `sub-${id}`, customer_id: id, agreement_id: agreementId, period_start: start, period_end: end, term_start: start, term_end: riyadhDay(370) }
   return {
     id, name, tenant_id: 'tenant-1', commercial_setup_required: false,
-    subscription: { ...base, id: `sub-${id}`, customer_id: id, state, applied: revision, target: revision, renewal_at: end, trial_ends_at: trial ? new Date(Date.now() + 9 * DAY).toISOString() : null },
+    subscription: { ...base, id: `sub-${id}`, customer_id: id, state, applied: revision, current_period: { start, end: trial ? riyadhDay(9) : end }, target: revision, renewal_at: end, trial_ends_at: trial ? new Date(Date.now() + 9 * DAY).toISOString() : null },
   }
 }
 

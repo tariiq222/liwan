@@ -13,10 +13,12 @@ import { topupInvoiceSql } from './topup-order.js'
 import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 
 export const BILLING_NOTICE_KIND = 'billing.notice'
-export type BillingNoticeType = 'renewal_upcoming' | 'overdue' | 'suspension_warning' | 'suspended' | 'payment_received' | 'payment_refunded' | 'card_charge_failed' | 'card_charge_skipped' | 'card_expiring' | 'transfer_rejected'
+export type BillingNoticeType = 'renewal_upcoming' | 'overdue' | 'suspension_warning' | 'suspended' | 'payment_received' | 'payment_refunded' | 'card_charge_failed' | 'card_charge_skipped' | 'card_expiring' | 'transfer_rejected' | 'agreement_deferred'
 /** Why an automatic charge that was promised, or due, cannot be made: the invoice is paid by hand. */
 export type SkipReason = 'card_unusable' | 'plan_not_allowed' | 'amount_below_minimum' | 'charge_refused'
-type Money = { minor: number; currency: string; exponent: number }
+export type Money = { minor: number; currency: string; exponent: number }
+/** Why a scheduled agreement waits: the limit the workspace is above when it is known. `above_limit` is false when the workspace refused it for another reason. */
+export type DeferredNotice = { above_limit: boolean; limit: { key: string; used: number; agreed: number } | null }
 type Payload = { type: BillingNoticeType; subscription_id: string; invoice_id?: string; renewal_on?: string; grace_ends_on?: string; amount?: Money
   /** `card_charge_failed`: whether the decline is one a later try can pass (the next try itself is worked out when the notice is sent). */
   decline?: 'soft' | 'hard'
@@ -26,6 +28,8 @@ type Payload = { type: BillingNoticeType; subscription_id: string; invoice_id?: 
   rejection_reason?: TransferRejectionReason
   /** `card_expiring`: the saved card the notice is about, and the last day it is valid. */
   payment_method_id?: string; expires_on?: string
+  /** `agreement_deferred`: why the new agreement did not start; `amount` is what the renewal asks for instead. */
+  deferred?: DeferredNotice
  }
 
 /**
@@ -156,6 +160,20 @@ const REJECTION_WORDS: Record<TransferRejectionReason, { ar: string; en: string 
   wrong_account: { ar: 'التحويل ذهب إلى حساب آخر غير حسابنا', en: 'the transfer went to an account that is not ours' },
   duplicate: { ar: 'هذا التحويل مسجّل لفاتورة أخرى', en: 'this transfer is already recorded for another invoice' },
 }
+const LIMIT_WORDS: Record<string, { ar: string; en: string }> = {
+  'users.limit': { ar: 'عدد المستخدمين', en: 'users' },
+  'storage.limit_mb': { ar: 'مساحة التخزين بالميجابايت', en: 'storage in megabytes' },
+  'branches.extra_limit': { ar: 'عدد الفروع الإضافية', en: 'extra branches' },
+}
+/** Why the new agreement did not start, in the customer's words. */
+function deferredReason({ above_limit, limit }: DeferredNotice): MailBlock {
+  const words = limit && LIMIT_WORDS[limit.key]
+  if (limit && words) return { type: 'p', ar: `لم يبدأ اتفاقك الجديد في موعد التجديد لأن استخدامك أعلى من حدوده. ${words.ar}: لديك ${limit.used}، والاتفاق الجديد يسمح بـ ${limit.agreed}.`,
+    en: `Your new agreement did not start on the renewal day because you use more than it allows. For ${words.en} you have ${limit.used} and the new agreement allows ${limit.agreed}.` }
+  return above_limit
+    ? { type: 'p', ar: 'لم يبدأ اتفاقك الجديد في موعد التجديد لأن استخدامك أعلى من حدوده.', en: 'Your new agreement did not start on the renewal day because you use more than it allows.' }
+    : { type: 'p', ar: 'لم نتمكن من تطبيق اتفاقك الجديد على مساحة عملك في موعد التجديد.', en: 'We could not apply your new agreement to your workspace on the renewal day.' }
+}
 const cardText = (card: NoticeCard, language: 'ar' | 'en') => language === 'ar' ? `بطاقة ${card.brand} المنتهية بـ ${card.last_four}` : `your ${card.brand} card ending ${card.last_four}`
 
 /** The receipt of a paid invoice: its number, the period it covers and the amounts. */
@@ -224,6 +242,10 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
         : invoice ? [p(`فات موعد الاستحقاق. ادفع ${formatMoney(invoice.total, 'ar')} الآن.`, `The due date has passed. Pay ${formatMoney(invoice.total, 'en')} now.`)] : []),
       ...(autoRenewCard ? [p(`التجديد التلقائي مفعّل، وقد نخصم الفاتورة من ${cardText(autoRenewCard, 'ar')}.`, `Automatic renewal is on, so the invoice may be charged to ${cardText(autoRenewCard, 'en')}.`)] : []),
       ...(origin && payload.invoice_id ? [{ type: 'button', ar: 'ادفع الفاتورة', en: 'Pay the invoice', url: `${origin}/subscription/invoices/${payload.invoice_id}` } as const] : [])] },
+    agreement_deferred: { title: { ar: 'اتفاقك الجديد لم يبدأ بعد', en: 'Your new agreement has not started yet' }, blocks: [
+      ...(payload.deferred ? [deferredReason(payload.deferred)] : []),
+      ...(payload.amount ? [p(`قيمة فاتورة هذا التجديد ${formatMoney(payload.amount, 'ar')} حسب اتفاقك الحالي.`, `This renewal invoice is ${formatMoney(payload.amount, 'en')}, as in your current agreement.`)] : []),
+      p('يبقى الاتفاق الجديد بانتظار التجديد القادم، ويبدأ فيه إذا كان استخدامك ضمن حدوده.', 'The new agreement waits for the next renewal and starts then if your usage fits it.')] },
     payment_refunded: { title: { ar: 'استرددنا دفعتك', en: 'Your payment was refunded' }, blocks: [
       p(`سجّلنا استرداد دفعتك${payload.amount ? ` بقيمة ${formatMoney(payload.amount, 'ar')}` : ''}.`, `We recorded a refund of your payment${payload.amount ? ` of ${formatMoney(payload.amount, 'en')}` : ''}.`)] },
   }
@@ -306,6 +328,7 @@ function stillTrue(payload: Payload, ctx: Context, today: string): boolean {
     case 'transfer_rejected': return ctx.state !== 'cancelled' && ctx.invoice_status === 'issued'
     case 'payment_received': return ctx.invoice_status === 'paid'
     case 'payment_refunded': return ctx.state !== 'cancelled'
+    case 'agreement_deferred': return ctx.state !== 'cancelled' && ctx.amount_changes
     case 'suspended': return ctx.state === 'suspended' && !ctx.manual_suspension
     case 'overdue': return ctx.state === 'past_due' && !ctx.held && !ctx.manual_suspension && ctx.invoice_status === 'issued'
     case 'suspension_warning': return ctx.state === 'past_due' && !ctx.held && !ctx.manual_suspension && ctx.auto_suspend && !!ctx.grace_ends_at

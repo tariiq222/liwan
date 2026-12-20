@@ -7,7 +7,7 @@ import { renewalChargeOf } from './renewal-charge.js'
 import { dateOnly } from './date-only.js'
 import { issueInvoiceFromCharge } from './invoices.js'
 import { clearUnpaidChange, orderView } from './orders.js'
-import { deferScheduled, startScheduled } from './scheduled-agreement.js'
+import { deferScheduled, isScheduledStart, startScheduled } from './scheduled-agreement.js'
 import { firstPeriodOwesSql } from './agreement-records.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import type { ReturnOrigin } from './return-origin.js'
@@ -164,7 +164,10 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
         EXISTS (SELECT 1 FROM renewals r WHERE r.subscription_id=s.id AND r.status<>'superseded') AS has_first FROM subscriptions s WHERE s.id=$3`, [today, now, sub.id])).rows[0]
       if (!due || (in_trial && has_first) || sub.cancel_requested_at || !sub.applied_revision_id) return null
       if (sub.target_revision_id) {
-        if (!await clearUnpaidChange(client, sub, now)) return null
+        if (!await clearUnpaidChange(client, sub, now)) {
+          await assertStartMoves(client, sub)
+          return null
+        }
         sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1', [sub.id])).rows[0]
       }
       const scheduled = in_trial ? null : await startScheduled(client, sub, { on: date(sub.renewal_at), now })
@@ -172,7 +175,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
       if (scheduled?.outcome === 'placed') return { order: scheduled.order, invoice: null }
       const renewal = in_trial ? await buildFirstRenewalOn(client, sub, now) : await buildRenewalOn(client, sub, { now, start: date(sub.renewal_at) })
       if (!renewal) return null
-      if (scheduled?.outcome === 'unfit') await deferScheduled(client, scheduled)
+      if (scheduled?.outcome === 'unfit') await deferScheduled(client, sub.id, scheduled, renewal.order.due_now)
       // The block ends with the order it was blocking, in the same transaction: a run that fails or finds nothing to
       // generate leaves the flag for the vendor.
       await client.query('UPDATE subscriptions SET billing_blocked_at=NULL,renewal_failure=NULL,renewal_failed_at=NULL WHERE id=$1 AND (billing_blocked_at IS NOT NULL OR renewal_failure IS NOT NULL)', [sub.id])
@@ -201,6 +204,15 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
   if (failures.length && subscription_id) throw failures[0]
   if (unusableOrigins) throw new CommercialHttpError('return_url_forbidden', 422)
   return generated
+}
+
+/**
+ * A scheduled agreement whose delivery failed holds the renewal until the recovery settles it: it may have been written, so nothing is billed beside it. Failing
+ * the renewal keeps that in front of the vendor.
+ */
+async function assertStartMoves(client: PoolClient, sub: Record<string, any>) {
+  const order = (await client.query("SELECT idempotency_key FROM orders WHERE target_revision_id=$1 AND NOT cancelled AND fulfillment_state IN ('failed','needs_intervention')", [sub.target_revision_id])).rows[0]
+  if (order && isScheduledStart(order)) throw new CommercialHttpError('scheduled_start_unsettled', 409)
 }
 
 /** Explicit log and a durable mark the vendor attention list shows (`renewal_failed`) until a renewal is generated for the subscription. */

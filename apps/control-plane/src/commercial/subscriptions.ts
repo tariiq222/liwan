@@ -3,6 +3,7 @@ import { riyadhDate, subscriptionViewSchema, subscriptionRevisionSchema, subscri
 import { CommercialHttpError } from './lifecycle.js'
 import { neverPaidTrialSql } from './first-period.js'
 import { firstInvoiceVoidSql } from './first-invoice-void.js'
+import { currentPeriodOf, currentPeriodSql } from './current-period.js'
 import { dateOnly } from './date-only.js'
 import { orderView } from './orders.js'
 import { cancellationBlockersSql, cancelRefusalFromFacts } from './cancellation-rules.js'
@@ -21,13 +22,14 @@ export const cancelledFirstOrderSql = (subscription: string) => `(${subscription
 
 // Both detail and customer pages use the same projection for the subscription aliased as s.
 export const subscriptionViewColumnsSql = `s.*, s.renewal_at::text AS renewal_on,
-  to_jsonb(applied) AS applied_row, to_jsonb(target) AS target_row, to_jsonb(pending) AS pending_order,
+  to_jsonb(applied) AS applied_row, to_jsonb(current_period) AS current_period_row, to_jsonb(target) AS target_row, to_jsonb(pending) AS pending_order,
   ${cancelledFirstOrderSql('s')} AS order_cancelled, to_jsonb(card) AS payment_method,
   ${neverPaidTrialSql('s')} AS never_paid_trial, (SELECT min(v.void_at) FROM (${firstInvoiceVoidSql('s')}) v) AS first_invoice_void_at, to_jsonb(deletion) AS deletion_row, ${cancellationBlockersSql('s.id')}`
 
 export const subscriptionViewJoinsSql = `
   LEFT JOIN subscription_revisions applied ON applied.id=s.applied_revision_id
   LEFT JOIN subscription_revisions target ON target.id=s.target_revision_id
+  LEFT JOIN LATERAL ${currentPeriodSql('s.id', 'applied.snapshot')} current_period ON applied.id IS NOT NULL
   LEFT JOIN LATERAL (${latestUnresolvedOrderSql('s.id')}) pending ON true
   LEFT JOIN LATERAL (SELECT id,brand,last_four,exp_month,exp_year,status,is_default FROM payment_methods
     WHERE customer_id=s.customer_id AND ${DEFAULT_PAYMENT_METHOD_WHERE}) card ON true
@@ -46,6 +48,7 @@ export function subscriptionView(row: Record<string, any>) {
   const deletion = row.deletion_row
   const view = subscriptionViewSchema.parse({
     id: row.id, customer_id: row.customer_id, tenant_id: row.tenant_id, state: row.state, vendor_suspended: row.manual_suspension,
+    current_period: row.current_period_row && currentPeriodOf({ state: row.state, trial_ends_at: row.trial_ends_at }, row.current_period_row),
     applied: revision(row.applied_row), target: revision(row.target_row), order_cancelled: row.order_cancelled,
     pending_order: pending ? orderView({ ...pending, effective_at: asDate(pending.effective_at), created_at: asDate(pending.created_at) }) : null,
     revision: row.revision, renewal_at: row.renewal_at === null ? null : dateOnly(row.renewal_at),

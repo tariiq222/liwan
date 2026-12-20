@@ -41,8 +41,8 @@ const agreementAnswer = () => ({
 // The first deal has no running subscription yet: the stub serves it as one awaiting its first payment.
 const withAgreementState = subscription => {
   if (!subscription) return subscription
-  if (AGREEMENT_STATE === 'first_deal') return { ...subscription, state: 'pending', applied: null, target: null, renewal_at: null }
-  if (AGREEMENT_STATE === 'first_deal_trial') return { ...subscription, state: 'trialing', applied: null, target: null, renewal_at: null, trial_ends_at: '2099-01-15T21:00:00.000Z' }
+  if (AGREEMENT_STATE === 'first_deal') return { ...subscription, state: 'pending', current_period: null, applied: null, target: null, renewal_at: null }
+  if (AGREEMENT_STATE === 'first_deal_trial') return { ...subscription, state: 'trialing', current_period: null, applied: null, target: null, renewal_at: null, trial_ends_at: '2099-01-15T21:00:00.000Z' }
   if (AGREEMENT_STATE === 'change') return { ...subscription, pending_order: { ...fixtures.payOrder, customer_id: subscription.customer_id, subscription_id: subscription.id, kind: 'change', due_now: { currency: 'SAR', exponent: 2, minor: 4000 } } }
   return subscription
 }

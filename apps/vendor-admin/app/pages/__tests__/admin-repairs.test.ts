@@ -26,7 +26,7 @@ const stripImports = (s: string) => s.replace(/^import\s[\s\S]*?from\s*['"][^'"]
 const scopes: Vue.EffectScope[] = []
 afterEach(() => scopes.splice(0).forEach(s => s.stop()))
 const order = { id: 'order/1', kind: 'new', payment_state: 'awaiting_payment', fulfillment_state: 'not_started' }
-const subscription = { id: 'sub1', applied: null, target: null, pending_order: order, revision: 1, auto_renew: { enabled: false, consent_at: null, payment_method: null } }
+const subscription = { id: 'sub1', current_period: null, applied: null, target: null, pending_order: order, revision: 1, auto_renew: { enabled: false, consent_at: null, payment_method: null } }
 const customer = { id: 'customer1', name: 'Customer', subscription, tenant_id: null }
 const money = { minor: 12345, exponent: 2, currency: 'SAR' }
 const invoice = { id: 'invoice1', order_id: 'order/1', customer_id: 'customer1', status: 'issued', kind: 'initial', total: money, subtotal: money, tax: money, period_start: '2026-10-01', period_end: '2026-11-01', lines: [], adjustments: [],

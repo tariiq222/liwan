@@ -12,17 +12,21 @@ export type AgreementRecord = {
   id: string; customer_id: string; version: number; origin: 'deal' | 'conversion'; status: AgreementStatus; edit_revision: number; digest: string
   seller: { id: number; display_name: string } | null; approver: { id: number; display_name: string } | null
   approved_at: Date | null; approved_digest: string | null; issued_at: Date | null; issue_key: string | null; created_at: Date
+  /** The order an issued agreement waits on; null while it waits for the renewal day, and once it was delivered. */
+  order: { id: string; payment_state: string; fulfillment_state: string; subscription_id: string } | null
   terms: AgreementTerms
 }
 
 const account = (alias: string) => `CASE WHEN ${alias}.id IS NOT NULL THEN jsonb_build_object('id',${alias}.id,'display_name',${alias}.display_name) END`
 const RECORD_SQL = `SELECT a.*,a.end_date::text AS end_on,${account('seller')} AS seller,${account('approver')} AS approver,
-    ARRAY(SELECT app_id FROM agreement_applications p WHERE p.agreement_id=a.id ORDER BY app_id) AS apps
+    ARRAY(SELECT app_id FROM agreement_applications p WHERE p.agreement_id=a.id ORDER BY app_id) AS apps,
+    CASE WHEN a.status='issued' THEN (SELECT jsonb_build_object('id',o.id,'payment_state',o.payment_state,'fulfillment_state',o.fulfillment_state,'subscription_id',o.subscription_id)
+      FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE r.agreement_id=a.id AND NOT o.cancelled ORDER BY o.created_at DESC LIMIT 1) END AS live_order
   FROM agreements a LEFT JOIN vendor_accounts seller ON seller.id=a.seller_account_id LEFT JOIN vendor_accounts approver ON approver.id=a.approver_account_id`
 
 const recordOf = (row: Record<string, any>): AgreementRecord => ({
   id: row.id, customer_id: row.customer_id, version: row.version, origin: row.origin, status: row.status, edit_revision: row.edit_revision, digest: row.digest,
-  seller: row.seller, approver: row.approver, approved_at: row.approved_at, approved_digest: row.approved_digest, issued_at: row.issued_at, issue_key: row.issue_key, created_at: row.created_at,
+  seller: row.seller, approver: row.approver, approved_at: row.approved_at, approved_digest: row.approved_digest, issued_at: row.issued_at, issue_key: row.issue_key, created_at: row.created_at, order: row.live_order,
   terms: {
     catalog_release_id: row.catalog_release_id, apps: row.apps, users: row.users, storage_mb: row.storage_mb, extra_branches: row.extra_branches,
     ai_allowance_units: row.ai_allowance_units === null ? null : Number(row.ai_allowance_units), trial_days: row.trial_days,
@@ -41,9 +45,11 @@ export const agreementRecord = async (client: Q, id: string): Promise<AgreementR
 export const appliedAgreement = async (client: Q, subscriptionId: string): Promise<AgreementRecord | null> =>
   (await agreementRecords(client, 'a.id=(SELECT r.agreement_id FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.id=$1)', [subscriptionId]))[0] ?? null
 
-/** The id of the issued agreement that waits for the renewal day, or null. It has no order until that day. `subscription` is the alias of the subscription. */
-export const scheduledAgreementSql = (subscription: string) => `(SELECT w.id FROM agreements w WHERE w.status='issued' AND w.starts='renewal' AND w.customer_id=${subscription}.customer_id
-  AND NOT EXISTS (SELECT 1 FROM subscription_revisions wr WHERE wr.agreement_id=w.id))`
+/** Whether an issued agreement waits for a renewal day: none of its orders stands. One the workspace refused was cancelled, so the agreement waits again. `agreement` is its alias. */
+export const waitsForRenewalSql = (agreement: string) => `(${agreement}.status='issued' AND ${agreement}.starts='renewal'
+  AND NOT EXISTS (SELECT 1 FROM subscription_revisions wr JOIN orders wo ON wo.target_revision_id=wr.id WHERE wr.agreement_id=${agreement}.id AND NOT wo.cancelled))`
+/** The id of the issued agreement that waits for the renewal day, or null. `subscription` is the alias of the subscription. */
+export const scheduledAgreementSql = (subscription: string) => `(SELECT w.id FROM agreements w WHERE w.customer_id=${subscription}.customer_id AND ${waitsForRenewalSql('w')})`
 export const scheduledAgreement = async (client: Q, subscriptionId: string): Promise<AgreementRecord | null> =>
   (await agreementRecords(client, `a.id=(SELECT ${scheduledAgreementSql('s')} FROM subscriptions s WHERE s.id=$1)`, [subscriptionId]))[0] ?? null
 

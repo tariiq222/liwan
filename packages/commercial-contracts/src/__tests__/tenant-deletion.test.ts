@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CUSTOMER_CAPABILITIES, TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_LAST_CALL_HOURS, TENANT_DELETION_WINDOW_DAYS, attentionKinds, subscriptionViewSchema, tenantDeletionCodeSchema, tenantDeletionSchema } from '../index.js'
 
 const base = {
-  id: 's1', customer_id: 'c1', tenant_id: null, state: 'active', applied: null, target: null, pending_order: null, order_cancelled: false, revision: 3,
+  id: 's1', customer_id: 'c1', tenant_id: null, state: 'active', current_period: null, applied: null, target: null, pending_order: null, order_cancelled: false, revision: 3,
   renewal_at: '2026-12-12', auto_renew: { enabled: false, consent_at: null, payment_method: null }, trial_ends_at: null, grace_ends_at: null,
 }
 

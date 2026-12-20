@@ -21,6 +21,7 @@ const render = new Function('Vue', transpile(template.code))(Vue)
 const sub = (overrides: Record<string, unknown> = {}) => ({
   state: 'active', pending_order: null, cancellation: null, cancellable: false, deletion: null, trial_ends_at: null,
   renewal_at: '2026-12-01',
+  current_period: { start: '2026-11-01', end: '2026-12-01' },
   applied: { cadence: { unit: 'month', count: 1 } },
   auto_renew: { enabled: false, payment_method: null },
   ...overrides,

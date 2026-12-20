@@ -87,14 +87,18 @@ export function draftTerms(draft: DealDraft, release: CatalogRelease | undefined
 }
 
 // ---- Figures ----
-/** What the customer pays and when, shown before anything is confirmed. `starts_on` and `due_on` are Riyadh days; null when the day depends on the payment. */
-export type DealFigures = { kind: 'first' | 'trial' | 'trial_change' | 'increase' | 'renewal'; first_invoice_minor: number | null; due_now_minor: number; due_on: string | null; starts_on: string | null }
-type SubscriptionFacts = Pick<SubscriptionView, 'state' | 'applied' | 'renewal_at' | 'trial_ends_at'>
+/** What the customer pays and when, shown before anything is confirmed. `starts_on` and `due_on` are Riyadh days; null when the day depends on the payment. `due_now_minor` is null when it cannot be worked out from what is known here. */
+export type DealFigures = { kind: 'first' | 'trial' | 'trial_change' | 'increase' | 'renewal'; first_invoice_minor: number | null; due_now_minor: number | null; due_on: string | null; starts_on: string | null }
+type SubscriptionFacts = Pick<SubscriptionView, 'state' | 'applied' | 'current_period' | 'renewal_at' | 'trial_ends_at'>
+/** An amount of the contract's own functions, or null when they refuse what they were given (a period that is over): the figures say so, and the page stands. */
+function amountOf(work: () => number): number | null {
+  try { return work() } catch { return null }
+}
 
 /** The figures of these terms for a customer with this subscription (none for a first deal), on the day `now` falls on in Riyadh. Every amount is the contract's own function. */
 export function dealFigures(terms: AgreementTerms, from: AgreementTerms | null, subscription: SubscriptionFacts | null, now: Date): DealFigures {
   const applied = subscription?.applied
-  const firstInvoice = firstInvoiceTotalMinor(terms)
+  const firstInvoice = amountOf(() => firstInvoiceTotalMinor(terms))
   if (!from || !applied) {
     const trialEnd = trialEndAfter(null, terms.trial_days, now)
     return trialEnd
@@ -106,7 +110,8 @@ export function dealFigures(terms: AgreementTerms, from: AgreementTerms | null, 
     const end = subscription.trial_ends_at ? riyadhDate(subscription.trial_ends_at) : null
     return { kind: 'trial_change', first_invoice_minor: firstInvoice, due_now_minor: 0, due_on: end, starts_on: riyadhDate(now) }
   }
-  const due = changeDueMinor({ from, to: terms, effective_date: riyadhDate(now), period: { start: applied.period_start, end: applied.period_end }, in_trial: false })
+  const period = subscription.current_period
+  const due = period ? amountOf(() => changeDueMinor({ from, to: terms, effective_date: riyadhDate(now), period, in_trial: false })) : null
   return { kind: 'increase', first_invoice_minor: null, due_now_minor: due, due_on: null, starts_on: due === 0 ? riyadhDate(now) : null }
 }
 

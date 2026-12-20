@@ -99,10 +99,24 @@ describe('agreements that need attention', () => {
     expect(attentionPresentation(deferred).to).toEqual({ path: '/customers/c1/agreements/a2', query: { returnTo: '/overview' } })
     expect(attentionMessage(deferred, now)).toMatchObject({ key: 'agreement_deferred', limit: { key: 'users.limit', field: 'users', used: 12, agreed: 5 } })
     expect(attentionMessage(item({ kind: 'agreement_deferred', detail: 'calls.limit 3/1' }), now).limit).toMatchObject({ key: 'calls.limit', field: null })
-    for (const detail of [null, 'other']) expect(attentionMessage(item({ kind: 'agreement_deferred', detail }), now)).toEqual({ key: 'agreement_deferred_unknown', days: null, operation: null })
+    for (const detail of [null, 'downgrade_below_usage']) expect(attentionMessage(item({ kind: 'agreement_deferred', detail }), now)).toEqual({ key: 'agreement_deferred_unknown', days: null, operation: null })
+    expect(attentionMessage(item({ kind: 'agreement_deferred', detail: 'tenant_binding_mismatch' }), now)).toEqual({ key: 'agreement_deferred_refused', days: null, operation: 'tenant_binding_mismatch' })
   })
-  it('has words for both kinds in both locales', () => {
-    for (const messages of [ar, en]) for (const kind of ['agreement_approval', 'agreement_deferred'] as const) {
+  it('opens the invoice of a payment that was given back in part', () => {
+    const partial = item({ kind: 'refund_partial', invoice_id: 'i1' })
+    expect(attentionMessage(partial, now)).toEqual({ key: 'refund_partial', days: null, operation: null })
+    expect(attentionPresentation(partial)).toMatchObject({ to: { path: '/invoices/i1' }, actionKey: 'vendor.today.actions.refund_partial' })
+    for (const messages of [ar, en]) { expect(messages.vendor.today.kinds.refund_partial).toBeTruthy(); expect(messages.vendor.today.actions.refund_partial).toBeTruthy() }
+  })
+  it('counts the days to the end of an agreement, then the days since, and opens the subscription', () => {
+    const ending = (since: string) => item({ kind: 'agreement_ending', agreement_id: 'a3', since })
+    expect(attentionMessage(ending('2026-11-04T21:00:00Z'), now)).toEqual({ key: 'agreement_ending', days: 20, operation: null })
+    expect(attentionMessage(ending('2026-10-12T21:00:00Z'), now)).toEqual({ key: 'agreement_ended', days: 3, operation: null })
+    expect(attentionPresentation(ending('2026-11-04T21:00:00Z'))).toMatchObject({ to: { path: '/customers/c1', query: { tab: 'subscription' } }, actionKey: 'vendor.today.actions.agreement_ending' })
+    for (const messages of [ar, en]) for (const key of ['agreement_ending', 'agreement_ended', 'agreement_deferred_refused'] as const) expect(messages.vendor.today.kinds[key], key).toBeTruthy()
+  })
+  it('has words for every kind in both locales', () => {
+    for (const messages of [ar, en]) for (const kind of ['agreement_approval', 'agreement_deferred', 'agreement_ending'] as const) {
       expect(messages.vendor.today.kinds[kind], kind).toBeTruthy(); expect(messages.vendor.today.actions[kind], kind).toBeTruthy()
     }
   })

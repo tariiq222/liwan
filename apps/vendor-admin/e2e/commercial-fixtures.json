@@ -101,6 +101,7 @@
           "customer_id": "00000000-0000-4000-8000-00000000c001",
           "tenant_id": "tenant-1",
           "state": "active",
+          "current_period": { "start": "2026-11-01", "end": "2026-12-01" },
           "applied": {
             "id": "00000000-0000-4000-8000-000000000030",
             "subscription_id": "sub-alpha",
@@ -204,6 +205,7 @@
           "customer_id": "00000000-0000-4000-8000-00000000c002",
           "tenant_id": null,
           "state": "pending",
+          "current_period": null,
           "applied": null,
           "target": {
             "id": "00000000-0000-4000-8000-000000000031",
@@ -1364,6 +1366,7 @@
       "customer_id": "00000000-0000-4000-8000-00000000c001",
       "tenant_id": "tenant-1",
       "state": "active",
+      "current_period": { "start": "2026-11-01", "end": "2026-12-01" },
       "applied": {
         "id": "00000000-0000-4000-8000-000000000030",
         "subscription_id": "sub-alpha",
@@ -1461,6 +1464,7 @@
       "customer_id": "00000000-0000-4000-8000-00000000c002",
       "tenant_id": null,
       "state": "pending",
+      "current_period": null,
       "applied": null,
       "target": {
         "id": "00000000-0000-4000-8000-000000000031",

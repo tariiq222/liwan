@@ -35,6 +35,8 @@ export const subscriptionViewSchema = z.strictObject({
   state: subscriptionStateSchema,
   // The vendor stopped the workspace. It stands beside `state`, which goes on and is what the account returns to when it is lifted.
   vendor_suspended: z.boolean().optional(),
+  // The period it runs in now: `applied` goes on naming the one it started with, which an ordinary renewal leaves as it is. Null before the first delivery.
+  current_period: z.strictObject({ start: isoDate, end: isoDate }).nullable(),
   applied: subscriptionRevisionSchema.nullable(), target: subscriptionRevisionSchema.nullable(),
   pending_order: orderSchema.nullable(),
   /** A never-applied subscription whose order was cancelled: nothing is owed and nothing will be activated. */

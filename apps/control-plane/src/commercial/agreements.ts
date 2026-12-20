@@ -47,6 +47,7 @@ function view(record: AgreementRecord, book: PriceBook): Agreement {
     id, customer_id, version, origin, status, edit_revision, seller, terms, digest, issued_at: iso(record.issued_at) as string | null, ...guide,
     needs_approval: status === 'draft' && (guide.floor_minor === null || needsApproval(terms, book.items, book.ai_default_units)),
     approval: approver && approved_digest === digest ? { by: approver, at: approved_at!.toISOString() } : null,
+    withdrawable: status === 'issued' && withdrawRefusal(record.order) === null,
     created_at: record.created_at.toISOString(),
   }
 }
@@ -245,20 +246,26 @@ export async function issueAgreement(pool: Pool, id: string, { edit_revision: ed
   })
 }
 
-/** The order an issued agreement waits on, or undefined while it waits for the renewal day. */
-const liveOrderOf = async (client: Pick<PoolClient, 'query'>, agreementId: string): Promise<Record<string, any> | undefined> =>
-  (await client.query('SELECT o.id,o.payment_state,o.fulfillment_state,o.subscription_id,o.target_revision_id FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE r.agreement_id=$1 AND NOT o.cancelled ORDER BY o.created_at DESC LIMIT 1', [agreementId])).rows[0]
-/** Paid is paid: what was bought is delivered or refunded, never withdrawn. One that owes nothing is on its way. */
-function assertUnpaid(order: Record<string, any> | undefined) {
-  if (!order || order.payment_state === 'awaiting_payment') return
-  throw refusal(order.payment_state === 'not_required' ? 'subscription_change_pending' : 'agreement_paid', 409)
+/**
+ * Why an issued agreement cannot be withdrawn, from the state of its order, or null when it can. Paid is paid: what was bought is delivered or refunded, never
+ * withdrawn, until its money went back undelivered. One that owes nothing is on its way.
+ */
+function withdrawRefusal(order: AgreementRecord['order']): 'subscription_change_pending' | 'agreement_paid' | null {
+  if (!order || order.payment_state === 'awaiting_payment') return null
+  if (order.payment_state === 'not_required') return 'subscription_change_pending'
+  if (order.payment_state !== 'refunded') return 'agreement_paid'
+  return ['applying', 'applied'].includes(order.fulfillment_state) ? 'subscription_change_pending' : null
+}
+function assertWithdrawable(order: AgreementRecord['order']) {
+  const code = withdrawRefusal(order)
+  if (code) throw refusal(code, 409)
 }
 
 /** Closes the order of a deal whose money the provider gave back before anything was delivered. The caller holds the customer. */
-async function releaseReturned(client: PoolClient, { id, subscription_id }: Record<string, any>) {
+async function releaseReturned(client: PoolClient, { id, subscription_id }: NonNullable<AgreementRecord['order']>) {
   await client.query('SELECT 1 FROM subscriptions WHERE id=$1 FOR UPDATE', [subscription_id])
   const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [id])).rows[0]
-  if (['applying', 'applied'].includes(order.fulfillment_state)) throw refusal('subscription_change_pending', 409)
+  assertWithdrawable(order)
   await client.query('UPDATE orders SET cancelled=true,fulfillment_retry_at=NULL WHERE id=$1', [id])
   await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [id])
   await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [subscription_id, order.target_revision_id])
@@ -270,16 +277,15 @@ export async function withdrawIssued(pool: Pool, id: string, { edit_revision, re
     const record = await locked(client, id)
     if (record.status !== 'issued') throw refusal('agreement_not_issued', 409)
     if (record.edit_revision !== edit_revision) throw refusal('revision_conflict', 409)
-    const placed = await liveOrderOf(client, id), returned = placed?.payment_state === 'refunded'
-    if (returned) await releaseReturned(client, placed!)
-    else assertUnpaid(placed)
-    if (placed && !returned) return placed
+    assertWithdrawable(record.order)
+    if (record.order?.payment_state === 'awaiting_payment') return record.order
+    if (record.order) await releaseReturned(client, record.order)
     await withdrawAgreement(client, record, { actor: principal.actor_id, reason: 'vendor_decision', metadata: { operator_reason: reason } })
     return null
   })
   if (order) try { await cancelOrder(pool, { order_id: order.id, principal, reason, adapter }) } catch (error) {
     // Paid between the two: say so, rather than that its order cannot be cancelled.
-    if (error instanceof CommercialHttpError && error.code === 'order_not_cancellable') assertUnpaid(await liveOrderOf(pool, id))
+    if (error instanceof CommercialHttpError && error.code === 'order_not_cancellable') assertWithdrawable((await agreementRecord(pool, id))!.order)
     throw error
   }
   return getAgreement(pool, id)

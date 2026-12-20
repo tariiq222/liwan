@@ -82,6 +82,8 @@ export const agreementSchema = z.strictObject({
   needs_approval: z.boolean(),
   /** Set only while it covers the current digest. */
   approval: z.strictObject({ by: agreementActorSchema, at: instant }).nullable(),
+  /** Whether it is issued and its order, if it has one, lets it be withdrawn: nobody paid it, or the money went back undelivered. */
+  withdrawable: z.boolean(),
   created_at: instant,
 }).refine(a => (a.origin === 'conversion') === (a.seller === null), { path: ['seller'], message: 'agreement_seller_mismatch' })
   .refine(a => a.origin === 'conversion' || agreementTermsSchema.safeParse(a.terms).success, { path: ['terms'], message: 'agreement_terms_invalid' })
@@ -102,7 +104,7 @@ export const agreementIssueRequestSchema = z.strictObject({ edit_revision: editR
 /** `order` is null when the agreement starts at renewal: its order is placed on the renewal day. */
 export const agreementIssueAnswerSchema = z.strictObject({ agreement: agreementSchema, order: orderSchema.nullable(), replay: z.boolean() })
 
-/** POST /agreements/{id}/withdraw: an issued agreement nobody has paid. */
+/** POST /agreements/{id}/withdraw: an issued agreement that is `withdrawable`. */
 export const agreementWithdrawRequestSchema = z.strictObject({ edit_revision: editRevision, reason })
 /** POST /agreements/{id}/approve: the owner approves the digest they were shown; a draft edited meanwhile has another digest and is refused. */
 export const agreementApproveRequestSchema = z.strictObject({ edit_revision: editRevision, digest: sha, reason })

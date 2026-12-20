@@ -99,6 +99,11 @@ describe('a draft agreement', () => {
     await page.state.withReason('withdraw')
     expect(api.withdraw).toHaveBeenCalledWith(dealId(20), { edit_revision: 1, reason: 'Customer changed their mind' })
   })
+
+  it('offers no withdrawing of an issued agreement the server would not take back', async () => {
+    const { ids } = await draftPage(dealAgreement({ status: 'issued', issued_at: '2026-12-19T08:00:00.000Z', withdrawable: false }))
+    expect(await ids()).not.toContain('agreement-withdraw')
+  })
 })
 
 describe('a new customer with its deal', () => {

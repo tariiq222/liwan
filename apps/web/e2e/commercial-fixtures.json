@@ -13,6 +13,7 @@
     "customer_id": "cust-alpha",
     "tenant_id": "tenant-1",
     "state": "active",
+    "current_period": { "start": "2026-11-01", "end": "2026-12-01" },
     "applied": {
       "id": "00000000-0000-4000-8000-000000000030",
       "subscription_id": "sub-alpha",
