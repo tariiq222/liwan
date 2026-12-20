@@ -134,8 +134,7 @@ class LiwanEntitlementStorage(models.AbstractModel):
             # owners may grant an attachment record read without exposing the underlying field.
             ('res_field', '=', False),
         ]
-        projected = self._liwan_storage_plan()[0] if self._liwan_post_trial_due() else None
-        if projected is None and over_limit is not None:
+        if over_limit is not None:
             domain.append((STORAGE_FLAG, '=', over_limit))
         company_partners = self.env['res.company']._liwan_company_partner_ids()
         visible = []
@@ -148,7 +147,7 @@ class LiwanEntitlementStorage(models.AbstractModel):
                 batch_domain, STORAGE_METADATA + ('name', 'create_date'), limit=batch_size, order='id desc',
             )
             for row in batch:
-                is_over_limit = row.liwan_over_storage_limit if projected is None else row.id in projected
+                is_over_limit = row.liwan_over_storage_limit
                 if over_limit is not None and is_over_limit != over_limit:
                     continue
                 if not self._liwan_storage_inventory_visible(row, company, company_partners):
@@ -201,7 +200,7 @@ class LiwanEntitlementStorage(models.AbstractModel):
 
     @api.model
     def _liwan_excess_is_settled(self):
-        if self._liwan_post_trial_due() or any(
+        if any(
             limit is not None and (type(limit) is not int or limit < 0)
             for limit in (self._liwan_limit_value(key) for key in self._liwan_excess_capabilities())
         ):

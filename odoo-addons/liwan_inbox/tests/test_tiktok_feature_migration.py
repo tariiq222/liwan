@@ -22,6 +22,11 @@ class TestTikTokFeatureMigration(TransactionCase):
         spec.loader.exec_module(cls.migration)
         cls.profile = cls.env['liwan.tenant.profile'].search([], limit=1)
 
+    def setUp(self):
+        super().setUp()
+        # The migration was written for the schema that still had this column; DDL rolls back with the test.
+        self.env.cr.execute('ALTER TABLE liwan_tenant_profile ADD COLUMN post_trial_features jsonb')
+
     def seed(self, features, post_trial_features, retained_read_features):
         # The policy write guard admits trusted operators only; the migration itself runs on the raw table.
         self.env.cr.execute(
@@ -30,8 +35,10 @@ class TestTikTokFeatureMigration(TransactionCase):
         )
 
     def stored(self):
-        self.profile.invalidate_recordset()
-        return self.profile.features, self.profile.post_trial_features, self.profile.retained_read_features
+        self.env.cr.execute(
+            'SELECT features, post_trial_features, retained_read_features FROM liwan_tenant_profile WHERE id = %s', [self.profile.id],
+        )
+        return self.env.cr.fetchone()
 
     def test_retired_key_leaves_every_feature_list_and_the_rest_stays(self):
         self.seed({'inbox.enabled': True, RETIRED: True}, {'inbox.enabled': True, RETIRED: False}, [RETIRED, 'inbox.enabled'])

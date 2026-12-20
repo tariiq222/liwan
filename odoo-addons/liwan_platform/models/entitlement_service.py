@@ -3,7 +3,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from odoo import SUPERUSER_ID, api, fields, models
+from odoo import SUPERUSER_ID, api, models
 from odoo.exceptions import AccessDenied, AccessError, UserError, ValidationError
 from odoo.http import request
 
@@ -12,8 +12,7 @@ from odoo.addons.liwan_core.models.access_service import (
     LiwanAccessRule,
 )
 
-TRIAL_POLICY_FIELDS = frozenset({'trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest'})
-POLICY_FIELDS = TRIAL_POLICY_FIELDS | frozenset({
+POLICY_FIELDS = frozenset({
     'solution', 'tier', 'status', 'suspension_reason', 'valid_until', 'commercial_valid_until', 'commercial_valid_until_revision', 'features',
     'retained_read_features', 'terminology', 'policy_revision',
     'quota_revision', 'support_access_enabled', 'commercial_mode', 'entitlement_source',
@@ -78,7 +77,7 @@ class LiwanEntitlementService(models.AbstractModel):
         if valid_until and valid_until < self._liwan_utc_today():
             return 'expired'
         commercial_until = profile.commercial_valid_until
-        if not profile.trial_ends_at and commercial_until and commercial_until < self._liwan_utc_today():
+        if commercial_until and commercial_until < self._liwan_utc_today():
             return 'expired'
         return 'active'
 
@@ -174,29 +173,9 @@ class LiwanEntitlementService(models.AbstractModel):
         return self._liwan_registry()._liwan_installed_module_ids()
 
     @api.model
-    def _liwan_trial_now(self):
-        return fields.Datetime.now()
-
-    @api.model
-    def _liwan_post_trial_due(self, profile=None):
-        if profile is None and not self.env.registry.ready:
-            return False
-        profile = profile or self._liwan_profile()
-        return bool(profile.trial_ends_at and self._liwan_trial_now() >= profile.trial_ends_at)
-
-    @api.model
-    def _liwan_post_trial_payload(self, profile):
-        live = profile.features or {}
-        balance = {
-            key: value for key, value in live.items()
-            if key.startswith(('ai.balance.', 'ai.allowance.'))
-        }
-        return {**profile.post_trial_features, **balance}
-
-    @api.model
     def _liwan_features_payload(self, profile=None):
         profile = profile or self._liwan_profile()
-        payload = self._liwan_post_trial_payload(profile) if self._liwan_post_trial_due(profile) else profile.features or {}
+        payload = profile.features or {}
         if not isinstance(payload, dict):
             code = 'tenant_configuration_invalid'
             raise LiwanAccessRule(code, 'tenant features payload is invalid', status=503)

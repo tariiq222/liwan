@@ -168,14 +168,11 @@ class LiwanEntitlementSeats(models.AbstractModel):
         return users.browse(), users.browse([user.id for user in reopenable])
 
     @api.model
-    def _liwan_actor_read_only(self, user, *, trial_due=None):
-        read_only = user.liwan_read_only
-        if trial_due is None:
-            trial_due = self._liwan_post_trial_due()
-        if not trial_due:
-            return read_only
-        demote, reopen = self._liwan_user_flag_changes()
-        return user.id in demote.ids or (read_only and user.id not in reopen.ids)
+    def _liwan_actor_read_only(self, user):
+        if self.env.registry.ready:
+            # An unreadable tenant profile refuses here instead of reading as writable.
+            self._liwan_profile()
+        return user.liwan_read_only
 
     @api.model
     def _liwan_settle_users(self):

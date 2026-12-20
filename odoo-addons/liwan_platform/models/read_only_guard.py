@@ -255,8 +255,7 @@ def write_refusal(records, operation, vals=None, vals_list=None):
         and not _registered_allowance(records, vals, vals_list)
     ):
         return 'tenant_read_only'
-    due = service._liwan_post_trial_due()
-    if not identity_checked and service._liwan_actor_read_only(env.user, trial_due=due):
+    if not identity_checked and service._liwan_actor_read_only(env.user):
         return None if _registered_allowance(records, vals, vals_list) else 'user_read_only'
     if model in BRANCH_EXEMPT_MODELS or env.context.get(INBOUND_EVENT_CONTEXT) is INBOUND_EVENT_TOKEN:
         return None
@@ -267,9 +266,6 @@ def write_refusal(records, operation, vals=None, vals_list=None):
     if vals_list or keys.intersection(parent_fields):
         companies |= _parent_companies(records, vals=vals, vals_list=vals_list)
     restricted = companies.filtered('liwan_read_only')
-    if due and companies:
-        demote, reopen = service._liwan_branch_flag_changes()
-        restricted = (restricted | (companies & demote.company_id)) - reopen.company_id
     if restricted and not _registered_allowance(records, vals, vals_list):
         return 'branch_read_only'
     return None
