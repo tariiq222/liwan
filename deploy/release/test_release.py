@@ -817,10 +817,10 @@ class ReleaseTest(unittest.TestCase):
 
     @staticmethod
     def served_database_statements(sql):
-        rehearsal = release.CONTROL_REHEARSAL_DB
-        parked = f'"{rehearsal}_drop_'
-        scratch_only = (f'ALTER DATABASE "{rehearsal}" RENAME TO {parked}', f'ALTER DATABASE {parked}')
-        return (statement for statement in (sql or '').splitlines() if not statement.startswith(scratch_only))
+        rehearsal = re.escape(release.CONTROL_REHEARSAL_DB)
+        parked = rf'"{rehearsal}_drop_[a-f0-9]{{32}}"'
+        scratch_only = rf'ALTER DATABASE ("{rehearsal}" RENAME TO {parked}|{parked} ALLOW_CONNECTIONS false);'
+        return (statement for statement in (sql or '').splitlines() if not re.fullmatch(scratch_only, statement))
 
     @classmethod
     def renames_served_database(cls, sql):
@@ -2030,8 +2030,8 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual([call for call, stdin in zip(self.runner.calls, self.runner.stdins)
                                   if 'shell' in call and release.CANARY_MARKER in (stdin or '')], [])
                 self.assertEqual([call[call.index('-d') + 1] for call in self.commands('-u')], names)
-                self.assertFalse([statement for sql in self.sql for statement in self.served_database_statements(sql)
-                                  if 'ALLOW_CONNECTIONS false' in statement and 'CREATE DATABASE' not in statement])
+                self.assertFalse([statement for sql in self.sql if 'CREATE DATABASE' not in sql
+                                  for statement in self.served_database_statements(sql) if 'ALLOW_CONNECTIONS false' in statement])
 
     def test_a_crash_during_the_canary_step_resumes_into_a_rollback(self):
         for crash in ('probe', 'rest'):
