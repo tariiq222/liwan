@@ -68,7 +68,7 @@ describe('the trial panel of the vendor console', () => {
     const panel = sfc.setup({ subscription: sub() }, emit)
     panel.choose(); panel.reason.value = 'Customer asked for more time'
     await panel.perform()
-    expect(panel.failure.value).toBe('vendor.pricing.errors.trial_not_active')
+    expect(panel.failure.value).toBe('vendor.commercialErrors.trial_not_active')
     expect(panel.open.value).toBe(true); expect(emit).not.toHaveBeenCalled()
   })
   it('has Arabic and English texts for what it shows, and none for ending a trial', () => {
@@ -95,7 +95,7 @@ describe('a stopped trial that cannot be reopened', () => {
   })
   it('words the refusal while a used period is owed, for extending and for cancelling the renewal', async () => {
     const { commercialErrorKey: key } = { commercialErrorKey }
-    expect(key({ data: { code: 'used_period_unpaid' }, statusCode: 409 })).toBe('vendor.pricing.errors.used_period_unpaid')
+    expect(key({ data: { code: 'used_period_unpaid' }, statusCode: 409 })).toBe('vendor.commercialErrors.used_period_unpaid')
   })
 })
 

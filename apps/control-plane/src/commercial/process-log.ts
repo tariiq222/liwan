@@ -3,6 +3,9 @@ import type { Pool, PoolClient } from 'pg'
 import { AUDIT_PAGE_SIZE, processChangesSchema, processLogListSchema, processReasonSchema, type ProcessChangeField, type ProcessChanges, type ProcessLogList, type ProcessReason, type ProcessStep } from '@liwan/commercial-contracts'
 import { actorNames } from '../audit-feed.js'
 
+/** What an agreement's steps say of it. Never a guide price or a floor: those stay between sales and the owner. */
+const AGREEMENT_FIELDS = ['agreement_id', 'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'ai_allowance_units', 'trial_days', 'starts_on'] as const
+
 /** What each step may say about the record it changed. A field outside its step's list is a programming error and refuses the whole write. */
 const STEP_FIELDS: Record<ProcessStep, readonly ProcessChangeField[]> = {
   'receipt.uploaded': ['size_bytes'],
@@ -18,6 +21,14 @@ const STEP_FIELDS: Record<ProcessStep, readonly ProcessChangeField[]> = {
   'subscription.suspended': ['subscription_state'],
   'subscription.resumed': ['subscription_state'],
   'subscription.ended': ['subscription_state', 'end_cause'],
+  'agreement.created': AGREEMENT_FIELDS,
+  'agreement.approved': AGREEMENT_FIELDS,
+  'agreement.issued': AGREEMENT_FIELDS,
+  'agreement.scheduled': AGREEMENT_FIELDS,
+  'agreement.deferred': [...AGREEMENT_FIELDS, 'limit_key', 'limit_used', 'limit_agreed'],
+  'agreement.withdrawn': AGREEMENT_FIELDS,
+  'agreement.activated': AGREEMENT_FIELDS,
+  'agreement.ended': AGREEMENT_FIELDS,
 }
 
 type StepInput = {

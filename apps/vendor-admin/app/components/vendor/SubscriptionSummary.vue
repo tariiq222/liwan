@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { customerDisplayBadge } from '@/utils/vendorBadges'
 import { orderFulfillmentBadge, orderPaymentBadge } from '@/utils/vendorSubscriptions'
-import type { SubscriptionView } from '@liwan/commercial-contracts'
+import type { AgreementTerms, SubscriptionView } from '@liwan/commercial-contracts'
 import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { cardExpiryLabel, maskedCardNumber, savedCardState } from '@liwan/commercial-ui/app/utils/paymentMethod'
+import { sar } from '@/utils/vendorCommercial'
 import { formatBusinessDate } from '@/utils/vendorTime'
 import { subscriptionDisplayState, targetStatus } from '@/utils/vendorSubscriptions'
-const props = defineProps<{ subscription: SubscriptionView; planName?: string }>()
+const props = defineProps<{ subscription: SubscriptionView; /** The terms of the agreement in force; none while there is none, or it may not be read. */ agreed?: AgreementTerms }>()
 const { t, locale } = useI18n()
 // The subscription's own state; a vendor suspension is shown beside it, never instead of it.
 const ownDisplay = computed(() => subscriptionDisplayState({ ...props.subscription, vendor_suspended: false }))
@@ -27,8 +28,8 @@ const order = computed(() => props.subscription.pending_order)
         </span>
       </SharedPropertyRow>
       <SharedPropertyRow :label="t('vendor.customers.sub.ownState')">{{ t(`vendor.customers.sub.ownStates.${subscription.state}`) }}</SharedPropertyRow>
-      <SharedPropertyRow :label="t('vendor.customers.plan')" :value="planName" />
-      <SharedPropertyRow :label="t('commercial.pricing.quote.cadence')" :value="subscription.applied ? cadenceLabel(subscription.applied.cadence, t) : null" />
+      <SharedPropertyRow v-if="agreed" :label="t('vendor.agreements.fields.recurring')" data-slot="agreed-amount"><bdi dir="ltr" class="tabular-nums">{{ formatCommercialMoney(sar(agreed.recurring_minor), locale) }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow :label="t('vendor.agreements.fields.cadence')" :value="subscription.applied ? cadenceLabel(subscription.applied.cadence, t) : null" />
       <SharedPropertyRow :label="t('vendor.customers.sub.period')" :value="subscription.applied ? t('vendor.customers.sub.periodRange', { from: date(subscription.applied.period_start), to: date(subscription.applied.period_end) }) : null" />
       <SharedPropertyRow :label="t('vendor.customers.renewal')" :value="date(subscription.renewal_at)" />
       <SharedPropertyRow :label="t('vendor.customers.sub.autoRenew')" :value="subscription.auto_renew.enabled ? t('vendor.common.yes') : t('vendor.common.no')" />

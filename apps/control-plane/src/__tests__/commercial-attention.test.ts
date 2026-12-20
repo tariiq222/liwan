@@ -4,7 +4,7 @@ import { Pool } from 'pg'
 import { attentionSchema } from '@liwan/commercial-contracts'
 import { routesB } from '../commercial/routes-b.js'
 import { migrate } from '../db.js'
-import { url, seedCharge } from './commercial-helpers.js'
+import { url, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const BILLING = ['vendor.read', 'vendor.billing.manage'] as any[]
 const suite = url ? describe : describe.skip
@@ -42,7 +42,7 @@ suite('vendor attention list on PostgreSQL', () => {
   async function subscription(customerId: string, state: string, renewal: string | null, tenantId: string | null = null) {
     const sub = randomUUID(), rev = randomUUID()
     await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id,state,renewal_at) VALUES($1,$2,$3,$4,$5)', [sub, customerId, tenantId, state, renewal])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [rev, sub, '{}', await seedCharge(pool, sub)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [rev, sub, '{}', await seedCharge(pool, sub), await seedAgreement(pool, sub)])
     return { sub, rev }
   }
   const order = async (customerId: string, s: { sub: string, rev: string }, fulfillment: string, ageHours: number) => pool.query(
@@ -344,7 +344,7 @@ suite('vendor attention list on PostgreSQL', () => {
       const healthy = await workspace('active', 'verified')
       const own = await get(BILLING, parked.customer)
       expect(own.items).toEqual([expect.objectContaining({ kind: 'onboarding_needs_intervention', customer_id: parked.customer,
-        tenant_id: parked.tenantId, operation_id: null, invoice_id: null, name: parked.name, detail: 'readiness_recheck_failed' })])
+        tenant_id: parked.tenantId, operation_id: null, invoice_id: null, agreement_id: null, name: parked.name, detail: 'readiness_recheck_failed' })])
       expect(Date.now() - Date.parse(own.items[0]!.since)).toBeLessThan(60_000)
       expect((await get(BILLING, healthy.customer)).items).toEqual([])
       // A quarantined job is the `shared_operation_failed` item; the same fact is never listed twice.

@@ -12,7 +12,6 @@
       "overview": "اليوم",
       "analytics": "التحليلات",
       "customers": "العملاء",
-      "catalog": "تطبيقات ليوان",
       "operations": "العمليات",
       "releases": "إصدارات التطبيقات",
       "leads": "صندوق الاستفسارات",
@@ -21,7 +20,8 @@
       "ai-billing-settings": "فوترة الذكاء الاصطناعي",
       "audit": "التدقيق",
       "team": "الفريق",
-      "ai-provider": "مزوّد الذكاء"
+      "ai-provider": "مزوّد الذكاء",
+      "guide-prices": "الأسعار الاسترشادية"
     },
     "shell": {
       "header": "رأس لوحة التحكم",

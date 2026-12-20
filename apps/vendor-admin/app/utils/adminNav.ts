@@ -1,7 +1,6 @@
 import type { ShellRailGroups, ShellRailItem } from '@liwan/ui/app/types/shell'
-import { CATALOG_TABS } from './vendorCatalog'
 
-/** `to`: the section's own route when it is not `/<id>`; `alsoUnder`: further path prefixes that belong to this section (workspaces without a customer sit under customers, and the catalog's tabs and records sit under the catalog). */
+/** `to`: the section's own route when it is not `/<id>`; `alsoUnder`: further path prefixes that belong to this section (workspaces without a customer sit under customers). */
 interface AdminNavEntry { id: string, icon: string, capability: string, to?: string, alsoUnder?: readonly string[] }
 
 // Display order. The control plane enforces every capability; hiding an entry here is presentation only.
@@ -10,7 +9,7 @@ const ENTRIES: readonly AdminNavEntry[] = [
   { id: 'analytics', icon: 'i-lucide-chart-line', capability: 'vendor.billing.manage' },
   { id: 'customers', icon: 'i-lucide-users', capability: 'vendor.read', alsoUnder: ['/tenants'] },
   { id: 'leads', icon: 'i-lucide-inbox', capability: 'vendor.leads.manage' },
-  { id: 'catalog', icon: 'i-lucide-boxes', capability: 'vendor.read', alsoUnder: CATALOG_TABS.map(tab => tab.to) },
+  { id: 'guide-prices', icon: 'i-lucide-tags', capability: 'vendor.subscriptions.manage', to: '/catalog/guide-prices' },
   { id: 'invoices', icon: 'i-lucide-receipt', capability: 'vendor.invoices.read' },
   { id: 'billing-settings', icon: 'i-lucide-settings-2', capability: 'vendor.billing.manage' },
   { id: 'ai-billing-settings', icon: 'i-lucide-sparkles', capability: 'vendor.billing.manage' },
@@ -36,8 +35,7 @@ export function adminNav(capabilities: readonly string[]): ShellRailItem[] {
  * other section's `alsoUnder` is consulted: `/billing-settings` is listed under
  * `invoices` as a sibling billing destination, and the first pass keeps the highlight
  * on the `billing-settings` item instead of letting the earlier `invoices` entry win.
- * The longest own path wins, so a standalone view nested in another section (`/catalog/releases`)
- * keeps its own item instead of being read as its parent (`/catalog`).
+ * The longest own path wins, so a section nested in another one keeps its own item instead of being read as its parent.
  */
 export function activeNavId(items: readonly ShellRailItem[], path: string): string | null {
   const target = path.split(/[?#]/, 1)[0]!.replace(/\/+$/, '') || '/'

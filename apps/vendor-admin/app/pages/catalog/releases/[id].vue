@@ -3,29 +3,20 @@ import { formatBusinessDate } from '@/utils/vendorTime'
 import { elapsedSince, type Elapsed } from '@/utils/vendorHealth'
 import { lifecycleBadge, limitLabel } from '@/utils/vendorCommercial'
 import { catalogLabel, notSellableLabel, tierLabel } from '@/utils/catalogLabels'
-import { catalogReturn, catalogTabOf } from '@/utils/vendorCatalog'
 import { catalogDiff, parseFeature } from '@/utils/catalogDiff'
 import { legacyDraft, sellableTiers } from '@/utils/vendorCatalogVersions'
 import { useVendorCatalogVersions } from '@/composables/useVendorCatalogVersions'
 import { useVendorCommercial } from '@/composables/useVendorCommercial'
 definePageMeta({ capability: 'vendor.read' })
 const { t, te } = useI18n(); const route = useRoute()
-const hydrated = useHydrated()
+const hydrated = useHydrated(); const { can } = useVendorContext()
 const id = computed(() => String(route.params.id))
 // The control plane has no single-entry read: the list is loaded and the entry found in it.
 const { data: versions, error: loadError, pending, refresh } = await useVendorCatalogVersions().load()
 const items = computed(() => versions.value ?? [])
 const version = computed(() => items.value.find(item => item.id === id.value))
 const error = computed(() => loadError.value ?? (versions.value && !version.value ? createError({ statusCode: 404, statusMessage: 'not_found' }) : null))
-// The record's list origin from the link, else the releases list (DESIGN.md §5). The releases list is not one of the
-// three tabs, so it is this record's own return target; a link from a tab still returns there.
-const back = computed(() => {
-  const target = String(route.query.returnTo ?? '')
-  return catalogTabOf(target) && !target.startsWith('/catalog/releases')
-    ? catalogReturn(route.query.returnTo, 'catalog')
-    : { to: '/catalog/releases', labelKey: 'vendor.catalog.releases' }
-}); const backTo = computed(() => back.value.to)
-// A published version without a release cannot carry bundles yet; a later version needs its own release.
+// Agreements are made from a published release of a version; a later version needs its own.
 const { data: releases, error: releasesError, refresh: refreshReleases } = await useAsyncData('vendor:catalog-releases', () => useVendorCommercial().releases())
 const hasRelease = computed(() => (releases.value ?? []).some(release => release.version === version.value?.version))
 const needsRelease = computed(() => version.value?.status === 'published' && !releasesError.value && !hasRelease.value)
@@ -66,7 +57,7 @@ const age = computed(() => (version.value?.published_at && now.value ? elapsedSi
 const heroTone = computed(() => (version.value?.status === 'published' ? 'success' as const : version.value?.status === 'validated' ? 'info' as const : 'neutral' as const))
 </script>
 <template>
-  <SharedRecordPage :title="version?.version ?? t('vendor.catalog.details')" :back-to="backTo" :back-label="t(back.labelKey)" :loading="pending" :error="error" @retry="refresh">
+  <SharedRecordPage :title="version?.version ?? t('vendor.catalog.details')" back-to="/catalog/releases" :back-label="t('vendor.catalog.releases')" :loading="pending" :error="error" @retry="refresh">
     <template v-if="version" #summary>
       <SharedRecordHero :tone="heroTone" icon="i-lucide-layers">
         <template #title>
@@ -102,7 +93,6 @@ const heroTone = computed(() => (version.value?.status === 'published' ? 'succes
       </SharedPropertiesPanel>
     </template>
     <template v-if="version">
-      <VendorCatalogGlossary />
       <SharedRecordSection v-if="tiers.length" variant="list" :title="t('vendor.catalog.appsTitle')" data-testid="catalog-apps">
         <div v-for="row in rows" :key="row.id" class="flex items-center gap-3 px-(--liwan-card-pad) py-3" data-testid="catalog-app">
           <span class="grid size-8 shrink-0 place-items-center rounded-control bg-elevated text-muted" aria-hidden="true"><UIcon name="i-lucide-boxes" class="size-4" /></span>
@@ -123,10 +113,10 @@ const heroTone = computed(() => (version.value?.status === 'published' ? 'succes
       <p v-if="legacyDraft(version.status)" class="text-sm text-muted" data-testid="catalog-legacy-draft">{{ t('vendor.catalog.legacyDraft') }}</p>
       <VendorCatalogReleaseAction v-if="needsRelease" :version="version.version" @done="refreshReleases" />
       <UAlert v-if="version.status === 'published'" color="success" variant="subtle" :title="t('vendor.catalog.publishedTitle')" data-testid="catalog-next-step">
-        <template #description><NuxtLink to="/addons/new" class="font-medium text-primary hover:underline">{{ t('vendor.catalog.toBundles') }}</NuxtLink></template>
+        <template v-if="can('vendor.subscriptions.manage')" #description><NuxtLink to="/catalog/guide-prices" class="font-medium text-primary hover:underline">{{ t('vendor.catalog.toGuidePrices') }}</NuxtLink></template>
       </UAlert>
-      <details><summary class="cursor-pointer text-sm text-muted">{{ t('vendor.pricing.technical') }}</summary>
-        <dl class="mt-3 space-y-2 text-sm"><div><dt>{{ t('vendor.catalog.baseModules') }}</dt><dd class="flex flex-wrap gap-2"><UBadge v-for="module in baseModules" :key="module" color="neutral" variant="outline">{{ catalogLabel('module', module, t) }}</UBadge></dd></div><div><dt>{{ t('vendor.pricing.revisionId') }}</dt><dd dir="ltr">{{ version.id }}</dd></div></dl>
+      <details><summary class="cursor-pointer text-sm text-muted">{{ t('vendor.common.technical') }}</summary>
+        <dl class="mt-3 space-y-2 text-sm"><div><dt>{{ t('vendor.catalog.baseModules') }}</dt><dd class="flex flex-wrap gap-2"><UBadge v-for="module in baseModules" :key="module" color="neutral" variant="outline">{{ catalogLabel('module', module, t) }}</UBadge></dd></div><div><dt>{{ t('vendor.catalog.revisionId') }}</dt><dd dir="ltr">{{ version.id }}</dd></div></dl>
       </details>
     </template>
   </SharedRecordPage>

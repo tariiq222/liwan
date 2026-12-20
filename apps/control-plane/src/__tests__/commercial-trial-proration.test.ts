@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import type { Principal } from '@liwan/commercial-contracts'
-import { client, money, setup, url } from './commercial-helpers.js'
+import { settleAgreement, client, money, setup, url } from './commercial-helpers.js'
 import { transaction } from '../db.js'
 import { digestOf } from '../commercial/lifecycle.js'
 import { acceptQuoteOn } from '../commercial/quote-orders.js'
@@ -54,6 +54,7 @@ suite('trial purchases are pro-rated by cadence days (spec 0a: L6, L7)', () => {
     const owner = { ...principal, customer_id: id, tenant_id: tenant } as Principal
     await startTrial(pool, { customer_id: id, request: request(cadence), principal: owner, now: started })
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [id])
+    await settleAgreement(pool, id)
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [id])
     return { id, owner }
   }

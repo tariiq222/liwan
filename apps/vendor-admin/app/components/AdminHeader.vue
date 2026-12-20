@@ -10,7 +10,6 @@ const { t, te, locale, locales } = useI18n()
 const { me, signOut } = useAdminSession()
 const hydrated = useHydrated()
 const pageTitle = usePageHeaderTitle()
-const route = useRoute()
 const { choose } = useLocalePreference()
 const { mode, setMode } = useAppearance()
 
@@ -21,14 +20,10 @@ const initials = computed(() => Array.from((me.value?.display_name ?? '?').trim(
 const roleNames = computed(() => (me.value?.roles ?? []).map(role => (te(`app.shell.roles.${role}`) ? t(`app.shell.roles.${role}`) : role)).join(t('app.shell.listSeparator')))
 const section = computed(() => props.items.find(item => item.id === props.activeId))
 // The page registers its title after the server rendered the header; show it only once hydrated so both renders match.
-const crumbs = computed(() => {
-  const tab = hydrated.value ? catalogTabOf(route.path) : null
-  return adminCrumbs({
-    section: section.value ? { label: t(section.value.labelKey), to: section.value.to } : null,
-    tab: tab ? { label: t(tab.labelKey), to: tab.to } : null,
-    title: hydrated.value ? pageTitle.value : null,
-  })
-})
+const crumbs = computed(() => adminCrumbs({
+  section: section.value ? { label: t(section.value.labelKey), to: section.value.to } : null,
+  title: hydrated.value ? pageTitle.value : null,
+}))
 
 const iconOf = (item: DropdownMenuItem) => (item as MenuItem).liwanIcon
 const menu = computed<MenuItem[][]>(() => [

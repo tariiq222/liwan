@@ -1,3 +1,5 @@
+import { agreementBadge } from '../../utils/vendorAgreements'
+import { sar } from '../../utils/vendorCommercial'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
@@ -80,7 +82,7 @@ describe('provisioning poll', () => {
 })
 
 describe('customer glance', () => {
-  const glance = loadSfc('components/vendor/CustomerGlance.vue', { useI18n, cadenceLabel, formatCommercialMoney, invoiceStatusBadge, formatBusinessDate, customerDisplayBadge, ...subscriptions })
+  const glance = loadSfc('components/vendor/CustomerGlance.vue', { useI18n, cadenceLabel, formatCommercialMoney, invoiceStatusBadge, formatBusinessDate, customerDisplayBadge, agreementBadge, sar, ...subscriptions })
   const base = { setupRequired: false, subscription: null, hasWorkspace: true, workspaceBadge: null, provisioningFailed: false, operationFailed: false, workspaceUnreadable: false, invoicesOffered: true, loginUrl: null, tabTo: (tab: string) => `/c?tab=${tab}` }
   const pastDue = { id: 's', state: 'past_due', applied: null, target: null, pending_order: null, revision: 1, auto_renew: { enabled: false } }
   it('never says there are no problems while the workspace state could not be read, and offers a retry', async () => {

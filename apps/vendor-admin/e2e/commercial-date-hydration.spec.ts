@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { login, open, switchLocale } from './commercial-helpers'
 
-test.describe('Plan 7: commercial dates hydrate in the interface language', () => {
+test.describe('commercial dates hydrate in the interface language', () => {
   // A browser locale that differs from Node's default reproduces the captured warning.
   test.use({ locale: 'ar-SA', viewport: { width: 1440, height: 900 } })
 
   for (const locale of ['ar', 'en']) {
-    for (const path of ['/overview', '/customers/cust-alpha', '/operations']) {
+    for (const path of ['/overview', '/customers/00000000-0000-4000-8000-00000000c001', '/operations']) {
       test(`${path} renders ${locale} dates independently of the browser language`, async ({ page }) => {
         await login(page)
         await open(page, '/overview')

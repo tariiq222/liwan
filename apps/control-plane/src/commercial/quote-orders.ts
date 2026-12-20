@@ -1,11 +1,13 @@
 import type { Pool, PoolClient } from 'pg'
 import { acceptQuoteRequestSchema, addCadence, chargeTargetSchema, quoteSchema, type AcceptQuoteRequest, type ChargeTarget, type Principal, type Quote } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
+import { recordConversion } from './agreement-records.js'
 import { requireVendor } from './authorization.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import { acceptOrderOn, findReplay, type OrderContext, type OrderRequest } from './orders.js'
 import { assertPolicyIssuable } from './policies.js'
-import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingBaseline, purchasedQuantities, recurringOfPricing, sameIds, type PricingBaseline, type RevisionIds } from './quote-sources.js'
+import { compilePurchasedEntitlement, loadQuoteSources, pricingBaseline, purchasedQuantities, recurringOfPricing, sameIds, type PricingBaseline, type RevisionIds } from './quote-sources.js'
+import { currentPeriodOn } from './current-period.js'
 import { chargeOfQuote } from './stored-charge.js'
 
 /** Whether the quote asks for the configuration the subscription already runs, on the same terms. */
@@ -53,6 +55,7 @@ function orderRequestOf(client: PoolClient, quote: Quote, now: Date): OrderReque
     topsUpOnly: async applied => charge.lines.some(line => line.kind === 'ai_topup') && charge.lines.every(line => ['ai_topup', 'tax'].includes(line.kind) || line.amount_minor === 0)
       && keepsConfiguration(client, quote, applied),
     target: context => targetOfQuote(client, quote, context, now),
+    agreement: target => recordConversion(client, quote.customer_id, target),
   }
 }
 

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { sealEntitlement } from '@liwan/commercial-contracts/server'
-import { client, money, monthly, publishPlan, setup, url } from './commercial-helpers.js'
+import { settleAgreement, client, money, monthly, publishPlan, setup, url } from './commercial-helpers.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { uploadReceipt } from '../commercial/receipts.js'
@@ -85,6 +85,7 @@ suite('what an order charges and delivers', () => {
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=$1 AND NOT cancelled AND payment_state IN ('paid','not_required')", [sub.id])
     await pool.query("UPDATE commercial_branches SET state='active' WHERE subscription_id=$1 AND state='pending'", [sub.id])
     await pool.query("UPDATE subscriptions s SET applied_revision_id=s.target_revision_id,target_revision_id=NULL,state=CASE WHEN s.state='trialing' THEN s.state ELSE 'active' END,renewal_at=(r.snapshot->>'period_end')::date,revision=s.revision+1 FROM subscription_revisions r WHERE s.id=$1 AND r.id=s.target_revision_id", [sub.id])
+    await settleAgreement(pool, c.id)
   }
   /** A paid and delivered first order of the plan, its application, 2 extra users, 10 GB and 2 paid branches. */
   async function running() {
@@ -94,6 +95,7 @@ suite('what an order charges and delivers', () => {
   }
   async function facts(order: string) {
     const o = await row('SELECT o.*,r.snapshot,r.charge_id AS revision_charge,s.state AS subscription_state,s.target_revision_id AS in_flight FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1', order)
+    names.set((await row('SELECT agreement_id FROM subscription_revisions WHERE id=$1', o.target_revision_id)).agreement_id, 'AGREEMENT')
     const i = await row('SELECT i.*,i.period_start::text AS starts,i.period_end::text AS ends,(i.due_at-i.created_at)::text AS after_issue FROM invoices i WHERE i.order_id=$1', order)
     // The database dates an invoice by its own clock: a due date counted from the issue is pinned as that count, and one the code worked out as the date.
     if (i) i.due = /^\d+ days?$/.test(i.after_issue) ? `${i.after_issue} after it is issued` : i.due_at
@@ -587,7 +589,7 @@ suite('what an order charges and delivers', () => {
     `)
   })
 
-  it('a renewal after the price of an application rose', async () => {
+  it('a renewal at the agreed amount after the price of an application rose', async () => {
     const c = await running()
     const raised = await publishBundle(35000, app.bundle)
     names.set(raised.id, 'RAISED')
@@ -624,21 +626,16 @@ suite('what an order charges and delivers', () => {
           "kind": "renewal",
           "period": "2031-11-01 2031-12-01",
           "status": "issued",
-          "subtotal": 61800,
+          "subtotal": 56800,
           "tax": 0,
-          "total": 61800,
+          "total": 56800,
         },
         "lines": [
-          "base | base | now | Pinned plan | 1 x 10000 = 10000 SAR/2 | 2031-11-01 2031-12-01 | PLAN",
-          "bundle:BUNDLE | bundle | now | Projects | 1 x 35000 = 35000 SAR/2 | 2031-11-01 2031-12-01 | BUNDLE",
-          "branch | branch | now | Extra branches | 2 x 5000 = 10000 SAR/2 | 2031-11-01 2031-12-01 | PLAN",
-          "users | users | now | Users | 2 x 2900 = 5800 SAR/2 | 2031-11-01 2031-12-01 | PLAN",
-          "storage | storage | now | Storage | 10 x 100 = 1000 SAR/2 | 2031-11-01 2031-12-01 | PLAN",
-          "price_change:BUNDLE-FAMILY | adjustment | now | Projects: 300.00 SAR → 350.00 SAR | 1 x 0 = 0 SAR/2 | 2031-11-01 2031-12-01 | BUNDLE",
+          "base | base | now | Subscription | 1 x 56800 = 56800 SAR/2 | 2031-11-01 2031-12-01 | AGREEMENT",
         ],
         "order": {
           "applied_before": true,
-          "due": "61800 SAR/2",
+          "due": "56800 SAR/2",
           "effective_at": "2031-10-31T21:00:00.000Z",
           "fulfillment": "not_started",
           "in_flight": false,
@@ -689,30 +686,6 @@ suite('what an order charges and delivers', () => {
           "period_end": "2031-12-01",
           "period_start": "2031-11-01",
           "status": "invoiced",
-        },
-      ]
-    `)
-    const notices = (await pool.query("SELECT dedupe_key,payload-'subscription_id'-'invoice_id' AS payload FROM commercial_outbox WHERE kind='billing.notice' AND payload->>'type'='price_changed'")).rows
-    expect(named(JSON.parse(JSON.stringify(notices).replaceAll(sub.id, 'SUBSCRIPTION')))).toMatchInlineSnapshot(`
-      [
-        {
-          "dedupe_key": "price_changed:SUBSCRIPTION:BUNDLE-FAMILY:RAISED",
-          "payload": {
-            "price_change": {
-              "name": "Projects",
-              "next": {
-                "currency": "SAR",
-                "exponent": 2,
-                "minor": 35000,
-              },
-              "previous": {
-                "currency": "SAR",
-                "exponent": 2,
-                "minor": 30000,
-              },
-            },
-            "type": "price_changed",
-          },
         },
       ]
     `)
@@ -833,11 +806,7 @@ suite('what an order charges and delivers', () => {
           "total": 56800,
         },
         "lines": [
-          "base | base | now | Pinned plan | 1 x 10000 = 10000 SAR/2 | 2031-10-15 2031-11-15 | PLAN",
-          "bundle:BUNDLE | bundle | now | Projects | 1 x 30000 = 30000 SAR/2 | 2031-10-15 2031-11-15 | BUNDLE",
-          "branch | branch | now | Extra branches | 2 x 5000 = 10000 SAR/2 | 2031-10-15 2031-11-15 | PLAN",
-          "users | users | now | Users | 2 x 2900 = 5800 SAR/2 | 2031-10-15 2031-11-15 | PLAN",
-          "storage | storage | now | Storage | 10 x 100 = 1000 SAR/2 | 2031-10-15 2031-11-15 | PLAN",
+          "base | base | now | Subscription | 1 x 56800 = 56800 SAR/2 | 2031-10-15 2031-11-15 | AGREEMENT",
         ],
         "order": {
           "applied_before": true,

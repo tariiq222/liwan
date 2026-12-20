@@ -3,10 +3,12 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { addCadence, riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { renewalChargeOf, type PriceChange } from './renewal-charge.js'
+import { renewalChargeOf } from './renewal-charge.js'
 import { dateOnly } from './date-only.js'
 import { issueInvoiceFromCharge } from './invoices.js'
 import { clearUnpaidChange, orderView } from './orders.js'
+import { deferScheduled, startScheduled } from './scheduled-agreement.js'
+import { firstPeriodOwesSql } from './agreement-records.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import type { ReturnOrigin } from './return-origin.js'
 import { enqueueOutbox } from './outbox.js'
@@ -20,11 +22,6 @@ import { collectsFirstPeriodSql, FIRST_INVOICE_DAYS, LATE_FIRST_INVOICE_DAYS, ne
 
 const date = (v: any): string => dateOnly(v)
 
-/** One notice per changed add-on and published revision, in the renewal's transaction. A repeat of the same revision inserts nothing. */
-async function enqueuePriceChanges(client: PoolClient, subscription_id: string, changes: PriceChange[], invoice_id?: string) {
-  for (const { key, ...price_change } of changes)
-    await enqueueBillingNotice(client, `price_changed:${subscription_id}:${key}`, { type: 'price_changed', subscription_id, invoice_id, price_change })
-}
 export function trialEndsAt(days: number, at: Date | string = new Date()): string {
   const instant = new Date(at).getTime()
   if (!Number.isSafeInteger(days) || days < 0 || !Number.isFinite(instant)) throw new Error('invalid_trial')
@@ -79,7 +76,7 @@ export async function endDunning(client: PoolClient, subscriptionId: string, { n
   return to
 }
 
-/** Issues one period's renewal on the applied revision. The first one after a trial asks the price agreed for it and falls due at the trial's end; a later one reads the published prices. */
+/** Issues one period's renewal on the applied revision, at its agreed amount. The first one after a trial falls due at the trial's end. */
 export async function buildRenewalOn(client: PoolClient, sub: Record<string, any>, { now, start, firstDueAt }: { now: Date; start: string; firstDueAt?: Date }) {
   const snapshot = (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [sub.applied_revision_id])).rows[0].snapshot
   const end = addCadence(start, snapshot.cadence, 1)
@@ -87,7 +84,7 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
   const inserted = await client.query(`INSERT INTO renewals(id,subscription_id,period_start,period_end)
     VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`, [renewalId,sub.id,start,end])
   if (!inserted.rowCount) return null
-  const { charge, price_changes } = await renewalChargeOf(client, sub, snapshot, { now, start, end, livePrice: !firstDueAt })
+  const charge = await renewalChargeOf(client, sub, snapshot, { start, end })
   const row = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,expected_applied_revision_id,
     payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
     VALUES($1,$2,$3,'renewal',$4,$5,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
@@ -96,7 +93,6 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
   const order = orderView(row)
   const invoice = await issueInvoiceFromCharge(client, { order, charge, dueAt: firstDueAt })
   await client.query('UPDATE renewals SET order_id=$2,invoice_id=$3 WHERE id=$1', [renewalId,order.id,invoice?.id ?? null])
-  await enqueuePriceChanges(client, sub.id, price_changes, invoice?.id)
   if (!invoice) {
     await onRenewalPaid(client, order.id, now)
     await enqueueOutbox(client,{kind:'fulfillment.enqueue',aggregate_id:order.id,dedupe_key:order.target_revision_id,
@@ -127,9 +123,9 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
 }) {
   const today = riyadhDate(now)
   // `has_renewal`: the period already has its renewal (an unpaid invoice may be waiting); nothing is left to generate for it.
-  // `owes`: the applied configuration costs something each cycle. A renewal that owes nothing needs no return origin and is never billing-blocked.
+  // `owes`: what its next invoice asks for is not nothing; a trial's first one includes the setup fee. A renewal that owes nothing needs no return origin and is never billing-blocked.
   const candidates = (await pool.query(`SELECT c.* FROM (SELECT s.id,s.customer_id,${inTrialSql('s')} AS in_trial,EXISTS (SELECT 1 FROM renewals r WHERE r.subscription_id=s.id
-      AND (${inTrialSql('s')} OR r.period_start=s.renewal_at) AND r.kind='renewal' AND r.status<>'superseded') AS has_renewal,sr.snapshot->'recurring_minor' AS recurring_minor
+      AND (${inTrialSql('s')} OR r.period_start=s.renewal_at) AND r.kind='renewal' AND r.status<>'superseded') AS has_renewal,CASE WHEN ${inTrialSql('s')} THEN ${firstPeriodOwesSql('sr')} ELSE (sr.snapshot->'recurring_minor')::bigint>0 END AS owes
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
     WHERE ${renewalDueSql('s')} AND ($3::uuid IS NULL OR s.id=$3)
     AND s.cancel_requested_at IS NULL AND NOT ${deletionClockRunningSql('s.customer_id')}) c ORDER BY c.id`, [today, now, subscription_id ?? null])).rows
@@ -143,8 +139,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
   for (const candidate of candidates) {
     // One subscription that cannot renew is recorded (log + vendor attention) and never stops the ones after it.
     try {
-    const owes = candidate.recurring_minor > 0
-    if (owes) try { await returnOrigin(candidate.customer_id) }
+    if (candidate.owes) try { await returnOrigin(candidate.customer_id) }
     catch (error) {
       if ((error as { code?: string }).code !== 'return_url_forbidden') throw error
       // A period that already has its renewal blocks nothing, so an outage must not flag it.
@@ -172,8 +167,12 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
         if (!await clearUnpaidChange(client, sub, now)) return null
         sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1', [sub.id])).rows[0]
       }
+      const scheduled = in_trial ? null : await startScheduled(client, sub, { on: date(sub.renewal_at), now })
+      if (scheduled?.outcome === 'wait') return null
+      if (scheduled?.outcome === 'placed') return { order: scheduled.order, invoice: null }
       const renewal = in_trial ? await buildFirstRenewalOn(client, sub, now) : await buildRenewalOn(client, sub, { now, start: date(sub.renewal_at) })
       if (!renewal) return null
+      if (scheduled?.outcome === 'unfit') await deferScheduled(client, scheduled)
       // The block ends with the order it was blocking, in the same transaction: a run that fails or finds nothing to
       // generate leaves the flag for the vendor.
       await client.query('UPDATE subscriptions SET billing_blocked_at=NULL,renewal_failure=NULL,renewal_failed_at=NULL WHERE id=$1 AND (billing_blocked_at IS NOT NULL OR renewal_failure IS NOT NULL)', [sub.id])
@@ -182,8 +181,8 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
     if (!result) continue
     generated.push(result.order)
     if (!result.invoice) continue
-    // Pricing that owed nothing but produced an invoice anyway is still paid through the card form: resolve the origin now.
-    if (!owes) {
+    // A setup fee on a deal that costs nothing a cycle is still paid through the card form: resolve the origin now.
+    if (!candidate.owes) {
       try { await returnOrigin(candidate.customer_id) }
       catch (error) {
         if ((error as { code?: string }).code !== 'return_url_forbidden') throw error
@@ -229,7 +228,6 @@ export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Dat
             ${transferRejectedSql('i.id')} AS transfer_rejected
           FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE i.subscription_id=$1 AND ${invoiceOverdueSql('i', '$2')} ORDER BY transfer_rejected DESC,due_at,i.id LIMIT 1`, [id, now])).rows[0]
         if (!oldest) return
-        // The applied snapshot can still price a free plan after a catalog rise. An issued invoice is what is owed.
         if (!(row.snapshot.recurring_minor > 0) && Number(oldest.total_minor) === 0) return
         const grace = oldest.stops_at
         // Nor does another unpaid invoice make the account read-only before that date.

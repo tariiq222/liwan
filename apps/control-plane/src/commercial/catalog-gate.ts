@@ -29,15 +29,6 @@ export function catalogGatePayload(error: CatalogGateError): { code: string; aff
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-type BundleRow = {
-  id: string
-  selections: Array<{ app_id: string; feature_keys: string[] }> | null
-  domain_limits: Record<string, number | null> | null
-}
-type PlanRow = {
-  id: string
-  platform_limits: Record<string, number | null> | null
-}
 type SubRow = {
   id: string
   tenant_id: string | null
@@ -71,8 +62,8 @@ function appOwnedBySubscription(
 }
 
 /**
- * Refuses publishing a candidate catalog that would break live published bundles, live published plans,
- * or active/past_due/trialing subscriptions (including lowering a limit ceiling below a tenant's live usage).
+ * Refuses publishing a candidate catalog that would break an agreement that waits to start
+ * or an active/past_due/trialing subscription (including lowering a limit ceiling below a tenant's live usage).
  */
 export async function assertCatalogCompatible(
   client: Pick<PoolClient, 'query'>,
@@ -127,21 +118,7 @@ export async function assertCatalogCompatible(
     if (typeof relId === 'string' && UUID_RE.test(relId)) referencedReleaseIds.add(relId)
   }
 
-  // 2) Published available bundles.
-  const liveBundles = (await client.query(
-    `SELECT id, selections, domain_limits
-     FROM bundle_revisions
-     WHERE status = 'published' AND available = true`,
-  )).rows as BundleRow[]
-
-  // 3) Published available plans.
-  const plans = (await client.query(
-    `SELECT id, platform_limits
-     FROM plan_revisions
-     WHERE status = 'published' AND available = true`,
-  )).rows as PlanRow[]
-
-  // 4) Pinned catalog releases of live subscriptions.
+  // 2) Pinned catalog releases of live subscriptions.
   const releasesById = new Map<string, CatalogApplication[]>()
   if (subs.length > 0 && referencedReleaseIds.size > 0) {
     const relRows = (await client.query(
@@ -167,11 +144,10 @@ export async function assertCatalogCompatible(
 
   // Rule 1: catalog_app_in_use
   const removedAppAffected = new Set<string>()
-  for (const bundle of liveBundles) {
-    if ((bundle.selections ?? []).some(sel => !appIds.has(sel.app_id))) {
-      removedAppAffected.add(`bundle:${bundle.id}`)
-    }
-  }
+  // An issued agreement that has not started is compiled on the day it does, so its applications are in use already.
+  const promised = (await client.query(`SELECT DISTINCT a.id FROM agreements a JOIN agreement_applications p ON p.agreement_id=a.id
+    WHERE a.status='issued' AND NOT (p.app_id=ANY($1::text[]))`, [[...appIds]])).rows
+  for (const { id } of promised) removedAppAffected.add(`agreement:${id}`)
   for (const { sub, selectedApps, features, pinnedApps } of subContexts) {
     const selectedRemoved = [...selectedApps].some(id => !appIds.has(id))
     const pinnedUsesRemoved = pinnedApps
@@ -183,13 +159,6 @@ export async function assertCatalogCompatible(
 
   // Rule 2: catalog_feature_removed
   const removedFeatureAffected = new Set<string>()
-  for (const bundle of liveBundles) {
-    const missing = (bundle.selections ?? []).some(sel => {
-      const bools = appBoolKeys.get(sel.app_id)
-      return (sel.feature_keys ?? []).some(key => !bools?.has(key))
-    })
-    if (missing) removedFeatureAffected.add(`bundle:${bundle.id}`)
-  }
   for (const { sub, selectedApps, features, pinnedApps } of subContexts) {
     let affected = false
     const pinnedKeyApp = new Map<string, CatalogApplication>()
@@ -218,18 +187,6 @@ export async function assertCatalogCompatible(
   const namesRemovedLimit = (limitKeys: Iterable<string>, apps: Iterable<string>): boolean => {
     const selected = [...apps]
     return [...limitKeys].some(key => !DERIVED_LIMIT_KEYS.has(key) && !selected.some(appId => appLimitKeys.get(appId)?.has(key)))
-  }
-  for (const bundle of liveBundles) {
-    if (namesRemovedLimit(Object.keys(bundle.domain_limits ?? {}), (bundle.selections ?? []).map(sel => sel.app_id))) removedLimitAffected.add(`bundle:${bundle.id}`)
-  }
-  for (const plan of plans) {
-    for (const key of Object.keys(plan.platform_limits ?? {})) {
-      if (DERIVED_LIMIT_KEYS.has(key)) continue
-      if (!platformLimitKeys.has(key)) {
-        removedLimitAffected.add(`plan:${plan.id}`)
-        break
-      }
-    }
   }
   for (const { sub, selectedApps, features, pinnedApps, overriddenLimitKeys } of subContexts) {
     // A limit the subscription names is an owned application's or the platform's own.

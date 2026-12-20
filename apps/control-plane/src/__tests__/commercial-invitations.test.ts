@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, setup, seedCharge } from './commercial-helpers.js'
+import { url, setup, seedAgreement, seedCharge } from './commercial-helpers.js'
 import { acceptInvitation, issueInvitation, onSubscriptionActivated, sendInvitationOutbox, InvitationError, INVITATION_MAX_ATTEMPTS } from '../commercial/invitations.js'
 import { applyReceipt } from '../commercial/fulfillment.js'
 import { isAllowedInvitationOrigin } from '../commercial/invitation-tokens.js'
@@ -350,8 +350,8 @@ d('admin invitations', () => {
       const sub = randomUUID(), rev = randomUUID(), order = randomUUID(), quote = randomUUID()
       const digest = 'a'.repeat(64)
       await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id) VALUES($1,$2,$3)', [sub, customer, tenant])
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)',
-        [rev, sub, { entitlement: { digest, modules: [], features: {} }, period_end: '2027-01-01' }, await seedCharge(pool, sub, quote)])
+      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)',
+        [rev, sub, { entitlement: { digest, modules: [], features: {} }, period_end: '2027-01-01' }, await seedCharge(pool, sub, quote), await seedAgreement(pool, sub)])
       await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [sub, rev])
       await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'not_required','queued',$6,'test',0,'SAR',2)`, [order, customer, sub, await seedCharge(pool, sub, quote), rev, randomUUID()])

@@ -306,7 +306,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [renewal.order_id])
       const next = await replacementOf(await reject(renewal.invoice_id))
       await generateRenewals(pool, args as never)
-      const periods = (await pool.query("SELECT order_id,invoice_id FROM renewals WHERE subscription_id=$1 AND status<>'superseded'", [deal.order.subscription_id])).rows
+      const periods = (await pool.query("SELECT r.order_id,r.invoice_id FROM renewals r JOIN orders o ON o.id=r.order_id WHERE r.subscription_id=$1 AND r.status<>'superseded' AND o.kind='renewal'", [deal.order.subscription_id])).rows
       expect(periods).toEqual([{ order_id: next.order_id, invoice_id: next.id }])
     })
   })
@@ -603,7 +603,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
         await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,state='suspended',revision=revision+1 WHERE id=$1", [deal.order.subscription_id])
         await cancelOrder(pool, { order_id: next.order_id, principal: vendor, reason: 'Not wanted' })
         expect((await subRow(deal)).state).toBe('active')
-        expect((await steps(deal)).slice(-2)).toEqual(['invoice.voided', 'subscription.resumed'])
+        expect((await steps(deal)).slice(-3)).toEqual(['invoice.voided', 'subscription.resumed', 'agreement.withdrawn'])
       })
       it('an undelivered renewal replacement is cancelled by the vendor alone, and its period is invoiced again', async () => {
         const deal = await renewed(), renewal = await invoiceRow(deal.renewal.invoice_id)

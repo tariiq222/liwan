@@ -58,7 +58,6 @@ suite('commercial trial', () => {
     const sub = await getSubscription(pool, customerId)
     expect(sub.state).toBe('trialing')
     expect(daysBetween(riyadhDate(now), riyadhDate(new Date(sub.trial_ends_at!)))).toBe(14)
-    expect((await pool.query('SELECT trial_used_at FROM customers WHERE id=$1', [customerId])).rows[0].trial_used_at).toBeTruthy()
     expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE customer_id=$1', [customerId])).rows[0].n).toBe(0)
   })
   it('records the trial once per customer', async () => {
@@ -81,7 +80,6 @@ suite('commercial trial', () => {
     owned.add(lone)
     await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [lone, 'No administrator'])
     await expect(startTrial(pool, { customer_id: lone, request: request(), principal: { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] } as unknown as Principal, now })).rejects.toMatchObject({ status: 409, code: 'admin_login_required' })
-    expect((await pool.query('SELECT trial_used_at FROM customers WHERE id=$1', [lone])).rows[0].trial_used_at).toBeNull()
   })
   it('replays a resent customer start after the trial order was fulfilled', async () => {
     const c = await newCustomer()
@@ -115,14 +113,14 @@ suite('commercial trial', () => {
       .rejects.toMatchObject({ code: 'return_url_forbidden' })
     const blockedAt = async () => (await pool.query('SELECT billing_blocked_at FROM subscriptions WHERE id=$1', [sub.id])).rows[0].billing_blocked_at
     expect(await blockedAt()).toBeInstanceOf(Date)
-    // The pinned policy is gone: the transaction fails after the origin resolved, so no order exists and the flag stays.
-    const policy = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [sub.applied?.id])).rows[0].snapshot.policy_revision_id
+    // The release it runs on is gone: the transaction fails after the origin resolved, so no order exists and the flag stays.
+    const snapshot = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [sub.applied?.id])).rows[0].snapshot
     await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER USER')
-    await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [sub.applied?.id, randomUUID()])
-    await expect(generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: sub.id })).rejects.toThrow('pinned_policy_missing')
+    await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{entitlement,catalog_release_id}',to_jsonb($2::text)) WHERE id=$1", [sub.applied?.id, randomUUID()])
+    await expect(generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: sub.id })).rejects.toMatchObject({ code: 'release_missing' })
     expect(await blockedAt()).toBeInstanceOf(Date)
     expect((await pool.query('SELECT count(*)::int AS n FROM renewals WHERE subscription_id=$1', [sub.id])).rows[0].n).toBe(0)
-    await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [sub.applied?.id, policy])
+    await pool.query('UPDATE subscription_revisions SET snapshot=$2 WHERE id=$1', [sub.applied?.id, snapshot])
     await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER USER')
     // Once an order really is generated, the flag goes with it.
     await generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: sub.id })

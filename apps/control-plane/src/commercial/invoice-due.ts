@@ -33,6 +33,13 @@ export const paymentUnderReviewSql = (invoiceId: string) => `EXISTS (SELECT 1 FR
 /** Whether finance still has to decide a transfer sales recorded for this invoice, in either form. */
 export const invoiceUnderReviewSql = (invoiceId: string) => `(${claimUnderReviewSql(invoiceId)} OR ${paymentUnderReviewSql(invoiceId)})`
 
+/** Whether the customer says it transferred the money of the order. `orderId` is a SQL expression. */
+export const transferClaimedSql = (orderId: string) => `EXISTS (SELECT 1 FROM bank_transfer_claims k JOIN invoices ci ON ci.id=k.invoice_id WHERE ci.order_id=${orderId} AND k.value_date IS NOT NULL)`
+/** Refuses to void what the customer says it transferred: the money would arrive for a void invoice. The vendor records or dismisses the transfer first. The caller has locked the order and its invoice. */
+export async function assertNotClaimed(client: Pick<PoolClient, 'query'>, orderIds: string[]) {
+  if ((await client.query(`SELECT 1 FROM unnest($1::uuid[]) o(id) WHERE ${transferClaimedSql('o.id')} LIMIT 1`, [orderIds])).rowCount) throw new CommercialHttpError('transfer_claimed', 409)
+}
+
 /**
  * The one guard of every path that voids, cancels, refunds, charges or pays an invoice: finance decides the recorded transfer first. The caller
  * already holds the subscription, the order or the invoice, which recording and reviewing a transfer take too, so the answer stays true until it

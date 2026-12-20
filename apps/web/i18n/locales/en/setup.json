@@ -135,7 +135,7 @@
       "outOfPlanTitle": "Customer directory is not active yet"
     },
     "notes": {
-      "feature": "Out of plan: this app is not included in your plan. You can skip the step.",
+      "feature": "Outside your agreement: this app is not included in it. You can skip the step.",
       "permission": "You do not have permission to open this page. You can skip the step.",
       "permissionHolder": "{holder} completes this step. You can skip it."
     },

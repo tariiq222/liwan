@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
+import { newAgreementPath } from '../../utils/vendorAgreements'
 import { isLeadConflict, leadErrorKey } from '../../utils/vendorLeads'
 import { loadSfc } from './sfc'
 
@@ -11,7 +12,7 @@ const lead = (over: Record<string, unknown> = {}) => ({
 function panel(can: (capability: string) => boolean = () => true) {
   const linkCustomer = vi.fn(), listClients = vi.fn().mockResolvedValue({ items: [], total: 0 }), execute = vi.fn()
   const sfc = loadSfc('components/vendor/LeadCustomerPanel.vue', {
-    useI18n, useHydrated: () => Vue.ref(true), useVendorContext: () => ({ can }), isLeadConflict, leadErrorKey,
+    useI18n, useHydrated: () => Vue.ref(true), useVendorContext: () => ({ can, sharedOnboardingEnabled: Vue.ref(true) }), newAgreementPath, isLeadConflict, leadErrorKey,
     useVendorLeads: () => ({ linkCustomer }), useVendorSubscriptions: () => ({ listClients }),
     refDebounced: (source: Vue.Ref<string>) => source, useAsyncData: () => ({ data: Vue.ref(null), execute }),
   })
@@ -26,6 +27,13 @@ describe('lead customer panel', () => {
     expect(html).toContain('/customers/c-1')
     expect(html).toContain('vendor.leads.customer.allRequests')
     expect(html).not.toContain('<form')
+  })
+  it('opens a deal from the request: on its customer once there is one, else with a new customer, and only for a seller', async () => {
+    const tied = lead({ customer: { id: 'c-1', name: 'Tenant Co' } })
+    expect(await panel().sfc.html({ lead: tied })).toContain('/customers/c-1/agreements/new')
+    expect(await panel().sfc.html({ lead: lead() })).toContain('/customers/new')
+    const reader = panel(capability => capability !== 'vendor.subscriptions.manage')
+    expect(await reader.sfc.html({ lead: tied })).not.toContain('agreements/new'); expect(await reader.sfc.html({ lead: lead() })).not.toContain('/customers/new')
   })
   it('says who can tie a customer instead of a dead form when the viewer lacks the tenants grant', async () => {
     const { sfc } = panel(capability => capability !== 'vendor.tenants.manage')

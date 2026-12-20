@@ -34,7 +34,7 @@ describe('vendor API proxy', () => {
 
   it('passes the body bytes and the query through', async () => {
     const calls = stubUpstream(() => json(201, { id: 1 }))
-    const result = await post('/commercial/plans?x=1', { body: { b: [1, 2] } })
+    const result = await post('/commercial/agreements?x=1', { body: { b: [1, 2] } })
     expect(result).toMatchObject({ status: 201, body: { id: 1 } })
     expect(at(calls, 0).body).toBe('{"b":[1,2]}')
     expect(at(calls, 0).url.search).toBe('?x=1')
@@ -43,31 +43,31 @@ describe('vendor API proxy', () => {
 
   it('passes an upstream 403 step_up_required through unchanged', async () => {
     stubUpstream(() => json(403, { code: 'step_up_required' }))
-    expect(await post('/commercial/plans')).toMatchObject({ status: 403, body: { code: 'step_up_required' } })
+    expect(await post('/commercial/agreements')).toMatchObject({ status: 403, body: { code: 'step_up_required' } })
   })
 
   it('passes an upstream 403 forbidden through and keeps the session', async () => {
     stubUpstream(() => json(403, { code: 'forbidden' }))
-    const result = await post('/commercial/orders')
+    const result = await post('/commercial/agreements')
     expect(result).toMatchObject({ status: 403, body: { code: 'forbidden' } })
     expect(result.headers.get('set-cookie')).toBeNull()
   })
 
   it('passes other upstream 4xx through, with a generic code when the body is not JSON', async () => {
     stubUpstream(() => json(409, { code: 'conflict' }))
-    expect(await post('/commercial/plans')).toMatchObject({ status: 409, body: { code: 'conflict' } })
+    expect(await post('/commercial/agreements')).toMatchObject({ status: 409, body: { code: 'conflict' } })
     stubUpstream(() => new Response('<html>', { status: 422 }))
-    expect(await post('/commercial/plans')).toMatchObject({ status: 422, body: { code: 'vendor_request_failed' } })
+    expect(await post('/commercial/agreements')).toMatchObject({ status: 422, body: { code: 'vendor_request_failed' } })
   })
 
   it('answers an upstream 204 with no body', async () => {
     stubUpstream(() => json(204))
-    expect(await post('/commercial/plans/1/publish')).toMatchObject({ status: 204, text: '' })
+    expect(await post('/commercial/agreements/1/approve')).toMatchObject({ status: 204, text: '' })
   })
 
   it('turns an upstream 5xx, a network failure and a redirect into 503 vendor_unavailable', async () => {
     stubUpstream(() => json(500, { detail: 'secret upstream text' }))
-    const failed = await post('/commercial/plans')
+    const failed = await post('/commercial/agreements')
     expect(failed).toMatchObject({ status: 503, body: { code: 'vendor_unavailable' } })
     expect(failed.text).not.toContain('secret')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('boom')))
@@ -82,7 +82,7 @@ describe('vendor API proxy', () => {
       expect(result.body).toEqual({ code }); expect(result.text).not.toContain('secret')
     }
     stubUpstream(() => json(502, { code: 'provider_timeout' }))
-    expect(await post('/commercial/plans')).toMatchObject({ status: 503, body: { code: 'vendor_unavailable' } })
+    expect(await post('/commercial/agreements')).toMatchObject({ status: 503, body: { code: 'vendor_unavailable' } })
     expect(await post('/platform/ai-provider/test', { body: { provider: 'oai', model: 'm' } })).toMatchObject({ status: 503, body: { code: 'vendor_unavailable' } })
     stubUpstream(() => json(502, { code: 'service_unavailable' }))
     expect(await post('/platform/ai-provider/models', { body: { provider: 'oai' } })).toMatchObject({ status: 503, body: { code: 'vendor_unavailable' } })
@@ -102,22 +102,22 @@ describe('vendor API proxy', () => {
   it('rejects a body over 64 KiB with 413', async () => {
     const calls = stubUpstream(() => json(200))
     const rawBody = JSON.stringify({ pad: 'x'.repeat(64 * 1024) })
-    expect(await post('/commercial/plans', { rawBody })).toMatchObject({ status: 413, body: { code: 'payload_too_large' } })
+    expect(await post('/commercial/agreements', { rawBody })).toMatchObject({ status: 413, body: { code: 'payload_too_large' } })
     expect(calls).toHaveLength(0)
   })
 
   it('rejects a body that is not a JSON object with 400', async () => {
     const calls = stubUpstream(() => json(200))
     for (const rawBody of ['[1]', 'null', '"x"', '{bad']) {
-      expect(await post('/commercial/plans', { rawBody }), rawBody).toMatchObject({ status: 400, body: { code: 'invalid_json' } })
+      expect(await post('/commercial/agreements', { rawBody }), rawBody).toMatchObject({ status: 400, body: { code: 'invalid_json' } })
     }
     expect(calls).toHaveLength(0)
   })
 
   it('rejects a cross-site request with 403 cross_site_request', async () => {
     const calls = stubUpstream(() => json(200))
-    expect(await post('/commercial/plans', { body: {}, headers: { 'sec-fetch-site': 'cross-site' } })).toMatchObject({ status: 403, body: { code: 'cross_site_request' } })
-    expect(await post('/commercial/plans', { body: {}, headers: { origin: 'https://evil.example' } })).toMatchObject({ status: 403 })
+    expect(await post('/commercial/agreements', { body: {}, headers: { 'sec-fetch-site': 'cross-site' } })).toMatchObject({ status: 403, body: { code: 'cross_site_request' } })
+    expect(await post('/commercial/agreements', { body: {}, headers: { origin: 'https://evil.example' } })).toMatchObject({ status: 403 })
     expect(calls).toHaveLength(0)
   })
 
@@ -139,10 +139,10 @@ describe('vendor API proxy', () => {
 
   it('forwards only the vendor surface the console uses', async () => {
     const calls = stubUpstream(() => json(200, {}))
-    const allowed = ['/context', '/overview', '/targets', '/tenants', '/tenants/00000000-0000-4000-8000-000000000001/operations-grant', '/operations', '/catalog', '/audit', '/commercial/customers', '/commercial/customers/c-1', '/commercial/customers/c-1/trial', '/commercial/customers/c-1/invitations', '/commercial/customers/c-1/deletion', '/commercial/deletion-requests', '/commercial/attention', '/commercial/clients', '/commercial/orders', '/commercial/catalog/releases/r-1/default-bundles', '/commercial/orders/ab-1/cancel', '/commercial/orders/ab-1/payment-attempts', '/commercial/invoice-adjustments/a-1/refund', '/commercial/subscriptions/s-1', '/commercial/subscriptions/s-1/usage', '/commercial/subscriptions/s-1/cancel-renewal', '/commercial/subscriptions/s-1/resume-renewal', '/commercial/invoices/i-1', '/commercial/quotes', '/commercial/quotes/q-1', '/commercial/customer-terms', '/commercial/billing-settings', '/commercial/customer-quotes', '/commercial/catalog/releases', '/commercial/policies', '/commercial/plans/p-1/publish', '/commercial/bundles/b-1/revisions', '/shared/tenants/00000000-0000-4000-8000-000000000001/provisioning', '/platform/ai-provider', '/platform/ai-provider/presets', '/platform/ai-provider/models', '/platform/ai-provider/test', '/admin/me', '/admin/accounts', '/leads', '/leads/assignees', '/leads/00000000-0000-4000-8000-000000000001']
+    const allowed = ['/context', '/overview', '/targets', '/tenants', '/tenants/00000000-0000-4000-8000-000000000001/operations-grant', '/operations', '/catalog', '/audit', '/commercial/customers', '/commercial/customers/c-1', '/commercial/customers/c-1/invitations', '/commercial/customers/c-1/deletion', '/commercial/deletion-requests', '/commercial/attention', '/commercial/clients', '/commercial/orders/ab-1/cancel', '/commercial/orders/ab-1/payment-attempts', '/commercial/invoice-adjustments/a-1/refund', '/commercial/subscriptions/s-1', '/commercial/subscriptions/s-1/usage', '/commercial/subscriptions/s-1/cancel-renewal', '/commercial/subscriptions/s-1/resume-renewal', '/commercial/invoices/i-1', '/commercial/billing-settings', '/commercial/catalog/releases', '/commercial/agreements', '/commercial/guide-prices', '/shared/tenants/00000000-0000-4000-8000-000000000001/provisioning', '/platform/ai-provider', '/platform/ai-provider/presets', '/platform/ai-provider/models', '/platform/ai-provider/test', '/admin/me', '/admin/accounts', '/leads', '/leads/assignees', '/leads/00000000-0000-4000-8000-000000000001']
     for (const path of allowed) expect((await get(path)).status, path).toBe(200)
     expect(calls).toHaveLength(allowed.length)
-    const denied = ['/', '/registry/mutations', '/invitations/accept', '/admin', '/admin/accounts/x/roles', '/admin/accounts/12/other', '/admin/secret', '/internal/anything', '/tenantsx', '/contexts', '/commercial', '/commercial/payment-events/moyasar', '/commercial/payment-simulator/a-1/settle', '/commercial/renewals/run', '/commercial/customers/c-1/trial/x', '/commercial/customers/c-1/deletion/request', '/commercial/customers/c-1/deletion/confirm', '/leads/x/y', '/leads/00000000-0000-4000-8000-000000000001/other', '/commercial/customers/c-1/deletion/withdraw/x', '/commercial/deletion-requests/x', '/commercial/attention/x', '/platform', '/platform/ai-provider/other', '/platform/ai-provider/models/x', '/platform/other', '/commercial/clients/c-1', '/commercial/orders/ab-1/other', '/commercial/invoice-adjustments/a-1', '/commercial/trials/s-1', '/commercial/trials/s-1/other', '/commercial/trials', '/commercial/invoice-adjustments/a-1/other', '/commercial/invoice-adjustments', '/commercial/plans/p-1/other', '/commercial/subscriptions/s-1/other', '/commercial/catalog', '/customer/orders', '/customer/invoices/i-1', '/invitations/accept']
+    const denied = ['/', '/registry/mutations', '/invitations/accept', '/admin', '/admin/accounts/x/roles', '/admin/accounts/12/other', '/admin/secret', '/internal/anything', '/tenantsx', '/contexts', '/commercial', '/commercial/payment-events/moyasar', '/commercial/payment-simulator/a-1/settle', '/commercial/renewals/run', '/commercial/customers/c-1/trial/x', '/commercial/customers/c-1/deletion/request', '/commercial/customers/c-1/deletion/confirm', '/leads/x/y', '/leads/00000000-0000-4000-8000-000000000001/other', '/commercial/customers/c-1/deletion/withdraw/x', '/commercial/deletion-requests/x', '/commercial/attention/x', '/platform', '/platform/ai-provider/other', '/platform/ai-provider/models/x', '/platform/other', '/commercial/clients/c-1', '/commercial/orders/ab-1/other', '/commercial/invoice-adjustments/a-1', '/commercial/trials/s-1', '/commercial/trials/s-1/other', '/commercial/trials', '/commercial/invoice-adjustments/a-1/other', '/commercial/invoice-adjustments', '/commercial/agreements/a-1/other', '/commercial/agreements/a-1/issue/x', '/commercial/guide-prices/x', '/commercial/plans', '/commercial/plans/p-1', '/commercial/bundles', '/commercial/quotes', '/commercial/customer-quotes', '/commercial/policies', '/commercial/customer-terms', '/commercial/orders', '/commercial/customers/c-1/trial', '/commercial/catalog/releases/r-1/default-bundles', '/commercial/subscriptions/s-1/other', '/commercial/catalog', '/customer/orders', '/customer/invoices/i-1', '/invitations/accept']
     for (const path of denied) expect((await get(path)).status, path).toBe(404)
     expect(calls).toHaveLength(allowed.length)
   })
@@ -464,7 +464,7 @@ describe('vendor API proxy', () => {
   it('waits long enough for the AI provider probes (15 s models, two 20 s asks for a test) and keeps 10 s everywhere else', async () => {
     expect(upstreamTimeoutMs('/v1/platform/ai-provider/models')).toBeGreaterThan(15_000)
     expect(upstreamTimeoutMs('/v1/platform/ai-provider/test')).toBeGreaterThan(40_000)
-    for (const path of ['/v1/platform/ai-provider', '/v1/platform/ai-provider/presets', '/v1/commercial/plans', '/v1/platform/ai-provider/models/x']) expect(upstreamTimeoutMs(path), path).toBe(UPSTREAM_TIMEOUT_MS)
+    for (const path of ['/v1/platform/ai-provider', '/v1/platform/ai-provider/presets', '/v1/commercial/agreements', '/v1/platform/ai-provider/models/x']) expect(upstreamTimeoutMs(path), path).toBe(UPSTREAM_TIMEOUT_MS)
     const timeouts: number[] = []
     const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => { timeouts.push(ms); return new AbortController().signal })
     try {
@@ -494,8 +494,18 @@ describe('vendor API proxy', () => {
     expect((await get('/context')).headers.get('content-type')).toMatch(/^application\/json/)
   })
 
-  it('rejects methods outside GET, POST, PATCH and DELETE', async () => {
-    expect((await send(proxy, '/api/vendor/v1/commercial/plans', { method: 'PUT', body: {}, headers: cookieHeader() })).status).toBe(405)
+  it('rejects a method no route uses, and PUT outside the guide prices', async () => {
+    expect((await send(proxy, '/api/vendor/v1/commercial/agreements', { method: 'PUT', body: {}, headers: cookieHeader() })).status).toBe(405)
+    expect((await send(proxy, '/api/vendor/v1/context', { method: 'PUT', body: {}, headers: cookieHeader() })).status).toBe(405)
+    expect((await send(proxy, '/api/vendor/v1/commercial/guide-prices', { method: 'DELETE', rawBody: '{}', headers: { ...cookieHeader(), 'content-length': '2' } })).status).toBe(405)
+  })
+
+  it('binds each agreement route and the guide prices to their own methods', async () => {
+    const calls = stubUpstream(() => json(200, {}))
+    const as = async (method: string, path: string) => (await send(proxy, `/api/vendor/v1${path}`, { method, ...(method === 'GET' ? {} : { body: { a: 1 } }), headers: cookieHeader() })).status
+    const routes = { '/commercial/agreements': ['GET', 'POST'], '/commercial/agreements/a-1': ['PATCH'], '/commercial/agreements/a-1/issue': ['POST'], '/commercial/agreements/a-1/withdraw': ['POST'], '/commercial/agreements/a-1/approve': ['POST'], '/commercial/guide-prices': ['GET', 'PUT'] }
+    for (const [path, methods] of Object.entries(routes)) for (const method of ['GET', 'POST', 'PATCH', 'PUT']) expect(await as(method, path), `${method} ${path}`).toBe(methods.includes(method) ? 200 : 405)
+    expect(calls).toHaveLength(Object.values(routes).flat().length)
   })
 
   it('answers 503 for every call when the service key is short or the control URL is not secure', async () => {

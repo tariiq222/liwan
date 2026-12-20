@@ -62,6 +62,8 @@ export function assertNoForgedFields(value: unknown, depth = 0): void {
 type Route = { method: 'GET' | 'POST'; pattern: RegExp }
 const ROUTES: Route[] = [
   { method: 'GET', pattern: /^subscription$/ },
+  // What was agreed: the agreement in force and the one waiting to start. The control plane answers no guide price, floor, seller or draft.
+  { method: 'GET', pattern: /^agreement$/ },
   // The tenant asks the sales team for a change; it never changes or prices its own subscription.
   { method: 'POST', pattern: /^change-request$/ },
   { method: 'GET', pattern: /^orders\/[A-Za-z0-9_-]{1,128}$/ },

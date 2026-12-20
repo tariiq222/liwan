@@ -102,7 +102,6 @@ suite('a vendor-added customer starts paid (W4)', () => {
     expect(result.order.data.order).toMatchObject({ payment_state: 'awaiting_payment' })
     const subscription = await getSubscription(pool, result.customer_id)
     expect(subscription.state).not.toBe('trialing')
-    expect((await pool.query('SELECT trial_used_at FROM customers WHERE id=$1', [result.customer_id])).rows[0].trial_used_at).toBeNull()
   })
 
   it('activates on a Moyasar success: the tenant is provisioned and the manager invitation is issued', async () => {

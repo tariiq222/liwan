@@ -9,7 +9,7 @@ import { endDunning } from './renewals.js'
 import { getVendorInvoice, type VendorInvoiceView } from './invoices.js'
 import { neverPaidTrialSql } from './first-period.js'
 import { LIVE_ATTEMPT_STATUSES } from './form-payments.js'
-import { assertNotUnderReview, invoiceUnderReviewSql, replacesHeldSql, USED_PERIOD_UNPAID } from './invoice-due.js'
+import { assertNotUnderReview, invoiceUnderReviewSql, replacesHeldSql, transferClaimedSql, USED_PERIOD_UNPAID } from './invoice-due.js'
 import { loadVoidSubject, voidRefusal } from './invoice-void-rules.js'
 
 export type VoidRenewalInput = { invoice_id: string; actor: string; reason: string; outcome: VoidRenewalOutcome; now?: Date }
@@ -41,7 +41,7 @@ export async function voidUnpaidRenewals(client: PoolClient, subscriptionId: str
 export async function moneyExpected(client: PoolClient, orderId: string): Promise<'transfer_review_pending' | 'payment_reconciliation_required' | 'transfer_claimed' | null> {
   const { review, live, claimed } = (await client.query(`SELECT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id=$1 AND ${invoiceUnderReviewSql('i.id')}) AS review,
     EXISTS (SELECT 1 FROM payment_attempts a WHERE a.order_id=$1 AND a.status = ANY($2::text[])) AS live,
-    EXISTS (SELECT 1 FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE i.order_id=$1 AND k.value_date IS NOT NULL) AS claimed`, [orderId, LIVE_ATTEMPT_STATUSES])).rows[0]
+    ${transferClaimedSql('$1')} AS claimed`, [orderId, LIVE_ATTEMPT_STATUSES])).rows[0]
   return review ? 'transfer_review_pending' : live ? 'payment_reconciliation_required' : claimed ? 'transfer_claimed' : null
 }
 

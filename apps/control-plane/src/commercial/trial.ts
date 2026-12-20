@@ -13,6 +13,7 @@ import { USED_PERIOD_UNPAID, usedPeriodUnpaidSql } from './invoice-due.js'
 import { neverPaidTrialSql } from './first-period.js'
 import { withdrawFirstInvoice } from './renewal-void.js'
 import { recordStep } from './process-log.js'
+import { reopenAgreement } from './agreement-records.js'
 
 /** A customer has one trial, so its order key is fixed per customer (RFC 9562 version 8): a resent start replays it. */
 function trialOrderKey(customerId: string) {
@@ -38,7 +39,7 @@ export async function startTrialOn(client: PoolClient, input: TrialInput) {
   // Replay before quoting, including after a tenant or subscription has been provisioned.
   const started = (await client.query('SELECT * FROM orders WHERE customer_id=$1 AND idempotency_key=$2', [input.customer_id, key])).rows[0]
   if (started?.request_digest === digest) return { order: orderView(started), replay: true }
-  if (customer.trial_used_at) throw new CommercialHttpError('trial_already_used', 409)
+  if (started) throw new CommercialHttpError('trial_already_used', 409)
   const existing = (await client.query('SELECT * FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [input.customer_id])).rows[0]
   if (existing?.applied_revision_id) throw new CommercialHttpError('trial_not_available', 409)
   // The trial's order provisions the workspace and invites its manager, as a paid first order does.
@@ -51,7 +52,6 @@ export async function startTrialOn(client: PoolClient, input: TrialInput) {
   const trialQuote = redigest({ ...built, due_now: { ...built.due_now, minor: 0 }, next_renewal_at: riyadhDate(new Date(endsAt)) })
   const acceptInput = acceptQuoteRequestSchema.parse({ quote_id: trialQuote.id, expected_subscription_revision: trialQuote.expected_subscription_revision, idempotency_key: key })
   await client.query('INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,$5)', [trialQuote.id, input.customer_id, JSON.stringify(quoteSchema.parse(trialQuote)), trialQuote.digest, trialQuote.expires_at])
-  await client.query('UPDATE customers SET trial_used_at=now() WHERE id=$1', [input.customer_id])
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
     [randomUUID(), input.principal.actor_id, 'trial.started', input.customer_id, `Trial started by ${input.principal.kind}`, JSON.stringify({ plan_revision_id: request.plan_revision_id, trial_days: plan.trial_days })])
   const accepted = await acceptQuoteOn(client, acceptInput, digest, trialQuote, input.principal, now)
@@ -76,6 +76,7 @@ export async function extendTrial(pool: Pool, input: { subscription_id: string; 
     await withdrawFirstInvoice(client, sub.id)
     const until = new Date(trialEndsAt(input.days, new Date(Math.max(new Date(sub.trial_ends_at).getTime(), now.getTime()))))
     await client.query(`UPDATE subscriptions SET state='trialing',trial_ends_at=$2,renewal_at=$3,grace_ends_at=NULL,billing_blocked_at=NULL,revision=revision+1 WHERE id=$1`, [sub.id, until, riyadhDate(until)])
+    await reopenAgreement(client, sub.id)
     await recordStep(client, { step: reopened ? 'trial.reopened' : 'trial.extended', actor: input.actor, customer_id: sub.customer_id, subject: sub.id, reason: 'vendor_decision',
       changes: { trial_ends_at: { from: new Date(sub.trial_ends_at).toISOString(), to: until.toISOString() }, ...(reopened ? { subscription_state: { from: sub.state, to: 'trialing' } } : {}) },
       metadata: { operator_reason: input.reason, days: input.days } })

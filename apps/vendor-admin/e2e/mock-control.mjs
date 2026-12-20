@@ -13,6 +13,7 @@ import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { createJiti } from 'jiti'
 import { aiProviderRoutes, seedAiSetting } from './ai-provider-mock.mjs'
+import { approvalItems, handleDeals, seedDeals } from './agreements-mock.mjs'
 import { handleCommercial } from './commercial-mock-routes.mjs'
 import { handleLeads, seedLeads } from './leads-mock.mjs'
 import { ADMIN_PASSWORD, INSTALLATION_ID, MOCK_PORT, OWNER_EMAIL, SERVICE_KEY, SUPPORT_EMAIL, TOTP_CODE } from './mock-settings.mjs'
@@ -26,7 +27,7 @@ const ROLES = ['owner', 'sales_manager', 'finance', 'product', 'operations', 'su
 const STEP_UP_WINDOW = 5 * 60e3
 // Mirrors ROLE_CAPABILITIES of apps/control-plane/src/admin-auth/roles.ts.
 const ROLE_CAPABILITIES = {
-  owner: ['vendor.read', 'vendor.audit.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.catalog.manage', 'vendor.pricing.manage', 'vendor.billing.manage', 'vendor.invoices.read', 'vendor.leads.manage', 'vendor.operations.run', 'vendor.accounts.manage', 'vendor.ai.manage'],
+  owner: ['vendor.read', 'vendor.audit.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.catalog.manage', 'vendor.pricing.manage', 'vendor.billing.manage', 'vendor.invoices.read', 'vendor.leads.manage', 'vendor.operations.run', 'vendor.accounts.manage', 'vendor.ai.manage', 'vendor.deals.approve'],
   sales_manager: ['vendor.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.invoices.read', 'vendor.leads.manage'],
   finance: ['vendor.read', 'vendor.invoices.read', 'vendor.billing.manage'],
   product: ['vendor.read', 'vendor.catalog.manage', 'vendor.pricing.manage'],
@@ -41,7 +42,7 @@ const json = (res, status, body) => {
 
 export function createMockControl() {
   let accounts, invitations, sessions, challenges, nonces, failures, config, stats
-  const state = { ai: null, leads: { items: [], failNext: false } }
+  const state = { ai: null, leads: { items: [], failNext: false }, deals: null }
 
   function reset() {
     accounts = new Map([[1, { id: 1, email: OWNER_EMAIL, display_name: 'Owner', roles: ['owner'], password: ADMIN_PASSWORD, passkeys: new Set(), recovery: new Set(['abcd-efgh-jkmn']), active: true, disabled: false }],
@@ -56,6 +57,7 @@ export function createMockControl() {
     stats = { anonymous: 0, numeric: 0, rejected: 0, lastClientIp: null }
     state.ai = seedAiSetting()
     state.leads = { items: seedLeads(), failNext: false }
+    state.deals = seedDeals()
   }
   reset()
 
@@ -107,10 +109,11 @@ export function createMockControl() {
     return { invitation_token: token, expires_at: new Date(Date.now() + 24 * 3600e3).toISOString() }
   }
   /** The signed-in active owner behind the request, or null after the refusal has been written (401, step-up, 403). */
+  const steppedUp = session => !config.stepUpRequired || Date.now() - session.steppedUpAt <= STEP_UP_WINDOW
   function ownerSession(req, res, mutating = false) {
     const session = sessionOf(req)
     if (!session) return void json(res, 401, { code: 'unauthorized' })
-    if (mutating && config.stepUpRequired && Date.now() - session.steppedUpAt > STEP_UP_WINDOW) return void json(res, 403, { code: 'step_up_required' })
+    if (mutating && !steppedUp(session)) return void json(res, 403, { code: 'step_up_required' })
     const actor = accounts.get(session.accountId)
     if (!activeOwners().includes(actor)) return void json(res, 403, { code: 'forbidden' })
     return actor
@@ -290,6 +293,16 @@ export function createMockControl() {
       json(res, 200, found)
     },
     'POST /__mock/lead-fail-next': (_ctx, res) => { state.leads.failNext = true; json(res, 204) },
+    // Deals: the guide prices are emptied, someone else edits a draft (its revision moves on), the next issue loses its answer, and the keys the console sent.
+    'POST /__mock/guide-prices-empty': (_ctx, res) => { state.deals.guidePrices = []; json(res, 204) },
+    'POST /__mock/agreement-touched': ({ body }, res) => {
+      const found = state.deals.agreements.find(a => a.id === body.id)
+      if (!found) return json(res, 404, { code: 'not_found' })
+      Object.assign(found, { terms: { ...found.terms, ...body.terms }, approval: null, edit_revision: found.edit_revision + 1 })
+      json(res, 204)
+    },
+    'POST /__mock/issue-lose-answer': (_ctx, res) => { state.deals.loseIssueAnswer = true; json(res, 204) },
+    'GET /__mock/issue-keys': (_ctx, res) => json(res, 200, { keys: state.deals.issueKeys }),
     'GET /__mock/stats': (_ctx, res) => json(res, 200, { ...stats, sessions: sessions.size }),
   }
 
@@ -325,10 +338,14 @@ export function createMockControl() {
     }
     const handler = isAuth ? authRoutes[url.pathname] : apiRoutes[route] ?? aiRoutes[route]
     if (!handler && !isAuth) {
-      const account = accounts.get(sessionOf(req)?.accountId)
+      const session = sessionOf(req)
+      const account = accounts.get(session?.accountId)
       if (!account) return json(res, 401, { code: 'unauthorized' })
-      if (handleLeads(req, res, url, body, state, capabilitiesOf(account.roles).includes('vendor.leads.manage'), json)) return
-      return void handleCommercial(req, res, url, { capabilities: capabilitiesOf(account.roles) })
+      const capabilities = capabilitiesOf(account.roles)
+      const can = capability => capabilities.includes(capability)
+      if (handleLeads(req, res, url, body, state, can('vendor.leads.manage'), json)) return
+      if (handleDeals(req, res, url, body, state.deals, { account, can, steppedUp: () => steppedUp(session) }, json)) return
+      return void handleCommercial(req, res, url, { capabilities, approvals: can('vendor.deals.approve') ? approvalItems(state.deals) : [] })
     }
     if (!handler) return json(res, 404, { code: 'not_found' })
     return handler({ req, body, ip: String(req.headers['x-liwan-client-ip'] ?? 'unknown') }, res)

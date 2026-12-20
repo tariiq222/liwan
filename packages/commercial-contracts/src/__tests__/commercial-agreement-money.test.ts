@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addCadence, changeStartRefusal, decreaseMustWaitForRenewal, firstInvoiceTotalMinor, GUIDE_INCLUDED_DEFAULTS, guideAndFloorMinor, increaseDueMinor, needsApproval, periodBounds, type AgreementTerms, type GuideBook } from '../index.js'
+import { addCadence, changeDueMinor, changeStartRefusal, decreaseMustWaitForRenewal, endsTooEarly, firstInvoiceTotalMinor, GUIDE_INCLUDED_DEFAULTS, guideAndFloorMinor, increaseDueMinor, needsApproval, periodBounds, type AgreementTerms, type GuideBook } from '../index.js'
 
 const terms: AgreementTerms = {
   catalog_release_id: '00000000-0000-4000-8000-000000000001', apps: ['projects', 'crm'], users: 3, storage_mb: 10240, extra_branches: 0, ai_allowance_units: null, trial_days: 0,
@@ -64,6 +64,24 @@ describe('increaseDueMinor', () => {
   })
 })
 
+describe('changeDueMinor', () => {
+  const due = (to: Partial<AgreementTerms>, in_trial = false) => changeDueMinor({ from: terms, to: withTerms(to), effective_date: '2031-01-21', period, in_trial })
+  it('adds the setup fee of the new terms to the rise, whole, and asks for it alone when nothing rises', () => {
+    expect(due({ recurring_minor: 80000, setup_fee_minor: 20000 })).toBe(30645)
+    expect(due({ users: 5, setup_fee_minor: 20000 })).toBe(20000)
+    expect(due({ users: 5, setup_fee_minor: 0 })).toBe(0)
+  })
+  it('asks nothing inside a trial', () => { expect(due({ recurring_minor: 80000, setup_fee_minor: 20000 }, true)).toBe(0) })
+})
+
+describe('endsTooEarly', () => {
+  const ends = (end_date: string | null, change: Partial<AgreementTerms> = {}) => endsTooEarly(withTerms({ end_date, ...change }), '2031-01-31')
+  it('leaves at least one whole cycle after billing starts', () => {
+    expect([ends('2031-02-27'), ends('2031-02-28'), ends(null)]).toEqual([true, false, false])
+    expect([ends('2032-01-30', { cadence: { unit: 'year', count: 1 } }), ends('2032-01-31', { cadence: { unit: 'year', count: 1 } })]).toEqual([true, false])
+  })
+})
+
 describe('decreaseMustWaitForRenewal', () => {
   const waits = (change: Partial<AgreementTerms>) => decreaseMustWaitForRenewal(terms, withTerms(change))
   it('waits when the total falls, an application leaves, a limit falls or the cadence changes', () => {
@@ -118,6 +136,7 @@ describe('guide price and floor', () => {
     expect(storage(10)).toEqual({ guide_minor: 50000, floor_minor: 35000 })
     expect(storage(1)).toEqual({ guide_minor: 50000, floor_minor: 35000 })
     expect(storage(11)).toEqual({ guide_minor: 51000, floor_minor: 35800 })
+    expect(storage(15000 / 1024)).toEqual({ guide_minor: 55000, floor_minor: 39000 }) // 14.6 GB, as a converted agreement may hold: 15
     const withIncludedBranches: GuideBook = book.map(p => (p.item === 'branch' ? { ...p, included: 2 } : p))
     const branches = (n: number) => guideAndFloorMinor(withTerms({ extra_branches: n }), withIncludedBranches).guide_minor
     expect([branches(1), branches(2), branches(3)]).toEqual([50000, 50000, 57000])
@@ -143,9 +162,11 @@ describe('guide price and floor', () => {
     expect(() => guideAndFloorMinor(terms, book.map(p => ({ ...p, currency: 'USD' })))).toThrowError(expect.objectContaining({ code: 'currency_mismatch' }))
   })
   it('needs approval below the floor or with a missing price, and not at the floor', () => {
-    expect(needsApproval(withTerms({ recurring_minor: 34999 }), book)).toBe(true)
-    expect(needsApproval(withTerms({ recurring_minor: 35000 }), book)).toBe(false)
-    expect(needsApproval(withTerms({ recurring_minor: 0 }), book)).toBe(true)
-    expect(needsApproval(withTerms({ recurring_minor: 99999999 }), [])).toBe(true)
+    const allowed = (ai_allowance_units: number | null) => needsApproval(withTerms({ ai_allowance_units }), book, 500)
+    expect([allowed(null), allowed(0), allowed(500), allowed(501)]).toEqual([false, false, false, true])
+    expect(needsApproval(withTerms({ recurring_minor: 34999 }), book, 500)).toBe(true)
+    expect(needsApproval(withTerms({ recurring_minor: 35000 }), book, 500)).toBe(false)
+    expect(needsApproval(withTerms({ recurring_minor: 0 }), book, 500)).toBe(true)
+    expect(needsApproval(withTerms({ recurring_minor: 99999999 }), [], 500)).toBe(true)
   })
 })

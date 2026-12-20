@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
-import { seedCharge } from './commercial-helpers.js'
+import { seedAgreement, seedCharge } from './commercial-helpers.js'
 import { recurringOfPricing } from '../commercial/quote-sources.js'
 
 export interface Step {
@@ -66,7 +66,7 @@ export async function seedCustomer(pool: Pool, input: Customer): Promise<Seeded>
       sold_as: (await pool.query('SELECT plan_id AS id,name FROM plan_revisions WHERE id=$1', [step.plan_revision_id])).rows[0],
     }
     const charge = await seedCharge(pool, subscription_id), order = randomUUID()
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,created_at) VALUES($1,$2,$3,$4,$5,$6)', [revisions[index], subscription_id, index + 1, JSON.stringify(snapshot), charge, step.at])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)', [revisions[index], subscription_id, index + 1, JSON.stringify(snapshot), charge, await seedAgreement(pool, subscription_id), step.at])
     await pool.query(
       `INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'digest',$10,$11,2,$12)`,

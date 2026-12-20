@@ -320,17 +320,17 @@
     "goBack": "Back",
     "pageForbiddenTitle": "You do not have access to this page",
     "pageForbidden": "If you need this page, ask your system administrator for access.",
-    "pageUnavailableTitle": "This page is not available in your plan",
+    "pageUnavailableTitle": "This page is not available in your agreement",
     "code": "Error code {code}",
     "goHome": "Back to home",
     "serverUnreachable": "Unable to reach the server",
     "badPayload": "Invalid response from the server",
-    "planQuota": {
-      "branches": "You have reached the branch limit for your plan.",
-      "users": "You have reached the user limit for your plan.",
-      "projects": "You have reached the project limit for your plan.",
-      "storage": "You have reached the attachment storage limit for your plan.",
-      "generic": "You have reached a usage limit for your plan."
+    "limitReached": {
+      "branches": "You have reached the branch limit in your agreement.",
+      "users": "You have reached the user limit in your agreement.",
+      "projects": "You have reached the project limit in your agreement.",
+      "storage": "You have reached the attachment storage limit in your agreement.",
+      "generic": "You have reached a usage limit in your agreement."
     },
     "api": {
       "invalid": "Could not save because some of the data is not valid.",
@@ -353,7 +353,7 @@
       "tenant_read_only": "The subscription is read-only, so nothing can be changed.",
       "employee_contact_required": "The employee has no contact record. Add their details first.",
       "missing_dependency": "Add the required dependent permissions first.",
-      "feature_not_included": "This feature is not included in your plan.",
+      "feature_not_included": "This feature is not included in your agreement.",
       "tenant_suspended": "Your company’s subscription is suspended, so this session has ended. Contact your company administrator."
     },
     "sectionDisabled": {

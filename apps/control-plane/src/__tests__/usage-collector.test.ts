@@ -8,7 +8,7 @@ import { migrate } from '../db.js'
 import { acceptObservation, collectUsage, type UsageObserveRunner } from '../commercial/usage-collector.js'
 import { sharedRuntimeBusy } from '../commercial/scheduler.js'
 import { REGISTRY_ADVISORY_LOCK } from '../shared/registry-store.js'
-import { url, seedCharge } from './commercial-helpers.js'
+import { url, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const NOW = new Date('2026-10-07T10:00:00Z')
 const GATES = { 'users.limit': [], 'storage.limit_mb': [], 'branches.extra_limit': [] }
@@ -139,7 +139,7 @@ suite('usage collector (scratch control database)', () => {
     const customer = randomUUID(), subscription = randomUUID(), revision = randomUUID()
     await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3)', [customer, 'Usage', id])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [subscription, customer, id])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, JSON.stringify({ entitlement: { features: {} } }), await seedCharge(pool, subscription)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, subscription, JSON.stringify({ entitlement: { features: {} } }), await seedCharge(pool, subscription), await seedAgreement(pool, subscription)])
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2, revision=1, state=$3 WHERE id=$1', [subscription, revision, opts.state ?? 'active'])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,$5,1)', [id, `t${hex}`, `t${hex}.usage.test`, database, enabled])
     return { id, database }

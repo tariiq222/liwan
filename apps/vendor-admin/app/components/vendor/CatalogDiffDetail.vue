@@ -45,7 +45,7 @@ const limitText = (change: { key: string, from: number | undefined, to: number |
           <p v-for="change in app.limitChanges" :key="change.key" class="mt-2">{{ limitText(change) }}</p>
           <p v-if="app.sellableFrom !== app.sellableTo" class="mt-2">{{ t(app.sellableTo ? 'vendor.catalog.diff.sellableOn' : 'vendor.catalog.diff.sellableOff') }}</p>
           <div v-if="app.modulesAdded.length || app.modulesRemoved.length" class="mt-2 flex flex-wrap items-center gap-1.5">
-            <span class="text-muted">{{ t('vendor.catalog.app.modules') }}</span>
+            <span class="text-muted">{{ t('vendor.catalog.modules') }}</span>
             <UBadge v-for="module in app.modulesAdded" :key="module" color="success" variant="subtle">{{ catalogLabel('module', module, t) }}</UBadge>
             <UBadge v-for="module in app.modulesRemoved" :key="module" color="error" variant="subtle">{{ catalogLabel('module', module, t) }}</UBadge>
           </div>

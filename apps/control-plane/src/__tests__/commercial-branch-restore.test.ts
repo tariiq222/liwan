@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Principal } from '@liwan/commercial-contracts'
-import { setup, client, money, monthly, url } from './commercial-helpers.js'
+import { seedBranches, settleAgreement, setup, client, money, monthly, url } from './commercial-helpers.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { customerHttp } from '../commercial/customer-http.js'
@@ -42,9 +42,9 @@ suite('restoring an archived branch is a free order of the tenant, end to end', 
     await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [order.id])
     await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [order.id])
     await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at='2026-12-01',revision=revision+1 WHERE id=$1", [order.subscription_id])
+    await settleAgreement(pool, order.subscription_id)
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id) VALUES($1,$2,$3,'HQ','hq','included','active',10)", [randomUUID(), order.subscription_id, tenant])
-    await pool.query("UPDATE commercial_branches SET state='active',odoo_company_id=11 WHERE subscription_id=$1 AND name='Branch 1'", [order.subscription_id])
-    await pool.query("UPDATE commercial_branches SET odoo_company_id=12 WHERE subscription_id=$1 AND name='Branch 2'", [order.subscription_id])
+    await seedBranches(pool, order.subscription_id, { tenant, count: 2, free: 1 })
     const toArchive = (await listBranches(pool, order.subscription_id)).items.find(b => b.name === 'Branch 2')!
     const archiveOrder = (await change({ tenant, subscription: order.subscription_id }, { archive: [toArchive.id] })).data.order
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [archiveOrder.id])

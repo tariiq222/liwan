@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { addCadence, riyadhDate, type Principal } from '@liwan/commercial-contracts'
-import { client, money, monthly, setup, url } from './commercial-helpers.js'
+import { settleAgreement, client, money, monthly, setup, url } from './commercial-helpers.js'
 import { processAiPushes } from '../commercial/ai-ledger.js'
 import { getAnalytics } from '../commercial/analytics.js'
 import { attention } from '../commercial/attention.js'
@@ -102,6 +102,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     await pool.query("UPDATE commercial_outbox SET status='done' WHERE kind='fulfillment.enqueue' AND aggregate_id IN (SELECT id::text FROM orders WHERE subscription_id=$1 AND kind<>'renewal')", [sub])
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=$1 AND payment_state IN ('paid','not_required') AND NOT cancelled AND kind<>'renewal'", [sub])
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id IS NOT NULL', [sub])
+    await settleAgreement(pool, sub)
   }
   const row = async (sub: string) => (await pool.query('SELECT *,renewal_at::text AS renewal_on FROM subscriptions WHERE id=$1', [sub])).rows[0]
   const issue = (at = now) => generateRenewals(pool, { now: at, returnOrigin })
@@ -1302,6 +1303,5 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     expect((await api('POST', `/bundles/${draft.id}/publish`, { edit_revision: checked.body.edit_revision, reason })).status).toBe(200)
     await issue()
     expect((await first(t.sub)).subtotal_minor).toBe(String(BASE + APP))
-    expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE payload->>'type'='price_changed'")).rowCount).toBe(0)
   })
 })

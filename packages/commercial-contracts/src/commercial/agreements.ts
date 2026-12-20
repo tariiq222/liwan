@@ -49,7 +49,7 @@ const termsFields = {
   end_date: isoDate.nullable(),
   /** The one agreed amount of a cycle, before any tax (there is none today). It is never repriced. */
   recurring_minor: minor,
-  /** Billed once, with the first paid period. */
+  /** Billed once, with the first charge this agreement causes: the order of a change that starts now, the first renewal of one that starts at renewal, the first paid period of a first deal or of a change inside a trial. */
   setup_fee_minor: minor,
   currency: z.string().regex(/^[A-Z]{3}$/), exponent: z.number().int().min(0).max(4),
   starts: agreementStartsSchema,
@@ -60,6 +60,10 @@ const ONE_END = 'agreement_needs_one_end'
 export const agreementTermsSchema = z.strictObject(termsFields).refine(oneEnd, { path: ['term_months'], message: ONE_END })
 export type AgreementTerms = z.infer<typeof agreementTermsSchema>
 
+/** What a conversion kept as it was sold before agreements: it may hold no application, and quantities no new deal may be written with. Only the read schemas take them. */
+const asSold = z.number().int().min(0)
+const soldFields = { apps: z.array(appId), storage_mb: asSold, extra_branches: asSold, trial_days: asSold, recurring_minor: asSold }
+
 /** A seller or approver as the console shows them: the display name only, never an e-mail. */
 export const agreementActorSchema = z.strictObject({ id: z.number().int().positive(), display_name: z.string() })
 
@@ -69,7 +73,8 @@ export const agreementSchema = z.strictObject({
   edit_revision: z.number().int().positive(),
   /** Null only for a conversion of an existing subscription. */
   seller: agreementActorSchema.nullable(),
-  terms: agreementTermsSchema,
+  /** Of a deal, what `agreementTermsSchema` takes; a conversion keeps what it was sold with. */
+  terms: z.strictObject({ ...termsFields, ...soldFields }).refine(oneEnd, { path: ['term_months'], message: ONE_END }),
   /** Of the terms; it changes with every edit, and an approval is bound to it. */
   digest: sha, issued_at: instant.nullable(),
   /** What the guide prices say these terms cost a cycle, and the floor; null when a priced item is missing, which also needs approval. Console only. */
@@ -79,6 +84,7 @@ export const agreementSchema = z.strictObject({
   approval: z.strictObject({ by: agreementActorSchema, at: instant }).nullable(),
   created_at: instant,
 }).refine(a => (a.origin === 'conversion') === (a.seller === null), { path: ['seller'], message: 'agreement_seller_mismatch' })
+  .refine(a => a.origin === 'conversion' || agreementTermsSchema.safeParse(a.terms).success, { path: ['terms'], message: 'agreement_terms_invalid' })
 export const agreementListSchema = listEnvelopeSchema(agreementSchema)
 
 export const agreementListQuerySchema = z.strictObject({
@@ -113,7 +119,7 @@ export function agreementDisplayState(a: Pick<z.infer<typeof agreementSchema>, '
 const { catalog_release_id: _release, ...customerTermsFields } = termsFields
 /** The tenant's view of its own agreement: what was agreed, nothing about how it was priced or who sold it. */
 export const customerAgreementSchema = z.strictObject({
-  id: z.uuid(), version: z.number().int().positive(), status: z.enum(['issued', 'active']), issued_at: instant, ...customerTermsFields,
+  id: z.uuid(), version: z.number().int().positive(), status: z.enum(['issued', 'active']), issued_at: instant, ...customerTermsFields, ...soldFields,
 }).refine(oneEnd, { path: ['term_months'], message: ONE_END })
 /** GET /v1/customer/agreement: the agreement in force, and the issued one that has not taken effect yet (an unpaid first deal, or a change that waits for renewal). */
 export const customerAgreementAnswerSchema = z.strictObject({ active: customerAgreementSchema.nullable(), pending: customerAgreementSchema.nullable() })
@@ -133,16 +139,17 @@ export const guidePriceSchema = z.strictObject({
 export const guidePricePutSchema = z.strictObject({ items: z.array(guidePriceSchema).max(400), reason })
   .refine(b => new Set(b.items.map(p => `${p.item}|${p.unit}`)).size === b.items.length, { path: ['items'], message: 'guide_price_duplicated' })
   .refine(b => new Set(b.items.map(p => `${p.currency}|${p.exponent}`)).size <= 1, { path: ['items'], message: 'guide_price_currency_mixed' })
-export const guidePriceListSchema = listEnvelopeSchema(guidePriceSchema)
+/** The answer of GET and PUT. `ai_default_units` is the AI allowance a deal gets without naming one; more than it needs approval (`needsApproval`). */
+export const guidePriceListSchema = z.strictObject({ ...listEnvelopeSchema(guidePriceSchema).shape, ai_default_units: z.number().int().min(0) })
 
 /** Every agreement route's own refusal, with its HTTP status; the codes of the usage and entitlement checks keep their names. Generic ones (`forbidden`, `step_up_required`, `not_found`, `invalid`) are listed for completeness. */
 export const AGREEMENT_REFUSALS = {
   forbidden: 403, step_up_required: 403, not_found: 404, invalid: 422,
   revision_conflict: 409, approval_required: 409, agreement_open: 409, agreement_not_draft: 409, agreement_not_issued: 409, agreement_paid: 409,
   idempotency_conflict: 409, subscription_change_pending: 409, subscription_suspended: 409, subscription_cancelled: 409, subscription_cancelling: 409,
-  tenant_retiring: 409, workspace_slug_unavailable: 409,
+  tenant_retiring: 409, trial_ending: 409, usage_unavailable: 409, workspace_slug_unavailable: 409,
   change_starts_at_renewal: 422, admin_login_required: 422, downgrade_below_usage: 422, release_missing: 422, unknown_app: 422, app_not_sellable: 422,
-  dependency_missing: 422, app_conflict: 422, currency_mismatch: 422, workspace_slug_invalid: 422, workspace_slug_reserved: 422,
+  dependency_missing: 422, app_conflict: 422, currency_mismatch: 422, invalid_billing_period: 422, agreement_end_too_early: 422, workspace_slug_invalid: 422, workspace_slug_reserved: 422,
 } as const
 export const AGREEMENT_REFUSAL_CODES = Object.keys(AGREEMENT_REFUSALS) as [keyof typeof AGREEMENT_REFUSALS, ...(keyof typeof AGREEMENT_REFUSALS)[]]
 export const agreementRefusalCodeSchema = z.enum(AGREEMENT_REFUSAL_CODES)
@@ -159,4 +166,5 @@ export type AgreementApproveRequest = z.infer<typeof agreementApproveRequestSche
 export type CustomerAgreement = z.infer<typeof customerAgreementSchema>
 export type CustomerAgreementAnswer = z.infer<typeof customerAgreementAnswerSchema>
 export type GuidePrice = z.infer<typeof guidePriceSchema>
+export type GuidePriceList = z.infer<typeof guidePriceListSchema>
 export type GuidePricePut = z.infer<typeof guidePricePutSchema>

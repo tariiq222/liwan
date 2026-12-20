@@ -4,12 +4,11 @@ import { hasFeature } from '../modules/registry'
 import type { AppIcon, AppManifest } from '../modules/types'
 
 /**
- * Why an application page is closed, as far as `/me` can tell. It cannot tell a trial that ended from an application the
- * plan never held (both are `feature_not_included`), so it never claims either: `not_in_plan` is worded for both.
+ * Why an application page is closed, as far as `/me` can tell. It cannot tell a trial that ended from an application the * agreement never held (both are `feature_not_included`), so it never claims either: `not_included` is worded for both.
  * `payment_suspended` needs `platform.state`, which the unpaid-invoice lock sets; any other read-only tenant is `read_only`.
  */
-export type LockedCause = 'not_in_plan' | 'payment_suspended' | 'read_only' | 'not_enabled'
-/** `non_saas` has no plans or payment, so manager and member get the same words. */
+export type LockedCause = 'not_included' | 'payment_suspended' | 'read_only' | 'not_enabled'
+/** `non_saas` has no subscription or payment, so manager and member get the same words. */
 export type LockedAudience = 'manager' | 'member' | 'non_saas'
 
 export interface LockedApplicationView {
@@ -33,7 +32,7 @@ export function lockedApplicationView(
 ): LockedApplicationView {
   const nonSaas = identity.commercial?.mode === 'non_saas'
   const cause: LockedCause = nonSaas ? 'not_enabled'
-    : code === 'feature_not_included' ? 'not_in_plan'
+    : code === 'feature_not_included' ? 'not_included'
       : identity.platform?.state === 'payment_suspended' ? 'payment_suspended' : 'read_only'
   const manifest = manifestForPath(path)
   const readable = !!manifest && (manifest.feature === null || identity.platform?.readable_features.includes(manifest.feature) === true)

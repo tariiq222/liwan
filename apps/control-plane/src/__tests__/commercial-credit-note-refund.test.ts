@@ -10,7 +10,7 @@ import { applyConfirmedEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { PaymentError } from '../commercial/payment-adapter.js'
 import { attention } from '../commercial/attention.js'
-import { setup, url, seedCharge } from './commercial-helpers.js'
+import { setup, url, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 suite('operator refund of a pending credit note on PostgreSQL', () => {
@@ -25,7 +25,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     return transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Refund test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', await seedCharge(c, sub)])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, sub, '{}', await seedCharge(c, sub), await seedAgreement(c, sub)])
       await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'paid',$7,$6,'fixture',11500,'SAR',2)`, [order, customer, sub, await seedCharge(c, sub), revision, randomUUID(), fulfillment])
       await c.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
@@ -263,8 +263,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Refund lock test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)',
-        [revision, sub, JSON.stringify({ period_start: '2026-01-01', period_end: '2026-02-01' }), await seedCharge(c, sub)])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)',
+        [revision, sub, JSON.stringify({ period_start: '2026-01-01', period_end: '2026-02-01' }), await seedCharge(c, sub), await seedAgreement(c, sub)])
       await c.query('UPDATE subscriptions SET applied_revision_id=$2,state=$3,renewal_at=$4,revision=revision+1 WHERE id=$1', [sub, revision, options.state ?? 'active', '2026-02-01'])
       await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'fixture',$7,'SAR',2)`, [order, customer, sub, await seedCharge(c, sub), revision, randomUUID(), total])

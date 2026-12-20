@@ -1,4 +1,4 @@
-import { aiTopupCatalogSchema, changeRequestReceiptSchema, formPaymentSessionSchema, paymentAttemptRequestSchema, type AiTopupRequest, type ChangeRequestBody, type TenantDeletion, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type SubscriptionView, type UsageSnapshot, type BankTransferInstructions } from '@liwan/commercial-contracts'
+import { aiTopupCatalogSchema, changeRequestReceiptSchema, customerAgreementAnswerSchema, formPaymentSessionSchema, paymentAttemptRequestSchema, type AiTopupRequest, type ChangeRequestBody, type TenantDeletion, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type SubscriptionView, type UsageSnapshot, type BankTransferInstructions } from '@liwan/commercial-contracts'
 import { canRequestChange, isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, sanitizeBody } from '@/utils/subscription'
@@ -57,6 +57,8 @@ export function useSubscriptionApi() {
   const store = (): Storage | null => (import.meta.client ? window.sessionStorage : null)
   return {
     subscription: () => request<SubscriptionView>('subscription'),
+    /** What was agreed: the agreement in force and the one waiting to start. It never carries a guide price, a floor, a seller or a draft. */
+    agreement: async () => customerAgreementAnswerSchema.parse(await request<unknown>('agreement')),
     usage: () => request<UsageSnapshot>('usage'),
     invoices: () => request<SubscriptionList<Invoice>>('invoices'),
     invoice: (id: string) => request<CustomerInvoice>(`invoices/${encodeURIComponent(id)}`),

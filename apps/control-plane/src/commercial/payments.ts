@@ -15,6 +15,7 @@ import { isTopupOrder } from './topup-order.js'
 import { recordFulfillmentFailure } from './settlements.js'
 import { AI_BALANCE_LIMIT_EXCEEDED, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import type { ReturnOrigin } from './return-origin.js'
+import { startFirstPaidPeriod } from './first-period.js'
 import { endDunning, onRenewalPaid } from './renewals.js'
 import { failSavedCardAttempt } from './saved-card-failure.js'
 import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
@@ -139,7 +140,10 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
           invoice_id: attempt.invoice_id, amount: { minor: Number(attempt.amount_minor), currency: attempt.currency, exponent: attempt.exponent } })
       }
       if (order.kind === 'renewal') await onRenewalPaid(client, order.id, now)
-      else if (!isTopupOrder(order)) await endDunning(client, order.subscription_id, { now, actor: 'system:billing', reason: 'payment_received', invoice_id: attempt.invoice_id })
+      else if (!isTopupOrder(order)) {
+        if (order.kind === 'new') await startFirstPaidPeriod(client, order, { invoice_id: attempt.invoice_id, now, delivered })
+        await endDunning(client, order.subscription_id, { now, actor: 'system:billing', reason: 'payment_received', invoice_id: attempt.invoice_id })
+      }
     }
   } else if (event.status === 'refunded') {
     // A refund or chargeback of a top-up order takes the balance back, whole: a provider refund is not reported per purchase.

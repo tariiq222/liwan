@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ATTENTION_LIMIT, attentionItemSchema, attentionSchema } from '../commercial/index.js'
 
 const id = '00000000-0000-4000-8000-000000000001'
-const item = { kind: 'past_due', customer_id: id, tenant_id: null, operation_id: null, invoice_id: id, name: 'شركة س', since: '2026-10-04T00:00:00Z', detail: null }
+const item = { kind: 'past_due', customer_id: id, tenant_id: null, operation_id: null, invoice_id: id, agreement_id: null, name: 'شركة س', since: '2026-10-04T00:00:00Z', detail: null }
 const counts = { subscriptions_active: 1, subscriptions_pending: 0, past_due: 1, stalled: 0, setup_required: 0, renewals: 0 }
 
 describe('vendor attention contract', () => {

@@ -67,7 +67,7 @@ describe('subscription navigation', () => {
     vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
     try {
       const nav = useNav(settingsAdmin)
-      expect(nav.find(i => i.to === '/subscription')).toMatchObject({ group: 'settings', module: 'settings', labelKey: 'settings.sections.billing.package' })
+      expect(nav.find(i => i.to === '/subscription')).toMatchObject({ group: 'settings', module: 'settings', labelKey: 'settings.sections.billing.subscription' })
       expect(useNav({ role: 'employee', capabilities: ['pmo.tasks.read'] }).map(i => i.to)).not.toContain('/subscription')
       expect(nav.map(i => i.to)).not.toContain('/settings/billing')
       const shortcuts = nav.map(i => i.shortcut).filter(Boolean)

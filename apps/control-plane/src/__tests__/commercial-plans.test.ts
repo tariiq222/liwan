@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { transaction } from '../db.js'
-import { url, setup, client, money, monthly, seedCharge } from './commercial-helpers.js'
+import { url, setup, client, money, monthly, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const suite = url ? describe : describe.skip
@@ -59,7 +59,7 @@ suite('commercial plans', () => {
       const customer = randomUUID(), sub = randomUUID(), revision = randomUUID()
       await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, `Count ${customer}`])
       await pool.query('INSERT INTO subscriptions(id,customer_id,state) VALUES($1,$2,$3)', [sub, customer, 'active'])
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, JSON.stringify(applied ?? target), await seedCharge(pool, sub)])
+      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, sub, JSON.stringify(applied ?? target), await seedCharge(pool, sub), await seedAgreement(pool, sub)])
       await pool.query('UPDATE subscriptions SET revision=1,applied_revision_id=$2,target_revision_id=$3 WHERE id=$1', [sub, applied ? revision : null, revision])
     }
     await subscribe({ plan_revision_id: c.body.id, bundle_revision_ids: [b1.id, b2.id] }, null)

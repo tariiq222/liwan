@@ -5,7 +5,7 @@ import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { url, setup, client, monthly, money, seedCharge } from './commercial-helpers.js'
+import { url, setup, client, monthly, money, seedAgreement, seedBranches, seedCharge } from './commercial-helpers.js'
 import { startTrial } from '../commercial/trial.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { activateBranches, listBranches } from '../commercial/branches.js'
@@ -38,7 +38,7 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'New customer', 'First admin', admin ? `${customer}@example.test` : null])
     await pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [subscription, customer])
     const entitlement = { catalog_release_id: catalogReleaseId, modules: ['liwan_core','liwan_platform','liwan_api'], features: { 'users.limit': 8 }, digest: 'a'.repeat(64), compiler_version: 1 }
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [target, subscription, { entitlement, period_end: '2027-01-01',branch_archive_ids:[archive] }, await seedCharge(pool, subscription)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [target, subscription, { entitlement, period_end: '2027-01-01',branch_archive_ids:[archive] }, await seedCharge(pool, subscription), await seedAgreement(pool, subscription)])
     await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [subscription, target])
     await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,$6,'queued',$7,'test',100,'SAR',2)", [order, customer, subscription, await seedCharge(pool, subscription), target, payment, randomUUID()])
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key) VALUES($1,'fulfillment.enqueue',$2,$3)", [randomUUID(), order, target])
@@ -135,7 +135,7 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     const plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'New branches regression' })).body
     return plan
   }
-  it('a new customer trial without tenant reserves three extras and enrollment links all pending branches', async () => {
+  it('enrollment links every pending branch of a new customer without a tenant', async () => {
     const plan = await publishTrialPlan()
     const customer = randomUUID()
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'New branches customer', 'Admin', `${customer}@example.test`])
@@ -144,6 +144,7 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     const { order } = await startTrial(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 3, requested_users: 3, requested_storage_mb: 0 }, principal: vendor })
     expect(order).toMatchObject({ kind: 'new', payment_state: 'not_required' })
     const quote = (await pool.query('SELECT payload FROM commercial_quotes WHERE id=$1', [order.charge_id])).rows[0].payload
+    await seedBranches(pool, order.subscription_id, { count: 3, free: 1, order: order.id })
     const pending = (await pool.query('SELECT id,name,billing,state,tenant_id FROM commercial_branches WHERE subscription_id=$1 ORDER BY name', [order.subscription_id])).rows
     expect(pending.map(({ id, ...branch }) => branch)).toEqual([
       { name: 'Branch 1', billing: 'free_extra', state: 'pending', tenant_id: null },

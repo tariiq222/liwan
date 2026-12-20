@@ -168,27 +168,3 @@ it('does not ask when the retry succeeds and the page moves to the new operation
   expect(navigateTo).toHaveBeenCalled()
   expect(seen).toEqual([false])
 })
-
-it('guards the change page while the order is being shaped and releases it once placed', async () => {
-  const plan = { id: 'plan1', name: 'Basic', trial_days: 0, prices: [{ cadence: { unit: 'month' as const, count: 1 } }], optional_bundle_revision_ids: [], included_bundle_revision_ids: [], included_users: 1, included_storage_mb: 1024 }
-  const customer = { id: 'c1', subscription: null }
-  const seen: unknown[] = []
-  const holder: { page?: Awaited<ReturnType<typeof mountPage>> } = {}
-  const api = { customer: vi.fn(async () => customer), subscription: vi.fn(async () => null), changeQuote: vi.fn(async () => ({ id: 'q1' })), placeOrder: vi.fn(async () => ({})) }
-  const catalog = { listPlans: vi.fn(async () => ({ items: [plan] })), listBundles: vi.fn(async () => ({ items: [] })) }
-  const navigateTo = vi.fn(async () => { seen.push((await guardOf(holder.page!))?.props.dirty) })
-  const page = await mountPage('customers/[id]/change.vue', {
-    ...subscriptions, ...commercial, cadenceLabel: () => '', crypto: { randomUUID: () => 'key' },
-    useRoute: () => ({ params: { id: 'c1' }, query: {} }), useVendorContext: () => ({ can: () => true }), useVendorSubscriptions: () => api, useVendorCommercial: () => catalog,
-    navigateTo, refreshNuxtData: vi.fn(),
-  })
-  mounted.push(page); holder.page = page
-  expect((await guardOf(page))?.props.dirty).toBe(false)
-  page.state.choosePlan('plan1')
-  expect((await guardOf(page))?.props.dirty).toBe(true)
-  page.state.cadence.value = commercial.cadenceKey(plan.prices[0]!.cadence)
-  await page.state.recompute()
-  await page.state.place()
-  expect(api.placeOrder).toHaveBeenCalled()
-  expect(seen).toEqual([false])
-})

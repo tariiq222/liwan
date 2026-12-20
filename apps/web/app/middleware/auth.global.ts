@@ -56,7 +56,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const fallback = appRootFallback(me.value, to.path)
   if (fallback) return navigateTo(fallback, { replace: true })
   if (!canReachPath(me.value, to.path)) {
-    // A page closed by the plan says so; only a missing permission asks the user to talk to their administrator.
+    // A page closed by the agreement says so; only a missing permission asks the user to talk to their administrator.
     throw createError({ statusCode: 403, statusMessage: $i18n.t('errors.forbidden'), data: { code: planDenialCode(me.value, to.path) ?? 'forbidden' } })
   }
 })

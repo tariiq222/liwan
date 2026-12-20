@@ -11,7 +11,7 @@ export function sellableApps<A extends Application>(release: ReleaseLike<A> | nu
   return release.applications.filter(app => app.id !== 'core' && app.sellable === true)
 }
 
-/** Bundle-style selections of the release applications whose booleans the entitlement opens. */
+/** The release applications the entitlement opens, with the boolean features it opens of each. */
 export function entitledSelections(release: ReleaseLike | null | undefined, features: FeatureMap | null | undefined): { app_id: string; feature_keys: string[] }[] {
   return sellableApps(release).flatMap((app) => {
     const keys = app.features.filter(f => f.kind === 'boolean' && features?.[f.key] === true).map(f => f.key)

@@ -22,7 +22,6 @@ describe('commercial-ui layer', () => {
     vi.stubGlobal('defineNuxtConfig', (config: unknown) => config)
     const { default: config } = await import('../nuxt.config') as { default: { extends: string[]; components: { path: string, prefix: string, pathPrefix: boolean }[] } }
     expect(config.extends).toEqual(['@liwan/ui'])
-    expect(config.components).toContainEqual(expect.objectContaining({ path: join(root, 'app/components/shared/commerce'), prefix: 'SharedCommerce', pathPrefix: false }))
     expect(config.components).toContainEqual(expect.objectContaining({ path: join(root, 'app/components/shared/data'), prefix: 'Shared', pathPrefix: false }))
   })
 

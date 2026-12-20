@@ -2,6 +2,7 @@ import { Pool } from 'pg'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { loadMigrations, migrate, transaction } from '../db.js'
+import { activateAgreement } from '../commercial/agreement-records.js'
 import { commercialHttp } from '../commercial/http.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { paymentTokenKeyring } from '../config.js'
@@ -48,6 +49,34 @@ export async function seedCharge(db: Pick<Pool, 'query'>, subscriptionId: string
   await db.query("INSERT INTO charges(id,customer_id,payload,digest) SELECT $1,customer_id,$3::jsonb||jsonb_build_object('customer_id',customer_id),$4 FROM subscriptions WHERE id=$2 ON CONFLICT(id) DO NOTHING", [id, subscriptionId, JSON.stringify(charge), digest])
   return id
 }
+/** The release every agreement and entitlement a test writes by hand names; the newest one, made when the database has none. */
+export async function seedRelease(db: Pick<Pool, 'query'>): Promise<string> {
+  const found = (await db.query('SELECT id FROM catalog_releases ORDER BY created_at DESC,id LIMIT 1')).rows[0]
+  if (found) return found.id
+  const entry = randomUUID(), id = randomUUID(), digest = 'c'.repeat(64)
+  await db.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published','{}',$3)", [entry, `seed-${entry}`, digest])
+  await db.query("INSERT INTO catalog_releases(id,catalog_version,source_digest,artifact_digest,applications,created_at) VALUES($1,$2,$3,$3,'[]','2020-01-01')", [id, `seed-${entry}`, digest])
+  return id
+}
+/** The agreement in force of a subscription whose revisions a test writes by hand: one for all of them, or one of its own in another `status`. */
+export async function seedAgreement(db: Pick<Pool, 'query'>, subscriptionId: string, { status = 'active', recurring_minor = 0 }: { status?: 'active' | 'issued'; recurring_minor?: number } = {}): Promise<string> {
+  const customer = (await db.query('SELECT customer_id FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0].customer_id
+  const found = (await db.query('SELECT id FROM agreements WHERE customer_id=$1 AND status=$2', [customer, status])).rows[0]
+  if (found) return found.id
+  const id = randomUUID()
+  await db.query(`INSERT INTO agreements(id,customer_id,version,origin,digest,catalog_release_id,users,storage_mb,extra_branches,trial_days,cadence_unit,cadence_count,term_months,recurring_minor,setup_fee_minor,currency,exponent,starts,status,issued_at)
+    VALUES($1,$2,(SELECT COALESCE(max(version),0)+1 FROM agreements WHERE customer_id=$2),'conversion',$3,$4,3,10240,0,0,'month',1,12,$5,0,'SAR',2,'now',$6,now())`, [id, customer, '0'.repeat(64), await seedRelease(db), recurring_minor, status])
+  return id
+}
+/** Puts the agreement of what a subscription runs in force, for a test that writes the delivery by hand. `id` is the subscription's or its customer's. */
+export async function settleAgreement(db: Pick<Pool, 'query'>, id: string): Promise<void> {
+  await activateAgreement(db, (await db.query('SELECT r.agreement_id FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE $1 IN (s.id,s.customer_id)', [id])).rows[0].agreement_id, 'payment_received')
+}
+/** Extra branches of a subscription, 'Branch 1' to `count`, the first `free` of them free: running, or waiting for the delivery of `order`. */
+export async function seedBranches(db: Pick<Pool, 'query'>, subscriptionId: string, { tenant = null, count, free, order = null }: { tenant?: string | null; count: number; free: number; order?: string | null }): Promise<void> {
+  await db.query(`INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id,order_id)
+    SELECT gen_random_uuid(),$1,$2,'Branch '||n,'extra',CASE WHEN n<=$4 THEN 'free_extra' ELSE 'paid' END,CASE WHEN $5::uuid IS NULL THEN 'active' ELSE 'pending' END,CASE WHEN $5::uuid IS NULL THEN 10+n END,$5 FROM generate_series(1,$3::int) n`, [subscriptionId, tenant, count, free, order])
+}
 /** The seeded plan every release since schema_025 has. */
 const SEEDED_PLAN = '00000000-0000-4000-8000-0000000000b1'
 /** What an order on schema_099 or older was sold on: its quote, stored, and the snapshot of the revision it made, on the newest seeded plan. `total` is due now and recurs; `quoted` and `sold` change what each of the two holds. */
@@ -60,7 +89,7 @@ export async function seedQuotedSale(db: Pick<Pool, 'query'>, sale: { customer: 
   const plan = (await db.query('SELECT id FROM plan_revisions WHERE plan_id=$1 AND available', [SEEDED_PLAN])).rows[0].id
   return { quote: id, snapshot: { quote_id: id, plan_revision_id: plan, bundle_revision_ids: [], terms_revision_id: null, extra_branch_count: 0, included_extra_branches: 0, cadence: monthly,
     period_start: start, period_end: end, term_start: start, term_end: '2027-12-01', pricing: { plan_revision_id: plan, bundle_revision_ids: [], base_minor: sale.total, bundle_minor: {}, paid_extra_branches: 0, branch_unit_minor: 0 },
-    entitlement: { modules: ['liwan_core'], features: { 'users.limit': 3 }, digest: 'b'.repeat(64), compiler_version: 1 }, ...sale.sold } }
+    entitlement: { catalog_release_id: await seedRelease(db), modules: ['liwan_core'], features: { 'users.limit': 3 }, digest: 'b'.repeat(64), compiler_version: 1 }, ...sale.sold } }
 }
 /** Brings a database that holds no card up to the schema of release `last` and no further, for what a later file changes. */
 export async function migrateThrough(pool: Pool, last: number) {

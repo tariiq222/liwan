@@ -5,14 +5,16 @@ import type { Pool } from 'pg'
 import type { IncomingHttpHeaders } from 'node:http'
 import { quoteRequestSchema, acceptQuoteRequestSchema, customerTermsRevisionSchema, invoiceExportSchema, invoiceStatusSchema, recordReturnedRefundRequestSchema, refundCreditNoteRequestSchema, releaseRefundHoldRequestSchema, voidRenewalInvoiceRequestSchema, tenantDeletionStateSchema, type Principal } from '@liwan/commercial-contracts'
 import { parseBody, need, needGrant, type CommercialInput } from './http.js'
-import { CommercialHttpError, digestOf } from './lifecycle.js'
+import { CommercialHttpError } from './lifecycle.js'
 import { appliedTermsOf, createCustomerTerms } from './customer-terms.js'
 import { buildQuote, createQuoteForCustomer } from './quotes.js'
 import { transaction } from '../db.js'
 import { getSubscription } from './subscriptions.js'
 import { cancelOrder, cancelOrderBodySchema } from './orders.js'
 import { acceptQuote } from './quote-orders.js'
-import { listCustomers, customerView } from './customers.js'
+import { createCustomer, listCustomers, customerView, parseCustomerCreate } from './customers.js'
+import { approveAgreement, createDraft, editDraft, getAgreement, issueAgreement, listAgreements, withdrawIssued } from './agreements.js'
+import { listGuidePrices, putGuidePrices } from './guide-prices.js'
 import { attention } from './attention.js'
 import { listClients } from './clients.js'
 import { listVendorInvoices, getVendorInvoice, getCustomerInvoice, recordInvoiceExport } from './invoices.js'
@@ -45,7 +47,7 @@ import { billingSettings, billingSettingsInputSchema, setBillingSettings } from 
 import { refundTopup, topupRefundBodySchema } from './ai-topup.js'
 import { aiBillingSettings } from './ai-ledger.js'
 import { setAiBillingSettings } from './ai-billing-settings.js'
-import { aiBillingSettingsInputSchema, dismissTransferClaimRequestSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
+import { agreementApproveRequestSchema, agreementDraftSchema, agreementEditSchema, agreementIssueRequestSchema, agreementListQuerySchema, agreementWithdrawRequestSchema, aiBillingSettingsInputSchema, guidePricePutSchema, dismissTransferClaimRequestSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
 
 /** The one route whose body is a file: http.ts reads it as bytes under the receipt limit. */
 export const RECEIPT_UPLOAD_PATH = /^\/v1\/commercial\/invoices\/([^/]+)\/receipts$/
@@ -67,25 +69,57 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
       return {status:200,data:await listCustomers(pool,url)}
     }
     if(m==='POST'){
-      // A new customer is the start of plan-based tenant creation: its first order provisions a tenant.
+      // A new customer is the start of tenant creation: its first deal provisions a tenant.
       need(input,'vendor.tenants.manage','vendor.subscriptions.manage')
-      const body=parseBody(input.raw,z.strictObject({name:z.string().trim().min(1).max(200),tenant_id:z.uuid().nullable().optional(),admin_name:z.string().trim().min(1).max(120).optional(),admin_login:z.email().max(100).optional(),request_id:z.uuid().optional()}))
-      const {request_id:requestId,...fields}=body
-      // A retried creation (double submit, lost response, replay) with the same request_id returns the
-      // original customer; the same id with a different body is an idempotency conflict, as for orders.
-      const digest=requestId?digestOf(fields):null
-      const r=await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login,creation_request_id,creation_digest) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (creation_request_id) DO NOTHING RETURNING *',[randomUUID(),fields.name,fields.tenant_id??null,fields.admin_name??null,fields.admin_login??null,requestId??null,digest])
-      if(r.rowCount)return {status:201,data:r.rows[0]}
-      const existing=(await pool.query('SELECT * FROM customers WHERE creation_request_id=$1',[requestId])).rows[0]
-      if(!existing||existing.creation_digest!==digest)throw new CommercialHttpError('idempotency_conflict',409)
-      return {status:200,data:existing}
+      const {customer,replay}=await createCustomer(pool,parseCustomerCreate(input.raw))
+      return {status:replay?200:201,data:customer}
     }
+  }
+  if(path==='/guide-prices'){
+    if(m==='GET'){need(input,'vendor.subscriptions.manage');return {status:200,data:await listGuidePrices(pool)}}
+    if(m==='PUT'){
+      need(input,'vendor.pricing.manage')
+      if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
+      return {status:200,data:await putGuidePrices(pool,parseBody(input.raw,guidePricePutSchema),principal.actor_id)}
+    }
+  }
+  if(path==='/agreements'){
+    need(input,'vendor.subscriptions.manage')
+    if(m==='GET'){
+      const query=agreementListQuerySchema.safeParse(Object.fromEntries(url.searchParams))
+      if(!query.success)throw new CommercialHttpError('invalid',422,String(query.error.issues[0]?.path[0]??'query'))
+      return {status:200,data:await listAgreements(pool,query.data)}
+    }
+    if(m==='POST'){
+      const body=parseBody(input.raw,agreementDraftSchema)
+      const owner=(await pool.query('SELECT tenant_id FROM customers WHERE id=$1',[body.customer_id])).rows[0]
+      if(!owner)throw new CommercialHttpError('not_found',404)
+      // The first deal of a customer without a tenant provisions one: that is tenant creation.
+      if(!owner.tenant_id)need(input,'vendor.tenants.manage')
+      return {status:201,data:await createDraft(pool,body,{account:input.actor,principal})}
+    }
+  }
+  const agreement=/^\/agreements\/([^/]+)(?:\/(issue|withdraw|approve))?$/.exec(path)
+  if(agreement){
+    const id=agreement[1]!,step=agreement[2]
+    need(input,step==='approve'?'vendor.deals.approve':'vendor.subscriptions.manage')
+    if(step==='approve'&&!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
+    const owner=z.uuid().safeParse(id).success?(await pool.query('SELECT c.tenant_id FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.id=$1',[id])).rows[0]:undefined
+    if(!owner)throw new CommercialHttpError('not_found',404)
+    if(m==='GET'&&!step)return {status:200,data:await getAgreement(pool,id)}
+    if(m==='POST'&&step==='approve')return {status:200,data:await approveAgreement(pool,id,parseBody(input.raw,agreementApproveRequestSchema),{account:input.actor,principal})}
+    if(m==='POST'&&step==='withdraw')return {status:200,data:await withdrawIssued(pool,id,parseBody(input.raw,agreementWithdrawRequestSchema),principal,runtime?.adapter??undefined)}
+    const writes=(m==='PATCH'&&!step)||(m==='POST'&&step==='issue')
+    if(writes&&!owner.tenant_id)need(input,'vendor.tenants.manage')
+    if(m==='PATCH'&&!step)return {status:200,data:await editDraft(pool,id,parseBody(input.raw,agreementEditSchema))}
+    if(m==='POST'&&step==='issue'){const answer=await issueAgreement(pool,id,parseBody(input.raw,agreementIssueRequestSchema),principal);return {status:answer.replay?200:201,data:answer}}
+    throw new CommercialHttpError('not_found',404)
   }
   if(path==='/attention'&&m==='GET'){
     need(input,'vendor.read')
     const customerId=url.searchParams.get('customer_id')
     if(customerId!==null&&!z.uuid().safeParse(customerId).success)throw new CommercialHttpError('invalid',422,'customer_id')
-    return {status:200,data:await attention(pool,input.capabilities.includes('vendor.billing.manage'),customerId)}
+    return {status:200,data:await attention(pool,input.capabilities.includes('vendor.billing.manage'),customerId,input.capabilities.includes('vendor.deals.approve'))}
   }
   if(path==='/clients'&&m==='GET'){need(input,'vendor.read');return {status:200,data:await listClients(pool,url)}}
   // Workspace deletions are asked and confirmed only by the customer; the vendor sees every request and can withdraw one on the customer's behalf.

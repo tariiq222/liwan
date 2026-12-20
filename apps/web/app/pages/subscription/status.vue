@@ -92,7 +92,7 @@ definePageMeta({ middleware: 'customer-commercial' })
 </script>
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('subscription.status.title')" back-to="/subscription" />
+    <SharedPageHeader :title="t('subscription.status.title')" back-to="/subscription" :back-label="t('settings.sections.billing.subscription')" />
     <SharedForbiddenState v-if="!allowed" />
     <SharedPageState v-else :loading="pending && !loaded" :error="error" @retry="refresh">
       <SharedRecordSection variant="panel" :title="t('subscription.status.order')">

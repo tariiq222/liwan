@@ -23,12 +23,12 @@ const route = useRoute()
 const status = computed(() => props.error.statusCode)
 const forbidden = computed(() => status.value === 403)
 const notFound = computed(() => status.value === 404)
-// A page the plan closes (not included, or read-only) is not a permission problem: it names the plan.
+// A page the agreement closes (not included, or read-only) is not a permission problem: it names the agreement.
 const planCode = computed(() => {
   const code = (props.error.data as { code?: unknown } | undefined)?.code
   return forbidden.value && (code === 'feature_not_included' || code === 'tenant_read_only') ? code : null
 })
-// A section the company switched off in its own settings is not a plan or permission problem: it says so and points the manager to the switch.
+// A section the company switched off in its own settings is not an agreement or permission problem: it says so and points the manager to the switch.
 const sectionDisabled = computed(() => {
   const code = (props.error.data as { code?: unknown } | undefined)?.code
   return forbidden.value && code === 'section_disabled' && me.value ? disabledSectionForPath(me.value, route.path) : null

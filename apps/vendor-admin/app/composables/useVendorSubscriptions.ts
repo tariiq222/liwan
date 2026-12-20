@@ -1,6 +1,5 @@
 import { commercialFailure } from '@/utils/vendorCommercial'
-import { normalizeQuoteResponse, withoutDraftTerms } from '@/utils/vendorSubscriptions'
-import type { Attention, PaymentReceipt, TransferRejectionReason, ProcessLogList, RecordedTransferRequest, RecordedTransferResult, TransferReviewRequest, TransferReviewResult, TenantDeletionRequest, TenantDeletionRun, Adjustment, BranchSummary, ClientList, Quote, SubscriptionView, UsageSnapshot, CustomerTermsRevision, Order, PaymentAttempt, VoidRenewalOutcome, CustomerInvoice, InvoiceExport, ReturnedRefundResolution } from '@liwan/commercial-contracts'
+import type { Attention, PaymentReceipt, TransferRejectionReason, ProcessLogList, RecordedTransferRequest, RecordedTransferResult, TransferReviewRequest, TransferReviewResult, TenantDeletionRequest, TenantDeletionRun, Adjustment, BranchSummary, ClientList, CustomerCreate, SubscriptionView, UsageSnapshot, Order, PaymentAttempt, VoidRenewalOutcome, CustomerInvoice, InvoiceExport, ReturnedRefundResolution } from '@liwan/commercial-contracts'
 import type { AdminLoginChange, AdminLoginPreview, StuckRefundResult, VendorCustomer, VendorInvoice, VendorInvoiceList } from '@/utils/vendorSubscriptions'
 
 /** Typed access to the vendor customer / subscription / invoice endpoints (proxy /api/vendor/v1 → /v1). Totals and prices always come from the server. */
@@ -9,7 +8,7 @@ export function useVendorSubscriptions() {
   const seg = encodeURIComponent
   return {
     listClients: (query: Record<string, unknown>) => request<ClientList>('commercial/clients', { query }),
-    createCustomer: (body: { name: string; tenant_id?: string; admin_name?: string; admin_login?: string; request_id?: string }) => request<VendorCustomer>('commercial/customers', { method: 'POST', body }),
+    createCustomer: (body: CustomerCreate) => request<VendorCustomer>('commercial/customers', { method: 'POST', body }),
     customer: async (id: string) => {
       try { return await request<VendorCustomer>(`commercial/customers/${seg(id)}`) }
       catch (cause) { if (commercialFailure(cause).status === 404) return null; throw cause }
@@ -55,18 +54,6 @@ export function useVendorSubscriptions() {
     dismissTransferClaim: (invoiceId: string, reason_code: TransferRejectionReason) => request<{ invoice_id: string }>(`commercial/invoices/${seg(invoiceId)}/transfer-claim/dismiss`, { method: 'POST', body: { reason_code } }),
     /** The steps of one customer's payments, newest first, 25 a page. */
     processLog: (customerId: string, page: number) => request<ProcessLogList>(`commercial/customers/${seg(customerId)}/process-log`, { query: { page: page > 1 ? page : undefined } }),
-    saveTerms: (body: unknown) => request<CustomerTermsRevision>('commercial/customer-terms', { method: 'POST', body }),
-    /** Draft `terms` bodies return a preview only (never persisted, never acceptable). */
-    customerQuote: async (body: Record<string, unknown>) => normalizeQuoteResponse<Quote>(await request<unknown>('commercial/customer-quotes', { method: 'POST', body })),
-    /** Real quote for a subscription change: never sends draft terms; rejects preview responses. */
-    changeQuote: async (body: Record<string, unknown>) => {
-      const r = normalizeQuoteResponse<Quote>(await request<unknown>('commercial/customer-quotes', { method: 'POST', body: withoutDraftTerms(body) }))
-      if (r.preview) throw Object.assign(new Error('preview_quote'), { code: 'preview_quote' })
-      return r.quote
-    },
-    placeOrder: (body: { quote_id: string; expected_subscription_revision: number; idempotency_key: string }) => request<Order>('commercial/orders', { method: 'POST', body }),
-    /** Starts the customer's trial; for a customer with no workspace yet its order provisions one. */
-    startTrial: (customerId: string, body: Record<string, unknown>) => request<{ order: Order; subscription: SubscriptionView }>(`commercial/customers/${seg(customerId)}/trial`, { method: 'POST', body }),
     extendTrial: (id: string, body: { days: number; reason: string }) => request<{ customer_id: string; trial_ends_at: string }>(`commercial/trials/${seg(id)}/extend`, { method: 'POST', body }),
     /** Stops the workspace now (users are refused at sign-in); a payment does not lift it, only `resumeSubscription` does. */
     suspendSubscription: (id: string, reason: string) => request<SubscriptionView>(`commercial/subscriptions/${seg(id)}/suspend`, { method: 'POST', body: { reason: reason.trim() } }),

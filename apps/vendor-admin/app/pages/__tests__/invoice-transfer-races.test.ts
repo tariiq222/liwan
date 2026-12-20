@@ -70,7 +70,7 @@ describe('a block that disappears takes its draft with it, and leaves its refusa
     page.state.openReview('approve')
     api.reviewTransfer.mockImplementation(async () => { state.current = { ...base, status: 'paid', transfer_review: review({ state: 'approved', reviewed_by: 'account:7' }) }; throw refuse('transfer_not_pending_review') })
     await page.state.reviewTransfer()
-    expect(page.state.reviewFailure.value).toBe('vendor.pricing.errors.transfer_not_pending_review')
+    expect(page.state.reviewFailure.value).toBe('vendor.commercialErrors.transfer_not_pending_review')
     expect(page.state.reviewMode.value).toBeNull()
     expect(page.state.reviewAccess.value.kind).toBe('hidden')
     // The refusal is outside the review block, so it is still on screen though the block no longer offers a decision.
@@ -80,7 +80,7 @@ describe('a block that disappears takes its draft with it, and leaves its refusa
 
   it('a refused recording under a review that began meanwhile still says why, with its block gone', async () => {
     const { page, state, reload } = await mountInvoice({ ...base, status: 'issued' })
-    page.state.recordFailure.value = 'vendor.pricing.errors.transfer_review_pending'
+    page.state.recordFailure.value = 'vendor.commercialErrors.transfer_review_pending'
     state.current = { ...base, status: 'issued', transfer_review: review({ activated: false }) }
     await reload()
     expect(page.state.showRecordTransfer.value).toBe(false)

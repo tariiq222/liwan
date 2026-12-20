@@ -7,7 +7,7 @@ import { creditedMinorSql } from '../commercial/refund-credit.js'
 import { processRefundOutbox, requestInvoiceRefund } from '../commercial/settlements.js'
 import { enqueueOutbox } from '../commercial/outbox.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
-import { setup, url, seedCharge } from './commercial-helpers.js'
+import { setup, url, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const DUPLICATE_TEXT = 'duplicate payment — manual review'
@@ -24,7 +24,7 @@ suite('the kind of a credit note is its typed cause, never its wording (AUDIT-04
     await transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Cause test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', await seedCharge(c, sub)])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, sub, '{}', await seedCharge(c, sub), await seedAgreement(c, sub)])
       await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'fixture',11500,'SAR',2)`, [order, customer, sub, await seedCharge(c, sub), revision, randomUUID()])
       await c.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)

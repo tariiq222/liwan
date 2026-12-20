@@ -102,8 +102,8 @@ export async function cancelNow(pool: Pool, input: { subscription_id: string; ac
   return getSubscription(pool, sub.customer_id)
 }
 
-/** What makes the next run end a cancelled subscription instead of this one: finance finishes first. */
-const END_LATER = 'transfer_review_pending'
+/** What makes the next run end a cancelled subscription instead of this one: a transfer is settled first. */
+const END_LATER = ['transfer_review_pending', 'transfer_claimed']
 
 /**
  * Ends every cancelled subscription whose paid period is over (its renewal date is reached), unpaid and vendor-suspended ones included. One whose
@@ -125,7 +125,7 @@ export async function processCancellations(pool: Pool, input: { now: Date; subsc
           || (await client.query(`SELECT ${usedPeriodUnpaidSql('$1::uuid')} AS owed`, [id])).rows[0].owed) return
         await endSubscriptionOn(client, sub, { cause: 'period_end', by: sub.cancel_requested_by, actor: 'system:billing', reason: sub.cancel_reason ?? '', now: input.now })
       })
-    } catch (error) { if ((error as { code?: string }).code !== END_LATER) failures.push(error) }
+    } catch (error) { if (!END_LATER.includes((error as { code?: string }).code ?? '')) failures.push(error) }
   }
   if (failures.length) throw failures[0]
   return due.length

@@ -59,7 +59,7 @@ const SYSTEM: SettingsPage = {
 const BILLING: SettingsPage = {
   id: 'billing', labelKey: 'settings.sections.billing.title', icon: 'i-lucide-wallet', to: '/subscription', within: '/subscription',
   parts: [
-    { id: 'subscription', labelKey: 'settings.sections.billing.package', icon: 'i-lucide-credit-card', capability: 'subscription.read', to: '/subscription' },
+    { id: 'subscription', labelKey: 'settings.sections.billing.subscription', icon: 'i-lucide-credit-card', capability: 'subscription.read', to: '/subscription' },
     { id: 'subscription-status', labelKey: 'settings.sections.billing.status', icon: 'i-lucide-activity', capability: 'subscription.read', to: '/subscription/status' },
     { id: 'subscription-branches', labelKey: 'settings.sections.billing.branches', icon: 'i-lucide-git-branch', capability: 'subscription.read', to: '/subscription/branches' },
     { id: 'subscription-invoices', labelKey: 'settings.sections.billing.invoices', icon: 'i-lucide-receipt', capability: 'billing.read', to: '/subscription/invoices' },

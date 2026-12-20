@@ -12,6 +12,7 @@ import { paymentUnderReviewSql } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { logText } from '../log-text.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
+import { withdrawAgreementOf } from './agreement-records.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
 
 const RETRY_MINUTES = [5, 15, 60]
@@ -145,8 +146,10 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         const { effect, jobId, job } = await deliveryOf(client, order.id)
         if (jobId && (!job || ['running','queued','verified'].includes(job.state))) return
         const delivery = matchingJob(order, subscription, effect, job)
-        const currentTarget = subscription.target_revision_id === order.target_revision_id
-          || order.kind === 'renewal' && subscription.applied_revision_id === order.target_revision_id
+        // Nothing is delivered to a subscription that ended: what it paid for and did not get goes back.
+        const ended = subscription.state === 'cancelled'
+        const currentTarget = !ended && (subscription.target_revision_id === order.target_revision_id
+          || order.kind === 'renewal' && subscription.applied_revision_id === order.target_revision_id)
         // The operator repaired the quarantine: a first trial blocked on it rejoins the retries instead of waiting for a re-queue by hand.
         const repaired = currentTarget && isFirstTrial(order) && order.fulfillment_failure_code === PROVISION_STUCK && withinFirstTrialWindow(order, now)
           && (await client.query(`SELECT 1 FROM shared_onboardings o LEFT JOIN shared_jobs j ON j.id=o.job_id
@@ -166,12 +169,13 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
           await deferRecovery(client, order.id, now)
           return
         }
-        if (job && (!delivery || !provenPreWrite(job, delivery))) {
+        if (!ended && job && (!delivery || !provenPreWrite(job, delivery))) {
           if (delivery) await queueSameDelivery(client, order, job, delivery, now, currentTarget)
           else await deferRecovery(client, order.id, now)
           return
         }
-        if (order.payment_state === 'not_required') {
+        const paid = order.payment_state === 'paid'
+        if (!paid && !ended) {
           // Nothing was paid, so nothing is refunded; the customer was promised the change, so it is not dropped out of sight either.
           await deferRecovery(client, order.id, now)
           return
@@ -184,13 +188,16 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         if (job?.state === 'needs_intervention') await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
         await markTopupRefunded(client, order.id, 'system', 'fulfillment not delivered')
         await recordFulfillmentFailure(client, { order_id: order.id, reason: order.fulfillment_failure_code ?? 'fulfillment_not_delivered', actor: 'commercial-fulfillment' })
-        await client.query("UPDATE orders SET payment_state='refund_pending' WHERE id=$1", [order.id])
-        await enqueueOutbox(client, { kind: 'reconcile.refund', aggregate_id: order.id, dedupe_key: 'fulfillment-undelivered',
-          payload: { attempt_id: order.paid_attempt_id, automatic: true } })
+        if (paid) {
+          await client.query("UPDATE orders SET payment_state='refund_pending' WHERE id=$1", [order.id])
+          await enqueueOutbox(client, { kind: 'reconcile.refund', aggregate_id: order.id, dedupe_key: 'fulfillment-undelivered',
+            payload: { attempt_id: order.paid_attempt_id, automatic: true } })
+        }
         // The renewal period this order was to buy is not bought: free it so the next run invoices it again.
         await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
         await client.query("UPDATE orders SET fulfillment_state='failed',cancelled=true,fulfillment_retry_at=NULL WHERE id=$1", [order.id])
         await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [subscription.id, order.target_revision_id])
+        await withdrawAgreementOf(client, order.target_revision_id, { actor: 'commercial-fulfillment', reason: 'vendor_decision' })
         // Reservations for failed add/restore orders must not consume capacity after release.
         await client.query(`UPDATE commercial_branches SET state=CASE WHEN odoo_company_id IS NULL THEN 'failed' ELSE 'archived' END,
           archived_at=CASE WHEN odoo_company_id IS NULL THEN NULL ELSE now() END WHERE order_id=$1 AND state='pending'`, [order.id])

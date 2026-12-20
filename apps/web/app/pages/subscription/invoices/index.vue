@@ -27,7 +27,7 @@ const columns = computed<TableColumn<(typeof items.value)[number]>[]>(() => [
 ])
 </script>
 <template>
-<SharedListPage :title="t('subscription.invoices.title')" back-to="/subscription">
+<SharedListPage :title="t('subscription.invoices.title')" back-to="/subscription" :back-label="t('settings.sections.billing.subscription')">
 
 <SharedForbiddenState v-if="!allowed" />
 <SharedListCard v-if="allowed">

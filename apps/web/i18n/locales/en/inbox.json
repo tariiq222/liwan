@@ -477,7 +477,7 @@
           "least_open": "New conversations go to the member with the fewest open conversations."
         },
         "firstResponse": "First-response alert (minutes)",
-        "automationLocked": "Your plan does not include message automation, so this setting has no effect. You can only turn it off or keep its current value.",
+        "automationLocked": "Your agreement does not include message automation, so this setting has no effect. You can only turn it off or keep its current value.",
         "firstResponseHint": "The assignee is notified when a customer has waited this long without a reply. 0 turns the alert off.",
         "firstResponseOff": "Off",
         "reportRetention": "Report history retention (months)",
@@ -2023,8 +2023,8 @@
         "payment": "Fix the payment method in your Meta account, then resume.",
         "token": "Renew the access token in the channel settings, then resume.",
         "channel_disabled": "Reconnect the channel, then resume.",
-        "messages_limit": "The limit renews next month or with a plan upgrade.",
-        "recipients_limit": "The limit renews next month or with a plan upgrade."
+        "messages_limit": "The limit renews next month or when your agreement raises it.",
+        "recipients_limit": "The limit renews next month or when your agreement raises it."
       },
       "waiting": {
         "schedule": "Waiting for the scheduled start",

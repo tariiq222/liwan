@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, setup, client, money, monthly } from './commercial-helpers.js'
+import { seedBranches, url, setup, client, money, monthly } from './commercial-helpers.js'
 import { cancelOrder } from '../commercial/orders.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
 import { getSubscription } from '../commercial/subscriptions.js'
@@ -158,9 +158,10 @@ suite('commercial B1 atomic orders', () => {
     await expect(routesB(pool, { method:'POST',pathname,raw:JSON.stringify(body),issuer:'commercial-test',actor:7,capabilities:vendor.capabilities,stepUpFresh:true }, new URL(pathname, 'http://localhost')))
       .rejects.toMatchObject({status:422,code:'reason_required'})
   })
-  it('releases only canceled-order pending extra branch reservations and permits the same names again', async () => {
+  it('releases only the pending extra branches of a canceled order', async () => {
     const id = await customer(), req = { ...request(), requested_extra_branches: 2 }
     const first = await acceptQuote(pool, accept(await createQuoteForCustomer(pool, {customer_id:id,request:req})), vendor)
+    await seedBranches(pool, first.order.subscription_id, { count: 2, free: 1, order: first.order.id })
     const hq = randomUUID(), active = randomUUID()
     // Unrelated applied resources must survive even if an inconsistent legacy row
     // associates them with this order. Only unfulfilled extra reservations release.
@@ -173,12 +174,6 @@ suite('commercial B1 atomic orders', () => {
     expect(old.rows.find(r => r.id === hq)?.state).toBe('active')
     expect(old.rows.find(r => r.id === active)?.archived_at).toBeNull()
     expect(await listBranches(pool, first.order.subscription_id)).toMatchObject({free_extra_used:0,paid:0})
-    const view = await getSubscription(pool, id)
-    const fresh = await createQuoteForCustomer(pool, {customer_id:id,request:{...req,subscription_id:view.id,expected_subscription_revision:view.revision}})
-    const replacement = await acceptQuote(pool, accept(fresh), vendor)
-    expect(replacement.order.kind).toBe('new')
-    expect(await listBranches(pool, view.id)).toMatchObject({free_extra_used:1,paid:1})
-    expect((await pool.query("SELECT name,state FROM commercial_branches WHERE order_id=$1 ORDER BY name", [replacement.order.id])).rows).toEqual([{name:'Branch 1',state:'pending'},{name:'Branch 2',state:'pending'}])
   })
   it('persists the full-cycle price baseline for a replacement initial order', async () => {
     const id = await customer(), first = await acceptQuote(pool, accept(await createQuoteForCustomer(pool, {customer_id:id,request:request()})), vendor)
@@ -281,6 +276,7 @@ describe('order cancellation provider uncertainty', () => {
       if (sql.startsWith('SELECT o.*,EXISTS (SELECT 1 FROM orders r')) return { rows:[order], rowCount:1 }
       if (sql.startsWith('SELECT s.id,s.customer_id,s.state,s.grace_ends_at')) return { rows:[{ id:'subscription', customer_id:'customer', state:'pending', grace_ends_at:null, never_paid:false }], rowCount:1 } // dunning never moved it
       if (sql.startsWith('SELECT 1 FROM invoices')) return { rows:[], rowCount:0 } // no transfer waits for finance
+      if (sql.startsWith('SELECT 1 FROM unnest')) return { rows:[], rowCount:0 } // the customer says nothing about a transfer
       if (sql.startsWith('SELECT * FROM payment_attempts')) {
         if (transactions === 2 && failSecond) throw failSecond
         const found = sql.includes('status = ANY') ? rows.filter(r => params[1].includes(r.status)) : rows
@@ -292,6 +288,7 @@ describe('order cancellation provider uncertainty', () => {
         if (sql.startsWith('UPDATE payment_attempts SET status=\'canceled\'')) for (const r of rows) if (params[0].includes(r.id) && r.status === 'unknown') r.status = 'canceled'
         return { rows:[order],rowCount:1 }
       }
+      if (sql.startsWith('SELECT a.*,a.end_date::text')) return { rows:[], rowCount:0 } // no agreement waits on it
       throw Error('Unexpected query: '+sql)
     } }
     const pool = { connect:async()=>client } as unknown as Pool

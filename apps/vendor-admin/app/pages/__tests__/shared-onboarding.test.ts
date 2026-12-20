@@ -9,47 +9,15 @@ const detail = ['app/components/vendor/WorkspacePanel.vue', 'app/composables/use
 const ready: SharedTenantProgress = { tenant_id: 'tenant', job_id: 'job', status: 'active', host: 'tenant.liwan.test', admin_login: 'admin@example.test', stage: 'active', error_code: null }
 
 describe('shared tenant onboarding browser contract', () => {
-  it('creates a shared tenant from a plan (customer, quote, order) and retains dedicated registration', () => {
-    expect(form).toContain('sharedOnboardingEnabled: sharedEnabled')
+  it('sells to a shared customer by agreement and keeps the dedicated registration', () => {
     expect(form).toContain('sharedEnabled.value ? Promise.resolve({ items: [], total: 0 })')
-    // Shared onboarding picks a plan, not a catalog version, so it does not read the versions at all.
+    // A shared customer is sold a deal, not an installed catalog version, so the versions are not read at all.
     expect(form).toContain('useVendorCatalogVersions().load(!sharedEnabled.value)')
     for (const field of ['mode', 'hosting', 'target']) expect(form).toContain(`<UFormField :label="t('vendor.tenants.fields.${field}')"`)
-    // Identity fields lock once the customer exists so a retry never diverges from it.
-    expect((form.match(/:disabled="Boolean\(createdCustomer\)"/g) ?? []).length).toBe(3)
-    expect(form).toContain('subscriptions.createCustomer(planTenantCustomerBody(form, creationRequestId.value))')
-    expect(form).toContain('planTenantQuoteBody(createdCustomer.value, selectedPlan.value, selectedCadence.value)')
-    expect(form).toContain('subscriptions.placeOrder(')
-    // A4: a vendor-added customer never starts a trial, so no trial path exists here at all.
-    expect(form).not.toContain('subscriptions.startTrial')
-    expect(form).not.toContain('plan-trial')
-    expect(form).toContain("const startablePlans = computed(() => (plans.value ?? []).filter(p => p.trial_days === 0 && p.audience.kind === 'public'))")
-    // Every offered plan places its first order, free or paid, and the onboarding is an optional extra on it.
-    expect(form).toContain('await subscriptions.placeOrder({')
-    expect(form).toContain('data-testid="onboarding-choice"')
-    expect(form).toContain('admin_login')
-    expect(form).toContain('startablePlans.map(p => ({ label: p.name, value: p.id }))')
     expect(form).toContain("request<{ id: string }>('tenants'")
-    expect(form).toContain('<SharedUnsavedChanges :dirty="dirty"')
-    expect(form).toContain("can('vendor.tenants.manage')")
-    expect(form).toContain("can('vendor.subscriptions.manage')")
-  })
-
-  it('reuses the created customer when a later step fails, so a retry creates no duplicate', () => {
-    expect(form).toContain('createdCustomer.value ??= (await subscriptions.createCustomer(planTenantCustomerBody(form, creationRequestId.value))).id')
-    // A lost create response is retried with the same server-side request id.
-    expect(form).toContain('creationRequestId.value ??= crypto.randomUUID()')
-  })
-
-  it('stops the form before any write when the catalog has no release, so no empty customer is left behind', () => {
-    expect(form).toContain("commercial.releases()")
-    expect(form).toContain('const noRelease = computed(() => sharedEnabled.value && releases.value !== null && releases.value !== undefined && releases.value.length === 0)')
-    expect(form).toContain(`<UAlert v-if="noRelease" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('vendor.customers.newPage.noRelease')" :description="t('vendor.customers.newPage.noReleaseHint')" />`)
-    expect(form).toContain(':disabled="!hydrated || busy || noRelease ||')
     for (const locale of ['ar', 'en']) {
       const strings = JSON.parse(readFileSync(resolve(webRoot, `i18n/locales/${locale}/vendor.json`), 'utf8')).vendor.customers.newPage
-      expect(strings.noRelease).toBeTruthy()
-      expect(strings.noReleaseHint).toBeTruthy()
+      expect(strings.noRelease).toBeTruthy(); expect(strings.noReleaseHint).toBeTruthy()
     }
   })
 

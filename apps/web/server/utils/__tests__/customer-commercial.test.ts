@@ -120,6 +120,21 @@ describe('customer commercial BFF', () => {
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw).toHaveBeenCalledOnce()
   })
+  it('forwards GET agreement to a plain reader and to a read-only account, and takes no write on it', async () => {
+    const reader = setup({ method: 'GET', url: 'https://acme.example/api/commercial/v1/agreement', caps: ['access.users.read'] })
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(reader.mock.calls[0]?.[0]).toBe('https://control.example/v1/customer/agreement')
+    const readOnly = setup({ method: 'GET', url: 'https://acme.example/api/commercial/v1/agreement' })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(readOnly).toHaveBeenCalledOnce()
+    const none = setup({ method: 'GET', url: 'https://acme.example/api/commercial/v1/agreement', caps: ['pmo.tasks.read'] })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403 })
+    expect(none).not.toHaveBeenCalled()
+    const write = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/agreement', body: '{}' })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404 })
+    expect(write).not.toHaveBeenCalled()
+  })
   it('keeps the control-plane refusal code on a 409', async () => {
     const raw = setup({ url: 'https://acme.example/api/commercial/v1/branches', method: 'POST', body: '{}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
@@ -189,6 +204,10 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfers')).toBeNull()
     // 'invoices/bank-transfer' is indistinguishable from an invoice id named bank-transfer, and answers 404 upstream.
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfer/x')).toBeNull()
+    // The agreement in force is a read for whoever reads the subscription; it takes no write and no other method.
+    expect(customerRoute('GET', 'agreement')).toEqual({ upstream: '/v1/customer/agreement', needs: ['subscription.read'] })
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(customerRoute(method, 'agreement'), method).toBeNull()
+    expect(customerRoute('GET', 'agreement/1')).toBeNull(); expect(customerRoute('GET', 'agreements')).toBeNull()
     // A customer changes the branches its agreement covers; the control plane refuses a place beyond it (403 self_change_disabled).
     expect(customerRoute('POST', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: ['branches.manage', 'subscription.manage'] })
     expect(customerRoute('GET', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: ['subscription.read'] })

@@ -12,6 +12,7 @@ import { CommercialHttpError } from './lifecycle.js'
 import { assertNoCustomerIdentity, parseCustomerPrincipal, requireCapability } from './authorization.js'
 import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
+import { customerAgreements } from './agreements.js'
 import { getSubscription } from './subscriptions.js'
 import { replacesHeldSql } from './invoice-due.js'
 import { cancelOrder, cancelOrderBodySchema, customerMayCancel, customerOrderStatusView } from './orders.js'
@@ -102,6 +103,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
   if(input.raw) { let body:unknown; try{body=JSON.parse(input.raw)}catch{throw new CommercialHttpError('invalid',400,'body')} assertNoCustomerIdentity(body) }
   const path=url.pathname.slice('/v1/customer'.length),m=input.method,customerId=principal.customer_id!
   if (m==='GET' && path==='/subscription') {requireCapability(principal,'subscription.read');return {status:200,data:await getSubscription(pool,customerId)}}
+  if (m==='GET' && path==='/agreement') {requireCapability(principal,'subscription.read');return {status:200,data:await customerAgreements(pool,customerId)}}
   // From `deleting` on nothing the customer does may create or change anything but its own card removal: no order, quote, payment, saved card, branch, plan change, top-up,
   // auto-renew or resume. One predicate for every route; the database refuses the same creations again for the paths that do not come through here.
   if (m!=='GET' && !/^\/deletion(?:\/|$)/.test(path) && !/^\/payment-methods\/[^/]+\/remove$/.test(path)) await assertCustomerNotRetiring(pool,customerId)

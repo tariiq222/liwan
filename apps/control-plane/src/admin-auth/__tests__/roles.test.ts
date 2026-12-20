@@ -11,7 +11,9 @@ describe('roles', () => {
     expect(capabilitiesFor(['product'])).toEqual(['vendor.catalog.manage','vendor.pricing.manage','vendor.read'])
     expect(capabilitiesFor(['operations'])).toEqual(['vendor.operations.run','vendor.read'])
     expect(capabilitiesFor(['support'])).toEqual(['vendor.audit.read','vendor.read'])
-    expect(capabilitiesFor(['owner'])).toHaveLength(12)
+    expect(capabilitiesFor(['owner'])).toHaveLength(13)
+    expect(rolesGranting('vendor.deals.approve')).toEqual(['owner'])  // sales never approves a deal under the floor
+    expect(STEP_UP_CAPABILITIES).toContain('vendor.deals.approve')
     expect(rolesGranting('vendor.ai.manage')).toEqual(['owner'])  // the platform AI provider holds a key: the owner only, by default
     expect(STEP_UP_CAPABILITIES).toContain('vendor.ai.manage')
     expect(capabilitiesFor(['finance','sales_manager'])).toEqual(['vendor.billing.manage','vendor.invoices.read','vendor.leads.manage','vendor.read','vendor.subscriptions.manage','vendor.tenants.manage'])

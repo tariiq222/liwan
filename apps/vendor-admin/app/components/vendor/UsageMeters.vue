@@ -19,7 +19,7 @@ const rows = computed(() => (props.usage?.metrics ?? []).map(m => ({ m, view: us
       <ul class="grid gap-3 sm:grid-cols-2">
         <li v-for="{ m, view } in rows" :key="m.key" class="rounded-control p-3 ring ring-default" data-testid="usage-meter">
           <p class="text-sm text-muted">{{ usageMetricLabel(m, t, te) }}</p>
-          <p v-if="view.available" class="font-semibold tabular-nums">{{ fmt(m.unit, view.used as number) }} <span class="font-normal text-muted">/ {{ m.limit === null ? t('vendor.pricing.limit.unlimited') : fmt(m.unit, m.limit) }}</span></p>
+          <p v-if="view.available" class="font-semibold tabular-nums">{{ fmt(m.unit, view.used as number) }} <span class="font-normal text-muted">/ {{ m.limit === null ? t('vendor.entitlement.limit.unlimited') : fmt(m.unit, m.limit) }}</span></p>
           <p v-else class="font-medium text-warning-800 dark:text-warning">{{ t('vendor.customers.usage.unavailable') }}<span v-if="m.reason" class="ms-1 text-xs font-normal text-muted">({{ t(`vendor.customers.usage.reasons.${m.reason}`) }})</span></p>
           <UProgress v-if="view.ratio !== null" :model-value="Math.round(view.ratio * 100)" size="xs" class="mt-2" />
         </li>

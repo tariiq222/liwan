@@ -276,7 +276,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
   it('opens no new paid period for a tenant whose deletion is confirmed, and says plainly when the renewal could not be stopped', async () => {
     const renewalDay = async (f: { subscription: string }) => (await pool.query('SELECT renewal_at::text AS on FROM subscriptions WHERE id=$1', [f.subscription])).rows[0].on as string
     const generate = (day: string) => generateRenewals(pool, { now: new Date(`${day}T09:00:00Z`), returnOrigin: origin })
-    const renewalsOf = async (f: { subscription: string }) => (await pool.query("SELECT count(*)::int AS n FROM renewals WHERE subscription_id=$1 AND status<>'superseded'", [f.subscription])).rows[0].n
+    const renewalsOf = async (f: { subscription: string }) => (await pool.query("SELECT count(*)::int AS n FROM renewals r JOIN orders o ON o.id=r.order_id WHERE r.subscription_id=$1 AND r.status<>'superseded' AND o.kind='renewal'", [f.subscription])).rows[0].n
     // A past-due tenant cannot have its renewal cancelled: the deletion is accepted, the renewal still is not generated.
     const blocked = await paidCustomer()
     const control = await paidCustomer()

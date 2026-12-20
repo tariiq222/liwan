@@ -2,16 +2,17 @@ import { z } from 'zod'
 
 /** The vendor "today" list: concrete things that need the vendor's action, most urgent first. */
 export const ATTENTION_LIMIT = 20
-export const attentionKinds = ['past_due', 'refund_rejected', 'refund_not_sent', 'refund_unrecorded', 'bank_transfer_claimed', 'transfer_review_pending', 'billing_blocked', 'renewal_failed', 'trial_end_overdue', 'suspension_undelivered', 'resume_undelivered', 'stalled_activation', 'onboarding_needs_intervention', 'invitation_failed', 'notice_failed', 'alert_failed', 'operation_failed', 'shared_operation_failed', 'setup_required', 'renewal_missed', 'renewal_soon', 'tenant_deletion_due', 'tenant_deletion_stuck', 'form_payment_review', 'service_down'] as const
+export const attentionKinds = ['past_due', 'refund_rejected', 'refund_not_sent', 'refund_unrecorded', 'bank_transfer_claimed', 'transfer_review_pending', 'billing_blocked', 'renewal_failed', 'agreement_approval', 'agreement_deferred', 'trial_end_overdue', 'suspension_undelivered', 'resume_undelivered', 'stalled_activation', 'onboarding_needs_intervention', 'invitation_failed', 'notice_failed', 'alert_failed', 'operation_failed', 'shared_operation_failed', 'setup_required', 'renewal_missed', 'renewal_soon', 'tenant_deletion_due', 'tenant_deletion_stuck', 'form_payment_review', 'service_down'] as const
 export const attentionKindSchema = z.enum(attentionKinds)
 
-/** `detail` is the machine reason (or number of failed status deliveries; for `service_down` the state, `stale` or `unavailable`, and `name` is the component); `since` starts the condition. */
+/** `detail` is the machine reason (or number of failed status deliveries; for `service_down` the state, `stale` or `unavailable`, and `name` is the component; for `agreement_deferred` the limit a scheduled agreement no longer fits, as `<limit key> <used>/<agreed>`); `agreement_id` is the agreement of the two `agreement_*` kinds: the draft that waits (only a caller who may approve it gets the item) or the scheduled one that did not start; `since` starts the condition. */
 export const attentionItemSchema = z.strictObject({
   kind: attentionKindSchema,
   customer_id: z.uuid().nullable(),
   tenant_id: z.uuid().nullable(),
   operation_id: z.uuid().nullable(),
   invoice_id: z.uuid().nullable(),
+  agreement_id: z.uuid().nullable(),
   name: z.string().min(1),
   since: z.iso.datetime(),
   detail: z.string().nullable(),

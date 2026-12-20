@@ -53,15 +53,6 @@ const states = computed<RankedRow[]>(() => {
   const total = rows.reduce((sum, row) => sum + row.count, 0)
   return rows.map(row => ({ id: row.state, label: t(`analytics.states.${row.state}`), value: number(row.count), share: share(row.count, total) }))
 })
-const plans = computed<RankedRow[]>(() => {
-  const rows = data.value?.snapshot.plans ?? []
-  const total = rows.reduce((sum, row) => sum + row.mrr.minor, 0)
-  return rows.map(row => ({ id: row.plan_id, label: row.name, value: money(row.mrr.minor), share: share(row.mrr.minor, total), hint: t('analytics.plans.customers', { count: row.customers }, row.customers) }))
-})
-const planChanges = computed<RankedRow[]>(() => (data.value?.snapshot.plan_changes ?? []).map(change => ({
-  id: `${change.from_plan}-${change.to_plan}-${change.direction}`, label: t('analytics.planChanges.move', { from: change.from_plan, to: change.to_plan }),
-  value: number(change.count), hint: t(`analytics.planChanges.${change.direction}`),
-})))
 const usageRows = (rows: NonNullable<typeof data.value>['snapshot']['upsell'], tone: RankedRow['tone']): RankedRow[] => rows.map(row => ({
   id: `${row.customer_id}-${row.metric}`, label: row.customer_name, value: percent(row.ratio), share: row.ratio, tone,
   hint: usageMetricLabel({ key: row.metric, unit: 'count' }, t, te), to: `/customers/${row.customer_id}`,
@@ -136,14 +127,8 @@ function exportCsv() {
                   </SharedChartPanel>
                 </template>
                 <template v-else-if="group === 'customers'">
-                  <SharedChartPanel :title="t('analytics.states.title')" :description="t('analytics.states.description')">
+                  <SharedChartPanel class="@min-[768px]:col-span-2" :title="t('analytics.states.title')" :description="t('analytics.states.description')">
                     <AnalyticsRankedList :rows="states" :empty-text="t('analytics.states.empty')" />
-                  </SharedChartPanel>
-                  <SharedChartPanel :title="t('analytics.plans.title')" :description="t('analytics.plans.description')">
-                    <AnalyticsRankedList :rows="plans" :empty-text="t('analytics.plans.empty')" />
-                  </SharedChartPanel>
-                  <SharedChartPanel class="@min-[768px]:col-span-2" :title="t('analytics.planChanges.title')" :description="t('analytics.planChanges.description')">
-                    <AnalyticsRankedList :rows="planChanges" :empty-text="t('analytics.planChanges.empty')" />
                   </SharedChartPanel>
                 </template>
                 <template v-else>

@@ -8,7 +8,6 @@ const holding = (...held: string[]) => (capability: string) => held.includes(cap
 describe('owner-only actions', () => {
   it('names the two grants each action needs', () => {
     const both = {
-      customTerms: ['vendor.pricing.manage', 'vendor.subscriptions.manage'],
       restorePublication: ['vendor.operations.run', 'vendor.tenants.manage'],
       sharedOnboarding: ['vendor.operations.run', 'vendor.tenants.manage'],
       voidInvoice: ['vendor.billing.manage', 'vendor.subscriptions.manage'],

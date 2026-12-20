@@ -35,7 +35,7 @@ describe('useReceiptDownload', () => {
     vi.stubGlobal('document', { createElement: () => ({ click }) })
     const { download, busyId, failureKey } = useReceiptDownload()
     await download(ID)
-    expect(failureKey.value).toBe('vendor.pricing.errors.receipt_content_deleted')
+    expect(failureKey.value).toBe('vendor.commercialErrors.receipt_content_deleted')
     expect(click).not.toHaveBeenCalled()
     expect(busyId.value).toBeNull()
   })
@@ -47,7 +47,7 @@ describe('useReceiptDownload', () => {
     const { download, failureKey } = useReceiptDownload()
     await download(ID)
     expect(ended).toHaveBeenCalledOnce()
-    expect(failureKey.value).toBe('vendor.pricing.errors.unauthorized')
+    expect(failureKey.value).toBe('vendor.commercialErrors.unauthorized')
   })
 
   it('falls back to the generic message when the error body is not JSON', async () => {
@@ -55,6 +55,6 @@ describe('useReceiptDownload', () => {
     vi.stubGlobal('$fetch', Object.assign(vi.fn(), { raw: vi.fn(async () => { throw { statusCode: 502, response: { status: 502, _data: new Blob(['<html>']) } } }) }))
     const { download, failureKey } = useReceiptDownload()
     await download(ID)
-    expect(failureKey.value).toBe('vendor.pricing.errors.generic')
+    expect(failureKey.value).toBe('vendor.commercialErrors.generic')
   })
 })

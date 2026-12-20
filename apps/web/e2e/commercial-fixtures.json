@@ -44,11 +44,13 @@
         "features": {
           "pmo.enabled": true,
           "users.limit": 10,
-          "hr.enabled": false
+          "hr.enabled": true,
+        "ai.enabled": true
         },
         "compiler_version": "commercial-compiler/2",
         "digest": "1111111111111111111111111111111111111111111111111111111111111111"
       },
+      "agreement_id": "00000000-0000-4000-8000-000000000050",
       "charge_id": "charge-sub-alpha",
       "created_at": "2026-10-01T08:00:00.000Z"
     },
@@ -83,11 +85,13 @@
         "features": {
           "pmo.enabled": true,
           "users.limit": 10,
-          "hr.enabled": false
+          "hr.enabled": true,
+        "ai.enabled": true
         },
         "compiler_version": "commercial-compiler/2",
         "digest": "1111111111111111111111111111111111111111111111111111111111111111"
       },
+      "agreement_id": "00000000-0000-4000-8000-000000000050",
       "charge_id": "charge-sub-alpha",
       "created_at": "2026-10-01T08:00:00.000Z"
     },
@@ -119,7 +123,7 @@
             "key": "base",
             "kind": "base",
             "timing": "now",
-            "description": "باقة النمو",
+            "description": "الاشتراك الشهري",
             "quantity": 3,
             "unit_amount": {
               "currency": "SAR",
@@ -174,7 +178,7 @@
             "key": "base",
             "kind": "base",
             "timing": "now",
-            "description": "باقة النمو",
+            "description": "الاشتراك الشهري",
             "quantity": 3,
             "unit_amount": {
               "currency": "SAR",

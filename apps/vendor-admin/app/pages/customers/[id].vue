@@ -6,10 +6,11 @@ import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial
 import { commercialErrorKey } from '@/utils/vendorCommercial'
 import { adminLoginErrorKey, cancellationErrorKey, cardActionErrorKey, deletionErrorKey, renewalErrorKey, branchSummaryText, customersReturnTo, isNotAvailable, subscriptionDisplayState } from '@/utils/vendorSubscriptions'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
+import { useVendorAgreements } from '@/composables/useVendorAgreements'
 import { useVendorCommercial } from '@/composables/useVendorCommercial'
 import { useCopyLink } from '@/composables/useCopyLink'
 import { attentionTab } from '@/utils/vendorAttention'
-import { ownerOnlyAccess } from '@/utils/ownerOnly'
+import { activeAgreement, newAgreementPath, openAgreement } from '@/utils/vendorAgreements'
 import { entitledSelections } from '@/utils/vendorEntitlement'
 import { customerDisplayBadge, operationStatusBadge } from '@/utils/vendorBadges'
 import type { StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
@@ -17,10 +18,10 @@ import { CUSTOMER_TABS, clientTab, clientTabItems, type ClientTab } from '@/util
 definePageMeta({ capability: 'vendor.read' })
 const { t, locale } = useI18n(); const route = useRoute(); const { can } = useVendorContext(); const api = useVendorSubscriptions()
 const id = computed(() => String(route.params.id))
-const isChild = computed(() => /\/(?:change\/?$|terms\/)/.test(route.path))
+const isChild = computed(() => /\/agreements\//.test(route.path))
 const backTo = computed(() => customersReturnTo(route.query.returnTo))
 const { data: customer, error, pending, refresh } = await useAsyncData(() => `vendor:customer:${id.value}`, async () => {
-  // A child page (change, terms) loads what it needs itself and shows nothing of this page: no request until the operator is back (the watch below).
+  // A child page (an agreement) loads what it needs itself and shows nothing of this page: no request until the operator is back (the watch below).
   if (isChild.value) return null
   const c = await api.customer(id.value)
   if (!c) throw createError({ statusCode: 404, statusMessage: 'not_found' })
@@ -28,6 +29,8 @@ const { data: customer, error, pending, refresh } = await useAsyncData(() => `ve
 })
 const hydrated = useHydrated()
 const canInvoices = computed(() => can('vendor.invoices.read'))
+// The agreements and the guide prices belong to whoever sells.
+const canDeal = computed(() => can('vendor.subscriptions.manage'))
 const canAudit = computed(() => can('vendor.audit.read'))
 const offeredTabs = computed(() => CUSTOMER_TABS.filter(key => key !== 'invoices' || canInvoices.value))
 const tab = computed(() => clientTab(route.query.tab, offeredTabs.value))
@@ -41,22 +44,23 @@ async function soft<T>(fn: () => Promise<T>): Promise<{ value: T | null; unavail
 const { data: extra, refresh: refreshExtra } = await useAsyncData(() => `vendor:customer-extra:${id.value}`, async () => {
   if (isChild.value) return null
   const s = subId.value
-  const [full, branches, usage, invoices, plans, releases, attention] = await Promise.all([
+  const [full, branches, usage, invoices, agreements, releases, attention] = await Promise.all([
     s ? soft(() => api.subscription(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     s ? soft(() => api.branches(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     s ? soft(() => api.usage(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     canInvoices.value ? soft(() => api.listInvoices({ customer_id: id.value, limit: 10 })) : Promise.resolve({ value: null, unavailable: false, failed: false }),
-    soft(() => useVendorCommercial().listPlans({ limit: 200, customer_id: id.value })),
+    canDeal.value ? soft(() => useVendorAgreements().listAll({ customer_id: id.value })) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     soft(() => useVendorCommercial().releases()),
     soft(() => api.attention(id.value)),
   ])
-  return { full, branches, usage, invoices, plans, releases, attention, loadedAt: new Date() }
+  return { full, branches, usage, invoices, agreements, releases, attention, loadedAt: new Date() }
 }, { watch: [subId] })
 const view = computed(() => extra.value?.full.value ?? sub.value)
-const planNameOf = (planRevisionId: string | undefined) => extra.value?.plans.value?.items.find(p => p.id === planRevisionId)?.name
-// Before the first activation only the order's target carries the plan: show it with its pending state.
-const pendingPlanName = computed(() => (view.value?.pending_order ? planNameOf(view.value.target?.plan_revision_id) : undefined))
-const planName = computed(() => planNameOf(view.value?.applied?.plan_revision_id) ?? (pendingPlanName.value ? t('vendor.customers.pendingPlan', { plan: pendingPlanName.value }) : undefined))
+const agreements = computed(() => [...(extra.value?.agreements.value ?? [])].sort((a, b) => b.version - a.version))
+const inForce = computed(() => activeAgreement(agreements.value))
+const openDeal = computed(() => openAgreement(agreements.value))
+// Null when the customer has none, undefined when this person may not read them or they could not be read.
+const glanceAgreement = computed(() => (extra.value?.agreements.value ? inForce.value ?? openDeal.value ?? null : undefined))
 const release = computed(() => extra.value?.releases.value?.find(r => r.id === view.value?.applied?.entitlement.catalog_release_id) ?? null)
 const selections = computed(() => entitledSelections(release.value, view.value?.applied?.entitlement.features))
 const branchText = computed(() => (extra.value?.branches.value ? branchSummaryText(extra.value.branches.value) : null))
@@ -69,9 +73,7 @@ const tabAttention = computed(() => (extra.value?.attention.value?.items ?? []).
 const glanceInvoices = computed(() => (canInvoices.value && extra.value?.invoices.value ? invoices.value : undefined))
 // The subscription's own state; a vendor suspension is a second badge beside it, never a replacement.
 const display = computed(() => (view.value ? subscriptionDisplayState({ ...view.value, vendor_suspended: false }) : null))
-const selfTo = computed(() => ({ query: { returnTo: backTo.value } }))
-const termsTo = computed(() => ({ path: `/customers/${encodeURIComponent(id.value)}/terms/new`, ...selfTo.value }))
-const changeTo = computed(() => ({ path: `/customers/${encodeURIComponent(id.value)}/change`, ...selfTo.value }))
+const dealTo = computed(() => ({ path: newAgreementPath(id.value), query: { returnTo: route.fullPath } }))
 const tabTo = (key: ClientTab) => ({ path: route.path, query: { ...route.query, tab: key === 'summary' ? undefined : key } })
 
 // The workspace of this customer (none without one): its state heads the page and feeds the summary.
@@ -89,12 +91,8 @@ const workspaceBadge = computed(() => {
 })
 const retryWorkspaceState = () => Promise.all([refreshTenant(), refreshRecent(), progress.refreshNow()])
 const operationFailed = computed(() => Boolean(recentOperations.value?.some(op => op.status === 'failed' || op.status === 'needs_intervention')))
-const termsAccess = computed(() => ownerOnlyAccess('customTerms', can))
-const canTerms = computed(() => termsAccess.value === 'granted')
-const canStartTrial = computed(() => can('vendor.subscriptions.manage') && (hasWorkspace.value || can('vendor.tenants.manage')) && !view.value?.applied && !view.value?.pending_order)
-// A first paid order needs no subscription yet: the change page places it, and its fulfilment provisions the workspace like a trial does.
-const canStartFirst = computed(() => can('vendor.subscriptions.manage') && !view.value && (hasWorkspace.value || can('vendor.tenants.manage')))
-const canChange = computed(() => can('vendor.subscriptions.manage') && Boolean(view.value) && !view.value?.pending_order)
+// One agreement is in progress at a time, and an order being paid or delivered comes first. A first deal creates the workspace, which needs the tenants grant.
+const canStartDeal = computed(() => canDeal.value && Boolean(extra.value?.agreements.value) && !openDeal.value && !view.value?.pending_order && !workspaceRetiring.value && view.value?.state !== 'cancelled' && (hasWorkspace.value || can('vendor.tenants.manage')))
 // A transfer sales recorded for this order's invoice waits for finance: the order can be neither cancelled nor paid by link meanwhile (the control plane refuses both with 409 transfer_review_pending).
 const orderUnderReview = computed(() => {
   const orderId = view.value?.pending_order?.id
@@ -317,24 +315,23 @@ async function cancelPendingOrder() {
         </section>
         <template v-if="tab === 'summary'">
           <UAlert v-if="customer.commercial_setup_required" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('vendor.customers.setupRequired')" :description="t('vendor.customers.setupHint')" />
-          <VendorCustomerGlance :setup-required="customer.commercial_setup_required" :subscription="view" :plan-name="planNameOf(view?.applied?.plan_revision_id) ?? pendingPlanName" :plan-pending="!view?.applied && Boolean(pendingPlanName)" :invoices="glanceInvoices" :has-workspace="hasWorkspace" :workspace-badge="workspaceBadge" :provisioning-failed="progress.failed" :operation-failed="operationFailed" :workspace-unreadable="workspaceUnreadable" :invoices-offered="canInvoices" :login-url="progress.loginUrl" :tab-to="tabTo" @retry="retryWorkspaceState" />
+          <VendorCustomerGlance :setup-required="customer.commercial_setup_required" :subscription="view" :agreement="glanceAgreement" :invoices="glanceInvoices" :has-workspace="hasWorkspace" :workspace-badge="workspaceBadge" :provisioning-failed="progress.failed" :operation-failed="operationFailed" :workspace-unreadable="workspaceUnreadable" :invoices-offered="canInvoices" :login-url="progress.loginUrl" :tab-to="tabTo" @retry="retryWorkspaceState" />
           <p v-if="customer.signup_acceptance" class="text-sm text-muted" data-testid="signup-acceptance">
             {{ t('vendor.customers.signupAcceptance', { version: customer.signup_acceptance.terms_version, date: formatBusinessDate(customer.signup_acceptance.accepted_at) }) }}
           </p>
         </template>
 
         <template v-else-if="tab === 'subscription'">
-          <VendorOwnerOnlyHint v-if="view && termsAccess === 'partial'" action="customTerms" />
+          <SharedRecordSection v-if="canDeal" variant="panel" :title="t('vendor.agreements.listTitle')" :description="t('vendor.agreements.listHint')" data-testid="customer-agreements">
+            <template v-if="canStartDeal" #actions><UButton :to="dealTo" size="sm" icon="i-lucide-handshake" data-testid="new-deal">{{ t(inForce ? 'vendor.agreements.changeTitle' : 'vendor.agreements.newTitle') }}</UButton></template>
+            <UAlert v-if="extra?.agreements.failed" color="error" variant="subtle" :title="t('vendor.agreements.loadFailed')"><template #actions><UButton color="neutral" variant="outline" :disabled="!hydrated" @click="() => refreshExtra()">{{ t('app.retry') }}</UButton></template></UAlert>
+            <p v-else-if="extra?.agreements.unavailable" class="text-sm text-muted">{{ t('vendor.customers.sectionUnavailable') }}</p>
+            <p v-else-if="!agreements.length" class="text-sm text-muted">{{ t('vendor.agreements.none') }}</p>
+            <VendorAgreementList v-else :agreements="agreements" />
+          </SharedRecordSection>
           <SharedRecordSection :title="t('vendor.customers.sections.subscription')">
-            <template v-if="view" #actions>
-              <UButton v-if="canTerms" :to="termsTo" color="neutral" variant="outline" size="sm" icon="i-lucide-sliders-horizontal">{{ t('vendor.customers.customizeTerms') }}</UButton>
-              <UButton v-if="can('vendor.subscriptions.manage')" :to="canChange ? changeTo : undefined" :disabled="!canChange" size="sm" icon="i-lucide-repeat">{{ t('vendor.customers.changeSubscription') }}</UButton>
-            </template>
-            <div v-if="!view" class="flex flex-wrap items-center gap-3">
-              <p class="text-sm text-muted">{{ t('vendor.customers.noSubscription') }}</p>
-              <UButton v-if="canStartFirst" :to="changeTo" size="sm" icon="i-lucide-credit-card" data-testid="start-first-subscription">{{ t('vendor.customers.firstSubscription') }}</UButton>
-            </div>
-            <VendorSubscriptionSummary v-else :subscription="view" :plan-name="planName">
+            <p v-if="!view" class="text-sm text-muted">{{ t('vendor.customers.noSubscription') }}</p>
+            <VendorSubscriptionSummary v-else :subscription="view" :agreed="inForce?.terms">
               <template v-if="canChangeCard" #card-actions>
                 <div class="space-y-3" data-testid="card-actions">
                   <UAlert v-if="cardFailure" color="error" variant="subtle" role="alert" :title="cardFailure" />
@@ -365,7 +362,6 @@ async function cancelPendingOrder() {
                 </template>
               </template>
             </VendorSubscriptionSummary>
-            <VendorTrialStartPanel v-if="canStartTrial" :customer-id="id" :plans="extra?.plans.value?.items ?? []" class="mt-4" @done="async () => { await refresh(); await refreshExtra() }" />
             <div v-if="canSuspend || canResume" class="mt-4 space-y-3" data-testid="suspension-actions">
               <UAlert v-if="view?.vendor_suspended" color="warning" variant="subtle" icon="i-lucide-pause-circle" :title="t('vendor.customers.suspension.suspendedNotice')" />
               <UAlert v-if="suspensionFailure" color="error" variant="subtle" role="alert" :title="suspensionFailure" />
@@ -413,7 +409,7 @@ async function cancelPendingOrder() {
                 <div><dt class="text-sm text-muted">{{ t('vendor.customers.branchesHq') }}</dt><dd class="font-semibold">{{ t('vendor.customers.included') }}</dd></div>
                 <div><dt class="text-sm text-muted">{{ t('vendor.customers.branchesFree') }}</dt><dd class="font-semibold">{{ branchText.freeUsed }} / {{ branchText.freeAllowed }}</dd></div>
                 <div><dt class="text-sm text-muted">{{ t('vendor.customers.branchesPaid') }}</dt><dd class="font-semibold">{{ branchText.paid }}</dd></div>
-                <div><dt class="text-sm text-muted">{{ t('vendor.customers.branchesLimit') }}</dt><dd class="font-semibold">{{ branchText.limit === null ? t('vendor.pricing.limit.unlimited') : branchText.limit }}</dd></div>
+                <div><dt class="text-sm text-muted">{{ t('vendor.customers.branchesLimit') }}</dt><dd class="font-semibold">{{ branchText.limit === null ? t('vendor.entitlement.limit.unlimited') : branchText.limit }}</dd></div>
               </dl>
               <p v-else class="text-sm text-muted">{{ t('vendor.customers.usage.none') }}</p>
             </SharedRecordSection>
@@ -479,15 +475,8 @@ async function cancelPendingOrder() {
         </template>
 
         <template v-else>
-          <VendorOwnerOnlyHint v-if="view && termsAccess === 'partial'" action="customTerms" />
-          <SharedRecordSection variant="panel" :title="t('vendor.customers.sections.terms')">
-            <template v-if="view && canTerms" #actions><UButton :to="termsTo" color="neutral" variant="outline" size="sm" icon="i-lucide-sliders-horizontal">{{ t('vendor.customers.customizeTerms') }}</UButton></template>
-            <p v-if="view?.applied?.terms_revision_id" class="text-sm">{{ t('vendor.customers.terms.active') }}</p>
-            <p v-else class="text-sm text-muted">{{ t('vendor.customers.terms.noneActive') }}</p>
-            <p class="mt-2 text-sm text-muted">{{ t('vendor.customers.terms.isolation') }}</p>
-          </SharedRecordSection>
           <SharedRecordSection v-if="view" variant="panel" :title="t('vendor.customers.history.title')" :description="t('vendor.customers.history.hint')">
-            <VendorSubscriptionTimeline :subscription="view" :plan-name="planNameOf" />
+            <VendorSubscriptionTimeline :subscription="view" />
           </SharedRecordSection>
           <VendorProcessLog v-if="canInvoices" :customer-id="id" />
           <SharedRecordSection v-if="canAudit" variant="panel" :title="t('vendor.customers.sections.audit')" :description="t('vendor.customers.history.whoHint')">

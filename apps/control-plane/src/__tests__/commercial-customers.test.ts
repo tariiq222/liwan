@@ -5,7 +5,7 @@ import { subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { customerView, listCustomers } from '../commercial/customers.js'
 import { cancelledFirstOrderSql, latestUnresolvedOrderSql } from '../commercial/subscriptions.js'
 import { migrate } from '../db.js'
-import { seedPaymentMethod, url, seedCharge } from './commercial-helpers.js'
+import { seedPaymentMethod, url, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 function listUrl(query: Record<string, string>) {
   return new URL(`/v1/commercial/customers?${new URLSearchParams(query)}`, 'http://example.test')
@@ -58,8 +58,8 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
         branch_unit_minor: 0, user_unit_minor: 0, storage_unit_minor: 0 },
       recurring_minor: opts.free ? 0 : 500,
     }
-    await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,created_at)
-      VALUES($1,$2,1,$3,$4,$5),($6,$2,2,$3,$7,$5)`, [applied, id, snapshot, await seedCharge(pool, id), at, target, await seedCharge(pool, id)])
+    await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,created_at,agreement_id)
+      VALUES($1,$2,1,$3,$4,$5,$8),($6,$2,2,$3,$7,$5,$8)`, [applied, id, snapshot, await seedCharge(pool, id), at, target, await seedCharge(pool, id), await seedAgreement(pool, id)])
     // The revision guard accepts a changed row only with the revision raised.
     if (!opts.unapplied || opts.appliedWhilePending) await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [id, applied])
     return { id, customerId, applied, target }

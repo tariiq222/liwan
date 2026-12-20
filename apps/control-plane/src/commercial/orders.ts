@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg'
 import { orderSchema, initialOrderStates, type AcceptQuoteRequest, type Charge, type ChargeTarget, type Principal, type ProcessReason } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { moneyExpected, withdrawFirstInvoice } from './renewal-void.js'
-import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
+import { assertNotClaimed, assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { recordInvoiceVoided } from './process-log.js'
 import { endDunning } from './renewals.js'
 import { collectsFirstPeriodSql } from './first-period.js'
@@ -19,6 +19,7 @@ import type { PaymentAdapter } from './payment-adapter.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 import { isTopupOrder } from './topup-order.js'
 import { storeCharge } from './stored-charge.js'
+import { withdrawAgreementOf } from './agreement-records.js'
 
 /**
  * A4: a paid first order must leave the customer a way into its workspace. Fulfilment needs a manager to invite; with
@@ -97,6 +98,11 @@ async function lockOrder(client: PoolClient, input: { order_id: string; principa
   const order = (await client.query(`SELECT o.*,${replacesHeldSql('o')} AS replaces_held,${collectsFirstPeriodSql('o.id')} AS first_period,
       s.manual_suspension AS vendor_suspended,s.trial_ends_at<=now() AS trial_over FROM orders o JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1 FOR UPDATE OF o`, [input.order_id])).rows[0]
   await assertNotUnderReview(client, { order_id: order.id })
+  // The customer may take its own order back, whatever it said about a transfer.
+  if (principal.kind === 'vendor') {
+    await client.query('SELECT 1 FROM invoices WHERE order_id=$1 FOR UPDATE', [order.id])
+    await assertNotClaimed(client, [order.id])
+  }
   return order
 }
 
@@ -122,6 +128,7 @@ async function settleCancellation(client: PoolClient, order: Record<string, any>
   const voided = await client.query("UPDATE invoices SET status='void' WHERE order_id=$1 AND status='issued' RETURNING id", [order.id])
   await releaseUnpaid(client, order, voided.rows.map(r => r.id), by)
   await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id,order.target_revision_id])
+  await withdrawAgreementOf(client, order.target_revision_id, { actor: by.actor, reason: by.decision })
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
     [randomUUID(),by.actor,'order.cancelled',order.id,reason,JSON.stringify({ customer_id: order.customer_id, target_revision_id: order.target_revision_id, archived_branch_ids: released.rows.map(r => r.id), void_invoice_ids: voided.rows.map(r => r.id) })])
   return orderView(updated)
@@ -243,6 +250,8 @@ export type OrderRequest = {
    */
   topsUpOnly(applied: Record<string, any>): Promise<boolean>
   target(context: OrderContext): Promise<ChargeTarget>
+  /** The agreement the delivered configuration runs on: the applied one, unless the order sells a new one. */
+  agreement(target: ChargeTarget): Promise<string>
 }
 
 /** Refuses an order the state of the account does not take, before anything about the order itself is judged. */
@@ -307,7 +316,8 @@ export async function acceptOrderOn(client: PoolClient, input: OrderInput, diges
   }
   await storeCharge(client, charge)
   if (!topup) {
-    await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,$3,$4,$5)', [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), charge.id])
+    await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,$3,$4,$5,$6)',
+      [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), charge.id, await request.agreement(target)])
     const updated = await client.query('UPDATE subscriptions SET target_revision_id=$1,revision=revision+1 WHERE id=$2 RETURNING *', [revisionId, subscription.id])
     subscription = updated.rows[0]
   }
@@ -316,10 +326,6 @@ export async function acceptOrderOn(client: PoolClient, input: OrderInput, diges
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`, [randomUUID(), customer.id, subscription.id, kind, charge.id, revisionId, subscription.applied_revision_id, states.payment_state, states.fulfillment_state, `${charge.effective_date}T00:00:00+03:00`, input.idempotency_key, digest, charge.total_minor, charge.currency, charge.exponent])
   const order = orderView(inserted.rows[0])
   await issueInvoiceFromCharge(client, { order, charge })
-  if (kind === 'new' && target.extra_branch_count > 0) {
-    await reserveBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, tenant_id: subscription.tenant_id,
-      adds: Array.from({length:target.extra_branch_count}, (_, i) => ({name:`Branch ${i+1}`})), places: branchPlaces(target), operation_id: order.id })
-  }
   if (branches?.adds.length) {
     if (!subscription.tenant_id) throw new CommercialHttpError('tenant_required', 409)
     await reserveBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, tenant_id: subscription.tenant_id,

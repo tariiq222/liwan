@@ -1,8 +1,9 @@
 import type { RouteLocationRaw } from 'vue-router'
+import { agreementPath } from './vendorAgreements'
 import { AUDIT_OPERATION_STATUSES, AUDIT_OPERATION_TYPES, AUDIT_PAGE_SIZE, auditListQuerySchema, type AuditEvent, type AuditListQuery } from '@liwan/commercial-contracts'
 
 /** The action families offered by the audit filter; `action` also accepts any exact action from a link. */
-export const AUDIT_CATEGORIES = ['auth', 'account', 'tenant', 'operation', 'catalog', 'catalog_release', 'plan', 'bundle', 'order', 'invoice', 'payment', 'customer_terms'] as const
+export const AUDIT_CATEGORIES = ['auth', 'account', 'tenant', 'operation', 'catalog', 'catalog_release', 'agreement', 'order', 'invoice', 'payment'] as const
 export { AUDIT_PAGE_SIZE }
 
 export type AuditFilters = Omit<AuditListQuery, 'page'>
@@ -52,8 +53,8 @@ export function auditActorLabel(event: Pick<AuditEvent, 'actor' | 'actor_name'>,
   return actor.kind === 'legacy' ? `${t('vendor.audit.actors.legacy')} ${actor.id}` : actor.id
 }
 
-/** Where a subject opens, when the console has a page for it and the viewer may open it: invoices and leads need their own grants, so without one the subject is plain text. */
-export function auditSubjectTo(event: Pick<AuditEvent, 'subject' | 'subject_ref'>, can: (capability: 'vendor.invoices.read' | 'vendor.leads.manage') => boolean): RouteLocationRaw | null {
+/** Where a subject opens, when the console has a page for it and the viewer may open it: invoices, leads and agreements need their own grants, so without one the subject is plain text. */
+export function auditSubjectTo(event: Pick<AuditEvent, 'subject' | 'subject_ref'>, can: (capability: 'vendor.invoices.read' | 'vendor.leads.manage' | 'vendor.subscriptions.manage') => boolean): RouteLocationRaw | null {
   const { kind, customer_id: customer, tenant_id: tenant, invoice_id: invoice } = event.subject_ref
   const id = encodeURIComponent(event.subject)
   if (kind === 'customer' || kind === 'order') return customer ? { path: `/customers/${encodeURIComponent(customer)}` } : null
@@ -62,8 +63,7 @@ export function auditSubjectTo(event: Pick<AuditEvent, 'subject' | 'subject_ref'
   if (kind === 'invoice' || kind === 'adjustment') return invoice && can('vendor.invoices.read') ? { path: `/invoices/${encodeURIComponent(invoice)}` } : null
   if (kind === 'lead') return can('vendor.leads.manage') ? { path: `/leads/${id}` } : null
   if (kind === 'shared_job') return { path: `/operations/${id}`, query: { source: 'shared' } }
-  if (kind === 'plan') return { path: `/plans/${id}` }
-  if (kind === 'bundle') return { path: `/addons/${id}` }
+  if (kind === 'agreement') return customer && can('vendor.subscriptions.manage') ? { path: agreementPath(customer, event.subject) } : null
   if (kind === 'catalog') return { path: `/catalog/releases/${id}` }
   return null
 }

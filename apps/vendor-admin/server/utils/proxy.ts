@@ -7,7 +7,7 @@ import { assertSameOrigin } from './origin'
 import { clearSession, readSession, type AdminSession } from './session-cookie'
 import { bffConfig } from './config'
 
-const METHODS = ['GET', 'POST', 'PATCH', 'DELETE']
+const METHODS = ['GET', 'POST', 'PATCH', 'PUT']
 const BROWSER_PREFIX = '/api/vendor/v1/'
 const SEGMENT = '[A-Za-z0-9_-]+'
 
@@ -18,15 +18,19 @@ const SEGMENT = '[A-Za-z0-9_-]+'
 /** The one route whose body is a file; the receipt types are the contract's. */
 const RECEIPT_UPLOAD = new RegExp(`^/v1/commercial/invoices/${SEGMENT}/receipts$`)
 const RECEIPT_TYPES: readonly string[] = RECEIPT_MEDIA_TYPES
+/** What a customer was sold: the agreements and their steps, and the guide prices sales reads beside them. */
+const AGREEMENTS = /^\/v1\/commercial\/agreements$/
+const AGREEMENT = new RegExp(`^/v1/commercial/agreements/${SEGMENT}$`)
+const AGREEMENT_ACTION = new RegExp(`^/v1/commercial/agreements/${SEGMENT}/(issue|approve|withdraw)$`)
+const GUIDE_PRICES = /^\/v1\/commercial\/guide-prices$/
 const ALLOWED = [
   new RegExp(`^/v1/(audit|context|operations|overview|targets|tenants|shared/tenants)(/${SEGMENT})*$`),
   // Catalog versions are read-only in the console; validation and publishing live in the release pipeline.
   /^\/v1\/catalog$/,
-  new RegExp(`^/v1/commercial/(bundles|plans)(/${SEGMENT}(/(validate|publish|withdraw|restore|revisions))?)?$`),
-  new RegExp(`^/v1/commercial/(customers|invoices|quotes)(/${SEGMENT})?$`),
-  /^\/v1\/commercial\/(attention|catalog\/releases|clients|policies|customer-terms|customer-quotes|orders|analytics)$/,
+  AGREEMENTS, AGREEMENT, AGREEMENT_ACTION, GUIDE_PRICES,
+  new RegExp(`^/v1/commercial/(customers|invoices)(/${SEGMENT})?$`),
+  /^\/v1\/commercial\/(attention|catalog\/releases|clients|analytics)$/,
   new RegExp(`^/v1/commercial/orders/${SEGMENT}/(cancel|payment-attempts)$`),
-  new RegExp(`^/v1/commercial/catalog/releases/${SEGMENT}/default-bundles$`),
   new RegExp(`^/v1/commercial/invoice-adjustments/${SEGMENT}/refund$`),
   // An automatic refund the worker cannot finish: check it again, release its hold, record the returned money. None of them moves money; the control plane's worker is the only path that does.
   new RegExp(`^/v1/commercial/invoice-adjustments/${SEGMENT}/automatic-refund/(check|release|record)$`),
@@ -49,7 +53,7 @@ const ALLOWED = [
   new RegExp(`^/v1/commercial/invoices/${SEGMENT}/document$`),
   // D8: the refund of a later AI top-up, which the general refund request refuses (not the customer's first payment).
   new RegExp(`^/v1/commercial/ai-topups/${SEGMENT}/refund$`),
-  new RegExp(`^/v1/commercial/customers/${SEGMENT}/(trial|invitations)$`),
+  new RegExp(`^/v1/commercial/customers/${SEGMENT}/invitations$`),
   // Workspace deletions are the customer's own: the console reads every request and its run (plan, pre-checks, step ledger) and withdraws one on the customer's behalf. It cannot ask for or confirm one, or drive the run.
   /^\/v1\/commercial\/deletion-requests$/,
   new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion(/withdraw|/run)?$`),
@@ -96,8 +100,12 @@ export function upstreamPassThrough502(path: string): readonly string[] | undefi
 }
 
 /** Routes whose method matters to the console: the allowlist is otherwise path-only. Each entry lists the methods the
- * console actually calls, so a stray DELETE cannot reach the control plane through a path that is only ever read. */
+ * console actually calls, so a stray POST cannot reach the control plane through a path that is only ever read. PUT is the guide prices' alone. */
 const METHOD_BOUND = [
+  { pattern: AGREEMENTS, methods: ['GET', 'POST'] },
+  { pattern: AGREEMENT, methods: ['PATCH'] },
+  { pattern: AGREEMENT_ACTION, methods: ['POST'] },
+  { pattern: GUIDE_PRICES, methods: ['GET', 'PUT'] },
   { pattern: /^\/v1\/catalog$/, methods: ['GET'] },
   { pattern: /^\/v1\/commercial\/billing-settings$/, methods: ['GET', 'PATCH', 'POST'] },
   { pattern: /^\/v1\/commercial\/ai-billing-settings$/, methods: ['GET', 'PATCH'] },
@@ -134,6 +142,7 @@ const METHOD_BOUND = [
   { pattern: new RegExp(`^/v1/shared/tenants/${SEGMENT}/jobs/${SEGMENT}$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/shared/tenants/${SEGMENT}/storage$`), methods: ['GET', 'POST'] },
 ] as const
+const UNBOUND_METHODS = ['GET', 'POST', 'PATCH'] as const
 
 /** Maps /api/vendor/v1/** to the control plane's /v1/**; anything outside the allowlist (the sign-in surface included) is 404. */
 function upstreamPath(event: H3Event, method: string): string {
@@ -143,7 +152,8 @@ function upstreamPath(event: H3Event, method: string): string {
   const allowed = ALLOWED.some(pattern => pattern.test(path))
   if (!allowed) bffFail(404, 'not_found')
   const bound = METHOD_BOUND.find(route => route.pattern.test(path))
-  if (bound && !(bound.methods as readonly string[]).includes(method)) bffFail(405, 'method_not_allowed')
+  const methods: readonly string[] = bound?.methods ?? UNBOUND_METHODS
+  if (!methods.includes(method)) bffFail(405, 'method_not_allowed')
   return `${path}${url.search}`
 }
 

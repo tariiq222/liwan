@@ -87,8 +87,8 @@ async function submit() {
           :row-label="t('vendor.aiBillingSettings.fields.amountRow')"
           :add-label="t('vendor.aiBillingSettings.fields.addAmount')"
           :remove-label="t('vendor.aiBillingSettings.fields.removeAmount')"
-          :unit="t('vendor.pricing.sar')"
-          :unit-label="t('vendor.pricing.sarName')"
+          :unit="t('vendor.common.sar')"
+          :unit-label="t('vendor.common.sarName')"
           :errors="amountRowErrors"
           :error="amountsListError"
           :submitted="attempted"
@@ -97,15 +97,15 @@ async function submit() {
           :disabled="locked"
         />
         <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-          <SharedMoneyField v-model="draft.topup_minimum" name="minimum" :label="t('vendor.aiBillingSettings.fields.minimum')" :help="t('vendor.aiBillingSettings.fields.minimumHint')" :unit="t('vendor.pricing.sar')" :unit-label="t('vendor.pricing.sarName')" :error="errorOf('topup_minimum_minor')" :submitted="attempted" required :disabled="locked" />
+          <SharedMoneyField v-model="draft.topup_minimum" name="minimum" :label="t('vendor.aiBillingSettings.fields.minimum')" :help="t('vendor.aiBillingSettings.fields.minimumHint')" :unit="t('vendor.common.sar')" :unit-label="t('vendor.common.sarName')" :error="errorOf('topup_minimum_minor')" :submitted="attempted" required :disabled="locked" />
           <SharedFormField name="rate" :label="t('vendor.aiBillingSettings.fields.rate')" :help="t('vendor.aiBillingSettings.fields.rateHint')" :error="errorOf('usd_rate')" :submitted="attempted" required>
             <UInput v-model="draft.usd_rate" dir="ltr" inputmode="decimal" class="w-full" :disabled="locked" />
           </SharedFormField>
         </div>
         <SharedRecordSection :title="t('vendor.aiBillingSettings.sections.allowances')" :description="t('vendor.aiBillingSettings.sections.allowancesHint')">
           <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
-            <SharedMoneyField v-model="draft.trial_allowance" name="trial" :label="t('vendor.aiBillingSettings.fields.trial')" :unit="t('vendor.pricing.sar')" :unit-label="t('vendor.pricing.sarName')" :error="errorOf('trial_allowance_minor')" :submitted="attempted" required :disabled="locked" />
-            <SharedMoneyField v-model="draft.monthly_allowance" name="monthly" :label="t('vendor.aiBillingSettings.fields.monthly')" :unit="t('vendor.pricing.sar')" :unit-label="t('vendor.pricing.sarName')" :error="errorOf('monthly_allowance_minor')" :submitted="attempted" required :disabled="locked" />
+            <SharedMoneyField v-model="draft.trial_allowance" name="trial" :label="t('vendor.aiBillingSettings.fields.trial')" :unit="t('vendor.common.sar')" :unit-label="t('vendor.common.sarName')" :error="errorOf('trial_allowance_minor')" :submitted="attempted" required :disabled="locked" />
+            <SharedMoneyField v-model="draft.monthly_allowance" name="monthly" :label="t('vendor.aiBillingSettings.fields.monthly')" :unit="t('vendor.common.sar')" :unit-label="t('vendor.common.sarName')" :error="errorOf('monthly_allowance_minor')" :submitted="attempted" required :disabled="locked" />
           </div>
         </SharedRecordSection>
         <SharedFormField name="reason" :label="t('vendor.aiBillingSettings.fields.reason')" :help="t('vendor.aiBillingSettings.fields.reasonHint')" :error="dirty ? reasonError : undefined" :submitted="attempted" required>

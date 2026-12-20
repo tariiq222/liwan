@@ -13,14 +13,14 @@ export const AUDIT_PAGE_SIZE = 25
  */
 export const AUDIT_ACTIONS = [
   'account.dev_owner', 'account.disabled', 'account.enabled', 'account.enrolled', 'account.invited', 'account.reset_completed', 'account.reset_issued', 'account.roles_set',
-  'agreement.activated', 'agreement.approved', 'agreement.created', 'agreement.ended', 'agreement.issued', 'agreement.scheduled', 'agreement.withdrawn',
+  'agreement.activated', 'agreement.approved', 'agreement.created', 'agreement.deferred', 'agreement.ended', 'agreement.issued', 'agreement.scheduled', 'agreement.withdrawn',
   'ai.platform_provider.models_listed', 'ai.platform_provider.redelivered', 'ai.platform_provider.saved', 'ai.platform_provider.tested', 'ai_billing.settings_updated', 'ai_topup.refunded',
   'auth.failed', 'auth.locked', 'auth.passkey_registered', 'auth.signed_in', 'auth.signed_out', 'auth.step_up',
   'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated',
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'catalog.imported', 'catalog.publish', 'catalog.sync_failed', 'catalog.validate', 'catalog_release.created', 'catalog_release.entitlement_incompatible',
   'customer.admin_login_changed', 'customer_terms.created', 'invitation.reissued',
-  'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported', 'lead.change_requested', 'lead.customer_linked', 'lead.updated', 'order.accepted', 'order.cancelled',
+  'guide_prices.updated', 'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported', 'lead.change_requested', 'lead.customer_linked', 'lead.updated', 'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
   'payment.form_attempt_closed', 'payment.form_attempt_needs_review', 'payment.form_declined', 'payment.form_hint_rejected', 'payment.form_payment_refunded', 'payment.form_payment_rejected',
   'payment.form_payment_searched', 'payment.form_rejection_suppressed', 'payment.form_search_rejected', 'payment.form_settled', 'payment.intervention', 'payment.refund_duplicate_closed', 'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected',
@@ -91,7 +91,7 @@ export type AuditList = z.infer<typeof auditListSchema>
 export const PROCESS_STEPS = [
   'receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'transfer.claim_dismissed', 'payment.bank_transfer_received', 'invoice.replaced',
   'invoice.voided', 'subscription.suspended', 'subscription.resumed', 'subscription.ended', 'trial.extended', 'trial.reopened',
-  'agreement.created', 'agreement.approved', 'agreement.issued', 'agreement.withdrawn', 'agreement.activated', 'agreement.scheduled', 'agreement.ended',
+  'agreement.created', 'agreement.approved', 'agreement.issued', 'agreement.withdrawn', 'agreement.activated', 'agreement.scheduled', 'agreement.deferred', 'agreement.ended',
 ] as const satisfies readonly AuditAction[]
 export const processStepSchema = z.enum(PROCESS_STEPS)
 export type ProcessStep = z.infer<typeof processStepSchema>
@@ -103,7 +103,9 @@ export const processChangeFieldSchema = z.enum([
   'amount_minor', 'size_bytes', 'value_date', 'due_at', 'trial_ends_at', 'payment_state', 'invoice_status', 'subscription_state', 'review_state', 'end_cause',
   'order_id', 'attempt_id', 'credit_note_id', 'replacement_order_id', 'replacement_invoice_id',
   // An agreement step: the deal's version, amounts, quantities and dates, never its guide price, floor or the people's names.
-  'agreement_id', 'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'trial_days', 'starts_on',
+  'agreement_id', 'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'ai_allowance_units', 'trial_days', 'starts_on',
+  // Why a scheduled agreement did not start on its day: the limit the customer is above, what it uses and what was agreed.
+  'limit_key', 'limit_used', 'limit_agreed',
 ])
 export type ProcessChangeField = z.infer<typeof processChangeFieldSchema>
 const changeValue = z.union([z.number().int(), z.string().max(64)]).nullable()

@@ -20,6 +20,39 @@ const CHANGE_REQUEST_OUTCOME = process.env.LIWAN_MOCK_CHANGE_REQUEST
 const filedRequests = new Map()
 // LIWAN_MOCK_BRANCH_ROOM=1 serves the branches of an agreement that still has a free place; unset, every place is used.
 const withBranchRoom = branches => (process.env.LIWAN_MOCK_BRANCH_ROOM === '1' ? { ...branches, places: branches.places_used + 1 } : branches)
+// What the customer sees of its agreement (GET /v1/customer/agreement): terms only, never a guide price, a floor, a seller or a draft.
+// LIWAN_MOCK_AGREEMENT picks the state: unset -> the agreement in force alone; renewal -> a change that starts on the renewal day beside it;
+// first_deal -> an unpaid first deal with nothing in force (its first invoice is open, LIWAN_MOCK_REVIEW=1 puts a transfer under review);
+// change -> a change that starts after payment, beside the agreement in force, with its open order asking an amount;
+// first_deal_trial -> the same deal while its trial still runs, so no invoice is issued yet; none -> neither; unavailable -> the read fails (503).
+const AGREEMENT_STATE = process.env.LIWAN_MOCK_AGREEMENT
+const agreementTerms = over => ({
+  id: '00000000-0000-4000-8000-000000000050', version: 1, status: 'active', issued_at: '2026-10-01T08:00:00.000Z', apps: ['pmo', 'ai', 'hr'], users: 10, storage_mb: 20480, extra_branches: 1,
+  ai_allowance_units: null, trial_days: 0, cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now', ...over,
+})
+const waiting = over => agreementTerms({ id: '00000000-0000-4000-8000-000000000051', version: 2, status: 'issued', ...over })
+const agreementAnswer = () => ({
+  renewal: { active: agreementTerms(), pending: waiting({ starts: 'renewal', users: 15, recurring_minor: 210000 }) },
+  first_deal: { active: null, pending: waiting({ version: 1, setup_fee_minor: 100000 }) },
+  change: { active: agreementTerms(), pending: waiting({ recurring_minor: 180000 }) },
+  first_deal_trial: { active: null, pending: waiting({ version: 1, setup_fee_minor: 100000 }) },
+  none: { active: null, pending: null },
+})[AGREEMENT_STATE] ?? { active: agreementTerms(), pending: null }
+// The first deal has no running subscription yet: the stub serves it as one awaiting its first payment.
+const withAgreementState = subscription => {
+  if (!subscription) return subscription
+  if (AGREEMENT_STATE === 'first_deal') return { ...subscription, state: 'pending', applied: null, target: null, renewal_at: null }
+  if (AGREEMENT_STATE === 'first_deal_trial') return { ...subscription, state: 'trialing', applied: null, target: null, renewal_at: null, trial_ends_at: '2099-01-15T21:00:00.000Z' }
+  if (AGREEMENT_STATE === 'change') return { ...subscription, pending_order: { ...fixtures.payOrder, customer_id: subscription.customer_id, subscription_id: subscription.id, kind: 'change', due_now: { currency: 'SAR', exponent: 2, minor: 4000 } } }
+  return subscription
+}
+const TRIAL_RUNNING = AGREEMENT_STATE === 'first_deal_trial'
+// The AI top-up (GET and POST /v1/customer/ai-topups): LIWAN_MOCK_TOPUP picks the refusal of the POST. Unset places the order; the same key and body replay it (200), another body is a 409.
+//   not_offered -> 422 ai_topup_amount_not_offered, limit -> 422 ai_balance_limit_exceeded, pending -> 409 subscription_change_pending, revision -> 409 revision_conflict, suspended -> 409 subscription_suspended.
+const TOPUP_REFUSAL = { not_offered: [422, 'ai_topup_amount_not_offered'], limit: [422, 'ai_balance_limit_exceeded'], pending: [409, 'subscription_change_pending'], revision: [409, 'revision_conflict'], suspended: [409, 'subscription_suspended'] }[process.env.LIWAN_MOCK_TOPUP ?? '']
+const topupCatalog = { currency: 'SAR', exponent: 2, amounts_minor: [5000, 10000, 25000, 50000], minimum_minor: 5000, usd_rate: '3.75' }
+const topupOrders = new Map()
+const topupByKey = new Map()
 // LIWAN_MOCK_REVIEW=1: a receipt the sales team recorded for the open invoice waits for finance, so the transfer details say `transfer_under_review`.
 const UNDER_REVIEW = process.env.LIWAN_MOCK_REVIEW === '1'
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
@@ -28,10 +61,12 @@ const byId = (collection, id) => collection.items.find(item => item.id === id)
 
 function customer(res, path) {
   const rest = path.replace('/v1/customer/', '')
-  if (rest === 'subscription') return json(res, 200, withSavedCard(fixtures.subscription))
+  if (rest === 'subscription') return json(res, 200, withAgreementState(withSavedCard(fixtures.subscription)))
+  if (rest === 'agreement') return AGREEMENT_STATE === 'unavailable' ? json(res, 503, { code: 'unavailable', message: 'The agreement could not be read' }) : json(res, 200, agreementAnswer())
+  if (rest === 'ai-topups') return json(res, 200, topupCatalog)
   if (rest === 'usage') return json(res, 200, fixtures.usage)
   if (rest === 'branches') return json(res, 200, withBranchRoom(fixtures.branches))
-  if (rest === 'invoices') return json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })
+  if (rest === 'invoices') return TRIAL_RUNNING ? json(res, 200, { items: [], total: 0 }) : json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })
   const transfer = /^invoices\/([^/]+)\/bank-transfer$/.exec(rest)
   if (transfer) {
     const open = byId(fixtures.invoices, decodeURIComponent(transfer[1]))
@@ -43,7 +78,11 @@ function customer(res, path) {
   if (invoice) return byId(fixtures.invoices, decodeURIComponent(invoice[1])) ? json(res, 200, byId(fixtures.invoices, decodeURIComponent(invoice[1]))) : notFound(res)
   // The stub keeps one payable order for the pay page; any other order answers like one that is not the customer's.
   const order = /^orders\/([^/]+)$/.exec(rest)
-  if (order) return decodeURIComponent(order[1]) === fixtures.payOrder.id ? json(res, 200, fixtures.payOrder) : notFound(res)
+  if (order) {
+    const id = decodeURIComponent(order[1])
+    if (topupOrders.has(id)) return json(res, 200, topupOrders.get(id))
+    return id === fixtures.payOrder.id ? json(res, 200, fixtures.payOrder) : notFound(res)
+  }
   return json(res, 501, { code: 'not_implemented', message: 'The stub control plane is read-only' })
 }
 
@@ -69,6 +108,22 @@ function fileChangeRequest(res, raw) {
   return json(res, 201, receipt)
 }
 
+function orderTopup(res, raw) {
+  let body
+  try { body = JSON.parse(raw || '{}') } catch { return json(res, 422, { code: 'invalid', message: 'Invalid JSON' }) }
+  const key = body.idempotency_key
+  if (typeof key !== 'string' || !/^[0-9a-f-]{36}$/.test(key) || !Number.isInteger(body.amount_minor) || !Number.isInteger(body.expected_subscription_revision)) return json(res, 422, { code: 'invalid', message: 'Invalid request' })
+  const decision = JSON.stringify(body.amount_minor)
+  const placed = topupByKey.get(key)
+  if (placed) return placed.decision === decision ? json(res, 200, { order: placed.order, replay: true }) : json(res, 409, { code: 'idempotency_conflict', message: 'The key was used for another decision' })
+  if (TOPUP_REFUSAL) return json(res, TOPUP_REFUSAL[0], { code: TOPUP_REFUSAL[1], message: 'Refused' })
+  if (!topupCatalog.amounts_minor.includes(body.amount_minor)) return json(res, 422, { code: 'ai_topup_amount_not_offered', message: 'This amount is not offered' })
+  if (body.expected_subscription_revision !== fixtures.subscription.revision) return json(res, 409, { code: 'revision_conflict', message: 'The subscription moved' })
+  const order = { id: `order-topup-${topupOrders.size + 1}`, kind: 'ai_topup', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false, customer_cancellable: true, due_now: { minor: body.amount_minor, currency: 'SAR', exponent: 2 }, created_at: new Date().toISOString() }
+  topupOrders.set(order.id, order); topupByKey.set(key, { decision, order })
+  return json(res, 201, { order, replay: false })
+}
+
 /** Answers a customer commercial request and returns true; any other path is not this stub's and returns false. */
 export function handleCommercial(req, res, url) {
   if (!url.pathname.startsWith('/v1/customer/')) return false
@@ -83,6 +138,12 @@ export function handleCommercial(req, res, url) {
     let raw = ''
     req.on('data', chunk => { raw += chunk })
     req.on('end', () => fileChangeRequest(res, raw))
+    return true
+  }
+  if (req.method === 'POST' && url.pathname === '/v1/customer/ai-topups') {
+    let raw = ''
+    req.on('data', chunk => { raw += chunk })
+    req.on('end', () => orderTopup(res, raw))
     return true
   }
   if (req.method !== 'GET') return json(res, 501, { code: 'not_implemented', message: 'read-only' }), true

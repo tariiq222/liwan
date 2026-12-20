@@ -1,5 +1,6 @@
 import type { AttentionItem, AttentionKind } from '@liwan/commercial-contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
+import { agreementPath, LIMIT_FIELD } from './vendorAgreements'
 import { clientTab, CUSTOMER_TABS, type ClientTab } from './vendorClients'
 
 /** One count of the overview status strip; `to` opens the list it counts. */
@@ -12,6 +13,9 @@ const DAY_MS = 86_400_000
 const PROVIDER_PAYMENT_REJECTED_ACTION = 'payment.form_payment_rejected'
 const customerTab = (item: AttentionItem, tab: string): AttentionLink | null =>
   item.customer_id ? { path: `/customers/${item.customer_id}`, query: { tab } } : null
+/** The agreement an item is about: the draft that waits, or the scheduled one that did not start. */
+const agreementPlace = (item: AttentionItem): AttentionLink | null =>
+  item.customer_id && item.agreement_id ? { path: agreementPath(item.customer_id, item.agreement_id), query: { returnTo: '/overview' } } : customerTab(item, 'subscription')
 
 /** Whole days between `since` and `now`; negative when `since` is ahead (a renewal still to come). */
 export function daysBetween(since: string, now: Date): number {
@@ -46,6 +50,10 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       return { to: item.invoice_id ? { path: `/invoices/${item.invoice_id}` } : customerTab(item, 'invoices'), tone: 'warning', icon: 'i-lucide-file-check', actionKey: action(item.kind) }
     case 'billing_blocked':
       return { to: customerTab(item, 'subscription'), tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: action(item.kind) }
+    case 'agreement_approval':
+      return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-handshake', actionKey: action(item.kind) }
+    case 'agreement_deferred':
+      return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-calendar-x', actionKey: action(item.kind) }
     case 'trial_end_overdue':
       return { to: customerTab(item, 'subscription'), tone: 'destructive', icon: 'i-lucide-timer-off', actionKey: action(item.kind) }
     case 'renewal_failed':
@@ -96,13 +104,21 @@ export function attentionTab(item: AttentionItem): ClientTab | null {
   if (!to) return null
   if (to.path.startsWith('/invoices/')) return 'invoices'
   if (to.path.startsWith('/operations/')) return 'operations'
+  if (item.kind === 'agreement_approval') return 'subscription'
   return clientTab(to.query?.tab, CUSTOMER_TABS)
+}
+
+/** The limit a scheduled agreement no longer fits, read from its `<limit key> <used>/<agreed>`; null when it reads otherwise. */
+export type DeferredLimit = { key: string; field: string | null; used: number; agreed: number }
+function deferredLimit(detail: string | null): DeferredLimit | null {
+  const match = /^(\S+) (\d+)\/(\d+)$/.exec(detail ?? '')
+  return match ? { key: match[1]!, field: LIMIT_FIELD[match[1]!] ?? null, used: Number(match[2]), agreed: Number(match[3]) } : null
 }
 
 const FAILED_FULFILLMENT = ['failed', 'needs_intervention']
 
 /** The sentence key and its day count for one item; the page translates it. */
-export function attentionMessage(item: AttentionItem, now: Date): { key: string, days: number | null, operation: string | null } {
+export function attentionMessage(item: AttentionItem, now: Date): { key: string, days: number | null, operation: string | null, limit?: DeferredLimit } {
   switch (item.kind) {
     case 'past_due': return { key: 'past_due', days: Math.max(0, daysBetween(item.since, now)), operation: null }
     case 'refund_rejected': return { key: 'refund_rejected', days: null, operation: item.detail }
@@ -111,6 +127,11 @@ export function attentionMessage(item: AttentionItem, now: Date): { key: string,
     case 'bank_transfer_claimed': return { key: 'bank_transfer_claimed', days: null, operation: item.detail }
     case 'transfer_review_pending': return { key: 'transfer_review_pending', days: null, operation: item.detail }
     case 'billing_blocked': return { key: 'billing_blocked', days: Math.max(0, daysBetween(item.since, now)), operation: null }
+    case 'agreement_approval': return { key: 'agreement_approval', days: null, operation: null }
+    case 'agreement_deferred': {
+      const limit = deferredLimit(item.detail)
+      return { key: limit ? 'agreement_deferred' : 'agreement_deferred_unknown', days: null, operation: null, ...(limit ? { limit } : {}) }
+    }
     case 'trial_end_overdue': return { key: 'trial_end_overdue', days: Math.max(0, daysBetween(item.since, now)), operation: null }
     case 'renewal_failed': return { key: 'renewal_failed', days: null, operation: item.detail }
     case 'suspension_undelivered': return { key: 'suspension_undelivered', days: null, operation: item.detail }

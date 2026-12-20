@@ -100,7 +100,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
 </script>
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('subscription.pay.title')" :back-to="statusTo" />
+    <SharedPageHeader :title="t('subscription.pay.title')" :back-to="statusTo" :back-label="t('subscription.status.title')" />
     <SharedForbiddenState v-if="!allowed" />
     <SharedPageState v-else :loading="pending && !loaded" :error="error" @retry="refresh">
       <div v-if="loaded && !order" class="space-y-3" data-testid="pay-not-found">

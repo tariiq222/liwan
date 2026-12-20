@@ -62,7 +62,7 @@ describe('ending a subscription now from the vendor console', () => {
     const panel = sfc.setup({ subscription })
     panel.open.value = true; panel.reason.value = 'The contract ended'
     await panel.perform()
-    expect(panel.failure.value).toBe('vendor.pricing.errors.transfer_review_pending')
+    expect(panel.failure.value).toBe('vendor.commercialErrors.transfer_review_pending')
     expect(panel.open.value).toBe(true)
   })
 })

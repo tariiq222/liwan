@@ -49,5 +49,5 @@ it('says nothing about publishing for a restore that is not waiting for publicat
 
 it('tells an account that lacks the operations grant on the new customer page that onboarding a shared workspace is the platform owner\'s', () => {
   const source = readFileSync(resolve(import.meta.dirname, '../customers/new.vue'), 'utf8')
-  expect(source).toContain(`<VendorOwnerOnlyHint v-if="sharedEnabled && ownerOnlyAccess('sharedOnboarding', can) === 'partial'" action="sharedOnboarding" />`)
+  expect(source).toContain(`<VendorOwnerOnlyHint v-if="ownerOnlyAccess('sharedOnboarding', can) === 'partial'" action="sharedOnboarding" />`)
 })

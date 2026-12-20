@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { chargeSchema, type AppliedConfiguration, type Charge, type Money, type Quote } from '@liwan/commercial-contracts'
+import { chargeSchema, type AppliedConfiguration, type Charge, type Quote } from '@liwan/commercial-contracts'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 
 /** The charge a quote asks for. One that owes nothing now has no lines, even when it shows prices, as a trial's does. */
@@ -41,10 +41,4 @@ export async function storeCharge(client: Pick<PoolClient, 'query'>, charge: Cha
 /** The charge an order was placed on, by the id the order keeps. */
 export async function storedCharge(client: Pick<PoolClient, 'query'>, id: string): Promise<Charge> {
   return chargeSchema.parse((await client.query('SELECT payload FROM charges WHERE id=$1', [id])).rows[0].payload)
-}
-
-/** What the next cycle of a stored charge costs, tax included. */
-export async function storedRecurring(client: Pick<PoolClient, 'query'>, id: string): Promise<Money> {
-  const { recurring_total_minor, currency, exponent } = await storedCharge(client, id)
-  return { minor: recurring_total_minor, currency, exponent }
 }

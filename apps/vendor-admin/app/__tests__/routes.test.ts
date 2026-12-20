@@ -21,11 +21,10 @@ const PUBLIC_PAGES = ['enroll.vue', 'login.vue']
 // Every other page needs vendor.read unless it is listed here.
 const STRICTER: Record<string, string> = {
   'audit.vue': 'vendor.audit.read',
-  'addons/[id]/edit.vue': 'vendor.catalog.manage',
-  'addons/new.vue': 'vendor.catalog.manage',
-  'customers/[id]/change.vue': 'vendor.subscriptions.manage',
+  'catalog/guide-prices.vue': 'vendor.subscriptions.manage',
+  'customers/[id]/agreements/[agreementId].vue': 'vendor.subscriptions.manage',
+  'customers/[id]/agreements/new.vue': 'vendor.subscriptions.manage',
   'customers/new.vue': 'vendor.tenants.manage',
-  'customers/[id]/terms/new.vue': 'vendor.pricing.manage',
   'ai-provider.vue': 'vendor.ai.manage',
   'analytics.vue': 'vendor.billing.manage',
   'invoices.vue': 'vendor.invoices.read',
@@ -37,8 +36,6 @@ const STRICTER: Record<string, string> = {
   'leads/index.vue': 'vendor.leads.manage',
   'billing-settings.vue': 'vendor.billing.manage',
   'ai-billing-settings.vue': 'vendor.billing.manage',
-  'plans/[id]/edit.vue': 'vendor.catalog.manage',
-  'plans/new.vue': 'vendor.catalog.manage',
   'team.vue': 'vendor.accounts.manage',
   'team/index.vue': 'vendor.accounts.manage',
   'team/new.vue': 'vendor.accounts.manage',
@@ -54,8 +51,8 @@ describe('vendor admin routes', () => {
     expect(offenders).toEqual([])
   })
 
-  it('has no browser route literal under the old /bundles prefix', () => {
-    const offenders = allFiles.filter(file => /['"`]\/bundles[/'"`?#]/.test(readFileSync(file, 'utf8')))
+  it('has no page or route literal of the removed plans and add-ons', () => {
+    const offenders = allFiles.filter(file => /['"`]\/(bundles|plans|addons|catalog\/apps)[/'"`?#]/.test(readFileSync(file, 'utf8')))
     expect(offenders).toEqual([])
   })
 

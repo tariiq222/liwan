@@ -205,7 +205,7 @@ async function replacementDueAt(client: PoolClient, { order, invoice, now }: Loc
   return new Date(Math.max(now.getTime() + REJECTED_DUE_MS, trial?.getTime() ?? 0))
 }
 
-/** The same purchase again, unpaid: same charge, same target, a new order and a new invoice. A renewal's period moves to it. */
+/** The same purchase again, unpaid: same charge, same target, a new order and a new invoice. A renewal's period moves to it; a first deal's is set again by the payment. */
 async function issueReplacement(client: PoolClient, { order, dueAt }: { order: Record<string, any>; dueAt: Date }) {
   const charge = await storedCharge(client, order.charge_id)
   const next = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,expected_applied_revision_id,payment_state,fulfillment_state,
@@ -215,7 +215,7 @@ async function issueReplacement(client: PoolClient, { order, dueAt }: { order: R
   [order.id, randomUUID(), `transfer-replacement:${order.id}`])).rows[0]
   const invoice = (await issueInvoiceFromCharge(client, { order: next, charge, dueAt }))!
   const period = (await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1 RETURNING subscription_id,period_start::text,period_end::text,kind", [order.id])).rows[0]
-  if (period) await client.query(`INSERT INTO renewals(id,subscription_id,period_start,period_end,kind,status,order_id,invoice_id) VALUES($1,$2,$3,$4,$5,'invoiced',$6,$7)`,
+  if (period && order.kind === 'renewal') await client.query(`INSERT INTO renewals(id,subscription_id,period_start,period_end,kind,status,order_id,invoice_id) VALUES($1,$2,$3,$4,$5,'invoiced',$6,$7)`,
     [randomUUID(), period.subscription_id, period.period_start, period.period_end, period.kind, next.id, invoice.id])
   return invoice
 }

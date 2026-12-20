@@ -224,7 +224,7 @@ test.describe('the administrator screens', () => {
     const send = page.getByRole('button', { name: 'إرسال الدعوة', exact: true })
     await expect(send).toBeEnabled()
     await send.click()
-    await expect(page.getByRole('alert').filter({ hasText: 'بلغت الحد المسموح للمستخدمين في باقتك.' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: 'بلغت الحد المسموح للمستخدمين في اتفاقك.' })).toBeVisible()
     expect(calls.map(call => `${call.method} ${call.path}`)).toEqual(['POST /users'])
     await page.unroute('**/api/v1/admin/**')
     await mockAdmin(page, { seats: { used: 3, limit: null, read_only: 0 } })

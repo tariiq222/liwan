@@ -9,7 +9,7 @@ const savedCard = { id: 'pm-secret-id', brand: 'visa', last_four: '4242', exp_mo
 const sfc = loadSfc('components/vendor/SubscriptionSummary.vue', {
   useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
   customerDisplayBadge: () => ({ tone: 'neutral', labelKey: 'badge' }), orderFulfillmentBadge: noop, orderPaymentBadge: noop,
-  subscriptionDisplayState: () => 'active', targetStatus: () => 'none', cadenceLabel: noop, formatCommercialMoney: noop, formatBusinessDate: noop,
+  subscriptionDisplayState: () => 'active', targetStatus: () => 'none', cadenceLabel: noop, formatCommercialMoney: noop, sar: noop, formatBusinessDate: noop,
   ...card,
 })
 

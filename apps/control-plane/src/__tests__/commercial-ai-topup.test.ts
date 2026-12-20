@@ -506,6 +506,8 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     const last = (await jobs(id)).at(-1)
     expect(last.authority.entitlement.features).toMatchObject({ 'ai.balance.granted': 666_666, 'ai.allowance.trial': 133_333 })
     const sent = (await jobs(id)).length
+    // A trial has paid no period yet.
+    await pool.query("UPDATE renewals SET status='superseded' WHERE subscription_id=$1", [sub])
     await pool.query("UPDATE subscriptions SET state='trialing',trial_ends_at=now()+interval '3 days',revision=revision+1 WHERE id=$1", [sub])
     await extendTrial(pool, { subscription_id: sub, days: 5, reason: 'Extend after top-up', actor: 'vendor:7' })
     expect(await jobs(id)).toHaveLength(sent)

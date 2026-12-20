@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
-import { forgetIdempotencyKey, idempotencyKey, safeIdemAction, sanitizeBody, usageFigure, usageMetricLabel } from '../../utils/subscription'
+import { changeDueNow, forgetIdempotencyKey, idempotencyKey, pendingAgreementPayment, safeIdemAction, sanitizeBody, usageFigure, usageMetricLabel } from '../../utils/subscription'
 import { deriveCustomerCapabilities } from '../../utils/customerCapabilities'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -14,9 +14,9 @@ const mem = () => { const m = new Map<string, string>(); return { getItem: (k: s
 const order = (payment_state: string, fulfillment_state: string) => ({ payment_state, fulfillment_state }) as never
 
 describe('display state mapping', () => {
-  it('shows entitled applications from features, not the release module list', () => {
+  it('shows the agreed applications from the agreement, not the release module list', () => {
     expect(overview()).not.toContain('entitlement.modules')
-    expect(overview()).toContain('entitledFeaturePrefixes')
+    expect(overview()).toContain('api.agreement()'); expect(overview()).not.toContain('entitledFeaturePrefixes')
   })
   it('maps honest states', () => {
     expect(subscriptionDisplayState({ state: 'pending', applied: null, pending_order: order('awaiting_payment', 'not_started') })).toBe('awaiting_payment')
@@ -69,12 +69,39 @@ describe('permission gating', () => {
   })
   it('subscription page formats dates and reports failed sections', () => {
     const s = overview()
-    expect(s).toContain('formatDate(data.sub.renewal_at)'); expect(s).not.toContain('trialEndsAt?.slice'); expect(s).not.toContain('.catch(() => null)')
-    expect(s).toContain("failed.has('invoices')")
+    expect(read('app/components/subscription/Agreement.vue')).toContain('formatDate(renewalAt)'); expect(s).not.toContain('trialEndsAt?.slice'); expect(s).not.toContain('.catch(() => null)')
+    expect(s).toContain("failed.has('invoices')"); expect(s).toContain("failed.has('agreement')")
   })
   it('invoice page labels non-official invoices and has no physical RTL classes', () => {
     expect(readFileSync(resolve(root, '../../packages/commercial-ui/app/utils/invoiceDocument.ts'), 'utf8')).toContain('commercial.invoice.notOfficial')
-    for (const source of [overview(), ...['requests/new.vue', 'status.vue', 'branches.vue', 'branches/new.vue', 'invoices/index.vue', 'invoices/[id].vue'].map(page)]) expect(source).not.toMatch(/\b(ml|mr|pl|pr)-\d/)
+    for (const source of [overview(), read('app/components/subscription/Agreement.vue'), ...['ai-balance.vue', 'requests/new.vue', 'status.vue', 'branches.vue', 'branches/new.vue', 'invoices/index.vue', 'invoices/[id].vue'].map(page)]) expect(source).not.toMatch(/\b(ml|mr|pl|pr)-\d/)
+  })
+})
+describe('the agreement waiting for payment (utils)', () => {
+  const sub = (over: Record<string, unknown> = {}) => ({ state: 'pending', trial_ends_at: null, pending_order: null, ...over })
+  const awaiting = { id: 'o1', payment_state: 'awaiting_payment', fulfillment_state: 'not_started' } as never
+  const invoice = { id: 'i1', order_id: 'o2' }
+  it('follows the open order, then the open invoice, then review, then the trial', () => {
+    const now = { starts: 'now' as const }
+    expect(pendingAgreementPayment({ agreement: now, sub: sub({ pending_order: awaiting }), invoice, underReview: false })).toEqual({ state: 'awaiting_payment', orderId: 'o1' })
+    expect(pendingAgreementPayment({ agreement: now, sub: sub(), invoice, underReview: false })).toEqual({ state: 'awaiting_payment', orderId: 'o2' })
+    expect(pendingAgreementPayment({ agreement: now, sub: sub({ pending_order: awaiting }), invoice, underReview: true })).toEqual({ state: 'under_review', invoiceId: 'i1' })
+    expect(pendingAgreementPayment({ agreement: now, sub: sub({ state: 'trialing', trial_ends_at: '2099-01-01T00:00:00.000Z' }), invoice: null, underReview: false })).toEqual({ state: 'trial_running' })
+    expect(pendingAgreementPayment({ agreement: now, sub: sub(), invoice: null, underReview: false })).toEqual({ state: 'none' })
+  })
+  it('has nothing to pay for a change that starts on the renewal day', () => {
+    expect(pendingAgreementPayment({ agreement: { starts: 'renewal' }, sub: sub({ pending_order: awaiting }), invoice, underReview: false })).toEqual({ state: 'none' })
+  })
+  it('an order that is not awaiting payment is no payment to make', () => {
+    const paid = { id: 'o1', payment_state: 'paid', fulfillment_state: 'queued' } as never
+    expect(pendingAgreementPayment({ agreement: { starts: 'now' }, sub: sub({ pending_order: paid }), invoice: null, underReview: false })).toEqual({ state: 'none' })
+  })
+  it('asks only what the open order says is due now', () => {
+    const due = { currency: 'SAR', exponent: 2, minor: 4000 }
+    expect(changeDueNow({ payment_state: 'awaiting_payment', fulfillment_state: 'not_started', due_now: due })).toEqual(due)
+    expect(changeDueNow({ payment_state: 'awaiting_payment', fulfillment_state: 'not_started', due_now: { ...due, minor: 0 } })).toBeNull()
+    expect(changeDueNow({ payment_state: 'paid', fulfillment_state: 'applied', due_now: due })).toBeNull()
+    expect(changeDueNow(null)).toBeNull()
   })
 })
 describe('idempotency and quote handling', () => {

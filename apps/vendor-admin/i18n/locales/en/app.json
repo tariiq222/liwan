@@ -12,7 +12,6 @@
       "overview": "Today",
       "analytics": "Analytics",
       "customers": "Customers",
-      "catalog": "Liwan applications",
       "operations": "Operations",
       "releases": "Application releases",
       "leads": "Leads",
@@ -21,7 +20,8 @@
       "ai-billing-settings": "AI billing",
       "audit": "Audit",
       "team": "Team",
-      "ai-provider": "AI provider"
+      "ai-provider": "AI provider",
+      "guide-prices": "Guide prices"
     },
     "shell": {
       "header": "Console header",

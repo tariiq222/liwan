@@ -47,8 +47,7 @@ async function liveSubscriptions(db: Ask): Promise<Live[]> {
 async function loadBook(db: Ask): Promise<Book> {
   const rows = (await db.query(
     `SELECT o.subscription_id, ${BOOK_STATE_SQL} AS state, s.left_service_at, CASE WHEN s.trial_ends_at IS NOT NULL THEN GREATEST(s.trial_ends_at, (SELECT min(pr.period_start)::timestamp AT TIME ZONE $1 FROM renewals pr WHERE pr.subscription_id = s.id AND pr.status = 'paid')) END AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
-            r.snapshot->'recurring_minor' AS recurring_minor, r.snapshot->'extra_branches_minor' AS extra_branches_minor, r.snapshot->'cadence' AS cadence,
-            r.snapshot#>>'{sold_as,id}' AS plan_id, r.snapshot#>>'{sold_as,name}' AS plan_name
+            r.snapshot->'recurring_minor' AS recurring_minor, r.snapshot->'extra_branches_minor' AS extra_branches_minor, r.snapshot->'cadence' AS cadence
        FROM orders o
        JOIN subscriptions s ON s.id = o.subscription_id
        JOIN subscription_revisions r ON r.id = o.target_revision_id
@@ -66,7 +65,7 @@ async function loadBook(db: Ask): Promise<Book> {
     ?? [FALLBACK_CURRENCY.currency, { exponent: FALLBACK_CURRENCY.exponent }]
   const kept = rows.filter(row => row.currency === currency)
   const orders = kept.map((row): AppliedOrder => ({
-    subscription_id: row.subscription_id, applied_at: new Date(row.applied_at).getTime(), plan_id: row.plan_id, plan_name: row.plan_name,
+    subscription_id: row.subscription_id, applied_at: new Date(row.applied_at).getTime(),
     ...recurringOf(row, row.cadence as Cadence), paying: row.recurring_minor > 0,
   }))
   const trialEnds = new Map<string, number>(kept.filter(row => row.trial_ends_at).map(row => [row.subscription_id, new Date(row.trial_ends_at).getTime()]))
@@ -223,9 +222,6 @@ async function snapshotOf(db: Pool, live: readonly Live[], book: Book, unit: Mon
   })
   return {
     states: states.map(row => ({ state: row.state, count: num(row.count) })),
-    plans: [...present.plans.entries()].map(([plan_id, plan]) => ({ plan_id, name: plan.name, customers: plan.customers, mrr: money(unit, plan.mrr_minor) }))
-      .sort((a, b) => b.mrr.minor - a.mrr.minor),
-    plan_changes: movementIn(timelines, book.ended, start, end).plan_changes,
     usage_unavailable: usage.unavailable,
     upsell: usage.rows.filter(row => row.ratio >= NEAR_LIMIT_RATIO).sort(byRatio).slice(0, LIST_LIMIT),
     low_usage: usage.rows.filter(row => row.ratio < LOW_USAGE_RATIO).sort((a, b) => a.ratio - b.ratio).slice(0, LIST_LIMIT),

@@ -44,7 +44,7 @@ const stats = computed<StatusStat[]>(() => {
             <SharedEmptyState v-if="!attention?.items.length" :title="t('vendor.today.nothing')" :description="t('vendor.today.nothingHint')" data-testid="today-empty">
               <template #icon><UIcon name="i-lucide-circle-check" class="size-8" /></template>
             </SharedEmptyState>
-            <template v-else-if="attention">
+            <template v-else-if="attention?.items.length">
               <VendorAttentionList :items="attention.items" :now="now" />
               <p v-if="attention.total > attention.items.length" class="text-sm text-muted">{{ t('vendor.today.moreItems', { shown: ATTENTION_LIMIT, total: attention.total }) }}</p>
             </template>

@@ -1,4 +1,4 @@
-import type { Cadence, Money, Quote } from '@liwan/commercial-contracts'
+import type { Cadence, Money } from '@liwan/commercial-contracts'
 
 export function formatCommercialMoney(money: Money, locale = 'ar'): string {
   const intl = locale.startsWith('ar') ? 'ar-SA-u-nu-latn' : 'en-US'
@@ -8,5 +8,3 @@ export function formatCommercialMoney(money: Money, locale = 'ar'): string {
 export function cadenceLabel(c: Cadence, t: (key: string, params?: Record<string, unknown>) => string): string {
   return t(`commercial.pricing.cadence.${c.unit}`, { count: c.count })
 }
-
-export const quoteLinesByTiming = (quote: Quote, timing: 'now' | 'renewal') => quote.lines.filter(l => l.timing === timing)

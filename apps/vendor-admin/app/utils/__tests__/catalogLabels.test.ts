@@ -14,7 +14,7 @@ describe('catalog label presentation', () => {
 
 describe('notSellableLabel', () => {
   it('reads the always-included core as base and any other unsold tier as not for sale', () => {
-    expect(notSellableLabel('core', key => key)).toBe('vendor.catalog.app.base')
-    expect(notSellableLabel('telephony', key => key)).toBe('vendor.catalog.app.notForSale')
+    expect(notSellableLabel('core', key => key)).toBe('vendor.catalog.base')
+    expect(notSellableLabel('telephony', key => key)).toBe('vendor.catalog.notForSale')
   })
 })

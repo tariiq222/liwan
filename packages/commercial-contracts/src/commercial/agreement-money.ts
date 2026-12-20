@@ -1,4 +1,4 @@
-import { daysBetween, remainingDays } from './calendar.js'
+import { addCadence, daysBetween, remainingDays } from './calendar.js'
 import type { AgreementTerms, GuidePrice } from './agreements.js'
 import { AGREEMENT_STORAGE_UNIT_MB } from './agreements.js'
 import { prorateMinor } from './pricing.js'
@@ -35,16 +35,29 @@ export function increaseDueMinor(input: {
   return prorateMinor({ cycleMinor: rise, remainingDays: left, cycleDays })
 }
 
+/**
+ * What a change that starts now asks for: its rise (`increaseDueMinor`) and its own setup fee, which is billed once, with the first charge the agreement
+ * causes. Inside a trial both wait for the first invoice, and a change that starts at renewal bills its fee with its first renewal (`firstInvoiceTotalMinor`).
+ */
+export function changeDueMinor(input: Omit<Parameters<typeof increaseDueMinor>[0], 'to'> & { to: Pick<AgreementTerms, 'recurring_minor' | 'setup_fee_minor'> }): number {
+  return input.in_trial ? 0 : toSafe(BigInt(increaseDueMinor(input)) + BigInt(input.to.setup_fee_minor))
+}
+
+/** Whether a fixed end comes before one whole cycle was billed: 422 `agreement_end_too_early`. Billing starts at the end of the trial, on the renewal day for a change that starts then, and today for anything else. */
+export function endsTooEarly({ end_date, cadence }: Pick<AgreementTerms, 'end_date' | 'cadence'>, billing_starts_on: string): boolean {
+  return end_date !== null && end_date < addCadence(billing_starts_on, cadence, 1)
+}
+
 export type GuideBook = readonly Pick<GuidePrice, 'item' | 'unit' | 'guide_minor' | 'floor_minor' | 'currency' | 'exponent' | 'included'>[]
 
 /**
- * What the guide prices and the floor make of one cycle of these terms: each sold application once, users, whole gigabytes of storage and extra
- * branches (only when there are any) at the price per cadence unit, times the cadence count. Each row's `included` quantity costs nothing: the price
+ * What the guide prices and the floor make of one cycle of these terms: each sold application once, users, gigabytes of storage (a started one
+ * counts whole, as a converted agreement may hold) and extra branches (only when there are any) at the price per cadence unit, times the cadence count. Each row's `included` quantity costs nothing: the price
  * is of max(0, quantity - included) units.
  * A missing price makes both null, and the terms then need approval. A row of another currency is a `currency_mismatch`.
  */
 export function guideAndFloorMinor(terms: Pick<AgreementTerms, 'apps' | 'users' | 'storage_mb' | 'extra_branches' | 'cadence' | 'currency' | 'exponent'>, book: GuideBook): { guide_minor: number | null; floor_minor: number | null } {
-  const wanted: [string, number][] = [...terms.apps.map(id => [`app:${id}`, 1] as [string, number]), ['user', terms.users], ['storage_gb', terms.storage_mb / AGREEMENT_STORAGE_UNIT_MB]]
+  const wanted: [string, number][] = [...terms.apps.map(id => [`app:${id}`, 1] as [string, number]), ['user', terms.users], ['storage_gb', Math.ceil(terms.storage_mb / AGREEMENT_STORAGE_UNIT_MB)]]
   if (terms.extra_branches > 0) wanted.push(['branch', terms.extra_branches])
   let guide = 0n, floor = 0n
   for (const [item, quantity] of wanted) {
@@ -59,10 +72,13 @@ export function guideAndFloorMinor(terms: Pick<AgreementTerms, 'apps' | 'users' 
   return { guide_minor: toSafe(guide * count), floor_minor: toSafe(floor * count) }
 }
 
-/** Terms need the owner's approval when a priced item is missing or the agreed amount is below the floor. At the floor they do not. */
-export function needsApproval(terms: Parameters<typeof guideAndFloorMinor>[0] & Pick<AgreementTerms, 'recurring_minor'>, book: GuideBook): boolean {
+/**
+ * Terms need the owner's approval when a priced item is missing, the agreed amount is below the floor, or the AI allowance is above the vendor's default
+ * (`ai_default_units`, answered with the guide prices). At the floor, at the default and with no allowance of their own they do not.
+ */
+export function needsApproval(terms: Parameters<typeof guideAndFloorMinor>[0] & Pick<AgreementTerms, 'recurring_minor' | 'ai_allowance_units'>, book: GuideBook, ai_default_units: number): boolean {
   const { floor_minor } = guideAndFloorMinor(terms, book)
-  return floor_minor === null || terms.recurring_minor < floor_minor
+  return floor_minor === null || terms.recurring_minor < floor_minor || (terms.ai_allowance_units ?? 0) > ai_default_units
 }
 
 type Capacity = Pick<AgreementTerms, 'apps' | 'users' | 'storage_mb' | 'extra_branches' | 'ai_allowance_units' | 'cadence' | 'recurring_minor'>

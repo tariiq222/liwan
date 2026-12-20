@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, monthly, money, seedCharge } from './commercial-helpers.js'
+import { url, monthly, money, seedAgreement, seedCharge } from './commercial-helpers.js'
 import { migrate } from '../db.js'
 import { routesB } from '../commercial/routes-b.js'
 import { invitationVendorHttp } from '../commercial/invitation-http.js'
@@ -61,7 +61,7 @@ suite('vendor routes refuse a workspace that is being deleted', () => {
     const f = await fixture(null)
     const quote = randomUUID(), revision = randomUUID()
     await pool.query('INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,now()+interval \'1 hour\')', [quote, f.customer, '{}', 'd'.repeat(64)])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, f.subscription, '{}', await seedCharge(pool, f.subscription)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, f.subscription, '{}', await seedCharge(pool, f.subscription), await seedAgreement(pool, f.subscription)])
     // The order exists before the deletion starts; nothing may create or pay one afterwards.
     await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',now(),$6,$7,100,'SAR',2)",
       [f.order, f.customer, f.subscription, await seedCharge(pool, f.subscription, quote), revision, randomUUID(), 'e'.repeat(64)])

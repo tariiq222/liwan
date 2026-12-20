@@ -1,4 +1,4 @@
-import { changeRequestBodySchema, daysBetween, riyadhDate, type BranchSummary, type ChangeRequestBody, type ChangeRequestTopic, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { AGREEMENT_STORAGE_UNIT_MB, changeRequestBodySchema, daysBetween, riyadhDate, type BranchSummary, type ChangeRequestBody, type ChangeRequestTopic, type CustomerAgreement, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { statusBadgeEntry, type StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 
@@ -223,10 +223,14 @@ export function branchRefusalKey(code: unknown): string {
   return typeof code === 'string' && BRANCH_REFUSALS.includes(code) ? `subscription.branches.refusals.${code}` : 'subscription.branches.refusals.failed'
 }
 
-/** One key per distinct AI top-up amount, kept until its call succeeds; another amount gets a new key. */
-export const aiTopupAction = (amountMinor: number): string => safeIdemAction('ai-topup', '', 0, String(amountMinor))
+/**
+ * One key per distinct AI top-up amount on the subscription revision the page loaded, kept until its call succeeds; another amount gets a new key.
+ * Every order moves the revision, so buying the same amount again from a later page is a new purchase and never replays the older order.
+ */
+export const aiTopupAction = (amountMinor: number, revision: number): string => safeIdemAction('ai-topup', '', revision, String(amountMinor))
 /** The sentence for a refused AI top-up: the amount it may be ordered for, or the state of the account. */
 export function aiTopupRefusalKey(code: unknown): string {
+  if (code === 'subscription_change_pending') return 'subscription.topup.refusals.subscription_change_pending'
   const shared = directRefusalKey(code)
   if (shared) return shared
   return code === 'ai_topup_amount_not_offered' || code === 'ai_balance_limit_exceeded' || code === 'currency_mismatch' ? `subscription.topup.refusals.${code}` : 'subscription.topup.refusals.failed'
@@ -358,4 +362,46 @@ export function changeRequestRefusalKey(cause: unknown): string {
   if (status === 403) return 'subscription.request.errors.forbidden'
   if (status === 422 || code === 'invalid' || code === 'validation_failed') return 'subscription.request.errors.invalid'
   return 'subscription.request.errors.failed'
+}
+
+/** An amount of the agreement, in the agreement's own currency. */
+export const agreementMoney = (agreement: Pick<CustomerAgreement, 'currency' | 'exponent'>, minor: number): Money => ({ currency: agreement.currency, exponent: agreement.exponent, minor })
+
+/** Storage is agreed in whole gigabytes and held in megabytes. */
+export const agreementStorageGb = (agreement: Pick<CustomerAgreement, 'storage_mb'>): number => agreement.storage_mb / AGREEMENT_STORAGE_UNIT_MB
+
+/** How long the agreement runs: a number of months, or until a day; the contract allows exactly one of the two. */
+export function agreementTerm(agreement: Pick<CustomerAgreement, 'term_months' | 'end_date'>): { months: number } | { until: string } {
+  return agreement.term_months !== null ? { months: agreement.term_months } : { until: agreement.end_date! }
+}
+
+/** When an agreement waiting to start takes effect: on the renewal day, or once its first invoice (or the increase it carries) is paid. */
+export const pendingStart = (agreement: Pick<CustomerAgreement, 'starts'>): 'renewal' | 'payment' => (agreement.starts === 'renewal' ? 'renewal' : 'payment')
+
+/**
+ * Where an agreement waiting to start stands on payment, with the state the rest of the journey uses: its order awaits payment, a recorded
+ * transfer waits for finance, or nothing is issued yet because the trial still runs. A change that starts on the renewal day has nothing to pay before it.
+ */
+export type PendingPayment =
+  | { state: 'awaiting_payment'; orderId: string }
+  | { state: 'under_review'; invoiceId: string }
+  | { state: 'trial_running' }
+  | { state: 'none' }
+export function pendingAgreementPayment(input: {
+  agreement: Pick<CustomerAgreement, 'starts'>
+  sub: { state: string; trial_ends_at: string | null; pending_order: Pick<Order, 'id' | 'payment_state' | 'fulfillment_state'> | null }
+  invoice: { id: string; order_id: string | null } | null
+  underReview: boolean
+}): PendingPayment {
+  if (pendingStart(input.agreement) === 'renewal') return { state: 'none' }
+  const order = input.sub.pending_order && orderOutcome(input.sub.pending_order) === 'awaiting_payment' ? input.sub.pending_order : null
+  if (input.invoice && input.underReview) return { state: 'under_review', invoiceId: input.invoice.id }
+  const orderId = order?.id ?? input.invoice?.order_id ?? null
+  if (orderId) return { state: 'awaiting_payment', orderId }
+  return input.sub.state === 'trialing' && input.sub.trial_ends_at ? { state: 'trial_running' } : { state: 'none' }
+}
+
+/** What a change waiting for payment asks now, only when its open order says so: the order's own amount, never a figure worked out here. */
+export function changeDueNow(order: Pick<Order, 'payment_state' | 'fulfillment_state' | 'due_now'> | null | undefined): Money | null {
+  return order && orderOutcome(order) === 'awaiting_payment' && order.due_now.minor > 0 ? order.due_now : null
 }

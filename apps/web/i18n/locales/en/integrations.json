@@ -55,7 +55,7 @@
     "providers": {
       "title": "Connect a new account",
       "hint": "The providers available to your company.",
-      "empty": "No provider is available for your plan right now",
+      "empty": "No provider is available in your agreement right now",
       "connect": "Connect",
       "connectLabel": "Connect {provider}",
       "usesFor": "Serves: {uses}"

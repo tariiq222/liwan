@@ -39,15 +39,15 @@ describe('vendor suspend and resume on the customer page', () => {
     for (const name of ['ar', 'en'] as const) {
       const strings = locale(name)
       for (const key of ['suspend', 'resume', 'suspendTitle', 'suspendHint', 'resumeTitle', 'resumeHint', 'reason', 'suspendedNotice']) expect(strings.customers.suspension[key], `${name}.${key}`).toBeTruthy()
-      for (const code of ['subscription_not_suspendable', 'subscription_not_suspended']) expect(strings.pricing.errors[code], `${name}.${code}`).toBeTruthy()
+      for (const code of ['subscription_not_suspendable', 'subscription_not_suspended']) expect(strings.commercialErrors[code], `${name}.${code}`).toBeTruthy()
     }
   })
 })
 
 describe('B8: one refusal for both kinds of stop', () => {
   it('words subscription_suspended for a suspension by LiwanOS and for non-payment alike', () => {
-    expect(locale('ar').pricing.errors.subscription_suspended).toMatch(/ليوان/); expect(locale('ar').pricing.errors.subscription_suspended).toMatch(/الدفع/)
-    expect(locale('en').pricing.errors.subscription_suspended).toMatch(/LiwanOS/); expect(locale('en').pricing.errors.subscription_suspended).toMatch(/non-payment/)
+    expect(locale('ar').commercialErrors.subscription_suspended).toMatch(/ليوان/); expect(locale('ar').commercialErrors.subscription_suspended).toMatch(/الدفع/)
+    expect(locale('en').commercialErrors.subscription_suspended).toMatch(/LiwanOS/); expect(locale('en').commercialErrors.subscription_suspended).toMatch(/non-payment/)
   })
   it('keeps no text that nothing shows', () => {
     for (const name of ['ar', 'en'] as const) {

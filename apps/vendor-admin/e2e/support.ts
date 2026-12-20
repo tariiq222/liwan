@@ -12,6 +12,11 @@ export async function mock<T = unknown>(path: string, method: 'GET' | 'POST' = '
 export const ageStepUp = () => mock('/__mock/age-step-up')
 export const resetMock = () => mock('/__mock/reset')
 export const makeAiDeliveryPending = () => mock('/__mock/ai-pending')
+export const requireStepUp = () => mock('/__mock/config', 'POST', { stepUpRequired: true })
+export const emptyGuidePrices = () => mock('/__mock/guide-prices-empty')
+export const touchAgreement = (id: string, terms: object) => mock('/__mock/agreement-touched', 'POST', { id, terms })
+export const loseIssueAnswer = () => mock('/__mock/issue-lose-answer')
+export const issueKeys = () => mock<{ keys: string[] }>('/__mock/issue-keys', 'GET').then(value => value!.keys)
 export const mintInvitation = (roles?: string[]) => mock<{ token: string, email: string }>('/__mock/invitations', 'POST', { roles }).then(value => value!)
 export const mockStats = () => mock<{ anonymous: number, numeric: number, rejected: number, lastClientIp: string | null, sessions: number }>('/__mock/stats', 'GET').then(value => value!)
 

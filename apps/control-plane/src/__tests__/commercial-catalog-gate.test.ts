@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { insertDraft } from '../commercial/agreement-records.js'
 import { Pool } from 'pg'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -13,7 +14,7 @@ import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { createCustomerTerms } from '../commercial/customer-terms.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
 import { recordUsage } from '../commercial/usage.js'
-import { url, client, money, monthly } from './commercial-helpers.js'
+import { url, client, money, monthly, settleAgreement } from './commercial-helpers.js'
 import { vendorSession } from './helpers/vendor-session.js'
 
 const suite = url ? describe.sequential : describe.skip
@@ -238,6 +239,7 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
       "UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at=$2,revision=revision+1 WHERE id=$1",
       [order.subscription_id, quote.next_renewal_at],
     )
+    await settleAgreement(pool, order.subscription_id)
     const row = (await pool.query('SELECT applied_revision_id FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0]
     return {
       subscriptionId: order.subscription_id as string,
@@ -295,39 +297,35 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     await pool.end()
   })
 
-  it('refuses removing an application owned by an active subscription or published available bundle (catalog_app_in_use)', async () => {
+  /** An issued agreement for these applications that waits for the renewal day. */
+  async function promise(customerId: string, release: { id: string }, apps: string[]) {
+    const id = await insertDraft(pool, { customer_id: customerId, seller: null, terms: { catalog_release_id: release.id, apps, users: 1, storage_mb: 0, extra_branches: 0, ai_allowance_units: null,
+      trial_days: 0, cadence: monthly, term_months: null, end_date: '2030-01-01', recurring_minor: 10000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'renewal' } })
+    await pool.query("UPDATE agreements SET status='issued',issued_at=now() WHERE id=$1", [id])
+  }
+
+  it('refuses removing an application owned by an active subscription, or promised by an agreement that waits to start (catalog_app_in_use)', async () => {
     const release = await seedRelease(cloneBase())
     const projectsBundle = await seedPublishedBundle(release, { appId: 'projects' })
     const crmBundle = await seedPublishedBundle(release, { appId: 'crm' })
     const plan = await seedPublishedPlan({ optionalBundleIds: [projectsBundle.id, crmBundle.id] })
-    await seedActiveSubscription(plan.id, [projectsBundle.id])
+    const { customerId } = await seedActiveSubscription(plan.id, [projectsBundle.id])
 
-    // Dropping `projects` breaks both the published available bundle and the active subscription -> affected_count = 2.
     const dropProjects = cloneBase()
     dropProjects.tiers = dropProjects.tiers.filter(t => t.id !== 'projects')
     await expectCatalogGateError(
       () => assertCatalogCompatible(pool, dropProjects, 'drop-projects'),
       'catalog_app_in_use',
-      2,
-    )
-
-    // Withdrawing `projectsBundle` leaves only the active subscription affected -> affected_count = 1.
-    const withdrawn = await api('POST', `/bundles/${projectsBundle.id}/withdraw`, {
-      edit_revision: projectsBundle.edit_revision,
-      reason: REASON,
-    })
-    expect(withdrawn.status).toBe(200)
-    await expectCatalogGateError(
-      () => assertCatalogCompatible(pool, dropProjects, 'drop-projects-sub-only'),
-      'catalog_app_in_use',
       1,
     )
 
-    // Dropping `crm` affects only the published available `crmBundle` (no subscription owns CRM) -> affected_count = 1.
+    // Nobody runs `crm` until an agreement that waits for the renewal names it.
     const dropCrm = cloneBase()
     dropCrm.tiers = dropCrm.tiers.filter(t => t.id !== 'crm')
+    await expect(assertCatalogCompatible(pool, dropCrm, 'drop-crm')).resolves.toBeUndefined()
+    await promise(customerId, release, ['crm', 'projects'])
     await expectCatalogGateError(
-      () => assertCatalogCompatible(pool, dropCrm, 'drop-crm-bundle-only'),
+      () => assertCatalogCompatible(pool, dropCrm, 'drop-crm-promised'),
       'catalog_app_in_use',
       1,
     )
@@ -338,7 +336,7 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     await expect(assertCatalogCompatible(pool, dropFinance, 'drop-unused-finance')).resolves.toBeUndefined()
   })
 
-  it('refuses removing a boolean feature selected by a published bundle or granted on an active subscription (catalog_feature_removed)', async () => {
+  it('refuses removing a boolean feature granted on an active subscription (catalog_feature_removed)', async () => {
     const release = await seedRelease(cloneBase())
     const projectsBundle = await seedPublishedBundle(release, {
       appId: 'projects',
@@ -351,24 +349,11 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     const plan = await seedPublishedPlan({ optionalBundleIds: [projectsBundle.id, crmBundle.id] })
     await seedActiveSubscription(plan.id, [projectsBundle.id])
 
-    // Removing `boolean:pmo.evm` breaks both the published bundle and the active subscription -> affected_count = 2.
     const dropEvm = cloneBase()
     const projectsTier = dropEvm.tiers.find(t => t.id === 'projects')!
     projectsTier.features = projectsTier.features.filter(f => f !== 'boolean:pmo.evm')
     await expectCatalogGateError(
       () => assertCatalogCompatible(pool, dropEvm, 'drop-pmo-evm'),
-      'catalog_feature_removed',
-      2,
-    )
-
-    // Withdrawing the bundle leaves the active subscription alone -> affected_count = 1.
-    const withdrawn = await api('POST', `/bundles/${projectsBundle.id}/withdraw`, {
-      edit_revision: projectsBundle.edit_revision,
-      reason: REASON,
-    })
-    expect(withdrawn.status).toBe(200)
-    await expectCatalogGateError(
-      () => assertCatalogCompatible(pool, dropEvm, 'drop-pmo-evm-sub-only'),
       'catalog_feature_removed',
       1,
     )
@@ -382,19 +367,9 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
       'catalog_feature_removed',
       1,
     )
-
-    // Removing `boolean:crm.export` selected only by the published available `crmBundle` -> affected_count = 1.
-    const dropCrmExport = cloneBase()
-    const crmTier = dropCrmExport.tiers.find(t => t.id === 'crm')!
-    crmTier.features = crmTier.features.filter(f => f !== 'boolean:crm.export')
-    await expectCatalogGateError(
-      () => assertCatalogCompatible(pool, dropCrmExport, 'drop-crm-export'),
-      'catalog_feature_removed',
-      1,
-    )
   })
 
-  it('refuses removing a non-derived limit key used by a published bundle, published plan, or active subscription (catalog_limit_removed)', async () => {
+  it('refuses removing a non-derived limit key an active subscription runs on (catalog_limit_removed)', async () => {
     const initial = cloneBase()
     const projectsInit = initial.tiers.find(t => t.id === 'projects')!
     projectsInit.features = projectsInit.features.map(f => f === 'limit:projects.max_projects' ? 'limit:projects.max_projects:10' : f)
@@ -414,55 +389,28 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     })
     await seedActiveSubscription(plan.id, [projectsBundle.id])
 
-    // 1) Removing `projects.max_projects` affects the published bundle (`domain_limits`) + active subscription -> affected_count = 2.
     const dropProjectsLimit = cloneBase()
     const projectsTier = dropProjectsLimit.tiers.find(t => t.id === 'projects')!
     projectsTier.features = projectsTier.features.filter(f => !f.startsWith('limit:projects.max_projects'))
     await expectCatalogGateError(
       () => assertCatalogCompatible(pool, dropProjectsLimit, 'drop-projects-limit'),
       'catalog_limit_removed',
-      2,
-    )
-
-    // Withdrawing `projectsBundle` leaves only the active subscription affected -> affected_count = 1.
-    const withdrawn = await api('POST', `/bundles/${projectsBundle.id}/withdraw`, {
-      edit_revision: projectsBundle.edit_revision,
-      reason: REASON,
-    })
-    expect(withdrawn.status).toBe(200)
-    await expectCatalogGateError(
-      () => assertCatalogCompatible(pool, dropProjectsLimit, 'drop-projects-limit-sub-only'),
-      'catalog_limit_removed',
       1,
     )
 
-    // 2) Removing `inbox.channels` affects only the published available `inboxBundle` (`domain_limits`) -> affected_count = 1.
-    const dropInboxLimit = cloneBase()
-    const inboxTier = dropInboxLimit.tiers.find(t => t.id === 'inbox')!
-    inboxTier.features = inboxTier.features.filter(f => !f.startsWith('limit:inbox.channels'))
-    await expectCatalogGateError(
-      () => assertCatalogCompatible(pool, dropInboxLimit, 'drop-inbox-limit'),
-      'catalog_limit_removed',
-      1,
-    )
-
-    // 3) Removing `ai.assist.monthly` (a platform limit in `plan.platform_limits` and active subscription) -> affected_count = 2.
+    // A platform limit counts too.
     const dropAiLimit = cloneBase()
     const coreTier = dropAiLimit.tiers.find(t => t.id === 'core')!
     coreTier.features = coreTier.features.filter(f => !f.startsWith('limit:ai.assist.monthly'))
     await expectCatalogGateError(
       () => assertCatalogCompatible(pool, dropAiLimit, 'drop-ai-assist-limit'),
       'catalog_limit_removed',
-      2,
-    )
-
-    // With no active subscriptions (only the published plan carries `ai.assist.monthly` in `platform_limits`) -> affected_count = 1.
-    await pool.query("UPDATE subscriptions SET state='cancelled', revision=revision+1")
-    await expectCatalogGateError(
-      () => assertCatalogCompatible(pool, dropAiLimit, 'drop-ai-assist-plan-only'),
-      'catalog_limit_removed',
       1,
     )
+
+    // With no active subscription left, nothing holds it.
+    await pool.query("UPDATE subscriptions SET state='cancelled', revision=revision+1")
+    await expect(assertCatalogCompatible(pool, dropAiLimit, 'drop-ai-assist-unused')).resolves.toBeUndefined()
   })
 
   it('refuses lowering a limit ceiling below fresh usage or when usage is missing/stale, and passes when all fresh snapshots fit (catalog_limit_below_usage)', async () => {
@@ -957,7 +905,9 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
       features: ['boolean:fieldwork.enabled'],
     })
     const extRelease = await seedRelease(extendedSolution, `ext-${randomUUID()}`)
-    await seedPublishedBundle(extRelease, { appId: 'fieldwork', featureKeys: [] })
+    const customer = randomUUID()
+    await pool.query('INSERT INTO customers(id,name,admin_login) VALUES($1,$2,$3)', [customer, 'Fieldwork customer', `${customer}@example.test`])
+    await promise(customer, extRelease, ['fieldwork'])
 
     const incompatVersion = `sync-incompat-${randomUUID()}`
     const incompat = await runCli(['catalog-sync', incompatVersion, 'Incompatible candidate sync'])

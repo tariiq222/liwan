@@ -6,9 +6,9 @@ const RIYADH_OFFSET_MS = 3 * 3_600_000
 
 /** One applied order: from `applied_at` on, its revision is what the subscription is billed for. */
 export interface AppliedOrder {
-  subscription_id: string, applied_at: number, plan_id: string, plan_name: string
+  subscription_id: string, applied_at: number
   mrr_minor: number, branch_mrr_minor: number, cycle_minor: number, arr_minor: number
-  /** The revision costs something each period; a free-plan subscription is a customer but not a paying one. */
+  /** The revision costs something each period; a deal that costs nothing is a customer but not a paying one. */
   paying: boolean
 }
 
@@ -16,7 +16,7 @@ export type Timelines = Map<string, AppliedOrder[]>
 
 /**
  * A scalar condition: the invoice the `invoiceId` SQL expression names is not only an AI top-up. A top-up bought during a trial is money
- * but not the customer starting to pay for the subscription, so it never counts as a paid conversion; a top-up bundled with plan lines does.
+ * but not the customer starting to pay for the subscription, so it never counts as a paid conversion; a top-up beside other lines does.
  */
 export const notOnlyAiTopupSql = (invoiceId: string) => `(NOT EXISTS (SELECT 1 FROM invoice_lines tl WHERE tl.invoice_id=${invoiceId} AND tl.kind='ai_topup')
   OR EXISTS (SELECT 1 FROM invoice_lines pl WHERE pl.invoice_id=${invoiceId} AND pl.kind NOT IN ('ai_topup','tax') AND pl.amount_minor>0))`
@@ -53,10 +53,10 @@ export function inForceAt(timeline: readonly AppliedOrder[], at: number): Applie
   return found
 }
 
-export interface BookAt { mrr_minor: number, arr_minor: number, branch_mrr_minor: number, customers: number, paying_customers: number, plans: Map<string, { name: string, customers: number, mrr_minor: number }> }
+export interface BookAt { mrr_minor: number, arr_minor: number, branch_mrr_minor: number, customers: number, paying_customers: number }
 
 export function bookAt(timelines: Timelines, at: number): BookAt {
-  const book: BookAt = { mrr_minor: 0, arr_minor: 0, branch_mrr_minor: 0, customers: 0, paying_customers: 0, plans: new Map() }
+  const book: BookAt = { mrr_minor: 0, arr_minor: 0, branch_mrr_minor: 0, customers: 0, paying_customers: 0 }
   for (const timeline of timelines.values()) {
     const order = inForceAt(timeline, at)
     if (!order) continue
@@ -65,24 +65,18 @@ export function bookAt(timelines: Timelines, at: number): BookAt {
     book.branch_mrr_minor += order.branch_mrr_minor
     book.customers += 1
     if (order.paying) book.paying_customers += 1
-    const plan = book.plans.get(order.plan_id) ?? { name: order.plan_name, customers: 0, mrr_minor: 0 }
-    plan.customers += 1
-    plan.mrr_minor += order.mrr_minor
-    book.plans.set(order.plan_id, plan)
   }
   return book
 }
 
-export interface PlanChange { from_plan: string, to_plan: string, direction: 'upgrade' | 'downgrade' | 'lateral', count: number }
-export interface Movement { new_minor: number, expansion_minor: number, contraction_minor: number, churned_minor: number, new_customers: number, churned_customers: number, plan_changes: PlanChange[]
+export interface Movement { new_minor: number, expansion_minor: number, contraction_minor: number, churned_minor: number, new_customers: number, churned_customers: number
   /** Churn of the customers already in the book when the period opened, at the revenue they had then: the numerators of the churn rates, so a rate cannot exceed one. */
   opening_churned_customers: number, opening_churned_minor: number
 }
 
 /** What the orders applied in [from, to) did to recurring revenue, and what left with the subscriptions that ended in it (`ended`: when each left service). */
 export function movementIn(timelines: Timelines, ended: ReadonlyMap<string, number>, from: number, to: number): Movement {
-  const movement: Movement = { new_minor: 0, expansion_minor: 0, contraction_minor: 0, churned_minor: 0, new_customers: 0, churned_customers: 0, plan_changes: [], opening_churned_customers: 0, opening_churned_minor: 0 }
-  const changes = new Map<string, PlanChange>()
+  const movement: Movement = { new_minor: 0, expansion_minor: 0, contraction_minor: 0, churned_minor: 0, new_customers: 0, churned_customers: 0, opening_churned_customers: 0, opening_churned_minor: 0 }
   for (const [id, timeline] of timelines) {
     const left = ended.get(id)
     const last = left !== undefined && left >= from && left < to ? inForceAt(timeline, left) : null
@@ -106,15 +100,8 @@ export function movementIn(timelines: Timelines, ended: ReadonlyMap<string, numb
       const delta = order.mrr_minor - previous.mrr_minor
       if (delta > 0) movement.expansion_minor += delta
       else movement.contraction_minor -= delta
-      if (previous.plan_id === order.plan_id) return
-      const direction = delta > 0 ? 'upgrade' : delta < 0 ? 'downgrade' : 'lateral'
-      const key = `${previous.plan_id}>${order.plan_id}>${direction}`
-      const change = changes.get(key) ?? { from_plan: previous.plan_name, to_plan: order.plan_name, direction, count: 0 }
-      change.count += 1
-      changes.set(key, change)
     })
   }
-  movement.plan_changes = [...changes.values()].sort((a, b) => b.count - a.count)
   return movement
 }
 

@@ -7,7 +7,7 @@ import { digestOf, CommercialHttpError } from './lifecycle.js'
 import { loadRelease } from './bundles.js'
 import { deliveredPlaces } from './branches.js'
 import { latestPublishedRelease } from './catalog-releases.js'
-import { currentPeriodOn, currentPeriodSql } from './quote-sources.js'
+import { currentPeriodOn, currentPeriodSql } from './current-period.js'
 import { chargeOnApplied, storeCharge } from './stored-charge.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
@@ -176,7 +176,7 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
         const sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [candidate.id])).rows[0]
         if (!sub?.applied_revision_id || sub.target_revision_id || sub.manual_suspension || sub.cancel_requested_at
           || !['active', 'past_due'].includes(sub.state)) return false
-        const snapshot = (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [sub.applied_revision_id])).rows[0].snapshot
+        const { snapshot, agreement_id } = (await client.query('SELECT snapshot,agreement_id FROM subscription_revisions WHERE id=$1', [sub.applied_revision_id])).rows[0]
         if (!snapshot.entitlement) throw new Error('applied_entitlement_missing')
         const pinned = await loadRelease(client, snapshot.entitlement.catalog_release_id)
         const entitlement = await recompiledEntitlementOn(client, snapshot, pinned, sub.id, 'throw')
@@ -194,8 +194,8 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
         // applied revision carried are already applied, so they are not repeated.
         const { branch_archive_ids: _archive, branch_restore_ids: _restore, ...applied } = snapshot
         const revisionId = randomUUID(), orderId = randomUUID()
-        await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,$3,$4,$5)',
-          [revisionId, sub.id, sub.revision + 1, JSON.stringify({ ...applied, period_start: period.start, period_end: period.end, entitlement }), charge.id])
+        await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,$3,$4,$5,$6)',
+          [revisionId, sub.id, sub.revision + 1, JSON.stringify({ ...applied, period_start: period.start, period_end: period.end, entitlement }), charge.id, agreement_id])
         // The revision guard refuses a revision-only write. Occupy sub.revision+1, then clear the target in the same
         // transaction so a catalog follow is not a customer change in flight. The committed row has a null target.
         await client.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [sub.id, revisionId])

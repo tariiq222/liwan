@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { LeadDetail } from '@liwan/commercial-contracts'
+import { newAgreementPath } from '@/utils/vendorAgreements'
 import { isLeadConflict, leadErrorKey } from '@/utils/vendorLeads'
 import { useVendorLeads } from '@/composables/useVendorLeads'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
@@ -8,7 +9,7 @@ import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 // by the tenants grant. The control plane refuses a lead that already has a customer, so this form never replaces one.
 const props = defineProps<{ lead: LeadDetail }>()
 const emit = defineEmits<{ linked: [lead: LeadDetail]; conflict: [] }>()
-const { t } = useI18n(); const hydrated = useHydrated(); const { can } = useVendorContext()
+const { t } = useI18n(); const hydrated = useHydrated(); const { can, sharedOnboardingEnabled } = useVendorContext()
 const leads = useVendorLeads(); const clients = useVendorSubscriptions()
 
 const mode = ref<'new' | 'existing'>('new')
@@ -45,10 +46,12 @@ async function submit() {
   <div v-if="lead.customer" class="space-y-2 text-sm" data-testid="lead-customer">
     <NuxtLink :to="`/customers/${encodeURIComponent(lead.customer.id)}`" dir="auto" class="font-medium hover:underline" data-testid="lead-customer-link">{{ lead.customer.name }}</NuxtLink>
     <p><NuxtLink :to="{ path: '/leads', query: { customer_id: lead.customer.id } }" class="text-muted hover:underline" data-testid="lead-customer-requests">{{ t('vendor.leads.customer.allRequests') }}</NuxtLink></p>
+    <UButton v-if="can('vendor.subscriptions.manage')" :to="{ path: newAgreementPath(lead.customer.id), query: { returnTo: `/leads/${lead.id}` } }" color="neutral" variant="outline" size="sm" icon="i-lucide-handshake" data-testid="lead-deal">{{ t('vendor.agreements.newTitle') }}</UButton>
   </div>
   <p v-else-if="!can('vendor.tenants.manage')" class="text-sm text-muted" data-testid="lead-customer-none">{{ t('vendor.leads.customer.none') }}</p>
   <form v-else class="space-y-4" data-testid="lead-customer-form" @submit.prevent="submit">
     <p class="text-sm text-muted">{{ t('vendor.leads.customer.hint') }}</p>
+    <UButton v-if="can('vendor.subscriptions.manage') && sharedOnboardingEnabled" :to="{ path: '/customers/new', query: { lead: lead.id, returnTo: `/leads/${lead.id}` } }" color="neutral" variant="outline" size="sm" icon="i-lucide-handshake" data-testid="lead-new-deal">{{ t('vendor.leads.customer.newDeal') }}</UButton>
     <URadioGroup v-model="mode" :items="modeItems" value-key="value" orientation="horizontal" :disabled="!hydrated || busy" data-testid="lead-customer-mode" @update:model-value="mode === 'existing' && searchClients()" />
     <div v-if="mode === 'new'" class="grid gap-4 sm:grid-cols-2">
       <UFormField :label="t('vendor.leads.customer.name')" required class="sm:col-span-2"><UInput v-model="form.name" maxlength="200" class="w-full" :disabled="!hydrated || busy" data-testid="lead-customer-name" /></UFormField>

@@ -59,7 +59,7 @@ LAYER_COMPONENTS = frozenset(
     + ['shell/' + name + '.vue' for name in ('ShellAppTile', 'ShellBreadcrumb', 'ShellCallChip', 'ShellCoreApps', 'ShellFooterBar', 'ShellFrame', 'ShellNavRow', 'ShellNavSection', 'ShellOrgCard', 'ShellPanelRow', 'ShellPanelStatus', 'ShellSidebar', 'ShellSlideOver', 'ShellTabBar', 'ShellTip', 'ShellToolButton', 'ShellTopBar')]
 )
 # Billing presentation shared by the customer subscription pages and the vendor console (@liwan/commercial-ui).
-COMMERCIAL_LAYER_COMPONENTS = frozenset(('shared/commerce/PriceBreakdown.vue', 'shared/data/InvoiceLines.vue', 'shared/data/InvoiceDocument.vue'))
+COMMERCIAL_LAYER_COMPONENTS = frozenset(('shared/data/InvoiceLines.vue', 'shared/data/InvoiceDocument.vue'))
 
 
 def component_file(relative: str) -> str:
@@ -133,7 +133,6 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'pmo/projects/ProjectBasicsFields.vue', 'pmo/projects/ProjectCreateForm.vue',
     'pmo/projects/ProjectToolsSettings.vue',
     'shared/data/AttachmentList.vue', 'shared/form/CommentComposer.vue', 'shared/data/CommentThread.vue', 'shared/data/Checklist.vue',
-    'shared/commerce/PriceBreakdown.vue',
     'subscription/UsagePanel.vue', 'subscription/AutoRenewControl.vue', 'subscription/PaymentForm.vue',
     'subscription/BranchSummary.vue', 'subscription/StandingNotice.vue',
     'shared/data/ChartPanel.vue', 'shared/layout/DashboardPage.vue',

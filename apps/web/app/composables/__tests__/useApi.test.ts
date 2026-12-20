@@ -68,11 +68,11 @@ describe('useApi download', () => {
 })
 
 const quotaMessages = {
-  'errors.planQuota.branches': 'بلغت الحد المسموح للفروع في باقتك.',
-  'errors.planQuota.users': 'بلغت الحد المسموح للمستخدمين في باقتك.',
-  'errors.planQuota.projects': 'بلغت الحد المسموح للمشاريع في باقتك.',
-  'errors.planQuota.storage': 'بلغت سعة المرفقات المسموح بها في باقتك.',
-  'errors.planQuota.generic': 'بلغت حد الاستخدام المسموح به في باقتك.',
+  'errors.limitReached.branches': 'بلغت الحد المسموح للفروع في اتفاقك.',
+  'errors.limitReached.users': 'بلغت الحد المسموح للمستخدمين في اتفاقك.',
+  'errors.limitReached.projects': 'بلغت الحد المسموح للمشاريع في اتفاقك.',
+  'errors.limitReached.storage': 'بلغت سعة المرفقات المسموح بها في اتفاقك.',
+  'errors.limitReached.generic': 'بلغت حد الاستخدام المسموح به في اتفاقك.',
 }
 
 describe('structured plan quota presentation', () => {
@@ -92,8 +92,8 @@ describe('structured plan quota presentation', () => {
     vi.stubGlobal('$fetch', vi.fn().mockRejectedValue({ statusCode: 403, data: { code: 'feature_not_included', message: 'this limit has been reached', field: 'project_id', details } }))
     const error = await useApi().$api('/api/v1/projects', { method: 'POST' }).catch(value => value)
     expect(error).toBeInstanceOf(ApiError)
-    expect(error).toMatchObject({ status: 403, code: 'feature_not_included', field: 'project_id', details, message: quotaMessages[`errors.planQuota.${messageKey}` as keyof typeof quotaMessages] })
-    expect(t).toHaveBeenCalledWith(`errors.planQuota.${messageKey}`)
+    expect(error).toMatchObject({ status: 403, code: 'feature_not_included', field: 'project_id', details, message: quotaMessages[`errors.limitReached.${messageKey}` as keyof typeof quotaMessages] })
+    expect(t).toHaveBeenCalledWith(`errors.limitReached.${messageKey}`)
   })
 
   it.each([

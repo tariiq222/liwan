@@ -8,7 +8,7 @@ const invoice = { id: 'inv-1', order_id: 'order-1', kind: 'renewal' as const, st
 const standing = (sub: { state: 'trialing' | 'suspended' | 'cancelled' | 'active'; trial_ends_at: string | null; used_period_unpaid?: boolean; first_invoice_void_on?: string | null }, invoices: typeof invoice[] | null, underReview = false) =>
   subscriptionStanding({ sub, invoices, underReview, now: new Date('2027-01-10T08:00:00.000Z') }) as Standing
 
-const meta = { title: 'Subscription/StandingNotice', component: StandingNotice, parameters: { layout: 'padded', ...storyContext('apps/web/app/components/subscription/Overview.vue:105') },
+const meta = { title: 'Subscription/StandingNotice', component: StandingNotice, parameters: { layout: 'padded', ...storyContext('apps/web/app/components/subscription/Overview.vue:113') },
   args: { canPay: true, canRequest: true, canExport: true, hydrated: true } } satisfies Meta<typeof StandingNotice>
 export default meta
 type Story = StoryObj<typeof meta>

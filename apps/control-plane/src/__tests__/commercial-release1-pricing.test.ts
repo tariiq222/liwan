@@ -141,51 +141,6 @@ suite('release 1 pricing seeds', () => {
   })
 })
 
-suite('the 100-user cap', () => {
-  const pool = new Pool({ connectionString: url, max: 6 })
-  const api = client(pool)
-  const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.pricing.manage'] }
-  let plan: any
-  const request = (users: number) => ({ kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly,
-    requested_extra_branches: 0, requested_users: users, requested_storage_mb: 0 })
-
-  beforeAll(async () => {
-    await migrate(pool)
-    const draft = await api('POST', '/plans', { name: `Cap ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(0) }], platform_limits: AI_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
-      included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
-    const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Cap acceptance' })
-    plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Cap acceptance' })).body
-  })
-  afterAll(async () => { await pool.end() })
-  // A paid first order needs a manager to invite (A4), so every fixture customer carries one.
-  const customer = async () => { const id = randomUUID(); await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [id, 'Cap customer', 'Manager', 'cap@example.test']); return id }
-
-  it('admits exactly 100 users and refuses 101 with a structured error', async () => {
-    const id = await customer()
-    const atCap = await createQuoteForCustomer(pool, { customer_id: id, request: request(100) })
-    expect(atCap.requested_users).toBe(100)
-    await expect(createQuoteForCustomer(pool, { customer_id: id, request: request(101) }))
-      .rejects.toMatchObject({ code: 'users_limit_exceeded' })
-    // The vendor console's quote route refuses it with the same 422 code, so the console can say "contact us".
-    await expect(routesB(pool, { method: 'POST', pathname: '/v1/commercial/customer-quotes', raw: JSON.stringify({ customer_id: id, ...request(101) }),
-      issuer: 'cap-test', actor: 1, capabilities: ['vendor.subscriptions.manage'], stepUpFresh: true }, new URL('http://localhost/v1/commercial/customer-quotes')))
-      .rejects.toMatchObject({ status: 422, code: 'users_limit_exceeded' })
-  })
-
-  it('never grants an entitlement above 100 users', async () => {
-    const id = await customer()
-    const quote = await createQuoteForCustomer(pool, { customer_id: id, request: request(100) })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
-    const view = await getSubscription(pool, id)
-    expect(view.pending_order?.target_revision_id).toBe(order.target_revision_id)
-    const snapshot = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [order.target_revision_id])).rows[0].snapshot
-    expect(snapshot.entitlement.features['users.limit']).toBe(100)
-  })
-})
-
 suite('a plan whose total is zero', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
   const api = client(pool)

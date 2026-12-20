@@ -50,6 +50,11 @@ describe('process log change rows', () => {
     const list = rows({ replacement_invoice_id: { from: null, to: 'x' }, attempt_id: { from: null, to: 'y' }, order_id: { from: null, to: 'z' }, due_at: { from: 'a', to: null }, value_date: { from: null, to: '2026-12-01' }, amount_minor: { from: null, to: 5 } })
     expect(list.map(row => row.field)).toEqual(['amount_minor', 'value_date'])
   })
+  it('names the limit a deferred agreement no longer fits, with storage in its unit', () => {
+    const texts = (key: string, used: number, agreed: number) => rows({ limit_key: { from: null, to: key }, limit_used: { from: null, to: used }, limit_agreed: { from: null, to: agreed } }).map(row => row.text)
+    expect(texts('users.limit', 12, 5)).toEqual(['vendor.processLog.fields.users', '12', '5'])
+    expect(texts('storage.limit_mb', 1500, 1024)).toEqual(['vendor.processLog.fields.storage_mb', '1500 MB', '1 GB'])
+  })
   it('hands out the replacement invoice as the one linked record', () => {
     expect(replacementInvoiceOf({ changes: { replacement_invoice_id: { from: null, to: 'inv-2' } } })).toBe('inv-2')
     expect(replacementInvoiceOf({ changes: {} })).toBeNull()
@@ -70,6 +75,7 @@ describe.each(['ar', 'en'] as const)('process log texts (%s)', (lang) => {
     expect(typeof text('vendor.processLog.fields.trial_ends_at')).toBe('string')
     expect(typeof text('vendor.processLog.fields.amount_written_off')).toBe('string')
     expect(typeof text('vendor.processLog.fields.end_cause')).toBe('string')
+    for (const field of ['ai_allowance_units', 'limit_key', 'limit_used', 'limit_agreed']) expect(typeof text(`vendor.processLog.fields.${field}`), field).toBe('string')
     for (const cause of ['cancelled_now', 'period_end', 'renewal_voided', 'refund', 'first_invoice_unpaid']) expect(typeof text(`vendor.processLog.values.end_cause.${cause}`), cause).toBe('string')
   })
   it('has a text for every reason that is shown, including the customer\'s own decision', () => {

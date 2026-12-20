@@ -1,0 +1,25 @@
+<script setup lang="ts">
+import type { AgreementTerms, SubscriptionView } from '@liwan/commercial-contracts'
+import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
+import { dealFigures } from '@/utils/vendorAgreements'
+import { sar } from '@/utils/vendorCommercial'
+import { formatBusinessDate } from '@/utils/vendorTime'
+// What the customer pays and when, shown before anything is confirmed. `from` is the agreement in force, for a change.
+const props = defineProps<{ terms: AgreementTerms; from: AgreementTerms | null; subscription: SubscriptionView | null }>()
+const { t, locale } = useI18n()
+const now = new Date()
+const figures = computed(() => dealFigures(props.terms, props.from, props.subscription, now))
+const amount = (minor: number) => formatCommercialMoney(sar(minor), locale.value)
+</script>
+<template>
+  <div class="grid gap-3 text-sm" data-testid="agreement-figures" :data-kind="figures.kind">
+  <dl class="grid gap-3">
+    <div v-if="figures.first_invoice_minor !== null"><dt class="text-muted">{{ t(figures.kind === 'renewal' ? 'vendor.agreements.figures.renewalInvoice' : 'vendor.agreements.figures.firstInvoice') }}</dt><dd class="font-semibold tabular-nums"><bdi dir="ltr">{{ amount(figures.first_invoice_minor) }}</bdi></dd></div>
+    <div><dt class="text-muted">{{ t('vendor.agreements.figures.recurring') }} · {{ cadenceLabel(terms.cadence, t) }}</dt><dd class="font-semibold tabular-nums"><bdi dir="ltr">{{ amount(terms.recurring_minor) }}</bdi></dd></div>
+    <div><dt class="text-muted">{{ t('vendor.agreements.figures.dueNow') }}</dt><dd class="font-semibold tabular-nums"><bdi dir="ltr">{{ amount(figures.due_now_minor) }}</bdi></dd></div>
+    <div><dt class="text-muted">{{ t('vendor.agreements.figures.dueOn') }}</dt><dd><bdi v-if="figures.due_on" dir="ltr" class="font-semibold tabular-nums">{{ formatBusinessDate(figures.due_on) }}</bdi><template v-else>{{ t(figures.due_now_minor === 0 ? 'vendor.agreements.figures.nothingDue' : 'vendor.agreements.figures.dueOnInvoice') }}</template></dd></div>
+    <div><dt class="text-muted">{{ t('vendor.agreements.figures.startsOn') }}</dt><dd><bdi v-if="figures.starts_on" dir="ltr" class="font-semibold tabular-nums">{{ formatBusinessDate(figures.starts_on) }}</bdi><template v-else>{{ t('vendor.agreements.figures.onPayment') }}</template></dd></div>
+  </dl>
+  <p class="text-muted">{{ t(`vendor.agreements.figures.note.${figures.kind}`) }}</p>
+  </div>
+</template>

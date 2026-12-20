@@ -148,14 +148,14 @@ export function useApi() {
 
   /** The text users see for a structured refusal: always a locale string, never the server's English. */
   function userMessage(status: number, code: string, details: Record<string, unknown> | undefined, serverText: string): string {
-    // Structured quota denials name the plan limit that was reached.
+    // Structured quota denials name the agreement limit that was reached.
     if (code === 'feature_not_included' && details?.reason === 'limit') {
       const key = details.limit_key
       const quota = key === 'users.limit' ? 'users'
         : key === 'projects.max_projects' ? 'projects'
           : key === 'storage.limit_mb' ? 'storage'
             : key === 'branches.extra_limit' ? 'branches' : 'generic'
-      return t(`errors.planQuota.${quota}`)
+      return t(`errors.limitReached.${quota}`)
     }
     // A business rule may name itself with `details.reason`, or a specific `code`; both are optional locale hooks.
     // Otherwise the server's own text, when it is in the UI language, then the class of refusal.

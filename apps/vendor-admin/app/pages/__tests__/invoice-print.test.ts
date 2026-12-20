@@ -19,7 +19,7 @@ const mounted: { stop: () => void }[] = []
 afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
-const line = { key: 'base', kind: 'base', timing: 'now', description: 'الباقة الأساسية', quantity: 1, unit_amount: sar(20000), amount: sar(20000), period_start: '2026-10-02', period_end: '2026-11-02', source_revision_id: 'r' }
+const line = { key: 'base', kind: 'base', timing: 'now', description: 'الاشتراك الأساسي', quantity: 1, unit_amount: sar(20000), amount: sar(20000), period_start: '2026-10-02', period_end: '2026-11-02', source_revision_id: 'r' }
 const seller = { legal_name_ar: 'شركة ليوان المحدودة', legal_name_en: 'Liwan Co.', commercial_registration: '1010000000', address: 'طريق العليا\nبرج 4', city: 'الرياض', country: 'السعودية', email: 'billing@liwan.example', phone: '+966110000000' }
 const document = { id: 'inv1', number: 'INV-1001', customer_id: 'c1', subscription_id: 's1', order_id: 'o1', kind: 'renewal', status: 'issued', currency: 'SAR', lines: [line], subtotal: sar(20000), tax: sar(0), total: sar(20000),
   period_start: '2026-10-02', period_end: '2026-11-02', issued_at: '2026-10-01T22:00:00Z', due_at: null, paid_at: null, tax_label: null, official_tax_invoice: false, customer_name: 'شركة المثال للتجارة', seller, credit_notes: [] }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, setup, client, seedCharge } from './commercial-helpers.js'
+import { url, setup, client, seedAgreement, seedCharge } from './commercial-helpers.js'
 import { failEnqueueTerminally, failFulfillment, failFulfillmentOn, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { completeOutbox, deferOutbox, failOutbox } from '../commercial/outbox.js'
@@ -33,7 +33,7 @@ suite('fulfillment enqueue retry on scratch PostgreSQL', () => {
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Retry customer', 'Admin', `${customer}@example.test`])
     await pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [subscription, customer])
     const entitlement = { catalog_release_id: opts.catalogRelease ?? release, modules: ['liwan_core'], features: {}, digest: 'a'.repeat(64), compiler_version: 1 }
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [target, subscription, { entitlement, period_end: '2027-01-01' }, await seedCharge(pool, subscription)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [target, subscription, { entitlement, period_end: '2027-01-01' }, await seedCharge(pool, subscription), await seedAgreement(pool, subscription)])
     await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [subscription, target])
     await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,$6,'queued',$7,'test',100,'SAR',2)", [order, customer, subscription, await seedCharge(pool, subscription), target, opts.payment ?? 'paid', randomUUID()])
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key) VALUES($1,'fulfillment.enqueue',$2,$3)", [randomUUID(), order, target])

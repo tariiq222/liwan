@@ -5,7 +5,6 @@ import type { VendorCapability } from '@liwan/commercial-contracts'
  * the two is told so, instead of finding the action hidden or refused. The control plane enforces both grants on its own.
  */
 const REQUIRED = {
-  customTerms: ['vendor.pricing.manage', 'vendor.subscriptions.manage'],
   restorePublication: ['vendor.operations.run', 'vendor.tenants.manage'],
   sharedOnboarding: ['vendor.operations.run', 'vendor.tenants.manage'],
   voidInvoice: ['vendor.billing.manage', 'vendor.subscriptions.manage'],

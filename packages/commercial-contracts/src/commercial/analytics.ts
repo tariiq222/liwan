@@ -55,10 +55,6 @@ const usageRowSchema = z.strictObject({
 /** What is true now; these cannot be restated for a past period, so they carry no comparison. */
 export const analyticsSnapshotSchema = z.strictObject({
   states: z.array(z.strictObject({ state: z.string(), count })),
-  plans: z.array(z.strictObject({ plan_id: z.string(), name: z.string(), customers: count, mrr: moneySchema })),
-  plan_changes: z.array(z.strictObject({
-    from_plan: z.string(), to_plan: z.string(), direction: z.enum(['upgrade', 'downgrade', 'lateral']), count,
-  })),
   upsell: z.array(usageRowSchema),
   low_usage: z.array(usageRowSchema),
   /** Billable customers with a workspace and limits whose usage could not be read; they are missing from `upsell` and `low_usage`. */

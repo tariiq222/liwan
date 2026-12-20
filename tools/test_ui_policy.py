@@ -720,7 +720,6 @@ class StaticGateTest(unittest.TestCase):
         layer = commercial + "components/shared/data/InvoiceLines.vue"
         self.assertIn(commercial, policy.APP_SOURCES)
         self.assertEqual(policy.component_file("shared/data/InvoiceLines.vue"), layer)
-        self.assertEqual(policy.component_file("shared/commerce/PriceBreakdown.vue"), commercial + "components/shared/commerce/PriceBreakdown.vue")
         self.assertEqual(policy.component_file("shared/data/DataTable.vue"), UI + "components/shared/data/DataTable.vue")
         self.assertEqual(policy.resolve_specifier(APP + "pages/x.vue", "@liwan/commercial-ui/app/utils/commercial"), commercial + "utils/commercial")
         self.assertEqual(policy.baseline_path(layer), APP + "components/shared/data/InvoiceLines.vue")

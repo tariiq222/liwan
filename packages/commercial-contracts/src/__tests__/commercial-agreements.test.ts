@@ -96,6 +96,19 @@ describe('agreementSchema', () => {
     expect(agreementSchema.safeParse({ ...agreement, seller: null }).success).toBe(false)
     expect(agreementSchema.safeParse({ ...agreement, origin: 'conversion' }).success).toBe(false)
   })
+  it('reads a conversion as it was sold, and holds a deal and every write to the rules of a new one', () => {
+    const sold = { ...terms, apps: [], storage_mb: 1500, extra_branches: 4000 }, converted = { ...agreement, origin: 'conversion', seller: null, status: 'active', issued_at: at, terms: sold }
+    expect(agreementSchema.safeParse(converted).success).toBe(true)
+    expect(agreementSchema.safeParse({ ...converted, terms: { ...sold, storage_mb: -1 } }).success).toBe(false)
+    expect(agreementSchema.safeParse({ ...converted, terms: { ...sold, end_date: '2032-01-01' } }).success).toBe(false)
+    for (const over of [{ apps: [] }, { storage_mb: 1500 }, { extra_branches: 4000 }]) {
+      expect(agreementSchema.safeParse({ ...agreement, terms: { ...terms, ...over } }).success, JSON.stringify(over)).toBe(false)
+      expect(agreementDraftSchema.safeParse({ customer_id: id(3), terms: { ...terms, ...over } }).success).toBe(false)
+      expect(agreementEditSchema.safeParse({ edit_revision: 1, terms: { ...terms, ...over } }).success).toBe(false)
+    }
+    const { catalog_release_id: _release, ...shown } = sold
+    expect(customerAgreementSchema.safeParse({ id: id(2), version: 1, status: 'active', issued_at: at, ...shown }).success).toBe(true)
+  })
   it('lists in the {items,total} envelope only', () => {
     expect(agreementListSchema.safeParse({ items: [agreement], total: 1 }).success).toBe(true)
     expect(agreementListSchema.safeParse({ items: [agreement], total: 1, page: 1 }).success).toBe(false)
@@ -158,7 +171,7 @@ describe('guide prices', () => {
     expect(GUIDE_INCLUDED_DEFAULTS).toEqual({ user: 3, storage_gb: 10, branch: 0 })
   })
   it('lists in the {items,total} envelope', () => {
-    expect(guidePriceListSchema.safeParse({ items: [row], total: 1 }).success).toBe(true)
+    expect(guidePriceListSchema.safeParse({ items: [row], total: 1, ai_default_units: 500 }).success).toBe(true)
   })
 })
 
@@ -181,16 +194,17 @@ describe('refusals, capability and process steps', () => {
     for (const status of Object.values(AGREEMENT_REFUSALS)) expect([403, 404, 409, 422]).toContain(status)
     expect(agreementRefusalCodeSchema.safeParse('approval_required').success).toBe(true)
     expect(agreementRefusalCodeSchema.safeParse('quote_expired').success).toBe(false)
-    expect(AGREEMENT_REFUSALS).toMatchObject({ approval_required: 409, revision_conflict: 409, change_starts_at_renewal: 422, downgrade_below_usage: 422 })
+    expect(AGREEMENT_REFUSALS).toMatchObject({ approval_required: 409, revision_conflict: 409, change_starts_at_renewal: 422, downgrade_below_usage: 422, trial_ending: 409, usage_unavailable: 409, invalid_billing_period: 422, agreement_end_too_early: 422 })
   })
   it('knows the approval capability and gives it to no role by name', () => {
     expect(vendorCapabilitySchema.parse('vendor.deals.approve')).toBe('vendor.deals.approve')
     expect(VENDOR_ROLES).toContain('owner')
   })
-  it('logs the seven agreement steps as audit actions with their facts', () => {
-    const steps = ['created', 'approved', 'issued', 'withdrawn', 'activated', 'scheduled', 'ended'].map(step => `agreement.${step}`)
+  it('logs the agreement steps as audit actions with their facts', () => {
+    const steps = ['created', 'approved', 'issued', 'withdrawn', 'activated', 'scheduled', 'deferred', 'ended'].map(step => `agreement.${step}`)
     for (const step of steps) { expect(AUDIT_ACTIONS).toContain(step); expect(PROCESS_STEPS).toContain(step) }
     expect(processChangesSchema.safeParse({ recurring_minor: { from: 50000, to: 80000 }, users: { from: 3, to: 5 }, starts_on: { from: null, to: '2031-02-01' }, app_count: { from: 2, to: 3 } }).success).toBe(true)
+    expect(processChangesSchema.safeParse({ limit_key: { from: null, to: 'users.limit' }, limit_used: { from: null, to: 12 }, limit_agreed: { from: null, to: 5 } }).success).toBe(true)
     expect(processChangesSchema.safeParse({ guide_minor: { from: 1, to: 2 } }).success).toBe(false)
   })
   it('puts the agreement on a subscription revision', () => {

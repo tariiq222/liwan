@@ -371,7 +371,7 @@
         "orderClosed": "A closed or archived opportunity takes no new quotation.",
         "orderNoCustomer": "Link the opportunity to a customer first, then write its quotation.",
         "winByOrder": "An opportunity is won with a quotation now. Write a quotation and confirm its order.",
-        "noSales": "Your plan does not include Sales, so a quotation cannot be written.",
+        "noSales": "Your agreement does not include Sales, so a quotation cannot be written.",
         "notFound": "This opportunity no longer exists, or you cannot read it."
       },
       "customer": {

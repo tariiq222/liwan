@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import ar from '../../../i18n/locales/ar/vendor.json'
 import en from '../../../i18n/locales/en/vendor.json'
 import { limitLabel } from '../vendorCommercial'
-import { formatStorageBytes, formatStorageMb } from '../storage'
+import { formatAgreedStorage, formatStorageBytes, formatStorageMb } from '../storage'
 
 const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [])
 
@@ -44,9 +44,15 @@ describe('storage amounts', () => {
     const t = (key: string) => key
     expect(limitLabel(2048, t, 'storage.limit_mb')).toBe('2 GB')
     expect(limitLabel(2048, t, 'users.limit')).toBe('2048')
-    expect(limitLabel(null, t, 'storage.limit_mb')).toBe('vendor.pricing.limit.unlimited')
+    expect(limitLabel(null, t, 'storage.limit_mb')).toBe('vendor.entitlement.limit.unlimited')
   })
   it('names no binary units (MiB, GiB) in either locale', () => {
     for (const text of [...strings(ar), ...strings(en)]) expect(text, text).not.toMatch(/\b(?:MiB|GiB)\b|mebibyte|gibibyte|ميبيبايت|جيبيبايت/i)
+  })
+})
+
+describe('an agreed amount of storage', () => {
+  it('is never rounded: whole gigabytes as GB, anything else as the exact megabytes', () => {
+    expect([0, 1024, 20480, 1500, 1030].map(formatAgreedStorage)).toEqual(['0 MB', '1 GB', '20 GB', '1500 MB', '1030 MB'])
   })
 })

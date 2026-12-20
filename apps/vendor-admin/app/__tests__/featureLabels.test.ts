@@ -10,13 +10,13 @@ const newest = readdirSync(solutions).filter(name => /^platform_v\d+\.json$/.tes
 const keys = [...new Set((JSON.parse(readFileSync(resolve(solutions, newest), 'utf8')).tiers as { features: string[] }[]).flatMap(tier => tier.features.map(descriptor => descriptor.split(':')[1]!)))]
 
 describe.each(['ar', 'en'] as const)('feature and limit texts (%s)', lang => {
-  const texts = vendor(lang).pricing.keys as Record<string, string>
+  const texts = vendor(lang).entitlement.keys as Record<string, string>
   it(`has a text for every feature and limit of ${newest}`, () => {
     expect(keys.length).toBeGreaterThan(50)
     expect(keys.filter(key => !texts[key.replace(/\./g, '_')]?.trim())).toEqual([])
   })
-  it('keeps one namespace for the labels: the operations pages and the policy comparison read pricing.keys through keyLabel', () => {
+  it('keeps one namespace for the labels: the operations pages and the policy comparison read entitlement.keys through keyLabel', () => {
     expect(vendor(lang).features).toBeUndefined()
-    expect(keyLabel('crm.import', path => `T:${path}`, () => true)).toBe('T:vendor.pricing.keys.crm_import')
+    expect(keyLabel('crm.import', path => `T:${path}`, () => true)).toBe('T:vendor.entitlement.keys.crm_import')
   })
 })

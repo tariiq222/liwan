@@ -22,8 +22,6 @@ const items = computed<ClientRow[]>(() => data.value?.items ?? [])
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / CLIENT_PAGE_SIZE)))
 const stateItems = computed(() => CLIENT_STATE_FILTERS.map(value => ({ value, label: t(`vendor.customers.filter.${value}`) })))
 const to = (row: ClientRow) => clientTo(row, route.fullPath)
-// A plan bought but not yet applied is shown with its pending state rather than as "no plan".
-const planLabel = (row: ClientRow) => row.plan_name ?? (row.pending_plan_name ? t('vendor.customers.pendingPlan', { plan: row.pending_plan_name }) : t('vendor.customers.noPlan'))
 const rowKey = (row: ClientRow) => row.customer_id ?? row.tenant_id!
 const modeText = (row: ClientRow) => (row.commercial_mode && row.hosting_model ? `${t(`vendor.mode.${row.commercial_mode === 'saas' ? 'saas' : 'nonSaas'}`)} · ${t(`vendor.hosting.${hostingKey[row.hosting_model]}`)}` : null)
 const workspaceLabel = (row: ClientRow) => (row.tenant_status ? (operationStatusBadge(row.tenant_status).labelKey ? t(operationStatusBadge(row.tenant_status).labelKey) : row.tenant_status) : '')
@@ -31,7 +29,6 @@ const workspaceLabel = (row: ClientRow) => (row.tenant_status ? (operationStatus
 const columns = computed<TableColumn<ClientRow>[]>(() => [
   { id: 'name', header: t('vendor.customers.title'), meta: { class: { th: 'min-w-52 w-[26%]', td: 'max-w-0' } } },
   { id: 'status', header: t('vendor.common.status'), meta: { class: { th: 'w-40', td: 'w-40 whitespace-nowrap' } } },
-  { id: 'plan', header: t('vendor.customers.plan'), meta: { class: { th: 'w-40', td: 'w-40' } } },
   { id: 'workspace', header: t('vendor.customers.workspace'), meta: { class: { th: 'w-36', td: 'w-36 whitespace-nowrap' } } },
   { id: 'mode', header: t('vendor.customers.modeHosting'), meta: { class: { th: 'w-44', td: 'w-44' } } },
   { id: 'renewal', header: t('vendor.customers.renewal'), meta: { class: { th: 'w-36', td: 'w-36 whitespace-nowrap' } } },
@@ -50,7 +47,6 @@ const columns = computed<TableColumn<ClientRow>[]>(() => [
 <SharedDataTable v-else :rows="items" :columns="columns" :row-key="rowKey" :row-to="to" :loading="pending" :error="error" :empty-text="t(q || state !== 'all' ? 'vendor.customers.noResults' : 'vendor.customers.empty')" :caption="t('vendor.customers.title')" @retry="refresh" :page="page" :pages="pages" @update:page="value => patch({ page: value })">
   <template #name-cell="{ row: { original: c } }"><NuxtLink :to="to(c)" data-testid="customer-row" class="block min-w-0 truncate font-medium hover:underline">{{ c.name }}</NuxtLink></template>
   <template #status-cell="{ row: { original: c } }"><SharedStatusBadge v-if="c.setup_required" tone="warning" :label="t('vendor.customers.setupRequired')" data-testid="setup-required" /><SharedStatusBadge v-if="c.subscription_state" :tone="customerDisplayBadge(c.subscription_state).tone" :label="t(customerDisplayBadge(c.subscription_state).labelKey)" /><SharedStatusBadge v-else-if="c.customer_id" tone="neutral" variant="outline" :label="t('vendor.customers.noSubscription')" /><SharedStatusBadge v-else tone="neutral" variant="outline" :label="t('vendor.customers.noCommercial')" data-testid="no-commercial" /></template>
-  <template #plan-cell="{ row: { original: c } }">{{ planLabel(c) }}</template>
   <template #workspace-cell="{ row: { original: c } }"><SharedStatusBadge v-if="c.tenant_status" :tone="operationStatusBadge(c.tenant_status).tone" :label="workspaceLabel(c)" /><SharedStatusBadge v-else tone="neutral" variant="outline" :label="t('vendor.customers.noWorkspace')" data-testid="no-workspace" /></template>
   <template #mode-cell="{ row: { original: c } }">{{ modeText(c) ?? t('app.notAvailable') }}</template>
   <template #renewal-cell="{ row: { original: c } }"><bdi dir="ltr">{{ c.renewal_at ?? t('app.notAvailable') }}</bdi></template>
@@ -63,8 +59,7 @@ const columns = computed<TableColumn<ClientRow>[]>(() => [
               <SharedStatusBadge v-else tone="neutral" variant="outline" :label="t('vendor.customers.noCommercial')" data-testid="no-commercial" />
             </div>
           </div>
-          <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div><dt class="text-muted">{{ t('vendor.customers.plan') }}</dt><dd>{{ planLabel(c) }}</dd></div>
+          <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
             <div><dt class="text-muted">{{ t('vendor.customers.workspace') }}</dt><dd>{{ c.tenant_status ? workspaceLabel(c) : t('vendor.customers.noWorkspace') }}</dd></div>
             <div><dt class="text-muted">{{ t('vendor.customers.modeHosting') }}</dt><dd>{{ modeText(c) ?? t('app.notAvailable') }}</dd></div>
             <div><dt class="text-muted">{{ t('vendor.customers.renewal') }}</dt><dd class="tabular-nums"><bdi dir="ltr">{{ c.renewal_at ?? t('app.notAvailable') }}</bdi></dd></div>

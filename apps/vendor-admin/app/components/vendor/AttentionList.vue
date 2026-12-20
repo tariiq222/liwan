@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import type { AttentionItem } from '@liwan/commercial-contracts'
+import { ltr } from '@/utils/aiProvider'
+import { keyLabel } from '@/utils/vendorCommercial'
+import { formatAgreedStorage, STORAGE_LIMIT_KEY } from '@/utils/storage'
 import { attentionMessage, attentionPresentation } from '@/utils/vendorAttention'
 const props = defineProps<{ items: readonly AttentionItem[], now: Date }>()
 const { t, te } = useI18n()
@@ -9,7 +12,9 @@ function sentence(item: AttentionItem) {
   const m = attentionMessage(item, props.now)
   const detailKey = [`vendor.operations.types.${m.operation}`, `vendor.today.refundReasons.${m.operation}`].find(key => te(key))
   const operation = m.operation ? (detailKey ? t(detailKey) : m.operation) : ''
-  return t(`vendor.today.kinds.${m.key}`, { duration: m.days === null ? '' : duration(m.days), operation })
+  const amount = (value: number) => (m.limit?.key === STORAGE_LIMIT_KEY ? ltr(formatAgreedStorage(value)) : String(value))
+  const limit = m.limit ? { limit: m.limit.field ? t(`vendor.processLog.fields.${m.limit.field}`) : keyLabel(m.limit.key, t, te), used: amount(m.limit.used), agreed: amount(m.limit.agreed) } : {}
+  return t(`vendor.today.kinds.${m.key}`, { duration: m.days === null ? '' : duration(m.days), operation, ...limit })
 }
 const rows = computed(() => props.items.map((item, index) => ({ item, index, view: attentionPresentation(item) })))
 </script>

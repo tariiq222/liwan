@@ -1,6 +1,8 @@
 // The leads inbox of the mock control service: the routes of apps/control-plane/src/leads/http.ts over an in-memory list.
 // Only what the console needs to be exercised: the capability gate, the filters, the paging, the edit revision (409) and the
 // assignee choices. The real rules and the audit row are covered by the control plane's own leads-http.live.test.ts.
+import { PAID_CUSTOMER_ID } from './agreements-mock.mjs'
+
 const PAGE = 25
 const STATUSES = ['new', 'contacted', 'qualified', 'won', 'lost']
 const ELIGIBLE = [{ id: 1, display_name: 'Owner' }, { id: 3, display_name: 'Sara Sales' }]
@@ -8,7 +10,7 @@ const FORMER = { id: 9, display_name: 'Former seller' }
 const LEAD_ID = /^\/v1\/leads\/([0-9a-f-]{36})$/
 const LEAD_LINK = /^\/v1\/leads\/([0-9a-f-]{36})\/customer$/
 const SOURCES = ['website', 'tenant_change']
-const TENANT = { id: '00000000-0000-4000-8000-0000000000c1', name: 'شركة النخيل للمقاولات' }
+const TENANT = { id: PAID_CUSTOMER_ID, name: 'شركة النخيل للمقاولات' }
 
 const lead = (n, over = {}) => ({
   id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, created_at: `2026-12-${String(10 + (n % 9)).padStart(2, '0')}T08:00:00.000Z`, updated_at: '2026-12-18T08:00:00.000Z',
@@ -25,7 +27,7 @@ export const seedLeads = () => [
   ...Array.from({ length: 26 }, (_, i) => lead(10 + i)),
 ]
 
-/** `state.leads`: { items, failNext }. `canManage`: the signed-in account holds vendor.leads.manage. Returns true when the route was one of the leads routes. */
+/** `state.leads`: { items, failNext }; a lead is linked to one of `state.deals.customers`. `canManage`: the signed-in account holds vendor.leads.manage. Returns true when the route was one of the leads routes. */
 export function handleLeads(req, res, url, body, state, canManage, json) {
   if (url.pathname !== '/v1/leads' && url.pathname !== '/v1/leads/assignees' && !LEAD_ID.test(url.pathname) && !LEAD_LINK.test(url.pathname)) return false
   if (!canManage) { json(res, 403, { code: 'forbidden' }); return true }
@@ -36,8 +38,9 @@ export function handleLeads(req, res, url, body, state, canManage, json) {
     if (req.method !== 'POST' || !target) { json(res, target ? 404 : 404, { code: 'not_found' }); return true }
     if (body.revision !== target.revision) { json(res, 409, { code: 'conflict' }); return true }
     if (target.customer) { json(res, 409, { code: 'lead_already_linked' }); return true }
-    if (body.customer_id !== undefined && body.customer_id !== TENANT.id) { json(res, 404, { code: 'not_found' }); return true }
-    target.customer = body.customer_id !== undefined ? TENANT : { id: '00000000-0000-4000-8000-0000000000c2', name: body.customer.name }
+    const known = state.deals.customers.find(customer => customer.id === body.customer_id)
+    if (body.customer_id !== undefined && !known) { json(res, 404, { code: 'not_found' }); return true }
+    target.customer = known ? { id: known.id, name: known.name } : { id: '00000000-0000-4000-8000-0000000000c2', name: body.customer.name }
     target.revision += 1
     json(res, 201, target)
     return true

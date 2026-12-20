@@ -165,4 +165,20 @@ describe('useSubscriptionApi', () => {
     transport.mockResolvedValueOnce({ ...catalog, price_per_unit: 1 })
     await expect(useSubscriptionApi().aiTopupCatalog()).rejects.toThrow()
   })
+  it('reads the agreement and accepts only the customer shape, never a guide price, a floor, a seller or a draft', async () => {
+    const agreement = {
+      id: '00000000-0000-4000-8000-000000000050', version: 2, status: 'active', issued_at: '2026-10-01T08:00:00.000Z',
+      apps: ['pmo', 'hr'], users: 12, storage_mb: 20480, extra_branches: 2, ai_allowance_units: null, trial_days: 0,
+      cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now',
+    }
+    const answer = { active: agreement, pending: null }
+    const transport = vi.fn(async (_path: string, _init?: Headers): Promise<unknown> => answer)
+    vi.stubGlobal('useRequestFetch', () => transport)
+    expect(await useSubscriptionApi().agreement()).toEqual(answer)
+    expect(transport.mock.calls[0]![0]).toBe('/api/commercial/v1/agreement')
+    for (const extra of [{ guide_minor: 90000 }, { floor_minor: 80000 }, { seller: { id: 1, display_name: 'Sales' } }, { status: 'draft' }]) {
+      transport.mockResolvedValueOnce({ active: { ...agreement, ...extra }, pending: null })
+      await expect(useSubscriptionApi().agreement()).rejects.toThrow()
+    }
+  })
 })

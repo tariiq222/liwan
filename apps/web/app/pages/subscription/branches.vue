@@ -37,7 +37,7 @@ async function apply() {
 </script>
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('subscription.branches.title')" back-to="/subscription">
+    <SharedPageHeader :title="t('subscription.branches.title')" back-to="/subscription" :back-label="t('settings.sections.billing.subscription')">
       <template #actions>
         <UButton v-if="canManageBranches && room > 0" to="/subscription/branches/new" icon="i-lucide-plus" data-shortcut-create :disabled="!hydrated" data-testid="branches-add">{{ t('subscription.branches.add') }}</UButton>
         <UButton v-else-if="canRequest" :to="requestTo" icon="i-lucide-message-square-plus" :disabled="!hydrated" data-testid="branches-request">{{ t('subscription.branches.request') }}</UButton>

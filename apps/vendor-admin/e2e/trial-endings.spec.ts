@@ -14,12 +14,12 @@ async function serve(page: Page, patch: Patch, invoices?: Record<string, unknown
     const response = await route.fetch(); const body = await response.json()
     await route.fulfill({ response, json: put(body, { ...pick(body), ...patch }) })
   }
-  await page.route('**/api/vendor/v1/commercial/customers/cust-alpha', route => patched(route, body => body.subscription, (body, sub) => ({ ...body, subscription: sub })))
+  await page.route('**/api/vendor/v1/commercial/customers/00000000-0000-4000-8000-00000000c001', route => patched(route, body => body.subscription, (body, sub) => ({ ...body, subscription: sub })))
   await page.route('**/api/vendor/v1/commercial/subscriptions/sub-alpha', route => patched(route, body => body, (_body, sub) => sub))
   if (invoices) await page.route('**/api/vendor/v1/commercial/invoices?**', route => route.fulfill({ json: { items: invoices, total: invoices.length, summary: { outstanding: [] } } }))
 }
 const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
-const invoice = (over: Record<string, unknown> = {}) => ({ id: 'inv-open', number: 'INV-0042', customer_id: 'cust-alpha', customer_name: 'شركة ألفا', subscription_id: 'sub-alpha', order_id: null, kind: 'renewal', status: 'issued', currency: 'SAR', lines: [],
+const invoice = (over: Record<string, unknown> = {}) => ({ id: 'inv-open', number: 'INV-0042', customer_id: '00000000-0000-4000-8000-00000000c001', customer_name: 'شركة ألفا', subscription_id: 'sub-alpha', order_id: null, kind: 'renewal', status: 'issued', currency: 'SAR', lines: [],
   subtotal: money(300000), tax: money(45000), total: money(345000), period_start: '2027-01-15', period_end: '2027-02-15', issued_at: '2027-01-08T08:00:00.000Z', due_at: '2027-01-14T21:00:00.000Z', paid_at: null, tax_label: null, official_tax_invoice: false,
   adjustments: [], bank_transfer_claim: null, transfer_review: null, refund: { refundable: false, first_payment: false, until: null, window_days: 14, locks_subscription: false }, voidable: true, void_block: null, ...over })
 const TRIAL_END = '2027-02-01T09:00:00.000Z'
@@ -28,7 +28,7 @@ async function customerPage(page: Page, patch: Patch, invoices?: Record<string, 
   await open(page, '/customers')
   await hydrated(page)
   await serve(page, patch, invoices)
-  await navigateClient(page, '/customers/cust-alpha?tab=subscription')
+  await navigateClient(page, '/customers/00000000-0000-4000-8000-00000000c001?tab=subscription')
   await expect(page.getByTestId('customer-badges')).toBeVisible()
 }
 
@@ -48,7 +48,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByLabel('السبب').last().fill('العميل ما زال يجرّب النظام')
       await shot(page, 'vendor-trial-extend')
       let sent: unknown
-      await page.route('**/api/vendor/v1/commercial/trials/sub-alpha/extend', async (route) => { sent = route.request().postDataJSON(); await route.fulfill({ json: { customer_id: 'cust-alpha', trial_ends_at: '2027-02-08T09:00:00.000Z' } }) })
+      await page.route('**/api/vendor/v1/commercial/trials/sub-alpha/extend', async (route) => { sent = route.request().postDataJSON(); await route.fulfill({ json: { customer_id: '00000000-0000-4000-8000-00000000c001', trial_ends_at: '2027-02-08T09:00:00.000Z' } }) })
       await page.getByTestId('inline-confirm-action').last().click()
       await expect.poll(() => sent).toEqual({ days: 7, reason: 'العميل ما زال يجرّب النظام' })
     })
@@ -61,7 +61,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.unrouteAll({ behavior: 'ignoreErrors' })
       await serve(page, { state: 'suspended', trial_ends_at: '2027-01-01T09:00:00.000Z', trial_reopenable: false })
       await navigateClient(page, '/customers')
-      await navigateClient(page, '/customers/cust-alpha?tab=subscription')
+      await navigateClient(page, '/customers/00000000-0000-4000-8000-00000000c001?tab=subscription')
       await expect(page.getByTestId('trial-not-reopenable')).toContainText('دفع العميل عن فترة')
       // A stopped trial has no days remaining, whatever date its end holds.
       await expect(page.getByTestId('trial-facts')).not.toContainText('الأيام المتبقية')
@@ -69,7 +69,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.unrouteAll({ behavior: 'ignoreErrors' })
       await serve(page, { state: 'suspended', trial_ends_at: '2027-01-01T09:00:00.000Z', trial_reopenable: false, used_period_unpaid: true })
       await navigateClient(page, '/customers')
-      await navigateClient(page, '/customers/cust-alpha?tab=subscription')
+      await navigateClient(page, '/customers/00000000-0000-4000-8000-00000000c001?tab=subscription')
       await expect(page.getByTestId('trial-not-reopenable')).toContainText('فترة استخدمها')
       await shot(page, 'vendor-trial-owes-used-period')
     })

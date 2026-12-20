@@ -177,7 +177,7 @@
           "label": "How the assistant runs",
           "platform": "The LiwanOS provider",
           "tenant_key": "Your organization's own key",
-          "platformHint": "LiwanOS runs it within your plan limits.",
+          "platformHint": "LiwanOS runs it within your agreement limits.",
           "tenant_keyHint": "It runs on your organization's account with the provider, which pays the cost. Message limits still apply."
         }
       },
@@ -257,10 +257,10 @@
       },
       "policy": {
         "title": "Assistant policy",
-        "hint": "Limits for every employee, within your plan limits.",
+        "hint": "Limits for every employee, within your agreement limits.",
         "perUser": {
           "label": "Messages per employee each month",
-          "hint": "Zero means only your plan limit applies."
+          "hint": "Zero means only your agreement limit applies."
         },
         "inputTokens": {
           "label": "Input tokens per request",

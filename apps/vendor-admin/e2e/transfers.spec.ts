@@ -136,7 +136,7 @@ test('the receipt downloads as a file', async ({ page }) => {
 })
 
 test('the process log pages at 25, newest first, with plain steps, Riyadh time and links', async ({ page }) => {
-  await open(page, '/customers/cust-alpha?tab=history')
+  await open(page, '/customers/00000000-0000-4000-8000-00000000c001?tab=history')
   const steps = page.getByTestId('process-step')
   await expect(steps).toHaveCount(25)
   await expect(steps.first()).toContainText('أُرفق إيصال دفع')
@@ -168,7 +168,7 @@ test('the billing settings offer both ways a recorded transfer activates, each e
 
 test('the new screens fit a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  for (const path of [`/invoices/${TRANSFER_INVOICES.activated}`, '/invoices/inv-1', '/customers/cust-alpha?tab=history', '/billing-settings']) {
+  for (const path of [`/invoices/${TRANSFER_INVOICES.activated}`, '/invoices/inv-1', '/customers/00000000-0000-4000-8000-00000000c001?tab=history', '/billing-settings']) {
     await open(page, path); expect(await fitsWidth(page), path).toBe(true)
   }
 })

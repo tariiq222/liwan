@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { AttentionItem } from '@liwan/commercial-contracts'
+import ar from '../../../i18n/locales/ar/vendor.json'
+import en from '../../../i18n/locales/en/vendor.json'
 import { attentionMessage, attentionPresentation, attentionTab, daysSinceRenewal, daysUntil } from '../vendorAttention'
 
 const now = new Date('2026-10-16T12:00:00Z')
-const item = (o: Partial<AttentionItem>): AttentionItem => ({ kind: 'setup_required', customer_id: 'c1', tenant_id: null, operation_id: null, invoice_id: null, name: 'شركة س', since: '2026-10-04T12:00:00Z', detail: null, ...o })
+const item = (o: Partial<AttentionItem>): AttentionItem => ({ kind: 'setup_required', customer_id: 'c1', tenant_id: null, operation_id: null, invoice_id: null, agreement_id: null, name: 'شركة س', since: '2026-10-04T12:00:00Z', detail: null, ...o })
 
 describe('attentionTab', () => {
   it('names the customer tab an item is resolved on', () => {
@@ -82,6 +84,27 @@ describe('attentionPresentation', () => {
     expect(attentionPresentation(item({ kind: 'setup_required', customer_id: null })).to).toBeNull()
     expect(attentionPresentation(item({ kind: 'operation_failed', operation_id: null })).to).toBeNull()
     expect(attentionPresentation(item({ kind: 'shared_operation_failed', customer_id: null, operation_id: 'o1' })).to).toEqual({ path: '/operations/o1', query: { source: 'shared', returnTo: '/overview' } })
+  })
+})
+
+describe('agreements that need attention', () => {
+  it('opens the very draft that waits for the owner', () => {
+    const waiting = item({ kind: 'agreement_approval', agreement_id: 'a1' })
+    expect(attentionPresentation(waiting)).toMatchObject({ to: { path: '/customers/c1/agreements/a1', query: { returnTo: '/overview' } }, actionKey: 'vendor.today.actions.agreement_approval' })
+    expect(attentionTab(waiting)).toBe('subscription')
+    expect(attentionMessage(waiting, now)).toEqual({ key: 'agreement_approval', days: null, operation: null })
+  })
+  it('says which limit a deferred agreement no longer fits, and opens that agreement', () => {
+    const deferred = item({ kind: 'agreement_deferred', agreement_id: 'a2', detail: 'users.limit 12/5' })
+    expect(attentionPresentation(deferred).to).toEqual({ path: '/customers/c1/agreements/a2', query: { returnTo: '/overview' } })
+    expect(attentionMessage(deferred, now)).toMatchObject({ key: 'agreement_deferred', limit: { key: 'users.limit', field: 'users', used: 12, agreed: 5 } })
+    expect(attentionMessage(item({ kind: 'agreement_deferred', detail: 'calls.limit 3/1' }), now).limit).toMatchObject({ key: 'calls.limit', field: null })
+    for (const detail of [null, 'other']) expect(attentionMessage(item({ kind: 'agreement_deferred', detail }), now)).toEqual({ key: 'agreement_deferred_unknown', days: null, operation: null })
+  })
+  it('has words for both kinds in both locales', () => {
+    for (const messages of [ar, en]) for (const kind of ['agreement_approval', 'agreement_deferred'] as const) {
+      expect(messages.vendor.today.kinds[kind], kind).toBeTruthy(); expect(messages.vendor.today.actions[kind], kind).toBeTruthy()
+    }
   })
 })
 

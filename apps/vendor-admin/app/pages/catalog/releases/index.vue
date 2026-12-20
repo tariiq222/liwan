@@ -37,7 +37,6 @@ const columns = computed<TableColumn<CatalogVersion>[]>(() => [
 </script>
 <template>
   <SharedListPage :title="t('vendor.catalog.releases')">
-    <VendorCatalogGlossary class="mb-4" />
     <SharedDataTable :rows="items" :columns="columns" row-key="id" :row-to="path" :loading="pending" :error="error" :empty-text="t('vendor.catalog.empty')" :caption="t('vendor.catalog.releases')" @retry="refresh">
       <template #version-cell="{ row: { original: version } }">
         <span class="flex min-w-0 flex-col">

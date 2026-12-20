@@ -16,7 +16,8 @@ import { enqueueOutbox } from './outbox.js'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { catalogFollowMayDeliver, isCatalogFollowKey } from './catalog-entitlements.js'
 import { hasReachableManager } from './orders.js'
-import { deliveredEntitlement } from './ai-ledger.js'
+import { deliveredEntitlement, queueAiPush } from './ai-ledger.js'
+import { activateAgreement } from './agreement-records.js'
 import { trialEndsAt } from './renewals.js'
 import { WORKSPACE_DELAY_MS } from './workspace-delay-notice.js'
 import { logText } from '../log-text.js'
@@ -54,7 +55,7 @@ export const FULFILLMENT_MAX_ATTEMPTS = 10
 export async function applyReceipt(pool: Pool, input: { order_id: string; receipt: SubscriptionReceipt; verifiedDigest?: string }) {
   try { return await transaction(pool, async client => {
     const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,s.state AS subscription_state,s.trial_ends_at,
-      r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
+      r.snapshot,r.agreement_id,(SELECT n.period_end::text FROM renewals n WHERE n.order_id=o.id AND n.status='paid') AS paid_until FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
       JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF o,s`, [input.order_id])
     const order = result.rows[0]
     if (!order) throw new Error('order_not_found')
@@ -67,12 +68,13 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
     const started = order.fulfillment_state === 'queued' ? nextOrderState(order, { type: 'fulfillment_started' }) : order
     const next = nextOrderState(started, { type: 'fulfillment_applied', receipt, target_revision_id: order.target_revision_id })
     await client.query('UPDATE orders SET fulfillment_state=$2 WHERE id=$1', [order.id, next.fulfillment_state])
-    // A trial's first renewal starts on the day it ends; an ordinary first order's, when its period does.
-    const firstRenewalAt = order.subscription_state === 'trialing' && order.trial_ends_at ? riyadhDate(new Date(order.trial_ends_at)) : order.snapshot.period_end ?? null
+    // A trial's first renewal starts on the day it ends; an ordinary first order's, when the period it paid for does.
+    const firstRenewalAt = order.subscription_state === 'trialing' && order.trial_ends_at ? riyadhDate(new Date(order.trial_ends_at)) : order.paid_until ?? order.snapshot.period_end ?? null
     await client.query(`UPDATE subscriptions SET applied_revision_id=$2,target_revision_id=NULL,
       state=CASE WHEN state='pending' AND applied_revision_id IS NULL THEN 'active' ELSE state END,
       renewal_at=CASE WHEN applied_revision_id IS NULL THEN COALESCE($3::date,renewal_at) ELSE renewal_at END,
       revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, firstRenewalAt])
+    if (await activateAgreement(client, order.agreement_id, order.payment_state === 'paid' ? 'payment_received' : 'vendor_decision')) await queueAiPush(client, order.customer_id, `agreement:${order.agreement_id}`)
     // Automatic renewal the settings no longer allow ends with the next configuration applied; the saved card stays.
     await disableAutoRenewIfForbidden(client, order.subscription_id)
     if(!order.applied_revision_id){

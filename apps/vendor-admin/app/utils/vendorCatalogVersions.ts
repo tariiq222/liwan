@@ -18,17 +18,12 @@ export function legacyDraft(status: CatalogVersionStatus): boolean {
   return status !== 'validated' && status !== 'published'
 }
 
-/** The version whose applications are the current offer: the newest published one, else the newest import (the list is newest first). */
-export function currentCatalogVersion(versions: readonly CatalogVersion[]): CatalogVersion | null {
-  return versions.find(version => version.status === 'published') ?? versions[0] ?? null
-}
-
 /** The applications a version puts up for sale: those that say so, never the always-included core (the rule `sellableApps` applies to a release). */
 export function sellableTiers(version: Pick<CatalogVersion, 'solution'>): CatalogVersionTier[] {
   return (version.solution.tiers ?? []).filter(tier => tier.id !== 'core' && tier.sellable === true)
 }
 
-/** The versions a bundle release can be created from. */
+/** The versions a customer's installation can be registered from. */
 export function publishedVersions(versions: readonly CatalogVersion[]): CatalogVersion[] {
   return versions.filter(version => version.status === 'published')
 }

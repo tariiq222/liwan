@@ -7,7 +7,7 @@ const crm = (extra: Record<string, unknown> = {}) => ({ capabilities: ['crm.lead
 describe('lockedApplicationView', () => {
   it('names the application from its manifest and calls an unreadable closed application not in the plan', () => {
     const view = lockedApplicationView(crm() as never, '/crm/opportunities', 'feature_not_included', true)
-    expect(view).toEqual({ cause: 'not_in_plan', audience: 'manager', labelKey: 'nav.crm', appId: 'crm', dataPath: null })
+    expect(view).toEqual({ cause: 'not_included', audience: 'manager', labelKey: 'nav.crm', appId: 'crm', dataPath: null })
   })
 
   it('separates the unpaid-invoice lock from another read-only tenant', () => {

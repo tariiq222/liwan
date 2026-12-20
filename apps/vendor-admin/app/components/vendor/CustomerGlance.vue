@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import type { Invoice, SubscriptionView } from '@liwan/commercial-contracts'
+import type { Agreement, Invoice, SubscriptionView } from '@liwan/commercial-contracts'
 import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
+import { agreementBadge } from '@/utils/vendorAgreements'
+import { sar } from '@/utils/vendorCommercial'
 import { formatBusinessDate } from '@/utils/vendorTime'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ClientTab } from '@/utils/vendorClients'
@@ -9,13 +11,12 @@ import type { StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 import { customerDisplayBadge } from '@/utils/vendorBadges'
 import { daysUntilDate, isStalled, subscriptionDisplayState } from '@/utils/vendorSubscriptions'
 
-// The customer at a glance: plan, renewal, last invoice, workspace, and what needs attention, each linking to its tab.
+// The customer at a glance: agreement, renewal, last invoice, workspace, and what needs attention, each linking to its tab.
 const props = defineProps<{
   setupRequired: boolean
   subscription: SubscriptionView | null
-  planName?: string
-  /** The plan is only the target of an order that is not applied yet. */
-  planPending?: boolean
+  /** The agreement in force, else the one in progress; null without any, undefined when this person may not read agreements. */
+  agreement?: Agreement | null
   /** `undefined`: the invoices are not offered or still unknown; an empty list: none yet. */
   invoices?: Invoice[]
   hasWorkspace: boolean
@@ -42,6 +43,10 @@ const renewal = computed(() => {
   const days = daysUntilDate(at, new Date())
   const hint = days > 0 ? t('vendor.customers.glance.renewalIn', { days }) : days === 0 ? t('vendor.customers.glance.renewalToday') : t('vendor.customers.glance.renewalLate', { days: -days })
   return { date: formatBusinessDate(at), hint: `${hint} · ${t(sub.value?.auto_renew.enabled ? 'vendor.customers.glance.autoRenewOn' : 'vendor.customers.glance.autoRenewOff')}` }
+})
+const agreementText = computed(() => {
+  if (props.agreement) return `${formatCommercialMoney(sar(props.agreement.terms.recurring_minor), locale.value)} · ${cadenceLabel(props.agreement.terms.cadence, t)}`
+  return props.agreement === null ? t('vendor.agreements.none') : sub.value?.applied ? cadenceLabel(sub.value.applied.cadence, t) : t('vendor.customers.noSubscription')
 })
 const lastInvoice = computed(() => props.invoices?.[0] ?? null)
 
@@ -79,7 +84,7 @@ const issues = computed(() => {
     </section>
 
     <div class="grid gap-4 sm:grid-cols-2">
-      <SharedMetricTile icon="i-lucide-package" :label="t('vendor.customers.plan')" :value="planName ?? t('vendor.customers.noPlan')" :hint="planPending ? t('vendor.customers.pendingActivation') : sub?.applied ? cadenceLabel(sub.applied.cadence, t) : undefined">
+      <SharedMetricTile icon="i-lucide-handshake" :label="t('vendor.agreements.title')" :value="agreementText" :hint="agreement ? `${t('vendor.agreements.number', { version: agreement.version })} · ${t(agreementBadge(agreement).labelKey)}` : undefined">
         <div v-if="display" class="mt-1 flex flex-wrap gap-1.5"><SharedStatusBadge :tone="customerDisplayBadge(display).tone" :label="t(customerDisplayBadge(display).labelKey)" /><SharedStatusBadge v-if="sub?.vendor_suspended" tone="destructive" :label="t('vendor.customers.sub.vendorSuspended')" /></div>
         <NuxtLink :to="tabTo('subscription')" class="text-sm text-primary hover:underline">{{ t('vendor.customers.glance.view') }}</NuxtLink>
       </SharedMetricTile>

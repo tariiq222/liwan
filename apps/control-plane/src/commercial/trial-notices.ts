@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { daysBetween, riyadhDate } from '@liwan/commercial-contracts'
+import { firstPeriodOwesSql } from './agreement-records.js'
 import { invoiceHeldSql } from './invoice-due.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
@@ -18,7 +19,7 @@ import { logText } from '../log-text.js'
  */
 export async function sendTrialNotices(pool: Pool, input: { now: Date; mail: MailAdapter; returnOrigin?: ReturnOrigin; signal?: AbortSignal }): Promise<number> {
   if (input.signal?.aborted) return 0
-  const rows = (await pool.query(`SELECT s.id,s.customer_id,s.trial_ends_at,sr.snapshot->'trial_days' AS trial_days,sr.snapshot->'recurring_minor' AS recurring_minor,c.admin_login,c.name AS customer_name,
+  const rows = (await pool.query(`SELECT s.id,s.customer_id,s.trial_ends_at,sr.snapshot->'trial_days' AS trial_days,${firstPeriodOwesSql('sr')} AS owes,c.admin_login,c.name AS customer_name,
       i.number,i.total_minor,i.currency,i.exponent
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
     JOIN customers c ON c.id=s.customer_id
@@ -92,7 +93,7 @@ async function noticesOf(pool: Pool, row: Record<string, any>, input: { now: Dat
       await releaseOutbox(pool, existing.id, leaseUntil)
       return 0
     }
-    const content = trialEndingContent({ trialEnds, daysLeft, owes: row.recurring_minor > 0, origin, name: row.customer_name,
+    const content = trialEndingContent({ trialEnds, daysLeft, owes: row.owes, origin, name: row.customer_name,
       invoice: row.total_minor === null ? null : { number: row.number, total: { minor: Number(row.total_minor), currency: row.currency, exponent: row.exponent } } })
     deliveryStarted = true
     await sendMail(input.mail, { to: row.admin_login, message_id: `trial-${row.id}-${dedupe}@liwan`, content })

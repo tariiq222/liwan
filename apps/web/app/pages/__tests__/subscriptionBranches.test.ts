@@ -1,10 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { compileScript, parse } from '@vue/compiler-sfc'
-import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import * as subscriptionUtils from '../../utils/subscription'
+import { loadPageScript } from './helpers/pageScript'
 import { aiTopupAction, aiTopupRefusalKey, branchChangeAction, branchRefusalKey, branchRoom } from '../../utils/subscription'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -96,8 +95,9 @@ describe('the refusals of the direct routes', () => {
     expect(branchChangeAction('archive', 'b-2', 4)).not.toBe(branchChangeAction('archive', 'b-1', 4))
     expect(branchChangeAction('restore', 'b-1', 4)).not.toBe(branchChangeAction('archive', 'b-1', 4))
     expect(branchChangeAction('add', 'مكة|جدة', 4)).not.toBe(branchChangeAction('add', 'مكة', 4))
-    expect(aiTopupAction(5000)).toBe(aiTopupAction(5000))
-    expect(aiTopupAction(10000)).not.toBe(aiTopupAction(5000))
+    expect(aiTopupAction(5000, 4)).toBe(aiTopupAction(5000, 4))
+    expect(aiTopupAction(10000, 4)).not.toBe(aiTopupAction(5000, 4))
+    expect(aiTopupAction(5000, 5)).not.toBe(aiTopupAction(5000, 4))
   })
 })
 
@@ -122,19 +122,12 @@ function session(options: { places: number; used: number; lostAnswers: number })
   return { api, calls, orders, navigateTo: vi.fn(), changedElsewhere: () => { revision += 2 } }
 }
 /** A page's own script, loaded in that session. */
-async function load(file: string, { api, navigateTo }: ReturnType<typeof session>, user = { canManageBranches: true, rootCompany: true }) {
-  const filename = resolve(root, file)
-  const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'branch-page' }).content
-    .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
-  const bindings = {
-    ...subscriptionUtils, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}], ref: Vue.ref, computed: Vue.computed, definePageMeta: () => {}, navigateTo,
-    useI18n: () => ({ t: (key: string) => key }), useSubscriptionApi: () => api, useHydrated: () => Vue.ref(true),
-    useCustomerCapabilities: () => ({ can: () => true, canRequest: Vue.ref(true), rootCompany: Vue.ref(user.rootCompany), canManageBranches: Vue.ref(user.canManageBranches) }),
-    useAsyncData: async (_key: string, read: () => Promise<unknown>) => ({ data: Vue.ref(await read()), error: Vue.ref(null), pending: Vue.ref(false), refresh: async () => {} }),
-  }
-  const code = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
-  return await new Function(...Object.keys(bindings), code)(...Object.values(bindings)).setup({}, { expose: () => {} })
-}
+const load = (file: string, { api, navigateTo }: ReturnType<typeof session>, user = { canManageBranches: true, rootCompany: true }) => loadPageScript(file, {
+  ...subscriptionUtils, navigateTo,
+  useI18n: () => ({ t: (key: string) => key }), useSubscriptionApi: () => api, useHydrated: () => Vue.ref(true),
+  useCustomerCapabilities: () => ({ can: () => true, canRequest: Vue.ref(true), rootCompany: Vue.ref(user.rootCompany), canManageBranches: Vue.ref(user.canManageBranches) }),
+  useAsyncData: async (_key: string, read: () => Promise<unknown>) => ({ data: Vue.ref(await read()), error: Vue.ref(null), pending: Vue.ref(false), refresh: async () => {} }),
+})
 const LIST_PAGE = 'app/pages/subscription/branches.vue', ADD_PAGE = 'app/pages/subscription/branches/new.vue'
 describe('the branch pages without the right to change branches', () => {
   it.each([['a manager of a branch company', false], ['a root company user who does not manage the subscription', true]])('%s: no change is sent, and the add page says why', async (_name, rootCompany) => {

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { riyadhDate, type Principal } from '@liwan/commercial-contracts'
-import { client, money, monthly, setup, url } from './commercial-helpers.js'
+import { settleAgreement, client, money, monthly, setup, url } from './commercial-helpers.js'
 import { startTrial } from '../commercial/trial.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { listInvoices } from '../commercial/invoices.js'
@@ -88,6 +88,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(attempt.provider_ref), headers: {}, adapter })
     await pool.query(`UPDATE subscriptions s SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',
       renewal_at=(r.snapshot->>'period_end')::date,revision=s.revision+1 FROM subscription_revisions r WHERE r.id=s.target_revision_id AND s.customer_id=$1`, [f.customer])
+    await settleAgreement(pool, f.customer)
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [order.id])
     await pool.query("UPDATE commercial_outbox SET status='done' WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [order.id])
     const sub = (await pool.query('SELECT id,renewal_at::text AS renewal_on FROM subscriptions WHERE customer_id=$1', [f.customer])).rows[0]
@@ -106,6 +107,8 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
       limit_gates: Object.fromEntries(numeric.map(key => [key, key === 'projects.max_projects' ? ['pmo.enabled'] : []])) })
   }
   const invoiceStates = async (id: string) => (await pool.query('SELECT status FROM invoices WHERE subscription_id=$1 ORDER BY issued_at,id', [id])).rows.map(r => r.status)
+  /** The periods after the one the first order paid for. */
+  const renewalsOf = async (f: Fixture) => (await pool.query("SELECT r.status FROM renewals r JOIN orders o ON o.id=r.order_id WHERE r.subscription_id=$1 AND o.kind='renewal'", [f.subscription])).rows.map(r => r.status)
   /** The scheduler's cancellation pass at `when`. */
   const endDue = (f: Fixture, when: Date) => processCancellations(pool, { now: when, subscription_id: f.subscription })
   async function changeOrder(f: Fixture, when = asked) {
@@ -160,12 +163,12 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     expect(await notices()).toHaveLength(1)
 
     await generateRenewals(pool, { now: at(f.renewalOn), returnOrigin: origin, subscription_id: f.subscription })
-    expect((await pool.query('SELECT 1 FROM renewals WHERE subscription_id=$1', [f.subscription])).rowCount).toBe(0)
+    expect(await renewalsOf(f)).toEqual([])
 
     await resumeCancelled(pool, customerAsks(f))
     const renewals = await generateRenewals(pool, { now: at(f.renewalOn), returnOrigin: origin, subscription_id: f.subscription })
     expect(renewals).toHaveLength(1)
-    expect((await pool.query('SELECT 1 FROM renewals WHERE subscription_id=$1', [f.subscription])).rowCount).toBe(1)
+    expect(await renewalsOf(f)).toHaveLength(1)
   })
 
   it('ends at the renewal date, read-only with nothing owed, and not a day before', async () => {
@@ -217,7 +220,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await cancelAtPeriodEnd(pool, customerAsks(f, when))
     await endDue(f, when)
     expect(await invoiceStates(f.subscription)).toEqual(['paid', 'void'])
-    expect((await pool.query('SELECT status FROM renewals WHERE subscription_id=$1', [f.subscription])).rows).toEqual([{ status: 'superseded' }])
+    expect(await renewalsOf(f)).toEqual(['superseded'])
     expect((await row(f.subscription)).state).toBe('cancelled')
   })
 
@@ -279,7 +282,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await pool.query("UPDATE billing_settings SET transfer_activation='on_finance_confirm' WHERE singleton")
     const renewing = await paidCustomer()
     await generateRenewals(pool, { now: at(renewing.renewalOn), returnOrigin: origin, subscription_id: renewing.subscription })
-    const renewal = (await pool.query('SELECT r.order_id,r.invoice_id,i.total_minor FROM renewals r JOIN invoices i ON i.id=r.invoice_id WHERE r.subscription_id=$1', [renewing.subscription])).rows[0]
+    const renewal = (await pool.query('SELECT r.order_id,r.invoice_id,i.total_minor FROM renewals r JOIN invoices i ON i.id=r.invoice_id WHERE r.subscription_id=$1 AND r.status=\'invoiced\'', [renewing.subscription])).rows[0]
     const { receipt } = await uploadReceipt(pool, { invoice_id: renewal.invoice_id, content: Buffer.from(`%PDF-1.7\n${randomUUID()}`), media_type: 'application/pdf', actor: 'vendor:8' })
     await recordSalesTransfer(pool, { invoice_id: renewal.invoice_id, actor: 'vendor:8', body: { receipt_id: receipt.id, reference: `TRF-${randomUUID()}`, amount: Number(renewal.total_minor), value_date: riyadhDate(new Date()) } })
     await expect(now(renewing)).rejects.toMatchObject({ code: 'transfer_review_pending', status: 409 })
@@ -298,6 +301,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     const trial = await tenantFor('Trial')
     await startTrial(pool, { customer_id: trial.customer, request: request(), principal: trial.principal, now: placed })
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [trial.customer])
+    await settleAgreement(pool, trial.customer)
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [trial.customer])
     await expect(cancelAtPeriodEnd(pool, { customer_id: trial.customer, by: 'customer', actor: '7', reason: null, now: asked })).rejects.toMatchObject({ code: 'cancel_trial_unsupported', status: 409 })
 
@@ -472,7 +476,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await cancelAtPeriodEnd(pool, customerAsks(after, day))
     await endDue(after, day)
     expect((await row(after.subscription)).state).toBe('cancelled')
-    const voided = (await pool.query(`SELECT o.*,i.id AS invoice_id,i.total_minor AS invoice_total FROM renewals r JOIN orders o ON o.id=r.order_id JOIN invoices i ON i.id=r.invoice_id WHERE r.subscription_id=$1`, [after.subscription])).rows[0]
+    const voided = (await pool.query(`SELECT o.*,i.id AS invoice_id,i.total_minor AS invoice_total FROM renewals r JOIN orders o ON o.id=r.order_id JOIN invoices i ON i.id=r.invoice_id WHERE r.subscription_id=$1 AND o.kind='renewal'`, [after.subscription])).rows[0]
     await expect(confirmBankTransfer(pool, { invoice_id: voided.invoice_id, operator: 'vendor:7', reference: `TRF-${randomUUID()}`, amount: Number(voided.invoice_total), value_date: today }))
       .rejects.toMatchObject({ status: 409 })
     expect((await pool.query('SELECT payment_state FROM orders WHERE id=$1', [voided.id])).rows[0].payment_state).not.toBe('paid')
@@ -511,7 +515,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     expect(await row(f.subscription)).toMatchObject({ state: 'cancelled', cancel_requested_at: null })
     await endDue(f, at(f.renewalOn))
     expect(await audits(f.subscription, 'subscription.cancellation_effective')).toHaveLength(1)
-    expect((await pool.query('SELECT 1 FROM renewals WHERE subscription_id=$1', [f.subscription])).rowCount).toBe(0)
+    expect(await renewalsOf(f)).toEqual([])
   })
 
   it('F: the subscription and invoice views show the database dates in any server timezone', async () => {

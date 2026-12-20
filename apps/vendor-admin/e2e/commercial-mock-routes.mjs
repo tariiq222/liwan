@@ -1,5 +1,5 @@
 // Stub control plane for the vendor admin BFF, which forwards /api/vendor/v1/<p> to /v1/<p>.
-// Read-only fixtures, including the POST quote preview; every other state-changing request answers 501.
+// Read-only fixtures; every state-changing request answers 501. The agreements and guide prices live in agreements-mock.mjs.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -12,12 +12,13 @@ const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'a
 const notFound = res => json(res, 404, { code: 'not_found', message: 'Not found' })
 
 // The server-built "today" list: the stub derives it from the fixtures, overdue invoices only for billing callers.
-function attention(canBill, customerId) {
+function attention(canBill, customerId, approvals) {
   const [alpha, beta, gamma] = fixtures.customers.items
   const failed = fixtures.operations.items.find(o => o.status === 'failed')
   const base = { customer_id: null, tenant_id: null, operation_id: null, invoice_id: null, detail: null }
   const all = [
     ...(canBill ? [{ ...base, kind: 'past_due', customer_id: alpha.id, tenant_id: alpha.tenant_id, invoice_id: 'inv-1', name: alpha.name, since: '2026-10-04T00:00:00Z' }] : []),
+    ...approvals,
     { ...base, kind: 'stalled_activation', customer_id: beta.id, tenant_id: beta.tenant_id, name: beta.name, since: '2026-10-14T00:00:00Z', detail: 'applying' },
     { ...base, kind: 'operation_failed', tenant_id: failed.tenant_id, operation_id: failed.id, name: alpha.name, since: '2026-10-15T00:00:00Z', detail: failed.type },
     { ...base, kind: 'setup_required', customer_id: gamma.id, name: gamma.name, since: '2026-10-01T00:00:00Z' },
@@ -71,7 +72,7 @@ const transferInvoice = (id) => {
 /** A customer's process log: sixty steps, newest first, so the log pages at 25 (25, 25, 10). Every step carries only whitelisted facts. */
 const LOG_STEPS = ['receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'payment.bank_transfer_received', 'invoice.replaced']
 function processLog(customerId, page) {
-  const all = customerId === 'cust-alpha' ? Array.from({ length: 60 }, (_, index) => {
+  const all = customerId === '00000000-0000-4000-8000-00000000c001' ? Array.from({ length: 60 }, (_, index) => {
     const step = LOG_STEPS[index % LOG_STEPS.length]
     const rejected = step === 'transfer.rejected'
     const finance = step === 'transfer.approved' || step === 'transfer.rejected'
@@ -161,30 +162,27 @@ function invoiceSummary(customerId) {
 function clientRows() {
   const tenant = id => fixtures.tenants.items.find(t => t.id === id)
   const display = s => (s ? (s.pending_order ? 'awaiting_payment' : s.state === 'active' ? 'active' : 'activating') : null)
-  const planName = s => fixtures.plans.items.find(p => p.id === s?.applied?.plan_revision_id)?.name ?? null
   const rows = fixtures.customers.items.map(c => ({
-    customer_id: c.id, tenant_id: c.tenant_id, name: c.name, subscription_state: display(c.subscription), plan_name: planName(c.subscription), pending_plan_name: null,
+    customer_id: c.id, tenant_id: c.tenant_id, name: c.name, subscription_state: display(c.subscription),
     renewal_at: c.subscription?.renewal_at ?? null, setup_required: Boolean(c.commercial_setup_required),
     tenant_status: tenant(c.tenant_id)?.status ?? null, commercial_mode: tenant(c.tenant_id)?.commercial_mode ?? null, hosting_model: tenant(c.tenant_id)?.hosting_model ?? null,
   }))
   const owned = new Set(fixtures.customers.items.map(c => c.tenant_id))
   for (const t of fixtures.tenants.items) {
-    if (!owned.has(t.id)) rows.push({ customer_id: null, tenant_id: t.id, name: t.name, subscription_state: null, plan_name: null, pending_plan_name: null, renewal_at: null, setup_required: false, tenant_status: t.status, commercial_mode: t.commercial_mode, hosting_model: t.hosting_model })
+    if (!owned.has(t.id)) rows.push({ customer_id: null, tenant_id: t.id, name: t.name, subscription_state: null, renewal_at: null, setup_required: false, tenant_status: t.status, commercial_mode: t.commercial_mode, hosting_model: t.hosting_model })
   }
   return rows
 }
 
-/** `capabilities` narrows /v1/context to the signed-in account; without it the fixture context is served whole. */
-export function handleCommercial(req, res, url, { capabilities } = {}) {
+/** `approvals` are the drafts the caller may approve, for the attention list. `capabilities` narrows /v1/context to the signed-in account; without it the fixture context is served whole. */
+export function handleCommercial(req, res, url, /** @type {{ capabilities?: string[], approvals?: object[] }} */ { capabilities, approvals = [] } = {}) {
   const path = url.pathname
-  // Quote preview is a read operation transported as POST; it never creates an order.
-  if (req.method === 'POST' && path === '/v1/commercial/quotes') return json(res, 200, fixtures.quote), true
   if (req.method !== 'GET') return json(res, 501, { code: 'not_implemented', message: 'The stub control plane is read-only' }), true
   const send = body => (body === undefined ? notFound(res) : json(res, 200, body))
   let m
   if (path === '/v1/context') send(capabilities ? { ...fixtures.context, capabilities: fixtures.context.capabilities.filter(name => capabilities.includes(name)) } : fixtures.context)
   else if (path === '/v1/overview') send(fixtures.overview)
-  else if (path === '/v1/commercial/attention') send(attention(!capabilities || capabilities.includes('vendor.billing.manage'), url.searchParams.get('customer_id')))
+  else if (path === '/v1/commercial/attention') send(attention(!capabilities || capabilities.includes('vendor.billing.manage'), url.searchParams.get('customer_id'), approvals))
   else if (path === '/v1/catalog') send({ items: fixtures.catalogVersions.items, total: fixtures.catalogVersions.items.length })
   else if (path === '/v1/audit') {
     const events = fixtures.audit.items.filter(auditMatches(url))
@@ -210,7 +208,7 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)\/(branches|usage)$/.exec(path))) send(fixtures.subscriptionParts[`${m[1]}:${m[2]}`])
   else if (path === '/v1/commercial/invoices') { const listed = page(fixtures.invoices, url, i => (!q(url, 'status') || i.status === q(url, 'status')) && (!q(url, 'customer_id') || i.customer_id === q(url, 'customer_id'))); send({ ...listed, items: listed.items.map(vendorInvoice), summary: invoiceSummary(q(url, 'customer_id')) }) }
   else if ((m = /^\/v1\/commercial\/invoices\/([^/]+)\/document$/.exec(path))) send(invoiceDocument(m[1]))
-  else if (path === '/v1/commercial/billing-settings') send({ refund_window_days: 14, onboarding_fee_minor: 0, onboarding_currency: 'SAR', onboarding_exponent: 2, bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
+  else if (path === '/v1/commercial/billing-settings') send({ refund_window_days: 14, bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
     seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record', grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
   else if ((m = /^\/v1\/commercial\/customers\/([^/]+)\/process-log$/.exec(path))) send(processLog(m[1], Number(q(url, 'page')) || 1))
   else if ((m = /^\/v1\/commercial\/receipts\/([^/]+)$/.exec(path))) {
@@ -218,15 +216,8 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
   }
   else if ((m = /^\/v1\/commercial\/invoices\/([^/]+)$/.exec(path))) send(m[1] === STUCK_INVOICE_ID ? { ...vendorInvoice(stuckInvoice()), adjustments: stuckInvoice().adjustments } : vendorInvoice(Object.values(TRANSFER_INVOICES).includes(m[1]) ? transferInvoice(m[1]) : m[1] === LATER_TOPUP_INVOICE_ID ? laterTopupInvoice() : [RENEWAL_INVOICE_ID, CLAIMED_RENEWAL_INVOICE_ID].includes(m[1]) ? renewalInvoice(m[1]) : byId(fixtures.invoices, m[1])))
   else if ((m = /^\/v1\/commercial\/orders\/([^/]+)\/payment-attempts$/.exec(path))) send(fixtures.paymentAttempts[decodeURIComponent(m[1])] ?? { items: [], total: 0 })
-  else if (path === '/v1/commercial/plans') send(page(fixtures.plans, url, p => (!q(url, 'status') || p.status === q(url, 'status')) && (!q(url, 'q') || p.name.includes(q(url, 'q')))))
-  else if ((m = /^\/v1\/commercial\/plans\/([^/]+)$/.exec(path))) send(byId(fixtures.plans, m[1]))
-  else if (path === '/v1/commercial/bundles') send(page(fixtures.bundles, url, b => (!q(url, 'status') || b.status === q(url, 'status')) && (!q(url, 'q') || b.name.includes(q(url, 'q')))))
-  else if ((m = /^\/v1\/commercial\/bundles\/([^/]+)$/.exec(path))) send(byId(fixtures.bundles, m[1]))
   else if (path === '/v1/commercial/catalog/releases') send({ items: fixtures.releases, total: fixtures.releases.length })
-  // The production order: schema_012 inserts both rows in one statement, so they share created_at and the VAT row sorts
-  // first. The plan form must still default to the no-tax policy — that is what this fixture exists to exercise.
   else if (path === '/v1/commercial/ai-billing-settings') send({ topup_amounts_minor: [2500, 5000, 10000], topup_minimum_minor: 2500, usd_rate: '3.75', trial_allowance_minor: 500, monthly_allowance_minor: 1000 })
-  else if (path === '/v1/commercial/policies') send({ items: [fixtures.policy, fixtures.noTaxPolicy], total: 2 })
   else notFound(res)
   return true
 }

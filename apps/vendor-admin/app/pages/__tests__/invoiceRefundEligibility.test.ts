@@ -312,10 +312,10 @@ describe('requesting the refund of a paid invoice', () => {
     // A code outside the refund wording still reads through the shared mapping, and an unknown one never leaks.
     p.api.requestRefund.mockRejectedValueOnce({ statusCode: 409, data: { code: 'refund_already_requested' } })
     await p.state.requestRefund()
-    expect(p.state.requestFailure.value).toBe('vendor.pricing.errors.refund_already_requested')
+    expect(p.state.requestFailure.value).toBe('vendor.commercialErrors.refund_already_requested')
     p.api.requestRefund.mockRejectedValueOnce({ statusCode: 500, data: { code: 'database exploded at 10.0.0.4' } })
     await p.state.requestRefund()
-    expect(p.state.requestFailure.value).toBe('vendor.pricing.errors.generic')
+    expect(p.state.requestFailure.value).toBe('vendor.commercialErrors.generic')
   })
 
   it('asks for the AI units already used only on an invoice with a top-up, keeps the confirm disabled until valid and sends them', async () => {
@@ -509,7 +509,7 @@ describe('refunding a later AI top-up', () => {
   it('maps the top-up refusals through the refund wording and keeps the draft', async () => {
     const p = await laterTopup()
     p.state.openRequest(); p.state.requestReason.value = 'Customer asked'; p.state.requestUnitsUsed.value = '5'
-    for (const [code, key] of [['ai_topup_used', 'vendor.invoices.refund.errors.ai_topup_used'], ['ai_topup_refund_mixed_order', 'vendor.invoices.refund.errors.ai_topup_refund_mixed_order'], ['refund_already_requested', 'vendor.pricing.errors.refund_already_requested']]) {
+    for (const [code, key] of [['ai_topup_used', 'vendor.invoices.refund.errors.ai_topup_used'], ['ai_topup_refund_mixed_order', 'vendor.invoices.refund.errors.ai_topup_refund_mixed_order'], ['refund_already_requested', 'vendor.commercialErrors.refund_already_requested']]) {
       p.api.refundAiTopup.mockRejectedValueOnce({ statusCode: 409, data: { code } })
       await p.state.requestRefund()
       expect(p.state.requestFailure.value).toBe(key)
@@ -639,6 +639,6 @@ describe('voiding an unpaid renewal invoice', () => {
     expect(byTestId((await p.rendered()).captured, 'void-failure')?.props.title).toBe('vendor.invoices.void.reason.subscription_suspended')
     p.api.voidRenewalInvoice.mockRejectedValueOnce({ statusCode: 403, data: { code: 'step_up_required' } })
     await p.state.voidInvoice()
-    expect(p.state.voidFailure.value).toBe('vendor.pricing.errors.step_up_required')
+    expect(p.state.voidFailure.value).toBe('vendor.commercialErrors.step_up_required')
   })
 })

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { expectNoSecondH1, login, open } from './commercial-helpers'
 
 // Proves the stub control plane, the BFF and the console gate work together.
-test.describe('Plan 6e: the vendor admin stack', () => {
+test.describe('the vendor admin stack', () => {
   test.beforeEach(async ({ page }) => { await login(page) })
 
   test('the vendor BFF answers context and a list through the stub control plane', async ({ page }) => {
@@ -21,7 +21,7 @@ test.describe('Plan 6e: the vendor admin stack', () => {
   })
 
   test('a mutation from another origin is still refused by the vendor BFF', async ({ page }) => {
-    const response = await page.request.post('/api/vendor/v1/commercial/customer-quotes', { data: {}, headers: { origin: 'https://evil.example' } })
+    const response = await page.request.post('/api/vendor/v1/commercial/agreements', { data: {}, headers: { origin: 'https://evil.example' } })
     expect(response.status()).toBe(403)
   })
 })

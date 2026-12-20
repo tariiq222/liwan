@@ -4,7 +4,7 @@
       "title": "Some actions are unavailable right now",
       "tenant_read_only": "The subscription is read-only, so nothing can be changed.",
       "tenant_suspended": "The subscription is suspended.",
-      "feature_not_included": "Finance changes are not included in the current plan.",
+      "feature_not_included": "Finance changes are not included in your current agreement.",
       "period_locked": "The accounting period of this document is locked.",
       "has_payments": "It has registered payments: cancel them or reset them to draft first.",
       "has_reconciliations": "Its lines are reconciled: remove the reconciliation first.",

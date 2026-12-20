@@ -1,6 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Pool } from 'pg'
-import { CommercialHttpError } from './lifecycle.js'
+import { customerCreateSchema, type CustomerCreate } from '@liwan/commercial-contracts'
+import { transaction } from '../db.js'
+import { parseBody } from './http.js'
+import { CommercialHttpError, digestOf } from './lifecycle.js'
 import { cancelledFirstOrderSql, getSubscription, latestUnresolvedOrderSql, subscriptionView, subscriptionViewColumnsSql, subscriptionViewJoinsSql } from './subscriptions.js'
 
 // Match subscriptionDisplayState, using the same latest unresolved order as
@@ -70,4 +74,33 @@ export async function listCustomers(pool: Pool, url: URL) {
     subscription: row.id === null ? null : subscriptionView(row),
   }))
   return { items, total: rows[0].total as number }
+}
+
+/** The body of a new customer. A bad workspace address keeps its own code, which the deal form shows beside the field. */
+export function parseCustomerCreate(raw: string): CustomerCreate {
+  const body = parseBody(raw, z.unknown()), result = customerCreateSchema.safeParse(body)
+  if (result.success) return result.data
+  const { path, message } = result.error.issues[0]!, field = String(path[0] ?? 'body')
+  const malformed = field === 'slug' && typeof (body as { slug?: unknown }).slug === 'string' && message !== 'workspace_slug_with_tenant'
+  throw new CommercialHttpError(malformed ? message === 'workspace_slug_reserved' ? message : 'workspace_slug_invalid' : 'invalid', 422, field)
+}
+
+/**
+ * Creates a customer, and reserves the workspace address it chose in the same transaction. A creation sent again with its `request_id` (double submit,
+ * lost response) answers the customer it made; the same id with another body is an idempotency conflict, as for orders.
+ */
+export async function createCustomer(pool: Pool, { request_id, ...fields }: CustomerCreate): Promise<{ customer: Record<string, any>; replay: boolean }> {
+  const digest = request_id ? digestOf(fields) : null
+  return transaction(pool, async client => {
+    const { rows: [customer] } = await client.query(`INSERT INTO customers(id,name,tenant_id,admin_name,admin_login,creation_request_id,creation_digest) VALUES($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (creation_request_id) DO NOTHING RETURNING *`, [randomUUID(), fields.name, fields.tenant_id ?? null, fields.admin_name ?? null, fields.admin_login ?? null, request_id ?? null, digest])
+    if (!customer) {
+      const existing = (await client.query('SELECT * FROM customers WHERE creation_request_id=$1', [request_id])).rows[0]
+      if (existing.creation_digest !== digest) throw new CommercialHttpError('idempotency_conflict', 409)
+      return { customer: existing, replay: true }
+    }
+    if (fields.slug && !(await client.query("INSERT INTO workspace_slugs(slug,customer_id,state) VALUES($1,$2,'active') ON CONFLICT(slug) DO NOTHING", [fields.slug, customer.id])).rowCount)
+      throw new CommercialHttpError('workspace_slug_unavailable', 409, 'slug')
+    return { customer, replay: false }
+  })
 }

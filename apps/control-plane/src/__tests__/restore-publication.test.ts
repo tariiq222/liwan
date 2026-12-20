@@ -16,7 +16,7 @@ import type { SharedJob } from '@liwan/commercial-contracts/shared'
 import { requestRestorePublication, dispatchRestorePublication, restorePublication } from '../shared/restore-publication.js'
 import { vendorAccount, replaceRoles } from './helpers/vendor-session.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
-import { seedCharge } from './commercial-helpers.js'
+import { seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const fsFault = vi.hoisted(() => ({ renameTarget: '' }))
 vi.mock('node:fs/promises', async original => {
@@ -68,7 +68,7 @@ describe.skipIf(!url)('durable publication (live PG, physical observation seam)'
     if (commercial) {
       await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Paid fixture',$2)", [customer,tenant])
       await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id) VALUES($1,$2,$3)', [subscription,customer,tenant])
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,2,$3,$4)', [applied,subscription,{ entitlement: { modules:['liwan_platform'],features:{'users.limit':10},digest:'c'.repeat(64),compiler_version:'1' } },await seedCharge(pool, subscription)])
+      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,2,$3,$4,$5)', [applied,subscription,{ entitlement: { modules:['liwan_platform'],features:{'users.limit':10},digest:'c'.repeat(64),compiler_version:'1' } },await seedCharge(pool, subscription), await seedAgreement(pool, subscription)])
       await pool.query("UPDATE subscriptions SET applied_revision_id=$2,state='active',revision=revision+1 WHERE id=$1", [subscription,applied])
       await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'change',$4,$5,'paid','applied',$6,'fixture',100,'SAR',2)", [order,customer,subscription,await seedCharge(pool, subscription),applied,randomUUID()])
     }

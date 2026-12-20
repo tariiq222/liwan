@@ -139,12 +139,11 @@ suite('schema 100: what is billed and applied stands on its own', () => {
     const pending = await account('Waiting'), target = await revise(pending, 1, { total: 9900 })
     await bill(pending, await order(pending, { quote: target.quote, target: target.id, due: 9900, payment: 'awaiting_payment' }), [{ key: 'base', kind: 'base', minor: 9900 }], 'issued')
     await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [pending.id, target.id])
-    const plan = (await pool.query('SELECT plan_id,name FROM plan_revisions WHERE id=$1', [target.snapshot.plan_revision_id])).rows[0]
     await migrate(pool)
     const { items } = await listClients(pool, new URL('http://x/'))
-    expect(new Map(items.map(c => [c.name, [c.subscription_state, c.plan_name, c.pending_plan_name]]))).toEqual(new Map([['Ten', ['active', plan.name, null]], ['Seven', ['active', plan.name, null]], ['Waiting', ['awaiting_payment', null, plan.name]]]))
+    expect(new Map(items.map(c => [c.name, c.subscription_state]))).toEqual(new Map([['Ten', 'active'], ['Seven', 'active'], ['Waiting', 'awaiting_payment']]))
     const figures = await getAnalytics(pool, { from: START, to: '2026-12-28' }, now)
-    expect(figures.snapshot.plans).toEqual([{ plan_id: plan.plan_id, name: plan.name, customers: 2, mrr: money(17000) }])
+    expect([figures.current.customers.active, figures.current.revenue.mrr]).toEqual([{ available: true, value: 2 }, { available: true, value: money(17000) }])
     expect((await attention(pool, true)).counts).toMatchObject({ subscriptions_active: 2, subscriptions_pending: 1 })
     for (const a of [running10, running7]) {
       await seedPaymentMethod(pool, a.customer, `token_${randomUUID()}`)
@@ -197,5 +196,5 @@ suite('schema 100: what is billed and applied stands on its own', () => {
       const e = await start(), bad = await revise(e, 1, { total: 100, sold })
       expect(await refusal(), JSON.stringify(sold)).toContain(`${bad.id} (subscription ${e.id})`)
     }
-  })
+  }, 30_000)
 })

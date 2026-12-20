@@ -4,7 +4,7 @@ import { usedPeriodUnpaidSql, USED_PERIOD_UNPAID } from './invoice-due.js'
 import { topupOrderSql } from './topup-order.js'
 
 const paidRenewalSql = (subscriptionId: string) => `SELECT 1 FROM renewals r JOIN orders o ON o.id=r.order_id
-  WHERE r.subscription_id=${subscriptionId} AND r.status<>'superseded'
+  WHERE r.subscription_id=${subscriptionId} AND r.status<>'superseded' AND o.kind='renewal'
     AND NOT o.cancelled AND o.fulfillment_state<>'applied' AND o.payment_state IN ('paid','not_required') LIMIT 1`
 
 /** A change not delivered yet. An unpaid top-up changes nothing, so it is none. */

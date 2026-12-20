@@ -40,7 +40,7 @@
         "purchaseDescription": "Branches are managed from the branches page of your subscription.",
         "purchase": "Subscription branches",
         "title": "Add a branch",
-        "description": "Creates a new branch under your company. The number of branches is limited by your plan.",
+        "description": "Creates a new branch under your company. The number of branches is limited by your agreement.",
         "name": "Branch name",
         "action": "Add branch"
       },

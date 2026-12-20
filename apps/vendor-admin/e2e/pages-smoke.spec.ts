@@ -3,19 +3,17 @@ import { expectNoSecondH1, fitsWidth, login, navigateClient, open, RESTRICTED_EM
 
 // Every moved page renders against the stub control plane for an owner: an h1, no console errors,
 // no raw translation keys, no horizontal overflow.
-const PLAN = '00000000-0000-4000-8000-000000000010'
-const BUNDLE = '00000000-0000-4000-8000-000000000020'
+const ALPHA = '00000000-0000-4000-8000-00000000c001'
+const AGREEMENT = '00000000-0000-4000-8000-0000000a0001'
 const CATALOG_VERSION = '00000000-0000-4000-8000-000000000401'
 
 const PAGES = [
-  '/overview', '/customers', '/customers/cust-alpha', '/customers/cust-alpha/change', '/customers/cust-alpha/terms/new',
-  ...['subscription', 'invoices', 'workspace', 'operations', 'history'].map(tab => `/customers/cust-alpha?tab=${tab}`), '/customers/new', '/operations', '/operations/op-1',
-  '/plans', '/plans/new', `/plans/${PLAN}`, `/plans/${PLAN}/edit`,
-  '/addons', '/addons/new', `/addons/${BUNDLE}`, `/addons/${BUNDLE}/edit`,
-  '/catalog', '/catalog/apps/pmo', '/catalog/releases', `/catalog/releases/${CATALOG_VERSION}`, '/invoices', '/invoices/inv-1', '/ai-billing-settings', '/audit',
+  '/overview', '/customers', `/customers/${ALPHA}`, `/customers/${ALPHA}/agreements/new`, `/customers/${ALPHA}/agreements/${AGREEMENT}`,
+  ...['subscription', 'invoices', 'workspace', 'operations', 'history'].map(tab => `/customers/${ALPHA}?tab=${tab}`), '/customers/new', '/operations', '/operations/op-1',
+  '/catalog/guide-prices', '/catalog/releases', `/catalog/releases/${CATALOG_VERSION}`, '/invoices', '/invoices/inv-1', '/ai-billing-settings', '/audit',
 ]
 // Entries that only redirect: the destination is what renders.
-const REDIRECTS: Record<string, string> = { '/': '/overview', '/tenants/tenant-1': '/customers/cust-alpha' }
+const REDIRECTS: Record<string, string> = { '/': '/overview', '/tenants/tenant-1': `/customers/${ALPHA}` }
 const RAW_KEY = /^(vendor|commercial|adminAuth|app|states)\.[A-Za-z0-9_.]+$/
 
 async function expectCleanPage(page: Page, path: string, errors: string[]) {
@@ -43,6 +41,15 @@ test.describe('vendor admin pages render', () => {
       await page.goto(from)
       await expect.poll(() => new URL(page.url()).pathname).toBe(to)
       await expectCleanPage(page, to, errors)
+    })
+  }
+})
+
+test.describe('removed pages', () => {
+  for (const path of ['/plans', '/plans/new', '/addons', '/catalog', '/catalog/apps/pmo', `/customers/${ALPHA}/change`, `/customers/${ALPHA}/terms/new`]) {
+    test(`${path} answers 404`, async ({ page }) => {
+      await login(page)
+      expect((await page.request.get(path)).status()).toBe(404)
     })
   }
 })
@@ -75,9 +82,9 @@ test.describe('list states', () => {
 })
 
 test.describe('restricted role', () => {
-  test('cannot use the plan form', async ({ page }) => {
+  test('cannot use the form of a new customer', async ({ page }) => {
     await login(page, RESTRICTED_EMAIL)
-    await page.goto('/plans/new')
+    await page.goto('/customers/new')
     await expect(page.getByRole('textbox')).toHaveCount(0)
   })
 })

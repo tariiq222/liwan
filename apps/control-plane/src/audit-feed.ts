@@ -9,12 +9,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ACCOUNT = /^account:(\d{1,18})$/
 const contains = (value: string) => `%${value.replace(/[\\%_]/g, '\\$&')}%`
 
-// Accounts, customers, workspaces, plans and bundles whose name matches, expressed as the subject/actor strings they appear under.
+// Accounts, customers and workspaces whose name matches, expressed as the subject/actor strings they appear under.
 // Account emails are never matched: vendor.audit.read does not grant reading vendor accounts.
 const NAMED_SUBJECTS = `SELECT id::text FROM customers WHERE name ILIKE $N
   UNION SELECT id::text FROM tenants WHERE name ILIKE $N
-  UNION SELECT id::text FROM plan_revisions WHERE name ILIKE $N
-  UNION SELECT id::text FROM bundle_revisions WHERE name ILIKE $N
   UNION SELECT 'account:' || id FROM vendor_accounts WHERE display_name ILIKE $N`
 const NAMED_ACCOUNTS = `SELECT 'account:' || id FROM vendor_accounts WHERE display_name ILIKE $N`
 // A customer's records: itself, its workspace, subscriptions, orders, invoices and their adjustments, and the shared jobs
@@ -53,6 +51,7 @@ export async function actorNames(pool: Pick<Pool, 'query'>, actors: string[]): P
   return new Map(accounts.map(row => [`account:${row.id}`, row.display_name]))
 }
 
+// What names no record of today, such as a plan sold before agreements, is `other`.
 // A lead is shown by its id only: its name and company are personal data that vendor.audit.read does not grant reading.
 async function resolveSubjects(pool: Pool, subjects: string[], actors: string[]) {
   const ids = [...new Set(subjects.filter(subject => UUID.test(subject)))]
@@ -66,8 +65,6 @@ async function resolveSubjects(pool: Pool, subjects: string[], actors: string[])
       UNION ALL SELECT 'shared_job', j.id::text, (j.payload->>'operation') || ' · ' || t.name, c.id, j.control_tenant_id, NULL::uuid
         FROM shared_jobs j JOIN tenants t ON t.id = j.control_tenant_id LEFT JOIN customers c ON c.tenant_id = j.control_tenant_id WHERE j.id = ANY($1::uuid[])
       UNION ALL SELECT 'lead', l.id::text, NULL::text, NULL::uuid, NULL::uuid, NULL::uuid FROM public_contact_requests l WHERE l.id = ANY($1::uuid[])
-      UNION ALL SELECT 'plan', id::text, name, NULL::uuid, NULL::uuid, NULL::uuid FROM plan_revisions WHERE id = ANY($1::uuid[])
-      UNION ALL SELECT 'bundle', id::text, name, NULL::uuid, NULL::uuid, NULL::uuid FROM bundle_revisions WHERE id = ANY($1::uuid[])
       UNION ALL SELECT 'catalog', id::text, version, NULL::uuid, NULL::uuid, NULL::uuid FROM catalog_entries WHERE id = ANY($1::uuid[])`, [ids]) : { rows: [] },
     actorNames(pool, [...subjects, ...actors]),
   ])

@@ -507,7 +507,7 @@
       },
       "billing": {
         "title": "Subscription and billing",
-        "package": "Plan",
+        "subscription": "Subscription",
         "status": "Usage and status",
         "branches": "Branches",
         "invoices": "Invoices"

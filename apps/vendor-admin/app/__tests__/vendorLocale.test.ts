@@ -64,21 +64,6 @@ describe('vendor locale', () => {
     expect(unused.sort()).toEqual([])
   })
 
-  it('names the section in the nav and its three tabs apart', () => {
-    const nav = (lang: string) => (JSON.parse(readFileSync(join(localesRoot, lang, 'app.json'), 'utf8')) as { app: { nav: { catalog: string } } }).app.nav.catalog
-    expect(nav('ar')).toBe('تطبيقات ليوان')
-    expect(nav('en')).toBe('Liwan applications')
-    const titles = (lang: string) => (JSON.parse(readFileSync(join(localesRoot, lang, 'vendor.json'), 'utf8')) as {
-      vendor: { plans: { title: string }, bundles: { title: string }, catalog: { applications: string } }
-    }).vendor
-    for (const lang of ['ar', 'en']) {
-      const v = titles(lang)
-      expect(new Set([v.catalog.applications, v.plans.title, v.bundles.title]).size).toBe(3)
-    }
-    expect([titles('ar').catalog.applications, titles('ar').bundles.title, titles('ar').plans.title]).toEqual(['التطبيقات', 'الإضافات', 'الباقات'])
-    expect([titles('en').catalog.applications, titles('en').bundles.title, titles('en').plans.title]).toEqual(['Applications', 'Add-ons', 'Plans'])
-  })
-
   it('has a text in both languages for every invoice line kind the contract names', () => {
     for (const lang of ['ar', 'en'] as const) {
       const keys = lang === 'ar' ? vendorKeys.ar : vendorKeys.en

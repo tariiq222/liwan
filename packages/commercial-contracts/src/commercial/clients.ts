@@ -12,9 +12,6 @@ export const clientRowSchema = z.strictObject({
   tenant_id: z.uuid().nullable(),
   name: z.string().min(1),
   subscription_state: z.enum(['awaiting_payment', 'activating', 'active', 'failed', 'inactive']).nullable(),
-  plan_name: z.string().nullable(),
-  /** The plan of the latest unresolved order, before it is applied. */
-  pending_plan_name: z.string().nullable(),
   renewal_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
   setup_required: z.boolean(),
   tenant_status: z.string().nullable(),

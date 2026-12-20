@@ -20,5 +20,5 @@ export function tierLabel(id: string, name: string | undefined, t: (key: string)
 
 /** The badge of a tier that is not for sale: the always-included core reads as base, any other tier as not for sale yet. */
 export function notSellableLabel(id: string, t: (key: string) => string): string {
-  return t(id === 'core' ? 'vendor.catalog.app.base' : 'vendor.catalog.app.notForSale')
+  return t(id === 'core' ? 'vendor.catalog.base' : 'vendor.catalog.notForSale')
 }

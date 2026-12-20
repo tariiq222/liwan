@@ -507,7 +507,7 @@
       },
       "billing": {
         "title": "الاشتراك والفوترة",
-        "package": "الباقة",
+        "subscription": "الاشتراك",
         "status": "الاستخدام والحالة",
         "branches": "الفروع",
         "invoices": "الفواتير"

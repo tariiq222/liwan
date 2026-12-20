@@ -35,9 +35,12 @@ export async function grantedUnits(db: Q, customerId: string): Promise<number> {
 export async function liveAiFeatures(client: Q, customerId: string): Promise<Record<string, number>> {
   const settings = await aiBillingSettings(client)
   const total = await grantedUnits(client, customerId)
+  // The allowance its agreement names, or the vendor's default.
+  const agreed = (await client.query("SELECT ai_allowance_units FROM agreements WHERE customer_id=$1 AND status='active'", [customerId])).rows[0]?.ai_allowance_units
   if (total > AI_UNITS_MAX) console.error('[ai-ledger] customer %s holds %d granted units; delivering the cap %d', customerId, total, AI_UNITS_MAX)
   return aiEntitlementFeatures({ granted_units: Math.min(total, AI_UNITS_MAX),
-    trial_units: sarMinorToAiUnits(settings.trial_allowance_minor, settings.usd_rate), monthly_units: sarMinorToAiUnits(settings.monthly_allowance_minor, settings.usd_rate) })
+    trial_units: sarMinorToAiUnits(settings.trial_allowance_minor, settings.usd_rate),
+    monthly_units: agreed == null ? sarMinorToAiUnits(settings.monthly_allowance_minor, settings.usd_rate) : Number(agreed) })
 }
 
 /**

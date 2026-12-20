@@ -7,7 +7,7 @@ import { requireCapability } from './authorization.js'
 import { assertBranchesChangeable, assertWithinPlaces, branchPlaces, deliveredPlaces, liveBranchesAfter } from './branches.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import { acceptOrderOn, assertOrderable, findReplay, type OrderRequest } from './orders.js'
-import { currentPeriodOn } from './quote-sources.js'
+import { currentPeriodOn } from './current-period.js'
 import { chargeOnApplied } from './stored-charge.js'
 
 /**
@@ -15,7 +15,7 @@ import { chargeOnApplied } from './stored-charge.js'
  * applied configuration, read under the lock the order holds, so neither moves what was bought, the terms or any price. Who may place each is asked here,
  * before its body is read, so no route can leave it out.
  */
-type Ground = { subscription: { id: string; customer_id: string; revision: number; applied_revision_id: string }; applied: AppliedConfiguration & Record<string, unknown>; period: { start: string; end: string }; effective: string }
+type Ground = { subscription: { id: string; customer_id: string; revision: number; applied_revision_id: string }; agreement_id: string; applied: AppliedConfiguration & Record<string, unknown>; period: { start: string; end: string }; effective: string }
 
 async function placeOnApplied(pool: Pool, principal: Principal, input: { expected_subscription_revision: number; idempotency_key: string }, now: Date,
   build: (client: PoolClient, ground: Ground) => Promise<OrderRequest>) {
@@ -29,10 +29,10 @@ async function placeOnApplied(pool: Pool, principal: Principal, input: { expecte
     const subscription = (await client.query('SELECT * FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [customerId])).rows[0]
     if (!subscription?.applied_revision_id) throw new CommercialHttpError('subscription_required', 409)
     assertOrderable(subscription, now)
-    const applied = (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0].snapshot
+    const { snapshot: applied, agreement_id } = (await client.query('SELECT snapshot,agreement_id FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0]
     const period = await currentPeriodOn(client, subscription, applied), today = riyadhDate(now)
     // A period that is paid but has not started (the first one, paid before the trial ends) starts first.
-    const request = await build(client, { subscription, applied, period, effective: period.start > today ? period.start : today })
+    const request = await build(client, { subscription, agreement_id, applied, period, effective: period.start > today ? period.start : today })
     return acceptOrderOn(client, input, digest, request, principal, now)
   })
 }
@@ -61,7 +61,7 @@ export async function orderBranchChange(pool: Pool, principal: Principal, value:
     if (!archive.length) assertWithinPlaces(branchPlaces(applied), await liveBranchesAfter(client, { subscription_id: subscription.id, add: add.length, archive, restore }))
     return {
       charge: chargeOnApplied({ subscription, applied, effective, end }), branches: { adds: add, archive, restore },
-      topsUpOnly: async () => false, target: async () => targetOnApplied(ground),
+      topsUpOnly: async () => false, target: async () => targetOnApplied(ground), agreement: async () => ground.agreement_id,
     }
   })
 }
@@ -75,6 +75,7 @@ export async function orderTopup(pool: Pool, principal: Principal, value: unknow
     const { amount, units, usd_rate } = await resolveTopupAmount(client, subscription.customer_id, input.amount_minor, applied)
     const line: Charge['lines'][number] = { key: 'ai_topup', kind: 'ai_topup', description: 'AI balance top-up', quantity: 1, amount_minor: amount.minor,
       period_start: effective, period_end: end, source_id: subscription.applied_revision_id, ai_topup: { units, usd_rate } }
-    return { charge: chargeOnApplied({ subscription, applied, effective, end, lines: [line] }), branches: null, topsUpOnly: async () => true, target: async () => targetOnApplied(ground) }
+    return { charge: chargeOnApplied({ subscription, applied, effective, end, lines: [line] }), branches: null, topsUpOnly: async () => true, target: async () => targetOnApplied(ground),
+      agreement: async () => ground.agreement_id }
   })
 }

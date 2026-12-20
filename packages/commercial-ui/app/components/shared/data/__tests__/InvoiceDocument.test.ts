@@ -24,7 +24,7 @@ const SharedInvoiceLines = Vue.defineComponent({
   ]),
 })
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
-const line = { key: 'base', kind: 'base', timing: 'now', description: 'الباقة الأساسية', quantity: 1, unit_amount: sar(20000), amount: sar(20000), period_start: '2026-10-02', period_end: '2026-11-02', source_revision_id: 'r' }
+const line = { key: 'base', kind: 'base', timing: 'now', description: 'الاشتراك الأساسي', quantity: 1, unit_amount: sar(20000), amount: sar(20000), period_start: '2026-10-02', period_end: '2026-11-02', source_revision_id: 'r' }
 const invoice = { id: 'inv1', number: 'INV-1001', customer_id: 'c1', subscription_id: 's1', order_id: null, kind: 'renewal', status: 'issued', currency: 'SAR', lines: [line, { ...line, key: 'branch', description: 'فرع إضافي', amount: sar(6000) }], subtotal: sar(26000), tax: sar(0), total: sar(26000), period_start: '2026-10-02', period_end: '2026-11-02', issued_at: '2026-10-02T09:00:00Z', due_at: null, paid_at: null, tax_label: null, official_tax_invoice: false }
 const seller = { legal_name_ar: 'شركة ليوان المحدودة', legal_name_en: 'Liwan Co.', commercial_registration: '1010000000', address: 'طريق العليا\nبرج 4', city: 'الرياض', country: 'السعودية', email: 'billing@liwan.example', phone: '+966110000000' }
 const note = (status: 'pending' | 'applied' | 'refunded', amount: number) => ({ id: 'n1', amount: sar(amount), cause: 'vendor_refund', status, created_at: '2026-10-05T08:00:00Z', refunded_at: status === 'refunded' ? '2026-10-06T08:00:00Z' : null, refund_reference: status === 'refunded' ? 'BANK-4471' : null })
@@ -49,7 +49,7 @@ describe('InvoiceDocument', () => {
     expect(html).toContain('03/10/2026')
     expect(html.replace(/[\u2066\u2069]/g, '')).toContain('02/10/2026 → 02/11/2026')
     expect(html).not.toMatch(/\d{4}-\d{2}-\d{2}/)
-    expect(html).toContain('الباقة الأساسية')
+    expect(html).toContain('الاشتراك الأساسي')
     expect(html).toContain('فرع إضافي')
     expect(html).toContain('data-testid="total"')
     expect(html).toContain('مدفوعة')

@@ -29,7 +29,7 @@ const analytics = (): Analytics => ({
   period: { from: '2026-10-01', to: '2026-10-15' }, previous_period: { from: '2026-09-16', to: '2026-09-30' },
   currency: 'SAR', exponent: 2, excluded_subscriptions: 0, generated_at: '2026-10-15T12:00:00Z',
   current: figures, previous: figures, trend: [],
-  snapshot: { states: [], plans: [], plan_changes: [], upsell: [], low_usage: [], usage_unavailable: 0, renewals: [], stalled_fulfillments: { count: 0, items: [] } },
+  snapshot: { states: [], upsell: [], low_usage: [], usage_unavailable: 0, renewals: [], stalled_fulfillments: { count: 0, items: [] } },
 })
 
 /** The page answered with the analytics of the period, reading the English messages its labels come from. */

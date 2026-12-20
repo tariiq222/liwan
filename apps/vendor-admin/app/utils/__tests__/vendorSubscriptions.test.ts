@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Adjustment, Invoice, Order, SubscriptionView } from '@liwan/commercial-contracts'
 import {
-  customersReturnTo, invoicePrintable, invoicesReturnTo, customerQuoteBody, normalizeQuoteResponse, withoutDraftTerms, emptyTermsDraft, daysUntilDate, invoiceListQuery, isNotAvailable, isStalled, targetStatus, termsPayload, usageDisplay, usageMetricLabel, lineQuantities, vendorInvoiceLineViews, parseTransferAmount, refundRequestBlock, refundRequestDays, trialEndAfter, reopensTrial, cancelNowVoids, voidAction, voidErrorKey, voidReasonKey, validVoidDraft, aiTopupRefundable, transferFormDefaults, validRefundDraft, validRefundReason,
-  planBundleIds, requestedQuantities, currentPaidQuantities, orderOutcomeUnknown,
+  customersReturnTo, invoicePrintable, invoicesReturnTo, daysUntilDate, invoiceListQuery, isNotAvailable, isStalled, targetStatus, usageDisplay, usageMetricLabel, lineQuantities, vendorInvoiceLineViews, parseTransferAmount, refundRequestBlock, refundRequestDays, trialEndAfter, reopensTrial, cancelNowVoids, voidAction, voidErrorKey, voidReasonKey, validVoidDraft, aiTopupRefundable, transferFormDefaults, validRefundDraft, validRefundReason,
   type VendorCustomer, type VendorInvoice, adminLoginErrorKey, cardActionErrorKey, deletionErrorKey,
 } from '../vendorSubscriptions'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
@@ -48,68 +47,9 @@ describe('usage and invoices', () => {
     expect(lineQuantities({ quantity: 2 })).toEqual({ free: null, paid: 2 })
   })
 })
-describe('terms payload', () => {
-  it('sends only filled fields and requires a reason and an override', () => {
-    const d = { ...emptyTermsDraft(), basePrice: '150.5', baseUnit: 'month' as const, includedExtraBranches: '3', reason: 'عقد خاص' }
-    expect(termsPayload('c1', d)).toEqual({ customer_id: 'c1', reason: 'عقد خاص', base_price: { cadence: { unit: 'month', count: 1 }, amount: { currency: 'SAR', exponent: 2, minor: 15050 } }, included_extra_branches: 3 })
-    expect(() => termsPayload('c1', { ...emptyTermsDraft(), reason: 'سبب' })).toThrow()
-    expect(() => termsPayload('c1', { ...d, reason: '' })).toThrow()
-  })
-  it('maps the branch limit and never sends metered capacity overrides', () => {
-    const d = { ...emptyTermsDraft(), reason: 'سبب', extraBranchesLimit: { mode: 'none' as const, value: '' } }
-    const p = termsPayload('c', d)
-    expect(p.extra_branches_limit).toBe(0); expect(p.base_price).toBeUndefined()
-    expect(p).not.toHaveProperty('limits')
-    expect(() => termsPayload('c', { ...emptyTermsDraft(), reason: 'سبب', basePrice: '10' })).toThrow()
-  })
-  it('builds a customer quote preview from the target revision with terms', () => {
-    const body = customerQuoteBody('c', sub(), { terms: { included_extra_branches: 4 } })
-    expect(body).toMatchObject({ customer_id: 'c', kind: 'change', subscription_id: 's', expected_subscription_revision: 2, requested_extra_branches: 1, requested_users: 10, requested_storage_mb: 10240, terms: { included_extra_branches: 4 } })
-    expect(() => customerQuoteBody('c', sub({ applied: null }))).toThrow('no_subscription')
-  })
-  it('asks for the terms in force with preview, which the plain body never carries', () => {
-    expect(customerQuoteBody('c', sub(), { preview: true })).toMatchObject({ preview: true })
-    expect(customerQuoteBody('c', sub())).not.toHaveProperty('preview')
-  })
-})
-describe('a first paid subscription and a full subscription change', () => {
-  const plan = { included_bundle_revision_ids: ['b1'], optional_bundle_revision_ids: ['b2', 'b3'], included_users: 10, included_storage_mb: 10240 }
-  const month = { unit: 'month' as const, count: 1 }
-  it('quotes a customer with no subscription as a new subscription at revision 0, carrying the onboarding line', () => {
-    const body = customerQuoteBody('c', null, { planRevisionId: 'p', bundleIds: ['b1'], cadence: month, onboarding: true })
-    expect(body).toMatchObject({ customer_id: 'c', kind: 'new', plan_revision_id: 'p', expected_subscription_revision: 0, onboarding: true })
-    expect(body).not.toHaveProperty('subscription_id')
-    expect(customerQuoteBody('c', null, { planRevisionId: 'p', bundleIds: ['b1'], cadence: month })).not.toHaveProperty('onboarding')
-  })
-  it('builds the bundles from the new plan: its included ones and the chosen optional ones it offers', () => {
-    expect(planBundleIds(plan, ['b3', 'old-plan-bundle', 'b1'])).toEqual(['b1', 'b3'])
-    expect(planBundleIds(plan, [])).toEqual(['b1'])
-  })
-  it('turns paid users and paid storage into the requested totals', () => {
-    expect(requestedQuantities(plan, { paidUsers: 5, paidStorageGb: 2 })).toEqual({ users: 15, storageMb: 12288 })
-  })
-  it('keeps what the customer has: the current totals above the new plan inclusions, never below', () => {
-    const view = sub()
-    expect(currentPaidQuantities(plan, view)).toEqual({ paidUsers: 0, paidStorageGb: 0 })
-    expect(currentPaidQuantities({ ...plan, included_users: 4, included_storage_mb: 5120 }, view)).toEqual({ paidUsers: 6, paidStorageGb: 5 })
-    expect(currentPaidQuantities(plan, null)).toEqual({ paidUsers: 0, paidStorageGb: 0 })
-  })
-  it('keeps an order key only when the outcome of the attempt is unknown', () => {
-    expect(orderOutcomeUnknown({ status: 503 })).toBe(true)
-    expect(orderOutcomeUnknown(new TypeError('fetch failed'))).toBe(true)
-    expect(orderOutcomeUnknown({ status: 422, data: { code: 'quote_expired' } })).toBe(false)
-    expect(orderOutcomeUnknown({ status: 409, data: { code: 'revision_conflict' } })).toBe(false)
-  })
-})
 describe('isNotAvailable', () => {
   it('detects 404 and 501 only', () => {
     expect(isNotAvailable({ status: 404 })).toBe(true); expect(isNotAvailable({ statusCode: 501 })).toBe(true); expect(isNotAvailable({ status: 500 })).toBe(false); expect(isNotAvailable(null)).toBe(false)
-  })
-  it('normalizes preview responses in both shapes and strips draft terms for change quotes', () => {
-    expect(normalizeQuoteResponse({ id: 'q', preview: true })).toMatchObject({ preview: true, quote: { id: 'q' } })
-    expect(normalizeQuoteResponse({ quote: { id: 'q' }, preview: true })).toEqual({ quote: { id: 'q' }, preview: true })
-    expect(normalizeQuoteResponse({ id: 'q' }).preview).toBe(false)
-    expect(withoutDraftTerms({ a: 1, terms: { x: 1 } })).toEqual({ a: 1 })
   })
 })
 
@@ -216,7 +156,7 @@ describe('bank transfer form values', () => {
 describe('deletionErrorKey', () => {
   it('names the closed window and leaves every other failure to the shared message', () => {
     expect(deletionErrorKey({ status: 409, data: { code: 'deletion_in_progress' } })).toBe('vendor.customers.deletion.errors.deletion_in_progress')
-    expect(deletionErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.pricing.errors.not_found')
+    expect(deletionErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.commercialErrors.not_found')
   })
 })
 
@@ -224,7 +164,7 @@ describe('cardActionErrorKey', () => {
   it('says the card stays when the provider cannot delete it, and falls back to the shared message otherwise', () => {
     expect(cardActionErrorKey({ status: 503, data: { code: 'provider_unavailable' } })).toBe('vendor.customers.cardActions.errors.provider_unavailable')
     expect(cardActionErrorKey({ status: 409, data: { code: 'provider_mismatch' } })).toBe('vendor.customers.cardActions.errors.provider_mismatch')
-    expect(cardActionErrorKey({ status: 403, data: { code: 'step_up_required' } })).toBe('vendor.pricing.errors.step_up_required')
+    expect(cardActionErrorKey({ status: 403, data: { code: 'step_up_required' } })).toBe('vendor.commercialErrors.step_up_required')
   })
 })
 
@@ -233,7 +173,7 @@ describe('adminLoginErrorKey', () => {
     expect(adminLoginErrorKey({ status: 409, data: { code: 'admin_login_unchanged' } })).toBe('vendor.customers.adminLogin.errors.admin_login_unchanged')
     expect(adminLoginErrorKey({ status: 409, data: { code: 'workspace_not_activated' } })).toBe('vendor.customers.adminLogin.errors.workspace_not_activated')
     expect(adminLoginErrorKey({ status: 409, data: { code: 'no_workspace' } })).toBe('vendor.customers.adminLogin.errors.no_workspace')
-    expect(adminLoginErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.pricing.errors.not_found')
+    expect(adminLoginErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.commercialErrors.not_found')
   })
 })
 
@@ -304,8 +244,8 @@ describe('void of an unpaid renewal invoice', () => {
       expect(voidReasonKey(code)).toBe(`vendor.invoices.void.reason.${code}`)
       expect(voidErrorKey({ statusCode: 409, data: { code } })).toBe(`vendor.invoices.void.reason.${code}`)
     }
-    expect(voidErrorKey({ statusCode: 403, data: { code: 'step_up_required' } })).toBe('vendor.pricing.errors.step_up_required')
-    expect(voidErrorKey({ statusCode: 500, data: { code: 'database exploded' } })).toBe('vendor.pricing.errors.generic')
+    expect(voidErrorKey({ statusCode: 403, data: { code: 'step_up_required' } })).toBe('vendor.commercialErrors.step_up_required')
+    expect(voidErrorKey({ statusCode: 500, data: { code: 'database exploded' } })).toBe('vendor.commercialErrors.generic')
   })
 })
 

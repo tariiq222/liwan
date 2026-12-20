@@ -6,7 +6,7 @@ import { formatBusinessDateTime } from '@/utils/vendorTime'
 import { orderFulfillmentBadge, orderPaymentBadge } from '@/utils/vendorSubscriptions'
 
 // What changed on the subscription, newest first, from the revisions the control plane returns.
-const props = defineProps<{ subscription: SubscriptionView; planName: (revisionId: string) => string | undefined }>()
+const props = defineProps<{ subscription: SubscriptionView }>()
 const { t } = useI18n()
 const when = (value: string) => formatBusinessDateTime(value)
 const events = computed(() => {
@@ -16,17 +16,13 @@ const events = computed(() => {
     list.push({ key: `order-${order.id}`, at: order.created_at, icon: 'i-lucide-shopping-cart', title: t('vendor.customers.history.order', { kind: t(`vendor.customers.order.kind.${order.kind}`) }), detail: '', badges: [{ ...orderPaymentBadge(order), label: t(orderPaymentBadge(order).labelKey) }, { ...orderFulfillmentBadge(order), label: t(orderFulfillmentBadge(order).labelKey) }] })
   }
   if (target && target.id !== applied?.id) {
-    list.push({ key: `target-${target.id}`, at: target.created_at, icon: 'i-lucide-clock', title: t('vendor.customers.history.target', { revision: target.revision }), detail: revisionDetail(target) })
+    list.push({ key: `target-${target.id}`, at: target.created_at, icon: 'i-lucide-clock', title: t('vendor.customers.history.target', { revision: target.revision }), detail: cadenceLabel(target.cadence, t) })
   }
   if (applied) {
-    list.push({ key: `applied-${applied.id}`, at: applied.created_at, icon: 'i-lucide-circle-check', title: t('vendor.customers.history.applied', { revision: applied.revision }), detail: revisionDetail(applied) })
+    list.push({ key: `applied-${applied.id}`, at: applied.created_at, icon: 'i-lucide-circle-check', title: t('vendor.customers.history.applied', { revision: applied.revision }), detail: cadenceLabel(applied.cadence, t) })
   }
   return list.sort((a, b) => b.at.localeCompare(a.at))
 })
-function revisionDetail(revision: NonNullable<SubscriptionView['applied']>): string {
-  const plan = props.planName(revision.plan_revision_id)
-  return [plan, cadenceLabel(revision.cadence, t), revision.terms_revision_id ? t('vendor.customers.history.termsCustom') : t('vendor.customers.history.termsPlan')].filter(Boolean).join(' · ')
-}
 </script>
 
 <template>

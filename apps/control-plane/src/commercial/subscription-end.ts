@@ -3,9 +3,10 @@ import type { PoolClient } from 'pg'
 import type { ProcessReason } from '@liwan/commercial-contracts'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { CommercialHttpError } from './lifecycle.js'
-import { invoiceUnderReviewSql, replacesHeldSql } from './invoice-due.js'
+import { assertNotClaimed, invoiceUnderReviewSql, replacesHeldSql } from './invoice-due.js'
 import { recordInvoiceVoided, recordStep } from './process-log.js'
 import { disableAutoRenew } from './auto-renew.js'
+import { endAgreements } from './agreement-records.js'
 import { enqueueOutbox } from './outbox.js'
 
 export const CANCELLATION_NOTICE_KIND = 'cancellation.notice'
@@ -28,6 +29,7 @@ async function voidUnpaidInvoices(client: PoolClient, sub: { id: string }, actor
   // Finance decides a recorded transfer first. Read after the locks, which recording and reviewing one take too.
   if ((await client.query(`SELECT 1 FROM invoices i WHERE i.subscription_id=$1 AND ${invoiceUnderReviewSql('i.id')} LIMIT 1`, [sub.id])).rowCount)
     throw new CommercialHttpError('transfer_review_pending', 409)
+  await assertNotClaimed(client, invoices.map(invoice => invoice.order_id))
   const unpaid = orders.filter(order => invoices.some(invoice => invoice.order_id === order.id)), ids = unpaid.map(order => order.id as string)
   await client.query('UPDATE orders SET cancelled=true,automatic_refund=true WHERE id=ANY($1::uuid[]) AND NOT cancelled', [ids])
   await client.query("UPDATE invoices SET status='void' WHERE id=ANY($1::uuid[])", [invoices.map(invoice => invoice.id)])
@@ -46,18 +48,20 @@ export async function recordEnding(client: PoolClient, sub: Record<string, any> 
 
 /**
  * Ends a subscription now, whatever ends it: the one way into `cancelled`. Nothing is owed any more, nothing is charged, and the workspace goes
- * read-only with export (the status sync delivers it). What the customer already paid for is not touched. The caller holds the subscription lock,
- * and has judged whether it may end. Refused while finance reviews a transfer. A vendor suspension stands beside the state
+ * read-only with export (the status sync delivers it). What the customer already paid for is not touched; a change it paid for that failed to arrive is released at the next recovery pass, which refunds it. The caller holds the subscription lock,
+ * and has judged whether it may end. Refused while finance reviews a transfer, or the customer says it sent one. A vendor suspension stands beside the state
  * and stays.
  */
 export async function endSubscriptionOn(client: PoolClient, sub: Record<string, any> & { id: string }, ending: Ending): Promise<void> {
   if (sub.state === 'cancelled') return
   const { actor, now } = ending, reason = END_REASON[ending.by]
   const voided = await voidUnpaidInvoices(client, sub, actor, reason)
+  await client.query(`UPDATE orders SET fulfillment_retry_at=$2 WHERE subscription_id=$1 AND NOT cancelled AND fulfillment_state IN ('failed','needs_intervention') AND payment_state IN ('paid','not_required')`, [sub.id, now])
   await disableAutoRenew(client, sub.id, { actor, reason: 'The subscription ended' })
   await client.query(`UPDATE subscriptions SET state='cancelled',grace_ends_at=NULL,cancel_requested_at=NULL,cancel_requested_by=NULL,cancel_reason=NULL,
     target_revision_id=CASE WHEN EXISTS (SELECT 1 FROM orders o WHERE o.id=ANY($2::uuid[]) AND o.target_revision_id=subscriptions.target_revision_id) THEN NULL ELSE target_revision_id END,
     revision=revision+1 WHERE id=$1`, [sub.id, voided])
+  await endAgreements(client, { id: sub.id, customer_id: sub.customer_id }, { actor, reason: 'vendor_decision' })
   await recordStep(client, { step: 'subscription.ended', actor, customer_id: sub.customer_id, subject: sub.id, reason,
     changes: { subscription_state: { from: sub.state, to: 'cancelled' }, end_cause: { from: null, to: ending.cause } } })
   await recordEnding(client, sub, ending, voided)

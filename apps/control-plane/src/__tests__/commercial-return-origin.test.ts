@@ -6,7 +6,7 @@ import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { assertReturnUrl, originAllowed } from '../commercial/payment-adapter.js'
 import { createPaymentAttempt } from '../commercial/payments.js'
 import { fixedReturnOrigin, returnOriginFromEnv, tenantReturnOrigin } from '../commercial/return-origin.js'
-import { setup, url, seedCharge } from './commercial-helpers.js'
+import { setup, url, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 describe('return origin allowlist', () => {
   const allowed = ['https://web.example.com', 'https://*.saas.example', 'http://*.dev.test:3000']
@@ -42,7 +42,7 @@ suite('per-tenant payment return origins on PostgreSQL', () => {
       if (host) await c.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,$5,1)', [tenant, slug, host, `db_${slug}`, enabled])
       await c.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [id, 'Return origin', withTenant ? tenant : null, 'Manager', 'origin@example.test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, id])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', await seedCharge(c, sub)])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, sub, '{}', await seedCharge(c, sub), await seedAgreement(c, sub)])
       await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`, [order, id, sub, await seedCharge(c, sub), revision, randomUUID()])
       await c.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)

@@ -17,4 +17,6 @@ export function formatStorageMb(mb: number): string {
   const rounded = Number(mb.toFixed(1))
   return rounded < MB_PER_GB ? `${trimmed(mb)} MB` : `${trimmed(mb / MB_PER_GB)} GB`
 }
+/** An agreed amount of storage, never rounded: whole gigabytes as GB, anything else (sold before agreements) as the exact MB. */
+export const formatAgreedStorage = (mb: number): string => (mb % MB_PER_GB === 0 ? formatStorageMb(mb) : `${mb} MB`)
 export const formatStorageBytes = (bytes: number): string => formatStorageMb(bytes / BYTES_PER_MB)

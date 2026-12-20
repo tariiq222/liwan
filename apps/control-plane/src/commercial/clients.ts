@@ -3,7 +3,6 @@ import { CLIENT_LIST_PAGE_SIZE, clientListSchema, clientStateFilterSchema } from
 import { CommercialHttpError } from './lifecycle.js'
 
 // One row per customer (with its workspace, when provisioned) plus one row per workspace without a customer.
-// `pending_plan_name` is the plan of the latest unresolved order (shown while it waits for activation).
 // The display state mirrors subscriptionDisplayState and the customers list, using the latest unresolved order.
 const rowsSql = `WITH client_rows AS (
   SELECT c.id AS customer_id, c.tenant_id, c.name, c.created_at, c.id AS row_key,
@@ -18,7 +17,7 @@ const rowsSql = `WITH client_rows AS (
     WHEN s.state='pending' AND s.applied_revision_id IS NULL THEN 'awaiting_payment'
       WHEN s.state='pending' OR s.applied_revision_id IS NULL THEN 'activating'
       ELSE 'active' END AS subscription_state,
-    r.snapshot#>>'{sold_as,name}' AS plan_name, tr.snapshot#>>'{sold_as,name}' AS pending_plan_name, to_char(s.renewal_at,'YYYY-MM-DD') AS renewal_at,
+    to_char(s.renewal_at,'YYYY-MM-DD') AS renewal_at,
     c.commercial_setup_required AS setup_required, c.admin_login,
     (c.commercial_setup_required OR s.id IS NULL) AS needs_setup,
     t.status AS tenant_status, t.commercial_mode, t.hosting_model
@@ -26,15 +25,13 @@ const rowsSql = `WITH client_rows AS (
   LEFT JOIN tenants t ON t.id=c.tenant_id
   LEFT JOIN subscriptions s ON s.customer_id=c.id
   LEFT JOIN LATERAL (
-    SELECT id,payment_state,fulfillment_state,target_revision_id FROM orders
+    SELECT id,payment_state,fulfillment_state FROM orders
     WHERE subscription_id=s.id AND NOT cancelled AND fulfillment_state<>'applied'
     ORDER BY created_at DESC,id DESC LIMIT 1
   ) o ON true
-  LEFT JOIN subscription_revisions r ON r.id=s.applied_revision_id
-  LEFT JOIN subscription_revisions tr ON tr.id=o.target_revision_id
   UNION ALL
   SELECT NULL::uuid, t.id, t.name, t.created_at, t.id,
-    NULL, NULL, NULL, NULL, false, NULL, false, t.status, t.commercial_mode, t.hosting_model
+    NULL, NULL, false, NULL, false, t.status, t.commercial_mode, t.hosting_model
   FROM tenants t
   WHERE NOT EXISTS (SELECT 1 FROM customers c WHERE c.tenant_id=t.id)
 ), filtered AS (
@@ -63,7 +60,7 @@ export async function listClients(pool: Pool, url: URL) {
     SELECT (SELECT count(*)::int FROM filtered) AS total,
       COALESCE((SELECT jsonb_agg(jsonb_build_object(
           'customer_id',p.customer_id,'tenant_id',p.tenant_id,'name',p.name,'subscription_state',p.subscription_state,
-          'plan_name',p.plan_name,'pending_plan_name',p.pending_plan_name,'renewal_at',p.renewal_at,'setup_required',p.setup_required,
+          'renewal_at',p.renewal_at,'setup_required',p.setup_required,
           'tenant_status',p.tenant_status,'commercial_mode',p.commercial_mode,'hosting_model',p.hosting_model
         ) ORDER BY p.created_at DESC,p.row_key)
         FROM (SELECT * FROM filtered ORDER BY created_at DESC,row_key LIMIT $3 OFFSET $4) p), '[]'::jsonb) AS items`,

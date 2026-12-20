@@ -7,7 +7,7 @@ import { removeAuditEvents } from './helpers/audit-events.js'
 import { createApp } from '../http.js'
 import { listAudit } from '../audit-feed.js'
 import { migrate } from '../db.js'
-import { seedCharge } from './commercial-helpers.js'
+import { seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url) {
@@ -30,7 +30,7 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
   const config = { installationId: 'audit-feed-test', key: 'synthetic-audit-key-'.repeat(4), inventoryPath: '/unused', stateDir: '/unused', repositoryRoot: '/unused', python: 'python3' }
   const server = createApp(pool, config)
   const tenant = randomUUID(), customer = randomUUID(), subscription = randomUUID(), orphanTenant = randomUUID()
-  const otherCustomer = randomUUID(), otherTenant = randomUUID(), plan = randomUUID(), planId = randomUUID()
+  const otherCustomer = randomUUID(), otherTenant = randomUUID(), plan = randomUUID()
   let origin: string, ownerHeaders: (method: string, path: string) => Record<string, string>, outsiderHeaders: (method: string, path: string) => Record<string, string>
   let accountId: number
   async function event(actor: string, action: string, subject: string, reason: string, at: string, metadata: unknown = {}) {
@@ -48,7 +48,6 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
     for (const [id, name] of [[tenant, 'Acme Workspace'], [orphanTenant, 'Lonely Workspace'], [otherTenant, 'Other Workspace']]) await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','dedicated_managed',$3,false)", [id, name, `target-${name}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3),($4,$5,$6)', [customer, 'Acme Trading', tenant, otherCustomer, 'Other Co', otherTenant])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [subscription, customer, tenant])
-    await pool.query("INSERT INTO commercial_plans(id) VALUES($1)", [planId])
     const actor = `account:${accountId}`
     await event(actor, 'order.accepted', subscription, 'accepted a_b%', '2026-10-01T10:00:00Z', { customer_id: customer })
     await event(actor, 'tenant.registered', tenant, 'registered workspace', '2026-10-02T23:30:00Z')
@@ -63,14 +62,14 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
     const address = server.address(); if (!address || typeof address === 'string') throw Error('No address')
     origin = `http://127.0.0.1:${address.port}`
   })
-  afterAll(async () => { await pool.query('DELETE FROM plan_revisions WHERE id=$1', [plan]); await pool.query('TRUNCATE audit_events, tenants, customers, vendor_accounts CASCADE'); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end() })
+  afterAll(async () => { await pool.query('TRUNCATE audit_events, tenants, customers, vendor_accounts CASCADE'); await new Promise<void>(resolve => server.close(() => resolve())); await pool.end() })
 
   it('finds the invoices, adjustments, backups, restore approvals and backup jobs of a customer', async () => {
     const [invoice, note, backup, approval, requestId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
     const rec = randomUUID(), order = randomUUID(), jobId = randomUUID()
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$2,$2,$2,false,1)', [tenant, `t${rec.slice(0, 8)}`])
     const revision = randomUUID()
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, '{}', await seedCharge(pool, subscription)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, subscription, '{}', await seedCharge(pool, subscription), await seedAgreement(pool, subscription)])
     await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',0,'SAR',2)", [order, customer, subscription, await seedCharge(pool, subscription), revision, randomUUID()])
     await pool.query("INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at) VALUES($1,$2,$3,$4,'initial','paid','SAR',2,100,15,115,'2026-01-01','2026-02-01',now())", [invoice, customer, subscription, order])
     await pool.query("INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,created_by,origin,cause) VALUES($1,$2,$3,'credit_note','fixture',115,'SAR',2,'test','vendor','vendor_refund')", [note, invoice, customer])
@@ -91,7 +90,7 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
   it('names invoices, adjustments, subscriptions and shared jobs and says which customer and invoice they belong to', async () => {
     const [invoice, note, jobId, order, revision, rec] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$2,$2,$2,false,1)', [tenant, `t${rec.slice(0, 8)}`])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,2,$3,$4)', [revision, subscription, '{}', await seedCharge(pool, subscription)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,2,$3,$4,$5)', [revision, subscription, '{}', await seedCharge(pool, subscription), await seedAgreement(pool, subscription)])
     await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',0,'SAR',2)", [order, customer, subscription, await seedCharge(pool, subscription), revision, randomUUID()])
     await pool.query("INSERT INTO invoices(id,number,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at) VALUES($1,'INV-2026-0042',$2,$3,$4,'initial','paid','SAR',2,100,15,115,'2026-01-01','2026-02-01',now())", [invoice, customer, subscription, order])
     await pool.query("INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,created_by,origin,cause) VALUES($1,$2,$3,'credit_note','fixture',115,'SAR',2,'test','vendor','vendor_refund')", [note, invoice, customer])
@@ -159,10 +158,9 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
     expect(await ids({ customer_id: customer, from: '2026-10-03', to: '2026-10-03' })).toEqual(['registered workspace'])
     expect(await ids({ customer_id: randomUUID() })).toEqual([])
   })
-  it('names a plan revision subject', async () => {
-    await pool.query("INSERT INTO plan_revisions(id,plan_id,version,name,audience,term_months,currency,prices,platform_limits,included_bundle_revision_ids,optional_bundle_revision_ids,included_extra_branches,extra_branch_prices,policy_revision_id,trial_days,content_digest) VALUES($1,$2,1,'Gold Plan','{}',12,'SAR','[]','{}','[]','[]',0,'[]','6f1c3d8e-0000-4000-8000-000000000002',0,'digest')", [plan, planId])
-    expect((await listAudit(pool, { action: 'plan.created' })).items[0]!.subject_ref).toMatchObject({ kind: 'plan', name: 'Gold Plan' })
-    expect(await ids({ q: 'gold' })).toEqual(['Plan draft'])
+  it('keeps the old rows of plans, bundles and terms readable under `other`', async () => {
+    const [row] = (await listAudit(pool, { action: 'plan.created' })).items
+    expect(row).toMatchObject({ subject: plan, reason: 'Plan draft', subject_ref: { kind: 'other', name: null } })
   })
   it('pages 25 at a time and keeps the real total past the last page', async () => {
     for (let i = 0; i < 30; i++) await event('operator', 'bulk.event', 'shared-registry', `bulk ${i}`, '2026-11-01T00:00:00Z')

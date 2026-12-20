@@ -1,8 +1,7 @@
 import type { StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
-import { daysBetween, riyadhDate, subscriptionDisplayState, type Adjustment, type BankTransferClaim, type Cadence, type Invoice, type InvoiceLine, type Money, type Order, type RefundRecheck, type SignupAcceptance, type StuckRefund, type SubscriptionDisplayState, type SubscriptionView, type TransferReviewView, type VoidBlock, type UsageMetric } from '@liwan/commercial-contracts'
-import { commercialErrorKey, commercialFailure, CURRENCY, emptyLimit, limitFromDraft, minorToInput, normalizeDigits, parseCount, parseVendorMoneyInput, sar, type LimitDraft } from './vendorCommercial'
+import { daysBetween, riyadhDate, subscriptionDisplayState, type Adjustment, type BankTransferClaim, type Invoice, type InvoiceLine, type Money, type Order, type RefundRecheck, type SignupAcceptance, type StuckRefund, type SubscriptionDisplayState, type SubscriptionView, type TransferReviewView, type VoidBlock, type UsageMetric } from '@liwan/commercial-contracts'
+import { commercialErrorKey, commercialFailure, minorToInput, normalizeDigits, parseVendorMoneyInput } from './vendorCommercial'
 import type { OwnerOnlyAccess } from './ownerOnly'
-import { MB_PER_GB } from './storage'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
@@ -217,101 +216,6 @@ export function isNotAvailable(cause: unknown): boolean {
   const status = e?.status ?? e?.statusCode ?? e?.response?.status
   return status === 404 || status === 501
 }
-
-// ---- Customer terms form ↔ payload ----
-export type TermsDraft = {
-  basePrice: string; baseUnit: '' | 'month' | 'year'; baseCount: string
-  includedExtraBranches: string; extraBranchPrice: string; extraBranchUnit: '' | 'month' | 'year'; extraBranchCount: string
-  extraBranchesLimit: LimitDraft; termMonths: string; reason: string
-}
-export const emptyTermsDraft = (): TermsDraft => ({
-  basePrice: '', baseUnit: '', baseCount: '1', includedExtraBranches: '', extraBranchPrice: '', extraBranchUnit: '', extraBranchCount: '1',
-  extraBranchesLimit: emptyLimit(), termMonths: '', reason: '',
-})
-export type TermsPayload = {
-  customer_id: string; reason: string; base_price?: { cadence: Cadence; amount: ReturnType<typeof sar> }
-  included_extra_branches?: number; extra_branch_price?: { cadence: Cadence; amount: ReturnType<typeof sar> }
-  extra_branches_limit?: number | null; term_months?: number
-}
-function price(amount: string, unit: string, count: string) {
-  const minor = parseVendorMoneyInput(amount); const n = parseCount(count, 12)
-  if (minor === null || !unit || n === null || n < 1) throw new Error('invalid_price')
-  return { cadence: { unit: unit as 'month' | 'year', count: n }, amount: sar(minor) }
-}
-const touched = (l: LimitDraft) => l.mode !== ''
-/** Only fields the vendor actually filled are sent; blank means "no override" (inherit the plan), never 0. Throws when nothing is overridden. */
-export function termsPayload(customerId: string, d: TermsDraft): TermsPayload {
-  const out: TermsPayload = { customer_id: customerId, reason: d.reason.trim() }
-  if (d.basePrice.trim()) out.base_price = price(d.basePrice, d.baseUnit, d.baseCount)
-  if (d.includedExtraBranches.trim()) { const n = parseCount(d.includedExtraBranches); if (n === null) throw new Error('invalid_count'); out.included_extra_branches = n }
-  if (d.extraBranchPrice.trim()) out.extra_branch_price = price(d.extraBranchPrice, d.extraBranchUnit, d.extraBranchCount)
-  if (touched(d.extraBranchesLimit)) out.extra_branches_limit = limitFromDraft(d.extraBranchesLimit)
-  if (d.termMonths.trim()) { const n = parseCount(d.termMonths, 120); if (n === null || n < 1) throw new Error('invalid_count'); out.term_months = n }
-  if (Object.keys(out).length <= 2 || out.reason.length < 3) throw new Error('invalid_terms')
-  return out
-}
-export function hasTermsOverride(d: TermsDraft): boolean {
-  try { termsPayload('x', { ...d, reason: d.reason.trim().length >= 3 ? d.reason : 'xxx' }); return true } catch { return false }
-}
-/** What the quote request names of the plan being ordered. */
-type PlanChoice = { included_bundle_revision_ids: string[]; optional_bundle_revision_ids: string[]; included_users: number; included_storage_mb: number }
-/** The bundles of an order: the plan's included ones and, of `chosen`, those the plan offers as optional. A bundle only the old plan allowed is refused by the server (`bundle_not_allowed`), so it is never carried over. */
-export function planBundleIds(plan: Pick<PlanChoice, 'included_bundle_revision_ids' | 'optional_bundle_revision_ids'>, chosen: Iterable<string>): string[] {
-  const wanted = new Set(chosen)
-  return [...plan.included_bundle_revision_ids, ...plan.optional_bundle_revision_ids.filter(id => wanted.has(id))]
-}
-/** The requested totals for users and storage: the plan's inclusions plus what is bought on top. */
-export function requestedQuantities(plan: Pick<PlanChoice, 'included_users' | 'included_storage_mb'>, paid: { paidUsers: number; paidStorageGb: number }) {
-  return { users: plan.included_users + paid.paidUsers, storageMb: plan.included_storage_mb + paid.paidStorageGb * MB_PER_GB }
-}
-/** What the customer holds above `plan`'s inclusions today: a plan change keeps their totals instead of dropping paid users and storage. */
-export function currentPaidQuantities(plan: Pick<PlanChoice, 'included_users' | 'included_storage_mb'>, view: SubscriptionView | null): { paidUsers: number; paidStorageGb: number } {
-  const base = view?.target ?? view?.applied
-  if (!base) return { paidUsers: 0, paidStorageGb: 0 }
-  return {
-    paidUsers: Math.max(0, Number(base.entitlement.features['users.limit'] ?? 0) - plan.included_users),
-    paidStorageGb: Math.max(0, Math.round((Number(base.entitlement.features['storage.limit_mb'] ?? 0) - plan.included_storage_mb) / MB_PER_GB)),
-  }
-}
-/** A failed order attempt may still have been recorded when the answer never arrived (no status, or a server error): its idempotency key is then kept so a retry returns that order instead of placing a second one. A refusal (4xx) recorded nothing. */
-export function orderOutcomeUnknown(cause: unknown): boolean {
-  const { status } = commercialFailure(cause)
-  return status === null || status >= 500
-}
-/** Preview body for POST commercial/customer-quotes: the server computes both sides; `terms` is an unsaved draft and `preview` prices the terms in force, nothing is persisted. A customer with no subscription yet (`view` null) is quoted as a new one at revision 0. */
-export function customerQuoteBody(customerId: string, view: SubscriptionView | null, extra: { terms?: Omit<TermsPayload, 'customer_id' | 'reason'>; preview?: true; planRevisionId?: string; bundleIds?: string[]; cadence?: Cadence; extraBranches?: number; users?: number; storageMb?: number; onboarding?: true } = {}) {
-  const base = view?.target ?? view?.applied
-  if (!base) {
-    if (!extra.planRevisionId || !extra.cadence || !extra.bundleIds) throw new Error('no_subscription')
-    return {
-      customer_id: customerId, kind: 'new' as const,
-      ...(view ? { subscription_id: view.id } : {}), expected_subscription_revision: view?.revision ?? 0,
-      plan_revision_id: extra.planRevisionId, bundle_revision_ids: extra.bundleIds,
-      cadence: extra.cadence, requested_extra_branches: extra.extraBranches ?? 0,
-      requested_users: extra.users ?? 0, requested_storage_mb: extra.storageMb ?? 0,
-      ...(extra.onboarding ? { onboarding: true as const } : {}),
-    }
-  }
-  return {
-    customer_id: customerId, kind: 'change' as const, subscription_id: view!.id, expected_subscription_revision: view!.revision,
-    plan_revision_id: extra.planRevisionId ?? base.plan_revision_id, bundle_revision_ids: extra.bundleIds ?? base.bundle_revision_ids,
-    cadence: extra.cadence ?? base.cadence, requested_extra_branches: extra.extraBranches ?? base.extra_branch_count,
-    requested_users: extra.users ?? Number(base.entitlement.features['users.limit'] ?? 0),
-    requested_storage_mb: extra.storageMb ?? Number(base.entitlement.features['storage.limit_mb'] ?? 0),
-    ...(extra.terms ? { terms: extra.terms } : {}),
-    ...(extra.preview ? { preview: true as const } : {}),
-  }
-}
-/** Server returns either `{quote, preview:true}` or a quote carrying `preview: true`. Previews are never persisted and can never be accepted. */
-export function normalizeQuoteResponse<Q extends { id?: string }>(r: unknown): { quote: Q; preview: boolean } {
-  const o = r as { quote?: Q; preview?: boolean } & Q
-  if (o && typeof o === 'object' && o.quote && typeof o.quote === 'object') return { quote: o.quote, preview: o.preview === true || (o.quote as { preview?: boolean }).preview === true }
-  return { quote: o as Q, preview: o?.preview === true }
-}
-/** A change request must use the customer's saved terms: strip any draft `terms`. */
-export function withoutDraftTerms<T extends Record<string, unknown>>(body: T): Omit<T, 'terms'> { const { terms: _t, ...rest } = body; return rest }
-export function termsOnly(p: TermsPayload): Omit<TermsPayload, 'customer_id' | 'reason'> { const { customer_id: _c, reason: _r, ...rest } = p; return rest }
-export const SUPPORTED_CURRENCY = CURRENCY
 
 /** Returns to the customer list, keeping only whitelisted filters. */
 export function customersReturnTo(value: unknown): string {

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { migrate } from '../db.js'
 import { listBranches, assertBranchesChangeable, liveBranchesAfter, reserveBranchesForOrder, archiveBranches, activateBranches, restoreBranchesForOrder } from '../commercial/branches.js'
 import { getUsage, recordUsage } from '../commercial/usage.js'
-import { setup, client, monthly, money, seedCharge } from './commercial-helpers.js'
+import { setup, client, monthly, money, seedAgreement, seedBranches, seedCharge } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
 import { customerHttp } from '../commercial/customer-http.js'
@@ -24,8 +24,8 @@ suite('commercial branches & usage (B4)', () => {
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [t, `inv-${t}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [cust, 'C', t, 'Manager', 'branches@example.test'])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [s, cust, t])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)',
-      [rev, s, JSON.stringify({ included_extra_branches: free, entitlement: { features: { 'branches.extra_limit': 8 } } }), await seedCharge(pool, s)])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)',
+      [rev, s, JSON.stringify({ included_extra_branches: free, entitlement: { features: { 'branches.extra_limit': 8 } } }), await seedCharge(pool, s), await seedAgreement(pool, s)])
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2, revision=1 WHERE id=$1', [s, rev])
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state) VALUES($1,$2,$3,'HQ','hq','included','active')", [randomUUID(), s, t])
     return { s, t }
@@ -148,7 +148,7 @@ suite('commercial branches & usage (B4)', () => {
     })
   })
 
-  it('new order reserves pending extras using target allowances, excluding HQ from paid count', async () => {
+  it('a sale makes no branch of its own, and counts the ones it delivers without the HQ', async () => {
     const { version } = await setup(pool), api = client(pool)
     await api('POST','/catalog/releases',{catalog_version:version,reason:'Initial branches regression'})
     const p = await api('POST','/plans',{name:`Initial branches ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(10000)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:8,included_users:3,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0})
@@ -160,12 +160,9 @@ suite('commercial branches & usage (B4)', () => {
     const quote=await createQuoteForCustomer(pool,{customer_id:customer,request:{kind:'new',plan_revision_id:plan.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:3,requested_users:3,requested_storage_mb:0}})
     const vendor:any={actor_id:'7',kind:'vendor',customer_id:null,tenant_id:null,capabilities:['vendor.subscriptions.manage']}
     const {order}=await acceptQuote(pool,{quote_id:quote.id,expected_subscription_revision:0,idempotency_key:randomUUID()},vendor)
+    expect((await listBranches(pool,order.subscription_id)).items).toEqual([])
+    await seedBranches(pool,order.subscription_id,{tenant:t,count:3,free:1,order:order.id})
     const pending=await listBranches(pool,order.subscription_id)
-    expect(pending.items.map(b=>({name:b.name,billing:b.billing,state:b.state,order:b.order_id})).sort((a,b)=>a.name.localeCompare(b.name))).toEqual([
-      {name:'Branch 1',billing:'free_extra',state:'pending',order:order.id},
-      {name:'Branch 2',billing:'paid',state:'pending',order:order.id},
-      {name:'Branch 3',billing:'paid',state:'pending',order:order.id},
-    ])
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE id=$1',[order.subscription_id])
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state) VALUES($1,$2,$3,'HQ','hq','included','active')",[randomUUID(),order.subscription_id,t])
     await tx(c=>activateBranches(c,{order_id:order.id,bindings:pending.items.map((b,i)=>({branch_id:b.id,odoo_company_id:i+2}))}))

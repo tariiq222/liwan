@@ -69,6 +69,8 @@ const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 
   transfer_review_pending: 'تحويل سجّلته المبيعات ينتظر مراجعة المالية',
   billing_blocked: 'الفوترة موقوفة لهذا العميل',
   renewal_failed: 'فشل تجديد الاشتراك',
+  agreement_approval: 'اتفاق ينتظر موافقتك',
+  agreement_deferred: 'اتفاق مجدول لم يبدأ عند التجديد لأن استخدام العميل أعلى منه',
   trial_end_overdue: 'تجربة انتهت ولم تُغلق',
   suspension_undelivered: 'التعليق لم يصل إلى مساحة العميل',
   resume_undelivered: 'استئناف الاشتراك لم يصل إلى مساحة العميل',

@@ -5,7 +5,7 @@ import { transaction } from '../db.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { PaymentError } from '../commercial/payment-adapter.js'
 import { processRefundOutbox, recordFulfillmentFailure, requestInvoiceRefund } from '../commercial/settlements.js'
-import { seedCharge } from './commercial-helpers.js'
+import { seedAgreement, seedCharge } from './commercial-helpers.js'
 
 /** The operator who asks for the refunds of these fixtures. */
 export const operator = { issuer: 'vendor-test', actorUid: 7 }
@@ -26,8 +26,8 @@ export function stuckRefundFixtures(pool: Pool) {
     await transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Stuck refund test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)',
-        [revision, sub, JSON.stringify({ period_start: '2026-01-01', period_end: '2026-02-01' }), await seedCharge(c, sub)])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)',
+        [revision, sub, JSON.stringify({ period_start: '2026-01-01', period_end: '2026-02-01' }), await seedCharge(c, sub), await seedAgreement(c, sub)])
       await c.query('UPDATE subscriptions SET applied_revision_id=$2,state=$3,renewal_at=$4,revision=revision+1 WHERE id=$1', [sub, revision, 'active', '2026-02-01'])
       await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'fixture',$7,'SAR',2)`, [order, customer, sub, await seedCharge(c, sub), revision, randomUUID(), total])

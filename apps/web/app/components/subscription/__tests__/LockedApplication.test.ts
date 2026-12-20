@@ -7,20 +7,20 @@ import * as subscriptionUtils from '../../../utils/subscription'
 
 const component = resolve(__dirname, '../LockedApplication.vue')
 const messages: Record<string, string> = {
-  'subscription.locked.title.notInPlan': 'T-notInPlan {app}', 'subscription.locked.title.readOnly': 'T-readOnly {app}', 'subscription.locked.title.notEnabled': 'T-notEnabled {app}',
-  'subscription.locked.cause.notInPlan': 'C-notInPlan', 'subscription.locked.cause.paymentSuspended': 'C-paymentSuspended', 'subscription.locked.cause.readOnly': 'C-readOnly', 'subscription.locked.cause.notEnabled': 'C-notEnabled',
+  'subscription.locked.title.notIncluded': 'T-notIncluded {app}', 'subscription.locked.title.readOnly': 'T-readOnly {app}', 'subscription.locked.title.notEnabled': 'T-notEnabled {app}',
+  'subscription.locked.cause.notIncluded': 'C-notIncluded', 'subscription.locked.cause.paymentSuspended': 'C-paymentSuspended', 'subscription.locked.cause.readOnly': 'C-readOnly', 'subscription.locked.cause.notEnabled': 'C-notEnabled',
   'subscription.locked.readable': 'R-readable', 'subscription.locked.askAdmin': 'A-admin', 'subscription.locked.askSubscriptionManager': 'A-subscription',
   'subscription.locked.thisApplication': 'this application',
   'subscription.locked.actions.request': 'request', 'subscription.locked.actions.pay': 'pay', 'subscription.locked.actions.openData': 'openData',
   'subscription.locked.actions.requestLabel': 'L-request {app}', 'subscription.locked.actions.payLabel': 'L-pay {app}', 'subscription.locked.actions.openDataLabel': 'L-data {app}',
 }
-const base = { application: 'CRM', cause: 'not_in_plan', audience: 'manager', dataPath: null }
+const base = { application: 'CRM', cause: 'not_included', audience: 'manager', dataPath: null }
 const render = (props: Record<string, unknown>) => renderShared(component, { ...base, ...props }, {}, { messages, globals: { useTemplateRef: Vue.useTemplateRef, onMounted: Vue.onMounted }, modules: { '@/utils/subscription': subscriptionUtils } })
 
 describe('LockedApplication', () => {
   it('gives a manager one request action, with the application chosen, when it is not in the subscription', async () => {
     const html = await render({ appId: 'crm' })
-    expect(html).toContain('T-notInPlan CRM')
+    expect(html).toContain('T-notIncluded CRM')
     expect(html).toContain('href="/subscription/requests/new?app=crm"')
     expect(html).toContain('aria-label="L-request CRM"')
     expect(html).not.toContain('/subscription/change')
@@ -69,9 +69,9 @@ describe('LockedApplication', () => {
 
   it('falls back to a generic name and drops the heading on the standalone card', async () => {
     const html = await render({ application: null, heading: false })
-    expect(html).toContain('C-notInPlan')
+    expect(html).toContain('C-notIncluded')
     expect(html).not.toContain('<h1')
-    expect(await render({ application: null })).toContain('T-notInPlan this application')
+    expect(await render({ application: null })).toContain('T-notIncluded this application')
   })
 
   it('focuses the heading on render', () => {
