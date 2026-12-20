@@ -95,6 +95,14 @@ DATASETS = (
     ('inbox_hours_holidays', 'Holidays', 'liwan.inbox.hours.holiday', False),
 )
 
+# The sub-feature a dataset's read gate asks for beyond `inbox.enabled`; every other dataset is the application's own.
+DATASET_FEATURES = {
+    'inbox_templates': ('inbox.templates',),
+    'inbox_campaigns': ('inbox.campaigns',),
+    'inbox_campaign_recipients': ('inbox.campaigns',),
+    'inbox_audiences': ('inbox.campaigns',),
+}
+
 
 class LiwanInboxTenantExport(models.AbstractModel):
     _inherit = 'liwan.tenant.export.hooks'
@@ -115,7 +123,7 @@ class LiwanInboxTenantExport(models.AbstractModel):
                 self.env, APP, 'inbox_settings', 'Settings', 'liwan.inbox.settings', fields=self._liwan_inbox_settings_export_fields(),
             ),
             *(
-                model_dataset(self.env, APP, key, title, model, attachments=files)
+                model_dataset(self.env, APP, key, title, model, attachments=files, features=DATASET_FEATURES.get(key, ()))
                 for key, title, model, files in DATASETS
             ),
         ]

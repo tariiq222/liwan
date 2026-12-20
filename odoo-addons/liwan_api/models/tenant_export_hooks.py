@@ -25,7 +25,9 @@ SENSITIVE_NAME = re.compile(
 COMPENSATION_NAME = re.compile(r'(payroll|payslip|salary|gosi|\.wps|end_of_service|compensation)')
 # A binary is a file, not a cell; a one2many is the other side of a relation, exported in the dataset that owns it.
 UNEXPORTED_TYPES = frozenset({'binary', 'image'})
-DATASET_KEYS = frozenset({'app', 'key', 'title', 'models', 'header', 'rows', 'files', 'filter'})
+DATASET_KEYS = frozenset({'app', 'key', 'title', 'models', 'header', 'rows', 'files', 'filter', 'features'})
+# The context key that carries the readable features an export fixed when it started (see ``_liwan_export_features``).
+FEATURES_CONTEXT = 'liwan_export_features'
 
 REASON_NOT_COVERED = 'not_covered'
 REASON_CREDENTIALS = 'credentials'
@@ -49,6 +51,10 @@ GENERAL_NOT_INCLUDED = (
         'reason': 'Images and audio stored in a record field (avatars, logos, voice recordings) are not exported; files attached to records are.',
     },
     {'item': 'translations', 'reason': 'Translated texts are exported in the language of the export only.'},
+    {
+        'item': 'closed_applications',
+        'reason': 'Applications the tenant can neither use nor read are left out of the export; their data is kept and returns with the application.',
+    },
 )
 
 
@@ -83,13 +89,15 @@ def cell(record, name):
     return value
 
 
-def model_dataset(env, app, key, title, model_name, *, fields=None, exclude=(), domain=(), scope=None, attachments=None, extra_models=()):
+def model_dataset(env, app, key, title, model_name, *, fields=None, exclude=(), domain=(), scope=None, attachments=None, extra_models=(), features=()):
     """A dataset of one model: ``fields`` (default every exportable stored field) as columns, one row per record.
 
     ``domain`` limits the rows and then ``scope`` must say so in words: the manifest repeats it with the exported row
     count next to the number of rows the model holds. ``attachments`` is ``True`` for the files attached to the records
     (``ir.attachment`` of that model and record, never a binary field), or a callable ``records -> [(record id,
-    attachment)]`` when the files hang elsewhere. ``extra_models`` names further models the dataset covers.
+    attachment)]`` when the files hang elsewhere. ``extra_models`` names further models the dataset covers. ``features``
+    names the sub-features the model's read gate asks for beyond its application's ``<app>.enabled`` (a model declaring
+    ``_liwan_required_features`` adds them itself); a dataset is exported only while every one of them is readable.
     """
     model = env[model_name]
     if model._abstract or model._transient:
@@ -135,6 +143,7 @@ def model_dataset(env, app, key, title, model_name, *, fields=None, exclude=(), 
         'app': app, 'key': key, 'title': title, 'models': (model_name, *extra_models), 'header': names,
         'rows': rows, 'files': files if attachments else None,
         'filter': {'model': model_name, 'domain': domain, 'scope': scope} if domain else None,
+        'features': (*features, *getattr(model, '_liwan_required_features', ())),
     }
 
 
@@ -161,3 +170,34 @@ class LiwanTenantExportHooks(models.AbstractModel):
     @api.model
     def _liwan_export_technical_models(self):
         return {}
+
+    @api.model
+    def _liwan_export_features(self):
+        """``{key: readable}`` for every registered boolean feature: the one input that decides which datasets and columns an export has.
+
+        An export fixes it when it starts and passes it back in the context (``FEATURES_CONTEXT``) on every later step, so
+        an application opened or closed while the export runs changes neither its datasets nor their columns halfway.
+        """
+        fixed = self.env.context.get(FEATURES_CONTEXT)
+        if fixed is not None:
+            return fixed
+        service = self.env['liwan.entitlement.service']
+        return {
+            key: service._liwan_feature_read(key) for key in self.env['liwan.feature.registry']._liwan_feature_map()
+            if service._liwan_feature_registered(key)
+        }
+
+    @api.model
+    def _liwan_export_dataset_open(self, dataset):
+        """Whether the tenant may still read the application that owns ``dataset``, by the one rule of every read gate.
+
+        A dataset's ``app`` is the prefix of its application's registered ``<app>.enabled`` feature, so the registry says
+        which datasets belong to an application. One with no such feature (the base, a shared service, documents) is the
+        base's and is always exported; so is a dataset whose application is still included or kept readable after it
+        closed, and a dataset whose application was only opened in a trial is not. A dataset that names sub-features
+        (``features``, the keys its own read gate asks for) needs each of them readable as well.
+        """
+        features = self._liwan_export_features()
+        if features.get(f'{dataset["app"]}.enabled') is False:
+            return False
+        return all(features.get(need, False) for need in dataset['features'])

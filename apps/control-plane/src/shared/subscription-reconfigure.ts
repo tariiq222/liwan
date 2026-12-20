@@ -8,7 +8,9 @@ import { applyReceipt, failFulfillmentOn, type SubscriptionReceipt } from '../co
 import { deliveredEntitlement, observeTenantNext, pushAiIfStale } from '../commercial/ai-ledger.js'
 import { PRE_WRITE_REFUSALS } from './commercial-recovery.js'
 import { findBlockingJob, lockTenantJobs } from './job-store.js'
+import { enqueueRetentionDelivery } from '../commercial/delivery-target.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
+import { logText } from '../log-text.js'
 
 export type SubscriptionRunner = (input: {job:SharedReconfigureJob;action:'observe'|'reconfigure';attemptId:string;fence:number;assertOwned:()=>Promise<void>}) => Promise<unknown>
 export interface SubscriptionAdapter {
@@ -20,7 +22,14 @@ export interface SubscriptionAdapter {
 }
 function digest(job:SharedReconfigureJob) {return createHash('sha256').update(JSON.stringify(job)).digest('hex')}
 /** What an AI push that a newer revision overtook records instead of a tenant receipt. */
-type SupersededReceipt = Partial<SubscriptionReceipt> & { superseded: true; applied_revision_id: string }
+type SupersededReceipt = Partial<SubscriptionReceipt> & { superseded: true; applied_revision_id?: string }
+/** The delivery that says an applied revision is bought: the revision again, paid (`trial: false`), with no order of its own to apply (see `redeliverySql`). */
+const isRetention=(job:SharedReconfigureJob)=>!job.restore && !job.authority.ai_push && job.authority.previous_revision_id===job.authority.target_revision_id
+/** Asks for the retention the tenant's subscription may be due (see `enqueueRetentionDelivery`). */
+async function retainForTenant(client:PoolClient,controlTenantId:string) {
+  const subscription=(await client.query('SELECT id FROM subscriptions WHERE tenant_id=$1',[controlTenantId])).rows[0]?.id
+  if(subscription)await enqueueRetentionDelivery(client,subscription)
+}
 async function assertCurrentBinding(client:PoolClient,job:SharedReconfigureJob) {
   const binding=await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true FOR SHARE',[job.controlTenantId])
   const b=binding.rows[0]
@@ -46,7 +55,7 @@ async function assertAiPushAuthority(client:PoolClient,job:SharedReconfigureJob)
   const snapshot=row.snapshot.entitlement
   if(snapshot?.digest!==authority.entitlement.digest)throw Error('observed_mismatch')
   if(!sameExceptAi(snapshot,authority.entitlement))throw Error('ai_push_invalid')
-  if(authority.trial_ends_at !== undefined || authority.excess_settle || authority.branches.apply.length || authority.branches.archive.length || authority.branches.restore?.length || Object.hasOwn(authority,'commercial_valid_until') || Object.hasOwn(authority,'commercial_valid_until_revision'))throw Error('ai_push_invalid')
+  if(authority.trial_ends_at !== undefined || authority.trial !== undefined || authority.excess_settle || authority.branches.apply.length || authority.branches.archive.length || authority.branches.restore?.length || Object.hasOwn(authority,'commercial_valid_until') || Object.hasOwn(authority,'commercial_valid_until_revision'))throw Error('ai_push_invalid')
   await assertCurrentBinding(client,job)
 }
 /**
@@ -115,6 +124,18 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
       if(current.applied_revision_id!==job.authority.target_revision_id){
         const receipt:SupersededReceipt={superseded:true,applied_revision_id:current.applied_revision_id}
         await client.query("UPDATE shared_jobs SET state='verified',receipt=$2,lease_until=NULL,journal=$3 WHERE id=$1",[id,receipt,{stage:'verified',operation_id:job.authority.operation_id,superseded:true}])
+        await retainForTenant(client,job.controlTenantId)
+        return {superseded:receipt}
+      }
+    }
+    if(isRetention(job)){
+      // The applied revision delivered again for the workspace to retain what a trial opened: moot once the subscription ended or another revision applied,
+      // so it completes without touching the tenant, as a superseded AI push does.
+      const current=(await client.query('SELECT state,applied_revision_id FROM subscriptions WHERE tenant_id=$1 FOR SHARE',[job.controlTenantId])).rows[0]
+      if(!current || current.state==='cancelled' || current.applied_revision_id!==job.authority.target_revision_id){
+        const receipt:SupersededReceipt={superseded:true,applied_revision_id:current?.applied_revision_id}
+        await client.query("UPDATE shared_jobs SET state='verified',receipt=$2,lease_until=NULL,journal=$3 WHERE id=$1",[id,receipt,{stage:'verified',operation_id:job.authority.operation_id,superseded:true}])
+        await retainForTenant(client,job.controlTenantId)
         return {superseded:receipt}
       }
     }
@@ -167,23 +188,27 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
         const customer=(await client.query('SELECT customer_id FROM orders WHERE id=$1',[claim.job.authority.order_id])).rows[0]?.customer_id
         if(customer)await pushAiIfStale(client,customer,claim.job.authority.entitlement.features)
       }
+      // Whatever this delivery applied, the workspace may now be due the retention of what a paid trial opened (a trial's delivery that was
+      // still on its way at the payment, a restored database): asked here, and by the sweep for anything this misses.
+      await retainForTenant(client,claim.job.controlTenantId)
     })
     return {state:'verified',receipt}
   }catch(error){
     const code=error instanceof Error?error.message:'shared_effect_unverified'
     if(code!=='shared_lease_lost'){
       await transaction(pool,async client=>{
-        // An AI push carries no order and the next delivery re-sends the same values, so its failure is closed as `failed`:
-        // unlike needs_intervention it does not block the tenant's paid orders. It stays on the operation feed, and is logged.
-        const terminal=claim.job.authority.ai_push?'failed':'needs_intervention'
-        if(claim.job.authority.ai_push)console.error('[control-plane] AI balance push %s for tenant %s failed: %s',id,claim.job.controlTenantId,code)
+        // A redelivery of the applied revision (an AI push, a retention) carries no order, and its sweep asks for it again, so its failure is
+        // closed as `failed`: unlike needs_intervention it does not block the tenant's paid orders. It stays on the operation feed, and is logged.
+        const redelivery=Boolean(claim.job.authority.ai_push) || isRetention(claim.job)
+        const terminal=redelivery?'failed':'needs_intervention'
+        if(redelivery)console.error('[control-plane] %s %s for tenant %s failed: %s',claim.job.authority.ai_push?'AI balance push':'retention delivery',id,claim.job.controlTenantId,logText(code,80))
         if(claim.job.authority.ai_push)await observeTenantNext(client,claim.job.controlTenantId)
         const refused=await client.query(`UPDATE shared_jobs SET state=$5,lease_until=NULL,
           journal=$4::jsonb || jsonb_build_object('may_have_written',COALESCE(journal->>'may_have_written'='true',false) OR $6::boolean)
           WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() RETURNING id`,
         [id,claim.attemptId,claim.fence,{stage:terminal,operation_id:claim.job.authority.operation_id,error_code:code},terminal,effectReturned || !PRE_WRITE_REFUSALS.includes(code)])
         if(!refused.rowCount)throw Error('shared_lease_lost')
-        if(!claim.job.restore && !claim.job.authority.ai_push)await failFulfillmentOn(client,{order_id:claim.job.authority.order_id,code})
+        if(!claim.job.restore && !redelivery)await failFulfillmentOn(client,{order_id:claim.job.authority.order_id,code})
         if(!claim.job.restore && code==='tenant_upgrade_required'){
           await client.query('UPDATE tenants SET commercial_expiry_supported=false WHERE id=$1',[claim.job.controlTenantId])
         }

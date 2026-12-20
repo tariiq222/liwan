@@ -99,9 +99,12 @@ def validated(datasets):
     return datasets
 
 
-def new_progress(datasets):
+def new_progress(datasets, withheld, features):
+    """``withheld`` is the keys of the datasets left out because their application is closed to the tenant, and ``features``
+    the readable features that decided it (``{key: readable}``); both are fixed at the start and hold for the whole export."""
     return {
-        'plan': [{'app': item['app'], 'key': item['key']} for item in datasets],
+        'plan': [{'app': item['app'], 'key': item['key']} for item in datasets], 'withheld': list(withheld),
+        'features': dict(features),
         'index': 0, 'phase': 'rows', 'cursor': 0, 'part': 0,
         'rows': {}, 'files': {}, 'files_bytes': {}, 'overflow': {}, 'workbooks': [], 'finalized': False,
     }
@@ -245,8 +248,11 @@ def uncovered_models(env, covered, technical):
     ]
 
 
-def attachments_not_exported(env, datasets, progress):
-    """Per model, the binary attachments the export did not copy: ``[{model, files, bytes}]`` (a model of ``''`` is unlinked)."""
+def attachments_not_exported(env, datasets, progress, closed=frozenset()):
+    """Per model, the binary attachments the export did not copy: ``[{model, files, bytes}]`` (a model of ``''`` is unlinked).
+
+    The models of a closed application (``closed``) are not named: the archive says nothing about what it left out of them.
+    """
     totals = env['ir.attachment'].with_context(active_test=False)._read_group(
         [('res_field', '=', False), ('type', '=', 'binary'), '|', ('res_model', '=', False), ('res_model', 'not like', 'ir.%')],
         ['res_model'], ['id:count', 'file_size:sum'],
@@ -260,7 +266,7 @@ def attachments_not_exported(env, datasets, progress):
     result = []
     for model, count, size in totals:
         left = count - copied.get(model or '', 0)
-        if left > 0:
+        if left > 0 and model not in closed:
             result.append({'model': model or '', 'files': left, 'bytes': int(size or 0) - copied_bytes.get(model or '', 0)})
     return sorted(result, key=lambda item: item['model'])
 
@@ -283,15 +289,16 @@ def _dataset_entry(env, dataset, progress):
 
 def finalize(env, root, progress, datasets, tenant_name, version):
     """Write the manifest (``manifest.json`` and ``manifest.xlsx``) and return it."""
+    closed = {model for key in progress.get('withheld', ()) for model in datasets[key]['models']}
     datasets = [datasets[item['key']] for item in progress['plan']]
-    covered = {model for dataset in datasets for model in dataset['models']}
+    covered = {model for dataset in datasets for model in dataset['models']} | closed
     manifest = {
         'tenant': tenant_name,
         'generated_at': datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds'),
         'software': version,
         'datasets': [_dataset_entry(env, dataset, progress) for dataset in datasets],
         'not_included': uncovered_models(env, covered, env[HOOKS]._liwan_export_technical_models()),
-        'attachments_not_exported': attachments_not_exported(env, datasets, progress),
+        'attachments_not_exported': attachments_not_exported(env, datasets, progress, closed),
         'also_not_included': list(GENERAL_NOT_INCLUDED),
     }
     _atomic_write(root / 'manifest.json', json.dumps(manifest, indent=2, ensure_ascii=False).encode())

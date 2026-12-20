@@ -6,6 +6,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { withPublicationLock, beginPublication, completePublication } from './registry-publisher.js'
 import { prepareCommercialRestorePublication, revalidateCommercialRestorePublication, type CommercialRestoreRunner } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
+import { enqueueRetentionDelivery } from '../commercial/delivery-target.js'
 
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1)
 const resource = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)
@@ -135,6 +136,11 @@ export async function publishRegistryMutation(pool: Pool, path: string, actor: R
       await client.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision,retired) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [input.controlTenantId,target.tenantId,target.host,target.database,target.filestore,target.enabled,target.registryRevision,target.retired])
     }
     await client.query('INSERT INTO shared_registry_hosts(host,control_tenant_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [target.host,input.controlTenantId])
+    if (target.enabled) {
+      // A retention due while the workspace had no enabled binding goes now (see enqueueRetentionDelivery).
+      const subscription = (await client.query('SELECT id FROM subscriptions WHERE tenant_id=$1', [input.controlTenantId])).rows[0]?.id
+      if (subscription) await enqueueRetentionDelivery(client, subscription)
+    }
     await client.query('UPDATE shared_registry_state SET revision=$1 WHERE singleton=true', [next])
     await client.query('INSERT INTO shared_registry_audit(snapshot_revision,control_tenant_id,actor_uid,issuer,reason,before_target,after_target) VALUES($1,$2,$3,$4,$5,$6,$7)', [next,input.controlTenantId,actor.actorUid,actor.issuer,input.reason,previous,target])
     await client.query('COMMIT')

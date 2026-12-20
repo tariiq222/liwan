@@ -1012,7 +1012,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       const push = await jobId(o.id, true)
       const log = vi.spyOn(console, 'error').mockImplementation(() => {})
       await expect(runSubscriptionReconfigure(pool, push!, async () => { throw new Error('observed_mismatch') })).rejects.toThrow('observed_mismatch')
-      expect(log.mock.calls.some(call => String(call[0]).includes('AI balance push'))).toBe(true)
+      expect(log.mock.calls.some(call => call.map(String).join(' ').includes('AI balance push'))).toBe(true)
       log.mockRestore()
       expect((await pool.query('SELECT state FROM shared_jobs WHERE id=$1', [push])).rows[0].state).toBe('failed')
       expect(await stuck(id)).toBe(0)

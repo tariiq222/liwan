@@ -8,6 +8,8 @@ import { tenantRetiringSql } from './tenant-deletion-read.js'
 import { downComponents } from '../service-health.js'
 import { onboardingStageQuarantineSql, sharedJobQuarantineSql } from '../shared/onboarding.js'
 import { logText } from '../log-text.js'
+import { retentionGaveUpSql } from './delivery-target.js'
+import { redeliverySql } from '../shared/job-store.js'
 import { TOKEN_DELETE_FAILURE_CODES, TOKEN_DELETE_UNMATCHED_ACTION, TOKEN_DELETE_UNMATCHED_REASON, tokenDeleteProviderSql } from './payment-token-deletion.js'
 import { invoiceDueSql, invoiceHeldSql, invoiceOverdueSql } from './invoice-due.js'
 import { TOKEN_DELETE_KIND } from './payment-token.js'
@@ -133,13 +135,18 @@ const subjectsSql = `WITH latest AS (
   ORDER BY op.tenant_id, op.created_at DESC, op.id
 ), failed_jobs AS (
   -- A job on the shared runtime that is stuck (needs_intervention) or was abandoned (failed), until a later job of the workspace verifies.
-  -- An AI balance push that failed is not listed: it blocks nothing and the periodic sweep re-sends it.
-  SELECT DISTINCT ON (j.control_tenant_id) j.id, j.control_tenant_id AS tenant_id, j.payload->>'operation' AS type,
+  -- An AI balance push that failed is not listed: it blocks nothing and the periodic sweep re-sends it. Nor is a failed retention while it has
+  -- attempts left; once they are used up it is, with the code it failed with.
+  SELECT DISTINCT ON (j.control_tenant_id) j.id, j.control_tenant_id AS tenant_id,
+    CASE WHEN ${retentionGaveUpSql('j')} THEN 'retention: ' || COALESCE(j.journal->>'error_code','unknown') ELSE j.payload->>'operation' END AS type,
     COALESCE(e.created_at, j.created_at) AS at, t.name, c.id AS customer_id
   FROM shared_jobs j JOIN tenants t ON t.id=j.control_tenant_id LEFT JOIN customers c ON c.tenant_id=j.control_tenant_id
   LEFT JOIN LATERAL (SELECT created_at FROM shared_job_events WHERE job_id=j.id ORDER BY sequence DESC LIMIT 1) e ON true
   WHERE j.state IN ('failed','needs_intervention') AND COALESCE(j.payload->'authority'->>'ai_push','') <> 'true'
-    AND NOT EXISTS (SELECT 1 FROM shared_jobs later WHERE later.control_tenant_id=j.control_tenant_id AND later.created_at>j.created_at AND later.state='verified')
+    AND (NOT ${redeliverySql('j')} OR ${retentionGaveUpSql('j')})
+    -- A retention that gave up is cleared only by what restarts its count: a later delivery of the workspace that is no redelivery.
+    AND NOT EXISTS (SELECT 1 FROM shared_jobs later WHERE later.control_tenant_id=j.control_tenant_id AND later.created_at>j.created_at AND later.state='verified'
+      AND (NOT ${redeliverySql('j')} OR (later.payload->>'operation'='reconfigure' AND NOT ${redeliverySql('later')})))
   ORDER BY j.control_tenant_id, j.created_at DESC, j.id
 ), onboarding_quarantined AS (
   -- A quarantine the readiness recheck wrote on the onboarding row and its tenant, which the verified job's immutable receipt

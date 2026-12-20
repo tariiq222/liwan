@@ -471,6 +471,7 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 'domain': domain,
                 'scope': 'Only per-company credit-limit overrides of commercial parties (active and archived).',
             },
+            'features': (),
         }
 
     @api.model

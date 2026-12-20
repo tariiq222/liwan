@@ -13,6 +13,7 @@ from odoo.modules import module
 
 from . import tenant_export_archive as archive
 from .tenant_export_access import TENANT_EXPORT
+from .tenant_export_hooks import FEATURES_CONTEXT
 from .tenant_export_log import KIND_BUILT, KIND_DOWNLOAD, KIND_REQUEST
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -227,7 +228,12 @@ class LiwanTenantExport(models.Model):
             return self._liwan_fail(FAIL_REQUESTER)
         if self.state == STATE_REQUESTED and not self._liwan_begin():
             return None
-        datasets = {item['key']: item for item in archive.validated(self.env['liwan.tenant.export.hooks']._liwan_export_datasets())}
+        hooks = self._liwan_export_hooks(self.progress.get('features'))
+        datasets = {item['key']: item for item in archive.validated(hooks._liwan_export_datasets())}
+        planned = {item['key'] for item in self.progress['plan']} | set(self.progress.get('withheld', ()))
+        if not planned <= datasets.keys():
+            # Planned by an earlier release with a dataset this one no longer has: it ends now, to be requested again.
+            return self._liwan_fail(FAIL_BUILD)
         root = self._liwan_path()
         while True:
             progress = copy.deepcopy(self.progress)
@@ -263,8 +269,12 @@ class LiwanTenantExport(models.Model):
             self._liwan_fail(FAIL_DISK)
             return False
         name = f'{self.id}-{secrets.token_hex(8)}'
-        datasets = archive.validated(self.env['liwan.tenant.export.hooks']._liwan_export_datasets())
-        progress = archive.new_progress(datasets)
+        features = self.env['liwan.tenant.export.hooks']._liwan_export_features()
+        hooks = self._liwan_export_hooks(features)
+        datasets = archive.validated(hooks._liwan_export_datasets())
+        planned = [item for item in datasets if hooks._liwan_export_dataset_open(item)]
+        kept = {item['key'] for item in planned}
+        progress = archive.new_progress(planned, [item['key'] for item in datasets if item['key'] not in kept], features)
         self.write({
             'state': STATE_RUNNING, 'started_at': fields.Datetime.now(), 'archive_name': name, 'progress': progress,
             'steps_done': 0, 'steps_total': archive.steps_total(progress),
@@ -273,6 +283,11 @@ class LiwanTenantExport(models.Model):
         self._liwan_checkpoint()
         (directory / name).mkdir()
         return True
+
+    @api.model
+    def _liwan_export_hooks(self, features):
+        """The export hooks that read ``features``, the readable features fixed when the export started (live when ``None``)."""
+        return self.env['liwan.tenant.export.hooks'].with_context(**{FEATURES_CONTEXT: features})
 
     @api.model
     def _liwan_data_size(self):

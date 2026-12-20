@@ -18,6 +18,8 @@ import { catalogFollowMayDeliver, isCatalogFollowKey } from './catalog-entitleme
 import { hasReachableManager } from './orders.js'
 import { deliveredEntitlement } from './ai-ledger.js'
 import { trialEndsAt } from './renewals.js'
+import { neverPaidTrialSql } from './first-period.js'
+import { enqueueRetentionDelivery } from './delivery-target.js'
 import { WORKSPACE_DELAY_MS } from './workspace-delay-notice.js'
 import { logText } from '../log-text.js'
 
@@ -119,6 +121,8 @@ export async function failFulfillmentOn(client: PoolClient, input: { order_id: s
   await client.query('UPDATE orders SET fulfillment_state=$2 WHERE id=$1', [order.id, next.fulfillment_state])
   if (!isCatalogFollowKey(order.idempotency_key))
     await scheduleFulfillmentRecovery(client, order, input.code)
+  // A change that was to carry the paid revision to the workspace did not: the applied one is retained instead, if it is due.
+  await enqueueRetentionDelivery(client, order.subscription_id)
 }
 
 /** Worker-only runtime configuration; omit actor to use paid-subscription service authority.
@@ -228,7 +232,7 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         const pending=await client.query("SELECT id FROM commercial_outbox WHERE id=$1 AND status='pending' FOR UPDATE",[row.id])
         if(!pending.rowCount)return null
         const found=await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
-          s.trial_ends_at,s.state AS subscription_state,s.revision,s.commercial_expiry_revision,r.snapshot
+          s.trial_ends_at,s.state AS subscription_state,s.revision,s.commercial_expiry_revision,${neverPaidTrialSql('s')} AS trial_grant,r.snapshot
           FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN subscription_revisions r ON r.id=o.target_revision_id
           WHERE o.id=$1 FOR UPDATE OF o,s`,[row.aggregate_id])
         const order=found.rows[0]
@@ -289,7 +293,7 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
             digest:order.snapshot.entitlement.digest,compiler_version:order.snapshot.entitlement.compiler_version}),
           branches:{apply:ordered.filter(x=>x.odoo_company_id===null).map(x=>({branch_id:x.id,name:x.name})),archive:order.snapshot.branch_archive_ids??order.snapshot.branches?.archive??[],
             ...(ordered.some(x=>x.odoo_company_id!==null)?{restore:ordered.filter(x=>x.odoo_company_id!==null).map(x=>x.id)}:{})},
-          trial_ends_at: null, commercial_valid_until: null,
+          trial_ends_at: null, trial: Boolean(order.trial_grant), commercial_valid_until: null,
           commercial_valid_until_revision: expiryRevision}
         const job=await enqueueReconfigureJob(client,{schemaVersion:1,operation:'reconfigure',requestId:authority.operation_id,controlTenantId:order.tenant_id,
           host:b.host,binding:{tenantId:b.tenant_id,database:b.database_name,filestore:b.filestore,registryRevision:Number(b.registry_revision)},authority})

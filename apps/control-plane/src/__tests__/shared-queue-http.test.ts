@@ -4,7 +4,7 @@ import { signMock as signServiceRequest, mockSessionQuery } from './helpers/vend
 import { createApp } from '../http.js'
 import { enqueueSharedJob } from '../shared/job-store.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
-vi.mock('../shared/job-store.js', () => ({ enqueueSharedJob: vi.fn() }))
+vi.mock('../shared/job-store.js', async importOriginal => ({ ...await importOriginal<typeof import('../shared/job-store.js')>(), enqueueSharedJob: vi.fn() }))
 const key='shared-queue-http-synthetic-key-'.repeat(2)
 const tenant='ad03d956-efef-4f80-baf3-9c23ea46e945'
 const path=`/v1/shared/tenants/${tenant}/jobs`

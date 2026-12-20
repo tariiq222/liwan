@@ -48,11 +48,15 @@ export const sharedReconfigureJobSchema = z.strictObject({
     commercial_valid_until_revision: z.number().int().nonnegative().optional(),
     // The tenant holds no trial date: the control plane alone ends a trial. A job says null so that one written before is cleared.
     trial_ends_at: z.null().optional(),
+    // True when the applications of this delivery are a trial's, with no period paid for them yet: the workspace keeps them readable
+    // after they close only once a delivery saying false has included them. Required on every delivery but an AI push, so a missing
+    // mark is refused and never read as paid.
+    trial: z.boolean().optional(),
     excess_settle: z.literal(true).optional(),
     // Set only by the control plane's AI push: the job changes nothing but the derived AI keys of the already applied
     // revision, and is authorized by that revision rather than by the payment state of the order that created it.
     ai_push: z.literal(true).optional(),
-  }),
+  }).refine(authority => authority.ai_push ? authority.trial === undefined : typeof authority.trial === 'boolean', { path: ['trial'], message: 'trial is required on every delivery except an AI push, which never carries it' }),
   restore: z.boolean().optional(), restoreId: z.uuid().optional(),
 })
 export type SharedReconfigureJob = z.infer<typeof sharedReconfigureJobSchema>

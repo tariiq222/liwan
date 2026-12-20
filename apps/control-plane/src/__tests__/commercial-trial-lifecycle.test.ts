@@ -10,17 +10,18 @@ import { claimBankTransfer, confirmBankTransfer } from '../commercial/bank-trans
 import { sendBillingNotices } from '../commercial/billing-notices.js'
 import { sendCancellationNotices } from '../commercial/cancellation-notices.js'
 import { createBranchQuote, customerHttp, type PaymentRuntime } from '../commercial/customer-http.js'
-import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
+import { failFulfillment, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { cancelAtPeriodEnd, cancelNow, processCancellations } from '../commercial/cancellation.js'
 import { acceptQuote, cancelOrder } from '../commercial/orders.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
+import { enqueueRetentionDelivery, RETENTION_RETRY_MINUTES, sweepRetentionDeliveries } from '../commercial/delivery-target.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { routesB } from '../commercial/routes-b.js'
 import { voidRenewalInvoice } from '../commercial/renewal-void.js'
-import { applyDunning, generateRenewals } from '../commercial/renewals.js'
+import { applyDunning, generateRenewals, onRenewalPaid } from '../commercial/renewals.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { refundCreditNote, requestInvoiceRefund } from '../commercial/settlements.js'
 import { getSubscription } from '../commercial/subscriptions.js'
@@ -32,9 +33,11 @@ import { expireTrials, voidUnpaidFirstInvoices } from '../commercial/trial-expir
 import { sendTrialNotices } from '../commercial/trial-notices.js'
 import { voidUnpaidTopups } from '../commercial/unpaid-topups.js'
 import { recordUsage } from '../commercial/usage.js'
-import { transaction } from '../db.js'
+import { loadMigrations, migrate, transaction } from '../db.js'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import { lockTenantJobs } from '../shared/job-store.js'
+import { findBlockingJob, lockTenantJobs } from '../shared/job-store.js'
+import { expireSharedLeases } from '../shared/job-worker.js'
+import { runSubscriptionReconfigure } from '../shared/subscription-reconfigure.js'
 
 const DAY_MS = 86_400_000
 const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
@@ -85,7 +88,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
   type Trial = { customer: string; tenant: string; sub: string }
   const request = (over: Record<string, unknown> = {}) => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [bundle.id], cadence: monthly, requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480, ...over })
   /** A delivered trial that ends `left` days from now. */
-  async function trial(left: number, over: Record<string, unknown> = {}, length = 14): Promise<Trial> {
+  async function trial(left: number, over: Record<string, unknown> = {}, length = 14, applied = true): Promise<Trial> {
     const customer = randomUUID(), tenant = randomUUID(), slug = `t${tenant.replaceAll('-', '')}`
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Lifecycle','saas','shared_managed',$2,true)", [tenant, slug])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Lifecycle', tenant, 'Manager', `${customer}@example.test`])
@@ -93,7 +96,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     await recordUsage(pool, { tenant_id: tenant, observed_at: new Date(), metrics: Object.fromEntries(limits.map(([key]) => [key, 0])), limit_gates: Object.fromEntries(limits), source: 'lifecycle' })
     await startTrial(pool, { customer_id: customer, request: request(over), principal: vendor, now: days(left - length) })
     const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [customer])).rows[0].id
-    await deliver(sub)
+    if (applied) await deliver(sub)
     return { customer, tenant, sub }
   }
   /** What a delivery receipt leaves behind for the change in flight. */
@@ -238,7 +241,8 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       expect(await issue(days(20))).toEqual([])
       const [second] = await issue(new Date(`${next}T09:00:00Z`))
       expect((await pool.query('SELECT period_start::text AS s FROM renewals WHERE order_id=$1', [second!.id])).rows[0].s).toBe(next)
-      expect(await jobs(t)).toEqual([])
+      // Renewals deliver nothing; the one job is the payment telling the workspace what the trial opened is bought.
+      expect((await jobs(t)).map(job => job.authority.trial)).toEqual([false])
     })
     it('unpaid: read-only, nothing is dropped or replaced, the invoice stays payable, and the customer is told', async () => {
       const t = await trial(2), before = await row(t.sub)
@@ -917,7 +921,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       const { order } = await change(t, { bundle_revision_ids: [bundle.id, other.id] })
       await rollOver()
       const [job] = await jobs(t)
-      expect(job.authority).toMatchObject({ order_id: order.id, trial_ends_at: null, commercial_valid_until: null })
+      expect(job.authority).toMatchObject({ order_id: order.id, trial_ends_at: null, trial: true, commercial_valid_until: null })
       expect(Object.keys(job.authority).filter(k => k.startsWith('post_trial') || k === 'excess_settle')).toEqual([])
       await pool.query("UPDATE shared_jobs SET state='needs_intervention' WHERE control_tenant_id=$1", [t.tenant])
       await pool.query("UPDATE orders SET fulfillment_state='failed',fulfillment_retry_at=now()-interval '1 minute',fulfillment_failure_code='timeout' WHERE id=$1", [order.id])
@@ -1252,13 +1256,275 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     })
   })
 
+  describe('what a trial opened, told to the workspace through the worker', () => {
+    const delivered: Array<{ trial: unknown; target: string }> = []
+    let refuse: string | null = null
+    const runner = async ({ job }: { job: any }) => {
+      if (refuse) throw Error(refuse)
+      delivered.push({ trial: job.authority.trial, target: job.authority.target_revision_id })
+      return { order_id: job.authority.order_id, tenant_id: job.binding.database, database: job.binding.database, target_revision_id: job.authority.target_revision_id,
+        observed_entitlement_digest: job.authority.entitlement.digest, observed_at: new Date().toISOString(), branch_bindings: [], modules_installed: [], root_company_id: 1 } as never
+    }
+    beforeEach(() => { delivered.length = 0; refuse = null })
+    const rows = async (t: Trial) => (await pool.query(`SELECT id,state,payload->'authority'->>'trial' AS trial,payload->'authority'->>'target_revision_id' AS target
+      FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at,id`, [t.tenant])).rows
+    const states = async (t: Trial) => (await rows(t)).map(r => [r.state, r.trial])
+    /** The trial's first delivery, run by the worker so its receipt is recorded and the revision applied for real. */
+    async function applied(left: number) {
+      const t = await trial(left, {}, 14, false)
+      await processFulfillmentOutbox(pool, { limit: 100 })
+      const [first] = await rows(t)
+      expect(first!.trial).toBe('true')
+      await runSubscriptionReconfigure(pool, first!.id, runner)
+      expect((await row(t.sub)).applied_revision_id).toBeTruthy()
+      return t
+    }
+    const runQueued = async (t: Trial) => { for (const job of (await rows(t)).filter(r => r.state === 'queued')) await runSubscriptionReconfigure(pool, job.id, runner).catch(() => undefined) }
+    const retain = (t: Trial) => transaction(pool, c => enqueueRetentionDelivery(c, t.sub))
+    /** The workspace's binding switched off or on, as a registry publication does (each one is a new registry revision). */
+    const binding = (t: Trial, on: boolean) => pool.query('UPDATE shared_registry_bindings SET enabled=$2,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [t.tenant, on])
+
+    it('queues one paid delivery of the applied revision when the first period is paid, runs it, and never a second', async () => {
+      const t = await applied(3)
+      await issue()
+      expect((await rows(t)).map(r => r.state)).toEqual(['verified'])
+      await pay(await first(t.sub))
+      const [, retention, ...rest] = await rows(t)
+      expect(rest).toEqual([])
+      expect(retention).toMatchObject({ state: 'queued', trial: 'false' })
+      // A replay of the payment's effect, the request itself and the sweep queue nothing.
+      const renewalOrder = (await pool.query('SELECT order_id FROM renewals WHERE subscription_id=$1', [t.sub])).rows[0].order_id
+      await transaction(pool, c => onRenewalPaid(c, renewalOrder))
+      await retain(t)
+      expect(await sweepRetentionDeliveries(pool)).toBe(0)
+      expect(await rows(t)).toHaveLength(2)
+      await runQueued(t)
+      expect((await rows(t)).map(r => r.state)).toEqual(['verified', 'verified'])
+      expect(delivered.map(d => d.trial)).toEqual([true, false])
+      expect(delivered[1]!.target).toBe(delivered[0]!.target)
+      // Delivered as paid: nobody asks for it again.
+      expect(await retain(t)).toBe(false)
+      expect(await sweepRetentionDeliveries(pool)).toBe(0)
+      expect(await rows(t)).toHaveLength(2)
+    })
+
+    it('goes at the payment even with a trial change on its way, and again for the revision that change applies', async () => {
+      // Used to break: a change in flight held the retention back, and a change that then failed or was cancelled left the paid keys unretained.
+      const t = await applied(3)
+      await issue()
+      await change(t, { bundle_revision_ids: [bundle.id, other.id] })
+      await processFulfillmentOutbox(pool, { limit: 100 })
+      expect(await states(t)).toEqual([['verified', 'true'], ['queued', 'true']])
+      // The first period is paid while that change is still on its way.
+      await pool.query("UPDATE renewals SET status='paid' WHERE id=(SELECT id FROM renewals WHERE subscription_id=$1 ORDER BY created_at DESC LIMIT 1)", [t.sub])
+      expect(await retain(t)).toBe(true)
+      const before = (await row(t.sub)).applied_revision_id
+      expect(await states(t)).toEqual([['verified', 'true'], ['queued', 'true'], ['queued', 'false']])
+      expect((await rows(t))[2]!.target).toBe(before)
+      // The change applies first: its revision is due in turn, and the retention of the older revision is moot.
+      await runQueued(t)
+      await runQueued(t)
+      expect(await states(t)).toEqual([['verified', 'true'], ['verified', 'true'], ['verified', 'false'], ['verified', 'false']])
+      expect(delivered.map(d => d.trial)).toEqual([true, true, false])
+      expect(delivered[2]!.target).toBe(delivered[1]!.target)
+      expect(delivered[2]!.target).not.toBe(before)
+    })
+
+    it('ends failed when it fails, blocks no later delivery, and is asked for again', async () => {
+      // Used to break: a failed retention ended needs_intervention and every later delivery of the tenant waited for an operator.
+      const t = await applied(3)
+      await issue(); await pay(await first(t.sub))
+      refuse = 'observed_mismatch'
+      await runQueued(t)
+      expect(await states(t)).toEqual([['verified', 'true'], ['failed', 'false']])
+      expect(await transaction(pool, c => findBlockingJob(c, t.tenant, { aiPush: false }))).toBeNull()
+      expect((await row(t.sub)).target_revision_id).toBeNull()
+      // The sweep asks for it again, as a new job, once its first back-off step has passed.
+      refuse = null
+      expect(await sweepRetentionDeliveries(pool)).toBe(0)
+      expect(await sweepRetentionDeliveries(pool, new Date(Date.now() + 6 * 60_000))).toBe(1)
+      expect(await sweepRetentionDeliveries(pool)).toBe(0)
+      const [, failed, again] = await rows(t)
+      expect(again).toMatchObject({ state: 'queued', trial: 'false', target: failed!.target })
+      expect(again!.id).not.toBe(failed!.id)
+      await runQueued(t)
+      expect(await states(t)).toEqual([['verified', 'true'], ['failed', 'false'], ['verified', 'false']])
+    })
+
+    it('backs off after each failure, stops after its last attempt, and only then tells the operator, with its code', async () => {
+      // Used to break: a retention that always failed was queued again by every sweep, for ever, and the operator was never told.
+      const t = await applied(3)
+      await issue(); await pay(await first(t.sub))
+      refuse = 'observed_mismatch'
+      const later = () => new Date(Date.now() + 2 * 3_600_000)
+      const told = async () => (await attention(pool, true, t.customer)).items.filter(item => item.kind === 'shared_operation_failed')
+      for (let attempt = 1; attempt <= RETENTION_RETRY_MINUTES.length; attempt++) {
+        await runQueued(t)
+        expect(await told()).toEqual([])
+        expect(await sweepRetentionDeliveries(pool)).toBe(0)
+        expect(await sweepRetentionDeliveries(pool, later())).toBe(1)
+      }
+      await runQueued(t)
+      expect(await sweepRetentionDeliveries(pool, later())).toBe(0)
+      expect(await transaction(pool, c => enqueueRetentionDelivery(c, t.sub, later()))).toBe(false)
+      expect((await rows(t)).filter(r => r.state === 'failed')).toHaveLength(RETENTION_RETRY_MINUTES.length + 1)
+      const [item, ...more] = await told()
+      expect(more).toEqual([])
+      expect(item!.detail).toBe('retention: observed_mismatch')
+      // A routine AI push that verifies later leaves it listed: only a delivery that restarts the count clears it.
+      const last = (await pool.query("SELECT payload,business_key FROM shared_jobs WHERE control_tenant_id=$1 AND state='failed' ORDER BY created_at DESC LIMIT 1", [t.tenant])).rows[0]
+      const { trial: _trial, ...authority } = last.payload.authority
+      await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
+        VALUES($1,$2,$3,$4,$5,'commercial-fulfillment',1,'AI push',$6)`, [randomUUID(), t.tenant, `${last.business_key}:ai`, { ...last.payload, authority: { ...authority, ai_push: true } }, 'a'.repeat(64), 'verified'])
+      expect(await told()).toHaveLength(1)
+      expect(await transaction(pool, c => findBlockingJob(c, t.tenant, { aiPush: false }))).toBeNull()
+    })
+
+    it('ends failed, not quarantined, when its lease runs out', async () => {
+      const t = await applied(3)
+      await issue(); await pay(await first(t.sub))
+      const [, retention] = await rows(t)
+      await pool.query("UPDATE shared_jobs SET state='running',attempt_id=gen_random_uuid(),lease_until=now()-interval '1 second' WHERE id=$1", [retention!.id])
+      await expireSharedLeases(pool)
+      expect((await rows(t)).map(r => r.state)).toEqual(['verified', 'failed'])
+      expect(await transaction(pool, c => findBlockingJob(c, t.tenant, { aiPush: false }))).toBeNull()
+    })
+
+    it('waits for an enabled binding and goes once the sweep or a failed order finds one', async () => {
+      // Used to break: a binding disabled at the payment left the retention unasked for good.
+      const t = await applied(3), late = await applied(3)
+      await issue()
+      await binding(t, false); await binding(late, false)
+      await pay(await first(t.sub)); await pay(await first(late.sub))
+      expect(await states(t)).toEqual([['verified', 'true']])
+      expect(await sweepRetentionDeliveries(pool)).toBe(0)
+      await binding(t, true); await binding(late, true)
+      expect(await sweepRetentionDeliveries(pool)).toBe(2)
+      expect(await states(t)).toEqual([['verified', 'true'], ['queued', 'false']])
+      expect(await states(late)).toEqual([['verified', 'true'], ['queued', 'false']])
+    })
+
+    it('is asked for when a change on its way fails or is cancelled', async () => {
+      const failing = await applied(3), cancelled = await applied(3)
+      await issue()
+      await change(failing, { bundle_revision_ids: [bundle.id, other.id] })
+      await processFulfillmentOutbox(pool, { limit: 100 })
+      // Both pay while their binding is off, so the payment queues nothing. The change in flight has replaced the failing one's first invoice.
+      await binding(failing, false)
+      await pool.query("UPDATE renewals SET status='paid' WHERE id=(SELECT id FROM renewals WHERE subscription_id=$1 ORDER BY created_at DESC LIMIT 1)", [failing.sub])
+      await binding(failing, true)
+      await binding(cancelled, false); await pay(await first(cancelled.sub)); await binding(cancelled, true)
+      expect(await states(failing)).toEqual([['verified', 'true'], ['queued', 'true']])
+      // The change, queued for the binding it had then, is refused by the current one.
+      await runQueued(failing)
+      expect(await states(failing)).toEqual([['verified', 'true'], ['needs_intervention', 'true'], ['queued', 'false']])
+      await processFulfillmentOutbox(pool, { limit: 100 })
+      const { order: dropped } = await change(cancelled, { requested_users: 5 })
+      expect(dropped.payment_state).toBe('awaiting_payment')
+      expect(await states(cancelled)).toEqual([['verified', 'true']])
+      await cancelOrder(pool, { order_id: dropped.id, principal: vendor, reason: 'Not wanted any more' })
+      expect(await states(cancelled)).toEqual([['verified', 'true'], ['queued', 'false']])
+    })
+
+    it('is dropped without touching the workspace when the subscription ends before it runs', async () => {
+      const t = await applied(3)
+      await issue(); await pay(await first(t.sub))
+      expect((await rows(t)).map(r => r.state)).toEqual(['verified', 'queued'])
+      await pool.query("UPDATE subscriptions SET state='cancelled',revision=revision+1 WHERE id=$1", [t.sub])
+      await runQueued(t)
+      expect((await rows(t)).map(r => r.state)).toEqual(['verified', 'verified'])
+      expect(delivered.map(d => d.trial)).toEqual([true])
+      expect(await sweepRetentionDeliveries(pool)).toBe(0)
+    })
+
+    it('the migration delivers again, with the mark, a job written before deliveries carried it, and frees a failed one only when it wrote nothing', async () => {
+      // Used to break: such a job failed every claim, and recovery's safeParse skipped it and deferred its order for good. Freeing one that
+      // may have written would let the recovery refund a delivery that may have reached the workspace.
+      const t = await applied(3), u = await applied(3), v = await applied(3)
+      for (const x of [t, u, v]) await change(x, { bundle_revision_ids: [bundle.id, other.id] })
+      await processFulfillmentOutbox(pool, { limit: 100 })
+      const [, queued] = await rows(t), [, broken] = await rows(u), [, written] = await rows(v)
+      /** The job as the release before wrote it: a payload is immutable, so the test lifts the guard for this one write. */
+      const unmark = async (id: string) => {
+        const { payload } = (await pool.query('SELECT payload FROM shared_jobs WHERE id=$1', [id])).rows[0]
+        delete payload.authority.trial
+        await pool.query('ALTER TABLE shared_jobs DISABLE TRIGGER shared_job_identity')
+        try { await pool.query('UPDATE shared_jobs SET payload=$2 WHERE id=$1', [id, payload]) } finally { await pool.query('ALTER TABLE shared_jobs ENABLE TRIGGER shared_job_identity') }
+      }
+      await unmark(queued!.id); await unmark(broken!.id); await unmark(written!.id)
+      await expect(runSubscriptionReconfigure(pool, queued!.id, runner)).rejects.toThrow()
+      const orderOf = async (id: string) => (await pool.query("SELECT payload->'authority'->>'order_id' AS id,payload->'authority'->>'operation_id' AS operation FROM shared_jobs WHERE id=$1", [id])).rows[0]
+      const failedOrder = (await orderOf(broken!.id)).id, writtenOrder = (await orderOf(written!.id)).id
+      for (const [job, order, wrote] of [[broken!.id, failedOrder, false], [written!.id, writtenOrder, true]] as const) {
+        await pool.query("UPDATE shared_jobs SET state='failed',journal=jsonb_build_object('stage','failed','error_code','timeout','may_have_written',$2::boolean) WHERE id=$1", [job, wrote])
+        await pool.query("UPDATE orders SET fulfillment_state='failed',fulfillment_failure_code='timeout' WHERE id=$1", [order])
+      }
+      const version = [...await loadMigrations()].find(([, body]) => body.includes('unmarked_jobs'))![0]
+      await pool.query('DELETE FROM schema_migrations WHERE version=$1', [version])
+      await migrate(pool)
+      // The queued one closes and its order is delivered again under the same operation, marked from the subscription as it is now.
+      expect(await states(t)).toEqual([['verified', 'true'], ['failed', null]])
+      await processFulfillmentOutbox(pool, { limit: 100 })
+      const [, , again] = await rows(t)
+      expect(again).toMatchObject({ state: 'queued', trial: 'true' })
+      expect((await orderOf(again!.id)).operation).toBe((await orderOf(queued!.id)).operation)
+      await runQueued(t)
+      expect((await rows(t))[2]!.state).toBe('verified')
+      // The failed one leaves its order to the recovery, which no longer finds an unreadable job on it.
+      expect((await pool.query('SELECT job_id FROM fulfillment_effects WHERE order_id=$1', [failedOrder])).rows[0].job_id).toBeNull()
+      expect((await pool.query('SELECT fulfillment_state FROM orders WHERE id=$1', [failedOrder])).rows[0].fulfillment_state).toBe('failed')
+      expect((await pool.query('SELECT business_key FROM shared_jobs WHERE id=$1', [broken!.id])).rows[0].business_key).toMatch(/:trial-mark$/)
+      // The one that may have written stays linked and keeps its key: the recovery defers its order to the operator, it is not refunded.
+      expect((await pool.query('SELECT job_id FROM fulfillment_effects WHERE order_id=$1', [writtenOrder])).rows[0].job_id).toBe(written!.id)
+      expect((await pool.query('SELECT business_key FROM shared_jobs WHERE id=$1', [written!.id])).rows[0].business_key).not.toMatch(/:trial-mark$/)
+      // Paid, with its retries used up: without its job the recovery would refund and cancel it.
+      await pool.query("UPDATE orders SET payment_state='paid',fulfillment_retries=3,fulfillment_retry_at=now()-interval '1 minute' WHERE id=$1", [writtenOrder])
+      await recoverPaidFulfillment(pool)
+      expect(await order(writtenOrder)).toMatchObject({ cancelled: false })
+    })
+  })
+
+  describe('what a trial opened is told to the workspace as bought', () => {
+    it('is sent once, as the applied revision with no trial mark, when the first period is paid and not before', async () => {
+      const t = await trial(3), unpaid = await trial(3)
+      await issue()
+      expect(await jobs(t)).toEqual([])
+      await pay(await first(t.sub))
+      const [job, ...rest] = await jobs(t)
+      expect(rest).toEqual([])
+      expect(job.authority).toMatchObject({ trial: false, previous_revision_id: job.authority.target_revision_id, branches: { apply: [], archive: [] } })
+      expect(job.authority.ai_push).toBeUndefined()
+      await transaction(pool, c => enqueueRetentionDelivery(c, t.sub))
+      expect(await jobs(t)).toHaveLength(1)
+      expect(await jobs(unpaid)).toEqual([])
+    })
+    it('is not sent while no period is paid', async () => {
+      const t = await trial(3)
+      await issue()
+      expect(await transaction(pool, c => enqueueRetentionDelivery(c, t.sub))).toBe(false)
+      expect(await sweepRetentionDeliveries(pool)).toBe(0)
+      expect(await jobs(t)).toEqual([])
+    })
+    it('says trial true on the delivery of an order that costs something while no period is paid, and false after', async () => {
+      const t = await trial(3)
+      await pool.query("UPDATE orders SET payment_state='paid' WHERE subscription_id=$1", [t.sub])
+      const { order } = await change(t, { bundle_revision_ids: [bundle.id, other.id] })
+      await pool.query("UPDATE orders SET payment_state='paid' WHERE id=$1", [order.id])
+      await rollOver()
+      expect((await jobs(t)).map(job => job.authority.trial)).toEqual([true])
+    })
+  })
+
   it('a change to the same configuration costs nothing, delivers again and clears a date the workspace still holds', async () => {
     const running = await trial(4), paid = await trial(3)
     await issue(); await pay(await first(paid.sub)); await rollOver()
     for (const t of [running, paid]) {
       expect((await change(t, {})).order.payment_state).toBe('not_required')
       await rollOver()
-      expect((await jobs(t)).map(job => job.authority.trial_ends_at)).toEqual([null])
+      expect((await jobs(t)).map(job => job.authority.trial_ends_at)).toEqual(t === running ? [null] : [undefined, null])
+      // The mark tells the workspace whether the applications are a trial's: a trial that paid its first period delivers paid grants,
+      // and its payment already sent the applied revision again for the workspace to retain what the trial opened.
+      expect((await jobs(t)).map(job => job.authority.trial)).toEqual(t === running ? [true] : [false, false])
       await deliver(t.sub)
     }
   })

@@ -57,6 +57,13 @@ export async function lockTenantJobs(client: Pick<PoolClient, 'query'>, controlT
 // revision with its digest, and then rewrites only the three AI keys (tools/shared_saas_lifecycle/subscription_effect.py).
 export const blockingJobSql = (blocker: string, candidateIsAiPush: string) =>
   `(${blocker}.state='running' OR (${blocker}.state='needs_intervention' AND NOT COALESCE(${candidateIsAiPush},false)))`
+/**
+ * Whether the job (row alias `job`) delivers the subscription's already applied revision again instead of applying an order: an AI push, or the
+ * retention of what a paid trial opened. It has no order of its own to fail and is asked for again (the AI sweep, the retention sweep), so a failure
+ * or an expired lease ends it `failed`, which blocks nothing, never `needs_intervention`.
+ */
+export const redeliverySql = (job: string) => `(${job}.payload->>'operation'='reconfigure' AND COALESCE(${job}.payload->>'restore','false')<>'true'
+  AND ${job}.payload->'authority'->>'previous_revision_id'=${job}.payload->'authority'->>'target_revision_id')`
 /** The id of a job that blocks the candidate (null when none does). `exceptId` is the candidate itself. */
 export async function findBlockingJob(client: Pick<PoolClient, 'query'>, controlTenantId: string, candidate: { id?: string; aiPush: boolean }): Promise<string | null> {
   const found = await client.query(`SELECT blocker.id FROM shared_jobs blocker WHERE blocker.control_tenant_id=$1 AND blocker.id IS DISTINCT FROM $2::uuid AND ${blockingJobSql('blocker', '$3::boolean')} LIMIT 1`,

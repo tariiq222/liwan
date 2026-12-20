@@ -31,13 +31,14 @@ suite('schema 098: one way to stop an account', () => {
   })
   beforeEach(async () => { await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public') })
 
-  /** A database that really stopped at 097: every earlier file applied as it is, nothing put back by hand. */
-  async function stateAt097() {
-    await pool.query('CREATE TABLE schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
+  /** A database that really stopped at `last`: every file up to it applied as it is, nothing put back by hand. */
+  async function upTo(last: number) {
+    await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
+    const applied = new Set((await pool.query('SELECT version FROM schema_migrations')).rows.map(r => r.version))
     const client = await pool.connect()
     try {
       for (const [version, body] of await loadMigrations()) {
-        if (version > 97) continue
+        if (version > last || applied.has(version)) continue
         await client.query('BEGIN')
         await client.query("SET LOCAL liwan.seal_payment_tokens = 'on'")
         await client.query(body)
@@ -46,6 +47,7 @@ suite('schema 098: one way to stop an account', () => {
       }
     } finally { client.release() }
   }
+  const stateAt097 = () => upTo(97)
   async function seed(set: string, pushed: { status: string; reason: string | null }) {
     const tenant = randomUUID(), customer = randomUUID(), id = randomUUID(), slug = `t${tenant.replaceAll('-', '')}`
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [tenant, slug])
@@ -283,7 +285,8 @@ suite('schema 098: one way to stop an account', () => {
     await pool.query("INSERT INTO public_signup_trials(customer_id,email,mobile,terms_version,terms_accepted_at,terms_accepted_ip) VALUES($1,'a@end.test','+966555000111','v3','2026-12-01T09:00:00Z','192.0.2.7')", [s.customer])
     await pool.query("INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,'b@end.test','0555')", [other.customer])
 
-    await migrate(pool)
+    // 098 alone: the migration that adds the trial mark handles the jobs it leaves queued (see commercial-trial-lifecycle).
+    await upTo(98)
 
     const states = new Map((await pool.query('SELECT id,state FROM shared_jobs')).rows.map(r => [r.id, r.state]))
     expect([states.get(stale), states.get(current)]).toEqual(['failed', 'queued'])

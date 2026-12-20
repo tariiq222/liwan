@@ -149,6 +149,17 @@ class TestTenantExport(ExportFixture, TransactionCase):
 
     # ---- the data ----
 
+    def test_every_dataset_names_its_application_by_a_registered_feature_or_belongs_to_the_base(self):
+        service = self.env['liwan.entitlement.service']
+        registry = self.env['liwan.feature.registry']._liwan_feature_map()
+        base = {'base', 'customers', 'documents', 'operations', 'products'}
+        for dataset in self.env[HOOKS]._liwan_export_datasets():
+            app = dataset['app']
+            if app in ('sample', 'probe_export') or app in base:
+                continue
+            self.assertTrue(service._liwan_feature_registered(f'{app}.enabled'), f'{dataset["key"]}: {app}.enabled is not registered')
+            self.assertIn(f'{app}.enabled', registry)
+
     def test_a_dataset_declares_columns_that_exist_and_none_is_sensitive(self):
         datasets = {item['key']: item for item in self.env[HOOKS]._liwan_export_datasets()}
         for key, dataset in datasets.items():
@@ -566,6 +577,204 @@ class TestTenantExport(ExportFixture, TransactionCase):
         shown = dump_export(job)
         self.assertEqual((shown['steps_done'], shown['steps_total']), (job.steps_total, job.steps_total))
         self.assertIsNone(shown['failure'])
+
+
+PROBE_APP = 'liwan_probe_export'
+PROBE_KEY = 'probe_export.enabled'
+PROBE_SUB_KEY = 'probe_export.sub'
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestTenantExportClosedApplication(ExportFixture, TransactionCase):
+    """An application the tenant can neither use nor read is left out of the export, by the rule of every read gate.
+
+    The probe application stands for any application: its dataset's ``app`` is the prefix of its registered
+    ``<app>.enabled`` feature. A trial's delivery names the retained list as it was (what the delivery effect does),
+    a paid delivery or the operator writes ``features`` alone and the platform retains the open keys.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._fixture()
+
+    def setUp(self):
+        super().setUp()
+        registry = type(self.env['liwan.feature.registry'])
+        features, modules, installed = (
+            registry._liwan_feature_definitions, registry._liwan_module_definitions, registry._liwan_installed_module_ids,
+        )
+        probe = (
+            {'key': PROBE_KEY, 'type': 'boolean', 'owner': PROBE_APP, 'module': PROBE_APP},
+            {'key': PROBE_SUB_KEY, 'type': 'boolean', 'owner': PROBE_APP, 'module': PROBE_APP},
+        )
+        self.patch(registry, '_liwan_feature_definitions', lambda model: (*features(model), *probe))
+        self.patch(registry, '_liwan_module_definitions', lambda model: (*modules(model), {'id': PROBE_APP}))
+        self.patch(registry, '_liwan_installed_module_ids', lambda model: (*installed(model), PROBE_APP))
+        self.partner = self.env['res.partner'].create({'name': 'Probe export partner'})
+        self.base_partner = self.env['res.partner'].create({'name': 'Base export partner'})
+        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**self.profile.features, PROBE_KEY: False, PROBE_SUB_KEY: False},
+            'retained_read_features': [key for key in self.profile.retained_read_features if key not in (PROBE_KEY, PROBE_SUB_KEY)],
+        })
+        env = self.env
+
+        def datasets(_model):
+            return [
+                model_dataset(
+                    env, 'sample', 'base_partners', 'Base partners', 'res.partner', fields=('id', 'name'),
+                    domain=[('id', '=', self.base_partner.id)], scope='Only the sample partner.',
+                ),
+                model_dataset(
+                    env, 'probe_export', 'probe_partners', 'Probe partners', 'res.partner', fields=('id', 'name'),
+                    domain=[('id', '=', self.partner.id)], scope='Only the probe partner.',
+                ),
+                model_dataset(
+                    env, 'probe_export', 'probe_sub_partners', 'Probe sub-feature partners', 'res.partner', fields=('id', 'name'),
+                    domain=[('id', '=', self.partner.id)], scope='Only the probe partner.', features=(PROBE_SUB_KEY,),
+                ),
+            ]
+
+        self.patch(type(env[HOOKS]), '_liwan_export_datasets', datasets)
+
+    def _delivery(self, open_, *, trial, sub=None):
+        """What a delivery writes: a trial's keeps the retained list as it was, a paid one lets the platform retain."""
+        values = {'features': {**self.profile.features, PROBE_KEY: open_, PROBE_SUB_KEY: open_ if sub is None else sub}}
+        if trial:
+            values['retained_read_features'] = list(self.profile.retained_read_features or [])
+        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write(values)
+
+    def _exported(self):
+        job = self.build()
+        self.assertEqual(job.state, 'done', job.failure)
+        with self.archive(job) as zipped:
+            names = zipped.namelist()
+            manifest = json.loads(zipped.read('manifest.json'))
+        return names, manifest
+
+    def _assert_export(self, *, probe, sub=None):
+        names, manifest = self._exported()
+        self.assertIn('sample/base_partners.xlsx', names)
+        self.assertEqual('probe_export/probe_partners.xlsx' in names, probe)
+        self.assertEqual('probe_partners' in {item['key'] for item in manifest['datasets']}, probe)
+        self.assertEqual('probe_export/probe_sub_partners.xlsx' in names, probe if sub is None else sub)
+        self.assertIn('closed_applications', {item['item'] for item in manifest['also_not_included']})
+
+    def test_a_trial_only_application_is_absent_from_the_export(self):
+        self._delivery(True, trial=True)
+        self._assert_export(probe=True)  # open while the trial runs
+        self.reset_cooldown()
+        self._delivery(False, trial=True)
+        self._assert_export(probe=False)
+
+    def test_a_retained_application_stays_in_the_export(self):
+        self._delivery(True, trial=False)
+        self._delivery(False, trial=False)
+        self.assertIn(PROBE_KEY, self.profile.retained_read_features)
+        self._assert_export(probe=True)
+
+    def test_an_application_bought_later_is_back_in_the_export(self):
+        self._delivery(True, trial=True)
+        self._delivery(False, trial=True)
+        self._assert_export(probe=False)
+        self.reset_cooldown()
+        self._delivery(True, trial=False)
+        self._assert_export(probe=True)
+
+    def test_an_operator_policy_keeps_what_was_ever_enabled(self):
+        """The non-SaaS path: the operator writes the policy and every key it opened stays readable."""
+        operator = self.profile.with_context(**{OPERATOR_CONTEXT: True})
+        operator.write({'features': {**self.profile.features, PROBE_KEY: True, PROBE_SUB_KEY: True}})
+        operator.write({'features': {**self.profile.features, PROBE_KEY: False, PROBE_SUB_KEY: False}})
+        self._assert_export(probe=True)
+
+    def test_a_trial_only_sub_feature_is_absent_while_its_application_stays(self):
+        self._delivery(True, trial=False, sub=False)
+        self._delivery(True, trial=True, sub=True)
+        self._assert_export(probe=True, sub=True)
+        self.reset_cooldown()
+        self._delivery(True, trial=True, sub=False)
+        self._assert_export(probe=True, sub=False)
+
+    def test_a_trial_that_ended_unpaid_exports_everything_it_opened(self):
+        """Nothing was bought: the workspace is read-only with its data and export, trial applications included."""
+        self._delivery(True, trial=True)
+        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        self._assert_export(probe=True, sub=True)
+
+    def test_the_manifest_is_written_by_an_export_started_before_the_withheld_list_existed(self):
+        job = self.build()
+        progress = dict(job.progress)
+        progress.pop('withheld')
+        datasets = {item['key']: item for item in archive_module.validated(self.env[HOOKS]._liwan_export_datasets())}
+        manifest = archive_module.finalize(self.env, job._liwan_path(), progress, datasets, 'tenant', {})
+        self.assertTrue(manifest['datasets'])
+
+    def test_a_company_field_only_a_closed_application_defines_is_left_out(self):
+        field = next(
+            name for name, item in self.env['res.company']._fields.items()
+            if item.store and len(item._modules) == 1 and item._modules[0].startswith('liwan_')
+        )
+        owner = self.env['res.company']._fields[field]._modules[0]
+        registry = type(self.env['liwan.feature.registry'])
+        features, modules, installed = (
+            registry._liwan_feature_definitions, registry._liwan_module_definitions, registry._liwan_installed_module_ids,
+        )
+        self.patch(registry, '_liwan_feature_definitions', lambda model: (
+            *features(model), {'key': 'probe_company.enabled', 'type': 'boolean', 'owner': owner, 'module': owner},
+        ))
+        self.patch(registry, '_liwan_module_definitions', lambda model: (*modules(model), {'id': owner}))
+        self.patch(registry, '_liwan_installed_module_ids', lambda model: (*installed(model), owner))
+        base = self.env['liwan.tenant.export.hooks']
+        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**self.profile.features, 'probe_company.enabled': False},
+            'retained_read_features': [key for key in self.profile.retained_read_features if key != 'probe_company.enabled'],
+        })
+        self.assertIn(field, base._liwan_export_closed_application_fields('res.company'))
+        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**self.profile.features, 'probe_company.enabled': True}})
+        self.assertNotIn(field, base._liwan_export_closed_application_fields('res.company'))
+
+    def test_a_dataset_without_an_application_feature_is_the_bases(self):
+        hooks = self.env[HOOKS]
+        for app in ('base', 'sample', 'operations', 'documents'):
+            self.assertTrue(hooks._liwan_export_dataset_open({'app': app, 'features': ()}), app)
+
+    def test_an_export_planned_with_a_dataset_that_is_gone_ends_at_once_to_be_requested_again(self):
+        """A release that renames or splits a dataset leaves an export already running with a key it no longer has."""
+        job = self.exports()._liwan_request()
+        self.assertTrue(self.env['liwan.tenant.export'].browse(job.id)._liwan_begin())
+        progress = dict(job.progress)
+        progress['plan'] = [*progress['plan'], {'app': 'probe_export', 'key': 'gone_dataset'}]
+        job.sudo().write({'progress': progress})
+        self.run_cron()
+        job.invalidate_recordset()
+        self.assertEqual((job.state, job.failure), ('failed', export_module.FAIL_BUILD))
+
+    def test_an_export_keeps_the_datasets_and_columns_it_started_with(self):
+        """An application closed while an export runs changes neither the export's datasets nor their columns halfway."""
+        env = self.env
+
+        def datasets(model):
+            columns = ('id', 'name', 'ref') if model._liwan_export_features().get(PROBE_SUB_KEY) else ('id', 'name')
+            return [model_dataset(
+                env, 'probe_export', 'probe_partners', 'Probe partners', 'res.partner', fields=columns,
+                domain=[('id', '=', self.partner.id)], scope='Only the probe partner.',
+            )]
+
+        self.patch(type(env[HOOKS]), '_liwan_export_datasets', datasets)
+        self._delivery(True, trial=True)
+        job = self.exports()._liwan_request()
+        self.assertTrue(self.env['liwan.tenant.export'].browse(job.id)._liwan_begin())
+        self._delivery(False, trial=True)
+        for _ in range(60):
+            self.run_cron()
+            job.invalidate_recordset()
+            if job.state != 'running':
+                break
+        self.assertEqual(job.state, 'done', job.failure)
+        with self.archive(job) as zipped:
+            sheet = openpyxl.load_workbook(io.BytesIO(zipped.read('probe_export/probe_partners.xlsx')), read_only=True)['Probe partners']
+            self.assertEqual(next(sheet.iter_rows(max_row=1, values_only=True)), ('id', 'name', 'ref'))
 
 
 @tagged('post_install', '-at_install', 'liwan')

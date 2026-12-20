@@ -19,6 +19,7 @@ import { lockCustomerOf } from './form-payments.js'
 import { topupInvoiceSql } from './topup-order.js'
 import { recompiledEntitlementOn } from './catalog-entitlements.js'
 import { collectsFirstPeriodSql, FIRST_INVOICE_DAYS, LATE_FIRST_INVOICE_DAYS, neverPaidTrialSql } from './first-period.js'
+import { enqueueRetentionDelivery } from './delivery-target.js'
 
 const date = (v: any): string => dateOnly(v)
 
@@ -63,6 +64,8 @@ export async function onRenewalPaid(client: PoolClient, order_id: string, now = 
   if (renewal.first_period && !renewal.used) await startPeriodOnPayment(client, renewal, riyadhDate(now))
   // Fulfillment receipt, not payment, advances the applied subscription period.
   await endDunning(client, renewal.subscription_id, { now, actor: 'system:billing', reason: 'payment_received', invoice_id: renewal.invoice_id ?? undefined })
+  // What the trial opened is bought now: the workspace is told, so it keeps those applications readable if a later change drops them.
+  if (renewal.first_period) await enqueueRetentionDelivery(client, renewal.subscription_id)
 }
 
 /** A first invoice paid after the account went read-only buys a whole period from the payment day. The invoice keeps the dates printed on it. */

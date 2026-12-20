@@ -8,6 +8,7 @@ import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { recordInvoiceVoided } from './process-log.js'
 import { endDunning } from './renewals.js'
 import { collectsFirstPeriodSql } from './first-period.js'
+import { enqueueRetentionDelivery } from './delivery-target.js'
 import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
 import { requireCapability } from './authorization.js'
 import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingBaseline, pricingOf, sameIds } from './quote-sources.js'
@@ -123,6 +124,8 @@ async function settleCancellation(client: PoolClient, order: Record<string, any>
   const voided = await client.query("UPDATE invoices SET status='void' WHERE order_id=$1 AND status='issued' RETURNING id", [order.id])
   await releaseUnpaid(client, order, voided.rows.map(r => r.id), by)
   await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id,order.target_revision_id])
+  // The change will not carry the paid revision to the workspace: the applied one is retained instead, if it is due.
+  await enqueueRetentionDelivery(client, order.subscription_id)
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
     [randomUUID(),by.actor,'order.cancelled',order.id,reason,JSON.stringify({ customer_id: order.customer_id, target_revision_id: order.target_revision_id, archived_branch_ids: released.rows.map(r => r.id), void_invoice_ids: voided.rows.map(r => r.id) })])
   return orderView(updated)

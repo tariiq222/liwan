@@ -3,10 +3,12 @@ from odoo.tests import TransactionCase, tagged
 
 from .tenant_export_columns import ADDED
 from odoo.addons.liwan_api.models.tenant_export_archive import uncovered_models
+from odoo.addons.liwan_api.models.tenant_export_hooks import FEATURES_CONTEXT
 from odoo.addons.liwan_api.tests.tenant_export_support import (
     assert_columns_pinned,
     assert_contribution,
     column,
+    datasets_by_key,
     rows_of,
 )
 from odoo.addons.liwan_hr.models.tenant_export import (
@@ -24,7 +26,8 @@ KEYS = (
     'hr_leave_allocations',
     'hr_leave_cancellations',
     'hr_warning_types',
-    'hr_plan_runs',
+    'hr_onboarding_runs',
+    'hr_offboarding_runs',
     'hr_leave_settings',
     'hr_shift_settings',
     'hr_warning_settings',
@@ -102,6 +105,30 @@ class TestHrTenantExport(TransactionCase):
         self.assertIn(job.id, column(datasets['hr_jobs'], rows_of(datasets['hr_jobs']), 'id'))
         self.assertIn(employee.id, column(datasets['hr_employees'], rows_of(datasets['hr_employees']), 'id'))
         self.assertIn(leave_type.id, column(datasets['hr_leave_types'], rows_of(datasets['hr_leave_types']), 'id'))
+
+    def test_onboarding_and_offboarding_runs_are_each_exported_by_their_own_read_gate(self):
+        """The routes check ``hr.onboarding`` and ``hr.offboarding`` apart, so the export does too: one dataset each."""
+        employee = self.env['hr.employee'].create({'name': 'Export lifecycle employee'})
+        runs = {}
+        for purpose in ('onboarding', 'offboarding'):
+            plan = self.env['mail.activity.plan'].create({
+                'name': f'Export {purpose} plan', 'res_model': 'hr.employee', 'hr_purpose': purpose,
+                'company_id': employee.company_id.id,
+            })
+            runs[purpose] = self.env['liwan.hr.plan.run'].create({
+                'employee_id': employee.id, 'plan_id': plan.id, 'plan_date': '2026-12-01',
+            })
+        datasets = datasets_by_key(self.env)
+        for purpose, other in (('onboarding', 'offboarding'), ('offboarding', 'onboarding')):
+            dataset = datasets[f'hr_{purpose}_runs']
+            ids = column(dataset, rows_of(dataset), 'id')
+            self.assertIn(runs[purpose].id, ids)
+            self.assertNotIn(runs[other].id, ids)
+        hooks = self.env['liwan.tenant.export.hooks']
+        features = {**hooks._liwan_export_features(), 'hr.enabled': True, 'hr.onboarding': True, 'hr.offboarding': False}
+        fixed = hooks.with_context(**{FEATURES_CONTEXT: features})
+        self.assertTrue(fixed._liwan_export_dataset_open(datasets['hr_onboarding_runs']))
+        self.assertFalse(fixed._liwan_export_dataset_open(datasets['hr_offboarding_runs']))
 
     def test_payroll_compensation_bank_and_eos_data_are_strictly_excluded(self):
         datasets = assert_contribution(self, KEYS)

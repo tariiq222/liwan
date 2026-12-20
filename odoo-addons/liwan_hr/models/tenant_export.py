@@ -338,10 +338,14 @@ class LiwanHrTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'hr_warning_types', 'Warning types', 'liwan.hr.warning.type',
                 fields=WARNING_TYPE_FIELDS,
+                features=('hr.warnings',),
             ),
-            model_dataset(
-                self.env, APP, 'hr_plan_runs', 'Onboarding & offboarding runs', 'liwan.hr.plan.run',
-                fields=PLAN_RUN_FIELDS,
+            *(
+                model_dataset(
+                    self.env, APP, f'hr_{purpose}_runs', title, 'liwan.hr.plan.run', fields=PLAN_RUN_FIELDS,
+                    domain=[('hr_purpose', '=', purpose)], scope=f'Only {purpose} runs.', features=(f'hr.{purpose}',),
+                )
+                for purpose, title in (('onboarding', 'Onboarding runs'), ('offboarding', 'Offboarding runs'))
             ),
             model_dataset(
                 self.env, APP, 'hr_leave_settings', 'Leave settings', 'liwan.hr.leave.settings',
@@ -350,13 +354,18 @@ class LiwanHrTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'hr_shift_settings', 'Shift settings', 'liwan.hr.shift.settings',
                 fields=SHIFT_SETTINGS_FIELDS,
+                features=('hr.shifts',),
             ),
             model_dataset(
                 self.env, APP, 'hr_warning_settings', 'Warning settings', 'liwan.hr.warning.settings',
                 fields=WARNING_SETTINGS_FIELDS,
+                features=('hr.warnings',),
             ),
             *(
-                model_dataset(self.env, APP, key, title, model, fields=(*fields, *extra.get(model, ())), attachments=files or None)
+                model_dataset(
+                    self.env, APP, key, title, model, fields=(*fields, *extra.get(model, ())), attachments=files or None,
+                    features=('hr.expenses', 'hr.custody') if model.startswith('liwan.hr.custody') else ('hr.expenses',),
+                )
                 for key, title, model, fields, files in EXPENSE_DATASETS
             ),
         ]

@@ -30,7 +30,7 @@ class LiwanTenantExportBase(models.AbstractModel):
             *super()._liwan_export_datasets(),
             model_dataset(
                 self.env, APP, 'companies', 'Companies', 'res.company',
-                exclude=('liwan_establishment_vat_registered',),
+                exclude=('liwan_establishment_vat_registered', *self._liwan_export_closed_application_fields('res.company')),
             ),
             model_dataset(self.env, APP, 'branches', 'Branches', 'liwan.tenant.branch', fields=BRANCH_FIELDS),
             self._liwan_export_users(),
@@ -39,6 +39,24 @@ class LiwanTenantExportBase(models.AbstractModel):
                 self.env, APP, 'role_assignments', 'Role assignments', 'liwan.access.assignment',
                 fields=ASSIGNMENT_FIELDS, domain=[('user_id', 'not in', self._liwan_export_hidden_user_ids())], scope=USERS_SCOPE,
             ),
+        ]
+
+    @api.model
+    def _liwan_export_closed_application_fields(self, model_name):
+        """The fields of ``model_name`` that only applications the tenant can neither use nor read define.
+
+        An application's ``<app>.enabled`` feature names its module in the registry; a field every defining module of which
+        is such a closed application leaves the base workbook, by the one rule of every read gate. A field the base or a
+        shared service also defines stays.
+        """
+        features = self._liwan_export_features()
+        closed = {
+            item['module'] for key, item in self.env['liwan.feature.registry']._liwan_feature_map().items()
+            if key.endswith('.enabled') and features.get(key) is False
+        }
+        return [
+            name for name, field in self.env[model_name]._fields.items()
+            if field._modules and set(field._modules) <= closed
         ]
 
     @api.model
@@ -66,7 +84,7 @@ class LiwanTenantExportBase(models.AbstractModel):
 
         return {
             'app': APP, 'key': 'roles', 'title': 'Roles', 'models': ('liwan.access.role',),
-            'header': [*ROLE_FIELDS, 'permission_keys'], 'rows': rows, 'files': None, 'filter': None,
+            'header': [*ROLE_FIELDS, 'permission_keys'], 'rows': rows, 'files': None, 'filter': None, 'features': (),
         }
 
     @api.model

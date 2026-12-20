@@ -77,6 +77,9 @@ def validate_reconfigure(request):
     # The control plane ends trials: a workspace holds no end date, and a delivery only clears one it still has.
     if request.get('trial_ends_at') is not None:
         raise EffectError('input_invalid')
+    # The mark of a trial's grants is a boolean on every delivery but an AI push, which never carries it: a missing mark is not read as paid.
+    if request.get('ai_push') is not True and type(request.get('trial')) is not bool:
+        raise EffectError('input_invalid')
     for key in ('tenant', 'order_id', 'operation_id', 'previous_revision_id',
                 'target_revision_id', 'entitlement', 'branches'):
         if key not in request:
@@ -116,7 +119,7 @@ def validate_reconfigure(request):
         br = request['branches']
         if (request['ai_push'] is not True or not isinstance(br, dict) or br.get('apply') or br.get('archive') or br.get('restore')
                 or 'commercial_valid_until' in request or 'commercial_valid_until_revision' in request
-                or 'trial_ends_at' in request or 'excess_settle' in request):
+                or 'trial_ends_at' in request or 'trial' in request or 'excess_settle' in request):
             raise EffectError('input_invalid')
         ai = {key: value for key, value in ent['features'].items() if key.startswith(('ai.balance.', 'ai.allowance.'))}
         if not ai or any(type(value) is not int for value in ai.values()):
@@ -224,7 +227,8 @@ def collect(profile):
             'commercial_valid_until_revision': int(getattr(profile, 'commercial_valid_until_revision', 0) or 0),
             'commercial_expiry_supported': (hasattr(profile, 'commercial_valid_until')
                                             and hasattr(profile, 'commercial_valid_until_revision')),
-            'features': feats, 'modules': modules, 'branches': branches, 'usage': usage, 'limit_gates': gates}
+            'features': feats, 'retained_read_features': list(profile.retained_read_features or []),
+            'modules': modules, 'branches': branches, 'usage': usage, 'limit_gates': gates}
     # The enrolment administrator provisioning created: the control plane binds the first trial to it. A tenant
     # whose login is not stored reports no id instead of a guess.
     if values.get('admin_login'):
@@ -308,6 +312,14 @@ try:
             ai = dict((k, v) for k, v in values['features'].items() if k.startswith(('ai.balance.', 'ai.allowance.')))
             write_vals = {'features': dict(profile.features, **ai)} if any(profile.features.get(k) != v for k, v in ai.items()) else {}
         write_vals.update(expiry_vals)
+        # A key becomes readable-after-closing only through a delivery of paid grants: a trial's delivery and an AI balance push
+        # keep the list as it was, and say so explicitly so the write never merges the open keys by itself.
+        previous_retained = list(profile.retained_read_features or [])
+        retained = previous_retained
+        if not values.get('trial') and not values.get('ai_push'):
+            retained = env['liwan.entitlement.service']._liwan_merge_retained(previous_retained, write_vals.get('features', profile.features))
+        if 'features' in write_vals or retained != previous_retained:
+            write_vals['retained_read_features'] = retained
         if 'trial_ends_at' in values:
             write_vals['trial_ends_at'] = False
         if write_vals:
@@ -378,7 +390,7 @@ def build_apply_script(request):
         values['commercial_valid_until'] = request['commercial_valid_until']
     if 'commercial_valid_until_revision' in request:
         values['commercial_valid_until_revision'] = request['commercial_valid_until_revision']
-    values.update({key: request[key] for key in ('trial_ends_at', 'excess_settle') if key in request})
+    values.update({key: request[key] for key in ('trial_ends_at', 'trial', 'excess_settle') if key in request})
     if 'recoverable_predecessors' in request:
         values['recoverable_predecessors'] = request['recoverable_predecessors']
     if request.get('ai_push') is True:
@@ -404,7 +416,7 @@ def parse_output(stdout):
 
 def validate_observation(value):
     keys = {'database', 'root_company_id', 'status', 'commercial_revision_id', 'commercial_digest', 'commercial_applied_at',
-            'commercial_valid_until', 'commercial_valid_until_revision', 'commercial_expiry_supported', 'features', 'modules', 'branches', 'usage', 'limit_gates'}
+            'commercial_valid_until', 'commercial_valid_until_revision', 'commercial_expiry_supported', 'features', 'retained_read_features', 'modules', 'branches', 'usage', 'limit_gates'}
     if not keys <= set(value) <= keys | OPTIONAL_OBSERVATION_KEYS:
         raise EffectError('observation_invalid')
     for flag in ('excess_supported', 'excess_settled'):
@@ -427,6 +439,9 @@ def validate_observation(value):
             or value['status'] not in ('active', 'suspended')):
         raise EffectError('observation_invalid')
     validate_features(value['features'])
+    retained = value['retained_read_features']
+    if not isinstance(retained, list) or len(retained) > 256 or not all(isinstance(k, str) and FEATURE_RE.fullmatch(k) for k in retained):
+        raise EffectError('observation_invalid')
     for field in ('commercial_revision_id', 'commercial_digest', 'commercial_applied_at'):
         if value[field] is not None and not isinstance(value[field], str):
             raise EffectError('observation_invalid')
@@ -546,6 +561,10 @@ def verify(request, observed):
         return False
     if not all(k in observed['features'] and type(observed['features'][k]) is type(v)
                and observed['features'][k] == v for k, v in _without_retired_base_features(ent['features']).items()):
+        return False
+    # Paid grants must already be on the retained-read list; a trial's are not, by design.
+    if request.get('trial') is not True and not {k for k, v in _without_retired_base_features(ent['features']).items()
+                                                 if v is True} <= set(observed['retained_read_features']):
         return False
     by_id = {b['branch_id']: b for b in observed['branches']}
     for item in br['apply']:

@@ -6,6 +6,7 @@ import { onSubscriptionActivated, sendInvitationOutbox, settleFailedInvitationOu
 import { runWorkspaceLookups } from './workspace-lookup.js'
 import { reconcileUnknownAttempts } from './payments.js'
 import { recoverInterrupted } from '../shared/subscription-reconcile.js'
+import { sweepRetentionDeliveries } from './delivery-target.js'
 import { generateRenewals, applyDunning } from './renewals.js'
 import { chargeSavedCards } from './saved-card-charges.js'
 import { expireTrials, voidUnpaidFirstInvoices } from './trial-expiry.js'
@@ -190,6 +191,7 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
         }
         await job('contact-purge', () => purgeContactRequests(pool, new Date(clock())))
         await job('recover-interrupted', () => recoverInterrupted(pool, { runner: o.subscriptionRunner }))
+        await job('retention-deliveries', () => sweepRetentionDeliveries(pool, new Date(clock())))
       }
       const now = clock()
       // Usage collection talks to Odoo, so it runs in the background (single flight) and never holds a tick.

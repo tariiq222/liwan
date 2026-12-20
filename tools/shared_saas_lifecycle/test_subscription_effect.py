@@ -35,15 +35,18 @@ def make_request(**over):
                         'features': {'users.limit': 10, 'projects.max_projects': 5,
                                      'storage.limit_mb': 100, 'branches.extra_limit': 2},
                         'digest': DIGEST, 'compiler_version': 1},
-        'branches': {'apply': [], 'archive': []},
+        'branches': {'apply': [], 'archive': []}, 'trial': False,
     }
     request.update(over)
+    if request.get('ai_push'):
+        del request['trial']  # an AI push never carries the mark
     return request
 
 
 def observation(**over):
     value = {'database': DB, 'root_company_id': 1, 'status': 'active', 'commercial_revision_id': PREV, 'commercial_digest': 'c' * 64,
              'commercial_applied_at': None, 'commercial_valid_until': None, 'commercial_expiry_supported': True, 'commercial_valid_until_revision': 0, 'features': {'users.limit': 3},
+             'retained_read_features': [],
              'modules': ['liwan_api', 'liwan_core', 'liwan_platform'], 'branches': [],
              'usage': {'users.limit': 1, 'projects.max_projects': 0, 'storage.limit_mb': 0, 'branches.extra_limit': 0},
              'limit_gates': {'users.limit': [], 'projects.max_projects': ['pmo.enabled'],
@@ -97,7 +100,8 @@ def applied_state(request, **over):
     branches = [{'branch_id': b['branch_id'], 'state': 'active', 'odoo_company_id': 7 + i,
                  'active': True, 'parent_is_root': True} for i, b in enumerate(request['branches']['apply'])]
     base = dict(commercial_valid_until=request.get('commercial_valid_until'),
-                commercial_valid_until_revision=request.get('commercial_valid_until_revision', 0))
+                commercial_valid_until_revision=request.get('commercial_valid_until_revision', 0),
+                retained_read_features=[] if request.get('trial') else sorted(k for k, v in ent['features'].items() if v is True))
     if over.get('excess_supported') is True:
         base['excess_settled'] = True
     base.update(over)
@@ -742,16 +746,19 @@ class RestoreRuntimeTests(unittest.TestCase):
 
 
 class SettlementEffectTests(Base):
-    def execute_apply(self, request, *, current=PREV, digest='c' * 64, trial_ends_at=None):
+    def execute_apply(self, request, *, current=PREV, digest='c' * 64, trial_ends_at=None, features=None, retained=None):
         """Execute the generated Odoo code against an isolated protocol double, including write ordering."""
         events = []
         clock = datetime(2026, 1, 2)
+        held_features = features or {'users.limit': 10, 'pmo.enabled': False, 'ai.balance.granted': 1}
+        held_retained = list(retained or [])
 
         class Profile:
             commercial_revision_id = current
             commercial_digest = digest
             commercial_valid_until_revision = 0
-            features = {'users.limit': 10, 'pmo.enabled': False, 'ai.balance.granted': 1}
+            features = held_features
+            retained_read_features = held_retained
 
             def _liwan_lock(self):
                 return self
@@ -778,6 +785,7 @@ class SettlementEffectTests(Base):
         service = SimpleNamespace(
             _liwan_entitled_admin_roles=lambda: ['pmo'] if profile.features.get('pmo.enabled') else [],
             _liwan_close_unlisted_features=lambda values: dict(values),
+            _liwan_merge_retained=lambda previous, values: [*previous, *(k for k, v in values.items() if v is True and k not in previous)],
             _liwan_settle_excess=lambda: events.append('settled'),
         )
 
@@ -800,6 +808,100 @@ class SettlementEffectTests(Base):
                                            'odoo.addons.liwan_platform.models.entitlement_service': SimpleNamespace(OPERATOR_CONTEXT='operator')}):
             exec(se._APPLY_BODY, namespace)
         return namespace['result'], profile, events
+
+    def test_a_paid_delivery_retains_every_open_key(self):
+        request = make_request()
+        request['entitlement']['features']['pmo.enabled'] = True
+        result, profile, _events = self.execute_apply(request, retained=['kept.enabled'])
+        self.assertEqual(result, {'applied': True})
+        self.assertEqual(profile.retained_read_features, ['kept.enabled', 'pmo.enabled'])
+
+    def test_a_trial_delivery_keeps_the_retained_list_as_it_was(self):
+        request = make_request(trial=True)
+        request['entitlement']['features']['pmo.enabled'] = True
+        result, profile, _events = self.execute_apply(request, retained=['kept.enabled'])
+        self.assertEqual(result, {'applied': True})
+        self.assertTrue(profile.features['pmo.enabled'])
+        self.assertEqual(profile.retained_read_features, ['kept.enabled'])
+
+    def test_a_paid_redelivery_of_the_applied_revision_retains_what_a_trial_opened(self):
+        request = make_request()
+        _result, profile, events = self.execute_apply(request, current=TARGET, digest=DIGEST,
+                                                      features={'users.limit': 10, 'pmo.enabled': True}, retained=['kept.enabled'])
+        self.assertEqual(profile.retained_read_features, ['kept.enabled', 'pmo.enabled'])
+        self.assertIn('write', events)
+
+    def test_a_trial_redelivery_of_the_applied_revision_writes_nothing(self):
+        request = make_request(trial=True)
+        _result, profile, events = self.execute_apply(request, current=TARGET, digest=DIGEST,
+                                                      features={'users.limit': 10, 'pmo.enabled': True}, retained=[])
+        self.assertEqual(profile.retained_read_features, [])
+        self.assertNotIn('write', events)
+
+    def test_an_ai_push_never_retains_what_a_trial_opened(self):
+        request = make_request(ai_push=True)
+        request['entitlement']['features'] = {'ai.balance.granted': 5}
+        _result, profile, _events = self.execute_apply(request, current=TARGET, digest=DIGEST,
+                                                       features={'users.limit': 10, 'pmo.enabled': True, 'ai.balance.granted': 1}, retained=['kept.enabled'])
+        self.assertEqual(profile.features['ai.balance.granted'], 5)
+        self.assertEqual(profile.retained_read_features, ['kept.enabled'])
+
+    def test_a_trial_that_turns_paid_keeps_what_a_later_change_drops(self):
+        """The whole life of a workspace: trial with two applications, the first period paid, then a change that drops one."""
+        opened = {'pmo.enabled': True, 'finance.enabled': True}
+        trial = make_request(trial=True)
+        trial['entitlement']['features'].update(opened)
+        _result, profile, _events = self.execute_apply(trial)
+        self.assertEqual(profile.retained_read_features, [])
+        paid = make_request(trial=False, previous_revision_id=TARGET)
+        paid['entitlement']['features'].update(opened)
+        _result, profile, _events = self.execute_apply(
+            paid, current=TARGET, digest=DIGEST, features=profile.features, retained=profile.retained_read_features)
+        self.assertEqual(sorted(profile.retained_read_features), ['finance.enabled', 'pmo.enabled'])
+        change = make_request(trial=False, previous_revision_id=TARGET, target_revision_id=OTHER)
+        change['entitlement']['features'].update({'pmo.enabled': True, 'finance.enabled': False})
+        _result, profile, _events = self.execute_apply(
+            change, current=TARGET, digest=DIGEST, features=profile.features, retained=profile.retained_read_features)
+        self.assertFalse(profile.features['finance.enabled'])
+        self.assertIn('finance.enabled', profile.retained_read_features)
+
+    def test_a_trial_never_bought_stays_unretained_through_a_change_that_drops_it(self):
+        trial = make_request(trial=True)
+        trial['entitlement']['features'].update({'pmo.enabled': True, 'finance.enabled': True})
+        _result, profile, _events = self.execute_apply(trial)
+        change = make_request(trial=True, previous_revision_id=TARGET, target_revision_id=OTHER)
+        change['entitlement']['features'].update({'pmo.enabled': True, 'finance.enabled': False})
+        _result, profile, _events = self.execute_apply(
+            change, current=TARGET, digest=DIGEST, features=profile.features, retained=profile.retained_read_features)
+        self.assertEqual(profile.retained_read_features, [])
+
+    def test_a_paid_target_is_verified_only_once_its_keys_are_retained(self):
+        request = make_request()
+        request['entitlement']['features']['pmo.enabled'] = True
+        self.assertFalse(se.verify(request, applied_state(request, retained_read_features=[])))
+        self.assertTrue(se.verify(request, applied_state(request)))
+
+    def test_a_trial_target_is_verified_without_retaining_its_keys(self):
+        request = make_request(trial=True)
+        request['entitlement']['features']['pmo.enabled'] = True
+        self.assertTrue(se.verify(request, applied_state(request)))
+
+    def test_the_trial_mark_is_a_required_boolean_and_never_rides_an_ai_push(self):
+        for value in (1, None, 'true'):
+            with self.assertRaises(EffectError):
+                se.validate_reconfigure(make_request(trial=value))
+        missing = make_request()
+        del missing['trial']
+        with self.assertRaises(EffectError):
+            se.validate_reconfigure(missing)
+        for trial in (True, False):
+            se.validate_reconfigure(make_request(trial=trial))
+        ai = make_request(ai_push=True)
+        ai['entitlement']['features'] = {'ai.balance.granted': 5}
+        se.validate_reconfigure(ai)
+        ai['trial'] = False
+        with self.assertRaises(EffectError):
+            se.validate_reconfigure(ai)
 
     def test_system_settle_accepts_excess_platform_capacity(self):
         request = make_request(excess_settle=True)

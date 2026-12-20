@@ -3,7 +3,11 @@
  * says so, so no order, invoice or state needs a mark of its own. `trial_ends_at` stays after the trial, which is what they read.
  */
 
-/** Whether a subscription had a trial and has paid no period yet. `subscription` is the alias of its row. */
+/**
+ * Whether a subscription had a trial and has paid no period yet. `subscription` is the alias of its row. It is also the mark a delivery to the workspace
+ * carries (`trial`): the applications such a subscription holds are a trial's, whatever the order that carries them costs, and the workspace keeps one
+ * readable after it closes only once a delivery that says otherwise has included it.
+ */
 export const neverPaidTrialSql = (subscription: string) => `(${subscription}.trial_ends_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM renewals pr WHERE pr.subscription_id=${subscription}.id AND pr.status='paid'))`
 

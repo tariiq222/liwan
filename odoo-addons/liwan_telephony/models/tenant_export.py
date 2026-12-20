@@ -232,10 +232,12 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
             ),
             model_dataset(
                 self.env, APP, 'telephony_queues', 'Queues', 'liwan.telephony.queue', fields=QUEUE_FIELDS,
+                features=('telephony.queues',),
             ),
             model_dataset(
                 self.env, APP, 'telephony_queue_members', 'Queue members', 'liwan.telephony.queue.member',
                 fields=QUEUE_MEMBER_FIELDS,
+                features=('telephony.queues',),
             ),
             model_dataset(
                 self.env, APP, 'telephony_break_reasons', 'Break reasons', 'liwan.telephony.break.reason',
@@ -256,25 +258,31 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'telephony_prompts', 'IVR voice prompts', 'liwan.telephony.prompt',
                 fields=PROMPT_FIELDS,
+                features=('telephony.ivr',),
             ),
             model_dataset(
                 self.env, APP, 'telephony_ivrs', 'IVR publications', 'liwan.telephony.ivr', fields=IVR_FIELDS,
+                features=('telephony.ivr',),
             ),
             model_dataset(
                 self.env, APP, 'telephony_ivr_snapshots', 'IVR configurations', 'liwan.telephony.ivr.snapshot',
                 fields=IVR_SNAPSHOT_FIELDS,
+                features=('telephony.ivr',),
             ),
             model_dataset(
                 self.env, APP, 'telephony_ivr_menus', 'IVR menus', 'liwan.telephony.ivr.menu',
                 fields=IVR_MENU_FIELDS,
+                features=('telephony.ivr',),
             ),
             model_dataset(
                 self.env, APP, 'telephony_ivr_options', 'IVR menu options', 'liwan.telephony.ivr.option',
                 fields=IVR_OPTION_FIELDS,
+                features=('telephony.ivr',),
             ),
             model_dataset(
                 self.env, APP, 'telephony_ivr_bindings', 'IVR number bindings', 'liwan.telephony.ivr.binding',
                 fields=IVR_BINDING_FIELDS,
+                features=('telephony.ivr',),
             ),
         ]
 

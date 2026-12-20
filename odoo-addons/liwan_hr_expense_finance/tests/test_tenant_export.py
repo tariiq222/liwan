@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.tests.tenant_export_support import (
     datasets_by_key,
     rows_of,
 )
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -39,3 +40,13 @@ class TestExpenseFinanceTenantExport(ExpenseFinanceCase):
 
     def test_the_receipts_of_the_claim_lines_are_exported_as_files(self):
         self.assertTrue(datasets_by_key(self.env)['hr_expense_lines']['files'])
+
+    def test_the_accounting_columns_leave_the_export_when_finance_is_closed_and_not_retained(self):
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        retained = [key for key in profile.retained_read_features if key != 'finance.enabled']
+        profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**profile.features, 'finance.enabled': False}, 'retained_read_features': retained,
+        })
+        claims = datasets_by_key(self.env)['hr_expense_claims']
+        self.assertNotIn('liwan_move_id', claims['header'])
+        self.assertNotIn('liwan_payment_id', claims['header'])

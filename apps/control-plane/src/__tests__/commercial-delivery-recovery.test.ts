@@ -51,7 +51,7 @@ suite('recovery of a delivery in or after a trial, on the binding it was made fo
       authority: {
         order_id: orderId, operation_id: operation, previous_revision_id: f.applied, target_revision_id: target, entitlement,
         branches: { apply: [], archive: options.branch ? [randomUUID()] : [] },
-        trial_ends_at: null,
+        trial_ends_at: null, trial: false,
       },
     }
     const queued = await transaction(pool, tx => enqueueReconfigureJob(tx, job))

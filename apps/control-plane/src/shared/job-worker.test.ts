@@ -138,8 +138,8 @@ it('rejects a foreign effect readback instead of persisting a verified receipt',
   await expect(runSharedJob(f.pool,id,{observe:async()=>applied ? {...f.present,binding:{...f.job.binding,tenantId:'foreign'}} : {state:'absent'},applyFenced:async()=>{applied=true} })).rejects.toThrow('tenant_binding_mismatch')
   expect(f.row.receipt).toBeUndefined(); expect(f.row.state).toBe('needs_intervention')
 })
-it('expires shared leases to intervention, never back to queued, except an AI push which is failed (blocks nothing)', async () => {
-  const query=vi.fn(async(_sql:string)=>({rowCount:2,rows:[{id:'j1',control_tenant_id:'t1',state:'failed'},{id:'j2',control_tenant_id:'t1',state:'needs_intervention'}]}))
+it('expires shared leases to intervention, never back to queued, except a redelivery of the applied revision which is failed (blocks nothing)', async () => {
+  const query=vi.fn(async(_sql:string)=>({rowCount:2,rows:[{id:'j1',control_tenant_id:'t1',state:'failed',ai_push:true},{id:'j2',control_tenant_id:'t1',state:'needs_intervention',ai_push:false}]}))
   const log=vi.spyOn(console,'error').mockImplementation(()=>{})
   expect(await expireSharedLeases({query} as unknown as Pool)).toBe(2)
   expect(log).toHaveBeenCalledTimes(1)

@@ -226,6 +226,7 @@ _SUBSCRIPTION_OPTIONAL = {
     'restore': _RESTORE_BINDING, 'admin_login': free_text(1, 254),
     'commercial_valid_until': nullable(DATE), 'commercial_valid_until_revision': integer(),
     'trial_ends_at': literal(None), 'excess_settle': literal(True),
+    'trial': literal(True, False),
     'recoverable_predecessors': list_of(shape({'revision_id': UUID, 'digest': DIGEST}), 256, 1, unique=True),
     'ai_push': literal(True),
 }

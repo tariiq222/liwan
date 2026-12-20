@@ -13,6 +13,7 @@ import { CommercialHttpError } from './lifecycle.js'
 import { logText } from '../log-text.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
+import { enqueueRetentionDelivery } from './delivery-target.js'
 
 const RETRY_MINUTES = [5, 15, 60]
 /** A first trial keeps retrying after the backoff above is used up: one retry this often, until the window below closes. */
@@ -191,6 +192,7 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
         await client.query("UPDATE orders SET fulfillment_state='failed',cancelled=true,fulfillment_retry_at=NULL WHERE id=$1", [order.id])
         await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [subscription.id, order.target_revision_id])
+        await enqueueRetentionDelivery(client, subscription.id)
         // Reservations for failed add/restore orders must not consume capacity after release.
         await client.query(`UPDATE commercial_branches SET state=CASE WHEN odoo_company_id IS NULL THEN 'failed' ELSE 'archived' END,
           archived_at=CASE WHEN odoo_company_id IS NULL THEN NULL ELSE now() END WHERE order_id=$1 AND state='pending'`, [order.id])

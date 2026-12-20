@@ -277,6 +277,8 @@ describe('order cancellation provider uncertainty', () => {
       if (sql.startsWith('SELECT customer_id,subscription_id FROM orders')) return { rows:[order], rowCount:1 }
       if (sql.startsWith('SELECT * FROM customers')) return { rows:[{id:'customer',tenant_id:'tenant'}], rowCount:1 }
       if (sql.startsWith('SELECT id FROM subscriptions')) return { rows:[{id:'subscription'}], rowCount:1 }
+      // The cancelled order is no change of a paid trial: no workspace is owed a retention.
+      if (sql.startsWith('SELECT tenant_id FROM subscriptions')) return { rows:[], rowCount:0 }
       if (sql.startsWith('SELECT o.*,EXISTS (SELECT 1 FROM orders r')) return { rows:[order], rowCount:1 }
       if (sql.startsWith('SELECT s.id,s.customer_id,s.state,s.grace_ends_at')) return { rows:[{ id:'subscription', customer_id:'customer', state:'pending', grace_ends_at:null, never_paid:false }], rowCount:1 } // dunning never moved it
       if (sql.startsWith('SELECT 1 FROM invoices')) return { rows:[], rowCount:0 } // no transfer waits for finance

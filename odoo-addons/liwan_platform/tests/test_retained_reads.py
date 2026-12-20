@@ -44,8 +44,8 @@ class TestRetainedAfterWithdrawal(RetainedReadCase):
     The control plane closes the paid keys in the pushed ``features``; ``retained_read_features`` is derived
     locally from every key that was ever granted, so the closed application stays readable and exportable
     (read gates) and refuses writes (write gates), while sign-in and the base applications are untouched.
-    The tenant holds no trial date, so a key opened during a trial is retained like any other. Only a manual
-    suspension refuses sign-in.
+    A key opened by a delivery of paid grants is retained; one opened by a trial's delivery is not (see
+    ``TestTrialGrantsAreNotRetained``). Only a manual suspension refuses sign-in.
     """
 
     def _paid_granted(self):
@@ -111,3 +111,68 @@ class TestRetainedAfterWithdrawal(RetainedReadCase):
         with self.assertRaises(LiwanTenantSuspended):
             self.service._liwan_assert_login_allowed(self.employee)
         self.assertTrue(self.service._liwan_session_forbidden(self.employee))
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestTrialGrantsAreNotRetained(RetainedReadCase):
+    """An application opened only in a trial and never bought is neither readable nor visible once it closes (owner 2026-11-18).
+
+    The control plane marks a trial's delivery (``trial``); the delivery effect then writes ``retained_read_features``
+    as it was instead of merging the open keys, which is what ``_trial_push`` does here. A paid delivery, the
+    operator and a non-SaaS policy write ``features`` alone and the platform merges them (``_push``). The data of a
+    closed application stays stored and is back when the application is bought.
+    """
+
+    def _trial_push(self, **changes):
+        features = {**self.record.features, **changes}
+        self.record.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': features, 'retained_read_features': list(self.record.retained_read_features or []),
+        })
+
+    def _assert_closed(self, key):
+        self.assertNotIn(key, self.record.retained_read_features)
+        self.assertNotIn(key, self.service._liwan_readable_features())
+        self.assertFalse(self.service._liwan_feature_read(key))
+        with self.assertRaises(LiwanAccessRule) as error:
+            self.service.require_read(key)
+        self.assertEqual((error.exception.code, error.exception.status), ('feature_not_included', 403))
+
+    def setUp(self):
+        super().setUp()
+        # A tenant that bought nothing before: the paid keys start closed and not retained.
+        retained = [key for key in self.record.retained_read_features or [] if key not in PAID_KEYS]
+        features = {**self.record.features, **{key: False for key in PAID_KEYS}}
+        self.record.with_context(**{OPERATOR_CONTEXT: True}).write({'features': features, 'retained_read_features': retained})
+
+    def test_trial_only_then_not_bought_is_closed_for_reads_and_identity(self):
+        self._trial_push(**{key: True for key in PAID_KEYS})
+        self.service.require_read('pmo.enabled')  # open while the trial runs
+        self._trial_push(**{key: False for key in PAID_KEYS})
+        for key in PAID_KEYS:
+            self._assert_closed(key)
+            with self.assertRaises(LiwanAccessRule):
+                self.service.require(key)
+
+    def test_trial_then_bought_is_retained_from_the_paid_delivery(self):
+        self._trial_push(**{key: True for key in PAID_KEYS})
+        self._push(**{key: True for key in PAID_KEYS})  # the paid delivery of the same applications
+        self._trial_push(**{key: False for key in PAID_KEYS})
+        for key in PAID_KEYS:
+            self.assertIn(key, self.record.retained_read_features)
+            self.service.require_read(key)
+
+    def test_paid_then_dropped_stays_readable_through_a_later_trial(self):
+        self._push(**{key: True for key in PAID_KEYS})
+        self._push(**{key: False for key in PAID_KEYS})
+        self._trial_push(**{key: True for key in PAID_KEYS})
+        self._trial_push(**{key: False for key in PAID_KEYS})
+        for key in PAID_KEYS:
+            self.service.require_read(key)
+
+    def test_bought_later_opens_the_application_again_with_its_data(self):
+        self._trial_push(**{key: True for key in PAID_KEYS})
+        self._trial_push(**{key: False for key in PAID_KEYS})
+        self._push(**{key: True for key in PAID_KEYS})
+        for key in PAID_KEYS:
+            self.service.require(key)
+            self.assertIn(key, self.record.retained_read_features)

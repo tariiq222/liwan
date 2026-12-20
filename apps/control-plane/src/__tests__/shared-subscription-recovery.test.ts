@@ -19,7 +19,7 @@ async function enqueueExpiryJob(pool: Pool, s: Awaited<ReturnType<typeof seedOrd
     binding:{tenantId:row.tenant_id,database:row.database_name,filestore:row.filestore,registryRevision:Number(row.registry_revision)},
     authority:{order_id:s.order,operation_id,previous_revision_id:s.target,target_revision_id:s.target,
       entitlement:{modules:row.snapshot.entitlement.modules,features:row.snapshot.entitlement.features,digest:row.snapshot.entitlement.digest,compiler_version:row.snapshot.entitlement.compiler_version},
-      branches:{apply:[],archive:[]},commercial_valid_until:validUntil,commercial_valid_until_revision:revision}})).id)
+      branches:{apply:[],archive:[]},trial:false,commercial_valid_until:validUntil,commercial_valid_until_revision:revision}})).id)
 }
 
 describe.skipIf(!scratchUrl)('subscription recovery integration-fake',()=>{
