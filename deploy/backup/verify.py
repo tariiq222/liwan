@@ -35,7 +35,7 @@ from deploy.backup.artifact import (
 from deploy.backup.dump import validate_db_name, validate_existing_file
 from deploy.backup.errors import BackupError, require
 from deploy.backup.manifest import CONSISTENCY_SNAPSHOT, is_real_sha256, is_valid_contents_totals
-from deploy.release.tenant_postgres import tenant_create_database_sql, tenant_isolation_sql
+from deploy.release.tenant_postgres import tenant_bootstrap_sql, tenant_create_database_sql, tenant_isolation_sql
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,7 +45,15 @@ RESTORE_TOOLS = ('pg_restore', 'psql')
 SQL_INSTALLED_NAMES = "SELECT name FROM ir_module_module WHERE name LIKE 'liwan\\_%' AND state = 'installed' ORDER BY name"
 SQL_STUCK = "SELECT count(*) FROM ir_module_module WHERE state IN ('to upgrade', 'to install', 'to remove')"
 SQL_ATTACHMENTS = 'SELECT DISTINCT store_fname FROM ir_attachment WHERE store_fname IS NOT NULL ORDER BY 1'
+# The role a restore connects as runs what the tenant planted in its own tables (functions, triggers, index expressions), so
+# it may hold no power over the server, itself or through a role it can become (deploy/OPERATIONS.md, "Database roles").
+SQL_POWERFUL_ROLES = (
+    'SELECT count(*) FROM pg_catalog.pg_roles AS r '
+    "WHERE pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER') AND (r.rolsuper OR r.rolcreaterole OR r.rolreplication "
+    "OR r.rolbypassrls OR r.rolname IN ('pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files'))"
+)
 NOT_COVERED = (
+    'schema liwan_ai',
     'capture-time quiescence',
     'encryption of the artifact at rest',
     'offsite copy',
@@ -300,12 +308,16 @@ def restore_verified(
     # error and a failure raises, so neither the isolation nor pg_restore runs after a
     # failed step.
     admin = [str(psql), *conn, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', 'postgres']
+    powerful = run([*admin, '-At', '-c', SQL_POWERFUL_ROLES]).strip()
+    require(powerful == '0', 'the restore role must be a plain login role with CREATEDB: a tenant dump runs code as the role that restores it')
     run(admin, input=create)
     run(admin, input=isolation)
+    run([*admin[:-1], db], input=tenant_bootstrap_sql(pg.user))
     # Source grants may reference tenant runtime roles absent from the isolated scratch host.
+    # Schema liwan_ai belongs to a role and an extension this host does not have; it stays out, as NOT_COVERED says.
     # One transaction per restore: a dump cut short leaves no half-written database behind, so
     # a later check can never read a partially applied schema as a verified restore.
-    run([str(pg_restore), *conn, '--no-owner', '--no-acl', '--exit-on-error',
+    run([str(pg_restore), *conn, '--no-owner', '--no-acl', '-n', 'public', '--exit-on-error',
          '--single-transaction', '-d', db, str(dump)])
     verified_bucket_keys: set[str] | None = None
     if target_bucket is not None:

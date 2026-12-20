@@ -740,6 +740,57 @@ class RestoreRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(EffectError, 'restore_target_unverified'):
                 se.ComposeRunner(request)
 
+    def restored(self, root, attachments=5000):
+        """The request and the two state files a finished restore of ``attachments`` files leaves."""
+        request = self.request(root)
+        request['restore'] = {'approvalId': TARGET, 'requestId': OP, 'backupId': PREV, 'digest': DIGEST, 'manifestSha256': 'c' * 64}
+        checksum = 'd' * 40
+        receipt = {key: value for key, value in request['restore'].items() if key != 'requestId'}
+        receipt.update(targetDatabase=DB, inventory={'attachments': [[number, 'dd/' + checksum, checksum, 1024] for number in range(attachments)]})
+        completion, classification = root / 'restore-effects' / (OP + '.complete'), root / 'classifications' / (DB + '.json')
+        completion.parent.mkdir()
+        classification.parent.mkdir()
+        completion.write_text(json.dumps(receipt))
+        classification.write_text(json.dumps({'database': DB}))
+        return request, receipt, completion, classification
+
+    def test_the_receipt_of_a_restore_with_many_attachments_binds_the_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            request, _receipt, completion, _classification = self.restored(Path(tmp).resolve())
+            self.assertGreater(completion.stat().st_size, se.MAX_OUTPUT)
+            self.assertIn('restore', se.ComposeRunner(request).base)
+
+    def test_a_large_receipt_that_is_tampered_truncated_or_linked_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            request, receipt, completion, _classification = self.restored(root)
+            whole = completion.read_text()
+            broken = {key: json.dumps({**receipt, key: 'other'})
+                      for key in ('approvalId', 'backupId', 'digest', 'manifestSha256', 'targetDatabase')}
+            broken.update(truncated=whole[:-1], cut_in_the_inventory=whole[:len(whole) // 2], empty='', two_receipts=whole * 2, not_an_object='[]')
+            for name, text in broken.items():
+                completion.write_text(text)
+                with self.subTest(name), self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
+                    se.ComposeRunner(request)
+            completion.write_bytes(b'\xff' + whole.encode())
+            with self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
+                se.ComposeRunner(request)
+            elsewhere = root / 'elsewhere.json'
+            elsewhere.write_text(whole)
+            completion.unlink()
+            with self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
+                se.ComposeRunner(request)
+            completion.symlink_to(elsewhere)
+            with self.assertRaisesRegex(EffectError, '^runtime_path_invalid$'):
+                se.ComposeRunner(request)
+
+    def test_the_classification_of_a_restore_keeps_its_size_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            request, _receipt, _completion, classification = self.restored(Path(tmp).resolve(), attachments=1)
+            classification.write_text(' ' * (se.MAX_OUTPUT + 1))
+            with self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
+                se.ComposeRunner(request)
+
 
 class TrialEndEffectTests(Base):
     def execute_apply(self, request, *, current=PREV, digest='c' * 64, pending=None):

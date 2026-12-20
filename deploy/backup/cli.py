@@ -4,10 +4,12 @@
 ``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify``, ``drill``, ``restore-original`` and ``keys``.
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
 written or deleted), 3 not verified (the run finished but did not prove what it reports),
+5 refused because the workspace keeps files on object storage, which ``capture`` does not copy,
 75 held (a release holds the database; the capture wrote nothing and is not a failure).
 ``restore-original`` follows the same codes: 3 means the restore ran (or was terminated by a signal), failed and removed what
 it had created. It adds 4: the tenant is restored and verified but its record could not be written; the record is the JSON
 on stdout, and ``record_written`` is false in it.
+A refusal with a stable word (``errors.NamedRefusalError``) also prints it as ``reason`` in JSON on stdout.
 A refusal is one line on stderr with the ``backup_pipeline:`` prefix the release and the
 alerts already match on, never a traceback.
 
@@ -26,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from deploy import s3_client
+from deploy.backup import watch
 from deploy.backup.bucket import DirectoryBucket
 from deploy.backup.capture import (
     CONTROL_PLANE_SOURCE,
@@ -38,7 +41,9 @@ from deploy.backup.capture import (
 )
 from deploy.backup.drill import run_drill
 from deploy.backup.dump import validate_db_name
-from deploy.backup.errors import BackupError, BackupHeldError, PurgeIncompleteError, TenantRetiredError, require
+from deploy.backup.errors import (
+    BackupError, BackupHeldError, NamedRefusalError, ObjectStorageUnsupportedError, PurgeIncompleteError, TenantRetiredError, require,
+)
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
 from deploy.backup.recover import fetch_artifact, key_census, latest_artifact, newest_of_kind
@@ -58,6 +63,7 @@ EXIT_OK = 0
 EXIT_REFUSED = 2
 EXIT_NOT_VERIFIED = 3
 EXIT_RECORD_UNWRITTEN = 4  # restore-original only: restored and verified, record not on disk
+EXIT_OBJECT_STORAGE = 5  # capture only: the workspace keeps files on object storage, which a capture does not copy
 EXIT_HELD = 75  # EX_TEMPFAIL: try again later
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
@@ -163,7 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(
     argv: Sequence[str] | None = None,
-    runner=subprocess.run,
+    runner=watch.run,
     tools: RestoreTools | None = None,
 ) -> int:
     """Run one subcommand; ``runner`` and ``tools`` are the seams the offline tests replace."""
@@ -191,6 +197,11 @@ def main(
     except BackupHeldError as error:
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return EXIT_HELD
+    except NamedRefusalError as error:
+        # The word is for a caller that reports it (the hourly run, the release); the line is for a reader.
+        _write_json({'status': 'refused', 'reason': error.CODE})
+        sys.stderr.write(f'backup_pipeline: {error}\n')
+        return EXIT_OBJECT_STORAGE if isinstance(error, ObjectStorageUnsupportedError) else EXIT_REFUSED
     except (BackupError, s3_client.StorageError) as error:
         # s3_client's message carries no credential; this line never adds one.
         sys.stderr.write(f'backup_pipeline: {error}\n')
@@ -357,6 +368,11 @@ def _store(args: argparse.Namespace, *, deleting: bool = False) -> ObjectStore:
 
 
 def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
+    with watch.ceiling():
+        return _capture(args, runner)
+
+
+def _capture(args: argparse.Namespace, runner) -> int:
     keyring = keyring_from_environment(os.environ)
     try:
         source = _capture_source(args)

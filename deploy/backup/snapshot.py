@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from deploy.backup import watch
 from deploy.backup.artifact import DATABASE_MEMBER, MANIFEST_NAME, sha256_file
 from deploy.backup.bucket import (
     BucketManifest,
@@ -42,17 +43,20 @@ from deploy.backup.bucket import (
 from deploy.backup.dump import (
     build_pg_dump_argv,
     build_pg_restore_table_argv,
+    build_psql_argv,
     copy_rows,
     pg_restore_beside,
+    psql_beside,
     run_checked,
     validate_db_name,
 )
+from deploy.backup.disk_space import WORKING_COPIES, require_free_storage, space_for
 from deploy.backup.errors import BackupError, require
 from deploy.backup.lock import database_lock
 from deploy.backup.manifest import CONSISTENCY_SNAPSHOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 # The snapshot has no recovery claim of its own: only a restore proves a copy restores.
 RECOVERY_READY = False
@@ -67,11 +71,19 @@ MODULE_COLUMNS = ('state',)
 MODULE_TRANSITION_STATES = frozenset({'to install', 'to upgrade', 'to remove'})
 
 
+def database_size_sql(db_name: str) -> str:
+    """The size of ``db_name`` on disk, asked from outside it: the server's own figure, which the tenant cannot state."""
+    return f"SELECT pg_catalog.pg_database_size('{validate_db_name(db_name)}')"
+
+
 class DatabaseTransport(Protocol):
-    """How a capture reaches the database: one dump, and one table read back out of it."""
+    """How a capture reaches the database: its size, one dump, and one table read back out of that dump."""
 
     def dump(self, db_name: str, target: Path) -> None:
         """Write the ``pg_dump -Fc --serializable-deferrable`` archive of ``db_name`` to ``target``."""
+
+    def database_bytes(self, db_name: str) -> int:
+        """The size of the live ``db_name`` on its server, by :func:`database_size_sql`; nothing in it is read."""
 
     def table_data(self, dump: Path, table: str, target: Path) -> None:
         """Write the ``pg_restore --data-only`` script of one table of ``dump`` to ``target``."""
@@ -81,8 +93,8 @@ class DatabaseTransport(Protocol):
 class HostPostgres:
     """The transport of a host that runs the PostgreSQL clients itself.
 
-    ``pg_restore`` is the one beside the configured ``pg_dump``, so the archive is read by
-    the version that wrote it and there is no second path to configure.
+    ``pg_restore`` and ``psql`` are the ones beside the configured ``pg_dump``, so the archive is read by
+    the version that wrote it and there is no other path to configure.
     """
 
     pg_dump: Path
@@ -101,6 +113,16 @@ class HostPostgres:
             pg_user=self.pg_user,
         )
         run_checked(self.runner, argv, 'pg_dump')
+
+    def database_bytes(self, db_name: str) -> int:
+        argv = build_psql_argv(
+            psql=str(psql_beside(self.pg_dump)),
+            sql=database_size_sql(db_name),
+            pg_host=self.pg_host,
+            pg_port=self.pg_port,
+            pg_user=self.pg_user,
+        )
+        return read_size(run_checked(self.runner, argv, 'psql').stdout)
 
     def table_data(self, dump: Path, table: str, target: Path) -> None:
         argv = build_pg_restore_table_argv(
@@ -170,11 +192,17 @@ def snapshot(
     require(not destination.exists(), 'the snapshot directory already exists; refusing to overwrite')
     transport = _transport(source, runner)
     with database_lock(database):
-        contents = _copy_with_retry(source, database, transport, destination)
+        database_bytes = transport.database_bytes(database)
+        watch.cover(database_bytes)
+        # The dump is compressed and leaves the indexes out, so it is smaller than the database.
+        require_free_storage(destination.parent, WORKING_COPIES * database_bytes)
+        contents, attachment_count = _copy_with_retry(source, database, transport, destination)
     payload = {
         'db_name': database,
         'database_sha256': sha256_file(destination / DATABASE_MEMBER),
         **contents.payload(),
+        'attachment_count': attachment_count,
+        'database_bytes': database_bytes,
         'consistency': CONSISTENCY_SNAPSHOT,
         'recovery_ready': RECOVERY_READY,
     }
@@ -194,12 +222,31 @@ def _transport(source: CaptureSource, runner: Callable[..., object]) -> Database
     return HostPostgres(source.pg_dump, runner, source.pg_host, source.pg_port, source.pg_user)
 
 
+def read_size(answer: str) -> int:
+    """The one whole number ``psql`` printed, or a refusal."""
+    value = answer.strip()
+    require(value.isascii() and value.isdigit(), 'the source did not report its size')
+    return int(value)
+
+
+def _require_object_room(references: Mapping[str, ObjectReference], dump: Path, directory: Path) -> None:
+    """Refuse a work disk that cannot hold the objects beside the dump, before the first of them is copied.
+
+    The sizes are the tenant's own rows, read out of the dump. Rows that state too much cost the tenant this capture; an
+    object larger than its row is not copied past that size.
+    """
+    dump_bytes = dump.stat().st_size
+    objects = space_for(sum(reference.size for reference in references.values()), len(references))
+    require_free_storage(directory, WORKING_COPIES * (dump_bytes + objects) - dump_bytes)
+    watch.cover(dump_bytes + objects)
+
+
 def _copy_with_retry(
     source: CaptureSource,
     database: str,
     transport: DatabaseTransport,
     destination: Path,
-) -> BucketManifest:
+) -> tuple[BucketManifest, int]:
     """One dump with every object it references, from as many fresh dumps as it takes."""
     shortfall: ReferencedObjectsError | None = None
     for _attempt in range(CAPTURE_ATTEMPTS):
@@ -218,13 +265,14 @@ def _copy_once(
     database: str,
     transport: DatabaseTransport,
     destination: Path,
-) -> BucketManifest:
+) -> tuple[BucketManifest, int]:
+    """The bucket half of one dump, and how many attachment rows that dump holds."""
     dump_path = destination / DATABASE_MEMBER
     transport.dump(database, dump_path)
     require(dump_path.is_file() and not dump_path.is_symlink(),
             'pg_dump failed; no success manifest written')
     if source.bucket is None:
-        return copy_out(None, {}, destination)
+        return copy_out(None, {}, destination), 0
     # The table scripts hold tenant rows in plaintext: they live beside the staging, in
     # the caller's private directory, and are gone before the objects are fetched.
     with tempfile.TemporaryDirectory(prefix='references-', dir=destination.parent) as scratch:
@@ -233,8 +281,9 @@ def _copy_once(
         _require_settled_modules(modules)
         attachments = Path(scratch) / f'{ATTACHMENT_TABLE}.sql'
         transport.table_data(dump_path, ATTACHMENT_TABLE, attachments)
-        references = _read_references(attachments, source.bucket)
-    return copy_out(source.bucket, references, destination)
+        references, attachment_count = _read_references(attachments, source.bucket)
+    _require_object_room(references, dump_path, destination.parent)
+    return copy_out(source.bucket, references, destination), attachment_count
 
 
 def _require_settled_modules(script: Path) -> None:
@@ -245,8 +294,8 @@ def _require_settled_modules(script: Path) -> None:
     require(stuck == 0, f'the dump holds {stuck} module(s) mid-transition: capture again once the change is done')
 
 
-def _read_references(script: Path, bucket: BucketSource) -> dict[str, ObjectReference]:
-    """Every object the dump's attachment rows name, with the SHA-1 and size the rows hold.
+def _read_references(script: Path, bucket: BucketSource) -> tuple[dict[str, ObjectReference], int]:
+    """Every object the dump's attachment rows name, with the SHA-1 and size the rows hold, and the count of all rows.
 
     A row stored in the database itself has no ``store_fname`` and names no object. Two
     rows may share one object, since Odoo stores identical bytes once, but never with two
@@ -254,7 +303,9 @@ def _read_references(script: Path, bucket: BucketSource) -> dict[str, ObjectRefe
     """
     require(script.is_file() and not script.is_symlink(), 'pg_restore wrote no attachment listing')
     references: dict[str, ObjectReference] = {}
+    attachment_count = 0
     for store_fname, checksum, file_size in copy_rows(script, ATTACHMENT_TABLE, ATTACHMENT_COLUMNS):
+        attachment_count += 1
         if store_fname is None:
             continue
         require(checksum is not None and file_size is not None and file_size.isascii() and file_size.isdigit(),
@@ -263,4 +314,4 @@ def _read_references(script: Path, bucket: BucketSource) -> dict[str, ObjectRefe
         key = bucket.reference_key(store_fname)
         require(references.setdefault(key, reference) == reference,
                 'the dump holds two attachments that name one object with different bytes')
-    return references
+    return references, attachment_count

@@ -17,6 +17,51 @@ class BackupError(Exception):
     """A check refused the run or a step failed; no success evidence was written."""
 
 
+class NamedRefusalError(BackupError):
+    """A refusal with a stable word of its own, ``CODE``, which a caller may report and an alert may carry."""
+
+    CODE: str
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or self.CODE)
+
+
+class BackupFormatError(NamedRefusalError):
+    """The manifest is of a format this release does not read: the artifact needs the release that wrote it."""
+
+    CODE = 'backup_format_retired'
+
+
+class StorageInsufficientError(NamedRefusalError):
+    """The disk has no room for the workspace."""
+
+    CODE = 'storage_insufficient'
+
+
+class StageStalledError(NamedRefusalError):
+    """A stage moved nothing for too long: it is stuck, whatever the size of the workspace."""
+
+    CODE = 'artifact_stalled'
+
+
+class StageCeilingError(NamedRefusalError):
+    """The job ran past the total time its size allows (``watch.ceiling_seconds``): it moves, but too slowly to finish."""
+
+    CODE = 'stage_ceiling'
+
+
+class CaptureLimitError(NamedRefusalError):
+    """A stage wrote more than the workspace holds."""
+
+    CODE = 'artifact_limit'
+
+
+class ObjectStorageUnsupportedError(NamedRefusalError):
+    """The workspace keeps files in its own bucket, which no capture copies: nothing on the host is at fault."""
+
+    CODE = 'object_storage_unsupported'
+
+
 class BackupHeldError(BackupError):
     """A release holds this database: the capture yields, writes nothing, and the next run captures it.
 

@@ -34,9 +34,10 @@ import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 
 from deploy import s3_client
+from deploy.backup import watch
 from deploy.backup.artifact import (
     CONTENTS_MEMBER,
     HASH_BLOCK_BYTES,
@@ -44,7 +45,7 @@ from deploy.backup.artifact import (
     sha256_bytes,
     sha256_file,
 )
-from deploy.backup.errors import BackupError, require
+from deploy.backup.errors import BackupError, ObjectStorageUnsupportedError, require
 from deploy.backup.manifest import SHA256_RE, is_non_negative_int, require_half_digest
 
 if TYPE_CHECKING:
@@ -108,8 +109,8 @@ class BucketSource(Protocol):
     def reference_key(self, store_fname: str) -> str:
         """The object key an attachment's ``store_fname`` names here, or a refusal."""
 
-    def get_files(self, keys: Sequence[str], root: Path) -> None:
-        """Copy each named object that exists to ``root/<key>``; an absent one is left absent."""
+    def get_files(self, sizes: Mapping[str, int], root: Path) -> None:
+        """Copy each object ``sizes`` names, with the bytes its row states, to ``root/<key>``; an absent one is left absent."""
 
     def get_file(self, key: str, target: Path) -> None: ...
 
@@ -154,8 +155,8 @@ class DirectoryBucket:
     def reference_key(self, store_fname: str) -> str:
         return filestore_reference_key(store_fname)
 
-    def get_files(self, keys: Sequence[str], root: Path) -> None:
-        for key in keys:
+    def get_files(self, sizes: Mapping[str, int], root: Path) -> None:
+        for key in sizes:
             parts = object_key_parts(key)
             descriptor = _open_object(self._root, parts)
             if descriptor is None:
@@ -163,7 +164,8 @@ class DirectoryBucket:
             target = root.joinpath(*parts)
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with os.fdopen(descriptor, 'rb') as incoming, target.open('xb') as outgoing:
-                shutil.copyfileobj(incoming, outgoing)
+                # One byte past the stated size is enough for the comparison that follows to find it altered.
+                _copy_at_most(incoming, outgoing, sizes[key] + 1)
 
     def get_file(self, key: str, target: Path) -> None:
         shutil.copyfile(self._path(key), target)
@@ -205,8 +207,8 @@ class S3BucketSource:
     def reference_key(self, store_fname: str) -> str:
         return bucket_reference_key(store_fname)
 
-    def get_files(self, keys: Sequence[str], root: Path) -> None:
-        for key in keys:
+    def get_files(self, sizes: Mapping[str, int], root: Path) -> None:
+        for key in sizes:
             target = root.joinpath(*object_key_parts(key))
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:
@@ -228,6 +230,13 @@ class S3BucketSource:
             self._store.put(key, b'')
             return
         self._store.put_file(key, source)
+
+
+def _copy_at_most(incoming: BinaryIO, outgoing: BinaryIO, limit: int) -> None:
+    while limit > 0 and (block := incoming.read(min(HASH_BLOCK_BYTES, limit))):
+        outgoing.write(block)
+        limit -= len(block)
+        watch.moved()
 
 
 def require_object_key(key: str) -> str:
@@ -265,8 +274,9 @@ def _has_control_character(key: str) -> bool:
 
 def filestore_reference_key(store_fname: str) -> str:
     """The key of an attachment stored in a filestore: its ``store_fname`` as it is."""
-    require(isinstance(store_fname, str) and BUCKET_REFERENCE_SEPARATOR not in store_fname,
-            'an attachment of this filestore names a bucket object: one source holds one shape')
+    require(isinstance(store_fname, str), 'an attachment reference must be text')
+    if BUCKET_REFERENCE_SEPARATOR in store_fname:
+        raise ObjectStorageUnsupportedError('the workspace keeps files on object storage, which a capture does not copy')
     return require_object_key(store_fname)
 
 
@@ -466,7 +476,7 @@ def copy_out(
     objects_root = destination / OBJECTS_DIRECTORY
     objects_root.mkdir(mode=0o700)
     if expected:
-        _get_files(source, [meta.key for meta in expected], objects_root)
+        _get_files(source, {meta.key: meta.size for meta in expected}, objects_root)
     missing = altered = 0
     for meta in expected:
         target = objects_root.joinpath(*meta.key.split('/'))
@@ -492,6 +502,7 @@ def sha1_file(path: Path) -> str:
     with path.open('rb') as handle:
         while block := handle.read(HASH_BLOCK_BYTES):
             digest.update(block)
+            watch.moved()
     return digest.hexdigest()
 
 
@@ -590,9 +601,9 @@ def populate(source_root: Path, target: BucketSource, expected_sha256: str) -> N
             readback.unlink()
 
 
-def _get_files(source: BucketSource, keys: Sequence[str], root: Path) -> None:
+def _get_files(source: BucketSource, sizes: Mapping[str, int], root: Path) -> None:
     try:
-        source.get_files(keys, root)
+        source.get_files(sizes, root)
     except (s3_client.StorageError, OSError) as error:
         raise BackupError(f'the referenced objects could not be read: {type(error).__name__}') from None
 

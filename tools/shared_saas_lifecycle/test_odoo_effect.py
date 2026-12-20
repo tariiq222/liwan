@@ -508,7 +508,7 @@ class RuntimeWriterCodeTests(unittest.TestCase):
     PROJECT = 'liwan-shared-test'
 
     def test_codes_cross_the_boundary_by_name(self):
-        for code in ('runtime_writer_present', 'runtime_writer_after_effect'):
+        for code in ('runtime_writer_present', 'runtime_writer_after_effect', 'artifact_limit', 'archive_limit'):
             self.assertEqual(odoo_effect.classify_error(odoo_effect.EffectError(code)), code)
         self.assertEqual(odoo_effect.classify_error(odoo_effect.EffectError('anything_else')), 'shared_effect_unverified')
 

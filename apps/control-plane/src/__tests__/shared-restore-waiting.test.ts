@@ -206,6 +206,21 @@ describe.skipIf(!url)('shared restore waiting for commercial reconciliation', ()
       receipt: { operation: 'restore', status: 'verified' } })
   })
 
+  it.each([
+    ['restore_target_unverified', 'restore_target_unverified'],
+    ['column "secret_name" of relation "x" does not exist', 'unrecognized_error'],
+  ])('names the code that quarantined a restored target in the audit and the log: %s', async (message, code) => {
+    const f = await fixture(true)
+    f.adapter.observeRestoreSubscription = async () => { throw Error(message) }
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await runSharedJob(pool, f.id, f.adapter)).toMatchObject({ state: 'needs_intervention' })
+      expect(log.mock.calls).toEqual([['[shared-worker] job %s quarantined: %s', f.id, code]])
+    } finally { log.mockRestore() }
+    expect((await pool.query("SELECT actor,action,reason FROM audit_events WHERE subject=$1", [f.id])).rows)
+      .toEqual([{ actor: 'shared-worker', action: 'operation.restore.needs_intervention', reason: code }])
+  })
+
   it('quarantines continued mismatch after the exact commercial repair was verified', async () => {
     const f = await fixture(true)
     await runSharedJob(pool, f.id, f.adapter)
@@ -214,6 +229,16 @@ describe.skipIf(!url)('shared restore waiting for commercial reconciliation', ()
       target_revision_id: f.applied, observed_entitlement_digest: 'c'.repeat(64) })
     await runSharedJob(pool, repair.id, f.adapter)
     expect(await runSharedJob(pool, f.id, f.adapter)).toMatchObject({ state: 'needs_intervention', reason: 'commercial_reconcile_failed' })
+    expect((await pool.query("SELECT reason FROM audit_events WHERE subject=$1 AND action='operation.restore.needs_intervention'", [f.id])).rows).toEqual([{ reason: 'commercial_reconcile_failed' }])
+  })
+
+  it('names the code that quarantined the commercial repair of a restored target', async () => {
+    const f = await fixture(true)
+    await runSharedJob(pool, f.id, f.adapter)
+    const repair = (await pool.query("SELECT id FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'operation'='reconfigure'", [f.tenant])).rows[0]
+    f.adapter.subscriptionRunner = async () => { throw Error('restore_target_unverified') }
+    await expect(runSharedJob(pool, repair.id, f.adapter)).rejects.toThrow('restore_target_unverified')
+    expect((await pool.query("SELECT reason FROM audit_events WHERE subject=$1 AND action='operation.tenant.entitle.needs_intervention'", [repair.id])).rows).toEqual([{ reason: 'restore_target_unverified' }])
   })
 
   it('never substitutes a source observer when isolated commercial observation is unavailable', async()=>{

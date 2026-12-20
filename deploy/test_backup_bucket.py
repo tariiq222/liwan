@@ -252,7 +252,7 @@ class TestCopyOut(BucketCase):
     def test_an_object_the_source_returned_unasked_is_refused(self):
         class Generous(MemoryBucket):
             def get_files(self, keys, root):
-                super().get_files([*keys, 'zz/extra'], root)
+                super().get_files({**keys, 'zz/extra': 0}, root)
 
         source = Generous({'ab/cdef': b'attachment', 'zz/extra': b'unreferenced'})
         destination = self.destination()
@@ -326,10 +326,18 @@ class TestDirectoryBucketRead(BucketCase):
     def test_it_copies_the_named_objects_and_leaves_an_absent_one_absent(self):
         root = self.store({'ab/cdef': b'attachment', 'zz/orphan': b'unreferenced'})
         target = self.destination('objects')
-        bucket.DirectoryBucket(root).get_files(['ab/cdef', 'cd/absent'], target)
+        bucket.DirectoryBucket(root).get_files({'ab/cdef': 1024, 'cd/absent': 1}, target)
         self.assertEqual(sorted(path.relative_to(target).as_posix() for path in target.rglob('*') if path.is_file()),
                          ['ab/cdef'])
         self.assertEqual((target / 'ab' / 'cdef').read_bytes(), b'attachment')
+
+    def test_a_file_larger_than_its_row_is_not_copied_past_the_stated_size(self):
+        root = self.store({'ab/cdef': bytes(4096)})
+        destination = self.destination()
+        with self.assertRaises(ReferencedObjectsError) as refused:
+            bucket.copy_out(bucket.DirectoryBucket(root), {'ab/cdef': ObjectReference(sha1=hashlib.sha1(bytes(4096)).hexdigest(), size=10)}, destination)
+        self.assertEqual(refused.exception.altered, 1)
+        self.assertEqual((destination / 'objects' / 'ab' / 'cdef').stat().st_size, 11)
 
     def test_a_link_at_the_object_or_at_a_parent_is_not_an_object_it_holds(self):
         root = self.store({'ab/cdef': b'attachment'})
@@ -339,7 +347,7 @@ class TestDirectoryBucketRead(BucketCase):
         (root / 'ab' / 'link').symlink_to(outside / 'secret')
         (root / 'cd').symlink_to(outside)
         target = self.destination('objects')
-        bucket.DirectoryBucket(root).get_files(['ab/link', 'cd/secret', 'ab'], target)
+        bucket.DirectoryBucket(root).get_files({'ab/link': 1024, 'cd/secret': 1024, 'ab': 1024}, target)
         self.assertEqual([path for path in target.rglob('*') if path.is_file()], [])
 
     def test_a_linked_object_is_counted_missing_by_the_copy(self):
@@ -696,7 +704,7 @@ class TestS3BucketSourceAndVerify(BucketCase):
             cmd = ' '.join(argv)
             if 'ir_module_module' in cmd and 'installed' in cmd:
                 return SimpleNamespace(returncode=0, stdout='liwan_core\nliwan_platform\n', stderr='')
-            if 'ir_module_module' in cmd:
+            if 'ir_module_module' in cmd or verify.SQL_POWERFUL_ROLES in argv:
                 return SimpleNamespace(returncode=0, stdout='0\n', stderr='')
             if 'ir_attachment' in cmd:
                 return SimpleNamespace(returncode=0, stdout='tenant_s3://ab/cdef\n', stderr='')

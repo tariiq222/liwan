@@ -882,6 +882,9 @@ below. Each one ends the run with `RESULT: rolled back backup_failed`; the job l
 | store | `LIWAN_RELEASE_BACKUP_STORE_ROOT`: a directory path, created if absent; the release passes it as `--store-root` and the encrypted copy stays on the host's filesystem. Without it the pipeline uses a bucket and reads `LIWAN_BACKUP_S3_ENDPOINT`, `LIWAN_BACKUP_S3_REGION`, `LIWAN_BACKUP_S3_BUCKET`, `LIWAN_BACKUP_S3_ACCESS_KEY` and `LIWAN_BACKUP_S3_SECRET_KEY` from this file. The store root is optional only when all five S3 keys are present | `backup_pipeline: LIWAN_BACKUP_S3_ENDPOINT is required` (the first missing S3 key is named) |
 | `LIWAN_RELEASE_PG_DUMP` | the real binary, for example `/usr/lib/postgresql/16/bin/pg_dump`, not `/usr/bin/pg_dump`. On Debian and Ubuntu the latter is a symlink to `/usr/share/postgresql-common/pg_wrapper`; the release resolves the symlink and so runs the wrapper under its own name, which exits 1. Check with `readlink -f` that the configured path is its own target | the captures run `pg_dump` themselves, through `python3 -B -m deploy.backup capture`: a wrong path exits 2, and the job log holds only `backup_pipeline: pg_dump is not an existing file`; a `pg_dump` that fails reports only `backup_pipeline: pg_dump failed with exit code 1`. A capture runs `pg_dump` with captured output and discards it, so neither `pg_dump failed; no success manifest written` nor `pg_dump`'s own stderr reaches the job log |
 
+A tenant that keeps files on object storage ends the run with `RESULT: rolled back object_storage_unsupported` instead: no capture
+copies a bucket yet, so nothing on the host is at fault and a second run ends the same way.
+
 After a failed run the same commit is answered `nothing to do: <commit> failed before (...)` until `release.py rollback` clears
 `failed.json` (see Result and exit code and State); then run the job again.
 

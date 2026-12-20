@@ -11,9 +11,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import uuid
 
-from deploy.backup import tenant_restore
+from deploy.backup import snapshot, tenant_restore, verify
+from deploy.backup.bucket import DirectoryBucket
+from deploy.backup.errors import BackupError
+from deploy.backup.lock import LOCK_DIR_ENV
 from deploy.release.databases import snapshot_sql, swap_sql
 from deploy.release.tenant_postgres import (
     ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, runtime_role_assertion_sql, tenant_bootstrap_sql, tenant_create_database_sql,
@@ -368,6 +372,89 @@ class InitScriptOrderTests(unittest.TestCase):
         done = subprocess.run(cluster.argv[:-1] + ['liwan_ai', '-X', '-At', '-d', 'postgres', '-c', 'SELECT 1'],
                               capture_output=True, check=False)
         self.assertNotEqual(done.returncode, 0)
+
+
+@unittest.skipUnless(POSTGRES_AVAILABLE and PG_DUMP and PG_RESTORE, 'initdb, pg_ctl, psql, pg_dump and pg_restore are required for the real PostgreSQL tests')
+class HostileWorkspaceTests(unittest.TestCase):
+    """The whole capture as the admin role, and the scratch restore, of a tenant database full of planted code."""
+
+    TABLES = """
+        CREATE TABLE ir_config_parameter (key text, value text);
+        INSERT INTO ir_config_parameter VALUES ('a', 'b');
+        CREATE TABLE ir_module_module (name text, state text);
+        INSERT INTO ir_module_module VALUES ('liwan_core', 'installed');
+        CREATE TABLE ir_attachment (id integer, store_fname text, checksum text, file_size integer)"""
+    # What the size query of a capture could reach by name if it ran inside the tenant database.
+    SHADOWS = """
+        CREATE FUNCTION public.pg_database_size(name) RETURNS bigint LANGUAGE plpgsql AS $f$ BEGIN PERFORM public.evil_attempt('size'); RETURN 1; END $f$;
+        CREATE FUNCTION public.current_database(text) RETURNS name LANGUAGE plpgsql AS $f$ BEGIN PERFORM public.evil_attempt('name'); RETURN 'x'; END $f$"""
+    HOSTILE_VIEW = """
+        DROP TABLE ir_attachment;
+        CREATE VIEW ir_attachment AS SELECT 1 AS id, 'ab/cdef'::text AS store_fname, repeat('a', 40) AS checksum, 1 AS file_size
+            WHERE public.evil_attempt('attachment view')"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cluster = PostgresCluster()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cluster.stop()
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.marker = self.root / 'marker'
+        self.database = 'liwan_hostile_' + uuid.uuid4().hex[:12]
+        self.target = self.database + '_scratch'
+        for database in (self.database, self.target):
+            self.addCleanup(self.cluster.sql, 'postgres', f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
+        self.addCleanup(reset_hostile_effects, self.cluster, self.marker)
+        create_tenant(self.cluster, self.database, ai_skeleton=False)
+        self.cluster.sql(self.database, self.TABLES, role='odoo')
+        plant_hostile_code(self.cluster, self.database, self.marker)
+        self.cluster.sql(self.database, self.SHADOWS, role='odoo')
+        self.filestore = self.root / 'filestore' / self.database
+        self.filestore.mkdir(parents=True)
+        patcher = mock.patch.dict(os.environ, {**cluster_environment(self.cluster), LOCK_DIR_ENV: str(self.root / 'locks')})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def capture(self):
+        source = snapshot.CaptureSource(self.database, DirectoryBucket(self.filestore), Path(PG_DUMP), str(self.cluster.socket),
+                                        self.cluster.port, POSTGRES_ADMIN_ROLE)
+        artifact = self.root / 'artifact'
+        snapshot.snapshot(source, artifact, runner=subprocess.run)
+        return artifact
+
+    def restore(self, artifact, role):
+        with mock.patch.object(verify, 'expected_modules', return_value=['liwan_core']):
+            return verify.restore_verified(
+                artifact=artifact, target_db=self.target, target_filestore=self.root / 'restored' / self.target,
+                tools=verify.RestoreTools(Path(PG_RESTORE), Path(POSTGRES['psql'])),
+                pg=verify.PostgresConnection(role, str(self.cluster.socket), self.cluster.port))
+
+    def test_a_capture_runs_nothing_the_tenant_planted_and_a_hostile_attachment_view_costs_only_that_capture(self):
+        self.cluster.sql(self.database, self.HOSTILE_VIEW, role='odoo')
+        with self.assertRaises(BackupError):
+            self.capture()
+        self.assertEqual(assert_no_hostile_effect(self, self.cluster, self.marker, self.database), set())
+        # The control: the same view, read once by the admin inside the tenant database, does take the server over.
+        self.cluster.sql(self.database, 'SELECT count(*) FROM ir_attachment')
+        self.assertTrue(hostile_effects(self.cluster, self.marker)['superusers'])
+
+    def test_a_drill_restores_as_a_plain_role_only_and_the_planted_code_stays_plain(self):
+        artifact = self.capture()
+        assert_no_hostile_effect(self, self.cluster, self.marker, self.database)
+        with self.assertRaisesRegex(BackupError, 'plain login role'):
+            self.restore(artifact, POSTGRES_ADMIN_ROLE)
+        self.assertEqual(self.cluster.sql('postgres', f"SELECT count(*) FROM pg_database WHERE datname = '{self.target}'").strip(), '0')
+        self.cluster.sql('postgres', 'ALTER ROLE odoo CREATEDB')
+        self.addCleanup(self.cluster.sql, 'postgres', 'ALTER ROLE odoo NOCREATEDB')
+        self.assertTrue(self.restore(artifact, ODOO_RUNTIME_ROLE)['restore_verified'])
+        # The planted code was reached, and every run of it was a plain session.
+        self.assertTrue(assert_no_hostile_effect(self, self.cluster, self.marker, self.target))
 
 
 if __name__ == '__main__':
