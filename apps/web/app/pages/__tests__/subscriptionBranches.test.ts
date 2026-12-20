@@ -26,7 +26,7 @@ describe('the room of the places an agreement gives', () => {
 describe('the subscription branches pages', () => {
   const list = read('app/pages/subscription/branches.vue'), row = read('app/components/subscription/BranchSummary.vue'), created = read('app/pages/subscription/branches/new.vue')
   it('offers the add while there is room, and the request to sales when there is none', () => {
-    expect(list).toContain('v-if="canManage && room > 0" to="/subscription/branches/new"')
+    expect(list).toContain('v-if="canManageBranches && room > 0" to="/subscription/branches/new"')
     expect(list).toContain('v-else-if="canRequest" :to="requestTo"')
     expect(row).toContain("t('subscription.branches.room'")
     expect(created).toContain('room === 0'); expect(created).toContain('names.length < room')
@@ -122,20 +122,30 @@ function session(options: { places: number; used: number; lostAnswers: number })
   return { api, calls, orders, navigateTo: vi.fn(), changedElsewhere: () => { revision += 2 } }
 }
 /** A page's own script, loaded in that session. */
-async function load(file: string, { api, navigateTo }: ReturnType<typeof session>) {
+async function load(file: string, { api, navigateTo }: ReturnType<typeof session>, user = { canManageBranches: true, rootCompany: true }) {
   const filename = resolve(root, file)
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'branch-page' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const bindings = {
     ...subscriptionUtils, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}], ref: Vue.ref, computed: Vue.computed, definePageMeta: () => {}, navigateTo,
     useI18n: () => ({ t: (key: string) => key }), useSubscriptionApi: () => api, useHydrated: () => Vue.ref(true),
-    useCustomerCapabilities: () => ({ can: () => true, canRequest: Vue.ref(true), rootCompany: Vue.ref(true) }),
+    useCustomerCapabilities: () => ({ can: () => true, canRequest: Vue.ref(true), rootCompany: Vue.ref(user.rootCompany), canManageBranches: Vue.ref(user.canManageBranches) }),
     useAsyncData: async (_key: string, read: () => Promise<unknown>) => ({ data: Vue.ref(await read()), error: Vue.ref(null), pending: Vue.ref(false), refresh: async () => {} }),
   }
   const code = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
   return await new Function(...Object.keys(bindings), code)(...Object.values(bindings)).setup({}, { expose: () => {} })
 }
 const LIST_PAGE = 'app/pages/subscription/branches.vue', ADD_PAGE = 'app/pages/subscription/branches/new.vue'
+describe('the branch pages without the right to change branches', () => {
+  it.each([['a manager of a branch company', false], ['a root company user who does not manage the subscription', true]])('%s: no change is sent, and the add page says why', async (_name, rootCompany) => {
+    const browser = session({ places: 2, used: 1, lostAnswers: 0 }), user = { canManageBranches: false, rootCompany }
+    const add = await load(ADD_PAGE, browser, user), list = await load(LIST_PAGE, browser, user)
+    expect(add.allowed.value).toBe(false); expect(add.rootRequired.value).toBe(!rootCompany); expect(list.canManageBranches.value).toBe(false)
+    add.names.value = ['Jeddah']; await add.create()
+    for (const kind of ['archive', 'restore']) { list.changing.value = { kind, branch: { id: 'b-1', name: 'Jeddah' } }; await list.apply() }
+    expect(browser.calls).toEqual([])
+  })
+})
 describe('a branch change sent again after its answer was lost', () => {
   it('adds the last place once: the same key and names on the newer revision answer with the first order', async () => {
     const browser = session({ places: 1, used: 0, lostAnswers: 1 }), { calls, orders, navigateTo } = browser

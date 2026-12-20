@@ -181,7 +181,7 @@ describe('the pay page opened', () => {
     expect(page.api.startCardPayment).not.toHaveBeenCalled()
   })
   it('a branch session is sent to the root company, not told to ask an administrator', async () => {
-    const page = await mountPage({ capabilities: ['subscription.read', 'branches.manage'], rootCompany: false })
+    const page = await mountPage({ capabilities: ['subscription.read'], rootCompany: false })
     const html = await page.html()
     expect(html).toContain('data-testid="pay-root-company-required"')
     expect(html).not.toContain('data-testid="pay-no-permission"')

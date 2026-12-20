@@ -15,10 +15,10 @@ describe('the company kind of a session', () => {
 describe('the commercial capabilities of a session', () => {
   const admin = { capabilities: ['settings.branding.manage', 'settings.company.vat.manage'] }
 
-  it('keeps every write for the root company and the reads and branch quoting elsewhere', () => {
+  it('keeps every write for the root company and only the reads elsewhere', () => {
     expect(sessionCustomerCapabilities({ ...admin, is_root_company: true })).toEqual(['subscription.read', 'subscription.manage', 'branches.manage', 'billing.read', 'tenant.delete'])
-    expect(sessionCustomerCapabilities({ ...admin, is_root_company: false })).toEqual(['subscription.read', 'branches.manage', 'billing.read'])
-    expect(sessionCustomerCapabilities(admin)).toEqual(['subscription.read', 'branches.manage', 'billing.read'])
+    expect(sessionCustomerCapabilities({ ...admin, is_root_company: false })).toEqual(['subscription.read', 'billing.read'])
+    expect(sessionCustomerCapabilities(admin)).toEqual(['subscription.read', 'billing.read'])
   })
 
   it('gives a settings reader the plan read only, and a read-only account no write', () => {

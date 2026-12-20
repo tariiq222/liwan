@@ -20,17 +20,22 @@ describe('useCustomerCapabilities and workspace deletion', () => {
   it('keeps tenant.delete for the root company', () => {
     expect(withMe({ ...admin, is_root_company: true }).can('tenant.delete')).toBe(true)
   })
-  it('drops the root company writes in a branch, keeping reads and branch quoting', () => {
+  it('drops the root company writes in a branch, keeping the reads', () => {
     const { can } = withMe({ ...admin, is_root_company: false })
     expect(can('tenant.delete')).toBe(false)
     expect(can('subscription.manage')).toBe(false)
-    expect(can('branches.manage')).toBe(true)
+    expect(can('branches.manage')).toBe(false)
     expect(can('subscription.read')).toBe(true)
   })
   it('treats a session that never states the flag as a branch, as the contract default does', () => {
     const { can } = withMe(admin)
     expect(can('subscription.manage')).toBe(false)
-    expect(can('branches.manage')).toBe(true)
+    expect(can('branches.manage')).toBe(false)
+  })
+  it('gives the branch changes to the root company\'s manager alone', () => {
+    expect(withMe({ ...admin, is_root_company: true }).canManageBranches.value).toBe(true)
+    for (const me of [{ ...admin, is_root_company: false }, { ...admin, is_root_company: true, read_only: true }, { ...admin, is_root_company: true, platform: { read_only: true } }, { capabilities: ['access.users.read'], is_root_company: true }])
+      expect(withMe(me).canManageBranches.value).toBe(false)
   })
   it('still drops the write capabilities for a read-only account', () => {
     const { can } = withMe({ ...admin, read_only: true })

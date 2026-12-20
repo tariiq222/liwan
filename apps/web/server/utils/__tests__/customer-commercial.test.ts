@@ -53,8 +53,8 @@ describe('capability mapping', () => {
 
 describe('customer commercial BFF', () => {
   it.each([
-    { method: 'GET', path: 'invoices', needs: 'billing.read' },
-    { method: 'POST', path: 'orders/abc/payment-attempts', needs: 'subscription.manage' },
+    { method: 'GET', path: 'invoices', needs: ['billing.read'] },
+    { method: 'POST', path: 'orders/abc/payment-attempts', needs: ['subscription.manage'] },
   ])('forwards $method $path with its server-owned capability', async ({ method, path, needs }) => {
     expect(customerRoute(method, path)).toEqual({ upstream: `/v1/customer/${path}`, needs })
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body: method === 'POST' ? '{}' : undefined })
@@ -164,37 +164,37 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('GET', 'subscription')?.upstream).toBe('/v1/customer/subscription')
     // The change page and its live preview are gone: a tenant asks for a change, it never prices one.
     expect(customerRoute('POST', 'preview')).toBeNull()
-    expect(customerRoute('POST', 'change-request')).toEqual({ upstream: '/v1/customer/change-request', needs: 'subscription.manage', readOnlyOk: true })
+    expect(customerRoute('POST', 'change-request')).toEqual({ upstream: '/v1/customer/change-request', needs: ['subscription.manage'], readOnlyOk: true })
     expect(customerRoute('GET', 'change-request')).toBeNull()
     expect(customerRoute('POST', 'change-request/1')).toBeNull()
     // A trial is the vendor's: sales starts, extends and reopens it, so no trial route is the customer's.
     for (const rest of ['trial', 'trial/activation', 'trial/convert', 'trial/retry', 'trial/end-preview']) for (const method of ['GET', 'POST']) expect(customerRoute(method, rest), `${method} ${rest}`).toBeNull()
-    expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toBe('subscription.manage')
-    expect(customerRoute('POST', 'orders/abc/cancel')?.needs).toBe('subscription.manage')
+    expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toEqual(['subscription.manage'])
+    expect(customerRoute('POST', 'orders/abc/cancel')?.needs).toEqual(['subscription.manage'])
     expect(customerRoute('GET', 'orders/abc/cancel')).toBeNull()
-    expect(customerRoute('GET', 'payment-methods')).toEqual({ upstream: '/v1/customer/payment-methods', needs: 'billing.read' })
-    expect(customerRoute('POST', 'payment-methods/abc/remove')).toEqual({ upstream: '/v1/customer/payment-methods/abc/remove', needs: 'subscription.manage' })
+    expect(customerRoute('GET', 'payment-methods')).toEqual({ upstream: '/v1/customer/payment-methods', needs: ['billing.read'] })
+    expect(customerRoute('POST', 'payment-methods/abc/remove')).toEqual({ upstream: '/v1/customer/payment-methods/abc/remove', needs: ['subscription.manage'] })
     expect(customerRoute('GET', 'payment-methods/abc/remove')).toBeNull()
     expect(customerRoute('POST', 'payment-methods')).toBeNull()
     expect(customerRoute('POST', 'payment-methods/abc')).toBeNull()
-    expect(customerRoute('GET', 'orders/abc')).toEqual({ upstream: '/v1/customer/orders/abc', needs: 'subscription.read' })
+    expect(customerRoute('GET', 'orders/abc')).toEqual({ upstream: '/v1/customer/orders/abc', needs: ['subscription.read'] })
     expect(customerRoute('POST', 'orders/abc')).toBeNull()
     expect(customerRoute('GET', 'orders/abc/payment-attempts')).toBeNull()
-    expect(customerRoute('GET', 'invoices/inv-1')?.needs).toBe('billing.read')
+    expect(customerRoute('GET', 'invoices/inv-1')?.needs).toEqual(['billing.read'])
     // A2: a customer's own transfer instructions, under the same capability as the invoice read itself.
-    expect(customerRoute('POST', 'invoices/inv-1/bank-transfer-claim')).toEqual({ upstream: '/v1/customer/invoices/inv-1/bank-transfer-claim', needs: 'subscription.manage' })
+    expect(customerRoute('POST', 'invoices/inv-1/bank-transfer-claim')).toEqual({ upstream: '/v1/customer/invoices/inv-1/bank-transfer-claim', needs: ['subscription.manage'] })
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfer-claim')).toBeNull()
-    expect(customerRoute('GET', 'invoices/inv-1/bank-transfer')).toEqual({ upstream: '/v1/customer/invoices/inv-1/bank-transfer', needs: 'billing.read' })
+    expect(customerRoute('GET', 'invoices/inv-1/bank-transfer')).toEqual({ upstream: '/v1/customer/invoices/inv-1/bank-transfer', needs: ['billing.read'] })
     expect(customerRoute('POST', 'invoices/inv-1/bank-transfer')).toBeNull()
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfers')).toBeNull()
     // 'invoices/bank-transfer' is indistinguishable from an invoice id named bank-transfer, and answers 404 upstream.
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfer/x')).toBeNull()
     // A customer changes the branches its agreement covers; the control plane refuses a place beyond it (403 self_change_disabled).
-    expect(customerRoute('POST', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: 'branches.manage' })
-    expect(customerRoute('GET', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: 'subscription.read' })
+    expect(customerRoute('POST', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: ['branches.manage', 'subscription.manage'] })
+    expect(customerRoute('GET', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: ['subscription.read'] })
     // The AI top-up is read and ordered by whoever manages the subscription; its order is then paid or cancelled through the order routes.
-    expect(customerRoute('GET', 'ai-topups')).toEqual({ upstream: '/v1/customer/ai-topups', needs: 'subscription.manage' })
-    expect(customerRoute('POST', 'ai-topups')).toEqual({ upstream: '/v1/customer/ai-topups', needs: 'subscription.manage' })
+    expect(customerRoute('GET', 'ai-topups')).toEqual({ upstream: '/v1/customer/ai-topups', needs: ['subscription.manage'] })
+    expect(customerRoute('POST', 'ai-topups')).toEqual({ upstream: '/v1/customer/ai-topups', needs: ['subscription.manage'] })
     // The quote flow is gone: no catalog, no quote, no order placed from a quote, no branch quote.
     for (const [method, rest] of [['GET', 'catalog'], ['POST', 'quotes'], ['POST', 'orders'], ['POST', 'branch-quotes']] as const) expect(customerRoute(method, rest), `${method} ${rest}`).toBeNull()
     // Only the request for a change is open to a read-only account.
@@ -567,6 +567,10 @@ describe('root company only: workspace deletion and subscription writes', () => 
     ['POST', 'subscription/cancel', '{}'],
     ['POST', 'auto-renew', '{"enabled":false}'],
     ['POST', 'change-request', '{"topics":["apps"]}'],
+    ['POST', 'ai-topups', '{"amount_minor":5000}'],
+    ['POST', 'branches', '{"add":[{"name":"x"}]}'],
+    ['POST', 'branches', '{"archive":["b1"]}'],
+    ['POST', 'branches', '{"restore":["b1"]}'],
   ] as const)('refuses a branch session on %s %s before anything reaches the control plane', async (method, rest, body) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
     vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
@@ -585,19 +589,12 @@ describe('root company only: workspace deletion and subscription writes', () => 
     expect(deletion).toHaveBeenCalledOnce()
   })
 
-  it('still lets a branch session change its own branches, which buys nothing', async () => {
-    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branches', body: '{"add":[{"name":"x"}]}' })
-    vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
-    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
-    expect(raw).toHaveBeenCalledOnce()
-  })
-
   it('keeps the refusal of a branch change beyond the agreement, and refuses a read-only account the change', async () => {
     const refused = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branches', body: '{"add":[{"name":"x"}]}' })
     refused.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: 'self_change_disabled', message: 'x' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'self_change_disabled' } })
     const readOnly = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branches', body: '{"add":[{"name":"x"}]}' })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...branch(ADMIN), read_only: true })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(ADMIN), read_only: true })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
     expect(readOnly).not.toHaveBeenCalled()
   })

@@ -238,6 +238,11 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       const { topup } = await subscribed()
       await expect(topup(over)).rejects.toMatchObject({ name: 'ZodError' })
     })
+    it('refuses whoever does not manage the subscription', async () => {
+      const { id, sub } = await subscribed()
+      const principal = { actor_id: '9', kind: 'customer', customer_id: id, tenant_id: sub.tenant_id, capabilities: ['subscription.read', 'branches.manage'] } as unknown as Principal
+      await expect(orderTopup(pool, principal, { amount_minor: 5000, expected_subscription_revision: sub.revision, idempotency_key: randomUUID() })).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    })
     it('refuses a customer with nothing applied', async () => {
       const id = await customer()
       const principal = { actor_id: '9', kind: 'customer', customer_id: id, tenant_id: null, capabilities: ['subscription.manage'] } as unknown as Principal

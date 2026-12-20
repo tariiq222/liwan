@@ -3,6 +3,7 @@ import { aiTopupRequestSchema, branchChangeRequestSchema, riyadhDate, type Appli
 import { sealEntitlement } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
 import { resolveTopupAmount } from './ai-topup.js'
+import { requireCapability } from './authorization.js'
 import { assertBranchesChangeable, assertWithinPlaces, branchPlaces, deliveredPlaces, liveBranchesAfter } from './branches.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import { acceptOrderOn, assertOrderable, findReplay, type OrderRequest } from './orders.js'
@@ -11,7 +12,8 @@ import { chargeOnApplied } from './stored-charge.js'
 
 /**
  * The only orders a customer places itself: its branches inside the places its agreement gives, which cost nothing, and an AI balance. Both stand on the
- * applied configuration, read under the lock the order holds, so neither moves what was bought, the terms or any price.
+ * applied configuration, read under the lock the order holds, so neither moves what was bought, the terms or any price. Who may place each is asked here,
+ * before its body is read, so no route can leave it out.
  */
 type Ground = { subscription: { id: string; customer_id: string; revision: number; applied_revision_id: string }; applied: AppliedConfiguration & Record<string, unknown>; period: { start: string; end: string }; effective: string }
 
@@ -49,6 +51,8 @@ function targetOnApplied({ applied, period }: Ground): ChargeTarget {
 
 /** Adds, archives or restores branches inside the places. Archiving down is always allowed, even for a tenant that is over them. */
 export async function orderBranchChange(pool: Pool, principal: Principal, value: unknown, now = new Date()) {
+  // It changes the branches and places an order on the subscription, so it needs the right to both.
+  requireCapability(principal, 'branches.manage', 'subscription.manage')
   const input = branchChangeRequestSchema.parse(value), { add, archive, restore } = input
   if ([add, archive, restore].filter(list => list.length).length > 1) throw new CommercialHttpError('mixed_branch_change_unsupported', 422)
   return placeOnApplied(pool, principal, input, now, async (client, ground) => {
@@ -64,6 +68,7 @@ export async function orderBranchChange(pool: Pool, principal: Principal, value:
 
 /** Orders one of the AI balances the vendor offers, at today's rate. It is charged now and never renews. */
 export async function orderTopup(pool: Pool, principal: Principal, value: unknown, now = new Date()) {
+  requireCapability(principal, 'subscription.manage')
   const input = aiTopupRequestSchema.parse(value)
   return placeOnApplied(pool, principal, input, now, async (client, ground) => {
     const { subscription, applied, period: { end }, effective } = ground
