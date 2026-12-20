@@ -1,18 +1,22 @@
 import type { PoolClient } from 'pg'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
-import { holdsFreeBaseLockSql } from './free-base.js'
+import { usedPeriodUnpaidSql, USED_PERIOD_UNPAID } from './invoice-due.js'
 import { owesAtRenewal } from './quote-sources.js'
+import { topupOrderSql } from './topup-order.js'
 
 const paidRenewalSql = (subscriptionId: string) => `SELECT 1 FROM renewals r JOIN orders o ON o.id=r.order_id
   WHERE r.subscription_id=${subscriptionId} AND r.status<>'superseded'
     AND NOT o.cancelled AND o.fulfillment_state<>'applied' AND o.payment_state IN ('paid','not_required') LIMIT 1`
 
+/** A change not delivered yet. An unpaid top-up changes nothing, so it is none. */
 const pendingChangeSql = (subscriptionId: string) => `SELECT 1 FROM orders WHERE subscription_id=${subscriptionId}
-  AND NOT cancelled AND kind<>'renewal' AND fulfillment_state<>'applied' AND idempotency_key NOT LIKE '${CATALOG_FOLLOW_KEY_PREFIX}%' LIMIT 1`
+  AND NOT cancelled AND kind<>'renewal' AND fulfillment_state<>'applied' AND idempotency_key NOT LIKE '${CATALOG_FOLLOW_KEY_PREFIX}%'
+  AND NOT (${topupOrderSql('orders')} AND payment_state='awaiting_payment') LIMIT 1`
 
 export const cancellationBlockersSql = (subscriptionId: string) => `
   EXISTS (${pendingChangeSql(subscriptionId)}) AS change_pending,
-  EXISTS (${paidRenewalSql(subscriptionId)}) AS paid_renewal`
+  EXISTS (${paidRenewalSql(subscriptionId)}) AS paid_renewal,
+  ${usedPeriodUnpaidSql(subscriptionId)} AS used_period_unpaid`
 
 /**
  * A renewal that is paid (or owes nothing) and not yet applied: the new period is bought but `renewal_at` has not moved. The rows
@@ -40,28 +44,27 @@ export async function deliveryInFlight(client: Pick<PoolClient, 'query'>, subscr
   return change.rowCount ? 'subscription_change_pending' : null
 }
 
-type CancellationFacts = { lock_pending: boolean; change_pending: boolean; paid_renewal: boolean; pricing: Parameters<typeof owesAtRenewal>[0] }
+type CancellationFacts = { change_pending: boolean; paid_renewal: boolean; used_period_unpaid: boolean; pricing: Parameters<typeof owesAtRenewal>[0] }
 
 /**
  * Why a subscription cannot be cancelled at the period end now, as the error code the routes answer, or null when it can.
  * A past-due subscription is refused: cancelling would otherwise let an unpaid invoice escape dunning, so the customer pays it
- * or lets dunning run. A renewal still waiting for payment does not block: the end voids it.
+ * or lets dunning run, and so is one that owes money for what it already used. A renewal still waiting for payment does not block: the end voids it.
  */
 export function cancelRefusalFromFacts(sub: Record<string, any>, facts: CancellationFacts): string | null {
   if (sub.state === 'cancelled') return 'subscription_cancelled'
   if (sub.manual_suspension || sub.state === 'suspended') return 'subscription_suspended'
   if (!sub.applied_revision_id) return 'subscription_required'
   if (sub.state === 'trialing') return 'cancel_trial_unsupported'
-  if (facts.lock_pending) return 'lock_pending'
   if (sub.state !== 'active') return 'subscription_past_due'
   if (sub.target_revision_id || facts.change_pending) return 'subscription_change_pending'
   if (facts.paid_renewal) return 'renewal_in_progress'
+  if (facts.used_period_unpaid) return USED_PERIOD_UNPAID
   return owesAtRenewal(facts.pricing) ? null : 'nothing_to_cancel'
 }
 
 export async function cancelRefusal(client: Pick<PoolClient, 'query'>, sub: Record<string, any>): Promise<string | null> {
-  const { rows: [facts] } = await client.query<CancellationFacts>(`SELECT ${holdsFreeBaseLockSql('s')} AS lock_pending,
-    ${cancellationBlockersSql('s.id')}, applied.snapshot->'pricing' AS pricing
+  const { rows: [facts] } = await client.query<CancellationFacts>(`SELECT ${cancellationBlockersSql('s.id')}, applied.snapshot->'pricing' AS pricing
     FROM (SELECT $1::uuid AS id) s LEFT JOIN subscription_revisions applied ON applied.id=$2`, [sub.id, sub.applied_revision_id])
   return cancelRefusalFromFacts(sub, facts)
 }

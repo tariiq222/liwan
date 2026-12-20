@@ -10,9 +10,10 @@ import { isDirectPayment, PaymentError, type PaymentAdapter, type ProviderEvent 
 import { actorLabel } from '../admin-auth/grants.js'
 import { billingSettings } from './billing-settings.js'
 import { claimOutbox, completeOutbox, deferOutbox, enqueueOutbox } from './outbox.js'
+import { lockCustomerOf } from './form-payments.js'
 import { creditedMinorSql, type CreditNoteCause } from './refund-credit.js'
 import { assertTopupUnused, markTopupRefunded } from './ai-ledger.js'
-import { endSubscriptionOn } from './subscription-end.js'
+import { endSubscriptionOn, recordEnding } from './subscription-end.js'
 import { notOnlyAiTopupSql } from './analytics-model.js'
 
 /** The `payment_attempts.provider` of money received by bank transfer: there is no provider payment to refund. */
@@ -276,7 +277,7 @@ async function rejectOutboxRow(client: PoolClient, row: { id: string; kind: stri
   console.error(JSON.stringify({ event: 'commercial_refund_rejected', outbox_id: row.id, kind: row.kind, error: reason.slice(0, 200) }))
 }
 
-/** The human explanation of the credit notes the worker writes for a provider refund of a paid invoice (a fulfilled order or a reverted trial checkout). */
+/** The human explanation of the credit notes the worker writes for a provider refund of a paid invoice. */
 const PROVIDER_REFUND_REASON = 'payment refunded by the provider — manual review'
 
 /** Writes one pending system credit note on an invoice. */
@@ -306,7 +307,7 @@ async function lockAttempt(client: PoolClient, attemptId: unknown) {
 }
 
 /**
- * The provider refunded the payment of a paid invoice (an order already fulfilled, or a trial checkout reverted by the refund): the money is gone.
+ * The provider refunded the payment of a paid invoice whose order was fulfilled: the money is gone.
  * The event carries the provider's cumulative refunded figure, and the note is only the part not credited yet, so a
  * replay credits nothing and each further partial refund credits its own part. A figure above what the attempt paid, or
  * in another currency, is rejected for the operator instead of crediting money that was never taken. The pending note
@@ -397,10 +398,13 @@ export async function recordRefundIn(client: PoolClient, { adjustment_id, actor,
   // Every recording on one invoice goes through this gate first, so the over-credit check below reads what the recording before it committed.
   // The gate is taken before the subscription and invoice locks and no other path takes it, so it adds no lock-order edge among them.
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`commercial-refund-credit:${note.invoice_id}`])
-  // A note that may end the subscription takes the subscription lock before the invoice, the order the
-  // renewal, fulfilment and lock writers use (subscription, then its orders and invoices), so the two cannot deadlock.
-  if (CUSTOMER_REFUND_CAUSES.includes(note.cause)) await client.query(`SELECT 1 FROM subscriptions WHERE id=(SELECT subscription_id FROM invoices WHERE id=$1)
-    FOR UPDATE`, [note.invoice_id])
+  // A note that may end the subscription takes the customer and the subscription before the invoice, the order every
+  // other writer uses (see `lockSettlement`), so the two cannot deadlock.
+  if (CUSTOMER_REFUND_CAUSES.includes(note.cause)) {
+    const { subscription_id } = (await client.query('SELECT subscription_id FROM invoices WHERE id=$1', [note.invoice_id])).rows[0]
+    await lockCustomerOf(client, subscription_id)
+    await client.query('SELECT 1 FROM subscriptions WHERE id=$1 FOR UPDATE', [subscription_id])
+  }
   // A refund must return the whole invoice, and an invoice is refunded at most once. Checked before any write.
   const invoice = (await client.query('SELECT subscription_id,total_minor,currency,exponent FROM invoices WHERE id=$1 FOR SHARE', [note.invoice_id])).rows[0]
   if (!invoice) throw new CommercialHttpError('not_found', 404)
@@ -430,10 +434,12 @@ export async function recordRefundIn(client: PoolClient, { adjustment_id, actor,
     { invoice_id: note.invoice_id, external_reference: request.external_reference, amount_minor: Number(note.amount_minor), currency: note.currency,
       ...(resolvedStuck ? { resolved_stuck: true, ...resolvedStuck } : automatic ? { executed_by: refundedBy, automatic: true } : {}) })
   // The refunded first payment was the whole purchase, so the subscription ends with it, and what it still owes is voided.
-  if (CUSTOMER_REFUND_CAUSES.includes(updated.cause) && (await refundEndingInvoices(client, [note.invoice_id], ['refunded'])).has(note.invoice_id)) {
+  if (CUSTOMER_REFUND_CAUSES.includes(updated.cause) && (await refundedPurchases(client, [note.invoice_id], ['refunded'])).has(note.invoice_id)) {
     const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [invoice.subscription_id])).rows[0]
-    await endSubscriptionOn(client, subscription, { cause: 'refund', by: 'vendor', actor: actorLabel(actor), reason: request.reason, now: new Date(),
-      metadata: { invoice_id: note.invoice_id, adjustment_id: note.id } })
+    const ending = { cause: 'refund', by: 'vendor', actor: actorLabel(actor), reason: request.reason, metadata: { invoice_id: note.invoice_id, adjustment_id: note.id } } as const
+    // One that was over already has nothing left to end; the figures still need to know that its purchase was returned.
+    if (subscription.state === 'cancelled') await recordEnding(client, subscription, ending, [])
+    else await endSubscriptionOn(client, subscription, { ...ending, now: new Date() })
   }
   return adjustmentView(updated)
 }
@@ -479,19 +485,23 @@ export async function systemRefunds(client: Pick<Pool, 'query'>, noteIds: string
 /** The credit notes that return the customer's own payment: the vendor's 14-day refund and the provider's refund of it. */
 const CUSTOMER_REFUND_CAUSES: string[] = ['vendor_refund', 'provider_refund'] satisfies CreditNoteCause[]
 
+/** The invoices whose refund ends a subscription that is still running: the vendor console's warning before recording one, with the pending notes counted as recorded. */
+export async function refundEndingInvoices(client: Pick<Pool, 'query'>, invoiceIds: string[]): Promise<Set<string>> {
+  const purchases = [...await refundedPurchases(client, invoiceIds, ['refunded', 'pending'])]
+  return new Set((await client.query("SELECT i.id FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE i.id=ANY($1::uuid[]) AND s.state<>'cancelled'", [purchases])).rows.map(row => row.id as string))
+}
+
 /**
- * The invoices whose refund ends their subscription, in one definition for the trigger in
- * `recordRefund` (counting only refunded notes) and the vendor console's warning before recording one (counting the
- * pending notes as recorded). All must hold: the customer-refund notes cover the whole invoice; it bought something other
+ * The invoices whose refund returns a subscription's whole purchase, counting the notes in the states `counted`. All must hold: the customer-refund notes cover the whole invoice; it bought something other
  * than an AI top-up or tax; its order was delivered and not cancelled; it is the customer's first payment (the window
- * is never judged again here); the subscription is past its trial (`active`, `past_due` or `suspended`); and no other
+ * is never judged again here); the subscription is past its trial (`active`, `past_due`, `suspended` or `cancelled`); and no other
  * initial or renewal invoice of the subscription is paid and unrefunded, since that payment bought the configuration for
  * its period. A partial provider refund, or the refund of a later payment, stays with the vendor's manual review.
  */
-export async function refundEndingInvoices(client: Pick<Pool, 'query'>, invoiceIds: string[], counted: ('refunded' | 'pending')[]): Promise<Set<string>> {
+async function refundedPurchases(client: Pick<Pool, 'query'>, invoiceIds: string[], counted: ('refunded' | 'pending')[]): Promise<Set<string>> {
   if (!invoiceIds.length) return new Set()
   const rows = (await client.query(`SELECT i.id FROM invoices i JOIN orders o ON o.id=i.order_id JOIN subscriptions s ON s.id=i.subscription_id
-    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND s.state IN ('active','past_due','suspended')
+    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND s.state IN ('active','past_due','suspended','cancelled')
       AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id=i.id AND l.kind NOT IN ('ai_topup','tax') AND l.amount_minor>0)
       AND NOT EXISTS (SELECT 1 FROM invoices paid WHERE paid.subscription_id=i.subscription_id AND paid.id<>i.id
         AND paid.kind IN ('initial','renewal') AND paid.status IN ('paid','credit_pending') AND paid.total_minor>${creditedMinorSql('paid.id')})

@@ -5,14 +5,13 @@ import { transaction } from '../db.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import { acceptQuoteOn, orderView, requireReachableManager } from './orders.js'
 import { buildQuoteOn } from './quotes.js'
-import { buildRenewalOn, trialEndsAt } from './renewals.js'
-import { endTrialOn } from './trial-expiry.js'
-import { trialCheckoutOn, voidTrialCheckoutOn } from './trial-checkout.js'
-import type { ReturnOrigin } from './return-origin.js'
+import { trialEndsAt } from './renewals.js'
 import { getSubscription } from './subscriptions.js'
-import { reopenTrialOn } from './trial-reopen.js'
-import { pushCommercialExpiry } from './expiry-push.js'
-export { pushCommercialExpiry } from './expiry-push.js'
+import { lockCustomerOf } from './form-payments.js'
+import { USED_PERIOD_UNPAID, usedPeriodUnpaidSql } from './invoice-due.js'
+import { neverPaidTrialSql } from './first-period.js'
+import { withdrawFirstInvoice } from './renewal-void.js'
+import { recordStep } from './process-log.js'
 
 /** A customer has one trial, so its order key is fixed per customer (RFC 9562 version 8): a resent start replays it. */
 function trialOrderKey(customerId: string) {
@@ -43,8 +42,6 @@ export async function startTrialOn(client: PoolClient, input: TrialInput) {
   if (existing?.applied_revision_id) throw new CommercialHttpError('trial_not_available', 409)
   // The trial's order provisions the workspace and invites its manager, as a paid first order does.
   await requireReachableManager(client, customer, existing)
-  const capability = (await client.query('SELECT post_trial_supported,excess_supported FROM tenants WHERE id=$1', [customer.tenant_id])).rows[0]
-  if (customer.tenant_id && (capability?.post_trial_supported !== true || capability?.excess_supported !== true)) throw new CommercialHttpError('tenant_upgrade_required', 409)
   const plan = (await client.query('SELECT trial_days FROM plan_revisions WHERE id=$1 FOR SHARE', [request.plan_revision_id])).rows[0]
   if (!plan) throw new CommercialHttpError('plan_missing', 404)
   if (!plan.trial_days) throw new CommercialHttpError('trial_disabled', 422)
@@ -61,65 +58,28 @@ export async function startTrialOn(client: PoolClient, input: TrialInput) {
   return accepted
 }
 
-/** Opening checkout reserves the priced order, while the trial keeps its original deadline until settlement. */
-export async function convertTrial(pool: Pool, input: { customer_id: string; now: Date; returnOrigin: ReturnOrigin }) {
-  await input.returnOrigin(input.customer_id)
-  return transaction(pool, async client => {
-    const sub = (await client.query(`SELECT s.*,t.post_trial_supported,t.excess_supported FROM subscriptions s
-      LEFT JOIN tenants t ON t.id=s.tenant_id WHERE s.customer_id=$1 FOR UPDATE OF s`, [input.customer_id])).rows[0]
-    if (!sub || sub.state !== 'trialing' || sub.manual_suspension)
-      throw new CommercialHttpError('trial_not_active', 409)
-    if (!sub.applied_revision_id) throw new CommercialHttpError('trial_not_applied', 409)
-    if (!sub.trial_ends_at || input.now >= new Date(sub.trial_ends_at)) throw new CommercialHttpError('trial_not_active', 409)
-    if (sub.post_trial_supported !== true || sub.excess_supported !== true) throw new CommercialHttpError('tenant_upgrade_required', 409)
-    const start = riyadhDate(input.now)
-    const previous = await trialCheckoutOn(client, sub.id)
-    if (previous && (previous.kept || previous.checkout_day === start)) return { order: orderView(previous), pending: false }
-    if (previous) {
-      await voidTrialCheckoutOn(client, previous)
-      sub.revision += 1
-    } else if (sub.target_revision_id) throw new CommercialHttpError('subscription_change_pending', 409)
-    const result = await buildRenewalOn(client, sub, { now: input.now, start, trialCheckout: true })
-    return { order: result?.order ?? null, pending: !result }
-  })
-}
-
-/** Vendor-only trial controls; each write is audited and only applies to a trialing subscription. */
+const TRIAL_STATES = ['trialing', 'suspended', 'cancelled']
+/**
+ * Vendor only: more trial time, for a running trial or for one that is over, read-only or cancelled, as long as no period was ever paid. It counts
+ * from the trial's end, or from now when that has passed. The unpaid first invoice is taken back and the renewal run issues it again for the new end.
+ * The workspace needs no new date; its status sync opens it when it was read-only. A vendor suspension stays until the vendor lifts it.
+ */
 export async function extendTrial(pool: Pool, input: { subscription_id: string; days: number; reason: string; actor: string; now?: Date }) {
   const now = input.now ?? new Date()
   return transaction(pool, async client => {
-    const sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [input.subscription_id])).rows[0]
-    if (!sub) throw new CommercialHttpError('trial_not_active', 409)
-    if (sub.state !== 'trialing' || (sub.applied_revision_id && sub.trial_ends_at && new Date(sub.trial_ends_at) <= now)) {
-      return reopenTrialOn(client, sub, { ...input, now, endsAt: new Date(trialEndsAt(input.days, now)) })
-    }
-    const trialPolicyPending = sub.target_revision_id && (await client.query(`SELECT 1 FROM orders WHERE target_revision_id=$1
-      AND (idempotency_key LIKE 'trial-reopen:%' OR idempotency_key LIKE 'trial-bootstrap:%') AND NOT cancelled`, [sub.target_revision_id])).rowCount
-    if (trialPolicyPending) throw new CommercialHttpError('subscription_change_pending', 409)
-    const updated = await client.query(`UPDATE subscriptions SET trial_ends_at=GREATEST(trial_ends_at,$3::timestamptz)+($2||' days')::interval,revision=revision+1
-      WHERE id=$1 AND state='trialing' AND trial_ends_at IS NOT NULL RETURNING customer_id,trial_ends_at`, [input.subscription_id, String(input.days), now])
-    if (!updated.rowCount) throw new CommercialHttpError('trial_not_active', 409)
-    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-      [randomUUID(), input.actor, 'trial.extended', input.subscription_id, input.reason, JSON.stringify({ days: input.days })])
-    await pushCommercialExpiry(client, input.subscription_id, updated.rows[0].trial_ends_at)
-    return { customer_id: updated.rows[0].customer_id as string, trial_ends_at: updated.rows[0].trial_ends_at }
+    await lockCustomerOf(client, input.subscription_id)
+    const sub = (await client.query(`SELECT s.*,${neverPaidTrialSql('s')} AS never_paid,${usedPeriodUnpaidSql('s.id')} AS used_unpaid FROM subscriptions s WHERE s.id=$1 FOR UPDATE OF s`, [input.subscription_id])).rows[0]
+    if (sub?.never_paid && sub.used_unpaid) throw new CommercialHttpError(USED_PERIOD_UNPAID, 409)
+    if (!sub || !sub.never_paid || !TRIAL_STATES.includes(sub.state)) throw new CommercialHttpError('trial_not_active', 409)
+    const reopened = sub.state !== 'trialing'
+    await withdrawFirstInvoice(client, sub.id)
+    const until = new Date(trialEndsAt(input.days, new Date(Math.max(new Date(sub.trial_ends_at).getTime(), now.getTime()))))
+    await client.query(`UPDATE subscriptions SET state='trialing',trial_ends_at=$2,renewal_at=$3,grace_ends_at=NULL,billing_blocked_at=NULL,revision=revision+1 WHERE id=$1`, [sub.id, until, riyadhDate(until)])
+    await recordStep(client, { step: reopened ? 'trial.reopened' : 'trial.extended', actor: input.actor, customer_id: sub.customer_id, subject: sub.id, reason: 'vendor_decision',
+      changes: { trial_ends_at: { from: new Date(sub.trial_ends_at).toISOString(), to: until.toISOString() }, ...(reopened ? { subscription_state: { from: sub.state, to: 'trialing' } } : {}) },
+      metadata: { operator_reason: input.reason, days: input.days } })
+    return { customer_id: sub.customer_id as string, trial_ends_at: until }
   })
-}
-
-export async function endTrial(pool: Pool, input: { subscription_id: string; reason: string; actor: string; now: Date }) {
-  const owner = (await pool.query('SELECT customer_id,state,applied_revision_id FROM subscriptions WHERE id=$1', [input.subscription_id])).rows[0]
-  if (!owner || owner.state !== 'trialing') throw new CommercialHttpError('trial_not_active', 409)
-  // An early end lapses to the free base, whose lock is built from the applied revision: a trial whose workspace is not active yet has none.
-  if (!owner.applied_revision_id) throw new CommercialHttpError('trial_not_applied', 409)
-  await transaction(pool, async client => {
-    const ended = await endTrialOn(client, input.subscription_id, { now: input.now, early: true })
-    if (ended === 'under_review') throw new CommercialHttpError('transfer_review_pending', 409)
-    if (ended === 'deferred') throw new CommercialHttpError('tenant_upgrade_required', 409)
-    if (ended !== 'lapsed') throw new CommercialHttpError('trial_not_active', 409)
-    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-      [randomUUID(), input.actor, 'trial.ended', input.subscription_id, input.reason, JSON.stringify({ ended_at: input.now.toISOString() })])
-  })
-  return { customer_id: owner.customer_id as string }
 }
 
 /** Recompute the digest after changing only the trial amount and the first renewal date. */

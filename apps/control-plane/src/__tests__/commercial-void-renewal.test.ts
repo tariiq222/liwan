@@ -12,7 +12,6 @@ import { suspendSubscription, syncTenantStatus } from '../commercial/suspension.
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { voidRenewalInvoice } from '../commercial/renewal-void.js'
-import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { recordUsage } from '../commercial/usage.js'
 import { runSubscriptionReconfigure } from '../shared/subscription-reconfigure.js'
@@ -45,7 +44,7 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
   /** A paid customer whose period ended on 2026-10-01 and whose renewal invoice was just issued, unpaid. */
   async function unpaidRenewal() {
     const customer = randomUUID(), tenant = randomUUID(), slug = `t${tenant.replaceAll('-', '')}`
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,post_trial_supported,excess_supported) VALUES($1,'Void','saas','shared_managed',$2,true,true,true)", [tenant, slug])
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Void','saas','shared_managed',$2,true)", [tenant, slug])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, `liwan_scratch_${slug.slice(1)}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Void customer', tenant, 'Manager', `${customer}@example.test`])
     const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
@@ -95,24 +94,11 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
       await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='queued' WHERE id=$1", [f.order])
       expect(await view(f.invoice)).toMatchObject({ voidable: false, void_block: 'renewal_in_progress' })
     })
-    it('a free-base lock in flight blocks it', async () => {
-      const f = await unpaidRenewal()
-      const sub = (await pool.query('SELECT applied_revision_id FROM subscriptions WHERE id=$1', [f.subscription])).rows[0]
-      await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,next_attempt_at) VALUES($1,$2,'2026-10-01',now(),NULL,'cancelled',now())`, [f.subscription, sub.applied_revision_id])
-      expect(await view(f.invoice)).toMatchObject({ voidable: false, void_block: 'lock_pending' })
-    })
     it('a workspace being deleted blocks it', async () => {
       const f = await unpaidRenewal()
       await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
         VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), f.customer, 'a'.repeat(64)])
       expect(await view(f.invoice)).toMatchObject({ voidable: false, void_block: 'tenant_retiring' })
-    })
-    it('a trial checkout invoice is never voidable here: its own void keeps the trial consistent', async () => {
-      const f = await unpaidRenewal()
-      // The key is immutable for the application; the fixture rewrites it with the triggers off, as the trial conversion would have written it.
-      const c = await pool.connect()
-      try { await c.query('BEGIN'); await c.query("SET LOCAL session_replication_role=replica"); await c.query("UPDATE orders SET idempotency_key='trial-checkout:'||idempotency_key WHERE id=$1", [f.order]); await c.query('COMMIT') } finally { c.release() }
-      expect(await view(f.invoice)).toMatchObject({ voidable: false, void_block: null })
     })
   })
 
@@ -222,8 +208,6 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
         ['a succeeded attempt on the order', 'payment_reconciliation_required', f => attempt(f, 'succeeded')],
         ['a customer bank-transfer claim', 'transfer_claimed', f => pool.query("INSERT INTO bank_transfer_claims(invoice_id,value_date) VALUES($1,'2026-10-02')", [f.invoice])],
         ['a renewal paid and still being applied', 'renewal_in_progress', f => pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='queued' WHERE id=$1", [f.order])],
-        ['a free-base lock in flight', 'lock_pending', async f => pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,next_attempt_at)
-          VALUES($1,(SELECT applied_revision_id FROM subscriptions WHERE id=$1),'2026-10-01',now(),'cancelled',now())`, [f.subscription])],
         ['a workspace being deleted', 'tenant_retiring', f => pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
           VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), f.customer, 'a'.repeat(64)])],
       ]

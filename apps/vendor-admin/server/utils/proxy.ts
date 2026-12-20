@@ -37,7 +37,7 @@ const ALLOWED = [
   new RegExp(`^/v1/commercial/invoices/${SEGMENT}/bank-transfer$`),
   // A sales-recorded transfer: the receipt file, the transfer that cites it, and finance's decision. Downloading a receipt and reading a customer's process log.
   RECEIPT_UPLOAD,
-  new RegExp(`^/v1/commercial/invoices/${SEGMENT}/(recorded-transfer|transfer-review)$`),
+  new RegExp(`^/v1/commercial/invoices/${SEGMENT}/(recorded-transfer|transfer-review|transfer-claim/dismiss)$`),
   new RegExp(`^/v1/commercial/receipts/${SEGMENT}$`),
   new RegExp(`^/v1/commercial/customers/${SEGMENT}/process-log$`),
   // A2: the customer-requested refund. Creates the pending vendor credit note; the provider reference is recorded
@@ -55,9 +55,9 @@ const ALLOWED = [
   new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion(/withdraw|/run)?$`),
   // The address on record that receives every control-plane mail for a workspace: the vendor changes it with a reason and a fresh step-up.
   new RegExp(`^/v1/commercial/customers/${SEGMENT}/admin-login$`),
-  new RegExp(`^/v1/commercial/trials/${SEGMENT}/(extend|end)$`),
+  new RegExp(`^/v1/commercial/trials/${SEGMENT}/extend$`),
   // suspend and resume are separate actions the customer page offers; without them the console answered its own 404.
-  new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}(/(branches|usage|suspend|resume|cancel-renewal|resume-renewal|disable-auto-renew))?$`),
+  new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}(/(branches|usage|suspend|resume|cancel-renewal|resume-renewal|cancel-now|disable-auto-renew))?$`),
   // Removing a customer's saved card, and stopping its automatic renewal without touching the card: reason and fresh step-up, POST only.
   new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/payment-methods/${SEGMENT}/remove$`),
   /^\/v1\/platform\/ai-provider(\/(presets|models|test|redeliver))?$/,
@@ -103,7 +103,7 @@ const METHOD_BOUND = [
   { pattern: /^\/v1\/commercial\/ai-billing-settings$/, methods: ['GET', 'PATCH'] },
   { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/bank-transfer$`), methods: ['POST'] },
   { pattern: RECEIPT_UPLOAD, methods: ['POST'] },
-  { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/(recorded-transfer|transfer-review)$`), methods: ['POST'] },
+  { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/(recorded-transfer|transfer-review|transfer-claim/dismiss)$`), methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/receipts/${SEGMENT}$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/process-log$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/refund-request$`), methods: ['POST'] },
@@ -118,7 +118,8 @@ const METHOD_BOUND = [
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion/run$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion/withdraw$`), methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/admin-login$`), methods: ['PATCH'] },
-  { pattern: new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/disable-auto-renew$`), methods: ['POST'] },
+  { pattern: new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/(disable-auto-renew|cancel-now)$`), methods: ['POST'] },
+  { pattern: new RegExp(`^/v1/commercial/trials/${SEGMENT}/extend$`), methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/payment-methods/${SEGMENT}/remove$`), methods: ['POST'] },
   // Delivering the stored AI provider configuration to the AI service's file again is a command: POST only.
   { pattern: /^\/v1\/platform\/ai-provider\/redeliver$/, methods: ['POST'] },

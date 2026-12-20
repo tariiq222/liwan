@@ -52,17 +52,21 @@ export function canRequestChange(session: CustomerSession | null | undefined): b
 
 /**
  * The session's commercial capabilities: the one derivation every customer UI consumer uses (the BFF repeats it
- * authoritatively). Read-only takes no write capability. A branch session takes none of the writes the root company
+ * authoritatively). A read-only seat takes no write capability; a read-only workspace keeps only the root company's `subscription.manage` (it can still pay) and `tenant.delete` (it still sees and withdraws a scheduled deletion). A branch session takes none of the writes the root company
  * owns (owner decision 2026-11-29: accepting an order, automatic renewal, the saved card and deleting the workspace),
  * and every read stays. Only an explicit `is_root_company: true` is the root company: the `/me` contract defaults the
  * flag to false, so a session that never states it is treated as a branch and shows no purchase step.
  */
 export function sessionCustomerCapabilities(session: CustomerSession | null | undefined): CustomerCommercialCapability[] {
   const rootCompany = isRootCompanySession(session)
-  const readOnly = session?.read_only === true || session?.platform?.read_only === true
+  const seatReadOnly = session?.read_only === true
+  const workspaceReadOnly = session?.platform?.read_only === true
   return deriveCustomerCapabilities(session?.capabilities).filter(capability => {
     if (capability === 'subscription.read' || capability === 'billing.read') return true
-    if (readOnly) return false
+    if (seatReadOnly) return false
+    // A stopped workspace (unpaid, trial over, cancelled) is read-only for its own data, but its root company still pays and asks sales.
+    // Its root company also keeps seeing, and withdrawing, a scheduled deletion of the workspace: `tenant.delete` stays, the panel decides what it offers.
+    if (workspaceReadOnly) return rootCompany && (capability === 'subscription.manage' || capability === 'tenant.delete')
     return rootCompany || capability === 'branches.manage'
   })
 }

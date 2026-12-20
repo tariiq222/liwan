@@ -3,9 +3,10 @@ import type { Pool, PoolClient } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
-import { unresolvedFreeBaseLock } from './free-base.js'
 import { cancelRefusal, deliveryInFlight } from './cancellation-rules.js'
 import { CANCELLATION_NOTICE_KIND, endSubscriptionOn, type CancellationNoticePayload } from './subscription-end.js'
+import { lockCustomerOf } from './form-payments.js'
+import { usedPeriodUnpaidSql } from './invoice-due.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 import { enqueueOutbox } from './outbox.js'
 import { getSubscription } from './subscriptions.js'
@@ -13,7 +14,10 @@ import { getSubscription } from './subscriptions.js'
 export type Who = { by: 'customer' | 'vendor'; actor: string; reason: string | null }
 type Target = { customer_id: string } | { subscription_id: string }
 
+/** The subscription, locked after its customer as every writer does. */
 export async function lockSubscription(client: PoolClient, target: Target) {
+  if ('customer_id' in target) await client.query('SELECT id FROM customers WHERE id=$1 FOR UPDATE', [target.customer_id])
+  else await lockCustomerOf(client, target.subscription_id)
   const sub = 'customer_id' in target
     ? (await client.query('SELECT *,renewal_at::text AS renewal_on FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [target.customer_id])).rows[0]
     : (await client.query('SELECT *,renewal_at::text AS renewal_on FROM subscriptions WHERE id=$1 FOR UPDATE', [target.subscription_id])).rows[0]
@@ -71,7 +75,6 @@ export async function resumeCancelled(pool: Pool, input: Target & Who & { now: D
     const sub = await lockSubscription(client, input)
     if (sub.state === 'cancelled') throw new CommercialHttpError('cancel_already_effective', 409)
     if (!sub.cancel_requested_at) return sub
-    if (await unresolvedFreeBaseLock(client, sub)) throw new CommercialHttpError('cancel_already_effective', 409)
     await client.query('UPDATE subscriptions SET cancel_requested_at=NULL,cancel_requested_by=NULL,cancel_reason=NULL,revision=revision+1 WHERE id=$1', [sub.id])
     const on = sub.renewal_on as string
     await audited(client, sub.id, 'subscription.cancel_withdrawn', input, on)
@@ -99,28 +102,30 @@ export async function cancelNow(pool: Pool, input: { subscription_id: string; ac
   return getSubscription(pool, sub.customer_id)
 }
 
-/** What makes the next run end a cancelled subscription instead of this one: finance, or a delivery, finishes first. */
-const END_LATER = ['transfer_review_pending', 'lock_pending']
+/** What makes the next run end a cancelled subscription instead of this one: finance finishes first. */
+const END_LATER = 'transfer_review_pending'
 
 /**
  * Ends every cancelled subscription whose paid period is over (its renewal date is reached), unpaid and vendor-suspended ones included. One whose
  * paid renewal or change is still being delivered waits: the renewal's rows are locked first, so a payment settling at the same moment either
- * lands before (and the end waits) or finds its order cancelled. A workspace being deleted is left to its deletion.
+ * lands before (and the end waits) or finds its order cancelled. One that owes money for what it already used waits too, read-only by dunning, until
+ * it pays or the vendor ends it. A workspace being deleted is left to its deletion.
  */
 export async function processCancellations(pool: Pool, input: { now: Date; subscription_id?: string }) {
   const today = riyadhDate(input.now)
   const due = (await pool.query(`SELECT s.id FROM subscriptions s WHERE s.cancel_requested_at IS NOT NULL AND s.state IN ('active','past_due','suspended')
-    AND s.renewal_at <= $1::date AND NOT ${tenantRetiringSql('s.customer_id')} AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [today, input.subscription_id ?? null])).rows
+    AND s.renewal_at <= $1::date AND NOT ${usedPeriodUnpaidSql('s.id')} AND NOT ${tenantRetiringSql('s.customer_id')} AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [today, input.subscription_id ?? null])).rows
   const failures: unknown[] = []
   // One subscription that cannot be ended is reported after the others were: it never stops them.
   for (const { id } of due) {
     try {
       await transaction(pool, async client => {
         const sub = await lockSubscription(client, { subscription_id: id })
-        if (!sub.cancel_requested_at || sub.renewal_on > today || await deliveryInFlight(client, id)) return
+        if (!sub.cancel_requested_at || sub.renewal_on > today || await deliveryInFlight(client, id)
+          || (await client.query(`SELECT ${usedPeriodUnpaidSql('$1::uuid')} AS owed`, [id])).rows[0].owed) return
         await endSubscriptionOn(client, sub, { cause: 'period_end', by: sub.cancel_requested_by, actor: 'system:billing', reason: sub.cancel_reason ?? '', now: input.now })
       })
-    } catch (error) { if (!END_LATER.includes((error as { code?: string }).code ?? '')) failures.push(error) }
+    } catch (error) { if ((error as { code?: string }).code !== END_LATER) failures.push(error) }
   }
   if (failures.length) throw failures[0]
   return due.length

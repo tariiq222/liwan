@@ -3,13 +3,13 @@ import type { Pool, PoolClient } from 'pg'
 import { quoteSchema, riyadhDate, type RecordedTransferRequest, type RecordedTransferResult, type TransferRejectionReason, type TransferReviewRequest, type TransferReviewResult } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { markTopupRefunded } from './ai-ledger.js'
+import { isTopupOrder } from './topup-order.js'
 import { enqueueBillingNotice } from './billing-notices.js'
 import { assertNoSavedCardCharge, assertValueDateForInvoice, confirmBankTransfer, firstIssuedAt } from './bank-transfer.js'
 import { billingSettings } from './billing-settings.js'
 import { lockSettlement } from './form-payments.js'
 import { issueInvoiceFromQuote } from './invoices.js'
-import { voidDroppedReplacements } from './free-base-lock.js'
-import { clearRecordedClaim, droppedAtTrialEndSql } from './invoice-due.js'
+import { clearCustomerClaim, clearRecordedClaim, invoiceDueSql, transferRejectedSql } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { closeUndelivered } from './paid-fulfillment-recovery.js'
 import type { PaymentAdapter } from './payment-adapter.js'
@@ -18,7 +18,6 @@ import { recordStep } from './process-log.js'
 import { assertReceiptUsable } from './receipts.js'
 import { logCode } from '../log-text.js'
 import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
-import { extendTrialUntilOn, isTrialCheckout, isTrialCheckoutPayable, pushTrialEndOn } from './trial-checkout.js'
 
 /** Time to pay after finance rejects a transfer (owner decision 2026-12-19). */
 const REJECTED_DUE_MS = 3 * 86_400_000
@@ -54,7 +53,6 @@ async function holdForReview(pool: Pool, { invoice_id, actor, body, adapter }: {
       if (waiting.receipt_id !== body.receipt_id || waiting.recorded_reference !== body.reference) throw new CommercialHttpError('transfer_review_pending', 409)
       return { invoice_id: invoice.id, order_id: order.id, state: 'awaiting_review', replay: true }
     }
-    if (isTrialCheckout(order) && !await isTrialCheckoutPayable(client, order, new Date())) throw new CommercialHttpError('order_not_payable', 409)
     await assertNoSavedCardCharge(client, order.id)
     assertValueDateForInvoice(body.value_date, riyadhDate(new Date()), await firstIssuedAt(client, invoice))
     if (Number(invoice.total_minor) !== body.amount) throw new CommercialHttpError('transfer_amount_mismatch', 422, 'amount')
@@ -67,7 +65,6 @@ async function holdForReview(pool: Pool, { invoice_id, actor, body, adapter }: {
     await recordStep(client, { step: 'transfer.recorded', actor, customer_id: order.customer_id, subject: order.id, reason: 'recorded',
       changes: { amount_minor: { from: null, to: body.amount }, value_date: { from: null, to: body.value_date }, review_state: { from: null, to: 'pending' } },
       invoice_id: invoice.id, receipt_id: body.receipt_id })
-    await pushTrialEndOn(client, order)
     return { invoice_id: invoice.id, order_id: order.id, state: 'awaiting_review', replay: false }
   })
   // The recording stands whatever the provider answers; an attempt that could not be closed stays for the reconciler.
@@ -96,14 +93,11 @@ export async function reviewTransfer(pool: Pool, input: ReviewInput): Promise<Tr
       [invoice.id, claim.receipt_id, claim.recorded_reference, claim.recorded_by])).rowCount
     if (!waiting) throw new CommercialHttpError('transfer_not_pending_review', 409)
     await clearRecordedClaim(client, invoice.id)
-    // A card paid the invoice, or the trial ended and closed it or dropped what it pays for, while the transfer waited: there is nothing left to pay or to tell.
-    const dropped = (await client.query(`SELECT ${droppedAtTrialEndSql('o')} AS dropped FROM orders o WHERE o.id=$1`, [order.id])).rows[0].dropped as boolean
-    const due = invoice.status === 'issued' && !dropped ? await extendDue(client, { order, invoice, reviewer, now }) : null
-    await pushTrialEndOn(client, order)
+    // A card paid the invoice while the transfer waited: there is nothing left to pay or to tell.
+    const due = invoice.status === 'issued' ? await extendDue(client, { order, invoice, reviewer, now }) : null
     const step = await recordStep(client, { step: 'transfer.rejected', actor: reviewer, customer_id: order.customer_id, subject: order.id, reason: review.reason_code,
       changes: { amount_minor: { from: null, to: Number(invoice.total_minor) }, review_state: { from: 'pending', to: 'rejected' },
         ...(!due || due.from.getTime() === due.to.getTime() ? {} : { due_at: { from: due.from.toISOString(), to: due.to.toISOString() } }) }, invoice_id: invoice.id, receipt_id: claim.receipt_id })
-    if (dropped) await voidDroppedReplacements(client, order.subscription_id)
     if (due) await notifyRejected(client, { step, order, invoice_id: invoice.id, reason: review.reason_code })
     return { invoice_id, decision: 'reject', replacement_invoice_id: null, due_at: due?.to.toISOString() ?? null }
   })
@@ -114,24 +108,40 @@ export async function reviewTransfer(pool: Pool, input: ReviewInput): Promise<Tr
  * invoice does not change; the later date is recorded beside it (`invoice_due_extensions`). Nothing makes the account read-only before it.
  */
 async function extendDue(client: PoolClient, { order, invoice, reviewer, now }: LockedInvoice & { reviewer: string; now: Date }): Promise<{ from: Date; to: Date }> {
-  const extended = await extensionOf(client, invoice.id)
-  const from = extended ?? invoice.due_at as Date
-  if (extended || order.replaces_order_id) return { from, to: from }
+  const { given, due_at: from } = await dueOf(client, invoice.id)
+  if (given) return { from, to: from }
   const trial = (await client.query("SELECT trial_ends_at FROM subscriptions WHERE id=$1 AND state='trialing'", [order.subscription_id])).rows[0]?.trial_ends_at as Date | null | undefined
   // The database compares with the invoice's own date: it keeps microseconds, which a Date loses.
   const to = (await client.query(`INSERT INTO invoice_due_extensions(invoice_id,due_at,created_by) SELECT id,GREATEST(due_at,$2::timestamptz),$3 FROM invoices WHERE id=$1 RETURNING due_at`,
     [invoice.id, new Date(Math.max(now.getTime() + REJECTED_DUE_MS, trial?.getTime() ?? 0)), reviewer])).rows[0].due_at as Date
-  await extendTrialUntilOn(client, order, to, reviewer)
-  await client.query("UPDATE subscriptions SET grace_ends_at=$2,revision=revision+1 WHERE id=$1 AND state='past_due' AND grace_ends_at<$2", [order.subscription_id, to])
+  if (!isTopupOrder(order)) await client.query("UPDATE subscriptions SET grace_ends_at=$2,revision=revision+1 WHERE id=$1 AND state='past_due' AND grace_ends_at<$2", [order.subscription_id, to])
   return { from, to }
 }
 
-const extensionOf = async (client: PoolClient, invoiceId: string) =>
-  (await client.query('SELECT due_at FROM invoice_due_extensions WHERE invoice_id=$1', [invoiceId])).rows[0]?.due_at as Date | undefined
+/** When the invoice falls due now, and whether its deal already had the extra days. */
+const dueOf = async (client: PoolClient, invoiceId: string) =>
+  (await client.query(`SELECT ${invoiceDueSql('i')} AS due_at,${transferRejectedSql('i.id')} AS given FROM invoices i WHERE i.id=$1`, [invoiceId])).rows[0] as { due_at: Date; given: boolean }
 
 /** Tells the customer once per rejection; the log step names the rejection. `invoice_id` is the invoice to pay now. */
 const notifyRejected = (client: PoolClient, { step, order, invoice_id, reason }: { step: string; order: Record<string, any>; invoice_id: string; reason: TransferRejectionReason }) =>
   enqueueBillingNotice(client, `transfer_rejected:${step}`, { type: 'transfer_rejected', subscription_id: order.subscription_id, invoice_id, rejection_reason: reason })
+
+/**
+ * Finance found no transfer behind what the customer said. Only that word goes, so the invoice follows its own dates again and what waited for it goes
+ * on; it gives no time to pay. A transfer sales recorded beside it stays to be reviewed.
+ */
+export async function dismissTransferClaim(pool: Pool, { invoice_id, reviewer, reason_code }: { invoice_id: string; reviewer: string; reason_code: TransferRejectionReason }): Promise<{ invoice_id: string }> {
+  return transaction(pool, async client => {
+    const { order, invoice } = await lockInvoice(client, invoice_id)
+    if (invoice.status !== 'issued') throw new CommercialHttpError('invoice_not_payable', 409)
+    const value_date = await clearCustomerClaim(client, invoice.id)
+    if (!value_date) throw new CommercialHttpError('transfer_claim_missing', 409)
+    const step = await recordStep(client, { step: 'transfer.claim_dismissed', actor: reviewer, customer_id: order.customer_id, subject: order.id, reason: reason_code,
+      changes: { amount_minor: { from: null, to: Number(invoice.total_minor) }, value_date: { from: value_date, to: null } }, invoice_id: invoice.id })
+    await notifyRejected(client, { step, order, invoice_id: invoice.id, reason: reason_code })
+    return { invoice_id: invoice.id }
+  })
+}
 
 function assertOtherReviewer(recorder: string, reviewer: string) {
   if (recorder === reviewer) throw new CommercialHttpError('transfer_self_review', 403)
@@ -177,12 +187,9 @@ async function rejectActivated(client: PoolClient, { order, invoice, attempt, re
     changes: { amount_minor: { from: null, to: Number(invoice.total_minor) }, attempt_id: { from: null, to: attempt.id }, review_state: { from: 'pending', to: 'rejected' },
       order_id: { from: null, to: order.id }, payment_state: { from: 'paid', to: 'reversed' }, invoice_status: { from: 'paid', to: 'credit_pending' }, credit_note_id: { from: null, to: creditNoteId } },
     invoice_id: invoice.id, receipt_id: attempt.receipt_id })
-  const dueAt = await replacementDueAt(client, { order, invoice, attempt, now })
+  const dueAt = await replacementDueAt(client, { order, invoice, now })
   const replacement = await issueReplacement(client, { order, dueAt })
   if (undelivered) await client.query("UPDATE commercial_branches SET order_id=$2 WHERE order_id=$1 AND state='pending'", [order.id, replacement.order_id])
-  // A trial keeps what it bought until the replacement falls due.
-  await extendTrialUntilOn(client, order, dueAt, reviewer)
-  await pushTrialEndOn(client, order)
   await recordStep(client, { step: 'invoice.replaced', actor: reviewer, customer_id: order.customer_id, subject: invoice.id, reason,
     changes: { replacement_order_id: { from: null, to: replacement.order_id! }, replacement_invoice_id: { from: null, to: replacement.id }, due_at: { from: null, to: replacement.due_at } }, invoice_id: invoice.id })
   await notifyRejected(client, { step, order, invoice_id: replacement.id, reason })
@@ -190,11 +197,11 @@ async function rejectActivated(client: PoolClient, { order, invoice, attempt, re
 }
 
 /** Three days from the rejection, or the trial end when that is later. One grace per deal: a replacement, or an invoice already given its time, keeps its due date. */
-async function replacementDueAt(client: PoolClient, { order, invoice, attempt, now }: LockedInvoice & { attempt: Record<string, any>; now: Date }): Promise<Date> {
-  const extended = await extensionOf(client, invoice.id)
-  if (extended || order.replaces_order_id) return extended ?? invoice.due_at
+async function replacementDueAt(client: PoolClient, { order, invoice, now }: LockedInvoice & { now: Date }): Promise<Date> {
+  const { given, due_at } = await dueOf(client, invoice.id)
+  if (given) return due_at
   const trial = (await client.query('SELECT trial_ends_at FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0].trial_ends_at as Date | null
-  return new Date(Math.max(now.getTime() + REJECTED_DUE_MS, trial?.getTime() ?? 0, (attempt.trial_ends_at as Date | null)?.getTime() ?? 0))
+  return new Date(Math.max(now.getTime() + REJECTED_DUE_MS, trial?.getTime() ?? 0))
 }
 
 /** The same purchase again, unpaid: same quote, same target, a new order and a new invoice. A renewal's period moves to it. */

@@ -132,7 +132,7 @@ export const invoiceExportSchema = z.strictObject({
   row_count: z.number().int().min(0).max(INVOICE_EXPORT_MAX_ROWS),
 })
 /** Why a renewal invoice that could be voided cannot be voided now; the vendor invoice view carries it as `void_block` and the void route answers it as a 409. */
-export const voidBlockSchema = z.enum(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'lock_pending', 'tenant_retiring'])
+export const voidBlockSchema = z.enum(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'tenant_retiring'])
 
 /** A customer's "I made the transfer" for one issued invoice: the day it says it paid, an optional sender name or bank reference, and when it was first said. */
 export const bankTransferClaimSchema = z.strictObject({

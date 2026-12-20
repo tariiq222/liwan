@@ -7,10 +7,10 @@ import { digestOf, CommercialHttpError } from './lifecycle.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { compilePurchasedEntitlement, currentPeriodOn, currentPeriodSql, loadQuoteSources, pricingOf, purchasedQuantities } from './quote-sources.js'
 import { policyWire } from './policies.js'
-import { holdsFreeBaseLockSql } from './free-base.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 import { enqueueOutbox } from './outbox.js'
+import { lockCustomerOf } from './form-payments.js'
 
 type CompileSources = {
   release: CatalogRelease; plan: PlanRevision; bundles: BundleRevision[]; terms: CustomerTermsRevision | null
@@ -163,7 +163,7 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
       WHERE s.tenant_id IS NOT NULL AND s.applied_revision_id IS NOT NULL
         AND s.target_revision_id IS NULL AND NOT s.manual_suspension AND s.cancel_requested_at IS NULL
         AND s.state IN ('active','past_due') AND (SELECT period_end FROM ${currentPeriodSql('s.id', 'sr.snapshot')} period) >= $1::date
-        AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
+        AND NOT ${tenantRetiringSql('s.customer_id')}
         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND NOT o.cancelled AND o.fulfillment_state<>'applied')
       ORDER BY s.id`, [riyadhDate(now)])).rows
   } catch (error) {
@@ -174,6 +174,7 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
   for (const candidate of candidates) {
     try {
       const done = await transaction(pool, async client => {
+        await lockCustomerOf(client, candidate.id)
         const sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [candidate.id])).rows[0]
         if (!sub?.applied_revision_id || sub.target_revision_id || sub.manual_suspension || sub.cancel_requested_at
           || !['active', 'past_due'].includes(sub.state)) return false

@@ -113,7 +113,7 @@ describe('useSetupWizard', () => {
     const fresh = makeProgress([])
 
     // Deep links and non-home routes never auto-open the welcome modal
-    for (const path of ['/projects', '/setup', '/subscription/activate', '/settings/team/roles/new']) {
+    for (const path of ['/projects', '/setup', '/settings/team/roles/new']) {
       expect(wizard.maybeAutoOpen(fresh, 1, 10, path, store)).toBe(false)
     }
     expect(wizard.open.value).toBe(false)

@@ -122,7 +122,7 @@ voided after the money returned (`refund_note_unavailable` stays in the attentio
 4. `releaseRefundHold` and its route. Tests: refunded in full; nothing refunded; every refusal of section 3; a
    released row is then handed off by the existing rules; the audit row; `step_up_required`.
 5. `recordReturnedRefund` and its route, both outcomes. Tests: the suffix reference; the order settled and the
-   free-base lock armed as in `recordRefundIn`; `refund_over_credit`; idempotent replay; `already_recorded` refused
+   subscription ended as in `recordRefundIn`; `refund_over_credit`; idempotent replay; `already_recorded` refused
    across invoices; the worker finds the row done.
 6. Vendor console: the three actions, the conflict panel, Arabic and English texts, the BFF entries bound to POST
    (`apps/vendor-admin/server/utils/proxy.ts`). Tests: shown, hidden and refused states; one e2e scenario.

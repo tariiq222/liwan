@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { changeRequestTo, refusalCode, refusalKey, safeIdemAction, branchRoom } from '@/utils/subscription'
+import { branchRefusalKey, changeRequestTo, refusalCode, safeIdemAction, branchRoom } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('branches.manage'))
@@ -11,10 +11,9 @@ const room = computed(() => (sub.value ? branchRoom(sub.value.branches) : 0))
 const names = ref<string[]>(['']); const busy = ref(false); const failure = ref<unknown>(null); const placed = ref(false)
 const failureCode = computed(() => refusalCode(failure.value))
 const needsSales = computed(() => failureCode.value === 'self_change_disabled' || failureCode.value === 'branch_limit_exceeded')
-const trialBlock = computed(() => failureCode.value === 'lock_pending' || failureCode.value === 'trial_ending')
 const dirty = computed(() => !placed.value && names.value.some(n => n.trim()))
 const clean = computed(() => names.value.map(n => n.trim()).filter(Boolean))
-const failureMessage = computed(() => t(needsSales.value ? 'subscription.branches.refusals.self_change_disabled' : refusalKey(failureCode.value) ?? 'subscription.branches.refusals.failed'))
+const failureMessage = computed(() => t(needsSales.value ? 'subscription.branches.refusals.self_change_disabled' : branchRefusalKey(failureCode.value)))
 async function create() {
   const current = sub.value
   if (!hydrated.value || !canAdd.value || busy.value || !clean.value.length || clean.value.length > room.value || !current) return
@@ -48,7 +47,6 @@ definePageMeta({ middleware: 'customer-commercial' })
         <UButton v-if="names.length < room" type="button" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated || busy" @click="names.push('')">{{ t('subscription.branches.addName') }}</UButton>
         <UAlert v-if="failure" color="error" variant="subtle" role="alert" :title="failureMessage">
           <template v-if="needsSales && canRequest" #actions><UButton :to="changeRequestTo({ topic: 'branches' })" size="sm" color="neutral" variant="outline">{{ t('subscription.branches.request') }}</UButton></template>
-          <template v-else-if="trialBlock" #actions><UButton to="/subscription#trial-end" size="sm" color="neutral" variant="outline">{{ t('subscription.trialEnd.openRecovery') }}</UButton></template>
         </UAlert>
         <SharedFormActions>
           <UButton type="button" color="neutral" variant="outline" to="/subscription/branches" :label="t('app.cancel')" />

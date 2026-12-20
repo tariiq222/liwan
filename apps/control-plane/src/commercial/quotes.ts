@@ -1,18 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import { CommercialError, compilePlanEntitlements, computeQuote } from '@liwan/commercial-contracts/server'
-import { addCadence, daysBetween, riyadhDate, quotePreviewRequestSchema, quoteRequestSchema, quoteSchema, type CustomerTermsRevision, type Quote } from '@liwan/commercial-contracts'
+import { addCadence, riyadhDate, quotePreviewRequestSchema, quoteRequestSchema, quoteSchema, type CustomerTermsRevision, type Quote } from '@liwan/commercial-contracts'
 import type { PoolClient } from 'pg'
 import { transaction } from '../db.js'
 import { CommercialHttpError, toIssue } from './lifecycle.js'
 import { bundleRevision, loadRelease } from './bundles.js'
-import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingOf } from './quote-sources.js'
+import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingOf, sameIds } from './quote-sources.js'
 import { loadCustomerTerms } from './customer-terms.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { planIssues, planRevision } from './plans.js'
 import { assertPolicyIssuable, getPolicy } from './policies.js'
 import { assertDowngradeFitsUsage } from './usage.js'
-import { unresolvedFreeBaseLock } from './free-base.js'
 import { resolveTopupAmount } from './ai-topup.js'
 
 const TTL_MS = 30 * 60 * 1000
@@ -110,8 +109,8 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
     if (!fee || Number(fee.onboarding_fee_minor) <= 0) throw bad('onboarding_unavailable', 'onboarding')
     onboarding = { amount: { currency: fee.onboarding_currency, exponent: Number(fee.onboarding_exponent), minor: Number(fee.onboarding_fee_minor) } }
   }
-  let current: any, applied: any, prorationCycleDays: number | undefined
-  const effective = process.env.NODE_ENV !== 'production' && input.effective_date ? input.effective_date : riyadhDate(now)
+  let current: any, applied: any
+  let effective = process.env.NODE_ENV !== 'production' && input.effective_date ? input.effective_date : riyadhDate(now)
   let period = { start: effective, end: addCadence(effective, input.cadence, 1) }
   if (input.kind === 'change') {
     if (!s?.applied_revision_id) throw bad('subscription_required', 'kind', 409)
@@ -120,17 +119,12 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
     if (JSON.stringify(applied.cadence) !== JSON.stringify(input.cadence)) throw bad('cadence_change_unsupported', 'cadence')
     if (value.topupOnly && (input.plan_revision_id !== applied.plan_revision_id || !sameIds(input.bundle_revision_ids, applied.bundle_revision_ids) || input.terms_revision_id || input.requested_extra_branches !== applied.extra_branch_count)) throw selfChangeDisabled()
     period = await currentPeriodOn(client, s, applied)
-    if (s.state === 'trialing' && !s.trial_ends_at && (await client.query(
-      'SELECT 1 FROM public_signup_trials WHERE customer_id=$1 AND requires_first_login', [value.customer_id],
-    )).rowCount) throw bad('trial_awaiting_first_login', 'subscription_id', 409)
-    if (s.state === 'trialing' && s.trial_ends_at)
-      prorationCycleDays = daysBetween(period.end, addCadence(period.end, input.cadence, 1))
-    if (await unresolvedFreeBaseLock(client, s)) throw bad('lock_pending', 'subscription_id', 409)
+    // The period is bought but has not started (the first one, paid before the trial ends): an increase is charged for all of it.
+    if (period.start > effective) effective = period.start
     if (s.state === 'trialing' && s.trial_ends_at && new Date(s.trial_ends_at).getTime() <= now.getTime())
       throw bad('trial_ending', 'subscription_id', 409)
     if (s.manual_suspension) throw bad('subscription_suspended', 'subscription_id', 409)
     current = await pricingOf(client, applied)
-
   }
   // A change keeps quoting against the revisions the subscription already applied after they are
   // withdrawn from new sales; every other revision, and every revision of a new sale, must be sellable.
@@ -156,7 +150,7 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
   })
   try {
     const quote = computeQuote({ ...sources, kind: input.kind, cadence: input.cadence, requested_extra_branches: input.requested_extra_branches,
-      proration_cycle_days: prorationCycleDays,
+      free_until_renewal: s?.state === 'trialing',
       requested_users: input.requested_users, requested_storage_mb: input.requested_storage_mb,
       current, effective_date: effective, period, ids: { id: randomUUID(), customer_id: value.customer_id, subscription_id: s?.id ?? null, expected_subscription_revision: s?.revision ?? 0 },
       expires_at: new Date(now.getTime() + TTL_MS).toISOString(), entitlement_digest: entitlement.digest, onboarding, ai_topup })
@@ -175,7 +169,6 @@ export function buildQuote(pool: Pool, value: QuoteInput, now = new Date()): Pro
 export function buildQuoteOn(client: PoolClient, value: QuoteInput, now: Date): Promise<Quote> {
   return quoteForCustomerOn(client, value, now, false)
 }
-const sameIds = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((id, i) => id === [...b].sort()[i])
 export function createQuoteForCustomer(pool: Pool, value: QuoteInput, now = new Date()): Promise<Quote> {
   return transaction(pool, client => quoteForCustomerOn(client, value, now, true))
 }

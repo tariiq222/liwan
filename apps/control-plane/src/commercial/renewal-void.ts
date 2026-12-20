@@ -7,14 +7,16 @@ import { endSubscriptionOn } from './subscription-end.js'
 import { pendingChangeRefusal } from './cancellation-rules.js'
 import { endDunning } from './renewals.js'
 import { getVendorInvoice, type VendorInvoiceView } from './invoices.js'
-import { assertNotUnderReview } from './invoice-due.js'
+import { neverPaidTrialSql } from './first-period.js'
+import { LIVE_ATTEMPT_STATUSES } from './form-payments.js'
+import { assertNotUnderReview, invoiceUnderReviewSql, replacesHeldSql, USED_PERIOD_UNPAID } from './invoice-due.js'
 import { loadVoidSubject, voidRefusal } from './invoice-void-rules.js'
 
 export type VoidRenewalInput = { invoice_id: string; actor: string; reason: string; outcome: VoidRenewalOutcome; now?: Date }
 
 /**
- * The vendor's unpaid renewals of the configuration being locked: removed even for a hosted link still in flight, and
- * any later capture goes to automatic refund. `fromPeriodStart` null takes every period. The caller holds the subscription lock.
+ * A subscription's unpaid renewals: removed even for a hosted link still in flight, and any later capture goes to automatic
+ * refund. `fromPeriodStart` null takes every period. The caller holds the subscription lock.
  * Refused while a transfer recorded for one of them waits for finance.
  */
 export async function voidUnpaidRenewals(client: PoolClient, subscriptionId: string, fromPeriodStart: string | null) {
@@ -30,6 +32,33 @@ export async function voidUnpaidRenewals(client: PoolClient, subscriptionId: str
   await client.query("UPDATE invoices SET status='void' WHERE id=ANY($1::uuid[])", [unpaid.map(row => row.invoice_id)])
   await client.query("UPDATE renewals SET status='superseded' WHERE order_id=ANY($1::uuid[])", [orderIds])
   return orderIds
+}
+
+/**
+ * Why money for an unpaid order may still come, or null: finance reviews its transfer, a payment of it is open, or the customer says it transferred.
+ * The caller has locked the order and its invoice in an earlier statement: opening a payment takes the one and a claim the other, so one that came first is seen.
+ */
+export async function moneyExpected(client: PoolClient, orderId: string): Promise<'transfer_review_pending' | 'payment_reconciliation_required' | 'transfer_claimed' | null> {
+  const { review, live, claimed } = (await client.query(`SELECT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id=$1 AND ${invoiceUnderReviewSql('i.id')}) AS review,
+    EXISTS (SELECT 1 FROM payment_attempts a WHERE a.order_id=$1 AND a.status = ANY($2::text[])) AS live,
+    EXISTS (SELECT 1 FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE i.order_id=$1 AND k.value_date IS NOT NULL) AS claimed`, [orderId, LIVE_ATTEMPT_STATUSES])).rows[0]
+  return review ? 'transfer_review_pending' : live ? 'payment_reconciliation_required' : claimed ? 'transfer_claimed' : null
+}
+
+/**
+ * Takes back the unpaid first invoice because the trial, or what it will charge for, changes. The renewal run issues the next one. Refused while money
+ * for it may exist: finance reviews its transfer, the customer says it transferred, or a card payment of it is open. Refused too when it is the debt for
+ * a period already used. The caller holds the subscription.
+ */
+export async function withdrawFirstInvoice(client: PoolClient, subscriptionId: string): Promise<string[]> {
+  const unpaid = (await client.query(`SELECT i.order_id,${replacesHeldSql('o')} AS used FROM renewals r JOIN subscriptions s ON s.id=r.subscription_id JOIN invoices i ON i.id=r.invoice_id JOIN orders o ON o.id=i.order_id
+    WHERE r.subscription_id=$1 AND ${neverPaidTrialSql('s')} AND i.status='issued' ORDER BY i.id FOR UPDATE OF o,i`, [subscriptionId])).rows
+  for (const { order_id, used } of unpaid) {
+    if (used) throw new CommercialHttpError(USED_PERIOD_UNPAID, 409)
+    const expected = await moneyExpected(client, order_id)
+    if (expected) throw new CommercialHttpError(expected, 409)
+  }
+  return unpaid.length ? voidUnpaidRenewals(client, subscriptionId, null) : []
 }
 
 /**
@@ -62,7 +91,7 @@ export async function voidRenewalInvoice(pool: Pool, input: VoidRenewalInput): P
       const voided = await voidUnpaidRenewals(client, subscription.id, renewal!.start as string)
       // Exactly this invoice's order: anything else would void a renewal nobody asked about.
       if (voided.length !== 1 || voided[0] !== order!.id) throw new CommercialHttpError('invoice_not_voidable', 409)
-      state = await endDunning(client, subscription, { actor: input.actor, invoice_id: input.invoice_id, now })
+      state = await endDunning(client, subscription.id, { now, actor: input.actor, reason: 'invoice_voided', invoice_id: input.invoice_id })
     }
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), input.actor, 'invoice.voided', input.invoice_id, input.reason,
       JSON.stringify({ outcome: input.outcome, subscription_id: subscription.id, order_id: order!.id, renewal_id: renewal!.id, previous_state: subscription.state, state })])

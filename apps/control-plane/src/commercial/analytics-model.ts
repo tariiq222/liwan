@@ -14,7 +14,7 @@ export interface PricingBaseline {
 export interface AppliedOrder {
   subscription_id: string, applied_at: number, plan_id: string, plan_name: string
   mrr_minor: number, branch_mrr_minor: number, cycle_minor: number, arr_minor: number
-  /** The revision owes something each period (`owesAtRenewal`); a free-base or free-plan subscription is a customer but not a paying one. */
+  /** The revision owes something each period (`owesAtRenewal`); a free-plan subscription is a customer but not a paying one. */
   paying: boolean
 }
 

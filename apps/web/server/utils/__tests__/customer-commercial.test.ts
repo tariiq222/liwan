@@ -53,26 +53,16 @@ describe('capability mapping', () => {
 
 describe('customer commercial BFF', () => {
   it.each([
-    { method: 'GET', path: 'trial/end-preview', needs: 'subscription.read' },
-    { method: 'POST', path: 'trial/retry', needs: 'subscription.manage' },
+    { method: 'GET', path: 'invoices', needs: 'billing.read' },
+    { method: 'POST', path: 'orders/abc/payment-attempts', needs: 'subscription.manage' },
   ])('forwards $method $path with its server-owned capability', async ({ method, path, needs }) => {
     expect(customerRoute(method, path)).toEqual({ upstream: `/v1/customer/${path}`, needs })
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body: method === 'POST' ? '{}' : undefined })
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw.mock.calls[0]?.[0]).toBe(`https://control.example/v1/customer/${path}`)
   })
-  it('keeps trial preview readable but refuses a read-only trial retry before forwarding', async () => {
-    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/trial/retry', body: '{}' })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
-    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
-    expect(raw).not.toHaveBeenCalled()
-    const reads = setup({ url: 'https://acme.example/api/commercial/v1/trial/end-preview' })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['access.users.read']), read_only: true })
-    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
-    expect(reads).toHaveBeenCalledOnce()
-  })
-  it('requires subscription management for trial retry', async () => {
-    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/trial/retry', body: '{}', caps: ['access.users.read'] })
+  it('requires subscription management for a payment attempt', async () => {
+    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders/abc/payment-attempts', body: '{}', caps: ['access.users.read'] })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403 })
     expect(raw).not.toHaveBeenCalled()
   })
@@ -131,7 +121,7 @@ describe('customer commercial BFF', () => {
     expect(raw).toHaveBeenCalledOnce()
   })
   it('keeps the control-plane refusal code on a 409', async () => {
-    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial/convert', method: 'POST', body: '{}' })
+    const raw = setup({ url: 'https://acme.example/api/commercial/v1/orders', method: 'POST', body: '{}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'tenant_upgrade_required' } })
   })
@@ -177,12 +167,8 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('POST', 'change-request')).toEqual({ upstream: '/v1/customer/change-request', needs: 'subscription.manage', readOnlyOk: true })
     expect(customerRoute('GET', 'change-request')).toBeNull()
     expect(customerRoute('POST', 'change-request/1')).toBeNull()
-    // Only the activation and the end of a trial are the customer's; starting a trial is not (nothing calls it).
-    expect(customerRoute('POST', 'trial')).toBeNull()
-    expect(customerRoute('POST', 'trial/convert')).toEqual({ upstream: '/v1/customer/trial/convert', needs: 'subscription.manage' })
-    for (const method of ['GET', 'POST']) {
-      expect(customerRoute(method, 'trial/activation')).toEqual({ upstream: '/v1/customer/trial/activation', needs: 'subscription.manage' })
-    }
+    // A trial is the vendor's: sales starts, extends and reopens it, so no trial route is the customer's.
+    for (const rest of ['trial', 'trial/activation', 'trial/convert', 'trial/retry', 'trial/end-preview']) for (const method of ['GET', 'POST']) expect(customerRoute(method, rest), `${method} ${rest}`).toBeNull()
     expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toBe('subscription.manage')
     expect(customerRoute('POST', 'orders/abc/cancel')?.needs).toBe('subscription.manage')
     expect(customerRoute('GET', 'orders/abc/cancel')).toBeNull()
@@ -207,7 +193,7 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('POST', 'branch-quotes')).toEqual({ upstream: '/v1/customer/branch-quotes', needs: 'branches.manage' })
     expect(customerRoute('GET', 'branch-quotes')).toBeNull()
     // Only the request for a change is open to a read-only account.
-    for (const [method, rest] of [['POST', 'orders'], ['POST', 'quotes'], ['POST', 'subscription/cancel'], ['POST', 'auto-renew'], ['POST', 'trial/convert'], ['POST', 'deletion/request']] as const) expect(customerRoute(method, rest)?.readOnlyOk, `${method} ${rest}`).toBeUndefined()
+    for (const [method, rest] of [['POST', 'orders'], ['POST', 'quotes'], ['POST', 'subscription/cancel'], ['POST', 'auto-renew'], ['POST', 'deletion/request']] as const) expect(customerRoute(method, rest)?.readOnlyOk, `${method} ${rest}`).toBeUndefined()
     expect(customerRoute('GET', '../vendor/plans')).toBeNull()
     expect(customerRoute('GET', 'invoices/a/../b')).toBeNull()
     expect(customerRoute('DELETE', 'subscription')).toBeNull()
@@ -692,7 +678,7 @@ describe('the tenant change request', () => {
   })
 
   it('keeps every other write refused to a read-only account', async () => {
-    for (const rest of ['orders', 'quotes', 'subscription/cancel', 'auto-renew', 'trial/convert']) {
+    for (const rest of ['orders', 'quotes', 'subscription/cancel', 'auto-renew']) {
       const raw = setup({ method: 'POST', url: `https://acme.example/api/commercial/v1/${rest}`, body: '{}' })
       vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
       await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })

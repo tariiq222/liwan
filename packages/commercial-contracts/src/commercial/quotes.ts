@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { addCadence, canonicalJson, daysBetween, remainingDays } from './calendar.js'
-import { paidExtraBranches, paidStorageGb, paidUnits, prorateMinor, prorateOverCycleMinor, vat } from './pricing.js'
+import { paidExtraBranches, paidStorageGb, paidUnits, prorateMinor, vat } from './pricing.js'
 import { fitsStorageSteps, MAX_USERS } from './schemas.js'
 import { CommercialError } from './types.js'
 import type { BundleRevision, Cadence, CustomerTermsRevision, Money, PlanRevision, Price, PricingPolicy, Quote, QuoteLine } from './types.js'
@@ -12,21 +12,14 @@ export type QuoteCurrent = {
   user_unit_minor: number; storage_unit_minor: number
 }
 export type QuoteIds = { id: string; customer_id: string; subscription_id: string | null; expected_subscription_revision: number }
-export type PaidThrough = Record<string, { quantity: number; through: string }[]>
 
 export type ComputeQuoteInput = {
   kind: 'new' | 'change'; plan: PlanRevision; bundles: BundleRevision[]; terms: CustomerTermsRevision | null
   cadence: Cadence; requested_extra_branches: number; requested_users: number; requested_storage_mb: number; current?: QuoteCurrent
   effective_date: string; period: { start: string; end: string }; policy: PricingPolicy
   ids: QuoteIds; expires_at: string; entitlement_digest?: string
-  /**
-   * Days of the billing cycle a change is pro-rated over. Only a trialing subscription sets it: its period is the
-   * trial, so the default (the period length) would price the delta per trial day. Set to the length of the cadence
-   * cycle that follows the trial, the daily rate inside the trial equals the daily rate after it.
-   */
-  proration_cycle_days?: number
-  /** Trial delta units already paid through the given date (end exclusive), for the first post-trial cycle. */
-  paid_through?: PaidThrough
+  /** A change inside a running trial: an increase costs nothing until the trial ends, and is then in the first invoice with everything else. */
+  free_until_renewal?: boolean
   /** A one-time assisted onboarding on a first order only, at the vendor's own fee; never on a renewal. */
   onboarding?: { amount: Money } | null
   /** A one-time AI balance top-up: charged now, never in a renewal, never prorated. */
@@ -53,20 +46,6 @@ function pick(cadence: Cadence, currency: string, ...sources: (Price[] | Price |
     }
   }
   return undefined
-}
-
-/** Allocate the longest paid periods first, never more units than the requested configuration contains. */
-function firstCycleMinor(minor: number, quantity: number, coverage: PaidThrough[string], period: ComputeQuoteInput['period'], cycleDays: number) {
-  if (!coverage.length || minor === 0) return minor
-  let units = quantity
-  let paidDays = 0
-  for (const { quantity: paidQuantity, through } of [...coverage].sort((a, b) => b.through.localeCompare(a.through))) {
-    if (!Number.isSafeInteger(paidQuantity) || paidQuantity < 1) throw new CommercialError('invalid_quantity')
-    const covered = Math.min(paidQuantity, units)
-    paidDays += covered * Math.max(0, Math.min(cycleDays, daysBetween(period.start, through)))
-    units -= covered
-  }
-  return prorateMinor({ cycleMinor: minor, remainingDays: quantity * cycleDays - paidDays, cycleDays: quantity * cycleDays })
 }
 
 export function computeQuote(input: ComputeQuoteInput): Quote {
@@ -111,8 +90,6 @@ export function computeQuote(input: ComputeQuoteInput): Quote {
   const cycleDays = daysBetween(period.start, period.end)
   const remaining = kind === 'change' ? remainingDays(input.effective_date, period.end) : cycleDays
   if (cycleDays < 1 || remaining > cycleDays) throw new CommercialError('invalid_billing_period')
-  const prorationDays = input.proration_cycle_days ?? cycleDays
-  if (!Number.isInteger(prorationDays) || prorationDays < 1) throw new CommercialError('invalid_billing_period')
   const sourceId = (id: string) => id
   const lines: QuoteLine[] = []
   const nextPeriodEnd = addCadence(period.end, cadence, 1)
@@ -139,17 +116,17 @@ export function computeQuote(input: ComputeQuoteInput): Quote {
   for (const [k, kd, d, q, m, s] of renewalLines) {
     renewal += m
     if (kind === 'new') {
-      const amount = firstCycleMinor(m, q, input.paid_through?.[k] ?? [], period, cycleDays)
-      dueNow += amount
-      add(k, kd, d, q, amount, 'now', s, period.start, period.end)
+      dueNow += m
+      add(k, kd, d, q, m, 'now', s, period.start, period.end)
     } else add(k, kd, d, q, m, 'renewal', s, period.end, nextPeriodEnd)
   }
 
   if (kind === 'change') {
     const cur = input.current as QuoteCurrent
-    const prorated = (m: number) => prorateOverCycleMinor({ cycleMinor: m, remainingDays: remaining, cycleDays: prorationDays })
+    const prorated = (m: number) => prorateMinor({ cycleMinor: m, remainingDays: remaining, cycleDays })
     const pushDelta = (k: string, kd: QuoteLine['kind'], d: string, q: number, delta: number, src: string, targetMinor: number) => {
       if (delta > 0) {
+        if (input.free_until_renewal) return
         const p = prorated(delta); dueNow += p
         add(`${k}:delta`, kd, d, q, p, 'now', src, input.effective_date, period.end)
       } else if (delta < 0 && targetMinor >= 0) {

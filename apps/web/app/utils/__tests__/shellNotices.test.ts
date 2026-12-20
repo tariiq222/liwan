@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { subscriptionStanding } from '../subscriptionStanding'
 import { dismissNotice, isNoticeDismissed, noticeId, selectNotice, type NoticeSubscription, type ShellNoticeInputs } from '../shellNotices'
 
 const NOW = new Date('2026-11-13T09:00:00Z')
 const day = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString()
-const sub = (over: Partial<NoticeSubscription> = {}): NoticeSubscription => ({ state: 'active', trial_ends_at: null, grace_ends_at: null, cancellation: null, pending_free_base_lock: null, ...over })
+const sub = (over: Partial<NoticeSubscription> = {}): NoticeSubscription => ({ state: 'active', trial_ends_at: null, grace_ends_at: null, cancellation: null, ...over })
 const inputs = (over: Partial<ShellNoticeInputs> = {}): ShellNoticeInputs => ({
   now: NOW, commercialMode: 'saas', platformState: 'active', userReadOnly: false, canManage: true, subscription: sub(), isDismissed: () => false, ...over,
 })
@@ -61,7 +62,7 @@ describe('selectNotice rules', () => {
   it('4: the trial notice starts 7 days out, is dismissible until the last day, managers only', () => {
     expect(key({ subscription: sub({ state: 'trialing', trial_ends_at: day(8) }) })).toBeNull()
     const week = selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(7) }) }))!
-    expect(week).toMatchObject({ key: 'trial_ending', level: 'early', dismissible: { hours: 24 }, action: { to: '/subscription/requests/new' } })
+    expect(week).toMatchObject({ key: 'trial_ending', level: 'early', dismissible: { hours: 24 }, action: { to: '/subscription' } })
     expect(selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(3) }) }))!.level).toBe('soon')
     expect(selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(1) }) }))).toMatchObject({ level: 'final', dismissible: false })
     expect(selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(0) }) }))!.dismissible).toBe(false)
@@ -73,9 +74,30 @@ describe('selectNotice rules', () => {
     expect(notice).toMatchObject({ key: 'cancellation_scheduled', params: { date: '2026-12-11' }, action: { to: '/subscription' }, dismissible: { hours: 24 } })
   })
 
-  it('6: a pending free-base lock is for managers and dismissible', () => {
-    expect(selectNotice(inputs({ subscription: sub({ pending_free_base_lock: 'trial_end' }) }))).toMatchObject({ key: 'free_base_lock_pending', dismissible: { hours: 24 } })
-    expect(key({ canManage: false, subscription: sub({ pending_free_base_lock: 'trial_end' }) })).toBeNull()
+  it('6: a cancelled subscription says it ended, not that an invoice is unpaid, and sends the manager to sales', () => {
+    const ended = selectNotice(inputs({ platformState: 'payment_suspended', subscription: sub({ state: 'cancelled' }) }))!
+    expect(ended).toMatchObject({ key: 'subscription_ended', dismissible: false, messageKey: 'subscription.notice.ended.manager', action: { to: '/subscription/requests/new' } })
+    const member = selectNotice(inputs({ platformState: 'payment_suspended', canManage: false, subscription: sub({ state: 'cancelled' }) }))!
+    expect(member).toMatchObject({ key: 'subscription_ended', messageKey: 'subscription.notice.ended.member' })
+    expect(member.action).toBeUndefined()
+    // An unpaid stop still asks for payment, and a workspace whose subscription is not known yet keeps that reading.
+    expect(selectNotice(inputs({ platformState: 'payment_suspended', subscription: sub({ state: 'suspended' }) }))).toMatchObject({ key: 'payment_suspended', action: { to: '/subscription' } })
+    expect(key({ platformState: 'payment_suspended', subscription: null })).toBe('payment_suspended')
+  })
+})
+
+describe('the subscription pages and the transfer review', () => {
+  it('shows nothing about the trial ending while finance reviews a transfer', () => {
+    expect(key({ subscription: sub({ state: 'trialing', trial_ends_at: day(2), transfer_under_review: true }) })).toBeNull()
+    expect(key({ subscription: sub({ state: 'trialing', trial_ends_at: day(2) }) })).toBe('trial_ending')
+  })
+  it('steps aside on a subscription page for everything the page says itself', () => {
+    const stopped = { platformState: 'payment_suspended', onSubscriptionPage: true }
+    expect(key({ ...stopped, subscription: sub({ state: 'suspended' }) })).toBeNull()
+    expect(key({ ...stopped, subscription: sub({ state: 'cancelled' }) })).toBeNull()
+    expect(key({ onSubscriptionPage: true, subscription: sub({ state: 'trialing', trial_ends_at: day(2) }) })).toBeNull()
+    expect(key({ onSubscriptionPage: true, subscription: sub({ cancellation: { effective_on: '2026-12-12' } }) })).toBeNull()
+    expect(key({ onSubscriptionPage: true, userReadOnly: true, canManage: false, subscription: null })).toBe('user_read_only')
   })
 })
 
@@ -107,12 +129,12 @@ describe('workspace deletion notice', () => {
 })
 
 describe('selectNotice priority and audience', () => {
-  const everything = sub({ state: 'past_due', grace_ends_at: day(2), cancellation: { effective_on: '2026-12-12' }, pending_free_base_lock: 'refund' })
+  const everything = sub({ state: 'past_due', grace_ends_at: day(2), cancellation: { effective_on: '2026-12-12' } })
   it('returns the highest-priority notice only', () => {
     expect(key({ platformState: 'payment_suspended', userReadOnly: true, subscription: everything })).toBe('payment_suspended')
     expect(key({ userReadOnly: true, subscription: everything })).toBe('user_read_only')
     expect(key({ subscription: everything })).toBe('payment_overdue')
-    expect(key({ subscription: sub({ cancellation: everything.cancellation, pending_free_base_lock: 'refund' }) })).toBe('cancellation_scheduled')
+    expect(key({ subscription: sub({ cancellation: everything.cancellation }) })).toBe('cancellation_scheduled')
   })
   it('shows nothing at all in non_saas', () => {
     expect(key({ commercialMode: 'non_saas', platformState: 'payment_suspended', userReadOnly: true, subscription: everything })).toBeNull()
@@ -150,5 +172,64 @@ describe('dismissal storage', () => {
     const fixed = { ...notice, dismissible: false as const }
     dismissNotice(storage, fixed, NOW)
     expect(storage.getItem('liwan:shell-notice:payment_overdue:early')).toBeNull()
+  })
+})
+
+describe('B8: the banner and the subscription pages agree', () => {
+  const stopped = { platformState: 'payment_suspended' }
+  it('says nothing of an unpaid invoice to pay when no invoice is open: it points to sales', () => {
+    const notice = selectNotice(inputs({ ...stopped, subscription: sub({ state: 'suspended', has_open_invoice: false }) }))!
+    expect(notice).toMatchObject({ key: 'payment_suspended', messageKey: 'subscription.notice.paymentSuspended.noInvoice.manager', action: { to: '/subscription/requests/new' } })
+    expect(selectNotice(inputs({ ...stopped, canManage: false, subscription: sub({ state: 'suspended', has_open_invoice: false }) }))!.messageKey).toBe('subscription.notice.paymentSuspended.noInvoice.member')
+    // Open, or not known: the usual notice with its pay action.
+    for (const has_open_invoice of [true, undefined]) expect(selectNotice(inputs({ ...stopped, subscription: sub({ state: 'suspended', has_open_invoice }) }))).toMatchObject({ messageKey: 'subscription.notice.paymentSuspended.manager', action: { to: '/subscription' } })
+  })
+  it('a scheduled deletion of a stopped workspace stays visible to whoever may withdraw it, on every page', () => {
+    const deleting = sub({ state: 'suspended', deletion: { state: 'confirmed', due_at: '2027-02-11T21:30:00Z', hold_until: null } })
+    expect(selectNotice(inputs({ subscription: deleting }))).toMatchObject({ key: 'workspace_deletion' })
+    // On a subscription page the banner steps aside only for a reader whose page shows the deletion panel.
+    expect(selectNotice(inputs({ subscription: deleting, onSubscriptionPage: true, canDelete: true }))).toBeNull()
+    expect(selectNotice(inputs({ subscription: deleting, onSubscriptionPage: true, canDelete: false }))).toMatchObject({ key: 'workspace_deletion' })
+  })
+  it('on a stopped or ended account the banner leads with the deletion date; the stop follows once it is dismissed', () => {
+    const scheduled = { state: 'confirmed', due_at: '2027-02-11T21:30:00Z', hold_until: null }
+    for (const state of ['suspended', 'cancelled']) {
+      const subscription = sub({ state, deletion: scheduled })
+      expect(selectNotice(inputs({ ...stopped, subscription }))).toMatchObject({ key: 'workspace_deletion', params: { date: '2027-02-12' }, action: { to: '/subscription#delete-workspace' } })
+      expect(selectNotice(inputs({ ...stopped, subscription, isDismissed: notice => notice.key === 'workspace_deletion' }))!.key).toBe(state === 'cancelled' ? 'subscription_ended' : 'payment_suspended')
+    }
+    // A running account keeps the old order: the stop (none here) and overdue payment come first.
+    expect(key({ subscription: sub({ state: 'past_due', grace_ends_at: day(2), deletion: scheduled }) })).toBe('payment_overdue')
+    // The final hold cannot be dismissed and also leads on a stopped account.
+    expect(selectNotice(inputs({ ...stopped, subscription: sub({ state: 'suspended', deletion: { state: 'due', due_at: '2027-02-11T21:30:00Z', hold_until: '2027-02-14T08:00:00Z' } }) }))).toMatchObject({ key: 'workspace_deletion', level: 'hold' })
+  })
+  it('the trial notice follows the invoice due day when a rejected transfer ran the trial past its end', () => {
+    const extended = sub({ state: 'trialing', trial_ends_at: day(-3), first_invoice_due_at: day(2) })
+    expect(selectNotice(inputs({ subscription: extended }))).toMatchObject({ key: 'trial_ending', messageKey: 'subscription.notice.trialPayBy', params: { days: 2 } })
+    expect(selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: day(2), first_invoice_due_at: day(2) }) }))).toMatchObject({ messageKey: 'subscription.notice.trialEnding' })
+    // Past its end with no due day known there is no "ends today" to say.
+    expect(key({ subscription: sub({ state: 'trialing', trial_ends_at: day(-3) }) })).toBeNull()
+  })
+  it('the page mutes a banner only when its own notice shows the same thing: over every state', () => {
+    const states = ['pending', 'trialing', 'active', 'past_due', 'suspended', 'cancelled']
+    for (const state of states) for (const platformState of ['active', 'payment_suspended']) for (const extra of [{}, { cancellation: { effective_on: '2027-02-01' } }, { deletion: { state: 'confirmed', due_at: '2027-02-11T21:30:00Z', hold_until: null } }, { transfer_under_review: true }]) for (const canDelete of [true, false]) {
+      const subscription = sub({ state, trial_ends_at: state === 'trialing' ? day(2) : null, grace_ends_at: state === 'past_due' ? day(5) : null, ...extra })
+      const banner = selectNotice(inputs({ platformState, subscription }))
+      if (!banner) continue
+      const onPage = selectNotice(inputs({ platformState, subscription, onSubscriptionPage: true, canDelete }))
+      if (onPage?.key === banner.key) continue
+      // Muted: the page must show it. The standing notice for a state, the cancellation banner, or the deletion panel for its withdrawer.
+      const standing = subscriptionStanding({ sub: subscription, invoices: null, underReview: subscription.transfer_under_review === true })
+      const shown = banner.key === 'cancellation_scheduled' ? Boolean(subscription.cancellation) : banner.key === 'workspace_deletion' ? canDelete && Boolean(subscription.deletion) : standing !== null
+      expect(shown, `${state} ${platformState} ${JSON.stringify(extra)} canDelete=${canDelete}: banner ${banner.key} muted`).toBe(true)
+    }
+  })
+})
+
+describe('B8: an ordinary first invoice due on the trial end day is not an extension', () => {
+  it('counts to the trial end, with the usual text, when the invoice falls due on that same day', () => {
+    const end = day(3)
+    const notice = selectNotice(inputs({ subscription: sub({ state: 'trialing', trial_ends_at: end, first_invoice_due_at: new Date(new Date(end).getTime() + 3 * 3_600_000).toISOString() }) }))
+    expect(notice).toMatchObject({ messageKey: 'subscription.notice.trialEnding' })
   })
 })

@@ -8,12 +8,16 @@ const STEP_FIELDS: Record<ProcessStep, readonly ProcessChangeField[]> = {
   'receipt.uploaded': ['size_bytes'],
   'transfer.recorded': ['amount_minor', 'value_date', 'attempt_id', 'review_state'],
   'transfer.approved': ['amount_minor', 'value_date', 'attempt_id', 'review_state'],
+  'transfer.claim_dismissed': ['amount_minor', 'value_date'],
   'transfer.rejected': ['amount_minor', 'attempt_id', 'review_state', 'order_id', 'payment_state', 'invoice_status', 'credit_note_id', 'due_at'],
   'payment.bank_transfer_received': ['amount_minor', 'value_date', 'attempt_id'],
   'invoice.replaced': ['replacement_order_id', 'replacement_invoice_id', 'due_at'],
-  'invoice.voided': ['invoice_status', 'order_id'],
+  'invoice.voided': ['invoice_status', 'order_id', 'amount_minor'],
+  'trial.extended': ['trial_ends_at'],
+  'trial.reopened': ['trial_ends_at', 'subscription_state'],
   'subscription.suspended': ['subscription_state'],
   'subscription.resumed': ['subscription_state'],
+  'subscription.ended': ['subscription_state', 'end_cause'],
 }
 
 type StepInput = {
@@ -39,15 +43,15 @@ export async function recordStep(client: Pick<PoolClient, 'query'>, input: StepI
   return id
 }
 
-/** The step of an unpaid replacement invoice that is no longer asked for. */
-export const recordInvoiceVoided = (client: Pick<PoolClient, 'query'>, { actor, order, invoice_id, reason }: Pick<StepInput, 'actor' | 'reason'> & { order: Record<string, any>; invoice_id: string }) =>
+/** The step of an unpaid invoice that is no longer asked for. `written_off_minor` is what it asked for something already used. */
+export const recordInvoiceVoided = (client: Pick<PoolClient, 'query'>, { actor, order, invoice_id, reason, written_off_minor }: Pick<StepInput, 'actor' | 'reason'> & { order: Record<string, any>; invoice_id: string; written_off_minor?: number }) =>
   recordStep(client, { step: 'invoice.voided', actor, customer_id: order.customer_id, subject: invoice_id, reason,
-    changes: { invoice_status: { from: 'issued', to: 'void' }, order_id: { from: null, to: order.id } }, invoice_id })
+    changes: { invoice_status: { from: 'issued', to: 'void' }, order_id: { from: null, to: order.id }, ...(written_off_minor === undefined ? {} : { amount_minor: { from: written_off_minor, to: 0 } }) }, invoice_id })
 
-/** The step of a subscription that went read-only, or works again. */
+/** The step of a subscription that went read-only, or works again. Its end has its own step (`endSubscriptionOn`). */
 export const recordSubscriptionState = (client: Pick<PoolClient, 'query'>, { actor, subscription, to, reason, invoice_id, metadata }: Pick<StepInput, 'actor' | 'reason' | 'invoice_id' | 'metadata'> & {
   subscription: Record<string, any>; to: string
-}) => recordStep(client, { step: to === 'suspended' || to === 'cancelled' ? 'subscription.suspended' : 'subscription.resumed', actor, customer_id: subscription.customer_id, subject: subscription.id, reason,
+}) => recordStep(client, { step: to === 'suspended' ? 'subscription.suspended' : 'subscription.resumed', actor, customer_id: subscription.customer_id, subject: subscription.id, reason,
   changes: { subscription_state: { from: subscription.state, to } }, invoice_id, metadata })
 
 /** A customer's steps, newest first. Actor names are resolved now, so a renamed account reads with its current name. */

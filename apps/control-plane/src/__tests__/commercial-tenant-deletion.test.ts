@@ -72,7 +72,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
   async function tenantFor(name: string) {
     const customer = randomUUID(), tenant = randomUUID()
     const slug = `t${tenant.replaceAll('-', '')}`
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,post_trial_supported,excess_supported) VALUES($1,$2,'saas','shared_managed',$3,true,true,true)", [tenant, name, slug])
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','shared_managed',$3,true)", [tenant, name, slug])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, name, tenant, 'Manager', `${customer}@example.test`])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, `liwan_scratch_${slug.slice(1)}`])
     const principal = { actor_id: '7', kind: 'customer', customer_id: customer, tenant_id: tenant, capabilities: ['subscription.manage'] } as unknown as Principal
@@ -267,8 +267,8 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     await confirmed(early)
     expect(await row(early.customer)).toMatchObject({ renewal_outcome: 'already_cancelled' })
 
-    // The free base has no subscription to cancel.
-    const free = await tenantFor('Free base customer')
+    // A customer without a subscription has nothing to cancel.
+    const free = await tenantFor('No subscription customer')
     await confirmed(free)
     expect(await row(free.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'no_subscription' })
   })

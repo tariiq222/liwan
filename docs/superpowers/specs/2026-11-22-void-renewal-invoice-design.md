@@ -8,7 +8,7 @@
 
 - **Issue.** On the renewal date `generateRenewals` creates a `renewals` row, a quote pinned to the applied snapshot,
   an order (`kind='renewal'`, `awaiting_payment`) and an `issued` invoice (`renewals.ts`, `invoices.ts`). The due
-  date is 7 days by default, 0 after a free-base lock.
+  date is 7 days by default; a trial's first invoice is due on the day the trial ends.
 - **Collection.** Saved-card charges run only while the invoice is `issued`, the order is not cancelled and the
   renewal is `invoiced`, `charging` or `past_due` (`saved-card-charges.ts`).
 - **Dunning.** Past `due_at` the subscription becomes `past_due` with an `overdue` notice; after the plan's
@@ -24,20 +24,20 @@ Existing exits and their limits:
 | Cancel renewal | Refused once `past_due` or `suspended` (`cancellation-rules.ts`). Before that, the lock voids the invoice at period end. |
 | Order cancel | Refuses every renewal order (`orders.ts`). |
 | Bank transfer | Pays the invoice; the amount must equal the total. |
-| Free base | Automatic only (refund of the first payment, cancellation, unpaid first invoice after a trial). |
+| End of the subscription | Automatic only (refund of the first payment, cancellation, first invoice unpaid 30 days after a trial). |
 | Resume | Lifts the suspension with a fresh grace period; the debt stays. |
 
 ## 2. When a manual void is needed
 
 1. A customer already `past_due` or `suspended` who will not pay and wants to stop. Today it stays suspended with an
-   open invoice and no route to the free base. This is the main case.
+   open invoice and no way to end. This is the main case.
 2. An invoice that should not have been issued, or that must be issued again after the terms were corrected.
 3. Uncollectable invoices that inflate the outstanding total.
 
 ## 3. Behaviour
 
 One action, "Void invoice", on an `issued` invoice of `kind='renewal'`. In one transaction, locking the subscription,
-then the order, then the invoice (the order `free-base-lock.ts` uses):
+then the order, then the invoice (the order `subscription-end.ts` uses):
 
 - **Invoice:** `issued` to `void`. No credit note: no money was received. The row and its lines are kept.
 - **Order:** `cancelled=true, automatic_refund=true`, so a late capture is refunded automatically.
@@ -61,7 +61,7 @@ then the order, then the invoice (the order `free-base-lock.ts` uses):
 - Refused with 409: status not `issued` or kind not `renewal` (`invoice_not_voidable`); a payment attempt in
   `created`, `redirected`, `pending` or `unknown` (`payment_reconciliation_required`); a succeeded attempt on the
   order; a customer bank-transfer claim on the invoice (`transfer_claimed`: the vendor confirms or refuses the
-  transfer first); a renewal paid and still being applied; a free-base lock in flight; a workspace being deleted
+  transfer first); a renewal paid and still being applied; a workspace being deleted
   (`tenant_retiring`).
 - Partial payment does not exist in this model: an attempt always carries the full total.
 

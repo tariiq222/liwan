@@ -73,7 +73,6 @@ suite('live PostgreSQL owner alerts', () => {
     await notice(b.subscription, { type: 'suspended' }, 's1')
     for (const action of ['subscription.cancel_requested', 'subscription.cancel_withdrawn'])
       await pool.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'customer',$2,$3,'',$4::jsonb)", [randomUUID(), action, b.subscription, JSON.stringify({ effective_on: '2026-12-01' })])
-    await pool.query("UPDATE subscriptions SET trial_outcome='free_base',trial_ended_at=now(),revision=revision+1 WHERE id=$1", [b.subscription])
     const late = await unpaid()
     await pool.query("UPDATE orders SET payment_state='not_required',created_at=now()-interval '1 hour' WHERE id=$1", [late.order.id])
     const t = await unpaid()
@@ -83,7 +82,7 @@ suite('live PostgreSQL owner alerts', () => {
     const ch = channels()
     await run(ch)
     const events = (await alerts()).map(r => r.payload.event)
-    for (const event of ['payment_received', 'payment_overdue', 'subscription_suspended', 'cancel_requested', 'cancel_withdrawn', 'trial_free_base', 'bank_transfer_claimed', 'refund_requested', 'workspace_late'])
+    for (const event of ['payment_received', 'payment_overdue', 'subscription_suspended', 'cancel_requested', 'cancel_withdrawn', 'bank_transfer_claimed', 'refund_requested', 'workspace_late'])
       expect(events.filter(e => e === event), event).toHaveLength(1)
     const paid = ch.mails.find(m => m.text.includes('دفعة مستلمة'))!
     expect(paid.text).toContain('Money Co'); expect(paid.text).toContain('115.00 SAR'); expect(paid.text).toContain('لا إجراء مطلوب')
@@ -93,7 +92,6 @@ suite('live PostgreSQL owner alerts', () => {
     const leaving = ch.mails.find(m => m.text.includes('ينتهي الاشتراك'))!.text
     expect(leaving).toContain('2026-12-01')
     expect(leaving).toContain('للقراءة والتصدير')
-    expect(leaving).not.toContain('الباقة المجانية')
     expect(ch.texts.length).toBe(ch.mails.length)
     const before = [ch.mails.length, (await alerts()).length]
     await run(ch); await run(ch)

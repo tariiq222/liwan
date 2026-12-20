@@ -5,8 +5,7 @@ import { CommercialHttpError } from './lifecycle.js'
 /**
  * The control plane issues no tax invoice yet (its invoices are `official_tax_invoice: false`), so a plan pinned to a
  * VAT policy would charge VAT with no tax invoice to carry it. While this is false, a `vat_exclusive` policy is
- * refused for plans (create, edit, publish) and for every sale or renewal that would price one, and the trial-end
- * preview and notices (`trial-preview.ts`, `trial-notices.ts`) show no price for it.
+ * refused for plans (create, edit, publish) and for every sale or renewal that would price one.
  * Remove this constant, `vatPolicyIssue`, `pinnedPolicyIssue` and `assertPolicyIssuable`, and those call sites, when the
  * tax-invoice path exists.
  */
@@ -24,7 +23,7 @@ export function assertPolicyIssuable(policy: PricingPolicy) {
   if (issue) throw new CommercialHttpError(issue.code, 422, issue.field, [issue])
 }
 
-/** The issue a stored pinned policy raises, for readers that do not price (offers, previews, notices). */
+/** The issue a stored pinned policy raises, for readers that do not price (offers). */
 export async function pinnedPolicyIssue(client: Pick<PoolClient, 'query'>, policyRevisionId: string) {
   const row = (await client.query('SELECT tax_kind FROM pricing_policy_revisions WHERE id=$1', [policyRevisionId])).rows[0]
   return row ? vatPolicyIssue(row.tax_kind) : null

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { changeRequestAction, changeRequestContent, changeRequestIssues, changeRequestPreset, changeRequestRefusalKey, changeRequestTo, emptyChangeRequestForm, csrfTokenFor, FREE_BASE_BADGE, rememberTrialActivationCheck, trialActivationCheck, trialActivationReturnPath, trialReadyDestination, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, trialDaysRemaining } from '../subscription'
+import { changeRequestAction, changeRequestContent, changeRequestIssues, changeRequestPreset, changeRequestRefusalKey, changeRequestTo, emptyChangeRequestForm, csrfTokenFor, orderOutcome, payKindKey, refusalCode, refusalKey, trialDaysRemaining } from '../subscription'
 
 const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const t = (key: string) => `t:${key}`
@@ -73,33 +73,13 @@ describe('csrfTokenFor', () => {
   })
 })
 
-describe('free base presentation', () => {
-  it('is a neutral badge that names the free base, never a paying state', () => {
-    expect(FREE_BASE_BADGE).toEqual({ tone: 'neutral', labelKey: 'subscription.state.freeBase' })
-  })
-})
-
 describe('payKindKey', () => {
-  it('names the trial checkout as the first subscription payment', () => {
-    expect(payKindKey('renewal', 'trialing')).toBe('subscription.pay.kinds.first_payment')
+  it('names the first invoice after a trial as the first subscription payment', () => {
+    expect(payKindKey('renewal', true)).toBe('subscription.pay.kinds.first_payment')
   })
   it('keeps every other label', () => {
-    expect(payKindKey('renewal', 'active')).toBe('subscription.pay.kinds.renewal')
-    expect(payKindKey('change', 'trialing')).toBe('subscription.pay.kinds.change')
-    expect(payKindKey('renewal', null)).toBe('subscription.pay.kinds.renewal')
-  })
-})
-
-describe('isStaleTrialCheckout', () => {
-  it('is stale when the invoice period began on another Riyadh day', () => {
-    const opened = '2026-11-14T08:00:00.000Z'
-    expect(isStaleTrialCheckout('trialing', opened, new Date('2026-11-14T20:59:00Z'))).toBe(false)
-    expect(isStaleTrialCheckout('trialing', opened, new Date('2026-11-14T21:00:00Z'))).toBe(true)
-    expect(isStaleTrialCheckout('trialing', opened, new Date('2026-11-13T20:59:00Z'))).toBe(true)
-  })
-  it('never applies outside a trial or without a period', () => {
-    expect(isStaleTrialCheckout('active', '2026-11-01T08:00:00.000Z', new Date('2026-11-14T10:00:00Z'))).toBe(false)
-    expect(isStaleTrialCheckout('trialing', null, new Date('2026-11-14T10:00:00Z'))).toBe(false)
+    expect(payKindKey('renewal', false)).toBe('subscription.pay.kinds.renewal')
+    expect(payKindKey('change', true)).toBe('subscription.pay.kinds.change')
   })
 })
 
@@ -110,72 +90,6 @@ describe('change-page refusals', () => {
   })
   it('sends a branch session to the root company for every purchase refusal', () => {
     expect(refusalKey('root_company_required')).toBe('subscription.change.rootCompanyRequired')
-  })
-})
-
-describe('trialActivationCheck', () => {
-  const cookie = () => ({ value: null as string | null })
-  it('survives a reload: what one visit remembers is what the next one reads', () => {
-    const session = cookie()
-    expect(trialActivationCheck(session)).toBeNull()
-    rememberTrialActivationCheck(session, 42)
-    expect(session.value).toBe('42')
-    expect(trialActivationCheck(session)).toBe(42)
-    rememberTrialActivationCheck(session, null)
-    expect(session.value).toBeNull()
-    expect(trialActivationCheck(session)).toBeNull()
-  })
-  it('reads no identity from a missing, empty or unusable value', () => {
-    expect(trialActivationCheck(null)).toBeNull()
-    for (const raw of ['', '0', '-1', 'not-a-number']) {
-      expect(trialActivationCheck({ value: raw })).toBeNull()
-    }
-  })
-})
-
-describe('trialActivationReturnPath', () => {
-  it('keeps a page of this workspace with its query and hash', () => {
-    for (const next of ['/crm', '/crm?view=board', '/projects/7/tasks/9#comments', '/customers/%D8%B9', '/subscription/activate-later', '/crm/./x'])
-      expect(trialActivationReturnPath(next)).toBe(next)
-  })
-  it('refuses another origin however its separator is written', () => {
-    for (const next of ['//h', '/\\h', '/%2F%2Fh', '/%2f/h', '/%5Ch', '/%5ch', '/crm/%5C%5Ch', 'https://h', 'javascript:alert(1)', 'crm', '', '/%E0%A4%A', '/crm\nx'])
-      expect(trialActivationReturnPath(next), next).toBe('/')
-  })
-  it('never returns to the activation page itself', () => {
-    for (const next of ['/subscription/activate', '/subscription/activate/', '/Subscription/Activate?next=/crm', '/subscription/%61ctivate',
-      '/subscription/./activate', '/subscription/x/../activate', '/./subscription/activate', '/subscription/%2E/activate', '/crm/../subscription/activate?next=/crm'])
-      expect(trialActivationReturnPath(next), next).toBe('/')
-  })
-  it('reads no path from a missing or non-text value', () => {
-    for (const next of [undefined, null, 7, {}]) expect(trialActivationReturnPath(next)).toBe('/')
-    // A repeated query parameter: the first entry is the one judged.
-    expect(trialActivationReturnPath(['/crm', '//h'])).toBe('/crm')
-  })
-})
-
-describe('trialReadyDestination', () => {
-  /** A founder: the root company, may open home, setup, and the CRM, not finance or the inbox. */
-  const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
-  const pages = ['/', '/setup', '/crm', '/finance', '/inbox']
-  const reads = {
-    routeExists: (path: string) => pages.includes(path.split(/[?#]/, 1)[0] ?? ''),
-  }
-  it('follows a deep link the founder chose', async () => {
-    expect(await trialReadyDestination(founder, '/crm?view=board', reads)).toBe('/crm?view=board')
-  })
-  it('lands directly on home `/` for home entry', async () => {
-    expect(await trialReadyDestination(founder, '/', reads)).toBe('/')
-    expect(await trialReadyDestination(founder, undefined, reads)).toBe('/')
-  })
-  it('falls back to home `/` for a stale bookmark or forbidden deep link when home is reachable', async () => {
-    expect(await trialReadyDestination(founder, '/old-module/7', reads)).toBe('/')
-    expect(await trialReadyDestination(founder, '/finance', reads)).toBe('/')
-  })
-  it('keeps home entry queries and falls back safely for untrusted next targets', async () => {
-    expect(await trialReadyDestination(founder, '/?welcome=1', reads)).toBe('/?welcome=1')
-    for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, reads), String(next)).toBe('/')
-    expect(await trialReadyDestination({ capabilities: [] }, '/crm', reads)).toBe('/')
   })
 })
 

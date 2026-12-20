@@ -32,16 +32,17 @@ function integer(url: URL, field: string, fallback: number, min: number, max: nu
   return Number(raw)
 }
 
+/** A customer row for a reader: the accepted terms as one field, without the address they were accepted from or the administrator's mobile. */
+function customerRow({ terms_version, terms_accepted_at, terms_accepted_ip: _ip, admin_mobile: _mobile, ...customer }: Record<string, any>): any {
+  return { ...customer, signup_acceptance: terms_version === null ? null : { terms_version: terms_version as string, accepted_at: new Date(terms_accepted_at).toISOString() } }
+}
+
 export async function customerView(pool: Pool, customer: Record<string, any>) {
   const subscription = await getSubscription(pool, customer.id).catch(e => {
     if (e instanceof CommercialHttpError && e.status === 404) return null
     throw e
   })
-  // Only a customer created by public sign-up has a claim row, so only it has an acceptance (the client address stays here).
-  const accepted = (await pool.query<{ terms_version: string; accepted_at: Date }>(
-    'SELECT terms_version,terms_accepted_at AS accepted_at FROM public_signup_trials WHERE customer_id=$1 AND terms_version IS NOT NULL', [customer.id])).rows[0]
-  const signup_acceptance = accepted ? { terms_version: accepted.terms_version, accepted_at: accepted.accepted_at.toISOString() } : null
-  return { ...customer, subscription, signup_acceptance }
+  return { ...customerRow(customer), subscription }
 }
 
 export async function listCustomers(pool: Pool, url: URL) {
@@ -57,18 +58,16 @@ export async function listCustomers(pool: Pool, url: URL) {
   // Count and page share one statement/snapshot; an empty page still has a total.
   const { rows } = await pool.query(`${statesSql},
     page AS (SELECT * FROM filtered ORDER BY created_at DESC,id LIMIT $4 OFFSET $5)
-    SELECT counts.total, to_jsonb(p) AS customer, signup.terms_version, signup.terms_accepted_at,
+    SELECT counts.total, to_jsonb(p) AS customer,
       ${subscriptionViewColumnsSql}
     FROM (SELECT count(*)::int AS total FROM filtered) counts
     LEFT JOIN page p ON true
-    LEFT JOIN public_signup_trials signup ON signup.customer_id=p.id AND signup.terms_version IS NOT NULL
     LEFT JOIN subscriptions s ON s.customer_id=p.id
     ${subscriptionViewJoinsSql}
     ORDER BY p.created_at DESC,p.id`, [q, state, tenantId, limit, offset])
   const items = rows.filter(row => row.customer !== null).map(row => ({
-    ...row.customer,
+    ...customerRow(row.customer),
     subscription: row.id === null ? null : subscriptionView(row),
-    signup_acceptance: row.terms_version === null ? null : { terms_version: row.terms_version, accepted_at: row.terms_accepted_at.toISOString() },
   }))
   return { items, total: rows[0].total as number }
 }

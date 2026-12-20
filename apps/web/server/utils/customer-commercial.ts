@@ -64,11 +64,6 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^subscription$/ },
   { method: 'GET', pattern: /^catalog$/ },
   { method: 'POST', pattern: /^quotes$/ },
-  { method: 'POST', pattern: /^trial\/convert$/ },
-  { method: 'POST', pattern: /^trial\/activation$/ },
-  { method: 'GET', pattern: /^trial\/activation$/ },
-  { method: 'GET', pattern: /^trial\/end-preview$/ },
-  { method: 'POST', pattern: /^trial\/retry$/ },
   // The tenant asks the sales team for a change; it never changes or prices its own subscription.
   { method: 'POST', pattern: /^change-request$/ },
   { method: 'POST', pattern: /^orders$/ },
@@ -96,10 +91,8 @@ const ROUTES: Route[] = [
 ]
 /** Capability each route needs; the control plane repeats this check, and the root-company rule below lives only here. */
 const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
-  [/^trial\/activation$/, 'GET', 'subscription.manage'],
-  [/^trial\/activation$/, 'POST', 'subscription.manage'],
   [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
-  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^trial\/(convert|retry)$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
+  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
   [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
   [/^branch-quotes$/, 'POST', 'branches.manage'],
   [/^invoices|^payment-methods$/, 'GET', 'billing.read'],

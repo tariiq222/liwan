@@ -25,6 +25,14 @@ describe('the commercial capabilities of a session', () => {
     expect(sessionCustomerCapabilities({ capabilities: ['access.users.read'], is_root_company: true })).toEqual(['subscription.read'])
     expect(sessionCustomerCapabilities({ ...admin, is_root_company: true, read_only: true })).toEqual(['subscription.read', 'billing.read'])
   })
+
+  it('lets a stopped workspace pay: its root company keeps subscription.manage and nothing else that writes', () => {
+    const stopped = { ...admin, is_root_company: true, platform: { read_only: true } }
+    expect(sessionCustomerCapabilities(stopped)).toEqual(['subscription.read', 'subscription.manage', 'billing.read', 'tenant.delete'])
+    // A branch session of a stopped workspace, and a read-only seat in it, still pay nothing.
+    expect(sessionCustomerCapabilities({ ...stopped, is_root_company: false })).toEqual(['subscription.read', 'billing.read'])
+    expect(sessionCustomerCapabilities({ ...stopped, read_only: true })).toEqual(['subscription.read', 'billing.read'])
+  })
 })
 
 describe('who may ask the sales team for a change', () => {
@@ -43,5 +51,14 @@ describe('who may ask the sales team for a change', () => {
     expect(canRequestChange({ capabilities: ['access.users.read'], is_root_company: true })).toBe(false)
     expect(canRequestChange({ capabilities: [], is_root_company: true })).toBe(false)
     expect(canRequestChange(null)).toBe(false)
+  })
+})
+
+describe('B8: a stopped workspace keeps the right to see and withdraw its deletion', () => {
+  const admin = { capabilities: ['settings.branding.manage', 'settings.company.vat.manage'], is_root_company: true, platform: { read_only: true } }
+  it('keeps tenant.delete for the root company of a stopped workspace, and for no one else who is read-only', () => {
+    expect(sessionCustomerCapabilities(admin)).toEqual(['subscription.read', 'subscription.manage', 'billing.read', 'tenant.delete'])
+    expect(sessionCustomerCapabilities({ ...admin, is_root_company: false })).not.toContain('tenant.delete')
+    expect(sessionCustomerCapabilities({ ...admin, read_only: true })).not.toContain('tenant.delete')
   })
 })

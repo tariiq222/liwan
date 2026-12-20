@@ -44,14 +44,13 @@ suite('schema 096: public sign-up removal', () => {
   const alertKeys = async () => (await pool.query("SELECT dedupe_key FROM commercial_outbox WHERE kind=$1 ORDER BY dedupe_key", [VENDOR_ALERT_KIND])).rows.map(r => r.dedupe_key as string)
   const tableExists = async (name: string) => (await pool.query('SELECT to_regclass($1) IS NOT NULL AS present', [name])).rows[0].present as boolean
 
-  it('drops the sign-up challenge and delivery tables, keeps the trial claim, turns handoff links into sent ones and releases held workspace slugs', async () => {
+  it('drops the sign-up challenge and delivery tables, turns handoff links into sent ones and releases held workspace slugs', async () => {
     await stateBefore096()
     const tenant = randomUUID(), customer = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [tenant, `t-${tenant}`])
     await pool.query("INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,'Co',$2,'a@acme.test')", [customer, tenant])
     await pool.query(`INSERT INTO public_signups(id,email,setup_draft) VALUES($1,'a@acme.test','{"city":"Riyadh"}')`, [randomUUID()])
     await pool.query("INSERT INTO public_signup_deliveries(channel,destination_key,source_key,issued_at) VALUES('sms','d','s',now())")
-    await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login) VALUES($1,$2,$3,true)', [customer, 'a@acme.test', '+966555000111'])
     await pool.query("INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,consumed_at,delivery_status) VALUES($1,$2,$3,'a@acme.test','h1',now() + interval '1 hour',now(),'handoff')", [randomUUID(), customer, tenant])
     await pool.query("INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,delivery_status) VALUES($1,$2,$3,'b@acme.test','h2',now() + interval '1 hour','queued')", [randomUUID(), customer, tenant])
     await pool.query("INSERT INTO workspace_slugs(slug,customer_id,state) VALUES('held-co',$1,'held'),('live-co',$1,'active'),('gone-co',NULL,'retired')", [customer])
@@ -62,8 +61,6 @@ suite('schema 096: public sign-up removal', () => {
     expect((await pool.query('SELECT 1 FROM schema_migrations WHERE version=96')).rowCount).toBe(1)
     expect(await tableExists('public_signups')).toBe(false)
     expect(await tableExists('public_signup_deliveries')).toBe(false)
-    expect((await pool.query('SELECT customer_id,email,mobile,requires_first_login FROM public_signup_trials')).rows).toEqual([
-      { customer_id: customer, email: 'a@acme.test', mobile: '+966555000111', requires_first_login: true }])
     expect((await pool.query('SELECT token_hash,delivery_status,consumed_at IS NOT NULL AS consumed FROM admin_invitations ORDER BY token_hash')).rows).toEqual([
       { token_hash: 'h1', delivery_status: 'sent', consumed: true }, { token_hash: 'h2', delivery_status: 'queued', consumed: false }])
     expect((await pool.query('SELECT slug,state FROM workspace_slugs ORDER BY slug')).rows).toEqual([
@@ -119,6 +116,5 @@ suite('schema 096: public sign-up removal', () => {
     await stateBefore096()
     await migrate(pool)
     expect(await tableExists('public_signups')).toBe(false)
-    expect(await tableExists('public_signup_trials')).toBe(true)
   })
 })

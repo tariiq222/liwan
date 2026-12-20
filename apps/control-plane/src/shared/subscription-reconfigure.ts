@@ -5,9 +5,8 @@ import { sharedReconfigureJobSchema, type SharedReconfigureJob } from '@liwan/co
 import { transaction } from '../db.js'
 import { catalogFollowMayDeliver } from '../commercial/catalog-entitlements.js'
 import { applyReceipt, failFulfillmentOn, type SubscriptionReceipt } from '../commercial/fulfillment.js'
-import { pushTrialEndIfStale } from '../commercial/trial-checkout.js'
 import { deliveredEntitlement, observeTenantNext, pushAiIfStale } from '../commercial/ai-ledger.js'
-import { PRE_WRITE_REFUSALS, recoverableTrialPredecessors } from './commercial-recovery.js'
+import { PRE_WRITE_REFUSALS } from './commercial-recovery.js'
 import { findBlockingJob, lockTenantJobs } from './job-store.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
 
@@ -47,7 +46,7 @@ async function assertAiPushAuthority(client:PoolClient,job:SharedReconfigureJob)
   const snapshot=row.snapshot.entitlement
   if(snapshot?.digest!==authority.entitlement.digest)throw Error('observed_mismatch')
   if(!sameExceptAi(snapshot,authority.entitlement))throw Error('ai_push_invalid')
-  if(authority.trial_ends_at !== undefined || authority.post_trial_features || authority.post_trial_modules || authority.post_trial_digest || authority.excess_settle || authority.branches.apply.length || authority.branches.archive.length || authority.branches.restore?.length || Object.hasOwn(authority,'commercial_valid_until') || Object.hasOwn(authority,'commercial_valid_until_revision'))throw Error('ai_push_invalid')
+  if(authority.trial_ends_at !== undefined || authority.excess_settle || authority.branches.apply.length || authority.branches.archive.length || authority.branches.restore?.length || Object.hasOwn(authority,'commercial_valid_until') || Object.hasOwn(authority,'commercial_valid_until_revision'))throw Error('ai_push_invalid')
   await assertCurrentBinding(client,job)
 }
 /**
@@ -59,18 +58,6 @@ async function withLiveAiFeatures(client:PoolClient,job:SharedReconfigureJob):Pr
   const customer=(await client.query('SELECT customer_id FROM orders WHERE id=$1',[job.authority.order_id])).rows[0]?.customer_id
   if(!customer)return job
   const authority = { ...job.authority, entitlement: await deliveredEntitlement(client, customer, job.authority.entitlement) }
-  if (authority.post_trial_features) {
-    authority.post_trial_features = (await deliveredEntitlement(client, customer, { features: authority.post_trial_features })).features
-  }
-  if (authority.ai_push) {
-    const fallback = (await client.query(`SELECT payload->'authority' AS authority FROM shared_jobs
-      WHERE control_tenant_id=$1 AND state='verified' AND COALESCE(payload->>'restore','false')='false'
-        AND payload->'authority'->>'target_revision_id'=$2 AND (payload->'authority') ? 'trial_ends_at'
-      ORDER BY (payload->'authority'->>'commercial_valid_until_revision')::bigint DESC NULLS LAST,created_at DESC,id DESC LIMIT 1`,
-    [job.controlTenantId, authority.target_revision_id])).rows[0]?.authority
-    if (fallback?.post_trial_digest && fallback.trial_ends_at && Date.parse(fallback.trial_ends_at) <= Date.now())
-      authority.ai_expected_post_trial_digest = fallback.post_trial_digest
-  }
   return { ...job, authority }
 }
 export async function assertReconfigureAuthority(client:PoolClient,job:SharedReconfigureJob) {
@@ -87,39 +74,11 @@ export async function assertReconfigureAuthority(client:PoolClient,job:SharedRec
   // A rejected transfer reversed the order after it was applied: it still authorises the configuration the workspace keeps until its replacement is due.
   const reversedApplied=Boolean(row && row.payment_state==='reversed' && row.fulfillment_state==='applied' && row.applied_revision_id===job.authority.target_revision_id)
   if(!row || (!aiOnlyRestore && ((!reversedApplied && !['paid','not_required'].includes(row.payment_state)) || row.cancelled)))throw Error('order_not_released')
-  // A paid trial renewal legitimately reuses the applied revision while the order is still
-  // queued, so accepting only `target_revision_id` would mark it stale before the effect runs.
-  const renewalOfApplied = row.target_revision_id === null && row.applied_revision_id === job.authority.target_revision_id
   const catalogFollow = catalogFollowMayDeliver({ ...row, subscription_target: row.target_revision_id })
-  const authoritative = job.restore || row.fulfillment_state==='applied' || renewalOfApplied ? row.applied_revision_id
+  const authoritative = job.restore || row.fulfillment_state==='applied' ? row.applied_revision_id
     : catalogFollow ? job.authority.target_revision_id : row.target_revision_id
   if(authoritative!==job.authority.target_revision_id)throw Error('stale_target')
   if(row.snapshot.entitlement?.digest!==job.authority.entitlement.digest)throw Error('observed_mismatch')
-  const predecessors = job.authority.recoverable_predecessors
-  if (predecessors) {
-    if (job.origin !== 'trial-end' || job.restore || job.authority.excess_settle !== true || job.authority.trial_ends_at !== null)
-      throw Error('recovery_predecessor_invalid')
-    const a = job.authority
-    if (row.fulfillment_state === 'applied') {
-      // CP may have committed the receipt before the shared job's last journal write. Only the
-      // exact persisted authority and receipt for this still-applied revision can finish that replay.
-      const replay = await client.query(`SELECT 1 FROM fulfillment_effects e JOIN shared_jobs j ON j.id=e.job_id
-        WHERE e.order_id=$1 AND e.operation_id=$2 AND e.observed_digest=$3 AND e.applied_at IS NOT NULL
-          AND e.receipt->>'order_id'=$1::text AND e.receipt->>'database'=$4 AND e.receipt->>'target_revision_id'=$5
-          AND e.receipt->>'observed_entitlement_digest'=$3
-          AND j.control_tenant_id=$6 AND j.payload#>>'{authority,order_id}'=$1::text
-          AND j.payload#>>'{authority,operation_id}'=$2 AND j.payload#>>'{authority,target_revision_id}'=$5
-          AND j.payload#>>'{authority,entitlement,digest}'=$3
-          AND j.payload#>'{authority,recoverable_predecessors}'=$7::jsonb`,
-      [a.order_id, a.operation_id, a.entitlement.digest, job.binding.database, a.target_revision_id,
-        job.controlTenantId, JSON.stringify(predecessors)])
-      if (!replay.rowCount) throw Error('recovery_predecessor_invalid')
-    } else {
-      const allowed = await recoverableTrialPredecessors(client, a.order_id)
-      if (!predecessors.every(v => allowed.some(p => p.revision_id === v.revision_id && p.digest === v.digest)))
-        throw Error('recovery_predecessor_invalid')
-    }
-  }
   if(job.restore){
     const approved=await client.query(`SELECT 1 FROM shared_restore_approvals a LEFT JOIN shared_jobs j ON j.payload->>'approvalId'=a.id::text
       WHERE (a.id=$1 OR j.id=$1) AND a.control_tenant_id=$2 AND a.target_database=$3`,[job.restoreId,job.controlTenantId,job.binding.database])
@@ -190,17 +149,13 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     await assertOwned()
     const authority = claim.job.authority
     const digest = receipt.observed_entitlement_digest
-    const cutoffPassed = authority.trial_ends_at && Date.parse(authority.trial_ends_at) <= Date.parse(receipt.observed_at)
-    const expected = cutoffPassed ? authority.post_trial_digest : authority.entitlement.digest
-    const aiFallback = authority.ai_push && digest === authority.ai_expected_post_trial_digest
     if(receipt.order_id!==authority.order_id || receipt.database!==claim.job.binding.database || receipt.target_revision_id!==authority.target_revision_id
-      || (digest!==expected && !aiFallback)) throw Error('observed_mismatch')
+      || digest!==authority.entitlement.digest) throw Error('observed_mismatch')
     if(!claim.job.restore && !authority.ai_push)await applyReceipt(pool,{order_id:authority.order_id,receipt,verifiedDigest:digest})
     if(!claim.job.restore && !authority.ai_push) {
-      const support = receipt as {commercial_expiry_supported?: boolean; post_trial_supported?: boolean; excess_supported?: boolean}
-      await pool.query(`UPDATE tenants SET commercial_expiry_supported=COALESCE($2,commercial_expiry_supported),
-        post_trial_supported=COALESCE($3,post_trial_supported),excess_supported=COALESCE($4,excess_supported) WHERE id=$1`,
-      [claim.job.controlTenantId, support.commercial_expiry_supported, support.post_trial_supported, support.excess_supported])
+      const support = receipt as {commercial_expiry_supported?: boolean}
+      await pool.query('UPDATE tenants SET commercial_expiry_supported=COALESCE($2,commercial_expiry_supported) WHERE id=$1',
+        [claim.job.controlTenantId, support.commercial_expiry_supported])
     }
     // applyReceipt clears the target; completion checks ownership separately.
     await transaction(pool,async client=>{
@@ -211,7 +166,6 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
       if(!claim.job.restore){
         const customer=(await client.query('SELECT customer_id FROM orders WHERE id=$1',[claim.job.authority.order_id])).rows[0]?.customer_id
         if(customer)await pushAiIfStale(client,customer,claim.job.authority.entitlement.features)
-        if(!authority.ai_push)await pushTrialEndIfStale(client,authority)
       }
     })
     return {state:'verified',receipt}

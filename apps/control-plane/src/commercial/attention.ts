@@ -2,7 +2,6 @@ import type { Pool } from 'pg'
 // Renewal dates are calendar dates of the business, so "today" and the renewal instant are read in its zone, never the session's.
 import { ATTENTION_LIMIT, attentionItemSchema, attentionSchema, BUSINESS_TIME_ZONE } from '@liwan/commercial-contracts'
 import { creditedMinorSql } from './refund-credit.js'
-import { holdsFreeBaseLockSql } from './free-base.js'
 import { owesAtRenewalSql } from './quote-sources.js'
 import { tenantStatusSql } from './suspension.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
@@ -10,19 +9,19 @@ import { downComponents } from '../service-health.js'
 import { onboardingStageQuarantineSql, sharedJobQuarantineSql } from '../shared/onboarding.js'
 import { logText } from '../log-text.js'
 import { TOKEN_DELETE_FAILURE_CODES, TOKEN_DELETE_UNMATCHED_ACTION, TOKEN_DELETE_UNMATCHED_REASON, tokenDeleteProviderSql } from './payment-token-deletion.js'
-import { invoiceDueSql, invoiceHeldSql, trialHeldSql } from './invoice-due.js'
+import { invoiceDueSql, invoiceHeldSql, invoiceOverdueSql } from './invoice-due.js'
 import { TOKEN_DELETE_KIND } from './payment-token.js'
 
 export const RENEWAL_WINDOW_DAYS = 7
 export const STALLED_HOURS = 24
-/** Two normal lapse scans without a state change. */
+/** Two normal trial-end scans without a state change. */
 const TRIAL_END_OVERDUE_MINUTES = 10
 
 const businessToday = `(now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date`
 const renewalInstant = `(renewal_at::timestamp AT TIME ZONE '${BUSINESS_TIME_ZONE}')`
 // Due soon or already missed: a renewal date that passed without renewing stays here until it is dealt with.
-// A renewal that is deliberately skipped (an unresolved lapse) or owes nothing (the free base) is never due.
-const renewalSkipped = `(${holdsFreeBaseLockSql('s')} OR NOT ${owesAtRenewalSql(`(SELECT r.snapshot->'pricing' FROM subscription_revisions r WHERE r.id=s.applied_revision_id)`)})`
+// A renewal that owes nothing is never due.
+const renewalSkipped = `NOT ${owesAtRenewalSql(`(SELECT r.snapshot->'pricing' FROM subscription_revisions r WHERE r.id=s.applied_revision_id)`)}`
 const renewalDue = `state IN ('active','trialing') AND renewal_at <= ${businessToday} + $2::int AND NOT renewal_skipped`
 
 const iso = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')`
@@ -92,11 +91,7 @@ const subjectsSql = `WITH latest AS (
     UNION ALL SELECT i.customer_id, k.invoice_id, k.recorded_at, k.recorded_value_date::text FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE k.receipt_id IS NOT NULL
   ) t JOIN customers c ON c.id=t.customer_id
 ), blocked AS (
-  SELECT * FROM latest WHERE billing_blocked_at IS NOT NULL AND state IN ('active','past_due')
-), lock_blocked AS (
-  SELECT c.id AS customer_id, c.name, c.tenant_id, l.armed_at, l.reason FROM free_base_locks l
-  JOIN subscriptions s ON s.id=l.subscription_id JOIN customers c ON c.id=s.customer_id
-  WHERE l.state IN ('pending','ordered') AND l.reason IS NOT NULL
+  SELECT * FROM latest WHERE billing_blocked_at IS NOT NULL AND state IN ('trialing','active','past_due','suspended')
 ), renewal_failures AS (
   -- A renewal that failed for this subscription alone (the others kept renewing): the machine reason of the last failure.
   SELECT c.id AS customer_id, c.name, c.tenant_id, s.renewal_failed_at, s.renewal_failure FROM subscriptions s JOIN customers c ON c.id=s.customer_id
@@ -110,9 +105,11 @@ const subjectsSql = `WITH latest AS (
   ORDER BY c.id, a.created_at DESC
 ), trial_overdue AS (
   -- A trial whose end date is older than one scheduler interval and whose end has not run: new orders are closed
-  -- (trial_ending) until it does, and the paid applications are still writable, so it must not wait unseen.
+  -- (trial_ending) until it does, and the workspace is still writable, so it must not wait unseen. One whose transfer finance reviews, or
+  -- whose rejection gave a later date, runs on as it should.
   SELECT c.id AS customer_id, c.name, c.tenant_id, s.trial_ends_at FROM subscriptions s JOIN customers c ON c.id=s.customer_id
-  WHERE s.state='trialing' AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at < now() - make_interval(mins => ${TRIAL_END_OVERDUE_MINUTES}) AND NOT ${trialHeldSql('s.id')}
+  WHERE s.state='trialing' AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at < now() - make_interval(mins => ${TRIAL_END_OVERDUE_MINUTES})
+    AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND i.kind='renewal' AND (${invoiceHeldSql('i.id')} OR ${invoiceDueSql('i')} > now()))
 ), status_undelivered AS (
   -- A tenant status Odoo has not confirmed, in either direction: a suspension that did not stop the workspace, or a resume that left it
   -- stopped while its subscription is active. It is reported once the pushes have failed five times or the wait passed two hours.
@@ -126,7 +123,7 @@ const subjectsSql = `WITH latest AS (
 ), overdue AS (
   SELECT DISTINCT ON (i.customer_id) i.customer_id, i.id AS invoice_id, ${invoiceDueSql('i')} AS due_at, c.name, c.tenant_id
   FROM invoices i JOIN customers c ON c.id=i.customer_id
-  WHERE i.status='issued' AND ${invoiceDueSql('i')} < now() AND NOT ${invoiceHeldSql('i.id')}
+  WHERE ${invoiceOverdueSql('i', 'now()')}
   ORDER BY i.customer_id, due_at, i.id
 ), failed_ops AS (
   SELECT DISTINCT ON (op.tenant_id) op.id, op.tenant_id, op.type, op.updated_at, t.name, c.id AS customer_id
@@ -272,7 +269,6 @@ const subjectsSql = `WITH latest AS (
   UNION ALL SELECT 2,'form_payment_review', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at FROM form_payment_review WHERE $3::boolean
   UNION ALL SELECT 2,'form_payment_review', NULL::uuid, NULL::uuid, NULL, NULL, 'payment provider', ${iso('at')}, detail, at FROM provider_payment_review WHERE $3::boolean
   UNION ALL SELECT 3,'billing_blocked', customer_id, tenant_id, NULL, NULL, name, ${iso('billing_blocked_at')}, NULL, billing_blocked_at FROM blocked
-  UNION ALL SELECT 3,'free_base_blocked', customer_id, tenant_id, NULL, NULL, name, ${iso('armed_at')}, reason, armed_at FROM lock_blocked
   UNION ALL SELECT 3,'trial_end_overdue', customer_id, tenant_id, NULL, NULL, name, ${iso('trial_ends_at')}, NULL, trial_ends_at FROM trial_overdue
   UNION ALL SELECT 3,'renewal_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('renewal_failed_at')}, renewal_failure, renewal_failed_at FROM renewal_failures
   UNION ALL SELECT 3,'renewal_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at FROM charge_refusals WHERE $3::boolean
@@ -291,7 +287,7 @@ const subjectsSql = `WITH latest AS (
 const countsSql = `SELECT
   (SELECT count(*)::int FROM subscriptions WHERE state IN ('active','trialing')) AS subscriptions_active,
   (SELECT count(*)::int FROM subscriptions WHERE state='pending') AS subscriptions_pending,
-  (SELECT CASE WHEN $3::boolean THEN count(DISTINCT customer_id)::int END FROM invoices i WHERE i.status='issued' AND ${invoiceDueSql('i')} < now() AND NOT ${invoiceHeldSql('i.id')}) AS past_due,
+  (SELECT CASE WHEN $3::boolean THEN count(DISTINCT customer_id)::int END FROM invoices i WHERE ${invoiceOverdueSql('i', 'now()')}) AS past_due,
   (SELECT count(*)::int FROM customers c JOIN subscriptions s ON s.customer_id=c.id JOIN LATERAL (
      SELECT fulfillment_state,created_at FROM orders WHERE subscription_id=s.id AND NOT cancelled AND fulfillment_state<>'applied'
      ORDER BY created_at DESC,id DESC LIMIT 1) o ON true

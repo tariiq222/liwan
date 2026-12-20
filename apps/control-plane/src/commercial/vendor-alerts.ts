@@ -47,8 +47,6 @@ const EVENTS = {
   refund_rejected: { title: 'فشل استرداد لعميل', plural: 'استردادات فاشلة', need: 'yes', collapsible: false, todo: 'افتح صفحة العميل وراجع السبب قبل أي محاولة ثانية.' },
   refund_not_sent: { title: 'استرداد لعميل لم يُرسل إلى مزود الدفع', plural: 'استردادات لم تُرسل', need: 'yes', collapsible: false, todo: 'لم يخرج المبلغ من مزود الدفع. افتح صفحة العميل وراجع السبب، ثم ردّ المبلغ يدويًا إن لزم.' },
   refund_unrecorded: { title: 'استرداد عالق دون تسجيل', plural: 'استردادات عالقة', need: 'yes', collapsible: false, todo: 'قد يكون المبلغ ردّ للعميل فلا تُعد الاسترداد. راجع سبب تعذّر التسجيل.' },
-  trial_converted: { title: 'انتهت تجربة وتحوّلت إلى اشتراك مدفوع', plural: 'تجارب تحوّلت إلى مدفوعة', need: 'none', collapsible: true, todo: 'لا إجراء مطلوب.' },
-  trial_free_base: { title: 'انتهت تجربة ورجع العميل إلى الباقة المجانية', plural: 'تجارب رجعت إلى الباقة المجانية', need: 'none', collapsible: true, todo: 'لا إجراء مطلوب.' },
   deletion_requested: { title: 'عميل طلب حذف مساحته وينتظر رمز التأكيد', plural: 'طلبات حذف مساحة', need: 'maybe', collapsible: false, todo: 'إن لم يكن الطلب مشروعًا فاسحبه من صفحة العميل.' },
   deletion_confirmed: { title: 'عميل أكّد حذف مساحته', plural: 'تأكيدات حذف مساحة', need: 'maybe', collapsible: false, todo: `بدأت مهلة ${TENANT_DELETION_WINDOW_DAYS} يومًا ولم يُحذف شيء. إن لم يكن الطلب مشروعًا فاسحبه من صفحة العميل.` },
   deletion_withdrawn: { title: 'سُحب طلب حذف مساحة عميل', plural: 'طلبات حذف مسحوبة', need: 'none', collapsible: false, todo: 'لا إجراء مطلوب.' },
@@ -70,7 +68,6 @@ const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon',
 const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'service_down' | 'alert_failed'>, string> = {
   transfer_review_pending: 'تحويل سجّلته المبيعات ينتظر مراجعة المالية',
   billing_blocked: 'الفوترة موقوفة لهذا العميل',
-  free_base_blocked: 'تعذّر رجوع العميل إلى الباقة المجانية',
   renewal_failed: 'فشل تجديد الاشتراك',
   trial_end_overdue: 'تجربة انتهت ولم تُغلق',
   suspension_undelivered: 'التعليق لم يصل إلى مساحة العميل',
@@ -170,7 +167,7 @@ async function attentionCandidates(pool: Pool): Promise<Candidate[]> {
   })
 }
 
-/** Facts that already sit in a durable row: a billing notice queued with the state change, an audit event, a credit note, a trial outcome. */
+/** Facts that already sit in a durable row: a billing notice queued with the state change, an audit event, a credit note. */
 async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candidate[]> {
   const out: Candidate[] = []
   const add = (key: string, event: AlertEvent, row: { customer_id: string; name: string }, extra: Partial<Candidate> = {}) =>
@@ -229,13 +226,6 @@ async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candi
     WHERE n.origin='vendor' AND n.cause='vendor_refund'`
   for (const row of (await pool.query(`${notes} AND n.created_at >= $1`, [since])).rows) add(`refund-requested:${row.id}`, 'refund_requested', row, { amount: money(row) })
   for (const row of (await pool.query(`${notes} AND n.status='refunded' AND n.refunded_at >= $1`, [since])).rows) add(`refund-completed:${row.id}`, 'refund_completed', row, { amount: money(row) })
-
-  for (const row of (await pool.query(`SELECT s.id,s.trial_outcome,s.trial_ended_at,c.id AS customer_id,c.name FROM subscriptions s JOIN customers c ON c.id=s.customer_id
-    WHERE s.trial_outcome IS NOT NULL AND s.trial_ended_at >= $1`, [since])).rows) {
-    const free = row.trial_outcome === 'free_base'
-    add(`trial-end:${row.id}:${new Date(row.trial_ended_at).getTime()}`, free ? 'trial_free_base' : 'trial_converted', row,
-      { lines: row.trial_outcome === 'kept_subset' ? ['أبقى جزءًا من الباقة ورجع الباقي إلى الباقة المجانية.'] : [] })
-  }
   return out
 }
 

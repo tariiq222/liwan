@@ -8,7 +8,7 @@ import { bundleRevision, loadRelease } from './bundles.js'
 import { planRevision } from './plans.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 
-// The shared quote-source helpers live here, a leaf both the quote layer and the free-base layer import, so neither imports the other.
+// The shared quote-source helpers live here, a leaf the quote, renewal and catalog layers import.
 const bad = (code: string, field: string, status = 422) => new CommercialHttpError(code, status, field, [{ code, field }])
 
 type RevisionIds = { plan_revision_id: string; bundle_revision_ids: string[] }
@@ -96,7 +96,7 @@ type Pricing = {
 
 /**
  * Whether a subscription's applied pricing owes anything at renewal. The pricing baseline is the single record of
- * what a subscription costs per period, so a renewal that owes nothing (the free base, or a free plan) needs no
+ * what a subscription costs per period, so a renewal that owes nothing (a free plan) needs no
  * invoice, no payment attempt, no return origin and no dunning. A snapshot without a baseline is treated as owing.
  */
 export function owesAtRenewal(pricing: Pricing | undefined | null): boolean {
@@ -112,6 +112,9 @@ export const owesAtRenewalSql = (pricing: string) => `(${pricing} IS NULL OR (
   + COALESCE((${pricing}->>'paid_extra_branches')::numeric * (${pricing}->>'branch_unit_minor')::numeric, 0)
   + COALESCE((${pricing}->>'paid_users')::numeric * (${pricing}->>'user_unit_minor')::numeric, 0)
   + COALESCE((${pricing}->>'paid_storage_gb')::numeric * (${pricing}->>'storage_unit_minor')::numeric, 0)) > 0)`
+
+/** Whether two lists name the same records, in any order. */
+export const sameIds = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((id, i) => id === [...b].sort()[i])
 
 /** The quantities a configuration was bought with: the plan's included amounts plus what its pricing baseline bills. The trial checkout and the price shown for after the trial both start from these. */
 export function purchasedQuantities(plan: { included_users: number; included_storage_mb: number }, snapshot: Record<string, any>, pricing: Pick<Pricing, 'paid_users' | 'paid_storage_gb' | 'paid_extra_branches'>) {

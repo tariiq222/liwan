@@ -1,6 +1,7 @@
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 import type { Pool } from 'pg'
 import { transaction } from '../db.js'
+import { lockCustomerOf } from './form-payments.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { recordStep, recordSubscriptionState } from './process-log.js'
 
@@ -26,6 +27,7 @@ export type TenantStatusRunner = (input: { tenant_id: string; status: TenantStat
  */
 export async function suspendSubscription(pool: Pool, input: { subscription_id: string; reason: string; actor: string }) {
   await transaction(pool, async client => {
+    await lockCustomerOf(client, input.subscription_id)
     const row = (await client.query("SELECT id,customer_id,state FROM subscriptions WHERE id=$1 AND state<>'pending' AND NOT manual_suspension FOR UPDATE", [input.subscription_id])).rows[0]
     if (!row) throw new CommercialHttpError('subscription_not_suspendable', 409)
     await client.query('UPDATE subscriptions SET manual_suspension=true,revision=revision+1 WHERE id=$1', [row.id])
@@ -36,6 +38,7 @@ export async function suspendSubscription(pool: Pool, input: { subscription_id: 
 /** Vendor action: lift the vendor's suspension. The account returns to whatever its own state is now, which may still be read-only. */
 export async function resumeSubscription(pool: Pool, input: { subscription_id: string; reason: string; actor: string }) {
   await transaction(pool, async client => {
+    await lockCustomerOf(client, input.subscription_id)
     const row = (await client.query('SELECT id,customer_id,state FROM subscriptions WHERE id=$1 AND manual_suspension FOR UPDATE', [input.subscription_id])).rows[0]
     if (!row) throw new CommercialHttpError('subscription_not_suspended', 409)
     await client.query('UPDATE subscriptions SET manual_suspension=false,revision=revision+1 WHERE id=$1', [row.id])

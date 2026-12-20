@@ -1,7 +1,5 @@
-import { changeRequestBodySchema, daysBetween, riyadhDate, type BranchSummary, type ChangeRequestBody, type ChangeRequestTopic, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { changeRequestBodySchema, daysBetween, riyadhDate, type BranchSummary, type ChangeRequestBody, type ChangeRequestTopic, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
-import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
-import { canReachPath, type AccessIdentity } from './accessPolicy'
 import { statusBadgeEntry, type StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 
 export type { SubscriptionDisplayState }
@@ -13,17 +11,27 @@ const DISPLAY_STATE_TONES: Record<SubscriptionDisplayState, StatusBadgeEntry['to
   awaiting_payment: 'warning', activating: 'info', active: 'success', failed: 'destructive', inactive: 'neutral',
 }
 
-/** A workspace on the free base after an unpaid trial: nothing is billed and nothing renews, so it never reads as a paying one. */
-export const FREE_BASE_BADGE: StatusBadgeEntry = { tone: 'neutral', labelKey: 'subscription.state.freeBase' }
-
-/** The label key of the pay page's «why» row: the first payment of a trial checkout is the customer's first subscription payment. */
-export function payKindKey(kind: string, state: SubscriptionState | null | undefined): string {
-  return kind === 'renewal' && state === 'trialing' ? 'subscription.pay.kinds.first_payment' : `subscription.pay.kinds.${kind}`
+/** The label key of the pay page's «why» row: the first invoice after a trial is the customer's first subscription payment. */
+export function payKindKey(kind: string, firstInvoice: boolean): string {
+  return kind === 'renewal' && firstInvoice ? 'subscription.pay.kinds.first_payment' : `subscription.pay.kinds.${kind}`
 }
 
-/** A trial checkout is payable only on the Riyadh day it was opened: the order's `created_at` is that moment. The server stays the authority. */
-export function isStaleTrialCheckout(state: SubscriptionState | null | undefined, openedAt: string | null | undefined, now: Date = new Date()): boolean {
-  return state === 'trialing' && Boolean(openedAt) && riyadhDate(openedAt!) !== riyadhDate(now)
+/** An invoice that bills only an AI top-up (tax aside): it stands beside the subscription's own invoices and is never the one a notice is about. */
+export function isTopupOnly(invoice: { lines?: ReadonlyArray<{ kind: string }> }): boolean {
+  return Boolean(invoice.lines?.length) && invoice.lines!.every(line => line.kind === 'ai_topup' || line.kind === 'tax')
+}
+
+/** The subscription's own unpaid invoice, the earliest due, never an AI top-up that happens to be unpaid beside it. */
+export function openSubscriptionInvoice<T extends { status: string; due_at: string | null; lines?: ReadonlyArray<{ kind: string }> }>(invoices: readonly T[] | null | undefined): T | null {
+  return [...(invoices ?? [])].filter(invoice => invoice.status === 'issued' && !isTopupOnly(invoice)).sort((a, b) => (a.due_at ?? '').localeCompare(b.due_at ?? ''))[0] ?? null
+}
+
+/**
+ * Whether an invoice is the first one after a trial: a renewal for the period that starts on the Riyadh day the trial ended. The control
+ * plane marks it nowhere else; a trial that was extended re-issues it for the new end day, so the end on the subscription is always the one asked.
+ */
+export function isFirstInvoice(sub: { trial_ends_at: string | null } | null | undefined, invoice: { kind?: string; period_start: string } | null | undefined): boolean {
+  return Boolean(sub?.trial_ends_at && invoice && invoice.kind === 'renewal' && invoice.period_start === riyadhDate(sub.trial_ends_at))
 }
 
 export function subscriptionStateBadge(state: SubscriptionDisplayState): StatusBadgeEntry {
@@ -65,36 +73,13 @@ export function refusalKey(code: unknown): string | null {
     return `subscription.bankTransfer.claim.${code}`
   // A receipt the sales team recorded waits for finance: nothing else can be done with the invoice meanwhile.
   if (code === 'transfer_review_pending') return 'subscription.bankTransfer.review.pending'
-  if (code === 'trial_ending' || code === 'lock_pending') return `subscription.trialEnd.details.${code}`
-  if (code === 'subscription_cancelling' || code === 'nothing_to_cancel' || code === 'subscription_past_due' || code === 'subscription_suspended' || code === 'subscription_change_pending'
+  if (code === 'payment_reconciliation_required' || code === 'order_not_cancellable') return `subscription.status.cancelRefusals.${code}`
+  if (code === 'trial_ending') return 'subscription.trial.ending'
+  if (code === 'subscription_cancelling' || code === 'subscription_cancelled' || code === 'used_period_unpaid' || code === 'nothing_to_cancel' || code === 'subscription_past_due' || code === 'subscription_suspended' || code === 'subscription_change_pending'
     || code === 'cancel_trial_unsupported' || code === 'cancel_already_effective') return `subscription.cancel.refusals.${code}`
-  return code === 'tenant_upgrade_required' || code === 'tenant_binding_unavailable' || code === 'trial_order_unavailable'
+  return code === 'tenant_upgrade_required' || code === 'tenant_binding_unavailable'
     ? `subscription.trial.${code === 'tenant_upgrade_required' ? 'upgradeRequired' : 'notConfigured'}`
     : null
-}
-
-/**
- * The trial-end preview exists while a trial runs, after it settles, and during an unresolved trial lock (trial_ends_at is
- * already cleared then). A refund lock on a subscription that never had a trial has no trial to preview.
- */
-export function hasTrialPreview(sub: SubscriptionView | null) {
-  const trialLock = sub?.pending_free_base_lock === 'trial_end' || sub?.pending_free_base_lock === 'first_invoice_unpaid'
-  return Boolean(sub?.applied && (sub.trial_ends_at || sub.trial_outcome || trialLock))
-}
-
-export function trialEndActions(status: TrialEndPreview['status'] | null, state: SubscriptionState | null, canManage: boolean) {
-  return {
-    blocked: state === 'suspended' || status === 'trial_ending' || status === 'lock_pending',
-    canConvert: canManage && state === 'trialing' && (status === null || status === 'trialing' || status === 'trial_ending'),
-    canRetry: canManage && state !== 'suspended' && status === 'lock_pending',
-  }
-}
-
-/** Old or unavailable catalog revisions have no display name. Keep their IDs out of customer-facing text. */
-export function trialBundleNames(bundles: ReadonlyArray<Record<string, unknown>>): Record<string, string> {
-  return Object.fromEntries(bundles.flatMap(bundle =>
-    typeof bundle.id === 'string' && typeof bundle.name === 'string' ? [[bundle.id, bundle.name]] : [],
-  ))
 }
 
 /**
@@ -134,58 +119,6 @@ export function idempotencyKey(store: KeyStore | null, action: string, make: () 
   const fresh = make()
   store?.setItem(name, fresh)
   return fresh
-}
-/** The session cookie that holds the settled trial-activation check: `{ value }` is what `useCookie` exposes. */
-export type TrialActivationCookie = { value: string | null }
-/** The user id whose trial-activation check this browser session settled; null when the check is still open (or the
- *  stored value is not a user id). */
-export function trialActivationCheck(cookie: TrialActivationCookie | null): number | null {
-  const identity = Number(cookie?.value ?? Number.NaN)
-  return Number.isSafeInteger(identity) && identity > 0 ? identity : null
-}
-/** Settles the check for one identity; null opens it again (a signed-out visitor carries no settled check). */
-export function rememberTrialActivationCheck(cookie: TrialActivationCookie | null, identity: number | null) {
-  if (cookie) cookie.value = identity === null ? null : String(identity)
-}
-const TRIAL_ACTIVATION_PATH = '/subscription/activate'
-/** Only resolves `.` and `..` segments; its host is never used. */
-const RETURN_PATH_BASE = 'http://liwan.local'
-/** The page of this workspace `next` names, or null when it names none (a missing value, another origin, the
- *  activation page). The path is judged as the browser will read it, decoded and with its `.` and `..` segments
- *  resolved: an encoded separator (`/%2F%2Fhost`, `/%5Chost`) is refused like the plain one, and the activation page
- *  is refused however its path is spelled (`/subscription/./activate`). The home page is a page like any other. */
-function trialActivationDeepLink(next: unknown): string | null {
-  const blocked = [TRIAL_ACTIVATION_PATH]
-  const path = safeSameAppPath(next, blocked)
-  if (!path) return null
-  try {
-    const decoded = decodeURIComponent(path.split(/[?#]/, 1)[0] ?? '')
-    if (decoded.includes('//') || !safeSameAppPath(decoded, blocked)) return null
-    return safeSameAppPath(new URL(decoded, RETURN_PATH_BASE).pathname, blocked) ? path : null
-  } catch { return null }
-}
-/** Where the trial activation page returns: the `next` the route guard recorded, or the home page when it names no
- *  page of this workspace. */
-export function trialActivationReturnPath(next: unknown): string {
-  return trialActivationDeepLink(next) ?? '/'
-}
-/** The applications a founder whose trial is ready opens first, in this order, when no deep link applies: `/inbox`, then
- *  `/crm`, else the home page `/` when the identity may open neither. */
-const TRIAL_FIRST_APPS = ['/inbox', '/crm']
-/** What the readiness rule reads from the running app: whether a path matches an app route. */
-export type TrialReadyReads = {
-  routeExists: (path: string) => boolean
-}
-/** Where a founder goes once their trial workspace is ready; the route guard and the activation page share this one
- *  rule. A deep link (`next`) the identity may open wins, so a founder who chose that page keeps it. Otherwise the
- *  founder lands directly on `/` when reachable (where `SetupHeaderBar` and `SetupWizardModal` guide first-run setup), falling back
- *  to `/inbox` then `/crm` if `/` is not reachable. */
-export async function trialReadyDestination(identity: NonNullable<AccessIdentity>, next: unknown, reads: TrialReadyReads): Promise<string> {
-  const deepLink = trialActivationDeepLink(next)
-  const reachable = deepLink && reads.routeExists(deepLink) && canReachPath(identity, deepLink) ? deepLink : null
-  if (reachable) return reachable
-  if (canReachPath(identity, '/')) return '/'
-  return TRIAL_FIRST_APPS.find(path => canReachPath(identity, path)) ?? '/'
 }
 export function forgetIdempotencyKey(store: KeyStore | null, action: string) { store?.removeItem(`liwan:idem:${action}`) }
 
@@ -262,6 +195,29 @@ export function transferClaimState(claim: BankTransferClaimLike | null | undefin
   if (!claim) return { stage: 'instructions' as const }
   const day = (value: string | Date) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'Asia/Riyadh' }).format(new Date(value))
   return { stage: 'awaiting' as const, since: day(claim.claimed_at), valueDate: day(`${claim.value_date}T12:00:00+03:00`), reference: claim.sender_reference }
+}
+
+const BRANCH_REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'self_change_disabled']
+/** The sentence for a refused branch change. An open change is the customer's to wait out, not to finish or cancel, so it has its own words. */
+export function branchRefusalKey(code: unknown): string {
+  if (code === 'subscription_change_pending') return 'subscription.branches.refusals.subscription_change_pending'
+  const shared = refusalKey(code)
+  if (shared) return shared
+  return typeof code === 'string' && BRANCH_REFUSALS.includes(code) ? `subscription.branches.refusals.${code}` : 'subscription.branches.refusals.failed'
+}
+
+/**
+ * Which transfer sections the invoice page draws. A receipt the sales team recorded waits for finance, and then only the review notice shows:
+ * the instructions, the customer's own "awaiting confirmation" line and the claim form would each contradict it.
+ */
+export function transferSections(input: { hasInstructions: boolean; hasBank: boolean; underReview: boolean; claimStage: 'instructions' | 'awaiting'; canManage: boolean }) {
+  const open = input.hasInstructions && !input.underReview
+  return {
+    instructions: open && input.hasBank,
+    review: input.underReview,
+    awaiting: open && input.claimStage === 'awaiting',
+    claimForm: open && input.canManage,
+  }
 }
 
 /**

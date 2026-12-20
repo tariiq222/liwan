@@ -1,4 +1,3 @@
-import { activateSignupTrial, signupTrialActivation } from './trial-first-login.js'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
 import { claimServiceNonce, type SignedNonce } from '../service-nonces.js'
@@ -15,16 +14,14 @@ import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
 import { getSubscription } from './subscriptions.js'
 import { buildQuote, createQuoteForCustomer } from './quotes.js'
-import { convertTrial } from './trial.js'
-import { acceptQuote, cancelOrder, cancelOrderBodySchema, customerOrderStatusView } from './orders.js'
+import { replacesHeldSql } from './invoice-due.js'
+import { acceptQuote, cancelOrder, cancelOrderBodySchema, customerMayCancel, customerOrderStatusView } from './orders.js'
 import { listInvoices, getCustomerInvoice } from './invoices.js'
 import { planWire } from './plans.js'
 import { bundleWire } from './bundles.js'
 import { getRelease, latestPublishedRelease } from './catalog-releases.js'
 import { bankTransferInstructions, claimBankTransfer } from './bank-transfer.js'
 import { assertCoveredBranchChange, assertWithinPlaces, liveBranchesAfter, listBranches, requestedExtraBranches } from './branches.js'
-import { trialEndPreview } from './trial-preview.js'
-import { retryFreeBaseLock } from './free-base-lock.js'
 import { cancelAtPeriodEnd, resumeCancelled } from './cancellation.js'
 import { confirmDeletion, requestDeletion, withdrawDeletion } from './tenant-deletion.js'
 import { assertCustomerNotRetiring, tenantDeletionOf } from './tenant-deletion-read.js'
@@ -168,23 +165,6 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     return {status:200,data:{deletion:await tenantDeletionOf(pool,customerId)}}
   }
   if (m==='GET' && path==='/catalog') {requireCapability(principal,'subscription.read');return {status:200,data:await customerCatalog(pool,customerId)}}
-  if (path === '/trial/activation' && (m === 'GET' || m === 'POST')) {
-    requireCapability(principal, 'subscription.manage')
-    if (m === 'GET') return { status: 200, data: await signupTrialActivation(pool, customerId, principal.actor_id) }
-    parseBody(input.raw, z.strictObject({}))
-    return { status: 200, data: await activateSignupTrial(pool, { customerId, actorId: principal.actor_id, now: new Date() }) }
-  }
-  if (m==='GET' && path==='/trial/end-preview') {
-    requireCapability(principal,'subscription.read')
-    return {status:200,data:await trialEndPreview(pool, customerId)}
-  }
-  if (m==='POST' && path==='/trial/retry') {
-    requireCapability(principal,'subscription.manage')
-    parseBody(input.raw,z.strictObject({}))
-    await retryFreeBaseLock(pool,{customer_id:customerId,now:new Date(),adapter:runtime?.adapter ?? undefined})
-    return {status:200,data:await trialEndPreview(pool, customerId)}
-  }
-  if (m==='POST' && path==='/trial/convert') {requireCapability(principal,'subscription.manage');const payment=needPayment(runtime);return {status:201,data:await convertTrial(pool,{customer_id:customerId,now:new Date(),returnOrigin:payment.returnOrigin})}}
   // The tenant only buys an AI balance top-up here, on its applied configuration; any other change is asked of sales through `/change-request`.
   if (m==='POST' && path==='/quotes') {requireCapability(principal,'subscription.manage');return {status:201,data:await createQuoteForCustomer(pool,{customer_id:customerId,request:{...parseBody(input.raw,quoteRequestSchema),effective_date:undefined},topupOnly:true,pinTerms:true})}}
   if (m==='POST' && path==='/change-request') {
@@ -196,7 +176,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
   if(m==='GET'&&orderRead){
     requireCapability(principal,'subscription.read')
     // Unknown, malformed and another customer's id all answer the same 404.
-    const row=z.uuid().safeParse(orderRead[1]).success?(await pool.query('SELECT * FROM orders WHERE id=$1 AND customer_id=$2',[orderRead[1],customerId])).rows[0]:undefined
+    const row=z.uuid().safeParse(orderRead[1]).success?(await pool.query(`SELECT o.*,${replacesHeldSql('o')} AS replaces_held FROM orders o WHERE o.id=$1 AND o.customer_id=$2`,[orderRead[1],customerId])).rows[0]:undefined
     if(!row)throw new CommercialHttpError('not_found',404)
     return {status:200,data:customerOrderStatusView(row)}
   }
@@ -212,10 +192,10 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
   const cancel=/^\/orders\/([^/]+)\/cancel$/.exec(path)
   if(m==='POST'&&cancel){
     requireCapability(principal,'subscription.manage')
-    // Owner decision 2026-10-29: a customer cancels only its own unpaid first order here. Cancelling the subscription itself is `/subscription/cancel` (owner decision 2026-11-13).
-    const own=z.uuid().safeParse(cancel[1]).success?(await pool.query('SELECT kind FROM orders WHERE id=$1 AND customer_id=$2',[cancel[1],customerId])).rows[0]:undefined
+    // Owner decision 2026-10-29: a customer cancels only its own unpaid first order here, or an unpaid top-up, which nobody owes. Cancelling the subscription itself is `/subscription/cancel` (owner decision 2026-11-13).
+    const own=z.uuid().safeParse(cancel[1]).success?(await pool.query('SELECT kind,target_revision_id,expected_applied_revision_id FROM orders WHERE id=$1 AND customer_id=$2',[cancel[1],customerId])).rows[0]:undefined
     if(!own)throw new CommercialHttpError('not_found',404)
-    if(own.kind!=='new')throw new CommercialHttpError('order_not_cancellable',409)
+    if(!customerMayCancel(own))throw new CommercialHttpError('order_not_cancellable',409)
     const body=parseBody(input.raw,cancelOrderBodySchema)
     return {status:200,data:await cancelOrder(pool,{order_id:cancel[1]!,principal,reason:body.reason,adapter:runtime?.adapter ?? undefined})}
   }

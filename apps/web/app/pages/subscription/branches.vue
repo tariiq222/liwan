@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Branch } from '@liwan/commercial-contracts'
-import { branchRoom, changeRequestTo, refusalCode, refusalKey, safeIdemAction } from '@/utils/subscription'
+import { branchRefusalKey, branchRoom, changeRequestTo, refusalCode, safeIdemAction } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
@@ -16,12 +16,11 @@ const requestTo = changeRequestTo({ topic: 'branches' })
 type BranchChange = { kind: 'archive' | 'restore'; branch: Branch }
 const changing = ref<BranchChange | null>(null); const busy = ref(false); const failed = ref<string | null>(null)
 const REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'self_change_disabled']
-const failureMessage = computed(() => t(refusalKey(failed.value) ?? `subscription.branches.refusals.${failed.value}`))
+const failureMessage = computed(() => t(branchRefusalKey(failed.value)))
 const needsSales = computed(() => failed.value === 'self_change_disabled' || failed.value === 'branch_limit_exceeded')
-const trialBlock = computed(() => failed.value === 'lock_pending' || failed.value === 'trial_ending')
 function failureKey(cause: unknown): string {
   const code = refusalCode(cause)
-  return code && (REFUSALS.includes(code) || code === 'root_company_required' || code === 'lock_pending' || code === 'trial_ending' || code === 'subscription_change_pending') ? code : 'failed'
+  return code && (REFUSALS.includes(code) || code === 'root_company_required' || code === 'trial_ending' || code === 'subscription_change_pending') ? code : 'failed'
 }
 function close() { busy.value = false; changing.value = null; failed.value = null }
 // One step for the customer: quote the change and place it. The quote is free by the control plane's rule, so nothing is shown or paid.
@@ -55,7 +54,6 @@ async function apply() {
         <div v-if="failed" class="mt-3 flex flex-wrap items-center gap-2">
           <p class="text-sm text-error" role="alert">{{ failureMessage }}</p>
           <UButton v-if="needsSales" :to="requestTo" size="sm" color="neutral" variant="outline">{{ t('subscription.branches.request') }}</UButton>
-          <UButton v-else-if="trialBlock" to="/subscription#trial-end" size="sm" color="neutral" variant="outline">{{ t('subscription.trialEnd.openRecovery') }}</UButton>
         </div>
       </SharedInlineConfirm>
     </template>

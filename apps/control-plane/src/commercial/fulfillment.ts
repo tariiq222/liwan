@@ -1,14 +1,12 @@
-import { unopenedTrialCutoff } from './trial-first-login.js'
 import { disableAutoRenewIfPlanForbids } from './auto-renew.js'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { transaction } from '../db.js'
-import { e164MobileSchema, nextOrderState, riyadhDate, type EffectReceipt } from '@liwan/commercial-contracts'
+import { nextOrderState, riyadhDate, type EffectReceipt } from '@liwan/commercial-contracts'
 import { activateBranches, archiveBranches, listBranches } from './branches.js'
 import { claimOutbox, completeOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import { scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
-import { recoverableTrialPredecessors } from '../shared/commercial-recovery.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
 import type { Config } from '../config.js'
 import type { RegistryActor } from '../shared/registry-store.js'
@@ -16,56 +14,29 @@ import { onboardSharedTenant, quarantinedOnboardingSql } from '../shared/onboard
 import { commercialEnrollmentActor } from '../shared/commercial-enrollment-authority.js'
 import { enqueueOutbox } from './outbox.js'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
-import { catalogFollowMayDeliver } from './catalog-entitlements.js'
-import { keptAtTrialEnd } from './free-base.js'
+import { catalogFollowMayDeliver, isCatalogFollowKey } from './catalog-entitlements.js'
 import { hasReachableManager } from './orders.js'
 import { deliveredEntitlement } from './ai-ledger.js'
 import { trialEndsAt } from './renewals.js'
 import { WORKSPACE_DELAY_MS } from './workspace-delay-notice.js'
-import { trialHeld } from './invoice-due.js'
 import { logText } from '../log-text.js'
-
-/** The Odoo hard expiry: trial end plus the plan's grace, on the UTC calendar Odoo compares. */
-export function commercialExpiryDate(trialEndsAt: string | Date, graceDays: number): string {
-  const end = new Date(trialEndsAt)
-  end.setUTCDate(end.getUTCDate() + graceDays)
-  return end.toISOString().slice(0, 10)
-}
-
-export async function commercialValidUntil(client: Pool | PoolClient, order: Record<string, any>): Promise<string | null> {
-  // A trial that is still running keeps its cutoff through a plan change; only an order that
-  // starts the trial, or pays for the period after it, sets or clears the date.
-  if (!order.trial_ends_at || !['new', 'change'].includes(order.kind)) return null
-  if (order.kind === 'new' && order.payment_state !== 'not_required') return null
-  if (order.kind === 'change' && new Date(order.trial_ends_at).getTime() <= Date.now()) return null
-  const plan = await client.query('SELECT grace_days FROM plan_revisions WHERE id=$1', [order.snapshot.plan_revision_id])
-  return commercialExpiryDate(order.trial_ends_at, Number(plan.rows[0]?.grace_days ?? 0))
-}
 
 /**
  * A trial counts from the day the workspace is delivered. A first activation that waited longer than the delay notice
  * (provisioning was down) restarts the 14 days when its job is built, in the transaction that builds the job, so the
- * authority sent to Odoo and the subscription agree. An on-time delivery keeps the date set at sign-up.
+ * first invoice and the subscription agree on the end. An on-time delivery keeps the date set at sign-up.
  */
-async function startTrialAtDelivery(client: PoolClient, order: Record<string, any>, now: Date): Promise<Date | null> {
+async function startTrialAtDelivery(client: PoolClient, order: Record<string, any>, now: Date): Promise<void> {
   const current = order.trial_ends_at ? new Date(order.trial_ends_at) : null
   const firstTrial = order.kind === 'new' && order.payment_state === 'not_required' && !order.applied_revision_id && order.subscription_state === 'trialing'
-  if (!current || !firstTrial || now.getTime() - new Date(order.created_at).getTime() < WORKSPACE_DELAY_MS) return current
+  if (!current || !firstTrial || now.getTime() - new Date(order.created_at).getTime() < WORKSPACE_DELAY_MS) return
   const days = Number((await client.query('SELECT trial_days FROM plan_revisions WHERE id=$1', [order.snapshot.plan_revision_id])).rows[0]?.trial_days ?? 0)
   const restarted = new Date(trialEndsAt(days, now))
-  if (restarted <= current) return current
+  if (restarted <= current) return
   await client.query('UPDATE subscriptions SET trial_ends_at=$2,revision=revision+1 WHERE id=$1', [order.subscription_id, restarted])
-  return restarted
 }
 
-export type FulfillmentAuthority = SharedReconfigureJob['authority']
-
-export async function trialAuthority(client: PoolClient, subscription: Record<string, any>, snapshot: Record<string, any>, cutoff: Date) {
-  const lock = await keptAtTrialEnd(client, { subscription, snapshot, cutoff, start: riyadhDate(cutoff) })
-  const entitlement = await deliveredEntitlement(client, subscription.customer_id, lock.entitlement)
-  return { trial_ends_at: cutoff.toISOString(), post_trial_features: entitlement.features,
-    post_trial_modules: entitlement.modules, post_trial_digest: entitlement.digest }
-}
+type FulfillmentAuthority = SharedReconfigureJob['authority']
 
 export type SubscriptionReceipt = EffectReceipt & { database?: string; modules_installed?: string[]; root_company_id?: number; admin_user_id?: number; archived_branch_ids?: string[]; branch_read_only?: { branch_id: string; read_only: boolean }[]; roles_not_granted?: boolean; roles_not_granted_reason?: 'no_admin_login' | 'admin_not_found' | 'roles_missing' }
 
@@ -83,7 +54,7 @@ export const FULFILLMENT_MAX_ATTEMPTS = 10
  */
 export async function applyReceipt(pool: Pool, input: { order_id: string; receipt: SubscriptionReceipt; verifiedDigest?: string }) {
   try { return await transaction(pool, async client => {
-    const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
+    const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,s.state AS subscription_state,s.trial_ends_at,
       r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
       JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF o,s`, [input.order_id])
     const order = result.rows[0]
@@ -92,17 +63,17 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
     const receipt = input.receipt
     if (receipt.order_id !== order.id || receipt.target_revision_id !== order.target_revision_id || receipt.observed_entitlement_digest !== (input.verifiedDigest ?? order.snapshot.entitlement.digest)) throw new Error('observed_mismatch')
     if (order.fulfillment_state === 'applied') return { applied: true, replay: true }
-    if (order.subscription_target !== order.target_revision_id && !(order.kind==='renewal' && !order.subscription_target && order.applied_revision_id===order.target_revision_id) && !catalogFollowMayDeliver(order)) throw new Error('stale_target')
+    if (order.subscription_target !== order.target_revision_id && !catalogFollowMayDeliver(order)) throw new Error('stale_target')
     // A recovered receipt may arrive before a worker persisted its started state.
     const started = order.fulfillment_state === 'queued' ? nextOrderState(order, { type: 'fulfillment_started' }) : order
     const next = nextOrderState(started, { type: 'fulfillment_applied', receipt, target_revision_id: order.target_revision_id })
     await client.query('UPDATE orders SET fulfillment_state=$2 WHERE id=$1', [order.id, next.fulfillment_state])
+    // A trial's first renewal starts on the day it ends; an ordinary first order's, when its period does.
+    const firstRenewalAt = order.subscription_state === 'trialing' && order.trial_ends_at ? riyadhDate(new Date(order.trial_ends_at)) : order.snapshot.period_end ?? null
     await client.query(`UPDATE subscriptions SET applied_revision_id=$2,target_revision_id=NULL,
       state=CASE WHEN state='pending' AND applied_revision_id IS NULL THEN 'active' ELSE state END,
-      trial_paid_through=CASE WHEN $3='renewal' THEN NULL ELSE trial_paid_through END,
-      trial_ends_at=CASE WHEN $3='renewal' THEN NULL ELSE trial_ends_at END,
-      renewal_at=CASE WHEN applied_revision_id IS NULL OR $3='renewal' THEN COALESCE((SELECT period_end FROM renewals WHERE order_id=$5),$4::date,renewal_at) ELSE renewal_at END,
-      revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, order.kind, order.snapshot.period_end??null, order.id])
+      renewal_at=CASE WHEN applied_revision_id IS NULL THEN COALESCE($3::date,renewal_at) ELSE renewal_at END,
+      revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, firstRenewalAt])
     // A plan that does not allow automatic renewal ends it the moment it is applied; the saved card stays.
     await disableAutoRenewIfPlanForbids(client, order.subscription_id)
     if(!order.applied_revision_id){
@@ -114,12 +85,6 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
       // Every company is invited by email on first activation, including one whose owner signed up before sign-up was removed:
       // its handoff link is gone, so the invitation is the only way in.
       await enqueueOutbox(client,{kind:'invitation.issue',aggregate_id:order.subscription_id,dedupe_key:'first-activation',payload:{subscription_id:order.subscription_id}})
-      // The administrator user id provisioning observed binds the trial to its founder's first sign-in
-      // (trial-first-login.ts). A receipt without it leaves the trial waiting; there is no second source to guess from.
-      const adminUserId = receipt.admin_user_id
-      if(typeof adminUserId === 'number' && Number.isSafeInteger(adminUserId) && adminUserId > 1)
-        await client.query(`UPDATE public_signup_trials SET first_admin_user_id=$2
-          WHERE customer_id=$1 AND requires_first_login AND first_admin_user_id IS NULL`,[order.customer_id,adminUserId])
     }
     await activateBranches(client, { order_id: order.id, bindings: receipt.branch_bindings })
     await archiveBranches(client,{subscription_id:order.subscription_id,ids:order.snapshot.branch_archive_ids??order.snapshot.branches?.archive??[]})
@@ -152,13 +117,8 @@ export async function failFulfillmentOn(client: PoolClient, input: { order_id: s
   const type = INTERVENTION_CODES.includes(input.code) ? 'fulfillment_needs_intervention' : 'fulfillment_failed'
   const next = nextOrderState(started, { type })
   await client.query('UPDATE orders SET fulfillment_state=$2 WHERE id=$1', [order.id, next.fulfillment_state])
-  if (order.payment_state === 'paid' || (order.payment_state === 'not_required' && order.kind === 'new') || /^trial-(reopen|bootstrap):/.test(order.idempotency_key))
+  if (!isCatalogFollowKey(order.idempotency_key))
     await scheduleFulfillmentRecovery(client, order, input.code)
-}
-
-/** The verified sign-up number, only when it is already E.164; any other shape leaves the first-login gate in place. */
-export function signupAdminMobile(mobile: string | null | undefined): string | undefined {
-  return e164MobileSchema.safeParse(mobile).data
 }
 
 /** Worker-only runtime configuration; omit actor to use paid-subscription service authority.
@@ -201,12 +161,11 @@ async function enrollNewOrder(pool: Pool, orderId: string, runtime?: EnrollmentR
     // Onboarding does not accept an arbitrary commercial policy. Pin the base
     // catalog to the immutable subscription entitlement. The core tier includes
     // mandatory applications; reconfigure applies the purchased entitlement later.
-    // A self sign-up customer carries the mobile its SMS code verified; the administrator then skips the first-login gate.
-    const adminMobile = signupAdminMobile((await client.query('SELECT mobile FROM public_signup_trials WHERE customer_id=$1', [customer.id])).rows[0]?.mobile)
     // The host label: the slug the customer's earlier sign-up chose, or a label derived from the request for a company created by the team.
     const chosen = (await client.query("SELECT slug FROM workspace_slugs WHERE customer_id=$1 AND state='active'", [customer.id])).rows[0]?.slug as string | undefined
     return { input: { request_id: requestId, name: customer.name, admin_name: customer.admin_name ?? customer.name.slice(0,120), admin_login: customer.admin_login,
-      ...(adminMobile ? { admin_mobile: adminMobile } : {}), slug: chosen ?? `w${requestId.replaceAll('-','').slice(0,12)}`,
+      // A customer that signed up itself carries the mobile its SMS code verified; the administrator then skips the first-login gate.
+      ...(customer.admin_mobile ? { admin_mobile: customer.admin_mobile } : {}), slug: chosen ?? `w${requestId.replaceAll('-','').slice(0,12)}`,
       catalog_version: catalog.catalog_version, catalog_tier: 'core', reason: `Enroll paid subscription ${sub.id}` }, customerId, subscriptionId: sub.id }
   })
   if (!reservation || 'reason' in reservation) return reservation
@@ -269,9 +228,7 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         const pending=await client.query("SELECT id FROM commercial_outbox WHERE id=$1 AND status='pending' FOR UPDATE",[row.id])
         if(!pending.rowCount)return null
         const found=await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
-          s.trial_ends_at,EXISTS (SELECT 1 FROM public_signup_trials t
-            WHERE t.customer_id=s.customer_id AND t.requires_first_login) AS starts_on_login,s.state AS subscription_state,s.revision,s.commercial_expiry_revision,r.snapshot,
-          (SELECT trial_ended_at FROM free_base_locks WHERE subscription_id=s.id AND state='pending' AND cause IN ('trial_end','first_invoice_unpaid')) AS trial_lock_cutoff
+          s.trial_ends_at,s.state AS subscription_state,s.revision,s.commercial_expiry_revision,r.snapshot
           FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN subscription_revisions r ON r.id=o.target_revision_id
           WHERE o.id=$1 FOR UPDATE OF o,s`,[row.aggregate_id])
         const order=found.rows[0]
@@ -302,19 +259,18 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         }
         if(!['paid','not_required'].includes(order.payment_state) || order.cancelled)throw Error('order_not_released')
         if(order.fulfillment_state==='applied'){await completeOutbox(client,row.id);return {order_id:order.id as string}}
-        const renewalFastPath=order.kind==='renewal' && !order.subscription_target && order.applied_revision_id===order.target_revision_id && !order.trial_ends_at
-        if(renewalFastPath){
-          // A normal renewal retains the already-applied immutable policy: no Odoo effect
+        if(order.kind==='renewal'){
+          // A renewal retains the already-applied immutable policy: no Odoo effect
           // or reconfigure business-key replay is needed, only paid period rollover.
+          if(order.subscription_target || order.applied_revision_id!==order.target_revision_id)throw Error('stale_target')
           const renewal=await client.query('SELECT period_end FROM renewals WHERE order_id=$1 FOR UPDATE',[order.id])
           if(!renewal.rowCount)throw Error('renewal_missing')
-          await client.query('UPDATE subscriptions SET renewal_at=GREATEST(renewal_at,$2::date),trial_paid_through=NULL,revision=revision+1 WHERE id=$1',[order.subscription_id,renewal.rows[0].period_end])
+          await client.query('UPDATE subscriptions SET renewal_at=GREATEST(renewal_at,$2::date),revision=revision+1 WHERE id=$1',[order.subscription_id,renewal.rows[0].period_end])
           await client.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1",[order.id])
           await completeOutbox(client,row.id)
           return {order_id:order.id as string}
         }
-        const renewalFromTrial=order.kind==='renewal' && !order.subscription_target && order.applied_revision_id===order.target_revision_id
-        if(order.subscription_target!==order.target_revision_id && !renewalFromTrial && !catalogFollowMayDeliver(order))throw Error('stale_target')
+        if(order.subscription_target!==order.target_revision_id && !catalogFollowMayDeliver(order))throw Error('stale_target')
         const binding=await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true FOR SHARE',[order.tenant_id])
         if(!binding.rowCount)throw Error('tenant_unavailable')
         const b=binding.rows[0]
@@ -326,25 +282,17 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         const ordered=branches.items.filter(x=>x.order_id===order.id && x.state==='pending')
         const expiryRevision = Number(order.commercial_expiry_revision) + 1
         await client.query('UPDATE subscriptions SET commercial_expiry_revision=$2,revision=revision+1 WHERE id=$1', [order.subscription_id, expiryRevision])
-        order.trial_ends_at=await startTrialAtDelivery(client,order,new Date())
-        const lock = String(order.idempotency_key).startsWith('free-base-lock:')
-        const deliveredCutoff = order.trial_lock_cutoff ?? order.trial_ends_at ?? (order.starts_on_login ? unopenedTrialCutoff : null)
-        // The trial's own deadline stays lifted while a transfer waits for finance; a rejection sends it back.
-        const lifted = !order.trial_lock_cutoff && await trialHeld(client, order.subscription_id)
-        const trialCutoff = deliveredCutoff && !lifted && order.kind !== 'renewal' && !lock && (order.subscription_state === 'trialing' || order.trial_lock_cutoff)
-          ? new Date(deliveredCutoff) : null
-        const trialPolicy = trialCutoff ? await trialAuthority(client, { ...order, id: order.subscription_id }, order.snapshot, trialCutoff)
-          : { trial_ends_at: null, ...(lock ? { excess_settle: true as const } : {}) }
-        const predecessors = lock ? await recoverableTrialPredecessors(client, order.id) : []
-        const authority:FulfillmentAuthority={order_id:order.id,operation_id:effect.rows[0].operation_id,previous_revision_id:order.applied_revision_id,
+        await startTrialAtDelivery(client,order,new Date())
+        // The workspace holds no commercial date: the status sync alone opens and closes it.
+        const authority:SharedReconfigureJob['authority']={order_id:order.id,operation_id:effect.rows[0].operation_id,previous_revision_id:order.applied_revision_id,
           target_revision_id:order.target_revision_id,entitlement:await deliveredEntitlement(client,order.customer_id,{modules:order.snapshot.entitlement.modules,features:order.snapshot.entitlement.features,
             digest:order.snapshot.entitlement.digest,compiler_version:order.snapshot.entitlement.compiler_version}),
           branches:{apply:ordered.filter(x=>x.odoo_company_id===null).map(x=>({branch_id:x.id,name:x.name})),archive:order.snapshot.branch_archive_ids??order.snapshot.branches?.archive??[],
             ...(ordered.some(x=>x.odoo_company_id!==null)?{restore:ordered.filter(x=>x.odoo_company_id!==null).map(x=>x.id)}:{})},
-          ...trialPolicy, ...(predecessors.length ? { recoverable_predecessors: predecessors } : {}), commercial_valid_until: null,
+          trial_ends_at: null, commercial_valid_until: null,
           commercial_valid_until_revision: expiryRevision}
         const job=await enqueueReconfigureJob(client,{schemaVersion:1,operation:'reconfigure',requestId:authority.operation_id,controlTenantId:order.tenant_id,
-          ...(lock ? { origin: 'trial-end' as const } : {}), host:b.host,binding:{tenantId:b.tenant_id,database:b.database_name,filestore:b.filestore,registryRevision:Number(b.registry_revision)},authority})
+          host:b.host,binding:{tenantId:b.tenant_id,database:b.database_name,filestore:b.filestore,registryRevision:Number(b.registry_revision)},authority})
         await client.query('UPDATE fulfillment_effects SET job_id=$2 WHERE order_id=$1',[order.id,job.id])
         await client.query("UPDATE orders SET fulfillment_state='queued' WHERE id=$1 AND fulfillment_state='not_started'",[order.id])
         await completeOutbox(client,row.id)

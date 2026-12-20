@@ -3,17 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { daysBetween, riyadhDate, type Principal } from '@liwan/commercial-contracts'
 import { client, money, monthly, setup, url } from './commercial-helpers.js'
-import { convertTrial, endTrial, extendTrial, startTrial } from '../commercial/trial.js'
+import { extendTrial, startTrial } from '../commercial/trial.js'
 import { routesB } from '../commercial/routes-b.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { expireTrials } from '../commercial/trial-expiry.js'
 import { generateRenewals } from '../commercial/renewals.js'
-import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
-import { applyReceipt, commercialValidUntil } from '../commercial/fulfillment.js'
-import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { sendTrialNotices } from '../commercial/trial-notices.js'
-import { fixedReturnOrigin, type ReturnOrigin } from '../commercial/return-origin.js'
+import { fixedReturnOrigin } from '../commercial/return-origin.js'
 
 const suite = url ? describe : describe.skip
 suite('commercial trial', () => {
@@ -25,16 +22,14 @@ suite('commercial trial', () => {
   const request = () => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly,
     requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 5120 })
   const owned = new Set<string>() // customers this file created: the only rows it may write to, other files share the database
-  async function newCustomer(bind = true) {
+  async function newCustomer() {
     customer = randomUUID()
     owned.add(customer)
     const ownTenant = randomUUID()
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,post_trial_supported,excess_supported) VALUES($1,'Trial customer','saas','dedicated_managed',$2,true,true,true)", [ownTenant, `trial-${ownTenant}`])
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Trial customer','saas','dedicated_managed',$2,true)", [ownTenant, `trial-${ownTenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Trial customer', ownTenant, `${customer}@example.test`])
-    if (bind) {
-      const slug = `t${ownTenant.replaceAll('-', '')}`
-      await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [ownTenant, slug, `${slug}.trial.test`, `liwan_scratch_${slug.slice(1)}`])
-    }
+    const slug = `t${ownTenant.replaceAll('-', '')}`
+    await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [ownTenant, slug, `${slug}.trial.test`, `liwan_scratch_${slug.slice(1)}`])
     return { id: customer, principal: { ...principal, customer_id: customer, tenant_id: ownTenant } as Principal }
   }
   beforeAll(async () => {
@@ -113,77 +108,21 @@ suite('commercial trial', () => {
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=(SELECT id FROM subscriptions WHERE customer_id=$1)", [c.id])
     return c
   }
-  async function finishLapse(subscriptionId: string) {
-    await processFreeBaseLocks(pool, { now, subscription_id: subscriptionId })
-    const order = (await pool.query(`SELECT o.*,r.snapshot FROM free_base_locks l JOIN orders o ON o.id=l.order_id
-      JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE l.subscription_id=$1`, [subscriptionId])).rows[0]
-    await pool.query('INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$3)', [randomUUID(), order.id, randomUUID()])
-    await applyReceipt(pool, { order_id: order.id, receipt: { order_id: order.id, tenant_id: order.snapshot.tenant_id,
-      target_revision_id: order.target_revision_id, observed_entitlement_digest: order.snapshot.entitlement.digest,
-      observed_at: now.toISOString(), branch_bindings: [] } })
-    await processFreeBaseLocks(pool, { now, subscription_id: subscriptionId })
-  }
-
-  it('issues the paid base first renewal only after the lapse lock applies', async () => {
-    const c = await trialAt(now, -1)
-    const subscription = await getSubscription(pool, c.id)
-    const returnOrigin = fixedReturnOrigin('https://liwan.test')
-    await expireTrials(pool, { now, subscription_id: subscription.id })
-    expect((await getSubscription(pool, c.id)).state).toBe('active')
-    expect(await generateRenewals(pool, { now, returnOrigin, subscription_id: subscription.id })).toHaveLength(0)
-    await finishLapse(subscription.id)
-    expect(await generateRenewals(pool, { now, returnOrigin, subscription_id: subscription.id })).toHaveLength(1)
-    expect((await pool.query('SELECT total_minor FROM invoices WHERE customer_id=$1', [c.id])).rows).toEqual([{ total_minor: '30000' }])
-  })
-  it('leaves a trial whose workspace is not active yet running instead of ending it with no invoice', async () => {
-    const c = await newCustomer()
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now: new Date(now.getTime() - 20 * 86_400_000) })
-    const returnOrigin = fixedReturnOrigin('https://liwan.test')
-    const sub = await getSubscription(pool, c.id)
-    expect((await expireTrials(pool, { now, subscription_id: sub.id })).lapsed).toEqual([])
-    await expect(endTrial(pool, { subscription_id: sub.id, reason: 'End now', actor: 'vendor', now })).rejects.toMatchObject({ status: 409, code: 'trial_not_applied' })
-    await expect(convertTrial(pool, { customer_id: c.id, now, returnOrigin })).rejects.toMatchObject({ status: 409, code: 'trial_not_applied' })
-    expect((await getSubscription(pool, c.id)).state).toBe('trialing')
-    expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE customer_id=$1', [c.id])).rows[0].n).toBe(0)
-  })
-  it('ends a trial whose customer has no usable return origin, marks it billing-blocked and invoices it once the origin works', async () => {
-    const c = await trialAt(now, -1)
-    const sub = await getSubscription(pool, c.id)
-    await expireTrials(pool, { now, subscription_id: sub.id })
-    await finishLapse(sub.id)
-    await expect(generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('http://billing.example.com'), subscription_id: sub.id }))
-      .rejects.toMatchObject({ status: 422, code: 'return_url_forbidden' })
-    const blocked = async () => (await pool.query('SELECT state,billing_blocked_at FROM subscriptions WHERE customer_id=$1', [c.id])).rows[0]
-    expect(await blocked()).toMatchObject({ state: 'active', billing_blocked_at: expect.any(Date) })
-    // The strict subscription view never exposes the internal marker.
-    expect(Object.keys(await getSubscription(pool, c.id))).not.toContain('billing_blocked_at')
-    expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE customer_id=$1', [c.id])).rows[0].n).toBe(0)
-    const since = (await blocked()).billing_blocked_at
-    // Another blocked run keeps the original time; a run with a usable origin invoices and clears the block.
-    await expect(generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('http://billing.example.com'), subscription_id: (await getSubscription(pool, c.id)).id })).rejects.toMatchObject({ code: 'return_url_forbidden' })
-    expect((await blocked()).billing_blocked_at).toEqual(since)
-    await generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: (await getSubscription(pool, c.id)).id })
-    expect(await blocked()).toMatchObject({ state: 'active', billing_blocked_at: null })
-    expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE customer_id=$1', [c.id])).rows[0].n).toBe(1)
-  })
   it('keeps the billing block when the run finds a usable origin but generates no order', async () => {
-    const c = await trialAt(now, -1)
+    const c = await trialAt(now, 1)
     const sub = await getSubscription(pool, c.id)
-    await expireTrials(pool, { now, subscription_id: sub.id })
-    await finishLapse(sub.id)
-    const locked = await getSubscription(pool, c.id)
     await expect(generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('http://billing.example.com'), subscription_id: sub.id }))
       .rejects.toMatchObject({ code: 'return_url_forbidden' })
     const blockedAt = async () => (await pool.query('SELECT billing_blocked_at FROM subscriptions WHERE id=$1', [sub.id])).rows[0].billing_blocked_at
     expect(await blockedAt()).toBeInstanceOf(Date)
     // The pinned policy is gone: the transaction fails after the origin resolved, so no order exists and the flag stays.
-    const policy = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [locked.applied?.id])).rows[0].snapshot.policy_revision_id
+    const policy = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [sub.applied?.id])).rows[0].snapshot.policy_revision_id
     await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER USER')
-    await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [locked.applied?.id, randomUUID()])
+    await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [sub.applied?.id, randomUUID()])
     await expect(generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: sub.id })).rejects.toThrow('pinned_policy_missing')
     expect(await blockedAt()).toBeInstanceOf(Date)
     expect((await pool.query('SELECT count(*)::int AS n FROM renewals WHERE subscription_id=$1', [sub.id])).rows[0].n).toBe(0)
-    await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [locked.applied?.id, policy])
+    await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [sub.applied?.id, policy])
     await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER USER')
     // Once an order really is generated, the flag goes with it.
     await generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: sub.id })
@@ -234,8 +173,16 @@ suite('commercial trial', () => {
     const args = { now, subscription_id: sub.id }
     await expireTrials(pool, args)
     await expireTrials(pool, args)
-    expect((await pool.query('SELECT 1 FROM free_base_locks WHERE subscription_id=$1', [sub.id])).rowCount).toBe(1)
-    expect((await pool.query('SELECT 1 FROM invoices WHERE customer_id=$1', [c.id])).rowCount).toBe(0)
+    // Nothing stopped it: its invoice was never issued, which is for the vendor to see.
+    expect((await getSubscription(pool, c.id)).state).toBe('trialing')
+    await generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: sub.id })
+    // Issued late, it still gives days to pay.
+    const due = { ...args, now: new Date(now.getTime() + 3.1 * 86_400_000) }
+    expect((await expireTrials(pool, args)).ended).toEqual([])
+    expect((await expireTrials(pool, due)).ended).toEqual([sub.id])
+    expect((await expireTrials(pool, due)).ended).toEqual([])
+    expect((await pool.query('SELECT 1 FROM invoices WHERE customer_id=$1', [c.id])).rowCount).toBe(1)
+    expect((await pool.query("SELECT 1 FROM audit_events WHERE step='subscription.suspended' AND subject=$1", [sub.id])).rowCount).toBe(1)
   })
   it('does not end a trial before its end date', async () => {
     const c = await trialAt(now, 2)
@@ -255,9 +202,9 @@ suite('commercial trial', () => {
     const notice = (await pool.query("SELECT payload FROM commercial_outbox WHERE kind='trial.notice' AND aggregate_id=$1", [subscriptionId])).rows[0]
     expect(notice.payload).toMatchObject({ subscription_id: subscriptionId, days_left: 3 })
   })
-  async function vendorPost(path: string, body: Record<string, unknown>, runtime?: { adapter: SimulatorAdapter; returnOrigin: ReturnOrigin }) {
+  async function vendorPost(path: string, body: Record<string, unknown>, stepUpFresh = true) {
     return routesB(pool, { method: 'POST', pathname: `/v1/commercial${path}`, raw: JSON.stringify(body), issuer: 'trial-test', actor: 1,
-      capabilities: ['vendor.subscriptions.manage'], stepUpFresh: true }, new URL(`http://localhost/v1/commercial${path}`), runtime)
+      capabilities: ['vendor.subscriptions.manage'], stepUpFresh }, new URL(`http://localhost/v1/commercial${path}`))
   }
   it('extends a trial and audits it', async () => {
     const actualNow = new Date()
@@ -268,44 +215,12 @@ suite('commercial trial', () => {
     const after = await getSubscription(pool, c.id)
     expect(daysBetween(riyadhDate(actualNow), riyadhDate(new Date(after.trial_ends_at!)))).toBe(12)
     expect((await pool.query("SELECT action FROM audit_events WHERE action='trial.extended' AND subject=$1", [sub.id])).rowCount).toBe(1)
-    const job = (await pool.query("SELECT payload FROM shared_jobs WHERE payload->'authority'->>'target_revision_id'=$1 AND payload->'authority' ? 'commercial_valid_until'", [sub.applied!.id])).rows[0]
-    expect(job?.payload.authority.trial_ends_at).toBe(new Date(actualNow.getTime() + 12 * 86_400_000).toISOString())
-    expect(job?.payload.authority.commercial_valid_until).toBeNull()
-    expect(job?.payload.authority.commercial_valid_until_revision).toBe(1)
   })
-  it('refuses an extension without a reason', async () => {
+  it('refuses an extension without a reason or a recent identity check', async () => {
     const c = await trialAt(now, 5)
     const sub = await getSubscription(pool, c.id)
     await expect(vendorPost(`/trials/${sub.id}/extend`, { days: 7 })).rejects.toMatchObject({ status: 422 })
-  })
-  it('ends a trial from the console without issuing an invoice before the lock', async () => {
-    const c = await trialAt(now, 5)
-    const sub = await getSubscription(pool, c.id)
-    const response = await vendorPost(`/trials/${sub.id}/end`, { reason: 'customer asked to start now' })
-    expect(response!.status).toBe(200)
-    expect((await getSubscription(pool, c.id)).state).toBe('active')
-    expect((await pool.query('SELECT 1 FROM invoices WHERE customer_id=$1', [c.id])).rowCount).toBe(0)
-    expect((await pool.query("SELECT action FROM audit_events WHERE action='trial.ended' AND subject=$1", [sub.id])).rowCount).toBe(1)
-    expect((await pool.query('SELECT state FROM free_base_locks WHERE subscription_id=$1', [sub.id])).rows[0].state).toBe('pending')
-  })
-  it('converts a trial on demand and issues the first invoice with a hosted attempt', async () => {
-    // A different, lexicographically lower subscription is due in the same renewal pass. Its order
-    // must never be returned to this customer.
-    const other = await trialAt(now, -1)
-    const otherSub = await getSubscription(pool, other.id)
-    const thirdTenant = randomUUID(), third = randomUUID()
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Another','saas','dedicated_managed',$2,true)", [thirdTenant, `trial-${thirdTenant}`])
-    await pool.query('INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,$2,$3,$4)', [third, 'Another customer', thirdTenant, `${third}@example.test`])
-    await pool.query(`INSERT INTO subscriptions(id,customer_id,tenant_id,state,renewal_at,applied_revision_id)
-      VALUES('00000000-0000-4000-8000-000000000001',$1,$2,'past_due','2026-10-20',$3)`, [third, thirdTenant, otherSub.applied!.id])
-    const c = await trialAt(now, 5)
-    const result = await convertTrial(pool, { customer_id: c.id, now, returnOrigin: fixedReturnOrigin('https://liwan.test') })
-    expect(result.order).toBeTruthy()
-    expect(result.order!.customer_id).toBe(c.id)
-    expect(await pool.query('SELECT 1 FROM payment_attempts WHERE order_id=$1', [result.order!.id])).toMatchObject({ rowCount: 0 }) // paid through the card form, never a hosted link
-    expect((await getSubscription(pool, c.id)).state).toBe('trialing')
-    expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE customer_id=$1', [c.id])).rows[0].n).toBe(1)
-    expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='trial.converted' AND subject=(SELECT id::text FROM subscriptions WHERE customer_id=$1)", [c.id])).rows[0].n).toBe(0)
+    await expect(vendorPost(`/trials/${sub.id}/extend`, { days: 7, reason: 'promised more time' }, false)).rejects.toMatchObject({ code: 'step_up_required' })
   })
   it('catches up a notice when the scheduler missed the exact day', async () => {
     const c = await trialAt(now, 2)
@@ -353,36 +268,12 @@ suite('commercial trial', () => {
     expect(completed).toBe(true)
     expect(sent).toHaveLength(0)
   })
-  it('sends the trial end plus grace to Odoo and clears it for a paid order', async () => {
-    const client = { query: async () => ({ rows: [{ grace_days: 7 }] }) } as never
-    const trial = { kind: 'new', payment_state: 'not_required', trial_ends_at: '2026-11-01T09:00:00Z', snapshot: { plan_revision_id: 'p' } }
-    expect(await commercialValidUntil(client, trial)).toBe('2026-11-08')
-    expect(await commercialValidUntil(client, { ...trial, payment_state: 'paid' })).toBeNull()
-  })
-  it('refuses to push a trial date without a tenant binding', async () => {
-    const c = await newCustomer(false)
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
-    await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
-    await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=(SELECT id FROM subscriptions WHERE customer_id=$1)", [c.id])
-    const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [c.id])).rows[0]
-    await expect(extendTrial(pool, { subscription_id: sub.id, days: 5, reason: 'more', actor: 'vendor', now }))
-      .rejects.toMatchObject({ code: 'tenant_binding_unavailable' })
-  })
-  it('leaves the date to a fulfilment that is still pending', async () => {
+  it('extends a trial whose workspace is still on its way', async () => {
     const c = await newCustomer()
     await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
     const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [c.id])).rows[0]
     const extended = await extendTrial(pool, { subscription_id: sub.id, days: 3, reason: 'pending', actor: 'vendor', now })
-    expect(extended.trial_ends_at).toBeTruthy()
-    // Nothing was pushed, so the monotonic revision must not advance without a job.
-    expect((await pool.query('SELECT commercial_expiry_revision FROM subscriptions WHERE id=$1', [sub.id])).rows[0].commercial_expiry_revision).toBe(0)
-  })
-  it('refuses a trial on a tenant known to lack the expiry field', async () => {
-    const c = await newCustomer()
-    const tenant = (await pool.query('SELECT tenant_id FROM customers WHERE id=$1', [c.id])).rows[0].tenant_id
-    await pool.query('UPDATE tenants SET post_trial_supported=false WHERE id=$1', [tenant])
-    await expect(startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now }))
-      .rejects.toMatchObject({ code: 'tenant_upgrade_required' })
+    expect(daysBetween(riyadhDate(now), riyadhDate(extended.trial_ends_at))).toBe(17)
   })
   it('does not grant a trial for an application the customer did not choose', async () => {
     const c = await newCustomer()
@@ -461,9 +352,10 @@ suite('commercial trial', () => {
     })
     it('does not treat a paid change of an applied subscription as a first order', async () => {
       // An applied subscription whose tenant has no enabled binding (e.g. during a restore) is not a first order.
-      const c = await newCustomer(false)
+      const c = await newCustomer()
+      await pool.query('UPDATE shared_registry_bindings SET enabled=false,registry_revision=registry_revision+1 WHERE control_tenant_id=(SELECT tenant_id FROM customers WHERE id=$1)', [c.id])
       await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
-      await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
+      await pool.query("UPDATE subscriptions SET state='active',trial_ends_at=NULL,applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1", [c.id])
       await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [c.id])
       const draft = await api('POST', '/plans', { name: `Bigger ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
         prices: [{ cadence: monthly, amount: money(90000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],

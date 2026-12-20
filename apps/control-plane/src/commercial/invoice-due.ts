@@ -1,11 +1,20 @@
 import type { PoolClient } from 'pg'
+import { collectsFirstPeriodSql } from './first-period.js'
 import { CommercialHttpError } from './lifecycle.js'
+import { topupInvoiceSql, topupOrderSql } from './topup-order.js'
 
 /**
  * When an invoice falls due: the date on it, or the later one a rejected transfer gave its customer. Every reader of a due date uses this,
  * so the invoice, dunning, the attention list and the figures agree. `invoice` is the alias or name of the `invoices` row.
  */
 export const invoiceDueSql = (invoice: string) => `COALESCE((SELECT x.due_at FROM invoice_due_extensions x WHERE x.invoice_id=${invoice}.id),${invoice}.due_at)`
+
+/**
+ * When an unpaid invoice stops its account: the plan's grace after it falls due. An order left unpaid during a trial costs none of the trial, so its
+ * grace counts from the trial's end. After a rejected transfer the due date is already the one grace the customer gets. `graceDays` is a SQL expression.
+ */
+export const invoiceGraceSql = (invoice: string, subscription: string, graceDays: string) => `CASE WHEN ${transferRejectedSql(`${invoice}.id`)} THEN ${invoiceDueSql(invoice)}
+  ELSE GREATEST(${invoiceDueSql(invoice)},${subscription}.trial_ends_at) + make_interval(hours => 24 * ${graceDays}) END`
 
 /** Whether a transfer sales recorded with its receipt still waits for finance beside this invoice. The customer's own unconfirmed claim does not count. */
 export const claimUnderReviewSql = (invoiceId: string) => `EXISTS (SELECT 1 FROM bank_transfer_claims uk WHERE uk.invoice_id=${invoiceId} AND uk.receipt_id IS NOT NULL)`
@@ -34,31 +43,39 @@ export async function clearRecordedClaim(client: Pick<PoolClient, 'query'>, invo
     WHERE invoice_id=$1 AND receipt_id IS NOT NULL`, [invoiceId])
 }
 
-/** An invoice finance already rejected a transfer of: its due date was given then. Both marks outlive the rejected recording. */
-export const transferRejectedSql = (invoiceId: string) => `(EXISTS (SELECT 1 FROM invoice_due_extensions hx WHERE hx.invoice_id=${invoiceId})
-  OR EXISTS (SELECT 1 FROM invoices hi JOIN orders ho ON ho.id=hi.order_id WHERE hi.id=${invoiceId} AND ho.replaces_order_id IS NOT NULL))`
+/** Takes what the customer said off an invoice and returns the day it named, or undefined when it said nothing. What sales recorded stays. */
+export async function clearCustomerClaim(client: Pick<PoolClient, 'query'>, invoiceId: string): Promise<string | undefined> {
+  const said = (await client.query('SELECT value_date::text AS value_date FROM bank_transfer_claims WHERE invoice_id=$1 AND value_date IS NOT NULL', [invoiceId])).rows[0]
+  await client.query('DELETE FROM bank_transfer_claims WHERE invoice_id=$1 AND receipt_id IS NULL', [invoiceId])
+  await client.query('UPDATE bank_transfer_claims SET value_date=NULL,sender_reference=NULL,updated_at=now() WHERE invoice_id=$1', [invoiceId])
+  return said?.value_date
+}
 
 /**
- * Whether what the replaced order bought during a trial is gone: the trial's end dropped it while its replacement was unpaid. `order` is the
- * alias or name of the replacement's row.
+ * An invoice finance already rejected a transfer of: its customer had the extra days to pay, which are given once per deal. The mark outlives the rejected
+ * recording. A first period keeps it through every invoice issued for it, whether more trial time, a change or a void took the earlier one back.
  */
-export const droppedAtTrialEndSql = (order: string) => `EXISTS (SELECT 1 FROM orders dr JOIN free_base_locks dl ON dl.subscription_id=dr.subscription_id JOIN orders dlo ON dlo.id=dl.order_id
-  WHERE dr.id=${order}.replaces_order_id AND dr.fulfillment_state='applied' AND dr.kind<>'renewal' AND dl.state IN ('ordered','done')
-    AND dl.cause IN ('trial_end','first_invoice_unpaid') AND dlo.created_at>${order}.created_at)`
+export const transferRejectedSql = (invoiceId: string) => `EXISTS (SELECT 1 FROM invoices hi JOIN orders ho ON ho.id=hi.order_id
+  WHERE (hi.id=${invoiceId} OR (${collectsFirstPeriodSql(`(SELECT hc.order_id FROM invoices hc WHERE hc.id=${invoiceId})`)}
+      AND hi.id IN (SELECT he.invoice_id FROM renewals he JOIN invoices hc ON hc.subscription_id=he.subscription_id WHERE hc.id=${invoiceId} AND he.status='superseded')))
+    AND (ho.replaces_order_id IS NOT NULL OR EXISTS (SELECT 1 FROM invoice_due_extensions hx WHERE hx.invoice_id=hi.id)))`
 
-/** Whether the customer still has what the replaced order delivered. The replacement is then a debt: it is not cancelled, and paying it delivers nothing again. */
-export const replacesHeldSql = (order: string) => `(EXISTS (SELECT 1 FROM orders r WHERE r.id=${order}.replaces_order_id AND r.fulfillment_state='applied') AND NOT ${droppedAtTrialEndSql(order)})`
+/** Whether the customer still has what the replaced order delivered. The replacement is then a debt: it is not cancelled, and paying it delivers nothing again. A rejected top-up gave its balance back. */
+export const replacesHeldSql = (order: string) => `EXISTS (SELECT 1 FROM orders r WHERE r.id=${order}.replaces_order_id AND r.fulfillment_state='applied' AND NOT ${topupOrderSql(order)})`
+
+/** Whether the subscription owes money for what it already used: only a payment, or the vendor ending the subscription, settles that. `subscriptionId` is a SQL expression. */
+export const usedPeriodUnpaidSql = (subscriptionId: string) => `EXISTS (SELECT 1 FROM invoices ui JOIN orders uo ON uo.id=ui.order_id
+  WHERE ui.subscription_id=${subscriptionId} AND ui.status='issued' AND ${replacesHeldSql('uo')})`
+/** The refusal of everything that would wipe that debt. */
+export const USED_PERIOD_UNPAID = 'used_period_unpaid'
 
 /**
- * Whether the review stops this unpaid invoice's own calendar. The customer counts as having paid on time, so nothing that follows its dates acts
- * until finance decides, but only for the first recording: after a rejection a new one is reviewed while the date the rejection set stands,
- * unless the trial's end already dropped what it pays for.
+ * Whether the review stops this unpaid invoice's own calendar, the trial's end included when it is the first one. The customer counts as having
+ * paid on time, so nothing that follows its dates acts until finance decides, but only for the first recording: after a rejection a new one is
+ * reviewed while the date the rejection set stands.
  */
-export const invoiceHeldSql = (invoiceId: string) => `(${claimUnderReviewSql(invoiceId)} AND EXISTS (SELECT 1 FROM invoices hs LEFT JOIN orders hd ON hd.id=hs.order_id
-  WHERE hs.id=${invoiceId} AND hs.status='issued' AND (NOT ${transferRejectedSql(invoiceId)} OR ${droppedAtTrialEndSql('hd')})))`
+export const invoiceHeldSql = (invoiceId: string) => `(${claimUnderReviewSql(invoiceId)} AND EXISTS (SELECT 1 FROM invoices hs
+  WHERE hs.id=${invoiceId} AND hs.status='issued' AND NOT ${transferRejectedSql(invoiceId)}))`
 
-/** Whether a held invoice keeps the subscription's trial from ending. */
-export const trialHeldSql = (subscriptionId: string) => `EXISTS (SELECT 1 FROM invoices ri WHERE ri.subscription_id=${subscriptionId} AND ${invoiceHeldSql('ri.id')})`
-
-export const trialHeld = async (client: Pick<PoolClient, 'query'>, subscriptionId: string) =>
-  (await client.query(`SELECT ${trialHeldSql('$1')} AS held`, [subscriptionId])).rows[0].held as boolean
+/** Whether the customer is late with this invoice at `at`: what dunning and the attention list act on. One the review holds is not late, and nobody owes an unpaid top-up. */
+export const invoiceOverdueSql = (invoice: string, at: string) => `(${invoice}.status='issued' AND ${invoiceDueSql(invoice)} < ${at} AND NOT ${invoiceHeldSql(`${invoice}.id`)} AND NOT ${topupInvoiceSql(`${invoice}.id`)})`

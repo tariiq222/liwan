@@ -175,11 +175,11 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await solo.end() }
   })
 
-  it('leaves free-base customers out of ARPC and of the renewal count and value, but not out of the customer totals', async () => {
+  it('leaves customers who pay nothing out of ARPC and of the renewal count and value, but not out of the customer totals', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
-      await seedCustomer(solo, { name: 'L free base', state: 'active', renewal_at: '2026-10-25', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
+      await seedCustomer(solo, { name: 'L zero price', state: 'active', renewal_at: '2026-10-25', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
       const data = await getAnalytics(solo, period, now)
       expect(data.current.customers.active).toEqual({ available: true, value: 5 })
       expect(minor(data.current.revenue.mrr)).toBe(45100)
@@ -205,26 +205,37 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await solo.end() }
   })
 
-  it('books a lapsed trial from its boundary with only what the lock keeps, not the trial apps a paid upgrade carried', async () => {
+  it('books a subscription that never had a trial from its first order, whatever it renewed since', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      await solo.query("UPDATE subscriptions SET state='active', revision=revision+1 WHERE state='suspended'")
+      const before = await getAnalytics(solo, period, now)
+      const direct = await seedCustomer(solo, { name: 'K direct', state: 'active', steps: [{ at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
+      await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-10-05','2026-11-05','paid')", [direct.subscription_id])
+      const after = await getAnalytics(solo, period, now)
+      expect(minor(after.previous.revenue.new_mrr) - minor(before.previous.revenue.new_mrr)).toBe(2900)
+      expect(minor(after.current.revenue.new_mrr)).toBe(minor(before.current.revenue.new_mrr))
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  })
+
+  it('books a trial that was paid late from its first paid period, not from what was configured inside it', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
       const before = await getAnalytics(solo, period, now)
-      const lapsed = await seedCustomer(solo, { name: 'K lapsed', state: 'active', steps: [
-        { at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 0 },
-        // One user bought while a 19,900 bundle was only being trialed: the upgrade's snapshot still prices that bundle.
-        { at: '2026-09-25T09:00:00Z', plan_revision_id: p1, base_minor: 2900, bundle_minor: { trialed: 19900 } },
-        { at: '2026-10-09T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
-      const trialRevision = (await solo.query('SELECT target_revision_id FROM orders WHERE id=$1', [lapsed.orders[0]!.id])).rows[0].target_revision_id
-      await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,state)
-        VALUES($1,$2,'2026-10-05','2026-10-05T00:05:00Z','2026-10-05T00:00:00Z','trial_end','done')`, [lapsed.subscription_id, trialRevision])
+      const late = await seedCustomer(solo, { name: 'K paid late', state: 'active', trial_ends_at: '2026-09-24T09:00:00Z', steps: [
+        { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 2900, bundle_minor: { dropped: 19900 } },
+        { at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
+      await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-10-05','2026-11-05','paid')", [late.subscription_id])
       const after = await getAnalytics(solo, period, now)
-      // Only the lock's 2,900 is recurring, and it is booked at the trial boundary (October 5), inside the period, as new revenue.
+      // The last configuration of the trial is what recurs, booked as new revenue on the day the first payment started the period.
       expect(minor(after.current.revenue.mrr) - minor(before.current.revenue.mrr)).toBe(2900)
       expect(minor(after.current.revenue.new_mrr) - minor(before.current.revenue.new_mrr)).toBe(2900)
       expect(minor(after.current.revenue.expansion_mrr)).toBe(minor(before.current.revenue.expansion_mrr))
       expect(minor(after.current.revenue.contraction_mrr)).toBe(minor(before.current.revenue.contraction_mrr))
-      // Nothing was booked on the upgrade date (September 25) from the unpaid bundle.
+      // Nothing was booked while the trial ran, nor while the account was read-only.
       expect(minor(after.previous.revenue.new_mrr)).toBe(minor(before.previous.revenue.new_mrr))
       expect(minor(after.trend[11]!.mrr) - minor(before.trend[11]!.mrr)).toBe(2900)
       await solo.query('ROLLBACK')
@@ -406,21 +417,18 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await solo.end() }
   })
 
-  it('keeps what a trial-end lock excluded out of the history of a subscription cancelled later', async () => {
+  it('keeps what was configured inside a trial out of the history of a subscription cancelled later', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
       const august = { from: '2026-08-01', to: '2026-08-15' }
       const before = await getAnalytics(solo, august, now)
-      const l = await seedCustomer(solo, { name: 'L trialled then cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
+      const l = await seedCustomer(solo, { name: 'L trialled then cancelled', state: 'active', renewal_at: '2026-11-12', trial_ends_at: '2026-08-20T09:00:00Z', steps: [
         { at: '2026-08-01T09:00:00Z', plan_revision_id: p1, base_minor: 20000 },
-        { at: '2026-08-12T09:00:00Z', plan_revision_id: p1, base_minor: 0 },
-        { at: '2026-09-05T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-09-05T08:00:00Z' }] })
-      const first = (await solo.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [l.subscription_id])).rows[0].id
-      await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,state,order_id,next_attempt_at)
-        VALUES($1,$2,'2026-08-10','2026-08-10T00:00:00Z','2026-08-10T00:00:00Z','trial_end','done',$3,'2026-08-10T00:00:00Z')`, [l.subscription_id, first, l.orders[1]!.id])
+        { at: '2026-08-12T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-08-20T08:00:00Z' }] })
+      await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-08-20','2026-09-20','paid')", [l.subscription_id])
       await leave(solo, l.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
-      // The unbilled trial-era order (20000, before the trial-end cutoff) is still not revenue.
+      // What the trial started with (20000) was never billed, so it is not revenue.
       expect(minor((await getAnalytics(solo, august, now)).current.revenue.new_mrr)).toBe(minor(before.current.revenue.new_mrr))
       expect(minor((await getAnalytics(solo, period, now)).current.revenue.churned_mrr)).toBe(10000)
       await solo.query('ROLLBACK')

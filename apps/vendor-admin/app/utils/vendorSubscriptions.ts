@@ -13,7 +13,7 @@ export type VendorCustomer = { id: string; name: string; tenant_id: string | nul
 export type VendorCustomerList = { items: VendorCustomer[]; total: number }
 /** Vendor invoice views carry the customer's name (joined server-side); the customer-facing invoice contract does not. */
 /** Whether the owner may still refund this invoice's payment (only the customer's first payment, inside the window), and
- * whether recording its pending refund drops the subscription to the free base. */
+ * whether recording its pending refund ends the subscription. */
 export type VendorRefundability = { refundable: boolean; first_payment: boolean; until: string | null; window_days: number; locks_subscription: boolean }
 /** The refund the system makes through the payment provider for a note the vendor requested; the server sets it only for a card payment. `stuck` is set only while the refund row holds a mark (`refunded_recording`, `provider_unverified`): what the operator needs and the actions the server allows. */
 export type VendorAutomaticRefund = { state: 'in_progress' | 'refunded_recording' | 'provider_unverified' | 'done' | 'failed'; reason: string | null; stuck: StuckRefund | null }
@@ -130,17 +130,19 @@ export const validRefundReason = (reason: string) => reason.trim().length >= 3 &
 export const validRefundDraft = (d: { reference: string; reason: string }) =>
   d.reference.trim().length >= 3 && d.reference.trim().length <= 200 && validRefundReason(d.reason)
 
-export type RefundRequestBlock = 'alreadyRequested' | 'windowClosed' | 'notFirstPayment'
+export type RefundRequestBlock = 'alreadyRequested' | 'notFirstPayment'
 /**
- * Why the vendor cannot ask for this paid invoice's refund now, or null when they can. The server judges the window and
- * the customer's first payment (`refund`); a vendor credit note that is not void means the request was already made, or
- * already recorded, and the server refuses a second one. A system note never blocks it.
+ * Why the vendor cannot ask for this paid invoice's refund now, or null when they can. The customer's first payment can be asked for
+ * after the window closed as of today, because the request may have reached the vendor inside it: the server judges the window on the
+ * day the customer asked (`requested_on`). A vendor credit note that is not void means the request was already made, or already
+ * recorded, and the server refuses a second one. A system note never blocks it.
  */
 export function refundRequestBlock(invoice: Pick<VendorInvoice, 'refund'> & { adjustments: Adjustment[] }): RefundRequestBlock | null {
   if (invoice.adjustments.some(note => note.origin === 'vendor' && note.kind === 'credit_note' && note.status !== 'void')) return 'alreadyRequested'
-  if (invoice.refund.refundable) return null
-  return invoice.refund.first_payment ? 'windowClosed' : 'notFirstPayment'
+  return invoice.refund.first_payment ? null : 'notFirstPayment'
 }
+/** The latest day the customer's request can carry: today on the Riyadh calendar. The earliest is the day the payment was made. */
+export const refundRequestDays = (paidAt: string | null, now: Date = new Date()): { min: string | null; max: string } => ({ min: paidAt ? riyadhDate(paidAt) : null, max: riyadhDate(now) })
 /**
  * Whether the invoice is refunded through the AI top-up route instead of the general refund request: a paid invoice that bought
  * only an AI top-up (tax aside), whose payment is NOT the customer's first (the general refund refuses those) and is still inside
@@ -165,7 +167,7 @@ export function parseUnitsUsed(text: string): number | null {
 export function refundErrorKey(cause: unknown): string {
   const code = commercialFailure(cause).code
   // The release-1 window rules have their own words: the vendor needs to know which one stopped the refund.
-  return ['credit_note_not_pending', 'refund_reference_in_use', 'refund_window_closed', 'refund_not_first_payment', 'units_used_required', 'ai_topup_used', 'lock_pending', 'fulfillment_pending', 'refund_in_progress', 'ai_topup_refund_mixed_order',
+  return ['credit_note_not_pending', 'refund_reference_in_use', 'refund_window_closed', 'refund_not_first_payment', 'units_used_required', 'ai_topup_used', 'refund_request_date_invalid', 'fulfillment_pending', 'refund_in_progress', 'ai_topup_refund_mixed_order',
     'refund_not_stuck', 'provider_status_unverified', 'provider_refund_unavailable', 'provider_refund_amount_unverified', 'provider_refund_partial', 'refund_attempt_too_recent', 'refund_attempt_unavailable',
     'refund_over_credit', 'refund_not_duplicate', 'refund_note_unavailable'].includes(code)
     ? `vendor.invoices.refund.errors.${code}` : commercialErrorKey(cause)
@@ -186,7 +188,7 @@ export function voidAction(invoice: Pick<VendorInvoice, 'status' | 'kind' | 'voi
 }
 /** The vendor chooses what happens to the subscription and states why; the reason is bounded like the server's contract. */
 export const validVoidDraft = (d: { outcome: string; reason: string }) => (d.outcome === 'end' || d.outcome === 'rebill') && validRefundReason(d.reason)
-const VOID_REASON_CODES = ['invoice_not_voidable', 'payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'lock_pending', 'tenant_retiring', 'subscription_suspended', 'subscription_change_pending', 'invoice_void_retry']
+const VOID_REASON_CODES = ['invoice_not_voidable', 'payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'tenant_retiring', 'subscription_suspended', 'subscription_change_pending', 'invoice_void_retry']
 /** The sentence for a block the invoice view carries or a refusal the void route answers: both say what the vendor does next. */
 export const voidReasonKey = (code: string) => `vendor.invoices.void.reason.${code}`
 export function voidErrorKey(cause: unknown): string {
@@ -324,6 +326,36 @@ export function invoicesReturnTo(value: unknown): string {
   return safeReturnTo(value, '/invoices', ['/invoices', '/customers'])
 }
 
+/**
+ * The trial end the control plane sets when time is added: the days count from the current end, or from now when the trial is already over
+ * (`extendTrial`, apps/control-plane trial.ts). The console shows it before the operator confirms; the server is the one that sets it.
+ */
+export function trialEndAfter(currentEnd: string | null, days: number, now: Date = new Date()): string | null {
+  if (!Number.isInteger(days) || days < 1) return null
+  const from = Math.max(currentEnd ? Date.parse(currentEnd) : 0, now.getTime())
+  return Number.isFinite(from) ? new Date(from + days * 86_400_000).toISOString() : null
+}
+
+/** Whether giving trial time starts a trial again (the workspace is read-only or cancelled) rather than adding days to a running one. */
+export const reopensTrial = (sub: Pick<SubscriptionView, 'state' | 'trial_reopenable'>): boolean => sub.state !== 'trialing' && sub.trial_reopenable === true
+
+/**
+ * What ending a subscription now voids: every unpaid (issued) invoice, their total, and the one for a period the customer already used when
+ * there is such a one, which the operator must read plainly before confirming. That is the replacement of a transfer finance rejected after it
+ * had opened the account: the customer still has what that payment delivered, so the invoice is a debt, not a bill for something ahead.
+ */
+export function cancelNowVoids(invoices: readonly (Pick<Invoice, 'id' | 'status' | 'total' | 'period_start' | 'period_end'> & { transfer_review?: Pick<TransferReviewView, 'state' | 'activated' | 'replacement_invoice_id'> | null })[]) {
+  const unpaid = invoices.filter(invoice => invoice.status === 'issued')
+  const replacements = new Set(invoices.flatMap(invoice => (invoice.transfer_review?.state === 'rejected' && invoice.transfer_review.activated && invoice.transfer_review.replacement_invoice_id ? [invoice.transfer_review.replacement_invoice_id] : [])))
+  const used = unpaid.find(invoice => replacements.has(invoice.id)) ?? null
+  const first = unpaid[0]
+  return {
+    count: unpaid.length,
+    total: first ? { ...first.total, minor: unpaid.reduce((sum, invoice) => sum + invoice.total.minor, 0) } : null,
+    used: used ? { period_start: used.period_start, period_end: used.period_end, total: used.total } : null,
+  }
+}
+
 /** Cancellation errors remain actionable without displaying provider internals. */
 export function cancellationErrorKey(cause: unknown): string {
   const code = commercialFailure(cause).code
@@ -334,7 +366,7 @@ export function cancellationErrorKey(cause: unknown): string {
 /** Renewal cancellation errors name the rule that refused them; anything else falls back to the shared message. */
 export function renewalErrorKey(cause: unknown): string {
   const code = commercialFailure(cause).code
-  return ['nothing_to_cancel', 'subscription_past_due', 'lock_pending', 'subscription_suspended', 'subscription_change_pending', 'cancel_trial_unsupported', 'cancel_already_effective'].includes(code)
+  return ['nothing_to_cancel', 'subscription_past_due', 'subscription_suspended', 'subscription_cancelled', 'subscription_change_pending', 'cancel_trial_unsupported', 'cancel_already_effective', 'used_period_unpaid'].includes(code)
     ? `vendor.customers.renewalCancel.errors.${code}` : commercialErrorKey(cause)
 }
 

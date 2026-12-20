@@ -63,7 +63,7 @@ describe('permission gating', () => {
   })
   it('status page treats a closed order as settled, not missing, and reports payment errors', () => {
     const s = page('status.vue')
-    expect(s).toContain('api.order(orderId.value)'); expect(s).toContain('order-settled'); expect(s).toContain('order-empty'); expect(s).toContain('orderOutcome')
+    expect(s).toContain('api.order(readId)'); expect(s).toContain('orderId.value || sub.pending_order?.id'); expect(s).toContain('order-settled'); expect(s).toContain('order-empty'); expect(s).toContain('orderOutcome')
     expect(s).not.toContain('status.missing')
     expect(s).toContain('cameBackUnpaid')
   })

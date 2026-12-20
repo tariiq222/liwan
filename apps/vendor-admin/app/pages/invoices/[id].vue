@@ -5,7 +5,7 @@ import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial
 import { commercialErrorKey } from '@/utils/vendorCommercial'
 import { ownerOnlyAccess } from '@/utils/ownerOnly'
 import { showsStuckRefund } from '@/utils/stuckRefund'
-import { aiTopupRefundable, invoiceHasAiTopup, invoicePrintable, invoicesReturnTo, isNotAvailable, parseTransferAmount, parseUnitsUsed, refundErrorKey, refundRequestBlock, transferFormDefaults, validRefundDraft, validRefundReason, validVoidDraft, vendorInvoiceLineViews, voidAction, voidErrorKey, voidReasonKey } from '@/utils/vendorSubscriptions'
+import { aiTopupRefundable, invoiceHasAiTopup, invoicePrintable, invoicesReturnTo, isNotAvailable, parseTransferAmount, parseUnitsUsed, refundErrorKey, refundRequestBlock, refundRequestDays, transferFormDefaults, validRefundDraft, validRefundReason, validVoidDraft, vendorInvoiceLineViews, voidAction, voidErrorKey, voidReasonKey } from '@/utils/vendorSubscriptions'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 import { useCopyLink } from '@/composables/useCopyLink'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
@@ -20,7 +20,7 @@ const canBilling = computed(() => can('vendor.billing.manage'))
 // Sales records a transfer with its receipt; finance reviews it and may confirm a transfer itself. The control plane enforces both grants.
 const canSales = computed(() => can('vendor.subscriptions.manage'))
 const { me } = useAdminSession()
-// Voiding ends a debt and may drop the customer to the free base: the control plane needs both grants, so the page offers it to neither alone.
+// Voiding ends a debt and may end the subscription: the control plane needs both grants, so the page offers it to neither alone.
 const id = computed(() => String(route.params.id))
 const backTo = computed(() => invoicesReturnTo(route.query.returnTo))
 const { data, error, pending, refresh } = await useAsyncData(() => `vendor:invoice:${id.value}`, () => api.invoice(id.value))
@@ -34,7 +34,7 @@ const { data: attempts, error: attemptsError, pending: attemptsPending, refresh:
 const attemptTime = (value: string) => formatBusinessDateTime(value)
 const copier = useCopyLink()
 const unavailable = computed(() => isNotAvailable(error.value) && !data.value)
-// Voiding ends a debt and may drop the customer to the free base: the control plane needs both grants, so the page offers it to neither alone.
+// Voiding ends a debt and may end the subscription: the control plane needs both grants, so the page offers it to neither alone.
 const voidAccess = computed(() => (unavailable.value ? 'none' as const : ownerOnlyAccess('voidInvoice', can)))
 const money = (m: NonNullable<typeof data.value>['total']) => formatCommercialMoney(m, locale.value)
 /** Subtotal, the tax line only when the invoice charged one, then the total. Liwan's own invoices carry no tax, so their subtotal is the whole amount and is never called "before tax". */
@@ -70,30 +70,31 @@ const refundEligibility = computed(() => {
 const requestOpen = ref(false)
 const requestReason = ref('')
 const requestUnitsUsed = ref('')
+// The day the customer asked: the window is judged on it, because the request may have reached us inside the window and been recorded after it closed.
+const requestedOn = ref('')
+const requestDays = computed(() => refundRequestDays(data.value?.paid_at ?? null))
+const requestedOnValid = computed(() => topupMode.value || (/^\d{4}-\d{2}-\d{2}$/.test(requestedOn.value) && requestedOn.value <= requestDays.value.max && (requestDays.value.min === null || requestedOn.value >= requestDays.value.min)))
 const requestBusy = ref(false)
 const requestFailure = ref<string | undefined>()
 // A later AI top-up is refunded through its own route; the form below serves whichever of the two the invoice qualifies for, never both.
 const topupMode = computed(() => (data.value ? aiTopupRefundable(data.value) : false))
 const requestKey = computed(() => (topupMode.value ? 'vendor.invoices.refund.topup' : 'vendor.invoices.refund.request'))
 const requestBlock = computed(() => (data.value && !topupMode.value ? refundRequestBlock(data.value) : null))
-const requestBlockText = computed(() => {
-  if (!requestBlock.value) return ''
-  return requestBlock.value === 'windowClosed' ? t('vendor.invoices.refund.windowClosed', { days: data.value?.refund.window_days }) : t(`vendor.invoices.refund.${requestBlock.value}`)
-})
+const requestBlockText = computed(() => (requestBlock.value ? t(`vendor.invoices.refund.${requestBlock.value}`) : ''))
 const canRequestRefund = computed(() => canBilling.value && !unavailable.value && data.value?.status === 'paid' && requestBlock.value === null)
 const requestNeedsUnits = computed(() => (data.value ? invoiceHasAiTopup(data.value) : false))
 const requestUnits = computed(() => parseUnitsUsed(requestUnitsUsed.value))
 const requestUnitsError = computed(() => (requestNeedsUnits.value && requestUnitsUsed.value.trim() && requestUnits.value === null ? t('vendor.invoices.refund.request.unitsUsedInvalid') : undefined))
-const requestValid = computed(() => validRefundReason(requestReason.value) && (!requestNeedsUnits.value || requestUnits.value !== null))
-function openRequest() { begin(() => { requestOpen.value = true; requestReason.value = ''; requestUnitsUsed.value = ''; requestFailure.value = undefined }) }
-function resetRequest() { requestOpen.value = false; requestReason.value = ''; requestUnitsUsed.value = '' }
+const requestValid = computed(() => validRefundReason(requestReason.value) && requestedOnValid.value && (!requestNeedsUnits.value || requestUnits.value !== null))
+function openRequest() { begin(() => { requestOpen.value = true; requestReason.value = ''; requestUnitsUsed.value = ''; requestedOn.value = requestDays.value.max; requestFailure.value = undefined }) }
+function resetRequest() { requestOpen.value = false; requestReason.value = ''; requestUnitsUsed.value = ''; requestedOn.value = '' }
 function closeRequest() { resetRequest(); requestFailure.value = undefined }
 async function requestRefund() {
   if (!hydrated.value || requestBusy.value || !canRequestRefund.value || !requestValid.value || !data.value) return
   requestBusy.value = true; requestFailure.value = undefined
   try {
     if (topupMode.value && data.value.order_id && requestUnits.value !== null) await api.refundAiTopup(data.value.order_id, { reason: requestReason.value, units_used: requestUnits.value })
-    else await api.requestRefund(data.value.id, { reason: requestReason.value, ...(requestNeedsUnits.value && requestUnits.value !== null ? { units_used: requestUnits.value } : {}) })
+    else await api.requestRefund(data.value.id, { reason: requestReason.value, requested_on: requestedOn.value, ...(requestNeedsUnits.value && requestUnits.value !== null ? { units_used: requestUnits.value } : {}) })
     closeRequest()
   } catch (cause) {
     requestFailure.value = t(refundErrorKey(cause))
@@ -110,9 +111,9 @@ const refundReason = ref('')
 const refundBusy = ref(false)
 const refundFailure = ref<string | undefined>()
 const refundValid = computed(() => validRefundDraft({ reference: refundReference.value, reason: refundReason.value }))
-// The server says whether recording this refund drops the subscription to the free base (the customer's first payment).
+// The server says whether recording this refund ends the subscription (the customer's first payment).
 const recordRefundDescription = computed(() => data.value?.refund.locks_subscription
-  ? `${t('vendor.invoices.refund.description')} ${t('vendor.invoices.refund.dropsToFreeBase')}` : t('vendor.invoices.refund.description'))
+  ? `${t('vendor.invoices.refund.description')} ${t('vendor.invoices.refund.endsSubscription')}` : t('vendor.invoices.refund.description'))
 // A bank transfer the vendor saw arrive: reference, the exact amount and the day the money reached the account.
 const transferOpen = ref(false)
 const transferReference = ref('')
@@ -231,6 +232,21 @@ async function reviewTransfer() {
   } catch (cause) { reviewFailure.value = t(commercialErrorKey(cause)) }
   finally { try { await Promise.all([refresh(), refreshAttempts()]) } finally { reviewBusy.value = false } }
 }
+// Finance dismisses what the customer said it sent when no transfer is behind it: a reason code, and a short confirmation of what it does.
+const claimDismissOpen = ref(false)
+const claimDismissReason = ref<TransferRejectionReason | undefined>()
+const claimDismissBusy = ref(false)
+const claimDismissFailure = ref<string | undefined>()
+const canDismissClaim = computed(() => canBilling.value && !unavailable.value && data.value?.status === 'issued' && Boolean(data.value.bank_transfer_claim))
+function openClaimDismiss() { begin(() => { claimDismissOpen.value = true; claimDismissReason.value = undefined; claimDismissFailure.value = undefined }) }
+function closeClaimDismiss() { claimDismissOpen.value = false; claimDismissReason.value = undefined; claimDismissFailure.value = undefined }
+async function dismissClaim() {
+  if (!hydrated.value || claimDismissBusy.value || !canDismissClaim.value || !claimDismissReason.value || !data.value) return
+  claimDismissBusy.value = true; claimDismissFailure.value = undefined
+  try { await api.dismissTransferClaim(data.value.id, claimDismissReason.value); closeClaimDismiss() }
+  catch (cause) { claimDismissFailure.value = t(commercialErrorKey(cause)) }
+  finally { try { await refresh() } finally { claimDismissBusy.value = false } }
+}
 const reviewDone = computed(() => {
   const result = reviewResult.value
   if (!result) return ''
@@ -306,6 +322,7 @@ const dirty = computed(() => Boolean(requestFormShown.value && (requestReason.va
   || stuckDirty.value
   || Boolean(recordOpen.value && (recordFile.value || recordReference.value.trim() || recordAmount.value !== recordStart.value.amount || recordDate.value !== recordStart.value.valueDate))
   || Boolean(reviewMode.value === 'reject' && reviewReason.value)
+  || Boolean(claimDismissOpen.value && claimDismissReason.value)
   || Boolean(transferOpen.value && (transferReference.value.trim() || transferAmount.value !== transferStart.value.amount || transferDate.value !== transferStart.value.valueDate))
   || Boolean(voidOpen.value && (voidReason.value.trim() || voidOutcome.value)))
 const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status, 'vendor.invoices.status') : null))
@@ -346,6 +363,9 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
         :confirm-label="t(`${requestKey}.confirm`)" :pending="requestBusy" :disabled="!hydrated || requestBusy || !requestValid" @confirm="requestRefund" @cancel="closeRequest">
         <div class="mt-3 space-y-4">
           <UFormField v-if="requestNeedsUnits" :label="t('vendor.invoices.refund.request.unitsUsed')" :help="t('vendor.invoices.refund.request.unitsUsedHint')" :error="requestUnitsError" required><UInput v-model="requestUnitsUsed" inputmode="numeric" dir="ltr" :disabled="!hydrated || requestBusy" class="w-full" data-testid="request-units-used" /></UFormField>
+          <UFormField v-if="!topupMode" :label="t('vendor.invoices.refund.request.requestedOn')" :help="t('vendor.invoices.refund.request.requestedOnHint')" :error="requestedOnValid ? undefined : t('vendor.invoices.refund.errors.refund_request_date_invalid')" required>
+            <UInput v-model="requestedOn" type="date" :min="requestDays.min ?? undefined" :max="requestDays.max" dir="ltr" :disabled="!hydrated || requestBusy" class="w-full sm:w-48" data-testid="request-refund-date" />
+          </UFormField>
           <UFormField :label="t('vendor.invoices.refund.reason')" required><UTextarea v-model="requestReason" :maxlength="1000" :disabled="!hydrated || requestBusy" class="w-full" /></UFormField>
         </div>
       </SharedInlineConfirm>
@@ -390,6 +410,14 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
           <UAlert v-if="data.bank_transfer_claim" color="info" variant="subtle" icon="i-lucide-landmark" data-testid="bank-transfer-claimed"
             :title="t('vendor.invoices.transfer.claimed', { date: data.bank_transfer_claim.value_date })"
             :description="data.bank_transfer_claim.sender_reference ? t('vendor.invoices.transfer.claimedReference', { reference: data.bank_transfer_claim.sender_reference }) : undefined" />
+          <template v-if="canDismissClaim">
+            <SharedInlineConfirm v-if="claimDismissOpen" :title="t('vendor.invoices.claimDismiss.title')" :description="t('vendor.invoices.claimDismiss.hint')" :confirm-label="t('vendor.invoices.claimDismiss.confirm')" color="error"
+              :pending="claimDismissBusy" :disabled="!hydrated || claimDismissBusy || !claimDismissReason" @confirm="dismissClaim" @cancel="closeClaimDismiss">
+              <UFormField class="mt-3" :label="t('vendor.invoices.claimDismiss.reason')" required><USelect v-model="claimDismissReason" :items="reviewReasons" :placeholder="t('vendor.invoices.transferReview.reject.choose')" :disabled="!hydrated || claimDismissBusy" class="w-full" data-testid="claim-dismiss-reason" /></UFormField>
+            </SharedInlineConfirm>
+            <UButton v-else color="error" variant="soft" size="sm" icon="i-lucide-circle-x" :disabled="!hydrated" data-testid="claim-dismiss-action" @click="openClaimDismiss">{{ t('vendor.invoices.claimDismiss.action') }}</UButton>
+          </template>
+          <UAlert v-if="claimDismissFailure" color="error" variant="subtle" role="alert" :title="claimDismissFailure" data-testid="claim-dismiss-failure" />
           <SharedInlineConfirm v-if="transferOpen" :title="t('vendor.invoices.transfer.title')" :description="t('vendor.invoices.transfer.confirmHint')"
             :confirm-label="t('vendor.invoices.transfer.confirm')" :pending="transferBusy" :disabled="!hydrated || transferBusy || !transferValid"
             @confirm="recordTransfer" @cancel="closeTransfer">

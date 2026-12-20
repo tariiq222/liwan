@@ -15,7 +15,6 @@ export type ObserveRunner = (input: {tenant_id:string;database:string;restore_id
   /** The tenant's current feature values, when the observation carries them (the Odoo observation does). */
   features?:Record<string,boolean|number|null>
   trial_ends_at?:string|null
-  post_trial_digest?:string|null
 }>
 export function fakeObserveRunner(result: Awaited<ReturnType<ObserveRunner>>): ObserveRunner {
   return async () => structuredClone(result)
@@ -41,7 +40,6 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
     // The exact source job carries the date derived by fulfillment/trial rules.
     // Earlier or restore jobs are never authorities for current lifecycle state.
     let expiry:string|null=null
-    let fallback: Pick<SharedReconfigureJob['authority'], 'trial_ends_at' | 'post_trial_features' | 'post_trial_modules' | 'post_trial_digest' | 'excess_settle'> = {}
     if(Number(row.commercial_expiry_revision)>0){
       const source=await client.query(`SELECT payload->'authority' AS authority FROM shared_jobs
         WHERE control_tenant_id=$1 AND payload->>'operation'='reconfigure'
@@ -54,10 +52,6 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
       const date=z.iso.date().nullable().safeParse(policy?.commercial_valid_until)
       if(!date.success)return {ready:false,reason:'commercial_lifecycle_authority_unavailable'}
       expiry=date.data
-      if (policy?.trial_ends_at !== undefined) {
-        fallback = { trial_ends_at: policy.trial_ends_at, post_trial_features: policy.post_trial_features,
-          post_trial_modules: policy.post_trial_modules, post_trial_digest: policy.post_trial_digest, excess_settle: policy.excess_settle }
-      }
     }
     const status=row.wanted_status
     if(observed.status!==status || observed.commercial_valid_until!==expiry)
@@ -65,14 +59,11 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
     // A backup older than a top-up (or a refund) restores the revision but the AI values of its day: they are ledger values,
     // not part of the digest, so they are compared on their own.
     const aiCurrent=!observed.features || await aiValuesCurrent(client,row.snapshot.customer_id,observed.features)
-    const expired = fallback.trial_ends_at && Date.parse(fallback.trial_ends_at) <= Date.now()
-    const expectedDigest = expired ? fallback.post_trial_digest : row.snapshot.entitlement.digest
-    const sameTrial = fallback.trial_ends_at === undefined || (expired
-      ? observed.trial_ends_at === null
-      : (observed.trial_ends_at ?? null) === fallback.trial_ends_at && (fallback.trial_ends_at === null || observed.post_trial_digest === fallback.post_trial_digest))
-    const sameRevision = observed.commercial_revision_id === row.applied_revision_id && observed.commercial_digest === expectedDigest
+    // A backup from a trial of the older rules can still hold its end date: the workspace must hold none.
+    const sameTrial = (observed.trial_ends_at ?? null) === null
+    const sameRevision = observed.commercial_revision_id === row.applied_revision_id && observed.commercial_digest === row.snapshot.entitlement.digest
     if (sameRevision && sameTrial && aiCurrent) return {ready:true}
-    // An older backup may carry the current revision and still need a fresh trial policy or AI balance.
+    // An older backup may carry the current revision and still hold an old trial end or AI balance.
     const aiOnly = sameRevision
     if(aiOnly){
       const outstanding=await client.query(`SELECT id FROM shared_jobs WHERE control_tenant_id=$1 AND state IN ('queued','running') AND payload->>'restore'='true'
@@ -85,7 +76,7 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
     // An older backup can hold more users or storage than the current revision allows. A revision change settles that excess to
     // read-only (verify() then requires it settled) instead of refusing with downgrade_below_usage on every retry.
     const settleExcess=observed.commercial_revision_id!==row.applied_revision_id
-    const authority={...fallback,...(settleExcess?{excess_settle:true as const}:{}),order_id:order.rows[0].id,operation_id:randomUUID(),previous_revision_id:observed.commercial_revision_id,target_revision_id:row.applied_revision_id,
+    const authority={trial_ends_at:null,...(settleExcess?{excess_settle:true as const}:{}),order_id:order.rows[0].id,operation_id:randomUUID(),previous_revision_id:observed.commercial_revision_id,target_revision_id:row.applied_revision_id,
       entitlement:await deliveredEntitlement(client,row.snapshot.customer_id,{modules:row.snapshot.entitlement.modules,features:row.snapshot.entitlement.features,digest:row.snapshot.entitlement.digest,compiler_version:row.snapshot.entitlement.compiler_version}),branches:{apply:branches.items.filter(b=>b.state==='active' && b.kind==='extra').map(b=>({branch_id:b.id,name:b.name})),archive:branches.items.filter(b=>b.state==='archived').map(b=>b.id)}}
     const job=await enqueueReconfigureJob(client,{schemaVersion:1,operation:'reconfigure',requestId:authority.operation_id,controlTenantId:input.tenant_id,host:input.target?.host??row.host,
       binding:{tenantId:row.tenant_id,database:input.target?.database??row.database_name,filestore:input.target?.filestore??row.filestore,registryRevision:Number(row.registry_revision)},authority,restore:true,restoreId:input.restore_id??order.rows[0].id},{unique:aiOnly})
@@ -98,7 +89,6 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
 export async function recoverInterrupted(pool:Pool, options: {runner?: import('./subscription-reconfigure.js').SubscriptionRunner} = {}) {
   const {runSubscriptionReconfigure}=await import('./subscription-reconfigure.js')
   const rows=await pool.query(`SELECT id FROM shared_jobs WHERE payload->>'operation'='reconfigure'
-    AND (payload->>'origin') IS DISTINCT FROM 'trial-end'
     AND ((state='running' AND lease_until<=clock_timestamp()) OR (state='needs_intervention' AND journal->>'stage'='started')) ORDER BY created_at`)
   const results=[]
   for(const row of rows.rows)results.push(await runSubscriptionReconfigure(pool,row.id,options.runner,true))

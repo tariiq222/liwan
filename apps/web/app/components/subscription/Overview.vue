@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { payPath } from '@/utils/cardPayment'
-import { changeRequestTo, dayBefore, FREE_BASE_BADGE, subscriptionStateBadge } from '@/utils/subscription'
+import { changeRequestTo, dayBefore, invoiceUnderReview, openSubscriptionInvoice, subscriptionStateBadge } from '@/utils/subscription'
+import { cancelBlockedBy, headerRequestButton, subscriptionStanding } from '@/utils/subscriptionStanding'
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { deletionErrorKey, formatSubscriptionMoney, hasTrialPreview, orderOutcome, refusalCode, refusalKey, trialBundleNames, trialDaysRemaining, trialEndActions } from '@/utils/subscription'
+import { deletionErrorKey, formatSubscriptionMoney, orderOutcome, refusalCode, refusalKey } from '@/utils/subscription'
 import { entitledFeaturePrefixes } from '@liwan/commercial-ui/app/utils/entitlementApps'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
@@ -17,18 +17,17 @@ const { can: canAccess } = useAccess()
 const isMissing = (cause: any) => (cause?.statusCode ?? cause?.status ?? cause?.response?.status) === 404
 const { data, error, pending, refresh } = await useAsyncData('subscription:overview', async () => {
   // A secondary section that fails is reported as failed, never shown as empty.
-  const failed = new Set<'usage' | 'branches' | 'invoices' | 'trial'>()
-  const soft = <T,>(key: 'usage' | 'branches' | 'invoices' | 'trial', request: Promise<T>) => request.catch((cause: any) => { if (key !== 'trial' || !isMissing(cause)) failed.add(key); return null })
+  const failed = new Set<'usage' | 'branches' | 'invoices'>()
+  const soft = <T,>(key: 'usage' | 'branches' | 'invoices', request: Promise<T>) => request.catch(() => { failed.add(key); return null })
   const [sub, usage, branches, invoices] = await Promise.all([
     api.subscription().catch((cause: any) => { if (isMissing(cause)) return null; throw cause }),
     soft('usage', api.usage()), soft('branches', api.branches()),
     can('billing.read') ? soft('invoices', api.invoices()) : Promise.resolve(null),
   ])
-  const trial = hasTrialPreview(sub) ? await soft('trial', api.trialEndPreview()) : null
-  const bundleNames = trial && (trial.kept.bundle_revision_ids.length || trial.locked_bundle_revision_ids.length)
-    ? await api.catalog().then(catalog => trialBundleNames(catalog.bundles), () => ({}))
-    : {}
-  return { sub, usage, branches, invoices, trial, bundleNames, failed }
+  // A receipt the sales team recorded waits for finance: the notice says so instead of asking for payment. Not known (no bank answer) reads as no review.
+  const open = openSubscriptionInvoice(invoices?.items)
+  const underReview = open ? await invoiceUnderReview(id => api.bankTransfer(id), open.id) : false
+  return { sub, usage, branches, invoices, underReview, failed }
 }, { immediate: allowed.value })
 // A change made here (cancel, resume, a deletion request, a removed card) also changes what the shell notice says.
 const refreshShellNotice = useRefreshShellNotice()
@@ -39,44 +38,18 @@ const display = computed(() => {
   return sub.pending_order && orderOutcome(sub.pending_order) === 'recovering' ? 'activating' : subscriptionDisplayState(sub)
 })
 // The one action block: only when the customer must act on an order (payment due or activation failed).
-// An unpaid trial that lapsed leaves the workspace on the free base: nothing renews and the one next step is to subscribe.
-const onFreeBase = computed(() => data.value?.sub?.on_free_base === true && display.value === 'active')
-const stateBadge = computed(() => (display.value ? (onFreeBase.value ? FREE_BASE_BADGE : subscriptionStateBadge(display.value)) : null))
+const stateBadge = computed(() => (display.value ? subscriptionStateBadge(display.value) : null))
 const needsAction = computed(() => display.value === 'awaiting_payment' || display.value === 'failed')
 const entitlement = computed(() => data.value?.sub?.applied?.entitlement ?? null)
-const trialEndsAt = computed(() => data.value?.sub?.trial_ends_at ?? null)
-const trialDaysLeft = computed(() => trialDaysRemaining(trialEndsAt.value))
-const trialActions = computed(() => trialEndActions(data.value?.trial?.status ?? null, data.value?.sub?.state ?? null, can('subscription.manage')))
-const converting = ref(false)
-const convertError = ref<string | undefined>()
-const retryingTrial = ref(false)
-const retryError = ref<string | undefined>()
-
-async function retryTrial() {
-  if (!hydrated.value || retryingTrial.value || !trialActions.value.canRetry) return
-  retryingTrial.value = true
-  retryError.value = undefined
-  try {
-    const trial = await api.retryTrialEnd()
-    if (data.value) data.value = { ...data.value, trial }
-    await reload()
-  } catch (cause) {
-    retryError.value = t(refusalKey(refusalCode(cause)) ?? 'subscription.trialEnd.retryFailed')
-  } finally {
-    retryingTrial.value = false
-  }
-}
-
-async function convertTrial() {
-  if (!hydrated.value || converting.value || !trialActions.value.canConvert) return
-  converting.value = true; convertError.value = undefined
-  try {
-    const result = await api.convertTrial()
-    // A conversion with an invoice to pay opens the pay page; one with nothing due, or still being prepared, reads on the status page.
-    if (result.order) { await navigateTo(result.order.payment_state === 'awaiting_payment' ? payPath(result.order.id) : { path: '/subscription/status', query: { order: result.order.id } }); return }
-    convertError.value = t('subscription.trial.activationPending')
-  } catch (cause: any) { convertError.value = t(refusalKey(refusalCode(cause)) ?? 'subscription.trial.convertFailed') } finally { converting.value = false }
-}
+// The one notice of where the subscription stands: the trial, the first invoice, a stop for non-payment, or the end.
+// Invoices that could not be read are not "no invoices": the reader may not read billing, or the read failed (and can be tried again).
+const unreadReason = computed<'forbidden' | 'failed'>(() => (data.value?.failed.has('invoices') ? 'failed' : 'forbidden'))
+const standing = computed(() => (data.value?.sub ? subscriptionStanding({ sub: data.value.sub, invoices: data.value.invoices?.items ?? null, underReview: data.value.underReview, unreadReason: unreadReason.value }) : null))
+const requestButton = computed(() => headerRequestButton(standing.value))
+// A scheduled deletion shows, with its date and the withdraw button, in whatever state the subscription is, to whoever may withdraw it. A stopped or
+// ended workspace is not offered a NEW deletion request here: the panel opens only for one that is already open.
+const deletionPanelShown = computed(() => can('tenant.delete') && (Boolean(data.value?.sub?.deletion) || !['suspended', 'cancelled'].includes(data.value?.sub?.state ?? '')))
+const cancelBlocker = computed(() => (data.value?.sub ? cancelBlockedBy({ sub: data.value.sub, invoices: data.value.invoices?.items ?? null }) : null))
 const entitledApps = computed(() => entitledFeaturePrefixes(entitlement.value?.features))
 const appLabel = (app: string) => (te(`subscription.apps.${app}`) ? t(`subscription.apps.${app}`) : humanizeId(app))
 const cancelBusy = ref(false); const cancelError = ref<string | undefined>()
@@ -115,7 +88,7 @@ async function setAutoRenew(enabled: boolean) {
 </script>
 <template>
   <SharedPageHeader :title="t('subscription.title')">
-    <template #actions><UButton v-if="canRequest" :to="changeRequestTo()" icon="i-lucide-message-square-plus" :disabled="!hydrated" :data-testid="onFreeBase ? 'subscribe-now' : 'change-subscription'">{{ t(onFreeBase ? 'subscription.summary.subscribeNow' : 'subscription.summary.change') }}</UButton></template>
+    <template #actions><UButton v-if="canRequest && requestButton !== 'hidden'" :to="changeRequestTo()" icon="i-lucide-message-square-plus" :color="requestButton === 'primary' ? 'primary' : 'neutral'" :variant="requestButton === 'primary' ? 'solid' : 'outline'" :disabled="!hydrated" data-testid="change-subscription">{{ t('subscription.summary.change') }}</UButton></template>
   </SharedPageHeader>
   <SharedForbiddenState v-if="!allowed" />
   <SharedPageState v-else :loading="pending" :error="error" @retry="refresh">
@@ -128,45 +101,19 @@ async function setAutoRenew(enabled: boolean) {
       </SharedRecordSection>
     </div>
     <div v-else-if="data && data.sub" class="grid gap-(--liwan-gap-card)">
-      <UAlert v-if="readOnly" color="info" variant="subtle" :title="t('subscription.trialEnd.accountReadOnly')" />
-      <SubscriptionTrialEndPanel
-        v-if="data.trial"
-        :preview="data.trial"
-        :bundle-names="data.bundleNames"
-        :can-manage-team="canAccess('access.users.read')"
-        :can-open-documents="canAccess('documents.items.read')"
-        :can-open-storage="canAccess('settings.company.manage')"
-        :can-read-branches="allowed"
-        :can-read-billing="can('billing.read')"
-        :cadence="data.sub.applied?.cadence"
-      >
-        <template #actions>
-          <UButton v-if="trialActions.canRetry" data-testid="trial-retry" size="sm" :disabled="!hydrated || retryingTrial" :loading="retryingTrial" @click="retryTrial">{{ t('subscription.trialEnd.retry') }}</UButton>
-          <UButton v-if="trialActions.canConvert" size="sm" color="neutral" variant="outline" :disabled="!hydrated || converting" :loading="converting" @click="convertTrial">{{ t('subscription.trial.convert') }}</UButton>
-          <UButton v-if="trialActions.blocked" size="sm" color="neutral" variant="outline" :disabled="!hydrated || retryingTrial" @click="refresh()">{{ t('subscription.trialEnd.refresh') }}</UButton>
-        </template>
-      </SubscriptionTrialEndPanel>
-      <UAlert v-else-if="data.sub.state === 'trialing' && trialDaysLeft !== null" id="trial-end" :color="trialDaysLeft <= 3 ? 'warning' : 'info'" variant="subtle" icon="i-lucide-hourglass"
-        :title="t('subscription.trial.daysLeft', { count: trialDaysLeft })"
-        :description="`${t('subscription.trial.endsOn', { date: formatDate(trialEndsAt, 'Asia/Riyadh') })}${trialDaysLeft <= 3 ? ' — ' + t('subscription.trial.expiring') : ''}`">
-        <template #actions><UButton v-if="trialActions.canConvert" size="sm" color="neutral" variant="outline" :disabled="!hydrated || converting" :loading="converting" @click="convertTrial">{{ t('subscription.trial.convert') }}</UButton></template>
-      </UAlert>
-      <UAlert v-if="data.failed.has('trial')" color="warning" variant="subtle" :title="t('subscription.trialEnd.previewFailed')">
-        <template #actions><UButton size="sm" color="neutral" variant="outline" :disabled="!hydrated" @click="refresh()">{{ t('subscription.trialEnd.refresh') }}</UButton></template>
-      </UAlert>
-      <UAlert v-if="retryError" color="error" variant="subtle" role="alert" :title="retryError" />
-      <UAlert v-if="convertError" color="error" variant="subtle" :title="convertError" />
+      <UAlert v-if="readOnly" color="info" variant="subtle" :title="t('subscription.summary.accountReadOnly')" />
+      <SubscriptionStandingNotice v-if="standing" :standing="standing" :can-pay="can('subscription.manage')" :can-request="canRequest" :can-export="canAccess('tenant.export') && rootCompany" :hydrated="hydrated" @retry="refresh()" />
       <SharedRecordSection
         v-if="data.sub.pending_order || data.sub.target" :variant="needsAction ? 'action' : 'tinted'" data-testid="pending-change"
         :title="t('subscription.summary.pending')" :description="t('subscription.summary.pendingHint')"
       >
         <template v-if="data.sub.pending_order" #actions><UButton size="sm" :color="needsAction ? 'primary' : 'neutral'" :variant="needsAction ? 'solid' : 'outline'" :to="{ path: '/subscription/status', query: { order: data.sub.pending_order.id } }">{{ t('subscription.summary.viewStatus') }}</UButton></template>
       </SharedRecordSection>
-      <SharedRecordSection variant="panel" :title="t('subscription.summary.plan')"><template #actions><SharedStatusBadge v-if="display && stateBadge" data-slot="subscription-state" :data-state="onFreeBase ? 'free_base' : display" :tone="stateBadge.tone" :label="t(stateBadge.labelKey)" /></template>
+      <SharedRecordSection variant="panel" :title="t('subscription.summary.plan')"><template #actions><SharedStatusBadge v-if="display && stateBadge" data-slot="subscription-state" :data-state="display" :tone="stateBadge.tone" :label="t(stateBadge.labelKey)" /></template>
         <p v-if="!data.sub.applied" class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
         <dl v-else class="divide-y divide-default">
           <SharedPropertyRow :label="t('subscription.summary.cadence')" :value="t(`subscription.cadence.${data.sub.applied.cadence.unit}`, { count: data.sub.applied.cadence.count })" />
-          <template v-if="!onFreeBase"><SharedPropertyRow v-if="data.sub.renewal_at" :label="t('subscription.summary.renewal')">{{ formatDate(data.sub.renewal_at) }}</SharedPropertyRow><SharedPropertyRow v-else :label="t('subscription.summary.renewal')" :value="null" /></template>
+          <SharedPropertyRow v-if="data.sub.renewal_at" :label="t('subscription.summary.renewal')">{{ formatDate(data.sub.renewal_at) }}</SharedPropertyRow><SharedPropertyRow v-else :label="t('subscription.summary.renewal')" :value="null" />
         </dl>
       </SharedRecordSection>
       <SharedRecordSection variant="panel" :title="t('subscription.summary.services')">
@@ -187,6 +134,11 @@ async function setAutoRenew(enabled: boolean) {
         <ul v-else class="divide-y divide-default"><li v-for="inv in data.invoices.items.slice(0, 3)" :key="inv.id" class="flex items-center justify-between gap-3 px-(--liwan-card-pad) py-3"><NuxtLink :to="`/subscription/invoices/${encodeURIComponent(inv.id)}`" class="font-medium hover:underline">{{ inv.number ?? inv.id }}</NuxtLink><span class="tabular-nums">{{ formatSubscriptionMoney(inv.total, locale) }}</span></li></ul>
       </SharedRecordSection>
       <UAlert v-if="data.sub.cancellation" data-testid="cancelled-banner" color="warning" variant="subtle" icon="i-lucide-calendar-x" :title="t('subscription.cancel.endsTitle', { lastDay: formatDate(dayBefore(data.sub.cancellation.effective_on), 'Asia/Riyadh') })" :description="t('subscription.cancel.endsBody')" />
+      <SharedRecordSection v-if="cancelBlocker" variant="panel" :title="t('subscription.cancel.title')" data-testid="cancel-blocked">
+        <UAlert color="warning" variant="subtle" icon="i-lucide-receipt" :title="t('subscription.cancel.refusals.used_period_unpaid')">
+          <template #actions><UButton size="sm" color="neutral" variant="outline" :to="`/subscription/invoices/${encodeURIComponent(cancelBlocker.id)}`">{{ t('subscription.standing.actions.invoice') }}</UButton></template>
+        </UAlert>
+      </SharedRecordSection>
       <SharedRecordSection v-if="data.sub.cancellation || data.sub.cancellable" variant="panel" :title="t('subscription.cancel.title')">
         <SubscriptionCancelPanel :cancellation="data.sub.cancellation ?? null" :cancellable="data.sub.cancellable ?? false" :renewal-on="data.sub.renewal_at" :can-manage="can('subscription.manage')"
           :pending="cancelBusy" :hydrated="hydrated" :error="cancelError" @cancel="changeCancellation('cancel', $event)" @resume="changeCancellation('resume')" />
@@ -197,7 +149,7 @@ async function setAutoRenew(enabled: boolean) {
           <UAlert v-if="arError" color="error" variant="subtle" :title="t('errors.generic')" />
         </SubscriptionPaymentMethodPanel>
       </SharedRecordSection>
-      <SharedRecordSection v-if="can('tenant.delete')" id="delete-workspace" variant="panel" :title="t('subscription.deletion.title')" class="ring-error/40" data-testid="delete-workspace">
+      <SharedRecordSection v-if="deletionPanelShown" id="delete-workspace" variant="panel" :title="t('subscription.deletion.title')" class="ring-error/40" data-testid="delete-workspace">
         <SubscriptionDeleteWorkspacePanel :deletion="data.sub.deletion ?? null" :pending="deletionBusy" :hydrated="hydrated" :error="deletionError" :can-export="canAccess('tenant.export') && rootCompany" @request="changeDeletion('request')" @confirm="changeDeletion('confirm', $event)" @withdraw="changeDeletion('withdraw')" />
       </SharedRecordSection>
     </div>

@@ -1,18 +1,18 @@
-import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { nextOrderState } from '@liwan/commercial-contracts'
 import { sharedReconfigureJobSchema, type SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
 import { quarantinedOnboardingSql } from '../shared/onboarding.js'
 import { PRE_WRITE_REFUSALS } from '../shared/commercial-recovery.js'
-import { enqueueReconfigureJob } from '../shared/job-store.js'
 import { enqueueOutbox } from './outbox.js'
 import { markTopupRefunded } from './ai-ledger.js'
 import { recordFulfillmentFailure } from './settlements.js'
+import { lockCustomerOf } from './form-payments.js'
 import { paymentUnderReviewSql } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { logText } from '../log-text.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
+import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
 
 const RETRY_MINUTES = [5, 15, 60]
 /** A first trial keeps retrying after the backoff above is used up: one retry this often, until the window below closes. */
@@ -45,10 +45,8 @@ export async function scheduleFulfillmentRecovery(client: PoolClient, order: Rec
     [order.id, minutes, code])
 }
 
-// A first trial recovers like a paid order.
-const recoverable = `(o.payment_state='paid' OR (o.payment_state='not_required' AND (o.kind='new' OR o.idempotency_key LIKE 'trial-reopen:%' OR o.idempotency_key LIKE 'trial-bootstrap:%' OR EXISTS (
-  SELECT 1 FROM free_base_locks l WHERE l.subscription_id=o.subscription_id AND l.state='pending'
-))))`
+// What owes nothing (a first trial, a change inside a trial or a covered one) recovers like a paid order. A catalog follow is not a purchase: the next release delivers it.
+const recoverable = `(o.payment_state='paid' OR (o.payment_state='not_required' AND o.idempotency_key NOT LIKE '${CATALOG_FOLLOW_KEY_PREFIX}%'))`
 
 type RecoveryJob = {
   id: string; state: string; control_tenant_id: string; payload: unknown
@@ -108,45 +106,6 @@ async function queueSameDelivery(client: PoolClient, order: RecoveryOrder, job: 
     [order.id, next.fulfillment_state, new Date(now.getTime() + RETRY_MINUTES[RETRY_MINUTES.length - 1] * 60_000)])
 }
 
-async function requeueTrialPolicy(client: PoolClient, order: RecoveryOrder, subscription: Record<string, any>,
-  effect: EffectLink | undefined, job: RecoveryJob | undefined, delivery: SharedReconfigureJob | null, currentTarget: boolean, now: Date) {
-  if (!currentTarget || subscription.applied_revision_id !== order.expected_applied_revision_id) {
-    await deferRecovery(client, order.id, now)
-    return
-  }
-  if (job && delivery && !provenPreWrite(job, delivery)) {
-    await queueSameDelivery(client, order, job, delivery, now, true)
-    return
-  }
-  const binding = await currentBinding(client, subscription.tenant_id)
-  if (!binding || (job && !delivery) || (!job && effect)) {
-    await deferRecovery(client, order.id, now)
-    return
-  }
-  const operation = randomUUID()
-  if (job && delivery) {
-    // The old immutable job refused before any possible write. Keep the audited order and cutoff, and
-    // use a new operation identity so a previously failed business-key replay cannot swallow the retry.
-    if (sameBinding(binding, delivery) && job.journal?.error_code !== 'tenant_upgrade_required') {
-      await deferRecovery(client, order.id, now)
-      return
-    }
-    await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
-    const replacement = await enqueueReconfigureJob(client, {
-      ...delivery, ...binding, requestId: operation, authority: { ...delivery.authority, operation_id: operation },
-    }, { unique: true })
-    await client.query('UPDATE fulfillment_effects SET job_id=$2,operation_id=$3 WHERE order_id=$1',
-      [order.id, replacement.id, operation])
-  } else {
-    // No fulfillment effect was ever linked. The normal outbox worker builds the first host authority.
-    await enqueueOutbox(client, { kind: 'fulfillment.enqueue', aggregate_id: order.id, dedupe_key: `policy-rebind:${operation}`,
-      payload: { order_id: order.id, subscription_id: subscription.id, target_revision_id: order.target_revision_id } })
-  }
-  const next = nextOrderState(order, { type: 'fulfillment_retry' })
-  await client.query('UPDATE orders SET fulfillment_state=$2,fulfillment_retries=0,fulfillment_retry_at=NULL WHERE id=$1',
-    [order.id, next.fulfillment_state])
-}
-
 /** The order's last delivery job and its link. The job is missing while a worker holds it. */
 async function deliveryOf(client: PoolClient, orderId: string) {
   const open = (await client.query(`SELECT id,state FROM shared_jobs WHERE payload->>'operation'='reconfigure'
@@ -177,6 +136,7 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
   for (const candidate of due) {
     try {
       await transaction(pool, async client => {
+        if (!await lockCustomerOf(client, candidate.subscription_id, { skip: true })) return
         const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE SKIP LOCKED', [candidate.subscription_id])).rows[0]
         if (!subscription) return
         const order = (await client.query(`SELECT o.* FROM orders o WHERE id=$1 AND ${recoverable} AND NOT cancelled
@@ -200,29 +160,21 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
             payload: { order_id: order.id, subscription_id: subscription.id, target_revision_id: order.target_revision_id } })
           return
         }
-        if (/^trial-(reopen|bootstrap):/.test(order.idempotency_key)) {
-          await requeueTrialPolicy(client, order, subscription, effect, job, delivery, currentTarget, now)
-          return
-        }
         if (isFirstTrial(order)) {
           // A first trial has no money to refund and nothing to release: once the retry window closes or the code is permanent it stays failed, in the
           // vendor attention list as a stalled activation, instead of being cancelled out of sight.
           await deferRecovery(client, order.id, now)
           return
         }
-        if (order.payment_state === 'paid' && job) {
-          const branches = delivery?.authority.branches
-          // Only an abandoned paid trial-time policy write with no branch operation may be refunded unreconciled, and only
-          // once the trial has ended: the pending trial lock then orders the lock, whose delivery names the recorded digests as
-          // predecessors. While the trial still runs nothing can reconcile Odoo, so the same delivery stays fenced.
-          const lapsed = (await client.query("SELECT 1 FROM free_base_locks WHERE subscription_id=$1 AND state='pending' AND cause IN ('trial_end','first_invoice_unpaid')", [subscription.id])).rowCount === 1
-          const trialPolicyOnly = lapsed && Boolean(delivery?.authority.trial_ends_at) && branches
-            && !branches.apply.length && !branches.archive.length && !branches.restore?.length
-          if (!trialPolicyOnly && (!delivery || !provenPreWrite(job, delivery))) {
-            if (delivery) await queueSameDelivery(client, order, job, delivery, now, currentTarget)
-            else await deferRecovery(client, order.id, now)
-            return
-          }
+        if (job && (!delivery || !provenPreWrite(job, delivery))) {
+          if (delivery) await queueSameDelivery(client, order, job, delivery, now, currentTarget)
+          else await deferRecovery(client, order.id, now)
+          return
+        }
+        if (order.payment_state === 'not_required') {
+          // Nothing was paid, so nothing is refunded; the customer was promised the change, so it is not dropped out of sight either.
+          await deferRecovery(client, order.id, now)
+          return
         }
         // Money finance has not confirmed is not credited back: its decision releases the order, or a later pass does.
         if ((await client.query(`SELECT 1 FROM invoices i WHERE i.order_id=$1 AND ${paymentUnderReviewSql('i.id')}`, [order.id])).rowCount) {
@@ -230,15 +182,13 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
           return
         }
         if (job?.state === 'needs_intervention') await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
-        if (order.payment_state === 'paid') {
-          await markTopupRefunded(client, order.id, 'system', 'fulfillment not delivered')
-          await recordFulfillmentFailure(client, { order_id: order.id, reason: order.fulfillment_failure_code ?? 'fulfillment_not_delivered', actor: 'commercial-fulfillment' })
-          await client.query("UPDATE orders SET payment_state='refund_pending' WHERE id=$1", [order.id])
-          await enqueueOutbox(client, { kind: 'reconcile.refund', aggregate_id: order.id, dedupe_key: 'fulfillment-undelivered',
-            payload: { attempt_id: order.paid_attempt_id, automatic: true } })
-          // The renewal period this order was to buy is not bought: free it so the next run invoices it again.
-          await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
-        }
+        await markTopupRefunded(client, order.id, 'system', 'fulfillment not delivered')
+        await recordFulfillmentFailure(client, { order_id: order.id, reason: order.fulfillment_failure_code ?? 'fulfillment_not_delivered', actor: 'commercial-fulfillment' })
+        await client.query("UPDATE orders SET payment_state='refund_pending' WHERE id=$1", [order.id])
+        await enqueueOutbox(client, { kind: 'reconcile.refund', aggregate_id: order.id, dedupe_key: 'fulfillment-undelivered',
+          payload: { attempt_id: order.paid_attempt_id, automatic: true } })
+        // The renewal period this order was to buy is not bought: free it so the next run invoices it again.
+        await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
         await client.query("UPDATE orders SET fulfillment_state='failed',cancelled=true,fulfillment_retry_at=NULL WHERE id=$1", [order.id])
         await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [subscription.id, order.target_revision_id])
         // Reservations for failed add/restore orders must not consume capacity after release.

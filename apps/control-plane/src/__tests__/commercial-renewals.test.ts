@@ -5,7 +5,7 @@ import { setup, client, money, monthly, seedPaymentMethod, url } from './commerc
 import { acceptQuote } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
-import { generateRenewals, applyDunning, resumePaidSubscription, trialEndsAt } from '../commercial/renewals.js'
+import { generateRenewals, applyDunning, endDunning, trialEndsAt } from '../commercial/renewals.js'
 import { suspendSubscription } from '../commercial/suspension.js'
 import { chargeSavedCards } from '../commercial/saved-card-charges.js'
 import { classifyDecline } from '../commercial/payment-decline.js'
@@ -293,8 +293,6 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
       ['a vendor suspension',f=>pool.query('UPDATE subscriptions SET manual_suspension=true,revision=revision+1 WHERE id=$1',[f.s.id])],
       ['a suspended subscription',f=>pool.query("UPDATE subscriptions SET state='suspended',revision=revision+1 WHERE id=$1",[f.s.id])],
       ['a pending plan change',f=>pool.query('UPDATE subscriptions SET target_revision_id=applied_revision_id,revision=revision+1 WHERE id=$1',[f.s.id])],
-      ['an armed free-base lock',f=>pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,next_attempt_at)
-        SELECT id,applied_revision_id,'2026-10-01',now(),NULL,'refund',now() FROM subscriptions WHERE id=$1`,[f.s.id])],
       ['a confirmed workspace deletion',f=>pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,renewal_outcome) VALUES($1,$2,'confirmed',now(),'7',now(),'7',now()+interval '30 days','cancelled')`,[randomUUID(),f.s.customer])],
       ['an expired card',f=>pool.query('UPDATE payment_methods SET exp_month=1,exp_year=2026 WHERE id=$1',[f.method])],
       ['an inactive card',f=>pool.query("UPDATE payment_methods SET status='inactive' WHERE id=$1",[f.method])],
@@ -379,7 +377,7 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     expect(await state()).toEqual({state:'past_due',manual_suspension:true})
     await applyDunning(pool,{now:new Date(new Date(due).getTime()+3*86400000)})
     expect(await state()).toEqual({state:'suspended',manual_suspension:true})
-    await transaction(pool,client=>resumePaidSubscription(client,s.id))
+    await transaction(pool,client=>endDunning(client,s.id,{actor:'system:billing',reason:'payment_received'}))
     expect(await state()).toEqual({state:'active',manual_suspension:true})
   })
   it.each(['approve','reject','own claim'] as const)('the renewal grace passes while a transfer waits for finance: %s',async outcome=>{

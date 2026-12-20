@@ -28,7 +28,7 @@ import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.
 import { resumeSubscription, suspendSubscription } from '../commercial/suspension.js'
 import { runSubscriptionReconfigure, type SubscriptionRunner } from '../shared/subscription-reconfigure.js'
 import { transaction } from '../db.js'
-import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
+import { dismissTransferClaim, recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
 
 const DAY_MS = 86_400_000
 const suite = url ? describe : describe.skip
@@ -288,7 +288,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       const deal = await unpaid(), end = new Date(Date.now() + 9 * DAY_MS)
       await pool.query('UPDATE subscriptions SET trial_ends_at=$2,revision=revision+1 WHERE id=$1', [deal.order.subscription_id, end])
       await record(deal.invoice)
-      await pool.query('UPDATE subscriptions SET trial_ends_at=NULL,revision=revision+1 WHERE id=$1', [deal.order.subscription_id]); await delivered(deal)
+      await delivered(deal)
       expect((await reject(deal.invoice.id)).due_at).toBe(end.toISOString())
     })
     it('refuses a refund while the review is open', async () => {
@@ -436,6 +436,16 @@ suite('receipts, recorded transfers, their review and the process log', () => {
           expect(await send(mail)).toBe(0)
         }
       }
+    })
+    it('a claim dismissed after the due date asks to pay now and names no past date', async () => {
+      await pool.query('TRUNCATE commercial_outbox')
+      const deal = await unpaid(), { sent, mail } = mailbox()
+      await claimBankTransfer(pool, { invoice_id: deal.invoice.id, customer_id: deal.customer, body: { value_date: today } })
+      await dismissTransferClaim(pool, { invoice_id: deal.invoice.id, reviewer: FINANCE, reason_code: 'not_received' })
+      await pool.query("UPDATE commercial_outbox SET status='done' WHERE kind='billing.notice' AND payload->>'type'<>'transfer_rejected'")
+      expect(await sendBillingNotices(pool, { now: new Date(Date.now() + 40 * 86_400_000), mail, returnOrigin: fixedReturnOrigin('https://acme.liwan.test') })).toBe(1)
+      expect(sent[0].text).toContain('The due date has passed. Pay')
+      expect(sent[0].text).not.toContain('to keep editing')
     })
     it('a transfer waiting for review is an attention item for billing only, until it is decided', async () => {
       const kinds = async (billing = true) => (await attention(pool, billing)).items.filter(i => ['transfer_review_pending', 'bank_transfer_claimed'].includes(i.kind)).map(i => [i.kind, i.invoice_id, i.detail])
@@ -773,6 +783,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
         { method: 'GET', path: `/v1/commercial/customers/${deal.customer}/process-log`, allowed: ['owner', 'sales_manager', 'finance'] },
         { method: 'POST', path: `${base}/recorded-transfer`, body: {}, allowed: ['owner', 'sales_manager'] },
         { method: 'POST', path: `${base}/transfer-review`, body: {}, allowed: ['owner', 'finance'] },
+        { method: 'POST', path: `${base}/transfer-claim/dismiss`, body: {}, allowed: ['owner', 'finance'] },
       ]
       for (const route of routes) for (const role of Object.keys(sessions) as VendorRole[]) {
         const status = (await call(role, route.method, route.path, route.body, route.type)).status

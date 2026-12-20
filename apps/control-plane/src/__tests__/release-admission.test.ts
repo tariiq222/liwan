@@ -72,7 +72,7 @@ beforeEach(() => {
   f.query.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (sql.startsWith('SELECT r.order_id,r.subscription_id FROM renewals')) return row({ order_id: ID, subscription_id: ID })
     if (sql.startsWith('SELECT * FROM subscriptions WHERE id=')) return row({ id: ID, state: 'active', applied_revision_id: ID, customer_id: ID, auto_renew_enabled: true })
-    if (sql.includes('AS deleting FROM subscriptions s WHERE s.id=')) return row({ lock: false, deleting: false })
+    if (sql.includes('AS deleting')) return row({ deleting: false })
     if (sql.startsWith('SELECT * FROM orders WHERE id=')) return row({ id: ID, payment_state: 'awaiting_payment' })
     if (sql.startsWith('SELECT status,invoice_id FROM renewals WHERE order_id=')) return row({ status: 'invoiced', invoice_id: ID })
     if (sql.startsWith('SELECT * FROM invoices WHERE id=')) return row({ id: ID, total_minor: 1000, currency: 'SAR', exponent: 2, created_at: new Date(0) })

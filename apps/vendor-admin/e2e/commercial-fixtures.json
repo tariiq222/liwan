@@ -188,8 +188,7 @@
             "payment_method": null
           },
           "trial_ends_at": null,
-          "grace_ends_at": null,
-          "on_free_base": false
+          "grace_ends_at": null
         }
       },
       {
@@ -271,8 +270,7 @@
             "payment_method": null
           },
           "trial_ends_at": null,
-          "grace_ends_at": null,
-          "on_free_base": false
+          "grace_ends_at": null
         }
       },
       {
@@ -1764,8 +1762,7 @@
         "payment_method": null
       },
       "trial_ends_at": null,
-      "grace_ends_at": null,
-      "on_free_base": false
+      "grace_ends_at": null
     },
     "sub-beta": {
       "id": "sub-beta",
@@ -1841,8 +1838,7 @@
         "payment_method": null
       },
       "trial_ends_at": null,
-      "grace_ends_at": null,
-      "on_free_base": false
+      "grace_ends_at": null
     }
   },
   "subscriptionParts": {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { branchRoom } from '../../utils/subscription'
+import { branchRefusalKey, branchRoom } from '../../utils/subscription'
 
 const root = resolve(import.meta.dirname, '../../..')
 const read = (p: string) => readFileSync(resolve(root, p), 'utf8')
@@ -44,9 +44,12 @@ describe('the subscription branches pages', () => {
     expect(locale('ar').branches.room).toContain('في اتفاقك')
   })
   it('names the refusal that sends the customer to sales, in both languages', () => {
-    // A change still being processed is worded by the shared refusal (Arabic and English), on the list page and the add panel.
-    expect(list).toContain("'subscription_change_pending'"); expect(created).toContain('refusalKey(failureCode.value)')
-    for (const name of ['ar', 'en'] as const) expect(locale(name).cancel.refusals.subscription_change_pending, name).toBeTruthy()
+    // A change still open is waited out, not finished or cancelled by the tenant: it has its own sentence on the list page and the add panel.
+    expect(list).toContain("'subscription_change_pending'"); expect(created).toContain('branchRefusalKey(failureCode.value)')
+    expect(branchRefusalKey('subscription_change_pending')).toBe('subscription.branches.refusals.subscription_change_pending')
+    expect(branchRefusalKey('branch_name_taken')).toBe('subscription.branches.refusals.branch_name_taken')
+    expect(branchRefusalKey('anything_else')).toBe('subscription.branches.refusals.failed')
+    for (const name of ['ar', 'en'] as const) expect(locale(name).branches.refusals.subscription_change_pending, name).toBeTruthy()
     expect(list).toContain("'self_change_disabled'"); expect(created).toContain("'self_change_disabled'")
     for (const name of ['ar', 'en'] as const) {
       const strings = locale(name).branches

@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import {
-  analyticsQuerySchema, analyticsSchema, type Analytics, type AnalyticsFigure, type AnalyticsFigures, type AnalyticsSnapshot, type Cadence,
+  analyticsQuerySchema, analyticsSchema, BUSINESS_TIME_ZONE, type Analytics, type AnalyticsFigure, type AnalyticsFigures, type AnalyticsSnapshot, type Cadence,
 } from '@liwan/commercial-contracts'
 import {
   bookAt, bookInHistory, DAY_MS, inForceAt, monthEnds, movementIn, notOnlyAiTopupSql, periodBounds, previousPeriod, ratio, recurringOf, riyadhDay, settleTrials, toTimelines,
@@ -9,6 +9,7 @@ import {
 import { owesAtRenewal } from './quote-sources.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { creditedMinorSql } from './refund-credit.js'
+import { neverPaidTrialSql } from './first-period.js'
 import { invoiceDueSql } from './invoice-due.js'
 import { usageOf, type SnapshotRow } from './usage.js'
 
@@ -46,23 +47,20 @@ async function liveSubscriptions(db: Ask): Promise<Live[]> {
 /** Every applied order of every subscription, whatever its state today, priced from its revision. Orders in other currencies than the book's are dropped and counted. */
 async function loadBook(db: Ask): Promise<Book> {
   const rows = (await db.query(
-    `SELECT o.subscription_id, ${BOOK_STATE_SQL} AS state, s.left_service_at, COALESCE(s.trial_ends_at, fbl.trial_ended_at) AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
+    `SELECT o.subscription_id, ${BOOK_STATE_SQL} AS state, s.left_service_at, CASE WHEN s.trial_ends_at IS NOT NULL THEN GREATEST(s.trial_ends_at, (SELECT min(pr.period_start)::timestamp AT TIME ZONE $1 FROM renewals pr WHERE pr.subscription_id = s.id AND pr.status = 'paid')) END AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
             r.snapshot->'pricing' AS pricing, r.snapshot->'cadence' AS cadence, p.plan_id, p.name AS plan_name
        FROM orders o
        JOIN subscriptions s ON s.id = o.subscription_id
        JOIN subscription_revisions r ON r.id = o.target_revision_id
        JOIN plan_revisions p ON p.id = (r.snapshot->>'plan_revision_id')::uuid
        LEFT JOIN fulfillment_effects fe ON fe.order_id = o.id
-       LEFT JOIN free_base_locks fbl ON fbl.subscription_id = o.subscription_id AND fbl.state <> 'superseded'
       WHERE o.fulfillment_state = 'applied' AND NOT o.cancelled AND r.snapshot->'pricing' IS NOT NULL
-        -- A subscription dropped to the free base never billed what it was configured with, paid upgrades included (their snapshot still
-        -- holds the unpaid or refunded apps): what was applied up to the lock is not revenue. The lock order carries the kept items and is
-        -- booked from the moment the lock was armed. A cancelled lock excludes only what an earlier lock on the same row excluded (excluded_until, kept when the row is rewritten), because a cancelled subscription did bill what it was configured with until its paid period ended.
-        AND NOT EXISTS (SELECT 1 FROM free_base_locks l WHERE l.subscription_id = o.subscription_id AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= (CASE WHEN l.cause = 'cancelled' THEN l.excluded_until ELSE l.armed_at END))
+        -- A trial that ended without a paid period never billed.
+        AND NOT (s.state IN ('suspended', 'cancelled') AND ${neverPaidTrialSql('s')})
         -- A refunded first payment bought nothing: what was applied before the refund ended the subscription is not revenue.
         AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.action = 'subscription.cancellation_effective' AND e.subject = o.subscription_id::text
           AND e.metadata->>'cause' = 'refund' AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= e.created_at)
-      ORDER BY o.subscription_id, r.revision`)).rows
+      ORDER BY o.subscription_id, r.revision`, [BUSINESS_TIME_ZONE])).rows
   const tally = new Map<string, { n: number, exponent: number }>()
   for (const row of rows) tally.set(row.currency, { n: (tally.get(row.currency)?.n ?? 0) + 1, exponent: row.exponent })
   const [currency, { exponent }] = [...tally.entries()].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))[0]
@@ -120,20 +118,12 @@ async function collection(db: Ask, unit: Money, period: Period, now: Date) {
 async function trialConversion(db: Ask, period: Period, now: Date) {
   const { start, end } = periodBounds(period)
   const row = (await db.query(
-    `WITH ended AS (
-       SELECT s.id,COALESCE(l.trial_ended_at,s.trial_ended_at,s.trial_ends_at) AS ended_at,s.trial_outcome
-       FROM subscriptions s LEFT JOIN free_base_locks l ON l.subscription_id=s.id AND l.state<>'superseded'
-     )
-     SELECT count(*) AS ended,
+    `SELECT count(*) AS ended,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=t.id AND i.status='paid'
-         AND i.subtotal_minor>0 AND i.paid_at>=t.ended_at AND i.total_minor>${creditedMinorSql('i.id')} AND ${notOnlyAiTopupSql('i.id')})) AS paid,
-       count(*) FILTER (WHERE t.trial_outcome='converted') AS converted,
-       count(*) FILTER (WHERE t.trial_outcome='kept_subset') AS kept_subset,
-       count(*) FILTER (WHERE t.trial_outcome='free_base') AS free_base
-     FROM ended t WHERE t.ended_at >= $1 AND t.ended_at < LEAST($2::timestamptz,$3::timestamptz)`,
+         AND i.subtotal_minor>0 AND i.kind='renewal' AND i.total_minor>${creditedMinorSql('i.id')} AND ${notOnlyAiTopupSql('i.id')})) AS paid
+     FROM subscriptions t WHERE t.state<>'pending' AND t.trial_ends_at >= $1 AND t.trial_ends_at < LEAST($2::timestamptz,$3::timestamptz)`,
     [new Date(start), new Date(end), now])).rows[0]
-  return { trial_conversion_rate: orNoData(ratio(num(row.paid), num(row.ended))),
-    trial_outcomes: { converted: num(row.converted), kept_subset: num(row.kept_subset), free_base: num(row.free_base) } }
+  return { trial_conversion_rate: orNoData(ratio(num(row.paid), num(row.ended))) }
 }
 
 async function hoursToReady(db: Ask, period: Period): Promise<AnalyticsFigure<number>> {

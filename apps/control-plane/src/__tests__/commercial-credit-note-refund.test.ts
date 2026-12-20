@@ -280,7 +280,6 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     })
     return { customer, sub, revision, order, invoice, attempt, total }
   }
-  const lockOf = async (sub: string) => (await pool.query('SELECT *,period_start::text AS start FROM free_base_locks WHERE subscription_id=$1', [sub])).rows[0]
   const endAudits = async (sub: string) => (await pool.query("SELECT * FROM audit_events WHERE subject=$1 AND action='subscription.cancellation_effective'", [sub])).rows
   const stateOf = async (sub: string) => (await pool.query('SELECT state FROM subscriptions WHERE id=$1', [sub])).rows[0].state
   const pendingNote = async (invoice: string, cause = 'vendor_refund', minor?: number) => {
@@ -291,13 +290,24 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     return id
   }
 
+  /** Finance is still deciding a transfer recorded for the next period: ending the subscription, and so recording its refund, is refused with `transfer_review_pending`. */
+  async function blockRecording(f: { customer: string; sub: string; revision: string }) {
+    const order = randomUUID(), invoice = randomUUID(), receipt = randomUUID()
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`, [order, f.customer, f.sub, randomUUID(), f.revision, randomUUID()])
+    await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
+      VALUES($1,$2,$3,$4,'renewal','issued','SAR',2,10000,1500,11500,'2026-02-01','2026-03-01',now())`, [invoice, f.customer, f.sub, order])
+    await pool.query("INSERT INTO payment_receipts(id,customer_id,invoice_id,content,media_type,size_bytes,sha256,uploaded_by) VALUES($1,$2,$3,'x','application/pdf',1,$4,'vendor:8')", [receipt, f.customer, invoice, 'a'.repeat(64)])
+    await pool.query(`INSERT INTO bank_transfer_claims(invoice_id,receipt_id,recorded_by,recorded_reference,recorded_value_date,recorded_at) VALUES($1,$2,'vendor:8','TRF-1','2026-02-01',now())`, [invoice, receipt])
+  }
+  const unblockRecording = (f: { sub: string }) => pool.query('DELETE FROM bank_transfer_claims WHERE invoice_id IN (SELECT id FROM invoices WHERE subscription_id=$1)', [f.sub])
+
   it('ends the subscription when the vendor records the refund of the first payment, once per reference', async () => {
     const f = await deliveredFirstPayment({ provider: 'bank_transfer' })
     const note = await askRefund(f.invoice)
     expect((await getVendorInvoice(pool, f.invoice))!.refund.locks_subscription).toBe(true)
     await recordRef(note.id, 'MOY-LOCK-1')
     expect(await stateOf(f.sub)).toBe('cancelled')
-    expect(await lockOf(f.sub)).toBeUndefined()
     const [ended] = await endAudits(f.sub)
     expect(ended).toMatchObject({ actor: 'vendor-test:7', metadata: { cause: 'refund', by: 'vendor', previous_state: 'active', invoice_id: f.invoice, adjustment_id: note.id } })
     // A retry after a lost response returns the recorded note and ends nothing more.
@@ -349,14 +359,13 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await recordRef(await pendingNote(second), 'MOY-SECOND-1')
     expect(await stateOf(f.sub)).toBe('active')
   })
-  it('refuses to record while an earlier lock order is still being delivered, and records nothing', async () => {
+  it('refuses to record while finance decides a transfer of the next period, and records nothing', async () => {
     const f = await deliveredFirstPayment({ provider: 'bank_transfer' })
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,trial_ended_at,cause,state,order_id)
-      VALUES($1,$2,'2026-01-01',now(),'trial_end','ordered',$3)`, [f.sub, f.revision, f.order])
+    await blockRecording(f)
     const note = await askRefund(f.invoice)
-    await expect(recordRef(note.id, 'MOY-ORDERED-1')).rejects.toMatchObject({ status: 409, code: 'lock_pending' })
+    await expect(recordRef(note.id, 'MOY-REVIEW-1')).rejects.toMatchObject({ status: 409, code: 'transfer_review_pending' })
     expect((await row(note.id)).status).toBe('pending')
-    expect(await lockOf(f.sub)).toMatchObject({ cause: 'trial_end', state: 'ordered' })
+    expect(await stateOf(f.sub)).toBe('active')
     expect(await endAudits(f.sub)).toHaveLength(0)
   })
   it('voids the unpaid renewal of the paid configuration when the refund is recorded', async () => {
@@ -546,19 +555,18 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(await refundRows(recorded.order)).toEqual([expect.objectContaining({ status: 'done' })])
   })
 
-  it('keeps the row retryable when the lock is already ordered after the provider refunded, and records it once the delivery settles', async () => {
+  it('keeps the row retryable when a transfer review blocks recording after the provider refunded, and records it once the review is settled', async () => {
     const f = await simulatorPaid()
     const refund = vi.spyOn(f.adapter, 'refund')
     const note = await askRefund(f.invoice)
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,trial_ended_at,cause,state,order_id)
-      VALUES($1,$2,'2026-01-01',now(),'trial_end','ordered',$3)`, [f.sub, f.revision, f.order])
+    await blockRecording(f)
     await processRefundOutbox(pool, f.adapter)
     // The provider returned the money; recording was refused and rolled back, so the row waits for a retry.
     expect(refund).toHaveBeenCalledTimes(1)
-    expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'pending', attempts: 1, payload: expect.objectContaining({ error: 'lock_pending', provider_refund: 'returned', provider_payment_id: expect.stringMatching(/^sim_pay_/) }) })])
+    expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'pending', attempts: 1, payload: expect.objectContaining({ error: 'transfer_review_pending', provider_refund: 'returned', provider_payment_id: expect.stringMatching(/^sim_pay_/) }) })])
     expect((await vendorNoteOf(f.invoice))[0]).toMatchObject({ id: note.id, status: 'pending' })
-    expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]).toMatchObject({ automatic_refund: { state: 'refunded_recording', reason: 'lock_pending' }, manual_record_allowed: false })
-    await pool.query('DELETE FROM free_base_locks WHERE subscription_id=$1', [f.sub])
+    expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]).toMatchObject({ automatic_refund: { state: 'refunded_recording', reason: 'transfer_review_pending' }, manual_record_allowed: false })
+    await unblockRecording(f)
     await pool.query("UPDATE commercial_outbox SET next_attempt_at=now() WHERE aggregate_id=$1", [f.order])
     await processRefundOutbox(pool, f.adapter)
     expect(refund).toHaveBeenCalledTimes(1)
@@ -566,9 +574,6 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'done' })])
     expect(await endAudits(f.sub)).toHaveLength(1)
   })
-  /** Orders a free-base lock on the subscription so recording the refund is refused with `lock_pending`, and runs the worker `runs` more times past the hand-off limit. */
-  const blockRecording = (f: { sub: string; revision: string; order: string }) => pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,trial_ended_at,cause,state,order_id)
-    VALUES($1,$2,'2026-01-01',now(),'trial_end','ordered',$3)`, [f.sub, f.revision, f.order])
   const runAgain = async (f: { adapter: SimulatorAdapter; order: string }, times: number) => {
     for (let i = 0; i < times; i++) {
       await pool.query('UPDATE commercial_outbox SET next_attempt_at=now() WHERE aggregate_id=$1', [f.order])
@@ -587,11 +592,11 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await blockRecording(f)
     await runAgain(f, 9) // more than the six tries before the hand-off
     expect(refund).toHaveBeenCalledTimes(1)
-    expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'pending', payload: expect.objectContaining({ provider_refund: 'returned', error: 'lock_pending' }) })])
-    expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]).toMatchObject({ status: 'pending', automatic_refund: { state: 'refunded_recording', reason: 'lock_pending' }, manual_record_allowed: false })
+    expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'pending', payload: expect.objectContaining({ provider_refund: 'returned', error: 'transfer_review_pending' }) })])
+    expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]).toMatchObject({ status: 'pending', automatic_refund: { state: 'refunded_recording', reason: 'transfer_review_pending' }, manual_record_allowed: false })
     await noMoreOperatorRecord(f, note.id)
     expect((await attention(pool, true)).items.filter(i => i.kind === 'refund_not_sent' && i.customer_id === f.customer)).toHaveLength(0)
-    await pool.query('DELETE FROM free_base_locks WHERE subscription_id=$1', [f.sub])
+    await unblockRecording(f)
     await runAgain(f, 1)
     expect(refund).toHaveBeenCalledTimes(1)
     expect((await vendorNoteOf(f.invoice))[0]).toMatchObject({ status: 'refunded', refunded_by: 'system' })
@@ -612,7 +617,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(refund).not.toHaveBeenCalled()
     expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'pending', payload: expect.objectContaining({ provider_refund: 'returned' }) })])
     await noMoreOperatorRecord(f, note.id)
-    await pool.query('DELETE FROM free_base_locks WHERE subscription_id=$1', [f.sub])
+    await unblockRecording(f)
     await runAgain(f, 1)
     expect(await vendorNoteOf(f.invoice)).toEqual([expect.objectContaining({ status: 'refunded' })])
     expect(refund).not.toHaveBeenCalled()
@@ -623,7 +628,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await askRefund(f.invoice)
     await blockRecording(f)
     await processRefundOutbox(pool, f.adapter)
-    await pool.query('DELETE FROM free_base_locks WHERE subscription_id=$1', [f.sub])
+    await unblockRecording(f)
     await pool.query('UPDATE commercial_outbox SET next_attempt_at=now() WHERE aggregate_id=$1', [f.order])
     await processRefundOutbox(pool)
     expect((await vendorNoteOf(f.invoice))[0]).toMatchObject({ status: 'refunded', refunded_by: 'system' })

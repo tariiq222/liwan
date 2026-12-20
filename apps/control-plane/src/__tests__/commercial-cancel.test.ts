@@ -6,8 +6,6 @@ import { client, money, monthly, setup, url } from './commercial-helpers.js'
 import { startTrial } from '../commercial/trial.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { listInvoices } from '../commercial/invoices.js'
-import { settledTrialReopenSource } from '../commercial/trial-reopen.js'
-import { trialEndPreview } from '../commercial/trial-preview.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuoteOn } from '../commercial/orders.js'
@@ -67,14 +65,13 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
   const request = () => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [bundle.id], cadence: monthly,
     requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480 })
   const row = async (id: string) => (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [id])).rows[0]
-  const lockRow = async (id: string) => (await pool.query('SELECT *,period_start::text AS start FROM free_base_locks WHERE subscription_id=$1', [id])).rows[0]
   const audits = async (id: string, action: string) => (await pool.query('SELECT actor,reason,metadata FROM audit_events WHERE subject=$1 AND action=$2 ORDER BY created_at', [id, action])).rows
   const outbox = async (id: string, kind: string) => (await pool.query('SELECT payload,status FROM commercial_outbox WHERE aggregate_id=$1 AND kind=$2 ORDER BY created_at', [id, kind])).rows
 
   async function tenantFor(name: string) {
     const customer = randomUUID(), tenant = randomUUID()
     const slug = `t${tenant.replaceAll('-', '')}`
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,post_trial_supported,excess_supported) VALUES($1,$2,'saas','shared_managed',$3,true,true,true)", [tenant, name, slug])
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','shared_managed',$3,true)", [tenant, name, slug])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, name, tenant, 'Manager', `${customer}@example.test`])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, `liwan_scratch_${slug.slice(1)}`])
     const principal = { actor_id: '7', kind: 'customer', customer_id: customer, tenant_id: tenant, capabilities: ['subscription.manage'] } as unknown as Principal
@@ -182,7 +179,6 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     expect(after).toMatchObject({ state: 'cancelled', applied_revision_id: before.applied_revision_id, cancel_requested_at: null, cancel_requested_by: null, cancel_reason: null, auto_renew_enabled: false })
     expect(after.revision).toBeGreaterThan(before.revision)
     expect(after.left_service_at).not.toBeNull()
-    expect(await lockRow(f.subscription)).toBeUndefined()
     expect(await getSubscription(pool, f.customer)).toMatchObject({ state: 'cancelled', cancellation: null, cancellable: false })
     expect(await audits(f.subscription, 'subscription.cancellation_effective')).toMatchObject([{ metadata: { cause: 'period_end', by: 'customer', previous_state: 'active' } }])
     expect((await outbox(f.subscription, 'cancellation.notice')).map(r => r.payload)).toContainEqual({ type: 'ended', cause: 'period_end', subscription_id: f.subscription, effective_on: f.renewalOn })
@@ -268,7 +264,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     expect(await row(f.subscription)).toMatchObject({ state: 'cancelled', grace_ends_at: null })
   })
 
-  it('does not cancel now what never started, a paid change being delivered, a drop being delivered or an invoice under review', async () => {
+  it('does not cancel now what never started, a paid change being delivered or an invoice under review', async () => {
     const now = (f: { subscription: string }) => cancelNow(pool, { subscription_id: f.subscription, actor: 'vendor:7', reason: 'Left', now: asked })
     const fresh = await tenantFor('Fresh')
     const quote = await createQuoteForCustomer(pool, { customer_id: fresh.customer, request: request() }, placed)
@@ -296,25 +292,15 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await reviewTransfer(pool, { invoice_id: renewal.invoice_id, reviewer: 'vendor:9', review: { decision: 'reject', reason_code: 'not_received' }, now: new Date() })
     await endDue(renewing, at(renewing.renewalOn))
     expect((await row(renewing.subscription)).state).toBe('cancelled')
-
-    const locked = await paidCustomer()
-    await pool.query("INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,trial_ended_at,cause,state,order_id) SELECT id,applied_revision_id,renewal_at,now(),'trial_end','ordered',(SELECT id FROM orders o WHERE o.subscription_id=s.id LIMIT 1) FROM subscriptions s WHERE id=$1", [locked.subscription])
-    await expect(now(locked)).rejects.toMatchObject({ code: 'lock_pending', status: 409 })
-    await pool.query("UPDATE free_base_locks SET state='pending' WHERE subscription_id=$1", [locked.subscription])
-    await now(locked)
-    expect(await lockRow(locked.subscription)).toMatchObject({ state: 'superseded' })
   })
 
-  it('refuses a trial, a pending lock, a manual suspension, an overdue or ended subscription and a change in flight', async () => {
+  it('refuses a trial, a manual suspension, an overdue or ended subscription and a change in flight', async () => {
     const trial = await tenantFor('Trial')
     await startTrial(pool, { customer_id: trial.customer, request: request(), principal: trial.principal, now: placed })
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [trial.customer])
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [trial.customer])
     await expect(cancelAtPeriodEnd(pool, { customer_id: trial.customer, by: 'customer', actor: '7', reason: null, now: asked })).rejects.toMatchObject({ code: 'cancel_trial_unsupported', status: 409 })
 
-    const locked = await paidCustomer()
-    await pool.query("INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,cause) SELECT id,applied_revision_id,renewal_at,'refund' FROM subscriptions WHERE id=$1", [locked.subscription])
-    await expect(cancelAtPeriodEnd(pool, customerAsks(locked))).rejects.toMatchObject({ code: 'lock_pending' })
 
     const suspended = await paidCustomer()
     await suspendSubscription(pool, { subscription_id: suspended.subscription, reason: 'Abuse', actor: 'vendor:7' })
@@ -396,7 +382,6 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await sendCancellationNotices(pool, { now: threeDays, mail })
     expect(mine()).toHaveLength(4)
     expect(mine()[3]!.subject).toBe('انتهى اشتراكك | Your subscription ended')
-    for (const type of ['cancelled', 'ending_soon'] as const) expect(cancellationNotice({ type, subscription_id: f.subscription, effective_on: f.renewalOn }, 3).text).not.toMatch(/free base|القاعدة المجانية/)
   })
 
   it('tells the tenant the subscription ended and the workspace is read-only, naming the refund when that ended it', () => {
@@ -510,15 +495,12 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     expect((await row(g.subscription)).state).toBe('active')
   })
 
-  it('D: an ended subscription is never offered as a trial reopen', async () => {
+  it('D: an ended subscription that paid a period is never offered as a trial reopen', async () => {
     const f = await paidCustomer()
-    await pool.query("UPDATE subscriptions SET trial_outcome='free_base',revision=revision+1 WHERE id=$1", [f.subscription])
+    await pool.query("UPDATE subscriptions SET trial_ends_at='2026-09-01T00:00:00Z',revision=revision+1 WHERE id=$1", [f.subscription])
+    await pool.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES($1,$2,'2026-09-01','2026-10-01','paid')", [randomUUID(), f.subscription])
     await cancelNow(pool, { subscription_id: f.subscription, actor: 'vendor:7', reason: 'Left', now: asked })
-    const sub = await row(f.subscription)
-    expect(sub.trial_outcome).toBe('free_base')
     expect((await getSubscription(pool, f.customer)).trial_reopenable).toBe(false)
-    expect(await settledTrialReopenSource(pool, sub)).toBeNull()
-    await expect(trialEndPreview(pool, f.customer)).rejects.toMatchObject({ code: 'trial_not_active', status: 404 })
   })
 
   it('E: a refund before the cancelled period ends, ends it at once', async () => {
@@ -545,14 +527,10 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     expect([invoices.items[0]!.period_start, invoices.items[0]!.period_end]).toEqual([period.a, period.b])
   })
 
-  it('applies migration 56: the cancellation columns and the cancelled lock cause', async () => {
+  it('applies migration 56: the cancellation columns', async () => {
     expect((await pool.query('SELECT 1 FROM schema_migrations WHERE version=56')).rowCount).toBe(1)
     const f = await paidCustomer()
     await expect(pool.query("UPDATE subscriptions SET cancel_requested_at=now(),revision=revision+1 WHERE id=$1", [f.subscription])).rejects.toMatchObject({ constraint: 'subscriptions_cancel_request_check' })
     await expect(pool.query("UPDATE subscriptions SET cancel_requested_at=now(),cancel_requested_by='tenant',revision=revision+1 WHERE id=$1", [f.subscription])).rejects.toBeTruthy()
-    await expect(pool.query("INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,cause) SELECT id,applied_revision_id,renewal_at,'bogus' FROM subscriptions WHERE id=$1", [f.subscription])).rejects.toMatchObject({ constraint: 'free_base_locks_cause_check' })
-    await pool.query("INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,cause) SELECT id,applied_revision_id,renewal_at,'cancelled' FROM subscriptions WHERE id=$1", [f.subscription])
-    await expect(pool.query("INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,cause) SELECT id,applied_revision_id,renewal_at,'trial_end' FROM subscriptions WHERE id=$1 ON CONFLICT(subscription_id) DO UPDATE SET cause='trial_end'", [f.subscription]))
-      .rejects.toMatchObject({ constraint: 'free_base_locks_trial_ended_check' })
   })
 })

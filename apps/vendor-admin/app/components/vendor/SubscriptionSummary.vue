@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { customerDisplayBadge, trialOutcomeBadge } from '@/utils/vendorBadges'
+import { customerDisplayBadge } from '@/utils/vendorBadges'
 import { orderFulfillmentBadge, orderPaymentBadge } from '@/utils/vendorSubscriptions'
 import type { SubscriptionView } from '@liwan/commercial-contracts'
 import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
@@ -8,7 +8,8 @@ import { formatBusinessDate } from '@/utils/vendorTime'
 import { subscriptionDisplayState, targetStatus } from '@/utils/vendorSubscriptions'
 const props = defineProps<{ subscription: SubscriptionView; planName?: string }>()
 const { t, locale } = useI18n()
-const display = computed(() => subscriptionDisplayState(props.subscription))
+// The subscription's own state; a vendor suspension is shown beside it, never instead of it.
+const ownDisplay = computed(() => subscriptionDisplayState({ ...props.subscription, vendor_suspended: false }))
 const status = computed(() => targetStatus(props.subscription))
 const date = (value: string | null | undefined) => (value ? formatBusinessDate(value) : null)
 const card = computed(() => props.subscription.auto_renew.payment_method)
@@ -19,8 +20,13 @@ const order = computed(() => props.subscription.pending_order)
 <template>
   <div class="space-y-4" data-slot="subscription-summary">
     <SharedPropertiesPanel>
-      <SharedPropertyRow :label="t('vendor.common.status')"><SharedStatusBadge :tone="customerDisplayBadge(display).tone" :label="t(customerDisplayBadge(display).labelKey)" /></SharedPropertyRow>
-      <SharedPropertyRow v-if="subscription.trial_outcome" :label="t('vendor.customers.sub.trialOutcome')"><SharedStatusBadge :tone="trialOutcomeBadge(subscription.trial_outcome).tone" :label="t(trialOutcomeBadge(subscription.trial_outcome).labelKey)" /></SharedPropertyRow>
+      <SharedPropertyRow :label="t('vendor.common.status')">
+        <span class="inline-flex flex-wrap items-center gap-2">
+          <SharedStatusBadge :tone="customerDisplayBadge(ownDisplay).tone" :label="t(customerDisplayBadge(ownDisplay).labelKey)" data-slot="own-state" />
+          <SharedStatusBadge v-if="subscription.vendor_suspended" tone="destructive" :label="t('vendor.customers.sub.vendorSuspended')" data-slot="vendor-suspension" />
+        </span>
+      </SharedPropertyRow>
+      <SharedPropertyRow :label="t('vendor.customers.sub.ownState')">{{ t(`vendor.customers.sub.ownStates.${subscription.state}`) }}</SharedPropertyRow>
       <SharedPropertyRow :label="t('vendor.customers.plan')" :value="planName" />
       <SharedPropertyRow :label="t('commercial.pricing.quote.cadence')" :value="subscription.applied ? cadenceLabel(subscription.applied.cadence, t) : null" />
       <SharedPropertyRow :label="t('vendor.customers.sub.period')" :value="subscription.applied ? t('vendor.customers.sub.periodRange', { from: date(subscription.applied.period_start), to: date(subscription.applied.period_end) }) : null" />

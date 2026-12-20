@@ -22,9 +22,9 @@ const locales = {
 const FILES = [
   'app/pages/subscription/invoices/[id].vue',
   'app/components/subscription/Overview.vue',
+  'app/components/subscription/StandingNotice.vue',
   'app/pages/subscription/requests/new.vue',
   'app/pages/subscription/status.vue',
-  'app/pages/subscription/activate.vue',
   'app/pages/subscription/pay/[order].vue',
   'app/components/subscription/PaymentForm.vue',
   'app/components/subscription/PaymentMethodPanel.vue',
@@ -32,7 +32,6 @@ const FILES = [
   'app/pages/subscription/branches.vue',
   'app/pages/subscription/branches/new.vue',
   'app/components/subscription/UsagePanel.vue',
-  'app/components/subscription/TrialEndPanel.vue',
   'app/components/subscription/BranchSummary.vue',
 ]
 const literalKeys = (path: string) => [...read(path).matchAll(/\bt\('([a-zA-Z][\w.]*)'/g)].map(match => match[1]!)
@@ -80,12 +79,11 @@ describe('subscription translations resolve', () => {
     }
   })
 
-  it('has the keys the dynamic lookups build (state, pay kind, cadence, settled details, refusals)', () => {
-    const keys = ['subscription.state.freeBase', 'subscription.summary.subscribeNow', 'subscription.pay.kinds.first_payment', 'subscription.pay.period', 'subscription.pay.periodRange',
-      'subscription.pay.trialPaidStarts', 'subscription.trialEnd.details.settledConverted', 'subscription.trialEnd.cadence.month', 'subscription.trialEnd.cadence.year', 'subscription.cadence.month', 'subscription.cadence.year',
+  it('has the keys the dynamic lookups build (state, pay kind, cadence, refusals)', () => {
+    const keys = ['subscription.summary.subscribeNow', 'subscription.pay.kinds.first_payment', 'subscription.pay.period', 'subscription.pay.periodRange',
+      'subscription.pay.firstPaidStarts', 'subscription.cadence.month', 'subscription.cadence.year',
       'subscription.change.usageUnavailable', 'subscription.change.downgradeBelowUsage']
     for (const key of keys) { expect(locales.ar.has(key), `ar ${key}`).toBe(true); expect(locales.en.has(key), `en ${key}`).toBe(true) }
-    expect(locales.ar.has('subscription.trialEnd.noInvoiceShown')).toBe(false)
   })
 
   it('cadence reads correctly for every count 1 to 12 in Arabic and English', async () => {
@@ -94,18 +92,8 @@ describe('subscription translations resolve', () => {
     const messages = { ar: JSON.parse(read('i18n/locales/ar/subscription.json')), en: JSON.parse(read('i18n/locales/en/subscription.json')) }
     const i18n = createI18n({ legacy: false, locale: 'ar', fallbackLocale: 'en', messages, pluralRules }) as unknown as { global: { t: (key: string, params: Record<string, unknown>) => string; locale: { value: string } } }
     const t = i18n.global.t
-    const ar = (unit: string, count: number) => t(`subscription.trialEnd.cadence.${unit}`, { count })
-    expect(ar('month', 1)).toBe('شهريًا'); expect(ar('month', 2)).toBe('كل شهرين'); expect(ar('month', 3)).toBe('كل 3 أشهر'); expect(ar('month', 10)).toBe('كل 10 أشهر')
-    expect(ar('month', 11)).toBe('كل 11 شهرًا'); expect(ar('month', 12)).toBe('كل 12 شهرًا'); expect(ar('year', 2)).toBe('كل سنتين')
     expect(t('subscription.cadence.month', { count: 1 })).toBe('شهري'); expect(t('subscription.cadence.year', { count: 3 })).toBe('كل 3 سنوات')
     i18n.global.locale.value = 'en'
     expect(t('subscription.cadence.month', { count: 1 })).toBe('Monthly'); expect(t('subscription.cadence.month', { count: 3 })).toBe('Every 3 months')
-  })
-
-  it('the settled trial text is past tense: it ended, data is kept, apps are read-only now', () => {
-    const ar = JSON.parse(read('i18n/locales/ar/subscription.json')).subscription.trialEnd
-    expect(ar.details.settled).not.toContain('ستصبح')
-    expect(ar.details.settled).toContain('انتهت'); expect(ar.details.settled).toContain('أصبحت للقراءة فقط')
-    expect(ar.states.settled).not.toContain('اكتمل الانتقال')
   })
 })
