@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
-import { TENANT_DELETION_WINDOW_DAYS, type AttentionItem, type AttentionKind } from '@liwan/commercial-contracts'
+import { BUSINESS_TIME_ZONE, TENANT_DELETION_WINDOW_DAYS, type AttentionItem, type AttentionKind } from '@liwan/commercial-contracts'
 import { allAttentionItems } from './attention.js'
 import { refusalWords, renewalMayStillBill } from './tenant-deletion-notices.js'
 import type { MailAdapter } from './mail-adapter.js'
@@ -10,6 +10,8 @@ import { WEBHOOK_VERIFICATION_ACTION } from './payment-webhook-verification.js'
 import { REJECTION_SUPPRESSED_ACTION } from './form-payments.js'
 import { completeOutbox, deferOutbox, failOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
 import { logText } from '../log-text.js'
+import { keptOpeningSql, OPENING_WARNING_HOURS, openingEndsSql, refundAtSql } from './opening-window.js'
+import { STALLED_HOURS } from './agreement-flow.js'
 
 export const VENDOR_ALERT_KIND = 'vendor.alert'
 /** More alerts than this for one kind of event inside the window collapse into one summary line. */
@@ -35,6 +37,9 @@ type Money = { minor: number; currency: string; exponent: number }
 type Need = 'none' | 'maybe' | 'yes'
 
 const EVENTS = {
+  setup_delayed: { title: 'تجهيز مساحة عميل دفع لم يكتمل', plural: 'تجهيزات مدفوعة متعثرة', need: 'yes', collapsible: false, todo: 'أصلح التجهيز قبل موعد الاسترداد، أو ردّ المبلغ الآن من صفحة الاتفاق.' },
+  setup_overdue: { title: 'مرّت مهلة تجهيز عميل دفع ولن يُعاد المبلغ تلقائيًا', plural: 'مهل تجهيز مدفوعة انتهت', need: 'yes', collapsible: false, todo: 'تواصل مع العميل، ثم أكمل التجهيز أو ردّ المبلغ بعد التحقق من مساحة العمل.' },
+  setup_refund_soon: { title: 'يُعاد مبلغ عميل خلال يوم إن لم يكتمل تجهيزه', plural: 'استردادات تلقائية قريبة', need: 'yes', collapsible: false, todo: 'أصلح التجهيز قبل الموعد، وإلا يُعاد المبلغ تلقائيًا.' },
   workspace_late: { title: 'مساحة العميل لم تُسلَّم بعد 30 دقيقة', plural: 'مساحات متأخرة', need: 'maybe', collapsible: false, todo: 'إن لم تُسلَّم خلال دقائق فافتح صفحة العميل وراجع حالة التجهيز.' },
   bank_transfer_claimed: { title: 'عميل أبلغ عن تحويل بنكي بانتظار تأكيدك', plural: 'تحويلات بانتظار التأكيد', need: 'yes', collapsible: false, todo: 'تحقق من وصول المبلغ إلى حسابك ثم أكّد التحويل من صفحة العميل.' },
   payment_received: { title: 'دفعة مستلمة', plural: 'دفعات مستلمة', need: 'none', collapsible: true, todo: 'لا إجراء مطلوب.' },
@@ -60,12 +65,12 @@ export type AlertEvent = keyof typeof EVENTS
 
 /**
  * Attention kinds with no alert of their own here: `past_due` is the overdue-invoice alert, `renewal_soon` needs nothing from the owner, `agreement_returned` is the owner's own answer,
- * `service_down` is alerted only by the host timer (deploy/control-plane/service_health_alert.py), which still works when the mail adapter
+ * `setup_delayed` has its own two alerts from the order, `service_down` is alerted only by the host timer (deploy/control-plane/service_health_alert.py), which still works when the mail adapter
  * or the worker is down, and `alert_failed` is an alert the channels could not carry, so it waits in the attention list instead.
  */
 const ATTENTION_ALERT_EVENT: Partial<Record<AttentionKind, AlertEvent>> = { bank_transfer_claimed: 'bank_transfer_claimed', refund_rejected: 'refund_rejected', refund_not_sent: 'refund_not_sent', refund_unrecorded: 'refund_unrecorded', tenant_deletion_due: 'deletion_due', tenant_deletion_stuck: 'deletion_stuck' }
-const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'agreement_returned', 'service_down', 'alert_failed']
-const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'agreement_returned' | 'service_down' | 'alert_failed'>, string> = {
+const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'agreement_returned', 'service_down', 'alert_failed', 'setup_delayed']
+const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'agreement_returned' | 'service_down' | 'alert_failed' | 'setup_delayed'>, string> = {
   transfer_review_pending: 'تحويل سجّلته المبيعات ينتظر مراجعة المالية',
   refund_partial: 'أعاد مزود الدفع جزءًا من دفعة، والطلب ما زال مدفوعًا',
   billing_blocked: 'الفوترة موقوفة لهذا العميل',
@@ -98,7 +103,8 @@ export function cleanAlertText(value: unknown, max: number): string {
 
 const formatMoney = (m: Money) => `${(m.minor / 10 ** m.exponent).toFixed(m.exponent)} ${cleanAlertText(m.currency, 3)}`
 
-type Candidate = { key: string; event: AlertEvent; customerId: string | null; name: string; lines: string[]; title?: string; amount?: Money; /** An alert about no customer (the payment provider): the message does not name one. */ noCustomer?: true }
+type Candidate = { key: string; event: AlertEvent; customerId: string | null; name: string; lines: string[]; title?: string; amount?: Money; /** An alert about no customer (the payment provider): the message does not name one. */ noCustomer?: true
+  /** The vendor account that sold the deal: it is told as well as the owner. */ sellerAccountId?: number }
 
 const NEED_TAG: Record<Need, string> = { none: '[للعلم]', maybe: '[قد يتطلب إجراء]', yes: '[يتطلب إجراء]' }
 
@@ -108,7 +114,9 @@ const consoleLink = (origin: string | undefined, customerId: string | null) => o
 type AlertParts = { title: string; lines: string[]; todo: string; link: string | null }
 type StoredAlert = { event?: AlertEvent; title?: string; lines?: string[]; todo?: string; link?: string | null
   /** An alert queued before the parts were stored carries only its subject and Telegram text. */
-  subject?: string; text?: string; sent_email?: boolean; sent_telegram?: boolean }
+  subject?: string; text?: string; sent_email?: boolean; sent_telegram?: boolean; sent_seller?: boolean
+  /** The seller of the deal, whose own address gets the mail too. */
+  seller_account_id?: number }
 
 const alertSubject = (event: AlertEvent, title: string) => cleanAlertText(`${NEED_TAG[EVENTS[event].need]} ${title}`, SUBJECT_MAX)
 const alertText = (subject: string, p: AlertParts) => [subject, ...p.lines, p.todo, ...(p.link ? [`الرابط: ${p.link}`] : [])].join('\n').slice(0, TEXT_MAX)
@@ -173,6 +181,16 @@ async function attentionCandidates(pool: Pool): Promise<Candidate[]> {
   })
 }
 
+/** Why the setup of a paid workspace stopped, in the owner's words. */
+function setupProblemWords(code: string | null): string {
+  if (code === 'provision_needs_intervention') return 'تجهيز مساحة العمل توقف ويحتاج مراجعة'
+  if (code === 'observed_mismatch') return 'ما وُجد في مساحة العمل لا يطابق الاتفاق'
+  if (code?.startsWith('retries_exhausted:')) return 'تعذّر الوصول إلى خدمة التجهيز بعد عدة محاولات'
+  return 'تعذّر تجهيز مساحة العمل'
+}
+/** An instant as a day and an hour on the Riyadh clock, as the console writes them. */
+const riyadhTime = (at: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(at).replace(',', '')
+
 /** Facts that already sit in a durable row: a billing notice queued with the state change, an audit event, a credit note. */
 async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candidate[]> {
   const out: Candidate[] = []
@@ -227,6 +245,23 @@ async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candi
     WHERE a.action='${REJECTION_SUPPRESSED_ACTION}' AND a.created_at >= $1`, [since])).rows)
     out.push({ key: `audit:${row.id}`, event: 'form_rejection_suppressed', customerId: null, name: 'payment provider', noCustomer: true,
       lines: [`الطلب: ${cleanAlertText(row.subject, 40)}`, `آخر سبب لم يُكتب: ${cleanAlertText(row.last_reason, 40)}`] })
+
+  // A deal paid to open a workspace whose setup stopped, or still runs after STALLED_HOURS: the owner and its seller hear it at once; again a day before its money
+  // goes back when the one rule says it will, or once its window closed with no refund coming.
+  for (const row of (await pool.query(`SELECT o.id,o.fulfillment_failure_code AS code,o.fulfillment_state AS state,c.id AS customer_id,c.name,i.total_minor,i.currency,i.exponent,a.seller_account_id,
+        ${refundAtSql('o')} AS refund_at,${openingEndsSql('o')} AS window_ends_at
+      FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN invoices i ON i.order_id=o.id
+      LEFT JOIN subscription_revisions r ON r.id=o.target_revision_id LEFT JOIN agreements a ON a.id=r.agreement_id
+      WHERE ${keptOpeningSql('o')} AND (o.fulfillment_state IN ('failed','needs_intervention') OR o.created_at < $1::timestamptz - make_interval(hours => $2::int))`, [now, STALLED_HOURS])).rows) {
+    const refundAt = row.refund_at && new Date(row.refund_at), windowEnds = row.window_ends_at && new Date(row.window_ends_at)
+    const reasonLine = `السبب: ${['queued', 'applying'].includes(row.state) ? 'التجهيز ما زال يعمل منذ أكثر من يوم' : setupProblemWords(row.code)}`
+    const extra = (line: string) => ({ amount: money(row), sellerAccountId: row.seller_account_id ? Number(row.seller_account_id) : undefined, lines: [reasonLine, line] })
+    const held = 'لن يُعاد المبلغ تلقائيًا: ربما كتب التجهيز في المساحة، أو ما زال يعمل، أو لم تؤكد المالية الدفعة. تواصل مع العميل.'
+    add(`setup-delayed:${row.id}`, 'setup_delayed', row, extra(refundAt ? `يُعاد المبلغ تلقائيًا في ${riyadhTime(refundAt)} بتوقيت الرياض إن لم يكتمل التجهيز.` : held))
+    if (refundAt && refundAt > now && refundAt.getTime() - now.getTime() <= OPENING_WARNING_HOURS * 3_600_000)
+      add(`setup-refund-soon:${row.id}`, 'setup_refund_soon', row, extra(`يُعاد المبلغ تلقائيًا في ${riyadhTime(refundAt)} بتوقيت الرياض إن لم يكتمل التجهيز.`))
+    if (!refundAt && windowEnds && windowEnds <= now) add(`setup-overdue:${row.id}`, 'setup_overdue', row, extra(`انتهت المهلة في ${riyadhTime(windowEnds)} بتوقيت الرياض. ${held}`))
+  }
 
   const notes = `SELECT n.id,n.amount_minor AS total_minor,n.currency,n.exponent,c.id AS customer_id,c.name FROM invoice_adjustments n JOIN customers c ON c.id=n.customer_id
     WHERE n.origin='vendor' AND n.cause='vendor_refund'`
@@ -284,7 +319,7 @@ async function queueAlerts(pool: Pool, found: Candidate[], origin: string | unde
     const over = spec.collapsible && mine.length > 0 && state.alerts + mine.length > ALERT_BURST_LIMIT
     const individual = over ? [] : mine
     const collapsed = over ? mine : []
-    for (const c of individual) rows.push({ key: c.key, aggregate: c.customerId ?? 'vendor', payload: { event, customer_id: c.customerId, ...messageOf(c, origin) } })
+    for (const c of individual) rows.push({ key: c.key, aggregate: c.customerId ?? 'vendor', payload: { event, customer_id: c.customerId, ...(c.sellerAccountId ? { seller_account_id: c.sellerAccountId } : {}), ...messageOf(c, origin) } })
     const summaryDue = spec.collapsible && state.summaries === 0 && collapsed.length + heldBefore.length > 0
     if (summaryDue) {
       const count = collapsed.length + heldBefore.length
@@ -301,7 +336,7 @@ async function queueAlerts(pool: Pool, found: Candidate[], origin: string | unde
 
 type Pending = { id: string; attempts: number; payload: StoredAlert }
 
-async function markSent(pool: Pool, id: string, channel: 'email' | 'telegram') {
+async function markSent(pool: Pool, id: string, channel: 'email' | 'telegram' | 'seller') {
   await pool.query(`UPDATE commercial_outbox SET payload=payload||jsonb_build_object($2::text,true) WHERE id=$1`, [id, `sent_${channel}`])
 }
 
@@ -341,6 +376,12 @@ async function deliver(pool: Pool, input: { env: Env; mail?: MailAdapter; telegr
     if (channels.email && !row.payload.sent_email) {
       try { await sendMail(channels.email.mail, { to: channels.email.to, message_id: `vendor-alert-${row.id}@liwan`, content }); await markSent(pool, row.id, 'email') }
       catch (error) { failures.push(`email: ${reason(error)}`) }
+    }
+    // The seller of the deal hears it at its own address, once, beside the owner; an account that is no longer active is not written to.
+    if (channels.email && row.payload.seller_account_id && !row.payload.sent_seller) {
+      const seller = (await pool.query("SELECT email FROM vendor_accounts WHERE id=$1 AND status='active'", [row.payload.seller_account_id])).rows[0]?.email as string | undefined
+      try { if (seller && seller !== channels.email.to) await sendMail(channels.email.mail, { to: seller, message_id: `vendor-alert-${row.id}-seller@liwan`, content }); await markSent(pool, row.id, 'seller') }
+      catch (error) { failures.push(`seller email: ${reason(error)}`) }
     }
     if (channels.telegram && !row.payload.sent_telegram) {
       try { await channels.telegram.send(text); await markSent(pool, row.id, 'telegram') }

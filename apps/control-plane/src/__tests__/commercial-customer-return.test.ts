@@ -129,7 +129,8 @@ suite('the return of a cancelled customer', () => {
       const { order } = (await s.sell(c.id)).body
       await s.pay(order.id)
       await pool.query("UPDATE orders SET fulfillment_state='failed',fulfillment_failure_code='workspace_unavailable',fulfillment_retry_at=now()-interval '1 minute' WHERE id=$1", [order.id])
-      await recoverPaidFulfillment(pool, new Date())
+      // The window runs on the database's clock, which the days of this test do not move.
+      await recoverPaidFulfillment(pool, (await s.row('SELECT now() AS at')).at)
       expect(await s.row('SELECT cancelled,payment_state,fulfillment_state,fulfillment_retries FROM orders WHERE id=$1', order.id)).toEqual({ cancelled: false, payment_state: 'paid', fulfillment_state: 'queued', fulfillment_retries: 1 })
       await s.deliver(order.id)
       expect((await s.subscription(c.id)).state).toBe('active')

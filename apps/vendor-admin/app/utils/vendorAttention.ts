@@ -2,6 +2,7 @@ import type { AgreementLimit, AttentionItem, AttentionKind } from '@liwan/commer
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { agreementPath } from './vendorAgreements'
 import { clientTab, CUSTOMER_TABS, type ClientTab } from './vendorClients'
+import { formatBusinessDateTime } from './vendorTime'
 
 /** One count of the overview status strip; `to` opens the list it counts. */
 export type StatusStat = { id: string, label: string, value: number, to?: string }
@@ -73,6 +74,8 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       return { to: customerTab(item, 'subscription'), tone: 'warning', icon: 'i-lucide-gauge', actionKey: action(item.kind) }
     case 'stalled_activation':
       return { to: customerTab(item, 'workspace'), tone: 'destructive', icon: 'i-lucide-hourglass', actionKey: action(item.kind) }
+    case 'setup_delayed':
+      return { to: customerTab(item, 'subscription'), tone: 'destructive', icon: 'i-lucide-hourglass', actionKey: action(item.kind) }
     case 'onboarding_needs_intervention':
       return { to: customerTab(item, 'workspace'), tone: 'destructive', icon: 'i-lucide-shield-alert', actionKey: action(item.kind) }
     case 'invitation_failed':
@@ -165,6 +168,8 @@ export function attentionMessage(item: AttentionItem, now: Date): { key: string,
       return FAILED_FULFILLMENT.includes(item.detail ?? '')
         ? { key: 'stalled_failed', days: null, operation: null }
         : { key: 'stalled_waiting', days: Math.max(0, daysBetween(item.since, now)), operation: null }
+    // The day and hour the money goes back by itself, or none once that passed with a setup that may have written.
+    case 'setup_delayed': return item.detail ? { key: 'setup_delayed', days: null, operation: formatBusinessDateTime(item.detail) } : { key: 'setup_delayed_held', days: null, operation: null }
     case 'onboarding_needs_intervention': return { key: 'onboarding_needs_intervention', days: null, operation: item.detail }
     case 'invitation_failed': return { key: 'invitation_failed', days: null, operation: null }
     case 'notice_failed': return { key: 'notice_failed', days: null, operation: item.detail }

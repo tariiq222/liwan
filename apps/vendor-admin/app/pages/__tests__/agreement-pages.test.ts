@@ -37,13 +37,14 @@ describe('a draft agreement', () => {
     const load = () => { data.value = { customer: { id: dealId(10), name: 'Noor Trading', tenant_id: dealId(11) }, subscription: null, agreements: [stored], releases: [dealRelease], guidePrices: { items: [], total: 0, ai_default_units: 1000 }, loadedAt: new Date() } }
     load()
     const api = { update: vi.fn(async () => stored), issue: vi.fn(async () => ({})), approve: vi.fn(async () => stored), sendBack: vi.fn(async () => stored), discard: vi.fn(async () => stored), withdraw: vi.fn(async () => stored) }
+    const billing = { requestRefund: vi.fn(async () => ({})) }
     const page = await mountPage('customers/[id]/agreements/[agreementId].vue', {
-      ...common(grants), useVendorAgreements: () => api, useRoute: () => ({ params: { id: dealId(10), agreementId: first.id }, query: {}, fullPath: `/customers/${dealId(10)}/agreements/${first.id}` }),
+      ...common(grants), useVendorAgreements: () => api, useVendorSubscriptions: () => billing, useRoute: () => ({ params: { id: dealId(10), agreementId: first.id }, query: {}, fullPath: `/customers/${dealId(10)}/agreements/${first.id}` }),
       useDealContext: async () => ({ data, error: ref(null), pending: ref(false), refresh: async () => load(), release: computed(() => dealRelease), base: computed(() => null) }),
     })
     mounted.push(page)
     const ids = async () => [...(await page.rendered()).html.matchAll(/data-testid="([\w-]+)"/g)].map(m => m[1]).concat((await page.rendered()).captured.map(node => node.props['data-testid']).filter(Boolean))
-    return { page, api, ids, store: (next: Agreement) => { stored = next } }
+    return { page, api, billing, ids, store: (next: Agreement) => { stored = next } }
   }
 
   it('keeps one key for issuing until the call succeeds, and takes another once the draft changed', async () => {
@@ -151,6 +152,18 @@ describe('a draft agreement', () => {
     // The returned draft is the seller's to revise; approving it stays the owner's.
     expect(await offered('draft_returned', SELLER)).toEqual([])
     for (const name of ['awaiting_payment', 'delivering', 'refunded', 'scheduled', 'scheduled_above_usage', 'active', 'active_unpaid', 'active_ending', 'draft_ending', 'scheduled_ending', 'closed'] as const) expect(await offered(name), name).toEqual([])
+  })
+
+  it('lets billing give back the money of a paid deal whose setup is late, with a reason, and nobody else', async () => {
+    for (const [name, grants, shown] of [['setup_delayed', [...SELLER, 'vendor.billing.manage'], true], ['setup_held', [...SELLER, 'vendor.billing.manage'], false], ['setup_overdue', [...SELLER, 'vendor.billing.manage'], false], ['setup_delayed', SELLER, false], ['delivery_stalled', [...SELLER, 'vendor.billing.manage'], false]] as const) {
+      const { ids } = await draftPage(dealAgreement({ status: 'issued', flow: AGREEMENT_FLOWS[name] }), [...grants])
+      expect((await ids()).includes('agreement-refund'), `${name} ${grants.length}`).toBe(shown)
+    }
+    const { page, billing } = await draftPage(dealAgreement({ status: 'issued', flow: AGREEMENT_FLOWS.setup_delayed }), [...SELLER, 'vendor.billing.manage'])
+    page.state.open('refund'); page.state.reason.value = 'The customer cannot wait'
+    await page.state.confirm('refund')
+    expect(billing.requestRefund).toHaveBeenCalledWith('inv-1', { reason: 'The customer cannot wait' })
+    expect(page.state.done.value).toBe('vendor.agreements.actions.refund.done')
   })
 
   it('reviews the transfer on the invoice the flow names, whatever else is open', async () => {

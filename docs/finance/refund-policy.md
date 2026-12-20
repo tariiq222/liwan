@@ -11,6 +11,10 @@ returned by the operator, who records the reference. Recording the refund of a f
 
 ## What triggers a refund
 
+- A paid order that opens a workspace (a first deal, or the return of a cancelled customer) whose setup does not finish is kept 72 hours
+  from its confirmed payment (owner decision 2026-12-20): the setup is retried, and the money goes back by the steps below when the
+  window closes, or earlier when billing asks for it from the deal or the invoice. A setup that may have written to the workspace is
+  never refunded automatically; it stays with the operator. What waiting cannot fix is refunded at once.
 - A paid order whose fulfillment ends as `failed` (a permanent error, or retries exhausted after about four hours).
   The control plane marks the invoice `credit_pending` and records one pending credit note
   (`invoice_adjustments`, `kind='credit_note'`, `status='pending'`) for the full invoice total. The undelivered order

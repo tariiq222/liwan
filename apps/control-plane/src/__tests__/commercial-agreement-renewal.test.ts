@@ -620,7 +620,7 @@ suite('agreements after the first day', () => {
   describe('a deal that never runs', () => {
     it('is not withdrawn while the customer says it transferred the money', async () => {
       const c = await s.customer(), { agreement, order } = (await s.sell(c.id)).body, invoice = await s.invoiceOf(order.id)
-      await claimBankTransfer(pool, { invoice_id: invoice.id, customer_id: c.id, body: { value_date: new Date().toISOString().slice(0, 10) } })
+      await claimBankTransfer(pool, { invoice_id: invoice.id, customer_id: c.id, body: { value_date: riyadhDate(new Date()) } })
       expect(await s.withdraw(agreement.id)).toMatchObject({ status: 409, body: { code: 'transfer_claimed' } })
       expect((await s.invoiceOf(order.id)).status).toBe('issued')
     })

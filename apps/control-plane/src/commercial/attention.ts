@@ -13,6 +13,7 @@ import { TOKEN_DELETE_KIND } from './payment-token.js'
 import { agreementsAboveUsage, agreementsEndSql, STALLED_HOURS } from './agreement-flow.js'
 import { draftsAwaitingApproval } from './agreements.js'
 import { waitsForRenewalSql } from './agreement-records.js'
+import { keptOpeningSql, refundAtSql } from './opening-window.js'
 
 export const RENEWAL_WINDOW_DAYS = 7
 /** An agreement that ends is raised this many days before its end, and stays raised after it. */
@@ -32,17 +33,23 @@ const iso = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-D
 // The latest unresolved order mirrors the customers list: stalled means failed, or still queued/applying after STALLED_HOURS.
 const subjectsSql = `WITH latest AS (
   SELECT c.id AS customer_id, c.name, c.tenant_id, c.commercial_setup_required, c.created_at AS customer_created_at,
-    s.id AS subscription_id, s.state, s.renewal_at, s.billing_blocked_at, ${renewalSkipped} AS renewal_skipped, o.fulfillment_state, o.created_at AS order_created_at
+    s.id AS subscription_id, s.state, s.renewal_at, s.billing_blocked_at, ${renewalSkipped} AS renewal_skipped, o.fulfillment_state, o.created_at AS order_created_at, o.opening, o.refund_at
   FROM customers c
   LEFT JOIN subscriptions s ON s.customer_id=c.id
   LEFT JOIN LATERAL (
-    SELECT fulfillment_state,created_at FROM orders
-    WHERE subscription_id=s.id AND NOT cancelled AND fulfillment_state<>'applied'
-    ORDER BY created_at DESC,id DESC LIMIT 1
+    SELECT lo.fulfillment_state,lo.created_at,${keptOpeningSql('lo')} AS opening,${refundAtSql('lo')} AS refund_at FROM orders lo
+    WHERE lo.subscription_id=s.id AND NOT lo.cancelled AND lo.fulfillment_state<>'applied'
+    ORDER BY lo.created_at DESC,lo.id DESC LIMIT 1
   ) o ON true
-), stalled AS (
+), late AS (
   SELECT * FROM latest WHERE fulfillment_state IN ('failed','needs_intervention')
     OR (fulfillment_state IN ('queued','applying') AND order_created_at < now() - make_interval(hours => $1::int))
+), stalled AS (
+  SELECT * FROM late WHERE NOT opening
+), delayed AS (
+  -- A deal paid to open a workspace that its setup has not reached, failed or running past STALLED_HOURS: kept until its window closes, then refunded by itself
+  -- when the one rule says so (refund_at), otherwise left to the team, which contacts the customer.
+  SELECT * FROM late WHERE opening
 ), setup AS (
   SELECT * FROM latest WHERE commercial_setup_required OR subscription_id IS NULL
 ), rejected_refunds AS (
@@ -308,6 +315,7 @@ const subjectsSql = `WITH latest AS (
   UNION ALL SELECT 3,'renewal_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('renewal_failed_at')}, renewal_failure, renewal_failed_at FROM renewal_failures
   UNION ALL SELECT 3,'renewal_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at FROM charge_refusals WHERE $3::boolean
   UNION ALL SELECT 4,'stalled_activation', customer_id, tenant_id, NULL, NULL, name, ${iso('order_created_at')}, fulfillment_state, order_created_at FROM stalled
+  UNION ALL SELECT 4,'setup_delayed', customer_id, tenant_id, NULL, NULL, name, ${iso('order_created_at')}, CASE WHEN refund_at IS NOT NULL THEN ${iso('refund_at')} END, order_created_at FROM delayed
   UNION ALL SELECT 4,'onboarding_needs_intervention', customer_id, tenant_id, NULL, NULL, name, ${iso('created_at')}, reason, created_at FROM onboarding_quarantined
   UNION ALL SELECT 4,'invitation_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('created_at')}, NULL, created_at FROM invitation_failures
   UNION ALL SELECT 4,'notice_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('processed_at')}, reason, processed_at FROM failed_notices

@@ -146,6 +146,11 @@ describe('attentionMessage', () => {
     expect(attentionMessage(item({ kind: 'billing_blocked' }), now)).toEqual({ key: 'billing_blocked', days: 12, operation: null })
     expect(attentionMessage(item({ kind: 'stalled_activation', detail: 'applying', since: '2026-10-14T12:00:00Z' }), now)).toMatchObject({ key: 'stalled_waiting', days: 2 })
   })
+  it('says when the money of a paid workspace that is not set up goes back, or that it no longer goes back by itself', () => {
+    expect(attentionMessage(item({ kind: 'setup_delayed', detail: '2026-10-20T09:30:00Z' }), now)).toEqual({ key: 'setup_delayed', days: null, operation: expect.stringContaining('20/10/2026') })
+    expect(attentionMessage(item({ kind: 'setup_delayed', detail: null }), now)).toEqual({ key: 'setup_delayed_held', days: null, operation: null })
+    expect(attentionTab(item({ kind: 'setup_delayed' }))).toBe('subscription')
+  })
   it('says a failed activation failed instead of counting days', () => {
     for (const detail of ['failed', 'needs_intervention']) expect(attentionMessage(item({ kind: 'stalled_activation', detail }), now)).toMatchObject({ key: 'stalled_failed', days: null })
   })

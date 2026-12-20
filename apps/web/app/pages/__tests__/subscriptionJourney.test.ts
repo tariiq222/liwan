@@ -81,7 +81,7 @@ describe('permission gating', () => {
 describe('the agreement waiting to start (utils)', () => {
   it('words every flow the customer answer carries, and none it does not know', () => {
     expect(Object.fromEntries(Object.entries(FLOWS).map(([name, flow]) => [name, customerFlowText(flow)]))).toEqual({
-      active: null, pay: 'pay', under_review: 'review', preparing: 'preparing', refunded: 'refunded', ending: 'ending', scheduled: 'scheduled', above_usage: 'above_usage', deferred: 'deferred',
+      active: null, pay: 'pay', under_review: 'review', preparing: 'preparing', refunded: 'refunded', setup_delayed: 'setup_delayed', setup_refund_day: 'setup_delayed', setup_overdue: 'setup_overdue', ending: 'ending', scheduled: 'scheduled', above_usage: 'above_usage', deferred: 'deferred',
     })
   })
   it('reads a limit as the counts a customer knows: users, gigabytes, branches', () => {

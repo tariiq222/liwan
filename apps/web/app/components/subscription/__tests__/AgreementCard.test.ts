@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'subscription.agreement.flow.above_usage.text': 'S-above {used}|{agreed}|{date}', 'subscription.agreement.flow.deferred.text': 'S-deferred', 'subscription.agreement.flow.deferred.textLimit': 'S-deferred-limit {used}|{agreed}',
   'subscription.agreement.limit.users': '{count} users', 'subscription.agreement.limit.storage': '{count} GB', 'subscription.agreement.limit.branches': '{count} branches', 'subscription.agreement.limit.other': '{count} ({label})',
   'subscription.usage.keys.projects_max_projects': 'Projects',
+  'subscription.agreement.flow.setup_delayed.text': 'S-setup-late', 'subscription.agreement.flow.setup_delayed.textOn': 'S-setup-refund {date}',
 }
 const Rows = Vue.defineComponent({ inheritAttrs: false, props: { withoutAmounts: Boolean, waiting: Boolean, trial: Boolean }, setup: (props) => () => Vue.h('dl', { 'data-rows': 'true', 'data-without-amounts': String(props.withoutAmounts), 'data-waiting': String(props.waiting), 'data-trial': String(props.trial) }) })
 const agreement = (flow: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ id: '00000000-0000-4000-8000-000000000050', version: 1, status: 'active', trial_days: 0, flow, ...over })
@@ -63,6 +64,11 @@ describe('SubscriptionAgreementCard', () => {
     const first = await render({ agreement: agreement(FLOWS.refunded), waiting: true, firstDeal: true }), change = await render({ agreement: agreement(FLOWS.refunded), waiting: true })
     expect(first).toContain('S-returned-first'); expect(change).toContain('S-returned-change')
     for (const html of [first, change]) { expect(html).not.toMatch(/S-(paid|trial-starts|preparing)/); expect(has(html, 'agreement-flow-pay')).toBe(false) }
+  })
+  it('a late setup says the payment is safe, and the day the money goes back once the server gives it', async () => {
+    const late = await render({ agreement: agreement(FLOWS.setup_delayed), waiting: true, firstDeal: true })
+    expect(late).toContain('S-setup-late'); expect(has(late, 'agreement-flow-pay')).toBe(false)
+    expect(await render({ agreement: agreement(FLOWS.setup_refund_day), waiting: true, firstDeal: true })).toContain('S-setup-refund 08/01/2031')
   })
   it('an ending subscription says its last day and has no turn and no action', async () => {
     const html = await render({ agreement: agreement(FLOWS.ending) })

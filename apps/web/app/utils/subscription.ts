@@ -375,9 +375,9 @@ export function agreementTerm(agreement: Pick<CustomerAgreement, 'term_months' |
 }
 
 /** The sentence a customer's agreement flow gets; null for a flow this build does not know, which then shows its title alone. */
-export type CustomerFlowText = 'pay' | 'review' | 'preparing' | 'refunded' | 'scheduled' | 'above_usage' | 'deferred' | 'ending'
+export type CustomerFlowText = 'pay' | 'review' | 'preparing' | 'setup_delayed' | 'setup_overdue' | 'refunded' | 'scheduled' | 'above_usage' | 'deferred' | 'ending'
 export function customerFlowText(flow: CustomerAgreementFlow): CustomerFlowText | null {
-  if (flow.reason === 'ending' || flow.reason === 'above_usage' || flow.reason === 'deferred' || flow.reason === 'refunded') return flow.reason
+  if (flow.reason === 'ending' || flow.reason === 'above_usage' || flow.reason === 'deferred' || flow.reason === 'refunded' || flow.reason === 'setup_delayed' || flow.reason === 'setup_overdue') return flow.reason
   if (flow.reason === 'under_review') return 'review'
   if (flow.next === 'pay') return 'pay'
   if (flow.next === 'wait') return flow.on ? 'scheduled' : 'preparing'

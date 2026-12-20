@@ -12,19 +12,21 @@ const STEPS: Record<string, string> = {
   'issue': 'issue', 'issue:approved': 'issue', 'revise:returned': 'revise',
   'approve:below_floor': 'approve', 'approve:no_guide_price': 'approve', 'approve:ai_above_default': 'approve',
   'pay': 'pay', 'pay:trial': 'payTrial', 'pay:transfer_rejected': 'payAgain', 'review_transfer:transfer_under_review': 'reviewTransfer',
-  'repair_delivery:delivery_stalled': 'repairDelivery', 'repair_delivery:refunded': 'repairRefunded', 'withdraw:refunded': 'withdrawRefunded', 'withdraw:deferred': 'withdrawRefused',
+  'repair_delivery:delivery_stalled': 'repairDelivery', 'repair_delivery:setup_delayed': 'repairSetup', 'repair_delivery:setup_overdue': 'repairSetupOverdue', 'repair_delivery:refunded': 'repairRefunded', 'withdraw:refunded': 'withdrawRefunded', 'withdraw:deferred': 'withdrawRefused',
   'fit_usage:above_usage': 'fitUsage', 'fit_usage:deferred': 'fitUsage',
 }
 /** What happens by itself, as a sentence of its own. */
 const BY_ITSELF: Record<string, string> = {
   'deliver': 'deliver', 'first_invoice:trial': 'trial', 'start_at_renewal': 'startsAtRenewal', 'start_at_renewal:usage_unknown': 'usageUnknown', 'start_at_renewal:deferred': 'triedAgain', 'none': 'renews', 'none:trial': 'trialFree', 'none:ending': 'ending',
 }
-const DATED = new Set(['pay', 'payAgain', 'payTrial', 'fitUsage', 'trial', 'startsAtRenewal', 'usageUnknown', 'triedAgain', 'renews', 'trialFree', 'ending'])
+const DATED = new Set(['repairSetup', 'pay', 'payAgain', 'payTrial', 'fitUsage', 'trial', 'startsAtRenewal', 'usageUnknown', 'triedAgain', 'renews', 'trialFree', 'ending'])
 
 /** The sentence of a flow: a person's step or something that comes by itself. Null when there is nothing to add to the stage, or the reason is one this console does not know. */
 export function flowSentence(flow: AgreementFlow): { key: string; step: boolean } | null {
   const named = flow.reason ? `${flow.next}:${flow.reason}` : flow.next
   const key = STEPS[named] ?? BY_ITSELF[named]
+  // No refund comes by itself: the setup may have written, still runs, or finance has not confirmed the payment.
+  if (key === 'repairSetup' && !flow.on) return { key: 'repairSetupHeld', step: true }
   return !key || (DATED.has(key) && !flow.on) ? null : { key, step: named in STEPS }
 }
 

@@ -103,7 +103,7 @@ function endedStanding(offer: Offer | null): Standing {
   const invoice = offer?.invoice_id ? { id: offer.invoice_id, order_id: offer.order_id } : null
   if (step === 'pay' && invoice) return base({ kind: 'ended', tone: 'info', group: 'ended', titleKey: 'titleOffer', bodyKey: 'bodyOffer', amount: offer!.amount, due: offer!.on, invoice, actions: ['pay', 'invoice', 'export'] })
   if (step === 'review') return base({ kind: 'ended', tone: 'info', group: 'ended', bodyKey: 'bodyReview', invoice, actions: [...(invoice ? ['invoice' as const] : []), 'export'] })
-  if (step === 'preparing') return base({ kind: 'ended', tone: 'info', group: 'ended', bodyKey: 'bodyPreparing', actions: ['export'] })
+  if (step === 'preparing' || step === 'setup_delayed' || step === 'setup_overdue') return base({ kind: 'ended', tone: 'info', group: 'ended', bodyKey: 'bodyPreparing', actions: ['export'] })
   return base({ kind: 'ended', tone: 'neutral', group: 'ended', actions: ['contact', 'export'] })
 }
 

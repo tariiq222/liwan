@@ -95,7 +95,7 @@ export async function customerAgreements(pool: Pool, customerId: string, now = n
     const at = records.findIndex(r => r.status === status), record = records[at]
     if (!record) return null
     const { catalog_release_id: _release, ...terms } = record.terms
-    return { id: record.id, version: record.version, status, issued_at: record.issued_at!.toISOString(), flow: customerFlow(flows[at]!), ...terms }
+    return { id: record.id, version: record.version, status, issued_at: record.issued_at!.toISOString(), flow: customerFlow(flows[at]!, now), ...terms }
   }
   return { active: shown('active'), pending: shown('issued') }
 }

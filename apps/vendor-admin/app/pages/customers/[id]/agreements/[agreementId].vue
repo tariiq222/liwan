@@ -9,7 +9,7 @@ import { limitWords } from '@/utils/vendorAgreementFlow'
 import { formatBusinessDate, formatBusinessDateTime } from '@/utils/vendorTime'
 import type { ClientTab } from '@/utils/vendorClients'
 definePageMeta({ capability: 'vendor.subscriptions.manage' })
-const { t, te } = useI18n(); const route = useRoute(); const { can } = useVendorContext(); const hydrated = useHydrated(); const api = useVendorAgreements()
+const { t, te } = useI18n(); const route = useRoute(); const { can } = useVendorContext(); const hydrated = useHydrated(); const api = useVendorAgreements(); const billing = useVendorSubscriptions()
 const id = computed(() => String(route.params.id))
 const agreementId = computed(() => String(route.params.agreementId))
 const backTo = computed(() => safeReturnTo(route.query.returnTo, `/customers/${encodeURIComponent(id.value)}?tab=subscription`, ['/customers', '/overview']))
@@ -47,9 +47,11 @@ const scheduledNotice = computed(() => {
   return { title: t(`${key}.title`), hint: t(`${key}.hint`, { date: on ? formatBusinessDate(on) : t('app.notAvailable'), ...(limit ? limitWords(limit, t, te) : {}) }) }
 })
 
-type Action = 'save' | 'approve' | 'sendBack' | 'issue' | 'withdraw' | 'discard'
-const COLOR = { approve: 'primary', sendBack: 'primary', issue: 'primary', withdraw: 'error', discard: 'error' } as const
-const WITH_REASON: readonly Action[] = ['approve', 'sendBack', 'withdraw']
+type Action = 'save' | 'approve' | 'sendBack' | 'issue' | 'withdraw' | 'discard' | 'refund'
+const COLOR = { approve: 'primary', sendBack: 'primary', issue: 'primary', withdraw: 'error', discard: 'error', refund: 'error' } as const
+const WITH_REASON: readonly Action[] = ['approve', 'sendBack', 'withdraw', 'refund']
+/** A deal paid to open a workspace that its setup has not reached: billing may give the money back before its window does, when the server names the day it would. */
+const canRefund = computed(() => flow.value?.reason === 'setup_delayed' && Boolean(flow.value.on) && Boolean(flow.value.invoice_id) && can('vendor.billing.manage'))
 /** What these decide is the saved draft, so they wait until what was typed is saved. */
 const ON_SAVED: readonly Action[] = ['approve', 'sendBack', 'issue']
 const busy = ref<Action | null>(null); const opened = ref<Exclude<Action, 'save'> | null>(null); const done = ref<string | null>(null); const merged = ref(false)
@@ -67,7 +69,7 @@ const issueKey = ref<{ revision: number; key: string } | null>(null)
 
 async function run(action: Action, work: (current: Agreement) => Promise<unknown>, message: string) {
   const current = agreement.value
-  if (!hydrated.value || busy.value || !current || !(action === 'approve' ? approvable.value : action === 'sendBack' ? ownerDecides.value : canWrite.value)) return
+  if (!hydrated.value || busy.value || !current || !(action === 'approve' ? approvable.value : action === 'sendBack' ? ownerDecides.value : action === 'refund' ? canRefund.value : canWrite.value)) return
   busy.value = action; form.refusal.value = null; done.value = null; merged.value = false
   try {
     await work(current)
@@ -90,10 +92,12 @@ async function issue() {
   }, t(`${actionWords('issue')}.done`))
 }
 const discard = () => run('discard', a => api.discard(a.id, { edit_revision: a.edit_revision }), t('vendor.agreements.actions.discard.done'))
-async function withReason(action: 'approve' | 'sendBack' | 'withdraw') {
+async function withReason(action: 'approve' | 'sendBack' | 'withdraw' | 'refund') {
   reasonTried.value = true
   if (reasonError.value) return
   const text = reason.value.trim()
+  // The refund goes through the invoice's own refund request, which returns the money the way the window would.
+  if (action === 'refund') return run(action, () => billing.requestRefund(flow.value!.invoice_id!, { reason: text }), t('vendor.agreements.actions.refund.done'))
   await run(action, a => (action === 'withdraw'
     ? api.withdraw(a.id, { edit_revision: a.edit_revision, reason: text })
     : api[action](a.id, { edit_revision: a.edit_revision, digest: a.digest, reason: text })), t(`vendor.agreements.actions.${action}.done`))
@@ -152,6 +156,7 @@ function useStored() { form.rebase(stored(), true); merged.value = false }
             <UButton v-else-if="flow?.next === 'issue' && canWrite" block icon="i-lucide-send" :disabled="locked || form.dirty.value" data-testid="agreement-issue" @click="open('issue')">{{ t(`${actionWords('issue')}.action`) }}</UButton>
             <UButton v-else-if="reviewsTransfer" block icon="i-lucide-file-check" :to="reviewTo" data-testid="agreement-review-transfer">{{ t('vendor.agreements.actions.reviewTransfer') }}</UButton>
             <UButton v-else-if="flow?.next === 'repair_delivery'" block icon="i-lucide-wrench" :to="tabTo('workspace')" data-testid="agreement-repair">{{ t('vendor.agreements.actions.openWorkspace') }}</UButton>
+            <UButton v-if="canRefund" block color="error" variant="outline" icon="i-lucide-undo-2" :disabled="!hydrated || busy !== null" data-testid="agreement-refund" @click="open('refund')">{{ t('vendor.agreements.actions.refund.action') }}</UButton>
             <UButton v-if="agreement.withdrawable && canWrite" block color="error" :variant="flow?.next === 'withdraw' ? 'solid' : 'outline'" icon="i-lucide-undo-2" :disabled="locked" data-testid="agreement-withdraw" @click="open('withdraw')">{{ t('vendor.agreements.actions.withdraw.action') }}</UButton>
             <UButton v-if="isDraft && canWrite" block color="error" variant="ghost" icon="i-lucide-trash-2" :disabled="locked" data-testid="agreement-discard" @click="open('discard')">{{ t('vendor.agreements.actions.discard.action') }}</UButton>
           </template>

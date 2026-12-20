@@ -36,7 +36,8 @@ const sentence = computed(() => {
   // Returned money leaves a running customer on the agreement in force.
   if (text.value === 'refunded') return t(`subscription.agreement.flow.refunded.${props.firstDeal ? 'text' : 'textChange'}`)
   // A running agreement words an open invoice and its end its own way, and preparing says what it follows: a payment, the start of a trial or neither.
-  const variant = text.value === 'deferred' && figures.value ? 'textLimit' : text.value === 'preparing' ? preparing.value : !props.waiting && (text.value === 'pay' || text.value === 'ending') ? 'textActive' : 'text'
+  // A setup that takes longer names the day its money goes back once the server tells it.
+  const variant = text.value === 'setup_delayed' ? (flow.value.on ? 'textOn' : 'text') : text.value === 'deferred' && figures.value ? 'textLimit' : text.value === 'preparing' ? preparing.value : !props.waiting && (text.value === 'pay' || text.value === 'ending') ? 'textActive' : 'text'
   return t(`subscription.agreement.flow.${text.value}.${variant}`, { date: riyadhDayText(flow.value.on), used: figures.value?.used ?? '', agreed: figures.value?.agreed ?? '' })
 })
 const turn = computed(() => {

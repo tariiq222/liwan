@@ -286,6 +286,9 @@ const STANDINGS: [keyof typeof AGREEMENT_FLOWS, Deal, string, string | null][] =
   ['refunded', ISSUED, 'أُعيد المبلغ إلى العميل', 'agreement-withdraw'],
   ['delivering', ISSUED, 'يجري تطبيقها', null],
   ['delivery_stalled', ISSUED, 'تعثّر تجهيز مساحة العمل', 'agreement-repair'],
+  ['setup_delayed', ISSUED, 'وإلا يُعاد المبلغ إلى العميل تلقائيًا', 'agreement-repair'],
+  ['setup_held', ISSUED, 'لن يُعاد المبلغ تلقائيًا', 'agreement-repair'],
+  ['setup_overdue', ISSUED, 'انتهت مهلة التجهيز', 'agreement-repair'],
   ['trial', TRIAL, 'تجربة حتى', null],
   ['trial_first_invoice', TRIAL, 'دفع أول فاتورة', null],
   ['active_unpaid', ACTIVE, 'الدور على العميل: دفع الفاتورة المستحقة في', null],
@@ -302,6 +305,18 @@ const STANDINGS: [keyof typeof AGREEMENT_FLOWS, Deal, string, string | null][] =
 const PRIMARY = ['agreement-issue', 'agreement-approve', 'agreement-review-transfer', 'agreement-repair']
 /** Besides the next action: the owner may approve a returned draft as it is. */
 const SECOND: Record<string, string> = { draft_returned: 'agreement-approve' }
+test('a paid deal whose setup is late is refunded sooner from its page, with a reason', async ({ page }) => {
+  await moveDeal(ISSUED.id, AGREEMENT_FLOWS.setup_delayed)
+  let sent: unknown = null
+  await page.route('**/api/vendor/v1/commercial/invoices/inv-1/refund-request', async route => { sent = route.request().postDataJSON(); await route.fulfill({ status: 201, json: {} }) })
+  await openReady(page, pageOf(ISSUED))
+  await page.getByTestId('agreement-refund').click()
+  await page.getByTestId('agreement-confirm').getByRole('textbox').fill('العميل لا يستطيع الانتظار')
+  await confirm(page, 'ردّ المبلغ الآن').click()
+  await expect(page.getByTestId('agreement-done')).toContainText('طُلب ردّ المبلغ')
+  expect(sent).toEqual({ reason: 'العميل لا يستطيع الانتظار' })
+})
+
 test('every standing of a deal says whose turn it is and offers only the next action', async ({ page }) => {
   for (const [name, deal, line, next] of STANDINGS) {
     // A draft that waits for nobody is priced above the floor.

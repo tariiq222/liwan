@@ -134,6 +134,17 @@ test('an ended subscription says what it is offered and how to pay, and stays re
   await expect(notice).toContainText('انتهى الاشتراك'); await expect(notice.getByTestId('standing-contact')).toBeVisible()
 })
 
+test('a paid setup that takes longer says the payment is safe, and later the day the money goes back', async ({ page }) => {
+  const ended = { ...subscription, state: 'cancelled', renewal_at: null, cancellable: false }
+  await reopenSubscription(page, { active: null, pending: waiting({ flow: FLOWS.setup_delayed }) }, ended)
+  await expect(page.getByTestId('agreement-flow-text')).toContainText('دفعتك محفوظة'); await expect(page.getByTestId('agreement-flow-text')).not.toContainText('نعيد إليك')
+  await reopenSubscription(page, { active: null, pending: waiting({ flow: FLOWS.setup_refund_day }) }, ended)
+  await expect(page.getByTestId('agreement-flow-text')).toContainText('نعيد إليك المبلغ كاملًا'); await expect(page.getByTestId('agreement-flow-text')).toContainText('08/01/2031')
+  await expect(page.getByTestId('agreement-flow-pay')).toHaveCount(0)
+  // The refund day is no start day.
+  await expect(page.getByTestId('agreement-starts')).toHaveCount(0)
+})
+
 test('a paid first deal that is being delivered shows no action', async ({ page }) => {
   await reopenSubscription(page, { active: null, pending: waiting({ version: 1, flow: FLOWS.preparing }) }, FIRST_DEAL_VIEW)
   await expect(page.getByTestId('pending-agreement').locator('[data-slot="agreement-card"]')).toHaveAttribute('data-turn', 'vendor')

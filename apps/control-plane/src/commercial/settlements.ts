@@ -14,6 +14,7 @@ import { actorLabel } from '../admin-auth/grants.js'
 import { billingSettings } from './billing-settings.js'
 import { claimOutbox, completeOutbox, deferOutbox, enqueueOutbox } from './outbox.js'
 import { lockCustomerOf } from './form-payments.js'
+import { refundOpeningNow } from './paid-fulfillment-recovery.js'
 import { creditedMinorSql, type CreditNoteCause } from './refund-credit.js'
 import { assertTopupUnused, markTopupRefunded } from './ai-ledger.js'
 import { endSubscriptionOn, recordEnding } from './subscription-end.js'
@@ -543,6 +544,18 @@ export function refundWindow(succeededAt: Date, days: number, requestedOn = riya
 export type Refundability = { refundable: boolean; first_payment: boolean; until: string | null; window_days: number }
 
 /**
+ * The refund of a workspace that was paid for and never set up: no window and no first-payment rule, since nothing was delivered. The money goes back the one
+ * way the automatic refund takes, so it leaves once. Refused while the setup runs or may have written (`fulfillment_pending`).
+ */
+async function refundUndeliveredOpening(client: PoolClient, { invoice, order_id, actor, reason, requested_on }: { invoice: Record<string, any>; order_id: string; actor: CommercialActor; reason: string; requested_on: string }) {
+  await assertNotUnderReview(client, { invoice_id: invoice.id }, 'payment')
+  const [id] = await refundOpeningNow(client, order_id, { actor: actorLabel(actor), reason })
+  if (!id) throw new CommercialHttpError('refund_over_credit', 409)
+  await audit(client, actor, 'invoice.refund_requested', invoice.id, reason, { adjustment_id: id, amount_minor: Number(invoice.total_minor), currency: invoice.currency, requested_on, undelivered: true })
+  return adjustmentView((await client.query('SELECT * FROM invoice_adjustments WHERE id=$1', [id])).rows[0])
+}
+
+/**
  * A2: the vendor's entry point for the 14-day rule. A customer who asks for their money back inside the window has no
  * pending credit note yet — the three system inserts only record duplicates, cancellation and failed fulfilment — so
  * this creates the vendor-origin note the record-refund flow then closes, and it is the only place such a note is made.
@@ -555,6 +568,14 @@ export type Refundability = { refundable: boolean; first_payment: boolean; until
  */
 export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reason, units_used, requested_on }: { invoice_id: string; actor: CommercialActor; reason: string; units_used?: number; requested_on?: string }) {
   return transaction(pool, async client => {
+    // An order that was paid to open a workspace and never did is refunded the way its window would refund it, only sooner. It takes the customer and the
+    // subscription before the invoice, as recovery does.
+    const opening = (await client.query(`SELECT o.id,o.subscription_id FROM invoices i JOIN orders o ON o.id=i.order_id
+      WHERE i.id=$1 AND o.kind='new' AND o.payment_state='paid' AND NOT o.cancelled AND o.fulfillment_state<>'applied'`, [invoice_id])).rows[0]
+    if (opening) {
+      await lockCustomerOf(client, opening.subscription_id)
+      await client.query('SELECT 1 FROM subscriptions WHERE id=$1 FOR UPDATE', [opening.subscription_id])
+    }
     // The invoice row is locked first: two operators asking together make one note, and the lock order matches the
     // settlement path (invoice, then note) so neither can deadlock with a concurrent refund.
     const invoice = (await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [invoice_id])).rows[0]
@@ -574,6 +595,7 @@ export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reas
     // The vendor note equals the invoice total, so any money already returned makes it unrecordable (`refund_over_credit` in recordRefundIn).
     if (await refundedCreditMinor(client, invoice.id) > 0) throw new CommercialHttpError('refund_over_credit', 409)
     const requestedOn = requested_on ?? riyadhDate(new Date())
+    if (opening) return refundUndeliveredOpening(client, { invoice, order_id: opening.id, actor, reason, requested_on: requestedOn })
     await assertRefundable(client, invoice.customer_id, invoice.id, requestedOn)
     // A paid order still being delivered cannot be refunded yet: recording the refund ends the
     // subscription, which needs the delivery to have ended first. A failed delivery has its own credit note.

@@ -15,9 +15,14 @@ export const agreementActorSchema = z.strictObject({ id: z.number().int().positi
 export const agreementStageSchema = z.enum(['draft', 'awaiting_approval', 'issued', 'scheduled', 'active', 'superseded', 'withdrawn', 'ended'])
 export const agreementTurnSchema = z.enum(['seller', 'owner', 'customer', 'finance', 'system', 'none'])
 export const agreementNextSchema = z.enum(['issue', 'approve', 'revise', 'pay', 'review_transfer', 'deliver', 'repair_delivery', 'first_invoice', 'start_at_renewal', 'fit_usage', 'withdraw', 'none'])
-/** `ending`: the subscription ends or the workspace is being deleted, so nothing comes next for the agreement and nobody has a turn. */
+/**
+ * `ending`: the subscription ends or the workspace is being deleted, so nothing comes next for the agreement and nobody has a turn. `setup_delayed`: a deal paid to open
+ * a workspace that its setup has not reached; `on` is the day its money goes back by itself, null when it will not (the setup may
+ * have written, it is still running, or finance has not confirmed the payment) and the team contacts the customer. `setup_overdue`: the same past its 72 hours
+ * with no refund coming; `since` is when the window closed.
+ */
 export const agreementFlowReasonSchema = z.enum([
-  'below_floor', 'no_guide_price', 'ai_above_default', 'returned', 'approved', 'trial', 'transfer_under_review', 'transfer_rejected', 'refunded', 'delivery_stalled', 'above_usage', 'deferred', 'usage_unknown', 'ending',
+  'below_floor', 'no_guide_price', 'ai_above_default', 'returned', 'approved', 'trial', 'transfer_under_review', 'transfer_rejected', 'refunded', 'delivery_stalled', 'setup_delayed', 'setup_overdue', 'above_usage', 'deferred', 'usage_unknown', 'ending',
 ])
 
 /** The limit a scheduled agreement would put the customer above: what they use, what was agreed and when the use was counted. */
@@ -28,7 +33,7 @@ export const agreementReturnSchema = z.strictObject({ by: agreementActorSchema, 
 const when = {
   /** When this turn began. */
   since: instant,
-  /** The day the next thing happens by itself: the renewal of a running or scheduled agreement, the end of a trial, the day an invoice is due (`next: pay`), the last Riyadh day of service (`reason: ending`). Null when nothing is dated. */
+  /** The day the next thing happens by itself: the renewal of a running or scheduled agreement, the end of a trial, the day an invoice is due (`next: pay`), the last Riyadh day of service (`reason: ending`), the day an undelivered opening deal is refunded (`reason: setup_delayed`). Null when nothing is dated. */
   on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
   /** The stored total of the invoice or order this turn is about: an open invoice, one under review, or the order on its way. A screen shows it and works out no due amount of its own. Null when there is none. */
   amount: moneySchema.nullable(),
@@ -50,9 +55,13 @@ export const agreementFlowSchema = z.strictObject({
   .refine(referenceFits, { path: ['order_id'], message: REFERENCE_MISMATCH })
   .refine(f => (f.reason === 'returned') === (f.returned !== null), { path: ['returned'], message: 'agreement_flow_return_mismatch' })
 
-/** The tenant's view of the same: what they have to do, or that they wait. `refunded`: the whole payment of `amount` was returned before the agreement started, and sales decides what follows. */
+/**
+ * The tenant's view of the same: what they have to do, or that they wait. `refunded`: the whole payment of `amount` was returned before the agreement started, and sales decides what follows.
+ * `setup_delayed`: the setup of what was paid for takes longer; `on`, the day the money goes back, is told only from a day after the payment and only when it
+ * will; without it the team contacts the customer. `setup_overdue`: its time passed with no refund coming, and the team contacts the customer.
+ */
 export const customerAgreementFlowSchema = z.strictObject({
-  turn: z.enum(['customer', 'vendor', 'none']), next: z.enum(['pay', 'wait', 'fit_usage', 'none']), reason: z.enum(['under_review', 'refunded', 'above_usage', 'deferred', 'ending']).nullable(), ...when,
+  turn: z.enum(['customer', 'vendor', 'none']), next: z.enum(['pay', 'wait', 'fit_usage', 'none']), reason: z.enum(['under_review', 'refunded', 'setup_delayed', 'setup_overdue', 'above_usage', 'deferred', 'ending']).nullable(), ...when,
 }).refine(limitFits, { path: ['limit'], message: LIMIT_MISMATCH })
   .refine(referenceFits, { path: ['order_id'], message: REFERENCE_MISMATCH })
 

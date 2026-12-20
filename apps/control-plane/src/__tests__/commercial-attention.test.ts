@@ -15,7 +15,7 @@ suite('vendor attention list on PostgreSQL', () => {
   let pool: Pool
   let databaseCreated = false
   const tag = `at${randomUUID().slice(0, 8)}`
-  const id = { overdue: randomUUID(), rejected: randomUUID(), blocked: randomUUID(), stalled: randomUUID(), setup: randomUUID(), renewing: randomUUID(), missed: randomUUID(), calm: randomUUID(), failedOp: randomUUID(), recovered: randomUUID(), inviteFailed: randomUUID(), inviteReissued: randomUUID(), issueFailed: randomUUID(), issueRecovered: randomUUID() }
+  const id = { overdue: randomUUID(), rejected: randomUUID(), blocked: randomUUID(), stalled: randomUUID(), delayed: randomUUID(), setup: randomUUID(), renewing: randomUUID(), missed: randomUUID(), calm: randomUUID(), failedOp: randomUUID(), recovered: randomUUID(), inviteFailed: randomUUID(), inviteReissued: randomUUID(), issueFailed: randomUUID(), issueRecovered: randomUUID() }
   const tenants = { overdue: randomUUID(), failedOp: randomUUID(), recovered: randomUUID(), inviteFailed: randomUUID(), inviteReissued: randomUUID(), issueFailed: randomUUID(), issueRecovered: randomUUID() }
   const operationId = randomUUID()
   let rejectedFixture: { order: string; attempt: string; invoice: string }
@@ -45,9 +45,9 @@ suite('vendor attention list on PostgreSQL', () => {
     await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [rev, sub, '{}', await seedCharge(pool, sub), await seedAgreement(pool, sub)])
     return { sub, rev }
   }
-  const order = async (customerId: string, s: { sub: string, rev: string }, fulfillment: string, ageHours: number) => pool.query(
-    "INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at) VALUES($1,$2,$3,'new',$4,$5,'paid',$6,$7,'d',0,'SAR',2,now() - make_interval(hours => $8::int))",
-    [randomUUID(), customerId, s.sub, await seedCharge(pool, s.sub), s.rev, fulfillment, randomUUID(), ageHours])
+  const order = async (customerId: string, s: { sub: string, rev: string }, fulfillment: string, ageHours: number, kind = 'new') => pool.query(
+    "INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at) VALUES($1,$2,$3,$9,$4,$5,'paid',$6,$7,'d',0,'SAR',2,now() - make_interval(hours => $8::int))",
+    [randomUUID(), customerId, s.sub, await seedCharge(pool, s.sub), s.rev, fulfillment, randomUUID(), ageHours, kind])
   const invitation = (customerId: string, tenantId: string, status: string, ageHours: number, revoked = false, login = 'admin@example.test') => pool.query(
     "INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,revoked_at,delivery_status,created_at) VALUES($1,$2,$3,$4,$5,now() + interval '3 days',CASE WHEN $8::boolean THEN now() END,$6,now() - make_interval(hours => $7::int))",
     [randomUUID(), customerId, tenantId, login, randomUUID(), status, ageHours, revoked])
@@ -64,7 +64,7 @@ suite('vendor attention list on PostgreSQL', () => {
     pool = new Pool({ connectionString: withDb(dbName) })
     await migrate(pool)
     await tenant(tenants.overdue, `${tag} overdue`); await tenant(tenants.failedOp, `${tag} failed op`); await tenant(tenants.recovered, `${tag} recovered`)
-    for (const [key, name] of [['overdue', 'overdue'], ['rejected', 'rejected'], ['blocked', 'blocked'], ['stalled', 'stalled'], ['setup', 'setup'], ['renewing', 'renewing'], ['missed', 'missed'], ['calm', 'calm']] as const)
+    for (const [key, name] of [['overdue', 'overdue'], ['rejected', 'rejected'], ['blocked', 'blocked'], ['stalled', 'stalled'], ['delayed', 'delayed'], ['setup', 'setup'], ['renewing', 'renewing'], ['missed', 'missed'], ['calm', 'calm']] as const)
       await pool.query('INSERT INTO customers(id,name,tenant_id,commercial_setup_required) VALUES($1,$2,$3,$4)', [id[key], `${tag} ${name}`, key === 'overdue' ? tenants.overdue : null, key === 'setup'])
     const overdue = await subscription(id.overdue, 'past_due', null, tenants.overdue)
     await pool.query("INSERT INTO invoices(id,customer_id,subscription_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,issued_at,due_at) VALUES($1,$2,$3,'renewal','issued','SAR',2,100,15,115,'2026-01-01','2026-02-01',now() - interval '20 days',now() - interval '12 days')",
@@ -76,7 +76,9 @@ suite('vendor attention list on PostgreSQL', () => {
     rejectedFixture = await refundFixture(id.rejected, rejected)
     const blocked = await subscription(id.blocked, 'past_due', new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10))
     await pool.query("UPDATE subscriptions SET billing_blocked_at=now() - interval '2 days' WHERE id=$1", [blocked.sub])
-    await order(id.stalled, await subscription(id.stalled, 'pending', null), 'applying', 48)
+    // A change that is late is a stalled activation; a deal paid to open a workspace is kept, with the day its money goes back.
+    await order(id.stalled, await subscription(id.stalled, 'pending', null), 'applying', 48, 'change')
+    await order(id.delayed, await subscription(id.delayed, 'pending', null), 'failed', 2)
     await subscription(id.renewing, 'active', new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10))
     await subscription(id.missed, 'active', new Date(Date.now() - 4 * 86_400_000).toISOString().slice(0, 10))
     const calm = await subscription(id.calm, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10))
@@ -112,7 +114,7 @@ suite('vendor attention list on PostgreSQL', () => {
   it('lists each kind once per customer, most urgent first, naming the exact record', async () => {
     const { items } = await get(BILLING)
     expect(mine(items).map(i => [i.kind, i.name.slice(tag.length + 1)])).toEqual([
-      ['past_due', 'overdue'], ['refund_rejected', 'rejected'], ['billing_blocked', 'blocked'], ['stalled_activation', 'stalled'], ['invitation_failed', 'inviteFailed'], ['invitation_failed', 'issueFailed'], ['operation_failed', 'failed op'], ['setup_required', 'setup'], ['renewal_missed', 'missed'], ['renewal_soon', 'renewing'],
+      ['past_due', 'overdue'], ['refund_rejected', 'rejected'], ['billing_blocked', 'blocked'], ['stalled_activation', 'stalled'], ['setup_delayed', 'delayed'], ['invitation_failed', 'inviteFailed'], ['invitation_failed', 'issueFailed'], ['operation_failed', 'failed op'], ['setup_required', 'setup'], ['renewal_missed', 'missed'], ['renewal_soon', 'renewing'],
     ])
     const byKind = Object.fromEntries(mine(items).map(i => [i.kind, i]))
     expect(byKind.past_due).toMatchObject({ customer_id: id.overdue, tenant_id: tenants.overdue, operation_id: null })
@@ -123,6 +125,8 @@ suite('vendor attention list on PostgreSQL', () => {
     expect(byKind.billing_blocked).toMatchObject({ customer_id: id.blocked, invoice_id: null, detail: null })
     expect(Date.now() - Date.parse(byKind.billing_blocked!.since)).toBeGreaterThan(1.9 * 86_400_000)
     expect(byKind.stalled_activation).toMatchObject({ customer_id: id.stalled, detail: 'applying' })
+    // No invoice paid it here, so the window runs from the order: 72 hours after it.
+    expect(Date.parse(byKind.setup_delayed!.detail!) - (Date.now() - 2 * 3_600_000)).toBeGreaterThan(71.9 * 3_600_000)
     const inviteFailed = mine(items).find(i => i.name.endsWith('inviteFailed'))!
     expect(inviteFailed).toMatchObject({ kind: 'invitation_failed', customer_id: id.inviteFailed, tenant_id: tenants.inviteFailed, operation_id: null, invoice_id: null, detail: null })
     expect(Date.now() - Date.parse(inviteFailed.since)).toBeLessThan(2 * 3_600_000)
@@ -181,8 +185,8 @@ suite('vendor attention list on PostgreSQL', () => {
     await pool.query("INSERT INTO customers(id,name,commercial_setup_required) SELECT gen_random_uuid(), $1 || ' bulk ' || n, true FROM generate_series(1,25) n", [tag])
     const r = await get(BILLING)
     expect(r.items).toHaveLength(20)
-    expect(r.total).toBe(10 + 2 + 25)
-    expect(r.items.slice(0, 5).map(i => i.kind)).toEqual(['past_due', 'refund_rejected', 'billing_blocked', 'stalled_activation', 'invitation_failed'])
+    expect(r.total).toBe(11 + 2 + 25)
+    expect(r.items.slice(0, 5).map(i => i.kind)).toEqual(['past_due', 'refund_rejected', 'billing_blocked', 'stalled_activation', 'setup_delayed'])
     expect(r.counts.past_due).toBe(1)
     expect(r.counts.stalled).toBeGreaterThanOrEqual(1)
     expect(r.counts.renewals).toBeGreaterThanOrEqual(1)

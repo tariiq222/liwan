@@ -11,6 +11,7 @@ import { DOWNGRADE_REFUSED, USAGE_UNAVAILABLE } from './scheduled-agreement.js'
 import { scheduledFit, type AboveUsage } from './scheduled-fit.js'
 import { deletionClockRunningSql, tenantRetiringSql } from './tenant-deletion-read.js'
 import { topupOrderSql } from './topup-order.js'
+import { keptOpeningSql, OPENING_WARNING_HOURS, openingEndsSql, refundAtSql } from './opening-window.js'
 
 /** Where each deal stands, worked out here alone: the console and the tenant render the answer. */
 
@@ -50,7 +51,7 @@ const MONEY_SQL = `SELECT * FROM (SELECT mi.id AS invoice_id,mo.id AS order_id,m
 /** What the record does not hold. The order is the one an issued agreement waits on. */
 type Facts = {
   id: string; renews_on: string | null; trial_ends_at: Date | null; activated_at: Date | null; closed_at: Date | null
-  paid_at: Date | null; returned_at: Date | null; stalled: boolean
+  paid_at: Date | null; returned_at: Date | null; stalled: boolean; opening: boolean; refund_at: Date | null; window_ends_at: Date | null
   order_amount: Money | null; order_invoice_id: string | null
   invoiced_at: Date | null; amount: Money | null; order_id: string | null; invoice_id: string | null; due_on: string | null; review_since: Date | null; rejected_at: Date | null
   deferred_at: Date | null; refusal: string | null; limit_key: string | null; limit_used: number | null; limit_agreed: number | null
@@ -63,6 +64,7 @@ const FACTS_SQL = `SELECT a.id,${nextRenewalSql('s')}::text AS renews_on,CASE WH
     COALESCE(i.paid_at,o.created_at) AS paid_at,CASE WHEN o.id IS NOT NULL THEN ${moneySql('o','due_now_minor')} END AS order_amount,i.id AS order_invoice_id,
     (SELECT max(n.created_at) FROM invoice_adjustments n WHERE n.invoice_id=i.id AND n.kind='credit_note' AND n.status<>'void') AS returned_at,
     COALESCE(o.fulfillment_state IN ('failed','needs_intervention') OR COALESCE(i.paid_at,o.created_at) < now() - make_interval(hours => $3::int),false) AS stalled,
+    COALESCE(${keptOpeningSql('o')},false) AS opening,${refundAtSql('o')} AS refund_at,${openingEndsSql('o')} AS window_ends_at,
     money.issued_at AS invoiced_at,money.amount,money.order_id,money.invoice_id,money.due_on,money.review_since,money.rejected_at,
     d.created_at AS deferred_at,d.metadata->>'refusal' AS refusal,d.changes#>>'{limit_key,to}' AS limit_key,(d.changes#>>'{limit_used,to}')::int AS limit_used,(d.changes#>>'{limit_agreed,to}')::int AS limit_agreed,
     LEAST(s.cancel_requested_at,gone.confirmed_at) AS ending_since,
@@ -99,11 +101,18 @@ function endingTurn({ created_at }: AgreementRecord, { ending_since, ends_on }: 
   return ending_since && { turn: 'none', next: 'none', reason: 'ending', since: ending_since > created_at ? ending_since : created_at, on: ends_on }
 }
 
-function orderTurn(record: AgreementRecord, facts: Facts): Turn {
+function orderTurn(record: AgreementRecord, facts: Facts, now: Date): Turn {
   const paid = facts.paid_at ?? record.issued_at!, asked = { amount: facts.order_amount, order_id: record.order?.id ?? null, invoice_id: facts.order_invoice_id }
   if (record.order && !['paid', 'not_required'].includes(record.order.payment_state))
     return { turn: 'seller', next: withdrawRefusal(record.order) === null ? 'withdraw' : 'repair_delivery', reason: 'refunded', since: facts.returned_at ?? paid, ...asked }
-  return facts.stalled ? { turn: 'seller', next: 'repair_delivery', reason: 'delivery_stalled', since: paid, ...asked } : { turn: 'system', next: 'deliver', reason: null, since: paid, ...asked }
+  if (!facts.stalled) return { turn: 'system', next: 'deliver', reason: null, since: paid, ...asked }
+  if (facts.opening) {
+    // A deal paid to open a workspace is kept for its window. Its money goes back by itself only when nothing stands in the way, and only then is a day named.
+    if (facts.refund_at) return { turn: 'seller', next: 'repair_delivery', reason: 'setup_delayed', since: paid, on: riyadhDate(facts.refund_at), ...asked }
+    const overdue = facts.window_ends_at !== null && facts.window_ends_at <= now
+    return { turn: 'seller', next: 'repair_delivery', reason: overdue ? 'setup_overdue' : 'setup_delayed', since: overdue ? facts.window_ends_at! : paid, ...asked }
+  }
+  return { turn: 'seller', next: 'repair_delivery', reason: 'delivery_stalled', since: paid, ...asked }
 }
 
 async function scheduledTurn(db: Q, record: AgreementRecord, facts: Facts, now: Date): Promise<Turn> {
@@ -139,7 +148,7 @@ async function flowOf(db: Q, record: AgreementRecord, facts: Facts, book: PriceB
   const first = (facts.retiring || unpaidReturn ? ending : null) ?? moneyTurn(facts, status === 'active' && facts.trial_ends_at ? 'trial' : null)
   if (first) return answer(stage, first)
   const on = status === 'active' && facts.trial_ends_at ? riyadhDate(facts.trial_ends_at) : facts.renews_on
-  if (status === 'issued' && (record.order || !scheduled)) return answer(stage, { on: scheduled ? on : null, ...orderTurn(record, facts) })
+  if (status === 'issued' && (record.order || !scheduled)) return answer(stage, { on: scheduled ? on : null, ...orderTurn(record, facts, now) })
   return answer(stage, ending ?? { on, ...(scheduled ? await scheduledTurn(db, record, facts, now) : activeTurn(record, facts)) })
 }
 
@@ -153,8 +162,11 @@ export async function agreementFlows(db: Q, records: AgreementRecord[], book: Pr
 }
 
 /** What the tenant is told of the same turn: what it has to do, or that it waits. Nothing of who holds the deal on the vendor's side. */
-export function customerFlow({ turn, next, reason, since, on, amount, order_id, invoice_id, limit }: AgreementFlow): CustomerAgreementFlow {
+export function customerFlow({ turn, next, reason, since, on, amount, order_id, invoice_id, limit }: AgreementFlow, now: Date): CustomerAgreementFlow {
   const told = { since, on, amount, order_id, invoice_id, limit }
+  // The customer is told the day the money goes back only once the setup has taken a day.
+  if (reason === 'setup_overdue') return { turn: 'vendor', next: 'wait', reason, ...told }
+  if (reason === 'setup_delayed') return { turn: 'vendor', next: 'wait', reason, ...told, on: now.getTime() - Date.parse(since) >= OPENING_WARNING_HOURS * 3_600_000 ? on : null }
   if (next === 'pay') return { turn: 'customer', next: 'pay', reason: null, ...told }
   if (next === 'review_transfer') return { turn: 'vendor', next: 'wait', reason: 'under_review', ...told }
   if (next === 'fit_usage') return { turn: 'customer', next, reason: reason === 'deferred' ? 'deferred' : 'above_usage', ...told }

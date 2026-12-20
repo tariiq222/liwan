@@ -84,11 +84,16 @@ suite('fulfillment enqueue retry on scratch PostgreSQL', () => {
     expect(Number(wait)).toBeGreaterThan(59); expect(Number(wait)).toBeLessThanOrEqual(60)
   })
 
-  it('fails the order with one pending credit note after the last transient attempt', async () => {
+  it('keeps a paid order that opens a workspace after the last transient attempt, and refunds it with one pending credit note when its window closes', async () => {
     const s = await seed()
     await pool.query('UPDATE commercial_outbox SET attempts=9 WHERE aggregate_id=$1', [s.order])
     await run()
     expect(await orderState(s.order)).toBe('failed')
+    // Inside the 72 hours from its payment it is not given up: nothing is credited, and the next retry waits for its turn.
+    await recoverPaidFulfillment(pool)
+    expect([await invoiceStatus(s.order), await notes(s.order)]).toEqual(['paid', []])
+    await pool.query("UPDATE invoices SET paid_at=now()-interval '73 hours' WHERE order_id=$1", [s.order])
+    await pool.query("UPDATE orders SET fulfillment_state='failed',fulfillment_retry_at=now()-interval '1 minute' WHERE id=$1", [s.order])
     await recoverPaidFulfillment(pool)
     expect(await invoiceStatus(s.order)).toBe('credit_pending')
     expect(await notes(s.order)).toEqual([{ status: 'pending' }])

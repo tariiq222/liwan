@@ -63,7 +63,7 @@
           "title": "Your transfer is under review",
           "text": "We received your transfer and are reviewing it. Nothing is needed from you now."
         },
-        "preparing": {
+        "setup_overdue": {"title": "Your workspace is not set up yet", "text": "We could not finish setting up your workspace in the expected time. Our team is working on it and will contact you about your payment."}, "setup_delayed": {"title": "Your workspace setup is taking longer", "text": "Setting up your workspace is taking longer than usual. Our team is working on it and will contact you, and your payment is safe.", "textOn": "Setting up your workspace is taking longer than usual. Our team is working on it, and your payment is safe. If it is not finished before {date}, we return the full amount to you that day."}, "preparing": {
           "title": "We are preparing your agreement",
           "text": "We received your payment and are preparing your workspace. Nothing is needed from you now.",
           "textTrial": "We are preparing your workspace so your trial can start. You do not need to do anything now.",

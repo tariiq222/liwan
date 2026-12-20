@@ -20,7 +20,8 @@ const day = computed(() => {
 /** When a waiting agreement starts: on the renewal day, or once its invoice is paid, which names no day. */
 const starts = computed(() => {
   const { next, reason, on } = flow.value
-  if (!props.waiting || reason === 'ending' || reason === 'refunded') return null
+  // A setup that takes longer starts once it is done: its date is the day the money goes back, not a start.
+  if (!props.waiting || reason === 'ending' || reason === 'refunded' || reason === 'setup_delayed' || reason === 'setup_overdue') return null
   if (next === 'pay' || reason === 'under_review') return t('subscription.agreement.startsAfterPayment')
   return on ? t('subscription.agreement.startsOnRenewal', { date: riyadhDayText(on) }) : null
 })

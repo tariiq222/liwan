@@ -201,6 +201,8 @@
         "suspension_undelivered": "The suspension has not reached the workspace. Delivery retries continue.",
         "resume_undelivered": "The resume has not reached the workspace: the subscription is active and the workspace is still stopped. Delivery retries continue.",
         "stalled_failed": "Activation failed and needs you",
+        "setup_delayed": "A customer paid and its workspace is not set up. The money goes back by itself on {operation}",
+        "setup_delayed_held": "A customer paid and its workspace is not set up, and the money does not go back by itself. Contact the customer",
         "stalled_waiting": "Activation stalled for {duration}",
         "onboarding_needs_intervention": "The workspace onboarding is quarantined ({operation}) and will not complete by itself: repair the shared runtime, then retry the preparation",
         "invitation_failed": "The admin invitation could not be delivered after several attempts: nobody can open the workspace yet",
@@ -243,6 +245,7 @@
         "suspension_undelivered": "Open the subscription",
         "resume_undelivered": "Open the subscription",
         "stalled_activation": "Open the workspace",
+        "setup_delayed": "Open the subscription",
         "onboarding_needs_intervention": "Open the workspace",
         "invitation_failed": "Re-issue the invitation",
         "bank_transfer_claimed": "Open the invoice",
@@ -1162,7 +1165,7 @@
         "payTrial": "pay the first invoice after the trial, due on {date}",
         "payAgain": "pay again after the transfer was rejected, due on {date}",
         "reviewTransfer": "review the bank transfer",
-        "repairDelivery": "fix the stalled workspace setup",
+        "repairDelivery": "fix the stalled workspace setup", "repairSetup": "fix the workspace setup before {date}, or the money goes back to the customer by itself", "repairSetupHeld": "fix the workspace setup and contact the customer. The money does not go back by itself", "repairSetupOverdue": "the setup window passed with no automatic refund. Contact the customer and decide",
         "repairRefunded": "check the workspace, the money went back after the deal began to apply",
         "withdrawRefunded": "withdraw the deal, the money went back to the customer",
         "withdrawRefused": "withdraw the agreement, the workspace refused it",
@@ -1343,6 +1346,7 @@
           "action": "Apply the change",
           "done": "The change has been sent to be applied."
         },
+        "refund": {"action": "Refund now", "title": "Refund this deal now?", "hint": "The customer's workspace was not set up. The full amount goes back as it would at the end of the window, and the deal is withdrawn. This cannot be undone.", "done": "The refund was requested and the deal withdrawn."},
         "withdraw": {
           "title": "Withdraw the agreement?",
           "hint": "Its unpaid invoice is cancelled and it never takes effect. You can write a new deal afterwards.",
