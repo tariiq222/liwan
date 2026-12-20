@@ -281,8 +281,11 @@ class TrustRuleTests(unittest.TestCase):
             bad = dict(good, **{'/srv/s/backups': (self.DIR, owner)})
             with self.assertRaises(gate.Refusal):
                 gate.check_state_dir('/srv/s', 700, self.fs(bad))
-        # restore-registry: a real directory owned by the gate's account, group-writable for the worker (see RestoreRegistryTests)
-        gate.check_state_dir('/srv/s', 700, self.fs(dict(good, **{'/srv/s/restore-registry': (stat.S_IFDIR | 0o775, 700)})))
+        # restore-registry and demo-registry: real directories owned by the gate's account, group-writable for the worker (see RestoreRegistryTests)
+        gate.check_state_dir('/srv/s', 700, self.fs(dict(good, **{
+            '/srv/s/restore-registry': (stat.S_IFDIR | 0o775, 700),
+            '/srv/s/demo-registry': (stat.S_IFDIR | 0o775, 700),
+        })))
 
     def test_the_network_scope_trusts_only_the_state_directory_it_uses(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -299,7 +302,8 @@ class TrustRuleTests(unittest.TestCase):
             for part in (directory, os.path.dirname(directory)):
                 entries[part] = (self.DIR, 0)
             env = {gate.CONFIG_ENV: config}
-            hidden = dict(entries, **{'/srv/s/credentials': (stat.S_IFDIR, 0), '/srv/s/restore-registry': (stat.S_IFDIR, 0)})  # an inaccessible node: root-owned, mode 0
+            hidden = dict(entries, **{'/srv/s/credentials': (stat.S_IFDIR, 0), '/srv/s/restore-registry': (stat.S_IFDIR, 0),
+                                      '/srv/s/demo-registry': (stat.S_IFDIR, 0)})  # inaccessible nodes: root-owned, mode 0
             ancestors = {}
             current = os.path.dirname(config)
             while current != '/':
@@ -334,26 +338,31 @@ class TrustRuleTests(unittest.TestCase):
 
 
 class RestoreRegistryTests(unittest.TestCase):
-    """restore-registry is bind-mounted into containers; the worker must not be able to swap it for a link."""
+    """restore-registry and demo-registry are bind-mounted into containers; the worker must not be able to swap either for a link."""
+    NAMES = ('restore-registry', 'demo-registry')
 
-    def check(self, kind, mode, owner):
+    def check(self, name, kind, mode, owner):
         chain = {'/': (stat.S_IFDIR, 0), '/srv': (stat.S_IFDIR, 0), '/srv/s': (stat.S_IFDIR | 0o3770, 0),
-                 '/srv/s/restore-registry': (kind | mode, owner)}
+                 '/srv/s/' + name: (kind | mode, owner)}
         gate.check_state_dir('/srv/s', 700, lambda path: stat_of(*chain[path]) if path in chain else (_ for _ in ()).throw(FileNotFoundError(path)))
 
     def test_a_real_directory_of_the_gate_account_is_accepted(self):
-        self.check(stat.S_IFDIR, 0o775, 700)
-        self.check(stat.S_IFDIR, 0o770, 700)
+        for name in self.NAMES:
+            with self.subTest(name=name):
+                self.check(name, stat.S_IFDIR, 0o775, 700)
+                self.check(name, stat.S_IFDIR, 0o770, 700)
 
     def test_a_symlink_a_file_or_a_directory_the_worker_owns_is_refused(self):
-        for kind, owner in ((stat.S_IFLNK, 700), (stat.S_IFREG, 700), (stat.S_IFDIR, 999)):
-            with self.subTest(kind=kind, owner=owner), self.assertRaises(gate.Refusal) as caught:
-                self.check(kind, 0o775, owner)
-            self.assertEqual('runtime_untrusted', caught.exception.code)
+        for name in self.NAMES:
+            for kind, owner in ((stat.S_IFLNK, 700), (stat.S_IFREG, 700), (stat.S_IFDIR, 999)):
+                with self.subTest(name=name, kind=kind, owner=owner), self.assertRaises(gate.Refusal) as caught:
+                    self.check(name, kind, 0o775, owner)
+                self.assertEqual('runtime_untrusted', caught.exception.code)
 
     def test_a_directory_writable_by_other_is_refused(self):
-        with self.assertRaises(gate.Refusal):
-            self.check(stat.S_IFDIR, 0o777, 700)
+        for name in self.NAMES:
+            with self.subTest(name=name), self.assertRaises(gate.Refusal):
+                self.check(name, stat.S_IFDIR, 0o777, 700)
 
 
 class EffectSubdirectoryModeTests(unittest.TestCase):
@@ -923,7 +932,11 @@ class DeletionArmedTests(GateCase):
 
 class DestructiveClassificationTests(GateCase):
     """Every effect and every operation is classified on purpose: the destructive set is what is left after the listed safe ones."""
-    NOT_A_DELETION = {'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_deletion_arm_effect'}
+    # `demo_effect` stays separate from `tenant_drop_effect`'s 72h deletion ledger and `LIWAN_TENANT_DELETION_ENABLED`:
+    # its schema regex-locks every request to `^liwan_demo_[a-f0-9]{12}$` (impossible to name a customer tenant) and
+    # `drop` additionally verifies `liwan_tenant_profile.is_demo = true` as the non-superuser `odoo` role before dropping.
+    NOT_A_DELETION = {'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect',
+                      'tenant_status_effect', 'tenant_deletion_arm_effect', 'demo_effect'}
 
     def test_every_effect_the_gate_serves_is_classified_exactly_once(self):
         classes = [set(gate.ALWAYS_DESTRUCTIVE), set(gate.SAFE_OPERATIONS), self.NOT_A_DELETION]
@@ -1162,6 +1175,30 @@ def arm_request(**over):
     return request
 
 
+DEMO_HEX = '0123456789ab'
+DEMO_DB = f'liwan_demo_{DEMO_HEX}'
+DEMO_HOST = f'demo-{DEMO_HEX}.example.test'
+DEMO_EXPIRY = '2026-12-22T01:00:00Z'
+
+
+def demo_clone_request(**over):
+    request = {'action': 'clone', 'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': DEMO_EXPIRY}
+    request.update(over)
+    return request
+
+
+def demo_rotate_request(**over):
+    return {'action': 'rotate_credentials', 'database': DEMO_DB, **over}
+
+
+def demo_extend_request(**over):
+    return {'action': 'extend', 'database': DEMO_DB, 'expires_at': DEMO_EXPIRY, **over}
+
+
+def demo_drop_request(**over):
+    return {'action': 'drop', 'database': DEMO_DB, **over}
+
+
 def at(request, path, value):
     """A deep copy of the request with the value at `path` replaced (a key of None removes it)."""
     copy = json.loads(json.dumps(request))
@@ -1221,6 +1258,14 @@ IDENTIFIER_FIELDS = [
         ('tenantId',), ('requestId',), ('operation',), ('schemaVersion',), ('controlTenantId',), ('database',), ('offsitePrefix',))
 ] + [
     ('tenant_deletion_arm_effect', lambda: arm_request(operation='disarm'), path) for path in (('tenantId',), ('requestId',), ('operation',), ('schemaVersion',))
+] + [
+    ('demo_effect', demo_clone_request, path) for path in (('action',), ('database',), ('host',), ('expires_at',))
+] + [
+    ('demo_effect', demo_rotate_request, path) for path in (('action',), ('database',))
+] + [
+    ('demo_effect', demo_extend_request, path) for path in (('action',), ('database',), ('expires_at',))
+] + [
+    ('demo_effect', demo_drop_request, path) for path in (('action',), ('database',))
 ]
 
 VALID = [
@@ -1260,6 +1305,12 @@ VALID = [
     ('tenant_deletion_arm_effect', arm_request()),
     ('tenant_deletion_arm_effect', arm_request(operation='status')),
     ('tenant_deletion_arm_effect', arm_request(operation='disarm')),
+    ('demo_effect', demo_clone_request()),
+    ('demo_effect', demo_clone_request(login='visitor@company.sa', admin_name='أحمد', company_name='شركة المدار')),
+    ('demo_effect', demo_clone_request(expires_at='2026-12-22T01:00:00.123456Z')),
+    ('demo_effect', demo_rotate_request()),
+    ('demo_effect', demo_extend_request()),
+    ('demo_effect', demo_drop_request()),
 ]
 
 
@@ -1329,7 +1380,8 @@ class RequestSchemaTests(unittest.TestCase):
                               ('subscription_effect', subscription_request), ('admin_password_effect', password_request),
                               ('tenant_status_effect', status_request), ('tenant_drop_effect', drop_request),
                               ('tenant_storage_effect', storage_request), ('tenant_telephony_effect', telephony_purge_request),
-                              ('tenant_offsite_purge_effect', offsite_request)):
+                              ('tenant_offsite_purge_effect', offsite_request),
+                              ('demo_effect', demo_clone_request), ('demo_effect', demo_drop_request)):
             with self.subTest(effect=effect):
                 self.refuses(effect, {**build(), 'extra': 1})
                 self.refuses(effect, {**build(), 'config': {}})
@@ -1352,7 +1404,11 @@ class RequestSchemaTests(unittest.TestCase):
                                     ('tenant_telephony_effect', telephony_purge_request, ('database',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('tenantId',)),
                                     ('tenant_offsite_purge_effect', offsite_request, ('requestId',)),
-                                    ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',))):
+                                    ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',)),
+                                    ('demo_effect', demo_clone_request, ('host',)),
+                                    ('demo_effect', demo_clone_request, ('expires_at',)),
+                                    ('demo_effect', demo_extend_request, ('expires_at',)),
+                                    ('demo_effect', demo_drop_request, ('database',))):
             with self.subTest(effect=effect, path=path):
                 self.refuses(effect, at(build(), path, DELETE))
         reconfigure = subscription_request()
@@ -1400,7 +1456,15 @@ class RequestSchemaTests(unittest.TestCase):
                 ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), True),
                 ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), 1.5),
                 ('tenant_offsite_purge_effect', offsite_request, ('dryRun',), 'false'),
-                ('tenant_offsite_purge_effect', offsite_request, ('action',), 'drop')):
+                ('tenant_offsite_purge_effect', offsite_request, ('action',), 'drop'),
+                ('demo_effect', demo_clone_request, ('action',), 'wipe'),
+                ('demo_effect', demo_clone_request, ('database',), SCRATCH),
+                ('demo_effect', demo_clone_request, ('host',), 'demo-fedcba987654.example.test'),
+                ('demo_effect', demo_clone_request, ('expires_at',), '2026-02-31T00:00:00Z'),
+                ('demo_effect', demo_clone_request, ('login',), 'not-an-email'),
+                ('demo_effect', demo_clone_request, ('admin_name',), '   '),
+                ('demo_effect', demo_drop_request, ('database',), 'liwan_acme'),
+                ('demo_effect', demo_drop_request, ('database',), 'liwan_demo_template_' + 'a' * 16 + '_' + 'b' * 16)):
             with self.subTest(effect=effect, path=path, value=value):
                 self.refuses(effect, at(build(), path, value))
         self.refuses('odoo_effect', [])
@@ -1492,6 +1556,19 @@ class RequestSchemaTests(unittest.TestCase):
         self.refuses('odoo_backup', at(backup_request(), ('job', 'operation'), 'provision'))
         self.refuses('odoo_backup', {**backup_request(), 'commercial': restore_request()['commercial']})
 
+    def test_demo_effect_schema_enforces_regex_lock_hex_match_and_no_input_secrets(self):
+        for bad_db in (SCRATCH, 'liwan_acme', 'postgres', 'liwan_demo_' + 'a' * 11, 'liwan_demo_' + 'A' * 12,
+                       'liwan_demo_template_' + 'a' * 16 + '_' + 'b' * 16):
+            self.refuses('demo_effect', demo_drop_request(database=bad_db))
+            self.refuses('demo_effect', demo_rotate_request(database=bad_db))
+        self.refuses('demo_effect', demo_clone_request(host='demo-fedcba987654.example.test'))
+        self.refuses('demo_effect', demo_clone_request(host=f'demo-{DEMO_HEX}.localhost'))
+        self.refuses('demo_effect', demo_clone_request(password='not-allowed'))
+        self.refuses('demo_effect', demo_clone_request(device_token='not-allowed'))
+        self.refuses('demo_effect', demo_rotate_request(host=DEMO_HOST))
+        self.refuses('demo_effect', demo_drop_request(expires_at=DEMO_EXPIRY))
+        self.refuses('demo_effect', demo_extend_request(expires_at='2026-12-22T01:00:00+00:00'))
+
 
 class GateRequestSchemaTests(GateCase):
     """The schema runs inside the gate, after the head and before the deletion switch, the config and the start of the effect."""
@@ -1529,10 +1606,19 @@ class GateRequestSchemaTests(GateCase):
         conn.send({'proceed': True})
         conn.finish()
 
+    def test_demo_effect_runs_in_local_scope_without_deletion_flag_and_is_refused_in_network_scope(self):
+        conn = self.connect({'effect': 'demo_effect'}, demo_drop_request(), validator=schema.validate, scope=gate.LOCAL_SCOPE)
+        message = conn.read_line()
+        self.assertEqual(demo_drop_request()['database'], message['request']['database'])
+        conn.send({'proceed': True})
+        conn.finish()
+        lines, code = self.converse({'effect': 'demo_effect'}, demo_drop_request(), validator=schema.validate, scope=gate.NETWORK_SCOPE)
+        self.assertEqual(([{'error_code': 'effect_scope_refused'}, {'exit': 2}], 2), (lines, code))
+
 
 class EntryPointTests(unittest.TestCase):
     def test_effect_map_is_exactly_the_registered_modules(self):
-        self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'odoo_backup', 'odoo_effect', 'subscription_effect',
+        self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'demo_effect', 'odoo_backup', 'odoo_effect', 'subscription_effect',
                                                 'tenant_deletion_arm_effect', 'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
                                                 'tenant_storage_effect', 'tenant_telephony_effect'])
         for name, module in gate.EFFECTS.items():

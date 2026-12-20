@@ -113,18 +113,20 @@ class ScriptTests(unittest.TestCase):
         compile(script, 'identity', 'exec')
         self.assertIn('parameters.init(force=True)', script)
         self.assertIn('["database.secret", "database.uuid"]', script)
-        self.assertIn('[["discuss.channel", "uuid"]]', script)
+        self.assertIn('[["discuss.channel", "uuid"], ["calendar.attendee", "access_token"]]', script)
         self.assertIn('env[model].default_get([field])[field]', script)
         self.assertNotIn('cr.execute', script)  # no SQL on an Odoo table
         self.assertLess(script.index('assert all(fresh) and all(new != old'), script.index('env.cr.commit()'))
         self.assertTrue(script.rstrip().endswith('raise SystemExit(1)'))
 
-    def run_identity(self, regenerate, channels=('template-channel',), fresh_token='own-channel'):
+    def run_identity(self, regenerate, channels=('template-channel',), fresh_token='own-channel',
+                     attendees=None, fresh_attendee_token='own-attendee'):
         """The script against a stand-in for `env`: `init(force=True)` either replaces the values or leaves them, and
-        a discuss channel's default token is ``fresh_token``."""
+        record tokens get their default values."""
         values = {'database.secret': 'template-secret', 'database.uuid': 'template-uuid'}
         events = []
         self.channels = [{'uuid': token} for token in channels or ()]
+        self.attendees = [{'access_token': token} for token in attendees or ()]
 
         class Parameters:
             def get_param(self, key):
@@ -134,9 +136,11 @@ class ScriptTests(unittest.TestCase):
                 if force and regenerate:
                     values.update({'database.secret': 'own-secret', 'database.uuid': 'own-uuid'})
 
-        class Channels:
-            def __init__(self, records):
+        class TokenModel:
+            def __init__(self, records, field, default_value):
                 self.records = records
+                self.field = field
+                self.default_value = default_value
 
             def with_context(self, active_test):
                 return self
@@ -145,9 +149,13 @@ class ScriptTests(unittest.TestCase):
                 return self.records
 
             def default_get(self, fields):
-                return {'uuid': fresh_token}
+                return {self.field: self.default_value}
 
-        models = {'ir.config_parameter': Parameters(), **({'discuss.channel': Channels(self.channels)} if channels is not None else {})}
+        models = {'ir.config_parameter': Parameters()}
+        if channels is not None:
+            models['discuss.channel'] = TokenModel(self.channels, 'uuid', fresh_token)
+        if attendees is not None:
+            models['calendar.attendee'] = TokenModel(self.attendees, 'access_token', fresh_attendee_token)
         cursor = type('Cursor', (), {'commit': lambda self: events.append('commit'), 'rollback': lambda self: events.append('rollback')})()
         env = type('Env', (), {'cr': cursor, 'flush_all': lambda self: None, '__getitem__': lambda self, name: models[name],
                                '__contains__': lambda self, name: name in models})()
@@ -161,10 +169,19 @@ class ScriptTests(unittest.TestCase):
         return output.getvalue(), events, ended
 
     def test_a_copy_that_got_new_values_commits_and_reports_them(self):
-        output, events, ended = self.run_identity(regenerate=True)
+        output, events, ended = self.run_identity(regenerate=True, attendees=('template-attendee',))
         tenant_template.require_identity(output)
         self.assertEqual((events, ended), (['commit'], False))
         self.assertEqual(self.channels, [{'uuid': 'own-channel'}])
+        self.assertEqual(self.attendees, [{'access_token': 'own-attendee'}])
+
+    def test_a_calendar_attendee_token_that_stayed_refuses_the_copy(self):
+        output, events, ended = self.run_identity(
+            regenerate=True, attendees=('template-attendee',), fresh_attendee_token='template-attendee',
+        )
+        self.assertEqual((events, ended), (['rollback'], True))
+        with self.assertRaisesRegex(TemplateError, '^tenant_identity_unverified$'):
+            tenant_template.require_identity(output)
 
     def test_a_module_set_without_discuss_still_gets_its_identity(self):
         output, events, ended = self.run_identity(regenerate=True, channels=None)
@@ -258,7 +275,10 @@ class SealGuardTests(unittest.TestCase):
 
     def test_the_lists_are_exactly_these(self):
         self.assertEqual(tenant_template.IDENTITY_PARAMETERS, ('database.secret', 'database.uuid'))
-        self.assertEqual(tenant_template.IDENTITY_RECORD_TOKENS, (('discuss.channel', 'uuid'),))
+        self.assertEqual(
+            tenant_template.IDENTITY_RECORD_TOKENS,
+            (('discuss.channel', 'uuid'), ('calendar.attendee', 'access_token')),
+        )
         self.assertEqual(tenant_template.NON_SECRET_PARAMETERS, ())
         self.assertEqual(tenant_template.SECRET_PARAMETER_PATTERN, 'secret|token|key|uuid')
 
@@ -287,6 +307,7 @@ class SealGuardTests(unittest.TestCase):
     def test_a_listed_token_and_values_that_are_not_random_pass(self):
         output = self.check({
             'discuss.channel': Model([Field('uuid', random_default()), Field('name', lambda model: 'general')], filled=['uuid', 'name']),
+            'calendar.attendee': Model([Field('access_token', random_default())], filled=['access_token']),
             'x.empty': Model([Field('token', random_default())]),  # a random default no installed record used
             'x.computed': Model([Field('token', random_default(), compute='_compute'), Field('link', random_default(), related='a.b'),
                                  Field('parent', random_default(), inherited=True), Field('memory', random_default(), store=False),
