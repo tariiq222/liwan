@@ -585,6 +585,14 @@ async function handle(req, res) {
     ]
     return json(res, 200, { items, total: items.length, agents: [{ ...PMO_AGENT, memory: AI_AGENT_SETTINGS.pmo.memory }], limits: { tool_calls_per_run: 8, messages_monthly: 500, messages_used: AI_AUDIT.filter(a => a.kind === 'message').length, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: true, read_only: null, output_tokens_per_run: null, input_tokens_per_run: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null } }, blocked_fields: [] })
   }
+  // The sentence Odoo builds for a draft from the caller's own input (never the model's text); a read has no preview.
+  if (method === 'POST' && path === '/api/v1/ai/tools/preview') {
+    let body = {}
+    try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+    if (body.tool !== 'pmo.draft_project') return json(res, 404, { code: 'not_found', message: 'no such tool' })
+    const name = body.input?.name
+    return json(res, 200, { summary: { ar: `مسودة مشروع باسم «${name}»، وفيها: معايير النجاح، هدف واحد`, en: `Project draft named "${name}", with: success criteria, 1 objective` } })
+  }
   // The AI settings of the tenant (ai.settings.manage): provider mode, the AI acknowledgement and this month's use.
   if (path === '/api/v1/ai/settings' || path === '/api/v1/ai/consent' || path === '/api/v1/ai/consent/revoke') {
     let body = {}

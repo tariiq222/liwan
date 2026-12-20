@@ -39,7 +39,10 @@ class TestAiUseCapability(AiProbe, LiwanApiCase):
 
     def test_routes_answer_forbidden_without_ai_use(self):
         self.authenticate('ai_no_use', 'ai_no_use_pass_123')
-        for method, path, body in (('GET', '/api/v1/ai/tools', None), ('POST', '/api/v1/ai/audit', MESSAGE)):
+        preview = {'tool': 'probe.rename_thing', 'input': {'thing_id': 1, 'name': 'x'}}
+        for method, path, body in (
+            ('GET', '/api/v1/ai/tools', None), ('POST', '/api/v1/ai/tools/preview', preview), ('POST', '/api/v1/ai/audit', MESSAGE),
+        ):
             response = self.api(method, path, body)
             self.assertEqual(response.status_code, 403, path)
             self.assertEqual(response.json()['code'], 'forbidden', path)

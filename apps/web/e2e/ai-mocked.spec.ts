@@ -33,7 +33,7 @@ test.describe('Liwan AI on the mock stack', () => {
   test('answers a read question with record cards and audits the message and the read', async ({ page }) => {
     const before = (await allAudit(page)).length
     await ask(page, 'وش مهامي؟')
-    await expect(page.getByText('سأقرأ مهامك')).toBeVisible()
+    await expect(page.getByText('قراءة من النظام: يعرض مهامي')).toBeVisible()
     await expect(page.getByText(/عندك \d+ مهمة/)).toBeVisible()
     await expect(page.getByTestId('ai-record').first().getByRole('link')).toBeVisible()
     await expect(page).toHaveURL(/\/ai\?run=r_/)
@@ -48,7 +48,7 @@ test.describe('Liwan AI on the mock stack', () => {
   test('a project request opens the real create page prefilled and needs the attestation', async ({ page }) => {
     const before = (await allAudit(page)).length
     await ask(page, 'سوّ لي مشروع للبوابة')
-    await expect(page.getByTestId('ai-draft')).toContainText('سأجهّز مسودة مشروع')
+    await expect(page.getByTestId('ai-draft')).toContainText('مسودة مشروع باسم «بوابة إرادة»، وفيها: معايير النجاح، هدف واحد')
     // The page adds ?run= to the URL once the stream has ended: wait for it before reading the id.
     await expect(page).toHaveURL(/\/ai\?run=r_/)
     const runId = runIdOf(page)

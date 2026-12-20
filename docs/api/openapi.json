@@ -2978,12 +2978,6 @@
                   "ok": {
                     "type": "boolean"
                   },
-                  "summary_ar": {
-                    "type": "string"
-                  },
-                  "summary_en": {
-                    "type": "string"
-                  },
                   "tool": {
                     "type": "string"
                   }
@@ -2992,9 +2986,7 @@
                   "call_id",
                   "tool",
                   "kind",
-                  "ok",
-                  "summary_ar",
-                  "summary_en"
+                  "ok"
                 ],
                 "type": "object"
               },
@@ -4224,6 +4216,18 @@
                   "requires_approval": {
                     "type": "boolean"
                   },
+                  "summary_ar": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "summary_en": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "tool": {
                     "type": "string"
                   }
@@ -4234,7 +4238,9 @@
                   "kind",
                   "input",
                   "agent",
-                  "requires_approval"
+                  "requires_approval",
+                  "summary_ar",
+                  "summary_en"
                 ],
                 "type": "object"
               },
@@ -5023,6 +5029,34 @@
           "off"
         ],
         "type": "string"
+      },
+      "AiToolPreviewResponseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "summary": {
+            "additionalProperties": false,
+            "properties": {
+              "ar": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "en": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "ar",
+              "en"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "type": "object"
       },
       "AiToolRequestSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -162809,6 +162843,46 @@
           ],
           "feature_operation": "read",
           "handler": "list_tools",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/ai/tools/preview": {
+      "post": {
+        "operationId": "liwan_ai.AiController.preview_tool.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The sentence of the confirmation card for one call of a write or draft tool the caller is offered.",
+        "tags": [
+          "liwan_ai"
+        ],
+        "x-liwan": {
+          "addon": "liwan_ai",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "AiController",
+          "feature_keys": [
+            "ai.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "preview_tool",
           "readonly": true,
           "route_type": "json2"
         }

@@ -64,14 +64,17 @@
       "jumpLatest": "الانتقال لأحدث رد"
     },
     "tool": {
-      "reading": "قرأ: {summary}",
-      "denied": "لم يُسمح بـ: {summary}",
-      "failed": "تعذّر: {summary}",
-      "stalled": "توقّف: {summary}",
+      "reading": "قراءة من النظام: {summary}",
+      "denied": "لم تُسمح هذه القراءة: {summary}",
+      "failed": "تعذّرت هذه القراءة: {summary}",
+      "stalled": "توقّفت هذه القراءة: {summary}",
+      "unavailable": "قراءة لم تعد متاحة لك",
       "retry": "أعد المحاولة"
     },
     "confirm": {
       "title": "يحتاج تأكيدك",
+      "read": "أريد تشغيل هذه القراءة: {summary}",
+      "unavailable": "تعذّر عرض تفاصيل هذا الإجراء. حدّث الصفحة قبل الموافقة.",
       "approve": "نفّذ",
       "reject": "لا تنفّذ",
       "approved": "نُفّذ بعد تأكيدك",

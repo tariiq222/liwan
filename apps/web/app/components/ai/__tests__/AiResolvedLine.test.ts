@@ -38,6 +38,12 @@ describe('AiResolvedLine', () => {
     expect(html).toContain('سأنجز المهمة — أُلغي')
   })
 
+  it('names only the outcome when the call could not be described', async () => {
+    const html = await renderLine('rejected', { summary: null as unknown as string })
+    expect(html).toContain('>أُلغي<')
+    expect(html).not.toContain('—')
+  })
+
   it('passes the caller test id to its root', async () => {
     expect(await renderLine('approved', { 'data-testid': 'ai-draft' })).toContain('data-testid="ai-draft"')
   })

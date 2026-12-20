@@ -33,7 +33,7 @@ from liwan_ai_service.history_view import conversation, model_history, recent_st
 from liwan_ai_service.knowledge import KnowledgeStore
 from liwan_ai_service.memory import MemoryFull, MemoryStore
 from liwan_ai_service.portable_history import portable_history
-from liwan_ai_service.prompts import frame_record_text, system_prompt, tool_summary
+from liwan_ai_service.prompts import frame_record_text, system_prompt
 from liwan_ai_service.router import DEFAULT_CAPABILITY, ROUTE_TIMEOUT_SECONDS, parse_capability, route_messages
 from liwan_ai_service.routing import RunModels
 from liwan_ai_service.summary import (
@@ -617,8 +617,6 @@ def build_graph(checkpointer):
             "agent": current,
             "requires_approval": tool.requires_approval or tool.kind != "read",
             "input": tool_input,
-            "summary_ar": tool_summary(tool, first["args"], "ar"),
-            "summary_en": tool_summary(tool, first["args"], "en"),
         }
         result = ToolResult.model_validate(interrupt(payload))
         # A successful result reaches the model as its bare data; a failure keeps the {ok, error|decision} envelope.

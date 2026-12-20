@@ -11,6 +11,7 @@ import { isBlockingLimit } from '../../../composables/useAiRun'
 
 const file = resolve(import.meta.dirname, '../AiSheet.vue')
 const marker = (tag: string, attrName: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h(tag, { [attrName]: '', 'data-compact': attrs.compact === undefined ? undefined : 'true' }, slots.default?.()) })
+const card = (attrName: string) => Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', { [attrName]: '', 'data-summary': attrs.summary === null ? 'null' : String(attrs.summary), 'data-read': String(attrs.read) }) })
 const NuxtLink = Vue.defineComponent({ inheritAttrs: false, props: { to: { type: String, default: '' } }, setup: (props, { attrs, slots }) => () => Vue.h('a', { ...attrs, href: props.to }, slots.default?.()) })
 const stubs = {
   ...DEFAULT_STUBS, NuxtLink,
@@ -49,9 +50,9 @@ async function render({ rows = [], pending = false, failed = false, hidden = fal
     modules: {
       '@/components/ai/AiAvatar.vue': { __esModule: true, default: marker('i', 'data-avatar') },
       '@/components/ai/AiComposer.vue': { __esModule: true, default: marker('form', 'data-composer') },
-      '@/components/ai/AiConfirmCard.vue': { __esModule: true, default: marker('div', 'data-confirm') },
+      '@/components/ai/AiConfirmCard.vue': { __esModule: true, default: card('data-confirm') },
       '@/components/ai/AiCopyButton.vue': { __esModule: true, default: marker('b', 'data-copy') },
-      '@/components/ai/AiDraftCard.vue': { __esModule: true, default: marker('div', 'data-draft') },
+      '@/components/ai/AiDraftCard.vue': { __esModule: true, default: card('data-draft') },
       '@/components/ai/AiLimitNotice.vue': { __esModule: true, default: marker('div', 'data-limit') },
       '@/components/ai/AiMessage.vue': { __esModule: true, default: Vue.defineComponent({ props: ['role', 'text', 'compact'], setup: (props, { slots }) => () => Vue.h('article', { 'data-role': props.role, 'data-compact': props.compact === undefined ? undefined : 'true' }, [props.text, slots.footer?.()]) }) },
       '@/components/ai/AiRecordCards.vue': { __esModule: true, default: marker('div', 'data-records') },
@@ -184,11 +185,22 @@ describe('AiSheet conversation', () => {
     const { html } = await render({ items: [
       { kind: 'user', text: 'س' },
       { kind: 'assistant', text: 'ج', records: [{ type: 'task', id: 1, label: 'م' }], streaming: false },
-      { kind: 'confirm', callId: 'c1', tool: 't', input: {}, summaryAr: 'ا', summaryEn: 'a', state: 'pending' },
+      { kind: 'confirm', callId: 'c1', tool: 't', toolKind: 'write_light', input: {}, summaryAr: 'ا', summaryEn: 'a', state: 'pending' },
       { kind: 'draft', callId: 'c2', tool: 't', payload: {}, summaryAr: 'ا', summaryEn: 'a', state: 'pending' },
     ] })
     for (const part of ['data-role="user"', 'data-role="assistant"', 'data-records', 'data-copy', 'data-confirm', 'data-draft']) expect(html).toContain(part)
     expect(html).toContain('data-compact="true"')
+  })
+
+  it('hands each card the sentence Odoo built, null when it could not, and whether the approval is of a read', async () => {
+    const { html } = await render({ items: [
+      { kind: 'confirm', callId: 'c1', tool: 't', toolKind: 'read', input: {}, summaryAr: 'يعرض مهامي', summaryEn: 'List my tasks', state: 'pending' },
+      { kind: 'confirm', callId: 'c2', tool: 't', toolKind: 'write_light', input: {}, summaryAr: null, summaryEn: null, state: 'pending' },
+      { kind: 'draft', callId: 'c3', tool: 't', payload: {}, summaryAr: null, summaryEn: null, state: 'pending' },
+    ] })
+    expect(html).toContain('data-confirm data-summary="يعرض مهامي" data-read="true"')
+    expect(html).toContain('data-confirm data-summary="null" data-read="false"')
+    expect(html).toContain('data-draft data-summary="null"')
   })
 
   it('follows the shared conversation, and reloads a peer-settled run, only while shown and the assistant is on', async () => {

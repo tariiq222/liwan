@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import re
+import unicodedata
 
 from odoo import api, models
 from odoo.exceptions import ValidationError
@@ -44,6 +45,45 @@ PAGE_SCHEMA = {'type': 'integer', 'minimum': 1, 'maximum': 50}
 QUERY_SCHEMA = {'type': 'string', 'maxLength': 120}
 DATE_SCHEMA = {'type': 'string', 'pattern': r'^\d{4}-\d{2}-\d{2}$'}
 EXTERNAL_KINDS = ('write_light', 'draft')
+# A name or value quoted in a confirmation sentence is cut to this many characters, the ellipsis included.
+PREVIEW_TEXT_LIMIT = 80
+# First strong isolate and pop directional isolate: a quoted value keeps its own direction and cannot reorder the sentence.
+ISOLATE_START, ISOLATE_END = '\u2068', '\u2069'
+JOINERS = ('\u200c', '\u200d')  # zero-width non-joiner and joiner: kept between letters, where Persian and Arabic words need them
+# Characters that draw as blank but are letters, marks or symbols to Unicode: Hangul fillers, the braille blank and the
+# combining grapheme joiner. They pass the control and format filter, so they are named here.
+BLANK_FILLERS = frozenset('\u3164\u115f\u1160\uffa0\u2800\u034f')
+# The quotes of the sentences, made harmless inside a quoted value so the value cannot close its own quote.
+QUOTE_LOOKALIKES = str.maketrans({'«': '‹', '»': '›', '"': '″'})
+
+
+def _letter(char):
+    return unicodedata.category(char)[0] in 'LM'
+
+
+def clip_text(text, limit=PREVIEW_TEXT_LIMIT):
+    """``text`` as a confirmation sentence may quote it, or ``''`` when nothing visible is left (the caller then uses a plain
+    wording that names no value).
+
+    It is one line with no control or format characters (the bidi overrides, zero-width spaces and the like), except a
+    zero-width joiner between two letters; the quote characters of the sentences are swapped for look-alikes; it is cut to
+    ``limit`` characters with an ellipsis, counted without the isolate marks that wrap the result.
+    """
+    line = ' '.join(str(text).split())
+    kept = []
+    for index, char in enumerate(line):
+        if char in JOINERS:
+            following = line[index + 1:index + 2]
+            if kept and following and _letter(kept[-1]) and _letter(following):
+                kept.append(char)
+        elif unicodedata.category(char) not in ('Cc', 'Cf') and char not in BLANK_FILLERS:
+            kept.append(char)
+    visible = ' '.join(''.join(kept).translate(QUOTE_LOOKALIKES).split())
+    if not visible:
+        return ''
+    if len(visible) > limit:
+        visible = f'{visible[:limit - 1]}…'
+    return f'{ISOLATE_START}{visible}{ISOLATE_END}'
 
 
 def read_tool(owner, feature_key, name, capability, description, path, properties, query, summary):
@@ -67,6 +107,11 @@ class LiwanAiToolRegistry(models.AbstractModel):
     a name, the capability its route already checks, the route and how the
     model's inputs map onto it, and the whitelist of result fields the model
     may read. A tool outside this registry does not exist for the AI service.
+
+    A write_light or draft tool also declares ``preview``: the name of a ``_liwan_*`` method of this registry, defined in
+    the owning addon, that takes the validated input and returns the ``{'ar', 'en'}`` sentence of the confirmation
+    card. It reads with the caller's own environment (record rules and company apply) and is never serialized; a read
+    tool has none, its card shows its catalog description.
     """
     _name = 'liwan.ai.tool.registry'
     _description = 'LiwanOS AI tool registry'
@@ -97,6 +142,12 @@ class LiwanAiToolRegistry(models.AbstractModel):
         kind = item.get('kind')
         if kind not in TOOL_KINDS:
             self._liwan_ai_error(name, f'kind must be one of {TOOL_KINDS}')
+        preview = item.get('preview')
+        if kind == 'read':
+            if preview is not None:
+                self._liwan_ai_error(name, 'a read tool has no preview')
+        elif not isinstance(preview, str) or not preview.startswith('_liwan_') or not callable(getattr(self, preview, None)):
+            self._liwan_ai_error(name, 'a write_light or draft tool declares preview: a _liwan_ method of this registry')
         schema = item.get('input_schema')
         if not isinstance(schema, dict) or schema.get('type') != 'object' or not isinstance(schema.get('properties'), dict):
             self._liwan_ai_error(name, 'input_schema must be a JSON Schema object with properties')

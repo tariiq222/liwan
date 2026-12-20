@@ -1,4 +1,4 @@
-import { AI_USAGE_BATCH_MAX, AiPolicySchema, AiCompanyNoteListSchema, AiNoteListSchema, AiNoteSchema, AiAgentPatchSchema, AiAgentSettingsSchema, AiAuditRequestSchema, AiKeyPutSchema, AiKnowledgeRebuildSchema, AiMonitoringSchema, AiRetentionPutSchema, AiSettingsPatchSchema, AiSettingsSchema, AiTenantConfigSchema, AiDraftPayloadSchema, AiEventSchema, AiModelCallEventSchema, AiModelUsageEventSchema, AiRunListQuerySchema, AiRunListSchema, AiRunPatchSchema, AiRunStatusSchema, AiStartRequestSchema, AiToolsResponseSchema, AiUsageBatchResponseSchema, AiUsageProbeSchema, AiUsageRecordSchema, AiUsageRowSchema, AiUsageServiceBatchSchema, AiUsageServiceRequestSchema } from '../index'
+import { AI_USAGE_BATCH_MAX, AiPolicySchema, AiCompanyNoteListSchema, AiNoteListSchema, AiNoteSchema, AiAgentPatchSchema, AiAgentSettingsSchema, AiAuditRequestSchema, AiKeyPutSchema, AiKnowledgeRebuildSchema, AiMonitoringSchema, AiRetentionPutSchema, AiSettingsPatchSchema, AiSettingsSchema, AiTenantConfigSchema, AiDraftPayloadSchema, AiEventSchema, AiModelCallEventSchema, AiModelUsageEventSchema, AiRunListQuerySchema, AiRunListSchema, AiRunPatchSchema, AiRunDetailSchema, AiRunStatusSchema, AiStartRequestSchema, AiToolPreviewResponseSchema, AiToolsResponseSchema, AiUsageBatchResponseSchema, AiUsageProbeSchema, AiUsageRecordSchema, AiUsageRowSchema, AiUsageServiceBatchSchema, AiUsageServiceRequestSchema } from '../index'
 
 const READ = {
   name: 'pmo.list_my_tasks', kind: 'read', description: { ar: 'مهامي', en: 'My tasks' },
@@ -71,6 +71,26 @@ describe('LiwanOS AI contracts', () => {
     expect(AiRunStatusSchema.parse({ run_id: 'r_1', status: 'executing', messages: [], pending: null, company: '1', billing: 'tenant_key' }).status).toBe('executing')
     expect(() => AiEventSchema.parse({ event: 'done', data: { status: 'executing' } })).toThrow()
     expect(AiEventSchema.parse({ event: 'done', data: { status: 'waiting_user' } }).event).toBe('done')
+  })
+
+  it('carries the two sentences of a pending call on the run detail only, null when Odoo could not build them', () => {
+    const pending = { call_id: 'c_1', tool: 'pmo.update_task_state', kind: 'write_light', input: { task_id: 7, state: 'done' }, agent: 'pmo', requires_approval: true }
+    const detail = { run_id: 'r_1', status: 'waiting_user', messages: [], mode: 'assistant' }
+    expect(AiRunDetailSchema.parse({ ...detail, pending: { ...pending, summary_ar: 'س', summary_en: 's' } }).pending?.summary_en).toBe('s')
+    expect(AiRunDetailSchema.parse({ ...detail, pending: { ...pending, summary_ar: null, summary_en: null } }).pending?.summary_ar).toBeNull()
+    for (const bad of [pending, { ...pending, summary_ar: 'س' }, { ...pending, summary_ar: undefined, summary_en: undefined }]) expect(AiRunDetailSchema.safeParse({ ...detail, pending: bad }).success).toBe(false)
+    // The service's own status never names a sentence.
+    expect(AiRunStatusSchema.safeParse({ ...detail, mode: undefined, company: '1', billing: 'platform', pending: { ...pending, summary_ar: 'س', summary_en: 's' } }).success).toBe(false)
+  })
+
+  it('parses a tool preview as one sentence in both languages and nothing else', () => {
+    expect(AiToolPreviewResponseSchema.parse({ summary: { ar: 'سأغيّر', en: 'I will change' } }).summary.en).toBe('I will change')
+    for (const bad of [{}, { summary: { ar: 'س' } }, { summary: { ar: '', en: 'x' } }, { summary: { ar: 'س', en: 'x' }, extra: 1 }]) expect(AiToolPreviewResponseSchema.safeParse(bad).success).toBe(false)
+  })
+
+  it('keeps the sentences off a tool result', () => {
+    expect(AiEventSchema.parse({ event: 'tool_result', data: { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: true } }).event).toBe('tool_result')
+    expect(() => AiEventSchema.parse({ event: 'tool_result', data: { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: true, summary_ar: 'س', summary_en: 's' } })).toThrow()
   })
 
   it('parses the run history list and rejects a row that breaks the contract', () => {

@@ -46,9 +46,8 @@ async def test_read_tool_interrupts_with_the_request_payload_and_resumes_to_an_a
     [pending] = await interrupts(graph, "r1")
     assert pending == {
         "call_id": "c_1", "tool": "pmo.list_my_tasks", "kind": "read", "agent": "pmo", "requires_approval": False,
-        "input": {"limit": 5}, "summary_ar": pending["summary_ar"], "summary_en": pending["summary_en"],
+        "input": {"limit": 5},
     }
-    assert pending["summary_ar"].startswith("سأقرأ")
     result = ToolResult(ok=True, data={"items": [{"id": 5, "name": "تقرير"}], "total": 1})
     final = await graph.ainvoke(Command(resume=result.model_dump()), config("r1"))
     assert final["outcome"] == "answer"
