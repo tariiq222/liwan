@@ -128,7 +128,8 @@ suite('live PostgreSQL billing notices', () => {
     expect(await sendBillingNotices(pool, { now: pastDue, mail, returnOrigin })).toBe(1)
     expect(sent[0].subject).toContain('لم تُسدَّد')
     // Grace is 7 days: 3 days before it ends, the warning goes once.
-    const warn = new Date(due.getTime() + 4.5 * 86_400_000)
+    // Noon of the fourth Riyadh day after the due day, whatever hour the invoice fell due: the product counts calendar days.
+    const warn = new Date(Date.parse(`${riyadhDate(due)}T12:00:00+03:00`) + 4 * 86_400_000)
     expect(await sendBillingNotices(pool, { now: warn, mail, returnOrigin })).toBe(1)
     expect(await sendBillingNotices(pool, { now: warn, mail, returnOrigin })).toBe(0)
     expect((await rows('suspension_warning'))).toHaveLength(1)
@@ -146,8 +147,9 @@ suite('live PostgreSQL billing notices', () => {
       const s = await subscription('2026-10-01', p)
       await generateRenewals(pool, { now, returnOrigin })
       const invoice = (await pool.query('SELECT id,due_at FROM invoices WHERE subscription_id=$1 ORDER BY due_at DESC LIMIT 1', [s.id])).rows[0]
-      const at = (days: number) => new Date(invoice.due_at.getTime() + days * DAY)
-      await applyDunning(pool, { now: at(0.01) })
+      // Whole days from noon of the Riyadh day the invoice fell due, so each offset lands on its own calendar day at any hour; dunning runs just past the due time.
+      const at = (days: number) => new Date(Date.parse(`${riyadhDate(invoice.due_at)}T12:00:00+03:00`) + days * DAY)
+      await applyDunning(pool, { now: new Date(invoice.due_at.getTime() + 1000) })
       return { ...s, invoice: invoice.id as string, at }
     }
     const send = (day: Date) => sendBillingNotices(pool, { now: day, mail: mailbox().mail, returnOrigin })
@@ -156,14 +158,14 @@ suite('live PostgreSQL billing notices', () => {
     it.each([0, 1])('still warns 3 days and 1 day before a 7-day grace ends after it is saved as %i', async grace_days => {
       const s = await late()
       await setBillingRules(pool, { grace_days })
-      await send(s.at(3.5)); expect(await warnings()).toBe(0)
-      await send(s.at(4.01)); expect(await warnings()).toBe(1)
-      await send(s.at(6.01)); expect(await warnings()).toBe(2)
+      await send(s.at(3)); expect(await warnings()).toBe(0)
+      await send(s.at(4)); expect(await warnings()).toBe(1)
+      await send(s.at(6)); expect(await warnings()).toBe(2)
     })
     it('does not warn about a one-day grace that was raised after it began', async () => {
       const s = await late(shortGrace)
       await setBillingRules(pool, { grace_days: 30 })
-      await send(s.at(0.02)); expect(await warnings()).toBe(0)
+      await send(s.at(0)); expect(await warnings()).toBe(0)
     })
     it('warns inside the extra days a rejected transfer gave, whatever the setting is now', async () => {
       const s = await late()
@@ -171,8 +173,8 @@ suite('live PostgreSQL billing notices', () => {
       await pool.query("INSERT INTO invoice_due_extensions(invoice_id,due_at,created_by) VALUES($1,$2,'account:902')", [s.invoice, to])
       await pool.query('UPDATE subscriptions SET grace_ends_at=$2,revision=revision+1 WHERE id=$1', [s.id, to])
       await setBillingRules(pool, { grace_days: 0 })
-      await send(s.at(6.01)); expect(await warnings()).toBe(1)
-      await send(s.at(8.01)); expect(await warnings()).toBe(2)
+      await send(s.at(6)); expect(await warnings()).toBe(1)
+      await send(s.at(8)); expect(await warnings()).toBe(2)
     })
     it('measures the grace from the unpaid invoice, not from an older one the review of its transfer holds', async () => {
       process.env.LIWAN_INVOICE_DUE_DAYS = '0'
@@ -183,7 +185,7 @@ suite('live PostgreSQL billing notices', () => {
           VALUES($1,$2,$3,'renewal','issued','SAR',2,10000,0,10000,'2026-08-01','2026-09-01',$4,$4)`, [held, s.customer, s.id, s.at(-20)])
         await pool.query("INSERT INTO payment_receipts(id,customer_id,invoice_id,content,media_type,size_bytes,sha256,uploaded_by) VALUES($1,$2,$3,'x','application/pdf',1,$4,'vendor:8')", [receipt, s.customer, held, 'a'.repeat(64)])
         await pool.query("INSERT INTO bank_transfer_claims(invoice_id,receipt_id,recorded_by,recorded_reference,recorded_value_date,recorded_at) VALUES($1,$2,'vendor:8','TRF-1','2026-09-01',now())", [held, receipt])
-        await send(s.at(0.02)); expect(await warnings()).toBe(0)
+        await send(s.at(0)); expect(await warnings()).toBe(0)
       } finally { delete process.env.LIWAN_INVOICE_DUE_DAYS }
     })
   })
