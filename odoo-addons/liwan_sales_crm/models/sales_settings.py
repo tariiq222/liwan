@@ -2,6 +2,7 @@
 from odoo import api, fields, models
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_sales.models.sales_presets import SECTOR_PRESETS
 
 FEATURE = 'crm.enabled'
 # When an order wins its opportunity: as soon as it is confirmed, or never (the agent wins the opportunity with a package,
@@ -59,4 +60,4 @@ class LiwanSalesSettings(models.Model):
         """Every sector closes an opportunity with a confirmed order, for its untaxed amount."""
         presets = super()._liwan_preset_extras()
         won = {'opportunity_win': 'order_confirmed', 'opportunity_win_amount': 'untaxed'}
-        return {**presets, **{sector: {**presets.get(sector, {}), **won} for sector in ('services', 'trading', 'contracting')}}
+        return {**presets, **{sector: {**presets.get(sector, {}), **won} for sector in SECTOR_PRESETS}}

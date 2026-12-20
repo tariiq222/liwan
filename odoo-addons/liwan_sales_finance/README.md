@@ -150,6 +150,12 @@ present in the settings only while the tenant has Finance; writing either withou
 | `invoice_down_payment` | `allow`, `refuse` | `allow` | Read each time an invoice is made. `refuse`: only `{method: 'order'}` is accepted (422 `down_payment_refused`), `can_down_payment` is false |
 | `invoice_actor` | `owner`, `any_biller` | `owner` | Read each time an invoice is made, on the server and in `can_invoice` and `can_down_payment`. `owner`: the order's salesperson or a holder of `sales.documents.assign`; `any_biller`: any caller who reads the order and holds both capabilities (see Who may do it) |
 
+## Credit hold at delivery
+
+`sale.order._liwan_delivery_hold` refuses a delivery with 422 `credit_limit_hold`, naming no figure and no customer, when
+the finance credit mode of the order's company is `block` and the customer's other debt is above the limit. The rule, its
+locks and the 409 `conflict` of a concurrent admission are owned by `liwan_finance` ("Customer credit limits").
+
 ## `sudo()`
 
 The bridge has one elevated read, `account.move._liwan_ledger` (`self.sudo()`, kind `required` in

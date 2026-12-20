@@ -124,4 +124,4 @@ class SalesFinanceCase(QuotationCase):
 
     @staticmethod
     def today():
-        return fields.Date.context_today(fields.Date)
+        return fields.Date.today()

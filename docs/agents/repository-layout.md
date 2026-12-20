@@ -345,6 +345,13 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   (`stock_managed`); the pin of `inventory_period` to `manual` (the stock closing is never scheduled); and the
   `stock_closing_pending` blocker the year-end and the fiscal lock already ask `liwan.finance.fx.revaluation._liwan_lock_blockers`
   for. It defines no model and holds two documented `sudo()` cases in `models/res_company.py`.
+- `odoo-addons/liwan_inventory_sales` (bridge, rank 5, `auto_install` on `liwan_inventory` and `liwan_sales`) owns whether a
+  confirmed order makes its delivery out of stock (the `delivery_mode` and `goods_invoice_policy_default` settings of
+  `liwan.sales.settings`, with the switch rules and the sector presets), the explicit delivery route
+  (`POST /api/v1/sales/orders/<id>/deliveries`), the `delivery` block of the staff order shape, the `invoice_policy` key of the
+  product, the order source of an Inventory picking and the rule that an order with a done delivery is not cancelled. It answers
+  the delivery hook of `liwan_inventory` per line company and holds the one per-line elevated ledger read (stock's sale-move
+  lookup under posting) and the one count-only read of billing lines, both in the sudo registry. It defines no model.
 - `odoo-addons/liwan_payments_customers` (bridge, rank 5, `auto_install` on the shared services `liwan_payments` and
   `liwan_customers`, which are both rank 3 and may not depend on each other) owns what online payments hold about a
   customer in the privacy export and erase: online orders and their lines (kept), payment transactions (the payer's

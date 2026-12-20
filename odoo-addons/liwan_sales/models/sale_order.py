@@ -133,6 +133,11 @@ class SaleOrder(models.Model):
         self.ensure_one()
         return self.order_line.filtered(lambda line: not line.is_downpayment)
 
+    def _liwan_delivery_hold(self):
+        """Raise a 422 when this confirmed order must not be delivered now. Sales holds nothing; a bridge that owns a rule
+        (the customer's credit limit) overrides it. Called by the picking validation of the delivery bridge."""
+        self.ensure_one()
+
     def _get_order_lines_to_report(self):
         """The quotation PDF of a staff document lists what was sold, not stock's down payment section."""
         lines = super()._get_order_lines_to_report()

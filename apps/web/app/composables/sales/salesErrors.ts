@@ -119,3 +119,18 @@ export function salesInvoiceErrorKey(error: unknown): string | null {
   const field = salesInvoiceField(error)
   return field === 'percent' || field === 'amount' ? `sales.invoicing.errors.${field}` : null
 }
+
+const DELIVERY_REFUSALS: Record<string, string> = {
+  order_not_confirmed: 'notConfirmed',
+  delivery_off: 'off',
+  order_locked: 'locked',
+  nothing_to_deliver: 'nothingToDeliver',
+}
+
+/** The locale key of a refused delivery in its own words (a state, a mode, a lock, goods already delivered, a right); null for any other refusal. */
+export function salesDeliveryErrorKey(error: unknown): string | null {
+  const failure = error as Refusal | null
+  if (failure?.status === 403 && failure.code === 'forbidden') return 'sales.delivery.errors.forbidden'
+  if (failure?.status === 422 && failure.code && failure.code in DELIVERY_REFUSALS) return `sales.delivery.errors.${DELIVERY_REFUSALS[failure.code]}`
+  return null
+}

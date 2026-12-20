@@ -325,7 +325,8 @@ ordinary `PATCH /api/v1/sales/settings` with those values and the revision the c
 rule, the validation and the 409 are the settings write's; the page lists what would change first.
 
 The catalog is one constant, `models/sales_presets.py`, with a comment per option naming the workflow behind it:
-`services` (consulting, agencies), `trading` (shops, wholesale) and `contracting` (contracting and project work). It names no
+`services` (consulting, agencies), `trading` (shops, wholesale), `contracting` (contracting and project work) and
+`import_distribution` (bulk import and distribution, which sells as `trading` does). It names no
 customer and no customer type (R6), and never holds the default terms. A bridge adds the choices it owns through
 `liwan.sales.settings._liwan_preset_extras` (`{preset: {key: value}}`), as it adds settings through `_liwan_wire_extras`:
 payments set `payment_to_confirm`, CRM `opportunity_win` and `opportunity_win_amount`, finance `invoice_down_payment` and

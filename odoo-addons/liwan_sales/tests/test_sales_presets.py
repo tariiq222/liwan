@@ -10,10 +10,24 @@ from odoo.addons.liwan_sales.serializers.settings import WRITABLE_KEYS
 
 PRESETS = '/api/v1/sales/settings/presets'
 SETTINGS = '/api/v1/sales/settings'
-SECTORS = ['services', 'trading', 'contracting']
+SECTORS = ['services', 'trading', 'contracting', 'import_distribution']
 
 
 class PresetCase(LiwanSalesCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # With the delivery bridge on, a preset that carries a delivery key needs the Inventory settings right as
+        # well; without the bridge the tenant carries no delivery key and the Sales manager applies every preset.
+        if hasattr(type(cls.env['liwan.sales.settings']), 'delivery_mode'):
+            cls.both_manager = cls._member('presets_both_manager', cls.company, 'liwan_sales.role_sales_manager')
+            cls.env['liwan.access.assignment'].create({
+                'user_id': cls.both_manager.id,
+                'role_id': cls.env.ref('liwan_inventory.role_inventory_manager').id, 'company_id': cls.company.id,
+            })
+        else:
+            cls.both_manager = cls.manager
 
     def presets(self, user=None, expect=200):
         response = self.api_as(user or self.manager, 'GET', PRESETS)
@@ -24,10 +38,12 @@ class PresetCase(LiwanSalesCase):
         return next(item for item in self.presets(user)['items'] if item['key'] == key)
 
     def apply(self, key, user=None, expect=200):
-        """Apply a preset the way the page does: its values with the revision of the settings just read."""
-        user = user or self.manager
+        """Apply a preset the way the page does: its values with the revision of the settings just read. A preset whose
+        values carry a delivery key (the bridge) is applied by the manager who holds the Inventory settings right too."""
+        values = self.preset(key, user)['values']
+        user = user or (self.both_manager if {'delivery_mode', 'goods_invoice_policy_default'} & set(values) else self.manager)
         settings = self.api_as(user, 'GET', SETTINGS).json()
-        body = {**self.preset(key, user)['values'], 'revision': settings['revision']}
+        body = {**values, 'revision': settings['revision']}
         response = self.api_as(user, 'PATCH', SETTINGS, body)
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
@@ -36,9 +52,9 @@ class PresetCase(LiwanSalesCase):
 @tagged('post_install', '-at_install', 'liwan')
 class TestSalesPresets(PresetCase):
 
-    def test_the_presets_are_the_three_sectors_with_structured_values(self):
+    def test_the_presets_are_the_sectors_with_structured_values(self):
         body = self.presets()
-        self.assertEqual((body['total'], [item['key'] for item in body['items']]), (3, SECTORS))
+        self.assertEqual((body['total'], [item['key'] for item in body['items']]), (4, SECTORS))
         settings = self.api_as(self.manager, 'GET', SETTINGS).json()
         for item in body['items']:
             with self.subTest(preset=item['key']):
@@ -47,6 +63,9 @@ class TestSalesPresets(PresetCase):
                 # Sales' own values are all there, each a setting the tenant carries; nothing else is.
                 self.assertEqual(set(WRITABLE_KEYS) - {'default_terms'}, set(item['values']) & set(WRITABLE_KEYS))
                 self.assertLessEqual(set(item['values']), (set(settings) - {'can_manage', 'revision'}))
+        # Import and distribution sells as trading does, so the two presets hold the same values and three sets are distinct.
+        by_key = {item['key']: item['values'] for item in body['items']}
+        self.assertEqual(by_key['import_distribution'], by_key['trading'])
         self.assertEqual(len({str(item['values']) for item in body['items']}), 3)
 
     def test_each_preset_applies_through_the_ordinary_settings_write(self):
@@ -58,7 +77,8 @@ class TestSalesPresets(PresetCase):
                 for setting, value in self.preset(key)['values'].items():
                     self.assertEqual(applied[setting], value, setting)
                 self.assertTrue(self.preset(key)['matches'])
-                self.assertEqual([item['key'] for item in self.presets()['items'] if item['matches']], [key])
+                same = [other for other in SECTORS if self.preset(other)['values'] == self.preset(key)['values']]
+                self.assertEqual([item['key'] for item in self.presets()['items'] if item['matches']], same)
                 # What a preset leaves alone stays: the default terms belong to the tenant.
                 self.assertEqual(applied['default_terms'], before['default_terms'])
 
@@ -73,7 +93,7 @@ class TestSalesPresets(PresetCase):
     def test_a_stale_apply_is_the_409_of_any_settings_write(self):
         values = self.preset('trading')['values']
         self.apply('services')
-        stale = self.api_as(self.manager, 'PATCH', SETTINGS, {**values, 'revision': 1})
+        stale = self.api_as(self.both_manager, 'PATCH', SETTINGS, {**values, 'revision': 1})
         self.assertEqual((stale.status_code, stale.json()['code']), (409, 'conflict'))
 
     def test_who_reads_and_who_applies(self):
@@ -82,7 +102,7 @@ class TestSalesPresets(PresetCase):
         outsider = self.api_as(self.outsider, 'GET', PRESETS)
         self.assertEqual((outsider.status_code, outsider.json()['code']), (403, 'forbidden'))
         settings_only = self.custom_user('sales_preset_settings', ['sales.settings.manage'])
-        self.assertEqual(self.presets(settings_only)['total'], 3)
+        self.assertEqual(self.presets(settings_only)['total'], 4)
         values = self.preset('services')['values']
         refused = self.api_as(self.agent, 'PATCH', SETTINGS, {**values, 'revision': 1})
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'))
@@ -99,7 +119,7 @@ class TestSalesPresets(PresetCase):
         for mode in MODES:
             with self.subTest(mode=mode):
                 self.set_mode(mode)
-                self.assertEqual(self.presets()['total'], 3)
+                self.assertEqual(self.presets()['total'], 4)
                 self.apply('contracting')
 
     def test_a_setting_the_tenant_does_not_carry_is_left_out_of_every_preset(self):

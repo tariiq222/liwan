@@ -3,13 +3,15 @@ import type { ProductManagedElsewhere } from './productManagement'
 interface Refusal { status?: number; code?: string; field?: string; details?: unknown }
 
 /** The fields of the product form a 422 can name. */
-export type ProductFormField = 'name' | 'type' | 'list_price' | 'description' | 'image' | 'taxes'
-const FORM_FIELDS: readonly string[] = ['name', 'type', 'list_price', 'description', 'image', 'taxes'] satisfies readonly ProductFormField[]
+export type ProductFormField = 'name' | 'type' | 'list_price' | 'description' | 'image' | 'taxes' | 'invoice_policy'
+const FORM_FIELDS: readonly string[] = ['name', 'type', 'list_price', 'description', 'image', 'taxes', 'invoice_policy'] satisfies readonly ProductFormField[]
+// A refusal with its own words in the top alert, even when it names a field.
+const OWN_WORDS_CODES: readonly string[] = ['product_in_use', 'policy_in_use']
 
-/** The form field a create or edit refusal belongs to; null for any other refusal, and for `product_in_use`, whose reason is the top alert's. */
+/** The form field a create or edit refusal belongs to; null for any other refusal, and for the codes whose reason is the top alert's (`product_in_use`, `policy_in_use`). */
 export function productFormField(error: unknown): ProductFormField | null {
   const failure = error as Refusal | null
-  if (failure?.status !== 422 || failure.code === 'product_in_use' || !failure.field || !FORM_FIELDS.includes(failure.field)) return null
+  if (failure?.status !== 422 || (failure.code && OWN_WORDS_CODES.includes(failure.code)) || !failure.field || !FORM_FIELDS.includes(failure.field)) return null
   return failure.field as ProductFormField
 }
 
@@ -43,4 +45,10 @@ export function productInventoryRefusalKey(error: unknown): string | null {
   if (failure?.status !== 422) return null
   if (failure.code === 'product_in_use') return 'products.form.errors.productInUse'
   return null
+}
+
+/** The locale key of a refused invoicing policy: goods of this product are part invoiced on a confirmed order. */
+export function productPolicyRefusalKey(error: unknown): string | null {
+  const failure = error as Refusal | null
+  return failure?.status === 422 && failure.code === 'policy_in_use' ? 'products.form.errors.policyInUse' : null
 }
