@@ -10,6 +10,7 @@ import { salesInvoicePath } from '@/utils/salesInvoicing'
 import { ApiError } from '@/composables/useApi'
 import SalesCustomerAnswer from '@/components/sales/SalesCustomerAnswer.vue'
 import SalesOrderAssign from '@/components/sales/SalesOrderAssign.vue'
+import SalesOrderDelivery from '@/components/sales/SalesOrderDelivery.vue'
 import SalesOrderDetails from '@/components/sales/SalesOrderDetails.vue'
 import SalesOrderInvoiceForm from '@/components/sales/SalesOrderInvoiceForm.vue'
 import SalesOrderInvoicing from '@/components/sales/SalesOrderInvoicing.vue'
@@ -108,14 +109,17 @@ function toggleInvoice() {
   madeInvoice.value = null
   invoiceOpen.value = !invoiceOpen.value
 }
-// Why a confirmed order that is not locked offers no cancel while it has invoices, as the server decides: a posted invoice is
-// credited in finance first, and a draft invoice is cancelled with the order only by someone who manages invoices.
-const cancelBlock = computed<'posted' | 'draft' | null>(() => {
+// Why a confirmed order that is not locked offers no cancel, as the server decides: a posted invoice is credited in finance
+// first, a draft invoice is cancelled with the order only by someone who manages invoices, and goods already delivered stay
+// delivered (the Inventory bridge).
+const cancelBlock = computed<'posted' | 'draft' | 'delivered' | null>(() => {
   if (order.value?.state !== 'confirmed' || order.value.locked || order.value.actions.cancel) return null
   const live = (invoicing.value?.invoices ?? []).filter(invoice => invoice.state !== 'cancel')
   if (live.some(invoice => invoice.state === 'posted')) return 'posted'
-  return live.length ? 'draft' : null
+  if (live.length) return 'draft'
+  return order.value.delivery?.status === 'partial' || order.value.delivery?.status === 'delivered' ? 'delivered' : null
 })
+const cancelBlockKey = { posted: 'sales.invoicing.cancelBlocked', draft: 'sales.invoicing.cancelBlockedDraft', delivered: 'sales.delivery.cancelBlocked' } as const
 
 async function move(name: SalesTransition) {
   if (!order.value || busy.value) return
@@ -320,9 +324,10 @@ const headerTags = computed<PageHeaderTag[]>(() => {
         <UButton color="neutral" variant="outline" size="sm" :to="madeInvoiceTo" :label="t('sales.invoicing.openInvoice')" data-testid="sales-invoice-created-link" />
       </template>
     </UAlert>
-    <UAlert v-if="cancelBlock" role="status" color="info" variant="subtle" icon="i-lucide-info" :title="t(cancelBlock === 'posted' ? 'sales.invoicing.cancelBlocked' : 'sales.invoicing.cancelBlockedDraft')" data-testid="sales-cancel-blocked" />
+    <UAlert v-if="cancelBlock" role="status" color="info" variant="subtle" icon="i-lucide-info" :title="t(cancelBlockKey[cancelBlock])" data-testid="sales-cancel-blocked" />
     <SalesOrderLinesPanel v-if="order" :order="order" />
     <SalesOrderInvoicing v-if="order && invoicing && (order.state === 'confirmed' || invoicing.invoices.length)" :invoicing="invoicing" :currency="order.currency.name" :order-id="order.id" :online="order.source === 'online'" />
+    <SalesOrderDelivery v-if="order?.delivery" :delivery="order.delivery" :order-id="order.id" />
     <template v-if="order" #aside>
       <SharedRecordSection v-if="shareUrl" variant="panel" :title="t('sales.shareLink.title')" data-testid="sales-share-link-panel">
         <template #actions>

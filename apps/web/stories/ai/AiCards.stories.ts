@@ -20,20 +20,33 @@ const wrap = (components: Record<string, unknown>, template: string, setup?: () 
 
 export const ConfirmPending: Story = {
   name: 'تأكيد: بانتظار القرار',
-  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» إلى منجزة" state="pending" />'),
+  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» (رقم 12، مشروع «بوابة العملاء») إلى «منجز»" state="pending" />'),
 }
 export const ConfirmApproved: Story = {
   name: 'تأكيد: نُفّذ',
-  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» إلى منجزة" state="approved" />'),
+  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» (رقم 12، مشروع «بوابة العملاء») إلى «منجز»" state="approved" />'),
 }
 export const ConfirmRejected: Story = {
   name: 'تأكيد: أُلغي',
-  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» إلى منجزة" state="rejected" />'),
+  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» (رقم 12، مشروع «بوابة العملاء») إلى «منجز»" state="rejected" />'),
 }
 
 export const ConfirmExecuting: Story = {
   name: 'تأكيد: يُنفَّذ من طلب سابق',
-  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» إلى منجزة" state="pending" disabled note="بدأ تنفيذه من طلب سابق. حدّث الصفحة بعد قليل لتعرف نتيجته." />'),
+  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» (رقم 12، مشروع «بوابة العملاء») إلى «منجز»" state="pending" disabled note="بدأ تنفيذه من طلب سابق. حدّث الصفحة بعد قليل لتعرف نتيجته." />'),
+}
+
+export const ConfirmSetting: Story = {
+  name: 'تأكيد: تغيير إعداد',
+  render: wrap({ AiConfirmCard }, '<AiConfirmCard summary="سأغيّر إعداد «رؤية العملاء الجدد» من «المالك فقط» إلى «كل الفريق»" state="pending" />'),
+}
+export const ConfirmRead: Story = {
+  name: 'تأكيد: تشغيل قراءة',
+  render: wrap({ AiConfirmCard }, '<AiConfirmCard read summary="يعرض مهام المستخدم الحالي مع حالتها ومواعيدها وهل هي متأخرة" state="pending" />'),
+}
+export const ConfirmUnavailable: Story = {
+  name: 'تأكيد: تعذّر عرض التفاصيل',
+  render: wrap({ AiConfirmCard }, '<AiConfirmCard :summary="null" state="pending" />'),
 }
 
 export const Handoff: Story = {
@@ -43,15 +56,20 @@ export const Handoff: Story = {
 
 export const DraftPending: Story = {
   name: 'مسودة: بانتظار المراجعة',
-  render: wrap({ AiDraftCard }, '<AiDraftCard summary="مسودة مشروع «بوابة العملاء»" state="pending" />'),
+  render: wrap({ AiDraftCard }, '<AiDraftCard summary="مسودة مشروع باسم «بوابة العملاء»، وفيها: الوصف، معايير النجاح، 3 أهداف" state="pending" />'),
 }
 export const DraftApproved: Story = {
   name: 'مسودة: أُرسلت',
-  render: wrap({ AiDraftCard }, '<AiDraftCard summary="مسودة مشروع «بوابة العملاء»" state="approved" />'),
+  render: wrap({ AiDraftCard }, '<AiDraftCard summary="مسودة مشروع باسم «بوابة العملاء»، وفيها: الوصف، معايير النجاح، 3 أهداف" state="approved" />'),
 }
 export const DraftRejected: Story = {
   name: 'مسودة: تُجوهلت',
-  render: wrap({ AiDraftCard }, '<AiDraftCard summary="مسودة مشروع «بوابة العملاء»" state="rejected" />'),
+  render: wrap({ AiDraftCard }, '<AiDraftCard summary="مسودة مشروع باسم «بوابة العملاء»، وفيها: الوصف، معايير النجاح، 3 أهداف" state="rejected" />'),
+}
+
+export const DraftUnavailable: Story = {
+  name: 'مسودة: تعذّر عرض التفاصيل',
+  render: wrap({ AiDraftCard }, '<AiDraftCard :summary="null" state="pending" />'),
 }
 
 export const LimitMonthly: Story = {
@@ -89,6 +107,6 @@ export const ToolTraceStates: Story = {
   name: 'أثر الأداة: كل الحالات',
   render: wrap(
     { AiToolTrace },
-    '<AiToolTrace summary="مهامك المتأخرة" state="running" /><AiToolTrace summary="مهامك المتأخرة" state="ok" /><AiToolTrace summary="مهام فريق آخر" state="denied" /><AiToolTrace summary="مشاريعك" state="failed" /><AiToolTrace summary="مهامك المتأخرة" state="stalled" />',
+    '<AiToolTrace summary="يعرض مهام المستخدم الحالي مع حالتها ومواعيدها وهل هي متأخرة" state="running" /><AiToolTrace summary="يعرض مهام المستخدم الحالي مع حالتها ومواعيدها وهل هي متأخرة" state="ok" /><AiToolTrace summary="يعرض مهام المستخدم الحالي مع حالتها ومواعيدها وهل هي متأخرة" state="denied" /><AiToolTrace summary="يعرض المشاريع التي يراها المستخدم مع حالتها ونسبة إنجازها" state="failed" /><AiToolTrace summary="يعرض مهام المستخدم الحالي مع حالتها ومواعيدها وهل هي متأخرة" state="stalled" /><AiToolTrace :summary="null" state="stalled" />',
   ),
 }

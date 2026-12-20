@@ -2,10 +2,12 @@ import { z } from 'zod'
 import { PersonRefSchema } from '../common/person'
 import { SalesCrmSettingsShape, SalesOrderOpportunitySchema } from './crm'
 import { SalesFinanceSettingsShape, SalesOrderInvoicingSchema } from './finance'
+import { SalesInventorySettingsShape, SalesOrderDeliverySchema } from './inventory'
 import { SalesOrderPaymentSchema, SalesPaymentChoiceShape, SalesPaymentSettingsShape, SalesPublicPaymentSchema } from './payments'
 
 export * from './crm'
 export * from './finance'
+export * from './inventory'
 export * from './payments'
 export * from './reports'
 export * from './templates'
@@ -118,6 +120,8 @@ export const SalesOrderSchema = z.object({
   opportunity: SalesOrderOpportunitySchema.nullable().optional(),
   // The invoices of the order; present only with the finance bridge, null for a caller who cannot read finance invoices.
   invoicing: SalesOrderInvoicingSchema.nullable().optional(),
+  // The deliveries of the order; present only with the inventory bridge, null while the tenant makes no deliveries and the order has none.
+  delivery: SalesOrderDeliverySchema.nullable().optional(),
 }).strict()
 
 /** `POST /sales/orders/{id}/confirm`: full order detail plus action-only warnings (never cached on GET/list/public). */
@@ -195,6 +199,10 @@ export const SalesSettingsSchema = z.object({
   // both are absent while the tenant has no Finance.
   invoice_down_payment: SalesFinanceSettingsShape.invoice_down_payment.optional(),
   invoice_actor: SalesFinanceSettingsShape.invoice_actor.optional(),
+  // Whether a confirmed order makes deliveries, and what a new goods product is invoiced on (the inventory bridge);
+  // both are absent while the tenant has no Inventory.
+  delivery_mode: SalesInventorySettingsShape.delivery_mode.optional(),
+  goods_invoice_policy_default: SalesInventorySettingsShape.goods_invoice_policy_default.optional(),
   revision: z.number().int().positive(),
   // Whether this session may change the settings: the capability, in the root company.
   can_manage: z.boolean(),
@@ -215,11 +223,13 @@ export const SalesSettingsPatchSchema = z.object({
   opportunity_win_amount: SalesCrmSettingsShape.opportunity_win_amount.optional(),
   invoice_down_payment: SalesFinanceSettingsShape.invoice_down_payment.optional(),
   invoice_actor: SalesFinanceSettingsShape.invoice_actor.optional(),
+  delivery_mode: SalesInventorySettingsShape.delivery_mode.optional(),
+  goods_invoice_policy_default: SalesInventorySettingsShape.goods_invoice_policy_default.optional(),
   revision: z.number().int().positive(),
 }).strict().refine(patch => Object.keys(patch).some(key => key !== 'revision'), { message: 'nothing to change' })
 
 /** The sector preset keys: named bundles of settings values (`GET /sales/settings/presets`). */
-export const SalesPresetKeySchema = z.enum(['services', 'trading', 'contracting'])
+export const SalesPresetKeySchema = z.enum(['services', 'trading', 'contracting', 'import_distribution'])
 
 /**
  * One sector preset: the values it writes (only the settings this tenant carries; the default terms are never in one) and
@@ -241,6 +251,8 @@ export const SalesSettingsPresetSchema = z.object({
     opportunity_win_amount: SalesCrmSettingsShape.opportunity_win_amount.optional(),
     invoice_down_payment: SalesFinanceSettingsShape.invoice_down_payment.optional(),
     invoice_actor: SalesFinanceSettingsShape.invoice_actor.optional(),
+    delivery_mode: SalesInventorySettingsShape.delivery_mode.optional(),
+    goods_invoice_policy_default: SalesInventorySettingsShape.goods_invoice_policy_default.optional(),
   }).strict(),
   matches: z.boolean(),
 }).strict()

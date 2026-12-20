@@ -1,5 +1,7 @@
 # Redeliver a pending AI provider file
 
+> Status note, 2026-12-19: built on `main` — the redeliver route exists in `apps/control-plane/src/ai-provider/http.ts`, with the contracts and the vendor-admin UI beside it. The "not built" line below is historical.
+
 > Design. Status: the owner approved building it on 2026-11-22; the decisions of section 5 follow the recommended
 > defaults; not built. Paths are under `apps/control-plane/src/ai-provider/` unless noted. The study read code only.
 

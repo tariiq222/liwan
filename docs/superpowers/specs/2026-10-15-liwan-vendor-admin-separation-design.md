@@ -1,5 +1,7 @@
 # LiwanOS vendor administration separated from the customer product
 
+> Status note, 2026-12-19: implemented and merged on `main` — the vendor console lives in `apps/vendor-admin`, and the vendor pages and utilities this spec once placed under `apps/web` are gone from there. The "awaiting owner review" line below is historical.
+
 Status: design approved section by section by the owner on 2026-10-15; written spec awaiting owner review.
 Supersedes the unified-workspace decision in
 company/vendor workspace design (2026-09-23).

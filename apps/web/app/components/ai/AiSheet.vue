@@ -18,7 +18,7 @@ import { useShellModel } from '@/composables/useShellModel'
 import { parseAiContext } from '@/utils/aiContext'
 import { prepareDraftHandoff, readCreatedId } from '@/utils/aiDraft'
 import { AI_STARTER_KEYS, followUpKeys } from '@/utils/aiSuggestions'
-import { latestPendingIndex } from '@/utils/aiThread'
+import { itemSummary, latestPendingIndex } from '@/utils/aiThread'
 
 // The assistant sheet's body: the shell draws the title, the page pill, "open full page" and close; this is what sits under
 // them. "In this page now" is read from the page the user is on and replaced when it changes; it is never part of the thread.
@@ -56,7 +56,7 @@ const suggestion = computed(() => rows.value.find(row => row.suggestion)?.sugges
 const starters = computed(() => AI_STARTER_KEYS.map(key => t(`ai.starters.${key}`)))
 const followUps = computed(() => followUpKeys(context.value?.page ?? null).map(key => t(`ai.followUps.${key}`)))
 const showFollowUps = computed(() => !streaming.value && status.value !== 'waiting_user' && items.value.at(-1)?.kind === 'assistant')
-const summary = (item: { summaryAr: string; summaryEn: string }) => (locale.value === 'en' ? item.summaryEn : item.summaryAr)
+const summary = (item: { summaryAr: string | null; summaryEn: string | null }) => itemSummary(item, locale.value)
 
 // The sheet stays mounted while closed: opening it again lets a temporary "unavailable" (a provider not set up yet) be tried again,
 // and closing it discards any queued prompt that could not run while blocked so it never fires later on another page.
@@ -207,7 +207,7 @@ watch(items, async (now, before) => {
               </AiMessage>
               <AiHandoffLine v-else-if="item.kind === 'agent'" :name="locale === 'en' ? item.nameEn : item.nameAr" />
               <AiToolTrace v-else-if="item.kind === 'tool'" :summary="summary(item)" :state="item.state" :disabled="!hydrated || streaming" @retry="decide(item.callId, 'approved')" />
-              <AiConfirmCard v-else-if="item.kind === 'confirm'" :summary="summary(item)" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || item.busy" :busy="item.busy" :note="item.busy ? t('ai.confirm.executing') : undefined" @approve="decide(item.callId, 'approved')" @reject="decide(item.callId, 'rejected')" />
+              <AiConfirmCard v-else-if="item.kind === 'confirm'" :summary="summary(item)" :read="item.toolKind === 'read'" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || item.busy" :busy="item.busy" :note="item.busy ? t('ai.confirm.executing') : undefined" @approve="decide(item.callId, 'approved')" @reject="decide(item.callId, 'rejected')" />
               <AiDraftCard v-else :summary="summary(item)" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || decidingDraftId === item.callId" :busy="decidingDraftId === item.callId" @open="openDraft(item)" @discard="discardDraft(item.callId)" />
             </template>
           </div>

@@ -64,14 +64,17 @@
       "jumpLatest": "Jump to latest"
     },
     "tool": {
-      "reading": "Read: {summary}",
-      "denied": "Not allowed: {summary}",
-      "failed": "Failed: {summary}",
-      "stalled": "Stopped: {summary}",
+      "reading": "Read from the system: {summary}",
+      "denied": "This read was not allowed: {summary}",
+      "failed": "This read failed: {summary}",
+      "stalled": "This read stopped: {summary}",
+      "unavailable": "A read that is no longer available to you",
       "retry": "Try again"
     },
     "confirm": {
       "title": "Needs your confirmation",
+      "read": "I want to run this read: {summary}",
+      "unavailable": "The details of this action could not be shown. Refresh the page before approving.",
       "approve": "Run it",
       "reject": "Don't run",
       "approved": "Done after your confirmation",

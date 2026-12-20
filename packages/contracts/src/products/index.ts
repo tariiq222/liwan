@@ -16,6 +16,9 @@ export const ProductImageMimetypeSchema = z.enum(['image/jpeg', 'image/png'])
 
 export const ProductSharingSchema = z.enum(['establishment', 'branch'])
 
+/** What a goods product is invoiced on: the quantity ordered, or the quantity delivered (only while the tenant delivers by picking). */
+export const ProductInvoicePolicySchema = z.enum(['ordered', 'delivered'])
+
 /** `goods` is stock's `consu`; a combo has no editor yet. */
 export const ProductTypeSchema = z.enum(['goods', 'service'])
 
@@ -62,6 +65,8 @@ export const ProductSchema = z.object({
   taxes: z.array(ProductTaxSchema).optional(),
   // Whether stock is kept for the product (the inventory application); absent while the tenant has no inventory.
   track_inventory: z.boolean().optional(),
+  // What the product is invoiced on (the inventory sales bridge); present for goods only while the tenant delivers by picking.
+  invoice_policy: ProductInvoicePolicySchema.optional(),
 }).strict()
 
 export const ProductListSchema = z.object({
@@ -101,6 +106,8 @@ const DefinitionFields = {
   taxes: z.array(Id).min(1),
   // Goods only, and only while the tenant has inventory; turning it off is refused while the product holds stock.
   track_inventory: z.boolean(),
+  // Goods only, and only while the tenant delivers by picking; `delivered` is refused while it does not, and a change is refused while a confirmed line is part invoiced.
+  invoice_policy: ProductInvoicePolicySchema,
 }
 
 export const ProductCreateSchema = z.object({
@@ -111,6 +118,7 @@ export const ProductCreateSchema = z.object({
   image: ProductImageSchema.optional(),
   taxes: DefinitionFields.taxes.optional(),
   track_inventory: DefinitionFields.track_inventory.optional(),
+  invoice_policy: DefinitionFields.invoice_policy.optional(),
 }).strict()
 
 export const ProductPatchSchema = z.object(DefinitionFields).partial().strict()
@@ -142,6 +150,7 @@ export const ProductSettingsPatchSchema = z.object({
 }).strict()
 
 export type ProductImage = z.infer<typeof ProductImageSchema>
+export type ProductInvoicePolicy = z.infer<typeof ProductInvoicePolicySchema>
 export type ProductSharing = z.infer<typeof ProductSharingSchema>
 export type ProductType = z.infer<typeof ProductTypeSchema>
 export type ProductCurrency = z.infer<typeof ProductCurrencySchema>

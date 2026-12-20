@@ -3,10 +3,15 @@ from odoo import http
 from odoo.exceptions import LockError, ValidationError
 from odoo.http import request
 
+from odoo.addons.liwan_ai.controllers.preview_parsing import (
+    check_input,
+    parse_preview_request,
+)
 from odoo.addons.liwan_ai.models.access_service import AI_USAGE_RECORD, AI_USE
 from odoo.addons.liwan_ai.models.ai_usage import USAGE_SERVICE_PATH
 from odoo.addons.liwan_ai.models.tool_registry import MODE_AGENTS
 from odoo.addons.liwan_ai.serializers.audit import dump_audit_receipt
+from odoo.addons.liwan_ai.serializers.preview import dump_preview
 from odoo.addons.liwan_ai.serializers.tool import dump_agent, dump_tool
 from odoo.addons.liwan_ai.serializers.usage import dump_usage
 from odoo.addons.liwan_api.controllers.common import (
@@ -55,6 +60,26 @@ class AiController(http.Controller):
             'items': items, 'total': len(items), 'agents': agents, 'limits': registry._liwan_ai_limits(),
             'blocked_fields': registry._liwan_ai_blocked_fields(),
         }
+
+    @http.route('/api/v1/ai/tools/preview', type='json2', auth='user', methods=['POST'], readonly=True)
+    @api_handler
+    @requires_feature(AI_SERVICE_FEATURE, operation='read')
+    def preview_tool(self, **payload):
+        """The sentence of the confirmation card for one call of a write or draft tool the caller is offered.
+
+        A read of the caller's own records, in the conversation ``mode`` of the request, with the gates of the catalog: a
+        read tool, a tool outside the caller's catalog for that mode and an unknown one are all the same 404, so the
+        route confirms nothing the catalog does not.
+        """
+        request.env['liwan.access.service']._liwan_require_capability(AI_USE)
+        name, tool_input, mode = parse_preview_request(payload)
+        registry = request.env['liwan.ai.tool.registry']
+        offered = registry._liwan_ai_tools_for_user(mode=mode)
+        item = next((tool for tool in offered if tool['name'] == name and tool['kind'] != 'read'), None)
+        if item is None:
+            raise ApiError(404, 'not_found', 'no such tool for you')
+        check_input(item['input_schema'], tool_input)
+        return dump_preview(getattr(registry, item['preview'])(tool_input))
 
     @http.route('/api/v1/ai/conversations/<string:conversation_id>/mode', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

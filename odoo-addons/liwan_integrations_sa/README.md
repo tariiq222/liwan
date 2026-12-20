@@ -48,8 +48,22 @@ The refresh token never leaves the service.
 ## Routes
 
 `/api/v1/integrations/` `providers`, `connections` (list, read, create, patch, delete), `connections/<id>/test`,
-`connections/<id>/secrets/<name>/rotate`, `oauth/<provider>/start` and `oauth/<provider>/callback`. Reads need
-`integrations.read`, writes `integrations.manage`, all behind `integrations.enabled`.
+`connections/<id>/secrets/<name>/rotate`, `oauth/<provider>/start` and `oauth/<provider>/callback` (`GET`, the provider
+redirects back). Reads need `integrations.read`, writes `integrations.manage`, all behind `integrations.enabled`.
+
+The controllers also serve the messaging and voice logs and the sender directory:
+
+- `GET messaging/templates`, `POST messaging/test`, `GET messaging/test/<id>` — `integrations.manage`;
+  `GET messaging/messages` and `GET messaging/messages/<id>` — `integrations.log.read`;
+  `POST messaging/messages/<id>/retry` — `integrations.manage` + `integrations.log.read`.
+- `POST voice/test`, `GET voice/test/<id>` — `integrations.manage`; `GET voice/calls` and
+  `GET voice/calls/<id>` — `integrations.log.read`; `POST lookup/test` — `integrations.manage`.
+- `GET senders` and `GET communication-settings` — `integrations.read`; `GET senders/available`,
+  `POST senders`, `PATCH senders/<id>`, `DELETE senders/<id>` and `PATCH communication-settings` —
+  `integrations.manage`.
+- `POST /api/v1/public/integrations/hooks/<provider>/<connection>/<kind>` (`auth='public'`, `save_session=False`):
+  a provider's server-to-server status callback relayed by Nuxt. No session, no feature gate and no capability:
+  the provider signature over the URL stored on the log row is the whole authentication.
 
 Provider network calls live in `providers/` as pure functions; tests patch them and never reach the network.
 TikTok keys are operator configuration: `LIWAN_TIKTOK_CLIENT_KEY`, `LIWAN_TIKTOK_CLIENT_SECRET`,

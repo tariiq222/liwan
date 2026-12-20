@@ -50,7 +50,7 @@ class InventoryValuationController(http.Controller):
         settings = request.env['liwan.inventory.settings']
         root = request.env['liwan.entitlement.service']._liwan_profile().root_company_id
         in_use = settings._liwan_valuation_in_use_counts(root)
-        return dump_valuation_state(request.env.company, in_use, settings._liwan_delivery_pickings_enabled(), _can_close())
+        return dump_valuation_state(request.env.company, in_use, settings._liwan_delivery_pickings_enabled(request.env.company), _can_close())
 
     @http.route('/api/v1/inventory/valuation/closing-preview', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

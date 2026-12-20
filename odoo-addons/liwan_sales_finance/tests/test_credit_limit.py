@@ -384,7 +384,7 @@ class TestExemptPaidCreditLimit(GatewayBillingCase):
         company = company or self.fin
         service = self.env['liwan.payments.service']
         order = service._liwan_new_order(company, partner, prepayment_percent)
-        service._liwan_add_line(order, self.free_item, quantity=1)
+        service._liwan_add_line(order, self.free_item.product_variant_id, quantity=1)
         order.order_line.write({'price_unit': price})
         return self.env['sale.order'].browse(order.id)
 

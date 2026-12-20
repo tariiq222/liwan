@@ -1,5 +1,7 @@
 # Phase 4 — Automatic renewal on the agreed price
 
+> Status (2026-12-19): implemented in the control plane on `main` — payment tokens, saved-card charges and renewals are in `apps/control-plane/src/commercial/` (`renewals.ts`, `saved-card-charges.ts`, `payment-token.ts`). The body below is the original plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A customer who accepts automatic renewal is charged on its renewal date with no manual step, and a customer who does not, receives an invoice with a payment link. Either way, nobody is surprised by a charge or a price.

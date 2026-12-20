@@ -1,4 +1,4 @@
-import { MeSchema, type SalesCustomerAnswer, type SalesOrder, type SalesOrderInvoicing, type SalesOrderListItem, type SalesOrderPayment, type SalesPublicPayment, type SalesPublicQuotation, type SalesSettings } from '@liwan/contracts'
+import { MeSchema, type SalesCustomerAnswer, type SalesOrder, type SalesOrderDelivery, type SalesOrderInvoicing, type SalesOrderListItem, type SalesOrderPayment, type SalesPublicPayment, type SalesPublicQuotation, type SalesSettings } from '@liwan/contracts'
 import { me } from '../fixtures/pmo'
 
 // The wire shapes the sales stories share: a draft quotation, a confirmed order, a cancelled one and an online order.
@@ -77,3 +77,26 @@ export const orderInvoicing: SalesOrderInvoicing = {
 }
 /** A confirmed order with nothing invoiced yet, whose caller may invoice it whole or in advance. */
 export const orderReadyToInvoice: SalesOrderInvoicing = { status: 'to_invoice', amount_invoiced: 0, amount_credited: 0, amount_drafted: 0, amount_to_invoice: 248.4, amount_paid: 0, invoices: [], can_invoice: true, can_down_payment: true }
+
+/** The settings of a tenant that has Inventory but makes no deliveries yet. */
+export const salesSettingsWithDelivery: SalesSettings = { ...salesSettings, delivery_mode: 'none', goods_invoice_policy_default: 'ordered' }
+/** The deliveries of the confirmed order, asked for and half done: one delivery order ready, 4 of 10 pieces delivered. */
+export const orderDelivery: SalesOrderDelivery = {
+  status: 'partial',
+  lines: [
+    { line_id: 12, product: { id: 1, name: 'زيت زيتون 1 لتر' }, ordered: 10, delivered: 4 },
+    { line_id: 14, product: { id: 2, name: 'عسل سدر 500 جم' }, ordered: 6, delivered: 6 },
+  ],
+  pickings: [
+    { id: 31, name: 'WH/OUT/00007', state: 'assigned' },
+    { id: 28, name: 'WH/OUT/00005', state: 'done' },
+  ],
+  can_deliver: false,
+}
+/** A confirmed order whose goods have no delivery yet, for a caller who may create it. */
+export const orderReadyToDeliver: SalesOrderDelivery = {
+  status: 'to_create',
+  lines: orderDelivery.lines.map(line => ({ ...line, delivered: 0 })),
+  pickings: [],
+  can_deliver: true,
+}

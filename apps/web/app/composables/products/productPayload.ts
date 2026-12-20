@@ -1,4 +1,4 @@
-import type { Product, ProductCreate, ProductImage, ProductPatch, ProductType } from '@liwan/contracts'
+import type { Product, ProductCreate, ProductImage, ProductInvoicePolicy, ProductPatch, ProductType } from '@liwan/contracts'
 
 /** The image the user did with the file: nothing, took a new one, or removed the stored one. */
 export type ProductImageChange = { kind: 'keep' } | { kind: 'remove' } | { kind: 'set'; image: ProductImage }
@@ -13,6 +13,8 @@ export interface ProductDraft {
   image: ProductImageChange
   /** Whether stock is kept for the product; null while the form does not offer the switch (no inventory), so it is never sent. */
   trackInventory: boolean | null
+  /** What a goods product is invoiced on; null while the form does not offer the select (see `invoicePolicyOffered`), so it is never sent. */
+  invoicePolicy: ProductInvoicePolicy | null
 }
 
 /** What the session may write: the definition (`products.manage`) and the price (`products.prices.manage`) are separate rights. */
@@ -46,6 +48,8 @@ function definitionPatch(product: Product, draft: ProductDraft): ProductPatch {
   const current = product.taxes ?? []
   if (draft.taxId !== null && !(current.length === 1 && current[0]!.id === draft.taxId)) patch.taxes = [draft.taxId]
   if (draft.trackInventory !== null && draft.trackInventory !== (product.track_inventory ?? false)) patch.track_inventory = draft.trackInventory
+  // A service that becomes goods takes the tenant's default on the server, unless the body names the policy the form shows.
+  if (draft.invoicePolicy !== null && (draft.type !== product.type || draft.invoicePolicy !== product.invoice_policy)) patch.invoice_policy = draft.invoicePolicy
   return patch
 }
 

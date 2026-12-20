@@ -1,5 +1,7 @@
 # `liwan_customers` implementation plan
 
+> Status (2026-12-19): built — the `liwan_customers` addon and its web area are on `main` (later pull requests completed the parts this plan lists as unbuilt). The body below is the original plan.
+
 > Step 1 of [the customers and products foundation design](../specs/2026-11-11-customers-and-products-foundation-design.md), which the owner approved on 2026-11-11 and 2026-11-12. PR 1 is merged (tariiq222/liwan#697, `74a8ed6b5` on `main`, 2026-11-13) and its `ci` run on that commit passed. PR 2 is merged (tariiq222/liwan#698, `969c3e66c` on `main`, 2026-11-13); PRs 3 to 5 are not built. The facts in section 3 were read on `main` at `29a21d21a` by three read-only passes, and an independent reviewer then read the plan against the code; no test was run. Section 4 lists design points the spec left open, with a proposal for each. Four of them change something the spec says; the owner approved those four on 2026-11-12, and the spec gets the matching edits in PR 1. The work changes schema and authorization across layers, so every pull request takes the full path: an implementer per layer, a tester, and a reviewer separate from both.
 
 ## 1. Goal

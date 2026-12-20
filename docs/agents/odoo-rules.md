@@ -308,7 +308,7 @@ environment retaining a customer uid and `base.group_system` are insufficient.
 
 The scoped `odoo-addons/liwan_document_service/models/ir_binary.py` override of `ir.binary._record_to_stream` is the
 required R9 exception: Odoo's `_find_record` accepts a limited-field token and elevates
-before ordinary ACL checks ([Odoo 19 binary source](/Users/tariq/code/odoo/odoo/addons/base/models/ir_binary.py:23)). The source calls
+before ordinary ACL checks (in the read-only Odoo 19 checkout, `models/ir_binary.py` under `addons/base`, line 23). The source calls
 this an extensible hook. The adapter checks the original actor, canonical attachment,
 company, feature and archive policy before delegating streaming. Every document download
 response is built by `attachment_response` in `odoo-addons/liwan_api/controllers/attachment_download.py`,

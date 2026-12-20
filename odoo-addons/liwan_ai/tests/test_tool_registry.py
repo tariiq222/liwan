@@ -54,7 +54,7 @@ class TestAiToolRegistry(AiProbe, TransactionCase):
 
     def test_a_platform_tool_is_a_read_tool_and_a_setting_is_a_boolean_ai_setting(self):
         self._assert_rejected(self._with(platform='yes'), 'platform must be a boolean')
-        self._assert_rejected(self._with(kind='write_light', platform=True, route={'method': 'POST', 'path': '/api/v1/probe/things'}), 'platform')
+        self._assert_rejected(self._with(kind='write_light', platform=True, preview='_liwan_probe_preview_rename', route={'method': 'POST', 'path': '/api/v1/probe/things'}), 'platform')
         self._assert_rejected(self._with(setting='messages_per_user_monthly'), 'setting must be a boolean field')
         self._assert_rejected(self._with(setting='no_such_field'), 'setting must be a boolean field')
         self._assert_rejected(self._with(setting=['knowledge_enabled']), 'setting must be')
@@ -77,6 +77,17 @@ class TestAiToolRegistry(AiProbe, TransactionCase):
         self._assert_rejected(({**PROBE_TOOLS[2], 'draft_model': 'no.such.model'},), 'draft_model')
         # Only a draft tool names one.
         self._assert_rejected(self._with(draft_model='res.partner'), 'draft_model')
+
+    def test_a_write_or_draft_tool_declares_a_callable_preview_and_a_read_tool_none(self):
+        for tool in (PROBE_TOOLS[1], PROBE_TOOLS[2]):
+            without = {key: value for key, value in tool.items() if key != 'preview'}
+            self._assert_rejected((without,), 'declares preview')
+            self._assert_rejected(({**tool, 'preview': None},), 'declares preview')
+            self._assert_rejected(({**tool, 'preview': '_liwan_probe_no_such_method'},), 'declares preview')
+            self._assert_rejected(({**tool, 'preview': 7},), 'declares preview')
+            # A preview names a private _liwan_ method, never a public one of the model such as ``unlink``.
+            self._assert_rejected(({**tool, 'preview': 'unlink'},), 'declares preview')
+        self._assert_rejected(self._with(preview='_liwan_probe_preview_rename'), 'a read tool has no preview')
 
     def test_input_map_may_only_reference_schema_properties(self):
         self._assert_rejected(

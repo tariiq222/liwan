@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../useApi'
-import { isProductSharingTransferRequired, productFormField, productManagedReason, productAlertVisible, type ProductFormField } from '../productErrors'
+import { isProductSharingTransferRequired, productFormField, productManagedReason, productAlertVisible, productPolicyRefusalKey, type ProductFormField } from '../productErrors'
 
 describe('productFormField', () => {
   it('names the form field a 422 belongs to', () => {
@@ -18,6 +18,25 @@ describe('productFormField', () => {
     const refusal = { status: 422, code: 'product_in_use', field: 'type' }
     expect(productFormField(refusal)).toBeNull()
     expect(productAlertVisible(refusal, new Set<ProductFormField>(['name', 'type']))).toBe(true)
+  })
+})
+
+describe('the invoicing policy refusals', () => {
+  it('names the invoice policy field of a plain 422', () => {
+    expect(productFormField(new ApiError(422, 'invalid', 'bad', 'invoice_policy'))).toBe('invoice_policy')
+  })
+
+  it('leaves policy_in_use to the top alert, with its own words', () => {
+    const refusal = { status: 422, code: 'policy_in_use', field: 'invoice_policy' }
+    expect(productFormField(refusal)).toBeNull()
+    expect(productAlertVisible(refusal, new Set<ProductFormField>(['name', 'invoice_policy']))).toBe(true)
+    expect(productPolicyRefusalKey({ status: 422, code: 'policy_in_use' })).toBe('products.form.errors.policyInUse')
+  })
+
+  it('leaves every other refusal to the generic message', () => {
+    expect(productPolicyRefusalKey({ status: 422, code: 'invalid', field: 'invoice_policy' })).toBeNull()
+    expect(productPolicyRefusalKey({ status: 403, code: 'policy_in_use' })).toBeNull()
+    expect(productPolicyRefusalKey(null)).toBeNull()
   })
 })
 

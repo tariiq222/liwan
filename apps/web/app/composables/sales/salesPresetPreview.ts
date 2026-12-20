@@ -34,6 +34,8 @@ export const SALES_PRESET_LABEL_KEYS: Record<PresetKey, string> = {
   opportunity_win_amount: 'sales.settings.opportunity.amount',
   invoice_down_payment: 'sales.settings.invoicing.downPayment',
   invoice_actor: 'sales.settings.invoicing.actor',
+  delivery_mode: 'sales.settings.delivery.mode',
+  goods_invoice_policy_default: 'sales.settings.delivery.policy.title',
 }
 
 /** The locale namespace of the options of each choice setting; its keys are the option values. */
@@ -47,6 +49,8 @@ const OPTION_NAMESPACES: Partial<Record<PresetKey, string>> = {
   opportunity_win_amount: 'sales.settings.opportunity',
   invoice_down_payment: 'sales.settings.invoicing',
   invoice_actor: 'sales.settings.invoicing',
+  delivery_mode: 'sales.settings.delivery',
+  goods_invoice_policy_default: 'sales.settings.delivery.policy',
 }
 
 type Translate = (key: string, named?: Record<string, unknown>, plural?: number) => string

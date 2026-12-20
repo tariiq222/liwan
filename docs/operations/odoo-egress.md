@@ -30,7 +30,7 @@ page describes the route and how to add a host. It states what the files do; it 
 | `graph.facebook.com` | `odoo-addons/liwan_inbox/adapters/whatsapp.py:19` (`GRAPH_BASE`); `odoo-addons/liwan_inbox/adapters/meta_catalog.py` calls it through `graph_request` |
 | `lookaside.fbsbx.com` | `odoo-addons/liwan_inbox/adapters/whatsapp.py:26` (`MEDIA_HOSTS`, WhatsApp media download) |
 | `business-api.tiktok.com` | `odoo-addons/liwan_inbox/adapters/tiktok.py:15` (`API_BASE`, including the OAuth token calls) |
-| `.tiktokcdn.com`, `.tiktokcdn-us.com`, `.tiktokv.com` | `odoo-addons/liwan_inbox/adapters/tiktok.py:59` (`MEDIA_DOMAINS`; the media URL is named by TikTok's answer, so these are domain suffixes) |
+| `.tiktokcdn.com`, `.tiktokcdn-us.com`, `.tiktokv.com` | `odoo-addons/liwan_inbox/adapters/tiktok.py:47` (`MEDIA_DOMAINS`; the media URL is named by TikTok's answer, so these are domain suffixes) |
 | `api.twilio.com` | `odoo-addons/liwan_integrations_sa/providers/twilio/client.py:13` (`API_BASE`, the account API of every SMS and voice call) |
 | `lookups.twilio.com` | `odoo-addons/liwan_integrations_sa/providers/twilio/lookup.py:11` (`LOOKUP_BASE`, phone-number lookup before a message is sent) |
 | `content.twilio.com` | `odoo-addons/liwan_integrations_sa/providers/twilio/messaging.py:12` (`CONTENT_API`, the message templates a send names) |
@@ -39,8 +39,10 @@ page describes the route and how to add a host. It states what the files do; it 
 | `ctrl.email.me-jeddah-1.oci.oraclecloud.com` | `liwan_notify` tenant mail domain verification (OCI Email control API: create the email domain, DKIM and return path, read their status) |
 | `logging.me-jeddah-1.oci.oraclecloud.com` | `liwan_notify` tenant mail domain verification (create the per-domain email log, read delivery status with SearchLogs) |
 
-`www.tiktok.com` (`AUTHORIZE_URL`, tiktok.py:16) is a browser redirect, not an Odoo call, and `tiktok.com` itself is not
-listed.
+`www.tiktok.com` (`AUTHORIZE_URL`, `odoo-addons/liwan_integrations_sa/providers/tiktok.py:13`) is a browser redirect, not an Odoo call. The code tuple
+`MEDIA_DOMAINS` (tiktok.py:47) also contains the bare suffix `tiktok.com`, but the deploy allowlist
+(`deploy/stack/compose.yml`, the built-in `ODOO_EGRESS_HOSTS` default) does not include `tiktok.com` or `.tiktok.com`,
+so media served from that bare domain is refused by the proxy until the operator adds it to `ODOO_EGRESS_HOSTS`.
 
 ## Add a host
 

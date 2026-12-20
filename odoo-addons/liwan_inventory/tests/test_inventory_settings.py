@@ -154,7 +154,7 @@ class TestInventorySettings(LiwanInventoryCase):
         self.assertLessEqual(set(self.settings()._liwan_wire_extras()), BRIDGE_KEYS)
         for values in self.settings()._liwan_preset_extras().values():
             self.assertLessEqual(set(values), BRIDGE_KEYS)
-        self.assertFalse(settings._liwan_delivery_pickings_enabled())
+        self.assertFalse(settings._liwan_delivery_pickings_enabled(self.company))
 
     def test_one_record_serves_the_tenant(self):
         self.assertEqual(self.env['liwan.inventory.settings'].search_count([]), 1)

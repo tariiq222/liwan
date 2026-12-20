@@ -1,5 +1,7 @@
 # Account Invitations Implementation Plan
 
+> Status (2026-12-19): implemented and merged on `main` — tokens, account mail and the `/api/v1/public/account/*` routes are in `liwan_core` and `liwan_api`. The `liwan_access_hr` addon this plan names was later consolidated; the employee account grant now lives in `liwan_hr`. Those path references are historical.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace administrator-typed passwords with emailed, single-use links (invite and reset), add a self-service forgot-password flow, and give every account a mobile number entered by its holder.

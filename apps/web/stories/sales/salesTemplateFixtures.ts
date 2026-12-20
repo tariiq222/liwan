@@ -33,3 +33,9 @@ export const bridgePresets: SalesSettingsPreset[] = presets.map(preset => ({
   values: { ...preset.values, payment_to_confirm: preset.key === 'trading' ? 'full' : 'off', opportunity_win: 'order_confirmed', opportunity_win_amount: 'untaxed', invoice_down_payment: preset.key === 'trading' ? 'refuse' : 'allow', invoice_actor: preset.key === 'services' ? 'owner' : 'any_biller' },
 }))
 export const bridgeSettings: SalesSettings = { ...salesSettings, payment_to_confirm: 'off', prepayment_percent: 50, opportunity_win: 'manual', opportunity_win_amount: 'untaxed', invoice_down_payment: 'allow', invoice_actor: 'owner' }
+/** The presets of a tenant with Inventory: the four sectors, each also setting how orders are delivered and goods invoiced. */
+const delivered = (key: SalesSettingsPreset['key']) => key === 'trading' || key === 'import_distribution'
+export const deliveryPresets: SalesSettingsPreset[] = [...presets, { ...presets[1]!, key: 'import_distribution' }].map(preset => ({
+  ...preset,
+  values: { ...preset.values, delivery_mode: delivered(preset.key) ? 'picking' : 'none', goods_invoice_policy_default: delivered(preset.key) ? 'delivered' : 'ordered' },
+}))

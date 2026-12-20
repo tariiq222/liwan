@@ -7,10 +7,22 @@ tool returns the server-side totals as they are. The draft tool writes nothing;
 it only shapes the payload the create page opens with (master plan contract ع5).
 """
 from odoo import api, models
+from odoo.exceptions import AccessError
 
+from odoo.addons.liwan_api.models.ai_tool_registry import clip_text
 from odoo.addons.liwan_pmo.serializers.task import STATE_TO_API
 
 TASK_STATES = list(STATE_TO_API.values())
+# What the confirmation card calls each task state: the labels of the task pages (``tasks.state`` in the web locales),
+# which tools/test_ai_preview_labels.py keeps equal.
+TASK_STATE_LABELS = {
+    'in_progress': {'ar': 'قيد التنفيذ', 'en': 'In progress'},
+    'changes_requested': {'ar': 'تعديلات مطلوبة', 'en': 'Changes requested'},
+    'approved': {'ar': 'معتمد', 'en': 'Approved'},
+    'waiting': {'ar': 'بانتظار', 'en': 'Waiting'},
+    'done': {'ar': 'منجز', 'en': 'Done'},
+    'cancelled': {'ar': 'ملغى', 'en': 'Cancelled'},
+}
 PAGE = {'type': 'integer', 'minimum': 1, 'maximum': 50}
 TEXT = {'type': 'string', 'maxLength': 4000}
 DATE = {'type': 'string', 'pattern': r'^\d{4}-\d{2}-\d{2}$'}
@@ -93,6 +105,7 @@ PMO_AI_TOOLS = (
         },
         input_map={'path': {'task_id': '$task_id'}, 'body': {'state': '$state'}},
         result_summary=['id', 'name', 'state', 'allowed_transitions[]'],
+        preview='_liwan_pmo_preview_update_task_state',
     ),
     _tool(
         'pmo.draft_project', 'draft', 'pmo.projects.create',
@@ -100,6 +113,7 @@ PMO_AI_TOOLS = (
         'Prepare a project draft that opens in the real create page; the user reviews and submits',
         draft_target='/projects/new',
         draft_model='project.project',
+        preview='_liwan_pmo_preview_draft_project',
         input_schema={
             'type': 'object',
             'properties': {
@@ -158,9 +172,86 @@ class LiwanPmoAiAgent(models.AbstractModel):
         return (*super()._liwan_ai_agent_definitions(), PMO_AGENT)
 
 
+def _objectives_ar(count):
+    """``count`` objectives as Arabic reads them: one, two, 3-10 plural, 11-99 singular accusative, 100 and more singular."""
+    if count == 1:
+        return 'هدف واحد'
+    if count == 2:
+        return 'هدفان'
+    if count <= 10:
+        return f'{count} أهداف'
+    return f'{count} هدفًا' if count <= 99 else f'{count} هدف'
+
+
 class LiwanPmoAiTools(models.AbstractModel):
     _inherit = 'liwan.ai.tool.registry'
 
     @api.model
     def _liwan_ai_tool_definitions(self):
         return super()._liwan_ai_tool_definitions() + PMO_AI_TOOLS
+
+    @api.model
+    def _liwan_pmo_task_card_names(self, task_id):
+        """``(task name, project name)`` as the caller may read them, each quoted for a sentence or ``''``: a missing task, one another
+        company owns, one the record rules or capabilities hide, and one whose name shows nothing look the same, as on the task
+        route (``get_visible_record``). The project is read separately: a task may be readable inside a project that is not."""
+        task = self.env['project.task'].browse(task_id).exists()
+        if not task:
+            return '', ''
+        try:
+            task.check_access('read')
+            if task.company_id and task.company_id not in self.env.companies:
+                return '', ''
+            name = clip_text(task.name or '')
+        except AccessError:
+            return '', ''
+        project = task.project_id
+        try:
+            project.check_access('read')
+            return name, clip_text(project.name or '')
+        except AccessError:
+            return name, ''
+
+    @api.model
+    def _liwan_pmo_preview_update_task_state(self, tool_input):
+        """The card of ``pmo.update_task_state``: the task by its name, number and project, read as the caller, and the state by
+        the label the task pages use. A task the caller cannot read, or whose name shows nothing, is named by its number only
+        and the sentence says so, revealing nothing."""
+        task_id, state = tool_input['task_id'], TASK_STATE_LABELS[tool_input['state']]
+        name, project = self._liwan_pmo_task_card_names(task_id)
+        if not name:
+            return {
+                'ar': f"سأغيّر حالة المهمة رقم {task_id} إلى «{state['ar']}» (تعذّر عرض اسمها)",
+                'en': f'I will change the status of task #{task_id} to "{state["en"]}" (its name could not be shown)',
+            }
+        where_ar, where_en = (f'رقم {task_id}، مشروع «{project}»', f'#{task_id}, project "{project}"') if project else (f'رقم {task_id}', f'#{task_id}')
+        return {
+            'ar': f"سأغيّر حالة المهمة «{name}» ({where_ar}) إلى «{state['ar']}»",
+            'en': f'I will change the status of the task "{name}" ({where_en}) to "{state["en"]}"',
+        }
+
+    @api.model
+    def _liwan_pmo_preview_draft_project(self, tool_input):
+        """The card of ``pmo.draft_project``: the name and which parts the draft fills, never their text."""
+        name = clip_text(tool_input['name'])
+        parts = []
+        if tool_input.get('description'):
+            parts.append(('الوصف', 'a description'))
+        if tool_input.get('date_start'):
+            parts.append((f"البداية {tool_input['date_start']}", f"start {tool_input['date_start']}"))
+        if tool_input.get('date_end'):
+            parts.append((f"النهاية {tool_input['date_end']}", f"end {tool_input['date_end']}"))
+        if tool_input.get('success_criteria'):
+            parts.append(('معايير النجاح', 'success criteria'))
+        objectives = len(tool_input.get('objectives') or ())
+        if objectives:
+            parts.append((_objectives_ar(objectives), f"{objectives} objective{'s' if objectives > 1 else ''}"))
+        head_ar, head_en = (f'مسودة مشروع باسم «{name}»', f'Project draft named "{name}"') if name else (
+            'مسودة مشروع بلا اسم قابل للعرض', 'Project draft with no displayable name',
+        )
+        if not parts:
+            return {'ar': head_ar, 'en': head_en}
+        return {
+            'ar': f"{head_ar}، وفيها: {'، '.join(ar for ar, _en in parts)}",
+            'en': f"{head_en}, with: {', '.join(en for _ar, en in parts)}",
+        }

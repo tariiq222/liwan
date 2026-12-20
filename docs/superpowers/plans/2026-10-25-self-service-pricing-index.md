@@ -1,5 +1,7 @@
 # Self-service pricing — the five phases, in order
 
+> Status (2026-12-19): all five phases are implemented in the control plane on `main`; each phase plan carries its own status note. The body below is the original index.
+
 > **For agentic workers:** read this file first, then the phase plan you are executing. Each phase is a separate plan with its own tasks; do not start a phase before the one before it is merged into the branch.
 
 **Spec:** [2026-10-24-self-service-pricing-and-trial-design.md](../specs/2026-10-24-self-service-pricing-and-trial-design.md)
