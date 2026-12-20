@@ -5,6 +5,7 @@ from odoo.exceptions import AccessError
 from .approval_control import lock, lock_documents
 from .credit_limit import (
     CREDIT_LIMIT_MODES,
+    CREDIT_OPEN_CHEQUES,
     credit_limit_mode_for,
     default_credit_limit,
 )
@@ -36,9 +37,18 @@ LOCKED_DEPRECIATION = (
 LOCKED_BILL_DATE = (
     ('first_open_period', 'Post on first open period'), ('refuse', 'Refuse locked bill date'),
 )
+# What the automatic matching of a bank statement does: only lines with exactly one certain open item are reconciled, or
+# lines no open item settles are also matched against the reconciliation rules, each match proposed for a person to confirm.
+RULES_WITH_REVIEW = 'rules_with_review'
+AUTO_MATCH_SCOPE = (('certain_only', 'Certain matches only'), (RULES_WITH_REVIEW, 'Rules, each proposal reviewed'))
+CHEQUES_POSTDATED = (('off', 'Current-dated cheques only'), ('on', 'Accept postdated cheques'))
+# Vendor withholding on settlement of a non-resident vendor's service bill: no prompt (off), a prompt and a warning
+# (suggest), or a refused settlement while a service line lacks its withholding tax (enforce).
+VENDOR_WITHHOLDING = (('off', 'Off'), ('suggest', 'Suggest'), ('enforce', 'Enforce'))
 PAYMENT_MODE = [('immediate', 'Immediate'), ('draft_then_post', 'Draft then post')]
 BRANCH_POLICY = [('inherit_parent', 'Inherit parent'), ('own', 'Own policy')]
 NO_AGE_LIMIT = -1
+RECURRING_ON_LOCK = [('refuse_notify', 'Hold and notify'), ('next_open_day', 'Post on the first open date')]
 AGE_KEY = 'approved_invoice_max_age_days'
 CHOICES = {
     'fx_revaluation_method': ([('open_items', 'Open items'), ('account_balances', 'Account balances')], 'open_items'),
@@ -46,8 +56,13 @@ CHOICES = {
     'payment_posting_mode': (PAYMENT_MODE, 'immediate'),
     'branch_policy': (BRANCH_POLICY, 'inherit_parent'),
     'statement_locked_lines': (STATEMENT_LOCKED_LINES, 'refuse_file'),
+    'auto_match_scope': (AUTO_MATCH_SCOPE, 'certain_only'),
     'locked_depreciation': (LOCKED_DEPRECIATION, 'carry_forward'),
     'locked_bill_date': (LOCKED_BILL_DATE, 'first_open_period'),
+    'recurring_on_lock': (RECURRING_ON_LOCK, 'refuse_notify'),
+    'cheques_postdated': (CHEQUES_POSTDATED, 'off'),
+    'credit_open_cheques': (CREDIT_OPEN_CHEQUES, 'count'),
+    'vendor_withholding': (VENDOR_WITHHOLDING, 'suggest'),
 }
 CHOICE_KEYS = tuple(CHOICES)
 CHOICE_DEFAULTS = {key: default for key, (_selection, default) in CHOICES.items()}
@@ -60,12 +75,13 @@ class LiwanFinanceSettings(models.Model):
     """The company's switches for the optional sections of Finance.
 
     One record per company, and a new branch starts with a copy of its parent's. The section is open for a company when its
-    entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; two
+    entitlement (``finance.enabled``) and its switch both hold. Switching a section off keeps its data and hides it; some
     sections refuse it while the data is still in use (``_liwan_switch_off_refusals``). The choice settings in
     ``CHOICES`` (``statement_locked_lines``, ``locked_depreciation``, ``locked_bill_date``, ``fx_revaluation_method``,
-    ``fx_reversal``) govern future operations in locked periods and future revaluations; ``_liwan_choice_refusals``
-    guards disallowed transitions. ``revision`` refuses a write based on a
-    stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
+    ``fx_reversal``, ``auto_match_scope``, ``credit_open_cheques``, ``vendor_withholding``) govern future operations in locked
+    periods, future revaluations, future vendor settlements and the matching of future bank statements; ``_liwan_choice_refusals`` guards disallowed transitions and
+    ``_liwan_switch_auto_match_scope`` applies the one change that touches existing rules and proposals.
+    ``revision`` refuses a write based on a stale read. Changed by a holder of ``finance.setup.manage`` in the working company and in its parent.
     """
     _name = 'liwan.finance.settings'
     _description = 'LiwanOS finance settings'
@@ -84,9 +100,8 @@ class LiwanFinanceSettings(models.Model):
     module_analytic = fields.Boolean(default=MODULE_DEFAULTS['analytic'])
     # Documents, accounts and journals in a currency other than the company's.
     module_multi_currency = fields.Boolean(default=MODULE_DEFAULTS['multi_currency'])
-    # Recurring documents. Stored now; the section arrives with its own part.
     module_recurring = fields.Boolean(default=MODULE_DEFAULTS['recurring'])
-    # Cheques. Stored now; the section arrives with its own part.
+    recurring_on_lock = fields.Selection(RECURRING_ON_LOCK, required=True, default=CHOICE_DEFAULTS['recurring_on_lock'])
     module_cheques = fields.Boolean(default=MODULE_DEFAULTS['cheques'])
     # Local switch, independent of the inherited policy and accounting options.
     module_approvals = fields.Boolean(default=MODULE_DEFAULTS['approvals'])
@@ -101,6 +116,10 @@ class LiwanFinanceSettings(models.Model):
         STATEMENT_LOCKED_LINES, required=True, default=CHOICE_DEFAULTS['statement_locked_lines'],
         help='What a bank statement import does with lines dated inside a locked period.',
     )
+    auto_match_scope = fields.Selection(
+        AUTO_MATCH_SCOPE, required=True, default=CHOICE_DEFAULTS['auto_match_scope'],
+        help='Whether the automatic matching of a bank statement also proposes the reconciliation rules for review.',
+    )
     locked_depreciation = fields.Selection(
         LOCKED_DEPRECIATION, required=True, default=CHOICE_DEFAULTS['locked_depreciation'],
         help='What fixed-asset depreciation does when an ordinary asset starts in a locked period.',
@@ -108,6 +127,13 @@ class LiwanFinanceSettings(models.Model):
     locked_bill_date = fields.Selection(
         LOCKED_BILL_DATE, required=True, default=CHOICE_DEFAULTS['locked_bill_date'],
         help='What posting a purchase document does when its invoice date lies in a locked period.',
+    )
+    cheques_postdated = fields.Selection(CHEQUES_POSTDATED, required=True, default=CHOICE_DEFAULTS['cheques_postdated'])
+    # Whether a received customer cheque stays in the credit exposure until the bank collects it.
+    credit_open_cheques = fields.Selection(CREDIT_OPEN_CHEQUES, required=True, default=CHOICE_DEFAULTS['credit_open_cheques'])
+    vendor_withholding = fields.Selection(
+        VENDOR_WITHHOLDING, required=True, default=CHOICE_DEFAULTS['vendor_withholding'],
+        help='Whether settling a service bill of a non-resident vendor prompts for or requires its withholding tax.',
     )
     # Only new stored fact for customer credit limits: CE res.company.account_use_credit_limit is the switch.
     credit_limit_block = fields.Boolean(default=False, copy=False)
@@ -270,6 +296,8 @@ class LiwanFinanceSettings(models.Model):
                 self._liwan_copy_parent_credit_limit(local, company, company.id in explicit)
             if company.parent_id:
                 self._liwan_effective(company).policy_ids._liwan_validate_effective(local)
+        if self.env.su:
+            self.env['account.tax']._liwan_provision_withholding_sequences(companies)
 
     @api.model
     def _liwan_current(self):
@@ -394,6 +422,9 @@ class LiwanFinanceSettings(models.Model):
             refusals['multi_currency'] = (
                 'foreign_currency_accounts', 'active accounts in a foreign currency must be archived or changed before switching it off',
             )
+        deposits = self.env['account.check.deposit'].search([('company_id', '=', company.id)])
+        if self.env['account.payment']._liwan_has_open_cheques(company) or any(not deposit._liwan_cleared() for deposit in deposits):
+            refusals['cheques'] = ('cheques_unsettled', 'settle open cheques and deposit batches before switching cheques off')
         return refusals
 
     @api.model
@@ -423,6 +454,8 @@ class LiwanFinanceSettings(models.Model):
                     'assets_draft_in_locked_period',
                     'draft assets starting in a locked period must be validated, moved or deleted before switching to refuse',
                 )
+        if choices.get('cheques_postdated') == 'off' and self.env['account.payment']._liwan_has_open_cheques(company, postdated=True):
+            refusals['cheques_postdated'] = ('postdated_cheques_open', 'settle open postdated cheques before switching postdating off')
         return refusals
 
     def _liwan_apply(self, revision, modules=None, choices=None, policy=None, effective_source_revision=None, confirm_own=False, credit_limit=None):
@@ -470,6 +503,11 @@ class LiwanFinanceSettings(models.Model):
         if policy is not None:
             validate_patch(self.env, policy, modules.get('approvals', self.module_approvals))
         changed = {key: value for key, value in modules.items() if self[f'module_{key}'] != value}
+        if choices.get('cheques_postdated') == 'on' and not modules.get('cheques', self.module_cheques):
+            code = 'module_disabled'
+            raise LiwanAccessRule(code, 'enable cheques before accepting postdated cheques', field='cheques_postdated', status=422)
+        if changed.get('cheques') is False:
+            choices = {**choices, 'cheques_postdated': 'off'}
         choices_changed = {key: value for key, value in choices.items() if self[key] != value}
         refusals = self._liwan_switch_off_refusals() if any(not value for value in changed.values()) else {}
         for key, value in changed.items():
@@ -505,12 +543,19 @@ class LiwanFinanceSettings(models.Model):
         if not changes:
             return self
         super().write({**written, **choices_changed, 'revision': revision + 1})
+        if changed.get('recurring') is False:
+            # The checked, locked local policy row provides access even to a setup-only manager.
+            drafts = local.env['account.move'].search(local._liwan_periodic_domain(), order='id')
+            lock_documents(drafts)
+            for draft in drafts:
+                draft._liwan_stop_schedule('section_off')
         if ce_use is not None or ce_default is not None:
             self._liwan_write_ce_credit_limit(local, use_credit_limit=ce_use, default_limit=ce_default)
             self.company_id.invalidate_recordset(['account_use_credit_limit'])
             self.invalidate_recordset(['credit_limit_block', 'credit_limit_mode', 'account_default_credit_limit'])
         if policy or 'approvals' in changed or {'payment_posting_mode', 'branch_policy'} & choices_changed.keys():
             affected._liwan_sync_controls()
+        consequences = [self._liwan_switch_auto_match_scope()] if 'auto_match_scope' in choices_changed else []
 
         def display(key, value):
             return 'null' if value is None or (key == AGE_KEY and value == NO_AGE_LIMIT) else str(value).lower()
@@ -518,9 +563,33 @@ class LiwanFinanceSettings(models.Model):
         outcome = [f'{key.removeprefix("modules.")}: {display(key, before)}>{display(key, after)}'
                    for key, (before, after) in changes.items()]
         self.env['liwan.finance.audit.event']._liwan_log(
-            AUDIT_ACTION, self, fields_written=tuple(changes), outcome='; '.join(outcome),
+            AUDIT_ACTION, self, fields_written=tuple(changes), outcome='; '.join([*outcome, *consequences]),
         )
         return self
+
+    def _liwan_switch_auto_match_scope(self):
+        """What moving ``auto_match_scope`` does to what already exists; the sentence the audit event adds.
+
+        Towards ``rules_with_review`` every rule of the company, archived ones too, that would reconcile by itself becomes
+        manual: a rule is only ever proposed for review there. Towards ``certain_only`` the rules stay (dormant) and the
+        proposals still waiting for a person are removed; reconciled lines and posted entries are never touched.
+        """
+        self.ensure_one()
+        company = self.company_id
+        if self.auto_match_scope == RULES_WITH_REVIEW:
+            rules = self.env['account.reconcile.model'].with_context(active_test=False).search([
+                ('company_id', '=', company.id), ('trigger', '=', 'auto_reconcile'),
+            ])
+            rules.write({'trigger': 'manual'})
+            return f'{len(rules)} reconcile rules set to manual'
+        proposals = self.env['liwan.finance.bank.proposal'].search([('company_id', '=', company.id), ('state', '=', 'pending')])
+        count = len(proposals)
+        proposals.unlink()
+        return f'{count} pending proposals removed'
+
+    def _liwan_periodic_domain(self):
+        self.ensure_one()
+        return [('company_id', '=', self.company_id.id), ('state', '=', 'draft'), ('auto_post', 'not in', ('no', 'at_date'))]
 
     def _liwan_bound_documents(self):
         self.ensure_one()

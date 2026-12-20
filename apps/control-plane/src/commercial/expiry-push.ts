@@ -3,9 +3,11 @@ import { CommercialHttpError } from './lifecycle.js'
 import { trialAuthority } from './fulfillment.js'
 import { appliedDeliveryTarget, enqueueAppliedDelivery } from './delivery-target.js'
 import { deliveredEntitlement } from './ai-ledger.js'
+import { trialHeld } from './invoice-due.js'
 
-/** Update the tenant's trial deadline, or its older commercial expiry during rollout. */
-export async function pushCommercialExpiry(client: PoolClient, subscriptionId: string, value: string | Date | null) {
+/** Update the tenant's trial deadline, or its older commercial expiry during rollout. No deadline holds while the first transfer of an invoice waits for finance. */
+export async function pushCommercialExpiry(client: PoolClient, subscriptionId: string, deadline: string | Date | null) {
+  const value = await trialHeld(client, subscriptionId) ? null : deadline
   const target = await appliedDeliveryTarget(client, subscriptionId)
   if (!target) return
   const { row, binding, order } = target
@@ -17,10 +19,10 @@ export async function pushCommercialExpiry(client: PoolClient, subscriptionId: s
   const policy = legacy ? {} : value ? await trialAuthority(client, row, row.snapshot, new Date(value)) : { trial_ends_at: null }
   const entitlement = await deliveredEntitlement(client, row.customer_id, { modules: row.snapshot.entitlement.modules,
     features: row.snapshot.entitlement.features, digest: row.snapshot.entitlement.digest, compiler_version: row.snapshot.entitlement.compiler_version })
-  // A queued date-only push can be superseded without sending it. A running one remains fenced.
+  // A queued push of a deadline, whichever order authorised it, can be superseded without sending it. A running one remains fenced.
   await client.query(`UPDATE shared_jobs SET state='failed',lease_until=NULL
     WHERE control_tenant_id=$1 AND state='queued' AND payload->>'origin'='trial-end'
-    AND payload->'authority'->>'order_id'=$2 AND payload->'authority'->>'excess_settle' IS DISTINCT FROM 'true'`, [row.tenant_id, order.id])
+    AND payload->'authority'->>'excess_settle' IS DISTINCT FROM 'true'`, [row.tenant_id])
   await client.query('UPDATE subscriptions SET commercial_expiry_revision=$2,revision=revision+1 WHERE id=$1', [subscriptionId, revision])
   await enqueueAppliedDelivery(client, { ...target, binding, order }, entitlement,
     { ...policy, commercial_valid_until: legacy ? value : null, commercial_valid_until_revision: revision }, true, false, legacy ? undefined : 'trial-end')

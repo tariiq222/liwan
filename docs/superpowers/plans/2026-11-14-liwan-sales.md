@@ -1,5 +1,7 @@
 # `liwan_sales` implementation plan (sales PR 2)
 
+> Status (2026-12-19): merged — the `liwan_sales` addon is on `main`; the "not pushed" sentence below was true when the plan was written and is no longer current. The body below is the original plan.
+
 > PR 2 of [the sales application design](../specs/2026-11-14-liwan-sales-design.md). PR 1 (`liwan_orders`) merged as #725 (`3d9af4333`). Status: written on 2026-11-14 and built on 2026-11-14 and 2026-11-15 on the branch `codex/sales-app` (a temporary worktree the owner asked for), in local commits; not pushed. Two independent reviews and a security review changed D1, D4, D7 and D9 as recorded below; the release-list copies and `docs/agents/repository-layout.md` were synced after the integrations pull request #728 merged (section 6, step 9). The facts of section 3 were read on `main` at `3d9af4333` and in the Odoo 19 checkout by read-only agents, and step 1 of section 6 rechecks each one before any code. The spike of step 2 ran the same day on a scratch database (section 11) and changed D6 and D8 and added D17. Section 5 lists what the owner still decides.
 
 ## 1. Goal

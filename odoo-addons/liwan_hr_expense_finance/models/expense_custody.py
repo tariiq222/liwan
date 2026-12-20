@@ -1,0 +1,95 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import api, fields, models
+
+from .posting import can, finance_view, payment_values, require_payment_journal
+from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_finance.models.posting_source import (
+    draft_ref,
+    lock_source,
+    stage_or_post,
+)
+
+
+class LiwanHrCustody(models.Model):
+    """The accounting side of a custody: it is issued by an outbound payment, takes money back and closes at zero."""
+
+    _inherit = 'liwan.hr.custody'
+
+    state = fields.Selection(
+        selection_add=[('issued', 'Issued'), ('closed', 'Closed')], ondelete={'issued': 'set default', 'closed': 'set default'},
+    )
+    liwan_payment_id = fields.Many2one('account.payment', string='Issue payment', copy=False, readonly=True, index='btree_not_null', ondelete='restrict')
+
+    def _liwan_begin_booking(self, revision, state):
+        """Lock the custody and the policies for a holder's overseer, at ``revision`` in ``state``; the settings, accounts set."""
+        self._liwan_require_other_than_holder()
+        lock_source(self)
+        settings = self._liwan_begin(revision, state)
+        if not settings.custody_account_id:
+            raise ApiError(422, 'settings_incomplete', 'the custody account is not set', field='accounts', details={'credit_account': False})
+        return settings
+
+    def action_issue(self, revision, journal, day):
+        """Hand the drafted custody to the employee: an outbound payment from ``journal`` to the custody account."""
+        settings = self._liwan_begin_booking(revision, 'draft')
+        # An issue relies on the custody account as it stands: touching the settings row serializes it with a change of it.
+        settings._liwan_touch()
+        require_payment_journal(journal, self.company_id)
+        self._liwan_check_limit(self.employee_id, self.amount, exclude=self)
+        payment = stage_or_post(self, 'custody_issue', journal, day, payment_values(self.employee_id, self.amount, self.name, settings.custody_account_id, outbound=True))
+        self._liwan_book_or_touch(payment.state != 'draft', revision, {'state': 'issued', 'issued_at': fields.Datetime.now(), 'liwan_payment_id': payment.id})
+        return payment
+
+    def action_return(self, revision, journal, day, amount, note=None):
+        """Take ``amount`` back from the employee: an inbound payment into ``journal`` against the custody account."""
+        account = self._liwan_begin_booking(revision, 'issued').custody_account_id
+        require_payment_journal(journal, self.company_id)
+        values = self._liwan_return_values(day, amount, note)
+        entry = self._liwan_draft_return(values)
+        lock_source(entry)
+        payment = stage_or_post(entry, 'custody_return', journal, day, payment_values(self.employee_id, values['amount'], self.name, account, outbound=False))
+        if payment.state != 'draft':
+            entry.write({'state': 'posted', 'liwan_payment_id': payment.id})
+        self._liwan_book_or_touch(payment.state != 'draft', revision, {})
+        return payment
+
+    def action_close(self, revision):
+        """Close the custody once the employee holds nothing of it and no claim waits on it."""
+        self._liwan_begin_booking(revision, 'issued')
+        self._liwan_require_closable()
+        return self._liwan_book(revision, {'state': 'closed'})
+
+    @api.depends_context('uid')
+    def _compute_staged(self):
+        for custody in self:
+            custody.liwan_staged = bool(self.env['account.payment'].search_count([('liwan_custody_id', '=', custody.id), ('state', '=', 'draft')], limit=1))
+
+    def _liwan_allowed_actions(self):
+        actions = super()._liwan_allowed_actions()
+        if not self._liwan_can('hr.custody.manage', self.company_id) or self.employee_user_id == self.env.user:
+            return actions
+        if self.state == 'draft' and can(self.env, 'finance.payments.post', self.company_id):
+            actions.append('issue')
+        if self.state == 'issued':
+            if self.currency_id.compare_amounts(self._liwan_returnable(), 0) > 0 and can(self.env, 'finance.payments.post', self.company_id):
+                actions.append('return')
+            if not self.currency_id.compare_amounts(self.balance, 0) and not self._liwan_held_by_claims():
+                actions.append('close')
+        return actions
+
+    def _liwan_finance_view(self):
+        drafts = draft_ref(self, 'custody_issue', 'draft_payment_id') if self.state == 'draft' and can(
+            self.env, 'finance.payments.read', self.company_id) else {}
+        return finance_view(self, self.env['account.move'], self.liwan_payment_id, drafts)
+
+
+class LiwanHrCustodyReturn(models.Model):
+    """The accounting side of a custody return: the inbound payment that books the money coming back."""
+
+    _inherit = 'liwan.hr.custody.return'
+
+    state = fields.Selection(selection_add=[('posted', 'Posted')], ondelete={'posted': 'set default'})
+    liwan_payment_id = fields.Many2one('account.payment', string='Payment', copy=False, readonly=True, index='btree_not_null', ondelete='restrict')
+
+    def _liwan_finance_view(self):
+        return finance_view(self, self.env['account.move'], self.liwan_payment_id, {})

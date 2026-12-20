@@ -5,6 +5,7 @@ import { PRODUCT_LIMITS, type Product } from '@liwan/contracts'
 import { loadShared } from '@liwan/ui/test/helpers/renderShared'
 import * as formFeedback from '../../../utils/formFeedback'
 import * as productErrors from '../../../composables/products/productErrors'
+import * as productInvoicePolicy from '../../../composables/products/productInvoicePolicy'
 import * as productPayload from '../../../composables/products/productPayload'
 
 interface HostNode { parent: HostNode | null; children: HostNode[] }
@@ -76,6 +77,8 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
       '@/utils/formFeedback': formFeedback,
       '@/composables/products/productErrors': productErrors,
       '@/composables/products/productPayload': productPayload,
+      '@/composables/products/productInvoicePolicy': productInvoicePolicy,
+      '@/composables/products/productInventory': { useProductInventoryOffered: () => Vue.ref(false) },
       '@/composables/products/productManagement': {
         useNewProductManagedElsewhere: () => Vue.ref(null),
         useProductManagedElsewhere: () => Vue.ref(null),

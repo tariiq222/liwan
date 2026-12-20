@@ -1,10 +1,13 @@
 {
   "account_default_credit_limit": 0.0,
   "approved_invoice_max_age_days": null,
+  "auto_match_scope": "certain_only",
   "branch_policy": "inherit_parent",
   "can_manage": true,
+  "cheques_postdated": "off",
   "credit_limit_mode": "off",
-  "effective_source_revision": 470298918913,
+  "credit_open_cheques": "count",
+  "effective_source_revision": 633507676161,
   "fx_revaluation_method": "open_items",
   "fx_reversal": "next_day",
   "locked_bill_date": "first_open_period",
@@ -84,6 +87,9 @@
     "id": 1,
     "name": "Finance Company A"
   },
+  "recurring_on_lock": "refuse_notify",
   "revision": 1,
-  "statement_locked_lines": "refuse_file"
+  "scheduled_document_count": 0,
+  "statement_locked_lines": "refuse_file",
+  "vendor_withholding": "suggest"
 }

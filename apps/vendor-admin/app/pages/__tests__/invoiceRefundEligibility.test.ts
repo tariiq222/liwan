@@ -13,6 +13,7 @@ import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBad
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { adjustmentStatusBadge, paymentAttemptBadge } from '../../utils/vendorBadges'
 import { formatBusinessDate, formatBusinessDateTime } from '../../utils/vendorTime'
+import { transferBindings } from '../../__tests__/transferBindings'
 
 // The mounting harness of admin-repairs.test.ts: the page's SFC script and template are compiled in place, every
 // Nuxt/UI binding it resolves is injected, and the child components are shallow stubs that record their props.
@@ -64,7 +65,7 @@ async function page(options: Options = {}) {
     voidRenewalInvoice: vi.fn(async () => ({})),
   }
   const bindings = {
-    formatBusinessDate, formatBusinessDateTime, invoiceStatusBadge, adjustmentStatusBadge, paymentAttemptBadge, formatCommercialMoney,
+    ...transferBindings, formatBusinessDate, formatBusinessDateTime, invoiceStatusBadge, adjustmentStatusBadge, paymentAttemptBadge, formatCommercialMoney,
     ...subscriptions, ...ownerOnly, ...stuckRefund, ...commercial, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, reactive: Vue.reactive,
     definePageMeta: () => {}, useHydrated: () => hydrated,

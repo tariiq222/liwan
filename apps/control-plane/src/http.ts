@@ -4,7 +4,8 @@ import { accountCapabilities, vendorActorIssuer } from './admin-auth/grants.js'
 import { commercialHttp } from './commercial/http.js'
 import { customerHttp, type PaymentRuntime } from './commercial/customer-http.js'
 import { returnOriginFromEnv } from './commercial/return-origin.js'
-import { routesB, paymentEventsHttp } from './commercial/routes-b.js'
+import { routesB, paymentEventsHttp, RECEIPT_UPLOAD_PATH } from './commercial/routes-b.js'
+import type { ReceiptFile } from './commercial/receipts.js'
 import { paymentAdapterFromEnv } from './commercial/payment-adapter.js'
 import { expectBeats, readHealth, recordAvailability } from './service-health.js'
 import { CommercialHttpError } from './commercial/lifecycle.js'
@@ -19,7 +20,7 @@ import { listAudit } from './audit-feed.js'
 import { allOperationCounts, allOperations, sharedOperationDetail, withTenantLabels } from './operation-feed.js'
 import {approveOdooRestore,odooJobProgress} from './shared/odoo-backup.js'
 import {loadSharedRuntimeConfig} from './shared/runtime-config.js'
-import { canonicalJson, sharedOnboardingRequestSchema } from '@liwan/commercial-contracts'
+import { canonicalJson, RECEIPT_MAX_BYTES, sharedOnboardingRequestSchema } from '@liwan/commercial-contracts'
 import { onboardSharedTenant, sharedProvisioningProgress, sharedOnboardingEnabled } from './shared/onboarding.js'
 import { z } from 'zod'
 import { actorName, AdminAuthError } from './admin-auth/accounts.js'
@@ -27,6 +28,7 @@ import { resolveSession } from './admin-auth/sessions.js'
 import { STEP_UP_CAPABILITIES } from './admin-auth/roles.js'
 import { adminAuthHttp } from './admin-auth/routes.js'
 import { accountsHttp } from './admin-auth/accounts-http.js'
+import { leadsHttp } from './leads/http.js'
 import { aiProviderHttp } from './ai-provider/http.js'
 import { defaultWebAuthn, type WebAuthnLib } from './admin-auth/webauthn.js'
 import { enqueueSharedJob } from './shared/job-store.js'
@@ -46,7 +48,7 @@ import { clientAddressBucket } from './client-address-bucket.js'
 import { isPublicSiteEndpoint, PUBLIC_CONTACT_BODY_LIMIT, publicSiteHandler } from './public-site/http.js'
 import type { Pool, PoolClient } from 'pg'
 import { abandonJobRequestSchema, auditListQuerySchema, operationListStatusSchema, operationRequestSchema, operationsGrantSchema, operationStatusesOf, reasonRequestSchema, retryRequestSchema, sharedBackupListSchema, sharedRestoreApprovalRequestSchema, sharedRestoreApprovalSchema, tenantCreateSchema, type VendorCapability } from '@liwan/commercial-contracts'
-import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
+import { readServiceAssertion, verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from './config.js'
 import { hasUnresolvedMutation, transaction } from './db.js'
 import { claimServiceNonce } from './service-nonces.js'
@@ -95,7 +97,11 @@ function respond(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data))
 }
 
-async function bodyBytes(req: IncomingMessage, maxBytes = 65536): Promise<string> {
+/** Receipt bodies held in memory at once, before their signatures can be checked. */
+const MAX_UPLOADS_IN_FLIGHT = 4
+/** How long one receipt body may take to arrive: a stalled sender gives its slot back. */
+const UPLOAD_BODY_DEADLINE_MS = 30_000
+async function bodyBuffer(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
@@ -104,7 +110,23 @@ async function bodyBytes(req: IncomingMessage, maxBytes = 65536): Promise<string
     if (size > maxBytes) throw new ApiError(413, 'too_large', 'Request body is too large')
     chunks.push(bytes)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
+}
+/** An upload's body within its deadline. Past it the answer is 408 and closes the connection, which ends the unread body too. */
+async function uploadBody(req: IncomingMessage, res: ServerResponse, deadlineMs: number): Promise<Buffer> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { res.setHeader('connection', 'close'); reject(new ApiError(408, 'request_timeout', 'The request body took too long to arrive')) }, deadlineMs)
+  })
+  try { return await Promise.race([bodyBuffer(req, RECEIPT_MAX_BYTES), late]) } finally { clearTimeout(timer) }
+}
+const bodyBytes = async (req: IncomingMessage, maxBytes = 65536): Promise<string> => (await bodyBuffer(req, maxBytes)).toString('utf8')
+
+/** A stored file leaves only as a download: never sniffed, rendered or cached. */
+function respondFile(res: ServerResponse, file: ReceiptFile): void {
+  res.writeHead(200, { 'content-type': file.media_type, 'content-length': file.content.length, 'content-disposition': `attachment; filename="${file.filename}"`,
+    'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" })
+  res.end(file.content)
 }
 
 function parseJson<T>(raw: string, schema: { safeParse(value: unknown): { success: boolean; data?: T; error?: { issues: Array<{ path: PropertyKey[] }> } } }): T {
@@ -197,9 +219,21 @@ export async function resolveTargetLane(config: Config, targetId: string, commer
   return { kind: 'compose-local', target: { kind: 'customer', commercial_mode: 'saas' }, inventoryPath: config.managedInventoryPath, stateDir: config.stateDir, descriptorDigest: digest, descriptorBytes, catalogVersion: release.catalog_version as string, catalogSha256: release.catalog_sha256 as string, allowedOperations: entry.allowed_operations as string[] }
 }
 
-async function authorize(pool: Pool, req: IncomingMessage, raw: string, config: Config): Promise<{ actor: number; capabilities: VendorCapability[]; stepUpFresh: boolean; method: string }> {
+/** What an assertion must be besides signed: from a vendor account, through this installation's console. */
+const fromThisConsole = <T extends { actor: number | 'anonymous'; issuer: string }>(assertion: T | null, config: Config): assertion is T & { actor: number } =>
+  typeof assertion?.actor === 'number' && assertion.issuer === config.installationId
+
+/** Refuses an upload by its headers alone. The signature covers the bytes, so it is still checked over them once they are read. */
+function assertReceivable(req: IncomingMessage, config: Config): void {
+  if (!fromThisConsole(readServiceAssertion({ headers: req.headers }), config)) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
+  const length = req.headers['content-length']
+  if (!length || !/^[0-9]+$/.test(length)) throw new ApiError(411, 'length_required', 'Content-Length is required')
+  if (Number(length) > RECEIPT_MAX_BYTES) throw new ApiError(413, 'too_large', 'Request body is too large')
+}
+
+async function authorize(pool: Pool, req: IncomingMessage, raw: string | Uint8Array, config: Config): Promise<{ actor: number; capabilities: VendorCapability[]; stepUpFresh: boolean; method: string }> {
   const signed = verifyServiceRequest({ method: req.method ?? '', path: req.url ?? '', body: raw, key: config.key, headers: req.headers })
-  if (!signed || typeof signed.actor !== 'number' || signed.issuer !== config.installationId) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
+  if (!fromThisConsole(signed, config)) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
   const actor = signed.actor
   return transaction(pool, async (client) => {
     if (!await claimServiceNonce(client, signed)) throw new ApiError(401, 'unauthorized', 'Replayed service assertion')
@@ -343,7 +377,7 @@ async function overviewHealth(pool: Pool, auth: { capabilities: VendorCapability
   catch (e) { console.error('service health unreadable: %s', logText(e)); return null }
 }
 
-export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; cert: Buffer } }, deps?: { webauthn?: WebAuthnLib; humanCheck?: HumanCheck }) {
+export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; cert: Buffer } }, deps?: { webauthn?: WebAuthnLib; humanCheck?: HumanCheck; uploadDeadlineMs?: number }) {
   // Dedicated: the first LIWAN_PAYMENT_RETURN_ORIGINS entry. Shared: each customer's own tenant host, checked against that allowlist.
   const paymentRuntime: PaymentRuntime = {adapter:null,returnOrigin:returnOriginFromEnv(pool,process.env)}
   // Payment routes fail closed without an adapter; the other routes stay available. The reason is logged, never the secret.
@@ -364,6 +398,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
   }
   const bffService = signupKey !== config.key && signupIssuer !== config.installationId ? { issuer: signupIssuer, key: signupKey } : {}
   let invitationsInFlight = 0
+  let uploadsInFlight = 0
   const invitationAttempts = new Map<string, { count: number; expiresAt: number }>()
   let invitationCleanupAt = 0
   /** Counts one more attempt under `key` and says whether the budget is spent; the table forgets a window once it has passed. */
@@ -437,7 +472,14 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
         }, signup)
         return respond(res, result.status, result.data)
       }
-      const raw = await bodyBytes(req)
+      let upload: { content: Buffer; media_type: string | undefined } | undefined
+      if (method === 'POST' && RECEIPT_UPLOAD_PATH.test(pathname)) {
+        assertReceivable(req, config)
+        if (uploadsInFlight >= MAX_UPLOADS_IN_FLIGHT) throw new ApiError(503, 'unavailable', 'Too many uploads in progress')
+        uploadsInFlight++
+        try { upload = { content: await uploadBody(req, res, deps?.uploadDeadlineMs ?? UPLOAD_BODY_DEADLINE_MS), media_type: req.headers['content-type'] } } finally { uploadsInFlight-- }
+      }
+      const raw = upload ? '' : await bodyBytes(req)
       const adminResponse = await adminAuthHttp(pool, config, { webauthn: deps?.webauthn ?? defaultWebAuthn }, { method, pathname, path, raw, headers: req.headers, remoteAddress: req.socket.remoteAddress })
       if (adminResponse) {
         if (adminResponse.data !== undefined) return respond(res, adminResponse.status, adminResponse.data)
@@ -448,21 +490,24 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       if(customerResponse)return respond(res,customerResponse.status,customerResponse.data)
       const eventResponse=await paymentEventsHttp(pool,{method,pathname,raw,headers:req.headers},paymentRuntime)
       if(eventResponse)return respond(res,eventResponse.status,eventResponse.data)
-      const auth = await authorize(pool, req, raw, config)
+      const auth = await authorize(pool, req, upload?.content ?? raw, config)
       const accountsResponse = await accountsHttp(pool, { method, pathname, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
       if (accountsResponse) {
         if (accountsResponse.data !== undefined) return respond(res, accountsResponse.status, accountsResponse.data)
         res.writeHead(accountsResponse.status, { 'cache-control': 'no-store' })
         return res.end()
       }
+      const leadsResponse = await leadsHttp(pool, { method, pathname, search: url.search, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
+      if (leadsResponse) return respond(res, leadsResponse.status, leadsResponse.data)
       const aiProviderResponse = await aiProviderHttp(pool, config, { method, pathname, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
       if (aiProviderResponse) return respond(res, aiProviderResponse.status, aiProviderResponse.data)
-      const commercialInput={method,pathname,search:url.search,raw,issuer:vendorActorIssuer(config.installationId),actor:auth.actor,capabilities:auth.capabilities,stepUpFresh:auth.stepUpFresh,clientAddress:vendorClientAddress(req.headers)}
+      const commercialInput={method,pathname,search:url.search,raw,issuer:vendorActorIssuer(config.installationId),actor:auth.actor,capabilities:auth.capabilities,stepUpFresh:auth.stepUpFresh,clientAddress:vendorClientAddress(req.headers),upload}
       const invitationResponse = await invitationVendorHttp(pool, commercialInput)
       if (invitationResponse) return respond(res, invitationResponse.status, invitationResponse.data)
-      let commercialResponse
+      let commercialResponse: { status: number; data: unknown; file?: ReceiptFile } | null
       try { commercialResponse=await commercialHttp(pool,commercialInput) }
       catch(e){if(!(e instanceof CommercialHttpError)||e.code!=='not_found')throw e;commercialResponse=await routesB(pool,commercialInput,url,paymentRuntime);if(!commercialResponse)throw e}
+      if (commercialResponse?.file) return respondFile(res, commercialResponse.file)
       if (commercialResponse) return respond(res,commercialResponse.status,commercialResponse.data)
       if (method === 'POST' && pathname === '/v1/shared/tenants') {
         requireCapability(auth, 'vendor.tenants.manage')

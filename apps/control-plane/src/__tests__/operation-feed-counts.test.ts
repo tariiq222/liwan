@@ -59,7 +59,7 @@ describe.skipIf(!url)('operation counters and lists agree', () => {
     await pool.query('TRUNCATE vendor_accounts CASCADE')
     await pool.query('TRUNCATE service_nonces, audit_events, operation_events, operations, restore_approvals')
     await pool.query('INSERT INTO shared_registry_state(singleton,revision) VALUES(true,0)')
-    await vendorAccount(pool, ['customer_success', 'operations'], 7)
+    await vendorAccount(pool, ['sales_manager', 'operations'], 7)
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled) VALUES ($1,'Counts tenant','saas','shared_managed','counts-gate','live-v1','core',true)", [tenant])
     await publishRegistryMutation(pool, join(registryDir, 'registry.json'), operator, { controlTenantId: tenant, expectedSnapshotRevision: 0, target: { host: 'counts.live-gate.invalid', tenantId: 'counts_a', database: 'counts_gate_a', filestore: 'counts_gate_a', enabled: true, registryRevision: 1 }, reason: 'Publish counts tenant' })
   })

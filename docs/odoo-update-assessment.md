@@ -61,11 +61,11 @@
   بوابة المنع الافتراضي لكل مسارات Odoo العامة. كسرها يفتح أو يغلق الوصول، فهي أول فحص بعد أي تحديث.
 - `res.users._login` — في `liwan_platform/models/res_users.py`.
 - `ir.binary._find_record` و`ir.binary._record_to_stream` — في `liwan_platform/models/ir_binary.py`
-  و`liwan_documents/models/ir_binary.py`؛ الأولى استثناء R9 موثّق في
+  و`odoo-addons/liwan_document_service/models/ir_binary.py`؛ الأولى استثناء R9 موثّق في
   [قواعد Odoo](agents/odoo-rules.md) (توسيع token حقول محدودة).
 - `discuss.channel._get_or_create_chat` — في `liwan_chat/models/discuss_channel.py`.
 - `project.task._message_post_after_hook` و`_notify_get_recipients` — في `liwan_pmo` و`liwan_tasks`.
-- `ir.attachment.read/copy_data/export_data` — في `liwan_documents/models/ir_attachment.py`؛
+- `ir.attachment.read/copy_data/export_data` — في `odoo-addons/liwan_document_service/models/ir_attachment.py`؛
   واجهة ORM عامة لكن حساسة لأنها تحمل قواعد الوصول إلى المستندات.
 - `res.users._notify_security_setting_update` و`_check_at_least_one_administrator`،
   والثوابت `SELF_READABLE_FIELDS`/`SELF_WRITEABLE_FIELDS` — في `liwan_api` و`liwan_core`.

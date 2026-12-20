@@ -9,7 +9,7 @@ import {
   type PricingPolicy,
   type SignupOffer,
 } from '@liwan/commercial-contracts'
-import { compileEntitlements, isSellable } from '@liwan/commercial-contracts/server'
+import { compilePlanEntitlements, isSellable } from '@liwan/commercial-contracts/server'
 import { bundleRevision, loadRelease } from '../commercial/bundles.js'
 import { latestPublishedRelease } from '../commercial/catalog-releases.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
@@ -17,6 +17,7 @@ import { planRevision } from '../commercial/plans.js'
 import { policyWire, vatPolicyIssue } from '../commercial/policies.js'
 
 export const signupCadence = { unit: 'month', count: 1 } as const
+const annualCadence = { unit: 'year', count: 1 } as const
 
 type LoadedPublicPlanOffer<TOffer extends SignupOffer | null> = {
   offer: TOffer
@@ -29,17 +30,17 @@ type LoadedPublicPlanOffer<TOffer extends SignupOffer | null> = {
 
 function unavailable(): never { throw new CommercialHttpError('unavailable', 503) }
 
-function monthlyPriceIn(prices: Price[], currency: string, exponent?: number) {
+function priceIn(prices: Price[], cadence: { unit: 'month' | 'year'; count: number }, currency: string, exponent?: number) {
   return prices.find(
-    price => price.cadence.unit === signupCadence.unit
-      && price.cadence.count === signupCadence.count
+    price => price.cadence.unit === cadence.unit
+      && price.cadence.count === cadence.count
       && price.amount.currency === currency
       && (exponent === undefined || price.amount.exponent === exponent),
   )
 }
 
-function compileOrUnavailable(input: Parameters<typeof compileEntitlements>[0]) {
-  try { return compileEntitlements(input) } catch { unavailable() }
+function compileOrUnavailable(input: Parameters<typeof compilePlanEntitlements>[0]) {
+  try { return compilePlanEntitlements(input) } catch { unavailable() }
 }
 
 function assertAppEnabled(app: CatalogApplication, features: Record<string, boolean | number | null>): void {
@@ -92,9 +93,10 @@ export async function loadPublicPlanOffer(
     tax_rate_bps: row._policy_tax_rate_bps,
   })
 
-  const baseMonthly = monthlyPriceIn(plan.prices, plan.currency)
+  const baseMonthly = priceIn(plan.prices, signupCadence, plan.currency)
   if (!baseMonthly || baseMonthly.amount.minor < 0) unavailable()
   const exponent = baseMonthly.amount.exponent
+  const baseAnnual = priceIn(plan.prices, annualCadence, plan.currency, exponent)
 
   const allBundleIds = [...new Set([...plan.included_bundle_revision_ids, ...plan.optional_bundle_revision_ids])]
   const bundleRows = allBundleIds.length
@@ -165,10 +167,16 @@ export async function loadPublicPlanOffer(
     }
   })
 
-  const optionalApps = optionalBundles.map(bundle => {
+  const optionalAnnuals = optionalBundles.map(bundle => priceIn(bundle.prices, annualCadence, plan.currency, exponent)?.amount)
+  const includeAnnual = Boolean(
+    baseAnnual && baseAnnual.amount.minor >= 0
+    && optionalAnnuals.every(amount => amount !== undefined && amount.minor >= 0),
+  )
+
+  const optionalApps = optionalBundles.map((bundle, index) => {
     const id = bundle.selections[0]!.app_id
     const app = appsById.get(id)!
-    const amount = monthlyPriceIn(bundle.prices, plan.currency, exponent)?.amount
+    const amount = priceIn(bundle.prices, signupCadence, plan.currency, exponent)?.amount
     if (!amount || amount.minor < 0) unavailable()
     const { features } = compileOrUnavailable({ release, plan, bundles: [...includedBundles, bundle], terms: null, quantities })
     assertAppEnabled(app, features)
@@ -177,6 +185,7 @@ export async function loadPublicPlanOffer(
       name_ar: app.name_ar,
       name_en: app.name_en,
       monthly_minor: amount.minor,
+      ...(includeAnnual ? { annual_minor: optionalAnnuals[index]!.minor } : {}),
       limits: extractAppLimits(app, features),
     }
   })
@@ -193,6 +202,7 @@ export async function loadPublicPlanOffer(
         currency: plan.currency,
         currency_exponent: exponent,
         base_monthly_minor: baseMonthly.amount.minor,
+        ...(includeAnnual ? { base_annual_minor: baseAnnual!.amount.minor } : {}),
         tax: policy.tax,
         included_users: plan.included_users,
         included_storage_mb: plan.included_storage_mb,

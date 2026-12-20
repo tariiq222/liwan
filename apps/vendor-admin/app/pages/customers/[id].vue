@@ -27,9 +27,9 @@ const { data: customer, error, pending, refresh } = await useAsyncData(() => `ve
   return c
 })
 const hydrated = useHydrated()
-const canBilling = computed(() => can('vendor.billing.manage'))
+const canInvoices = computed(() => can('vendor.invoices.read'))
 const canAudit = computed(() => can('vendor.audit.read'))
-const offeredTabs = computed(() => CUSTOMER_TABS.filter(key => key !== 'invoices' || canBilling.value))
+const offeredTabs = computed(() => CUSTOMER_TABS.filter(key => key !== 'invoices' || canInvoices.value))
 const tab = computed(() => clientTab(route.query.tab, offeredTabs.value))
 const tabs = computed(() => clientTabItems(offeredTabs.value, tab.value, route, key => t(`vendor.clientTabs.${key}`), 'customer-tab'))
 const operationsDirty = ref(false)
@@ -45,7 +45,7 @@ const { data: extra, refresh: refreshExtra } = await useAsyncData(() => `vendor:
     s ? soft(() => api.subscription(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     s ? soft(() => api.branches(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     s ? soft(() => api.usage(s)) : Promise.resolve({ value: null, unavailable: false, failed: false }),
-    canBilling.value ? soft(() => api.listInvoices({ customer_id: id.value, limit: 10 })) : Promise.resolve({ value: null, unavailable: false, failed: false }),
+    canInvoices.value ? soft(() => api.listInvoices({ customer_id: id.value, limit: 10 })) : Promise.resolve({ value: null, unavailable: false, failed: false }),
     soft(() => useVendorCommercial().listPlans({ limit: 200, customer_id: id.value })),
     soft(() => useVendorCommercial().releases()),
     soft(() => api.attention(id.value)),
@@ -66,7 +66,7 @@ const invoices = computed(() => extra.value?.invoices.value?.items ?? [])
 const now = computed(() => extra.value?.loadedAt ?? new Date())
 const tabAttention = computed(() => (extra.value?.attention.value?.items ?? []).filter(item => attentionTab(item) === tab.value))
 // Undefined while the invoices are not offered or could not be read: the summary then leaves the tile out.
-const glanceInvoices = computed(() => (canBilling.value && extra.value?.invoices.value ? invoices.value : undefined))
+const glanceInvoices = computed(() => (canInvoices.value && extra.value?.invoices.value ? invoices.value : undefined))
 const display = computed(() => (view.value ? subscriptionDisplayState(view.value) : null))
 const selfTo = computed(() => ({ query: { returnTo: backTo.value } }))
 const termsTo = computed(() => ({ path: `/customers/${encodeURIComponent(id.value)}/terms/new`, ...selfTo.value }))
@@ -94,11 +94,19 @@ const canStartTrial = computed(() => can('vendor.subscriptions.manage') && (hasW
 // A first paid order needs no subscription yet: the change page places it, and its fulfilment provisions the workspace like a trial does.
 const canStartFirst = computed(() => can('vendor.subscriptions.manage') && !view.value && (hasWorkspace.value || can('vendor.tenants.manage')))
 const canChange = computed(() => can('vendor.subscriptions.manage') && Boolean(view.value) && !view.value?.pending_order)
+// A transfer sales recorded for this order's invoice waits for finance: the order can be neither cancelled nor paid by link meanwhile (the control plane refuses both with 409 transfer_review_pending).
+const orderUnderReview = computed(() => {
+  const orderId = view.value?.pending_order?.id
+  return Boolean(orderId && invoices.value.some(invoice => invoice.order_id === orderId && invoice.transfer_review?.state === 'pending'))
+})
 const cancelOpen = ref(false)
 const cancelReason = ref('')
 const cancelBusy = ref(false)
 const cancelFailure = ref<string | undefined>()
-const canCancel = computed(() => can('vendor.subscriptions.manage') && !error.value && !extra.value?.full.failed && !extra.value?.full.unavailable && view.value?.pending_order?.payment_state === 'awaiting_payment' && view.value.pending_order.fulfillment_state === 'not_started' && view.value.pending_order.kind !== 'renewal')
+const canCancel = computed(() => can('vendor.subscriptions.manage') && !error.value && !extra.value?.full.failed && !extra.value?.full.unavailable && !orderUnderReview.value && view.value?.pending_order?.payment_state === 'awaiting_payment' && view.value.pending_order.fulfillment_state === 'not_started' && view.value.pending_order.kind !== 'renewal')
+// When a transfer goes under review the cancellation is no longer offered: the open form and its typed reason go, so no invisible draft stays dirty.
+// (A failed refresh also hides the form but keeps the draft on purpose: the reason is not lost to a transient error.)
+watch(orderUnderReview, under => { if (under) { cancelOpen.value = false; cancelReason.value = '' } })
 const validCancelReason = computed(() => cancelReason.value.trim().length >= 3 && cancelReason.value.trim().length <= 1000)
 const canInvite = computed(() => can('vendor.subscriptions.manage') && Boolean(customer.value?.tenant_id) && Boolean(view.value?.applied))
 const inviteBusy = ref(false)
@@ -143,20 +151,20 @@ async function changeAdminLogin() {
   } catch (cause) { adminLoginFailure.value = t(adminLoginErrorKey(cause)) } finally { adminLoginBusy.value = false }
 }
 // A hosted-payment link the vendor sends to the customer: reuses the order's live payment attempt (owner decision 2026-10-29).
-const canPayLink = computed(() => can('vendor.billing.manage') && view.value?.pending_order?.payment_state === 'awaiting_payment')
+const canPayLink = computed(() => can('vendor.billing.manage') && !orderUnderReview.value && view.value?.pending_order?.payment_state === 'awaiting_payment')
 const payLinkBusy = ref(false)
 const payLink = ref<string | null>(null)
-const payLinkFailed = ref(false)
+const payLinkFailure = ref<string | undefined>()
 const copier = useCopyLink()
 async function createPayLink() {
   const order = view.value?.pending_order
   if (!hydrated.value || payLinkBusy.value || !canPayLink.value || !order) return
-  payLinkBusy.value = true; payLinkFailed.value = false
+  payLinkBusy.value = true; payLinkFailure.value = undefined
   try {
     const attempt = await api.createPaymentAttempt(order.id)
     payLink.value = attempt.redirect_url
-    payLinkFailed.value = !attempt.redirect_url
-  } catch { payLink.value = null; payLinkFailed.value = true } finally { payLinkBusy.value = false }
+    if (!attempt.redirect_url) payLinkFailure.value = t('vendor.customers.payLink.failed')
+  } catch (cause) { payLink.value = null; payLinkFailure.value = t(commercialErrorKey(cause)) } finally { payLinkBusy.value = false }
 }
 // Suspending stops the workspace's users now; resuming lets them back in. Both need a reason and a fresh passkey confirmation (the API asks).
 const suspensionAction = ref<'suspend' | 'resume' | null>(null)
@@ -305,7 +313,7 @@ async function cancelPendingOrder() {
         </section>
         <template v-if="tab === 'summary'">
           <UAlert v-if="customer.commercial_setup_required" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('vendor.customers.setupRequired')" :description="t('vendor.customers.setupHint')" />
-          <VendorCustomerGlance :setup-required="customer.commercial_setup_required" :subscription="view" :plan-name="planNameOf(view?.applied?.plan_revision_id) ?? pendingPlanName" :plan-pending="!view?.applied && Boolean(pendingPlanName)" :invoices="glanceInvoices" :has-workspace="hasWorkspace" :workspace-badge="workspaceBadge" :provisioning-failed="progress.failed" :operation-failed="operationFailed" :workspace-unreadable="workspaceUnreadable" :invoices-offered="canBilling" :login-url="progress.loginUrl" :tab-to="tabTo" @retry="retryWorkspaceState" />
+          <VendorCustomerGlance :setup-required="customer.commercial_setup_required" :subscription="view" :plan-name="planNameOf(view?.applied?.plan_revision_id) ?? pendingPlanName" :plan-pending="!view?.applied && Boolean(pendingPlanName)" :invoices="glanceInvoices" :has-workspace="hasWorkspace" :workspace-badge="workspaceBadge" :provisioning-failed="progress.failed" :operation-failed="operationFailed" :workspace-unreadable="workspaceUnreadable" :invoices-offered="canInvoices" :login-url="progress.loginUrl" :tab-to="tabTo" @retry="retryWorkspaceState" />
           <p v-if="customer.signup_acceptance" class="text-sm text-muted" data-testid="signup-acceptance">
             {{ t('vendor.customers.signupAcceptance', { version: customer.signup_acceptance.terms_version, date: formatBusinessDate(customer.signup_acceptance.accepted_at) }) }}
           </p>
@@ -343,7 +351,7 @@ async function cancelPendingOrder() {
                     <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-copy" @click="copier.copy(payLink)">{{ t('vendor.customers.payLink.copy') }}</UButton>
                     <span v-if="copier.outcomeFor(payLink)" role="status" class="text-sm text-muted">{{ t(copier.outcomeFor(payLink) === 'copied' ? 'vendor.customers.payLink.copied' : 'vendor.customers.payLink.copyFailed') }}</span>
                   </div>
-                  <p v-if="payLinkFailed" role="alert" class="text-sm text-error">{{ t('vendor.customers.payLink.failed') }}</p>
+                  <p v-if="payLinkFailure" role="alert" class="text-sm text-error" data-testid="pay-link-failure">{{ payLinkFailure }}</p>
                 </div>
                 <template v-if="canCancel">
                   <SharedInlineConfirm v-if="cancelOpen" :title="t('vendor.customers.cancelOrder.title')" :description="t('vendor.customers.cancelOrder.description')" :confirm-label="t('vendor.customers.cancelOrder.action')" :pending="cancelBusy" :disabled="!hydrated || cancelBusy || !validCancelReason" @confirm="cancelPendingOrder" @cancel="cancelOpen = false; cancelReason = ''; cancelFailure = undefined">
@@ -476,6 +484,7 @@ async function cancelPendingOrder() {
           <SharedRecordSection v-if="view" variant="panel" :title="t('vendor.customers.history.title')" :description="t('vendor.customers.history.hint')">
             <VendorSubscriptionTimeline :subscription="view" :plan-name="planNameOf" />
           </SharedRecordSection>
+          <VendorProcessLog v-if="canInvoices" :customer-id="id" />
           <SharedRecordSection v-if="canAudit" variant="panel" :title="t('vendor.customers.sections.audit')" :description="t('vendor.customers.history.whoHint')">
             <UButton :to="{ path: '/audit', query: { customer_id: id } }" color="neutral" variant="outline" icon="i-lucide-scroll-text">{{ t('vendor.customers.openAudit') }}</UButton>
           </SharedRecordSection>

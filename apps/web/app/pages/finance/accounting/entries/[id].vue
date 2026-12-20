@@ -4,13 +4,16 @@ import EntryRecordAside from '@/components/finance/accounting/EntryRecordAside.v
 import EntryRecordBody from '@/components/finance/accounting/EntryRecordBody.vue'
 import { useEntryRecord } from '@/components/finance/accounting/useEntryRecord'
 
+const route = useRoute()
+const isDetail = computed(() => route.path === `/finance/accounting/entries/${route.params.id}`)
 const record = useEntryRecord()
 </script>
 
 <template>
-  <SharedRecordPage v-bind="record.header" @retry="record.retry">
+  <SharedRecordPage v-if="isDetail" v-bind="record.header" @retry="record.retry">
     <template v-if="record.entry" #actions><EntryRecordActions :record="record" /></template>
     <EntryRecordBody :record="record" />
     <template v-if="record.entry" #aside><EntryRecordAside :record="record" /></template>
   </SharedRecordPage>
+  <NuxtPage v-else />
 </template>

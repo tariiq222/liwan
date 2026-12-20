@@ -57,7 +57,7 @@ class ManagedPolicyCase(unittest.TestCase):
     def test_all_current_catalog_tiers_round_trip(self):
         self.assertEqual({tier['id'] for tier in self.catalog['tiers']},
                          {'core', 'crm', 'inbox', 'projects', 'people', 'finance',
-                          'appointments', 'sales', 'helpdesk', 'telephony'})
+                          'appointments', 'sales', 'helpdesk', 'telephony', 'inventory'})
         for tier in self.catalog['tiers']:
             with self.subTest(tier=tier['id']):
                 policy = self.policy_for(tier['id'])
@@ -65,7 +65,7 @@ class ManagedPolicyCase(unittest.TestCase):
 
     def test_core_composition_opens_the_included_set_and_closes_every_application(self):
         result = self.parse(self.policy_for('core'))
-        self.assertEqual(len(result['modules']), 20)
+        self.assertEqual(len(result['modules']), 22)
         self.assertEqual(result['modules'][:5],
                          ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations'])
         self.assertIs(result['features']['tasks.enabled'], True)

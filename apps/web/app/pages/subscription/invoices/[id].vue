@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 import { invoiceLinesView } from '@liwan/commercial-ui/app/utils/invoiceDocument'
-import { bankTransferOutcome, formatSubscriptionMoney, invoiceWantsTransfer, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice } from '@/utils/subscription'
+import { bankTransferOutcome, formatSubscriptionMoney, invoiceDueOn, invoiceWantsTransfer, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice } from '@/utils/subscription'
 const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('billing.read'))
 const id = computed(() => String(route.params.id ?? ''))
@@ -22,7 +22,9 @@ const { data: answer } = await useAsyncData(() => `subscription:invoice-transfer
 const transfer = computed(() => answer.value?.instructions ?? null)
 const transferState = computed(() => answer.value?.notice ?? 'none')
 const amount = computed(() => (transfer.value ? formatSubscriptionMoney({ currency: transfer.value.currency, exponent: transfer.value.exponent, minor: transfer.value.amount_minor }, locale.value) : ''))
-const instructions = computed(() => (transfer.value ? (locale.value.startsWith('ar') ? transfer.value.bank.instructions_ar : transfer.value.bank.instructions_en) : ''))
+// `bank` is null only while a receipt waits for review and no account is configured: the panel below is not drawn then.
+const bank = computed(() => transfer.value?.bank ?? null)
+const instructions = computed(() => (bank.value ? (locale.value.startsWith('ar') ? bank.value.instructions_ar : bank.value.instructions_en) : ''))
 // "I made the transfer": the customer's own claim comes with the instructions; a fresh answer replaces it until the next load.
 const canManage = computed(() => can('subscription.manage'))
 const claimed = ref<NonNullable<typeof transfer.value>['claim']>(null)
@@ -43,6 +45,10 @@ async function submitClaim() {
   catch (cause) { claimError.value = t(refusalKey(refusalCode(cause)) ?? 'subscription.bankTransfer.claim.failed') }
   finally { claimBusy.value = false }
 }
+// A receipt the sales team recorded waits for finance: the customer is told so, and never sees what sales typed (the control plane does not send it).
+const underReview = computed(() => transfer.value?.transfer_under_review === true)
+// The day the invoice falls due as the control plane states it: a rejected transfer moves it, so it is never recomputed here.
+const dueOn = computed(() => (underReview.value ? '' : invoiceDueOn(data.value, locale.value)))
 const copied = ref('')
 async function copy(value: string, key: string) {
   try { await navigator.clipboard.writeText(value); copied.value = key } catch { copied.value = '' }
@@ -57,9 +63,10 @@ definePageMeta({ middleware: 'customer-commercial' })
     </template>
     <template v-if="allowed && view">
       <SharedInvoiceLines layout="list" v-bind="view" />
+      <p v-if="dueOn" class="text-sm font-medium" data-testid="invoice-due">{{ t('subscription.invoices.dueBy', { date: dueOn }) }}</p>
       <UAlert v-if="transferState === 'failed'" color="error" variant="subtle" :title="t('subscription.bankTransfer.error')" data-testid="bank-transfer-error" />
       <p v-else-if="transferState === 'unavailable'" class="text-sm text-muted" data-testid="bank-transfer-unavailable">{{ t('subscription.bankTransfer.unavailable') }}</p>
-      <SharedRecordSection v-if="transfer" variant="panel" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
+      <SharedRecordSection v-if="transfer && bank && !underReview" variant="panel" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
         <div class="space-y-3">
           <p class="text-sm text-muted">{{ t('subscription.bankTransfer.hint') }}</p>
           <p v-if="instructions" class="text-sm">{{ instructions }}</p>
@@ -71,28 +78,29 @@ definePageMeta({ middleware: 'customer-commercial' })
               </span>
             </SharedPropertyRow>
             <SharedPropertyRow :label="t('subscription.bankTransfer.amount')"><bdi dir="ltr" class="tabular-nums">{{ amount }}</bdi></SharedPropertyRow>
-            <SharedPropertyRow :label="t('subscription.bankTransfer.account')" :value="transfer.bank.account_name" />
+            <SharedPropertyRow :label="t('subscription.bankTransfer.account')" :value="bank.account_name" />
             <SharedPropertyRow :label="t('subscription.bankTransfer.accountNumber')">
               <span class="inline-flex flex-wrap items-center gap-2">
-                <bdi dir="ltr">{{ transfer.bank.account_number }}</bdi>
-                <UButton type="button" size="xs" color="neutral" variant="outline" :disabled="!hydrated" @click="copy(transfer.bank.account_number, 'accountNumber')">{{ copied === 'accountNumber' ? t('subscription.bankTransfer.copied') : t('subscription.bankTransfer.copy') }}</UButton>
+                <bdi dir="ltr">{{ bank.account_number }}</bdi>
+                <UButton type="button" size="xs" color="neutral" variant="outline" :disabled="!hydrated" @click="copy(bank.account_number, 'accountNumber')">{{ copied === 'accountNumber' ? t('subscription.bankTransfer.copied') : t('subscription.bankTransfer.copy') }}</UButton>
               </span>
             </SharedPropertyRow>
             <SharedPropertyRow :label="t('subscription.bankTransfer.iban')">
               <span class="inline-flex flex-wrap items-center gap-2">
-                <bdi dir="ltr">{{ transfer.bank.iban }}</bdi>
-                <UButton type="button" size="xs" color="neutral" variant="outline" :disabled="!hydrated" @click="copy(transfer.bank.iban, 'iban')">{{ copied === 'iban' ? t('subscription.bankTransfer.copied') : t('subscription.bankTransfer.copy') }}</UButton>
+                <bdi dir="ltr">{{ bank.iban }}</bdi>
+                <UButton type="button" size="xs" color="neutral" variant="outline" :disabled="!hydrated" @click="copy(bank.iban, 'iban')">{{ copied === 'iban' ? t('subscription.bankTransfer.copied') : t('subscription.bankTransfer.copy') }}</UButton>
               </span>
             </SharedPropertyRow>
           </dl>
           <span class="sr-only" role="status" aria-live="polite">{{ copied ? t('subscription.bankTransfer.copied') : '' }}</span>
         </div>
       </SharedRecordSection>
+      <UAlert v-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" data-testid="bank-transfer-review" />
       <SharedRecordSection v-if="transfer && claimState.stage === 'awaiting'" variant="panel" :title="t('subscription.bankTransfer.claim.awaiting', { date: claimState.since })" data-testid="bank-transfer-awaiting">
         <p class="text-sm text-muted">{{ t('subscription.bankTransfer.claim.awaitingDetail', { date: claimState.valueDate }) }}</p>
         <p v-if="claimState.reference" class="text-sm text-muted">{{ t('subscription.bankTransfer.claim.awaitingReference', { reference: claimState.reference }) }}</p>
       </SharedRecordSection>
-      <SharedRecordSection v-if="transfer && canManage" variant="panel" :title="claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.title')" data-testid="bank-transfer-claim">
+      <SharedRecordSection v-if="transfer && canManage && !underReview" variant="panel" :title="claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.title')" data-testid="bank-transfer-claim">
         <p v-if="claimState.stage === 'instructions'" class="mb-3 text-sm text-muted">{{ t('subscription.bankTransfer.claim.hint') }}</p>
         <form novalidate class="liwan-auto-grid gap-3" @submit.prevent="submitClaim">
           <UFormField :label="t('subscription.bankTransfer.claim.date')" :error="claimDateError" required><UInput v-model="claimDate" type="date" :max="today" :disabled="!hydrated || claimBusy" class="w-full" /></UFormField>

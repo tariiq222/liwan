@@ -360,10 +360,10 @@ class TestAccessAdminRoles(LiwanApiCase):
         }
         # 12 core capabilities (the VAT registration among them); HR's two document permissions moved to Documents,
         # leaving 25 for HR (departments, employees, leave, recruitment, shifts,
-        # onboarding, offboarding, assets, warnings and insurance) and 6 for payroll (its four keys, the audit
+        # onboarding, offboarding, assets, warnings and insurance), 5 for expenses and custody and 6 for payroll (its four keys, the audit
         # reader of owner decision D-7 and the finance mapping).
         total = (
-            12 + 31 * ('liwan_hr' in installed) + 5 * ('liwan_document_service' in installed)
+            12 + 36 * ('liwan_hr' in installed) + 5 * ('liwan_document_service' in installed)
             + 9 * ('liwan_pmo' in installed) + 4 * ('liwan_meetings' in installed)
         )
         # An application added later adds capabilities; today's are exact.

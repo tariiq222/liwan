@@ -34,7 +34,7 @@ export const Conversation: Story = {
     setup: () => ({ records }),
     template: `<div class="mx-auto flex max-w-2xl flex-col gap-4">
       <AiMessage role="user" text="ما مهامي المتأخرة؟" />
-      <AiToolTrace summary="مهامك المتأخرة" state="ok" />
+      <AiToolTrace summary="يعرض مهام المستخدم الحالي مع حالتها ومواعيدها وهل هي متأخرة" state="ok" />
       <AiMessage role="assistant" text="عندك مهمتان متأخرتان، وكلتاهما في مشروع بوابة العملاء.">
         <template #footer>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -55,7 +55,7 @@ export const Streaming: Story = {
     components,
     template: `<div class="mx-auto flex max-w-2xl flex-col gap-4">
       <AiMessage role="user" text="لخّص حالة المشاريع" />
-      <AiToolTrace summary="مشاريعك" state="running" />
+      <AiToolTrace summary="يعرض المشاريع التي يراها المستخدم مع حالتها ونسبة إنجازها" state="running" />
       <AiMessage role="assistant" text="عندك ثلاثة مشاريع نشطة" streaming />
       <AiComposer :disabled="false" :pending="true" />
     </div>`,
@@ -68,7 +68,7 @@ export const WaitingConfirm: Story = {
     components,
     template: `<div class="mx-auto flex max-w-2xl flex-col gap-4">
       <AiMessage role="user" text="أنهِ مهمة تقرير الربع" />
-      <AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» إلى منجزة" state="pending" />
+      <AiConfirmCard summary="سأغيّر حالة المهمة «تقرير الربع» (رقم 12، مشروع «بوابة العملاء») إلى «منجز»" state="pending" />
       <AiComposer :disabled="true" :pending="false" />
     </div>`,
   }),
@@ -80,7 +80,7 @@ export const WaitingDraft: Story = {
     components,
     template: `<div class="mx-auto flex max-w-2xl flex-col gap-4">
       <AiMessage role="user" text="جهّز لي مشروع بوابة العملاء" />
-      <AiDraftCard summary="مسودة مشروع «بوابة العملاء»" state="pending" />
+      <AiDraftCard summary="مسودة مشروع باسم «بوابة العملاء»، وفيها: الوصف، معايير النجاح، 3 أهداف" state="pending" />
       <AiComposer :disabled="true" :pending="false" />
     </div>`,
   }),

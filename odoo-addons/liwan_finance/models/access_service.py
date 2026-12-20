@@ -78,6 +78,20 @@ FINANCE_AUDITOR_PERMISSIONS = frozenset({
     'finance.setup.read', 'finance.zatca.read', 'finance.taxes.read', 'finance.payment_terms.read',
 })
 
+# The shared chart models a branch reads from its ancestors, besides ``account.account`` (which every user of the
+# fence reads): stock opens them to every internal user, so the widening is limited to the holders below.
+SHARED_SETUP_MODELS = frozenset({
+    'account.fiscal.position', 'account.tax', 'account.tax.group', 'account.tax.repartition.line',
+})
+# The finance capabilities whose routes read those models: the tax and fiscal-position routes (``finance.taxes.*``;
+# the partner serializer shows a partner's fiscal position only to its holders), the invoice routes, which resolve
+# and serialize the taxes and the fiscal position of a document (``finance.invoices.*``; ``zatca``, payments and
+# posting depend on them). The payment routes serialize the withholding taxes of a payment and offer the root's
+# withholding taxes to branch payers (``finance.payments.*``), and the bank routes run the vendor withholding guard over
+# the bills they settle and book the reconciliation rules of a statement line with their taxes mapped by the partner's
+# fiscal position (``finance.bank.*``). A ``manage`` or ``post`` key implies its ``read`` key.
+SHARED_SETUP_READERS = ('finance.taxes.read', 'finance.invoices.read', 'finance.payments.read', 'finance.bank.read')
+
 
 class LiwanFinanceAccessService(models.AbstractModel):
     _inherit = 'liwan.access.service'
@@ -94,18 +108,39 @@ class LiwanFinanceAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_model_company_ids(self, model_name, operation):
-        """A branch shares the chart of accounts of its ancestors: their accounts are inside the fence of its users.
+        """A branch shares the chart, taxes and fiscal positions of its ancestors: reading them stays inside the fence.
 
         The core fence admits a record whose ``company_ids`` meets the companies the user holds a capability in, so
         the chart the branch shares (owned by its root company) was hidden from the branch's own finance staff, with
-        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading the accounts is widened:
-        a branch uses its parent's chart and never changes it, and entries, journals and taxes belong to one company.
+        native ``parent_of`` rules and domains all agreeing it should be visible. Only reading is widened. The
+        accounts follow every user the core fence admits. Taxes, tax groups, repartition lines and fiscal positions are
+        finance setup that stock opens to every internal user, so their ancestors are added only for the companies
+        where the user holds a finance capability whose routes read them (``SHARED_SETUP_READERS``); any other branch
+        user keeps the core fence and reads the root's taxes through an elevated read of the owning addon. A branch
+        uses its parent's chart and localization setup and never changes them, while entries and journals stay per
+        company.
         """
         companies = super()._liwan_model_company_ids(model_name, operation)
-        if model_name != 'account.account' or operation != 'read' or not companies:
+        if operation != 'read' or not companies:
             return companies
-        ancestors = {int(part) for company in self.env['res.company'].browse(companies) for part in company.parent_path.split('/') if part}
+        if model_name == 'account.account':
+            holders = companies
+        elif model_name in SHARED_SETUP_MODELS:
+            holders = self._liwan_shared_setup_reader_company_ids(companies)
+        else:
+            return companies
+        ancestors = {int(part) for company in self.env['res.company'].browse(holders) for part in company.parent_path.split('/') if part}
         return sorted(ancestors | set(companies))
+
+    @api.model
+    def _liwan_shared_setup_reader_company_ids(self, companies):
+        """The ``companies`` where the user holds a capability that reads the taxes and fiscal positions of the chart."""
+        cache = self._liwan_branch_cache()
+        cache_key = ('finance_shared_setup_readers', self.env.uid, self.env.su, self.env.company.id, tuple(companies))
+        if cache_key not in cache:
+            readers = set(self._liwan_capability_company_ids(SHARED_SETUP_READERS, match='any'))
+            cache[cache_key] = tuple(company_id for company_id in companies if company_id in readers)
+        return cache[cache_key]
 
     @api.model
     def _liwan_capability_definitions(self):

@@ -21,13 +21,21 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_finance.models.approval_control import lock_policies
+from odoo.addons.liwan_finance.models.approval_control import lock, lock_policies
+from odoo.addons.liwan_finance.models.payment_intent import pin_withholding_outstanding
 from odoo.addons.liwan_finance.models.posting_gate import (
+    PostingRefused,
     attempt,
     is_period_locked,
     period_locked,
+    refusal,
 )
 from odoo.addons.liwan_finance.models.posting_source import source_managed
+from odoo.addons.liwan_finance.models.vendor_withholding import (
+    check_advance_payment,
+    check_register,
+    reallocation_refusal,
+)
 from odoo.addons.liwan_finance.serializers.parsing import parse_id_list, reject_unknown
 from odoo.addons.liwan_finance.serializers.payment import (
     counterpart_lines,
@@ -38,6 +46,10 @@ from odoo.addons.liwan_finance.serializers.payment import (
     parse_payment_register,
     parse_payment_standalone,
     parse_payment_transfer,
+)
+from odoo.addons.liwan_finance.serializers.withholding import (
+    deducted_rows,
+    gross_estimate_rows,
 )
 
 PAYMENT_JOURNAL_TYPES = ('bank', 'cash', 'credit')
@@ -174,6 +186,55 @@ def _wizard_values(parsed, invoices):
     return values, journal
 
 
+def _register_wizard(invoices, values):
+    wizard = request.env['account.payment.register'].with_company(invoices.company_id).with_context(
+        active_model='account.move', active_ids=invoices.ids,
+    ).create(values)
+    pin_withholding_outstanding(wizard)
+    return wizard
+
+
+def _checked_register_wizard(invoices, values):
+    """The register wizard of ``invoices`` once withholding allows the registration (``check_register``), for a payment
+    or a cheque registered against them. Two registrations of one bill do not interleave: the second answers 409
+    conflict instead of computing its withholding from a residual the first is about to change."""
+    lock(invoices)
+    wizard = _register_wizard(invoices, values)
+    check_register(wizard, invoices)
+    return wizard
+
+
+def _create_unbilled_payment(values):
+    """A payment or cheque that names no bill, kept only once ``check_advance_payment`` lets it through (an advance to a
+    non-resident vendor under ``enforce`` is refused); posting checks it again. A refusal undoes the draft with its
+    savepoint, so nothing stays created."""
+    with request.env.cr.savepoint():
+        payment = request.env['account.payment'].create(values)
+        check_advance_payment(payment)
+    return payment
+
+
+def _refuse_withholding_reallocation(payment):
+    """422 ``withholding_payment_reallocation`` for a payment carrying withholding: it is cancelled and registered
+    again, never set against or taken off other documents."""
+    if payment.withholding_line_ids:
+        raise refusal(reallocation_refusal(request.env))
+
+
+class _PreviewRollback(Exception):
+    """Undo everything the withholding preview's register wizard wrote."""
+
+
+def _withholding_blockers(wizard, invoices):
+    """The withholding refusal a registration of ``invoices`` through ``wizard`` would meet, without raising: its code
+    and its details (``vendor_withholding.refusal_details``), so the screen names the bills, lines or setup concerned."""
+    try:
+        check_register(wizard, invoices)
+    except PostingRefused as error:
+        return [{'code': error.code, 'details': error.details}]
+    return []
+
+
 def _payment_journal(journal_id, company=None):
     # Standalone creation stays current-company-only. Existing payments use
     # their owner and stock ancestor compatibility, within native visibility.
@@ -228,6 +289,7 @@ def _transfer_leg(payment_type, journal, transfer_account, parsed):
 
 def _open_counterpart(payment):
     """The unreconciled receivable or payable items of a posted payment: what can be set against documents."""
+    attempt(lambda: payment._liwan_guard_cheque_action('allocate'))
     if payment.state not in ('in_process', 'paid'):
         raise ApiError(422, 'invalid_state', 'only a posted payment can be allocated')
     lines = counterpart_lines(payment).filtered(lambda line: not line.reconciled)
@@ -292,9 +354,7 @@ class FinancePaymentController(http.Controller):
         values, journal = _wizard_values(parsed, invoices)
 
         def register():
-            wizard = request.env['account.payment.register'].with_company(invoices.company_id).with_context(
-                active_model='account.move', active_ids=invoices.ids,
-            ).create(values)
+            wizard = _checked_register_wizard(invoices, values)
             if immediate:
                 return _created_payments(wizard.action_create_payments())
             return wizard.env['liwan.finance.payment.intent']._liwan_prepare(wizard, invoices)
@@ -314,6 +374,10 @@ class FinancePaymentController(http.Controller):
     def cancel_payment(self, payment_id, **_):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        return self._cancel_payment(payment)
+
+    def _cancel_payment(self, payment, dump=dump_payment):
+        attempt(lambda: payment._liwan_guard_cheque_action('cancel'))
         legs = _transfer_legs(payment)
         for leg in legs:
             if leg.state in ('paid', 'in_process'):
@@ -325,7 +389,7 @@ class FinancePaymentController(http.Controller):
             request.env['liwan.finance.audit.event']._liwan_log(
                 'payment_cancelled', leg, fields_written=('state',), outcome=leg.state,
             )
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/reset-to-draft', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -333,6 +397,10 @@ class FinancePaymentController(http.Controller):
     def reset_payment_to_draft(self, payment_id, **_):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        return self._reset_payment(payment)
+
+    def _reset_payment(self, payment, dump=dump_payment):
+        attempt(lambda: payment._liwan_guard_cheque_action('reset_to_draft'))
         legs = _transfer_legs(payment)
         for leg in legs:
             if leg.move_id:
@@ -346,7 +414,7 @@ class FinancePaymentController(http.Controller):
             request.env['liwan.finance.audit.event']._liwan_log(
                 'payment_reset_to_draft', leg, fields_written=('state',), outcome=leg.state,
             )
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/standalone', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -366,7 +434,7 @@ class FinancePaymentController(http.Controller):
         values['partner_id'] = partner.id
 
         def create():
-            payment = request.env['account.payment'].create(values)
+            payment = _create_unbilled_payment(values)
             if immediate:
                 payment.action_post()
             return payment
@@ -420,6 +488,8 @@ class FinancePaymentController(http.Controller):
         """Correct a draft payment (for example one reset to draft) before it is posted again."""
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        if payment.liwan_is_cheque:
+            payment._liwan_require_cheques()
         if payment.state != 'draft':
             raise ApiError(422, 'not_draft', 'only a draft payment can be edited')
         if payment.paired_internal_transfer_payment_id:
@@ -441,6 +511,11 @@ class FinancePaymentController(http.Controller):
         require_capability('finance.payments.post')
         payment = _find_payment(payment_id)
         reject_unknown(payload, set())
+        return self._post_payment(payment)
+
+    def _post_payment(self, payment, dump=dump_payment):
+        if payment.liwan_is_cheque:
+            payment._liwan_require_cheques()
         legs = _transfer_legs(payment)
         for leg in legs:
             if leg.state != 'draft':
@@ -451,7 +526,7 @@ class FinancePaymentController(http.Controller):
         attempt(legs.with_company(payment.company_id).action_post, day=payment.date, journal=payment.journal_id, company=payment.company_id)
         for leg in legs:
             request.env['liwan.finance.audit.event']._liwan_log('payment_posted', leg, outcome=leg.state)
-        return dump_payment(payment)
+        return dump(payment)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/allocate', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -461,8 +536,12 @@ class FinancePaymentController(http.Controller):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
         parsed = parse_payment_allocation(payload)
+        if payment.liwan_is_cheque:
+            lock_policies(payment.company_id)
         if source_managed(payment):
             raise ApiError(422, 'invalid_state', 'a source owns this payment')
+        # Its withholding was computed from the bills it was registered against; another settlement needs its own.
+        _refuse_withholding_reallocation(payment)
         own = _open_counterpart(payment)
         if 'invoice_ids' in parsed:
             invoices = _find_payment_invoices(parsed['invoice_ids'])
@@ -489,13 +568,59 @@ class FinancePaymentController(http.Controller):
         """Undo what the payment was set against, so its whole amount is open again."""
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
+        if payment.liwan_is_cheque:
+            lock_policies(payment.company_id)
+        attempt(lambda: payment._liwan_guard_cheque_action('unallocate'))
         if source_managed(payment):
             raise ApiError(422, 'invalid', 'a source owns this payment')
         if payment.state not in ('in_process', 'paid'):
             raise ApiError(422, 'invalid_state', 'only a posted payment can be unallocated')
+        # Undone, its withholding would stand against nothing until someone cancels it: it is cancelled instead.
+        _refuse_withholding_reallocation(payment)
         reconciled = counterpart_lines(payment).filtered('matched_debit_ids') | counterpart_lines(payment).filtered('matched_credit_ids')
         if not reconciled:
             raise ApiError(422, 'invalid_state', 'the payment is not allocated')
         attempt(reconciled.remove_move_reconcile, day=payment.date, journal=payment.journal_id, company=payment.company_id)
         request.env['liwan.finance.audit.event']._liwan_log('payment_unallocated', payment)
         return dump_payment(payment)
+
+    @http.route('/api/v1/finance/payments/withholding-preview', type='json2', auth='user', methods=['POST'], readonly=False)
+    @api_handler
+    @requires_feature('finance.enabled', operation='read')
+    @requires_capability('finance.payments.manage')
+    def preview_payment_withholding(self, **payload):
+        """What registering ``payload`` (the registration body) would withhold, persisting nothing.
+
+        The stock register wizard computes the deducted lines from the bills inside a savepoint that is rolled back, so no
+        payment, sequence or account change remains; ``blockers`` are the refusal codes the registration would meet."""
+        parsed = parse_payment_register(payload)
+        invoices = _find_payment_invoices(parsed['invoice_ids'])
+        _require_payable_invoices(invoices)
+        if len(invoices.company_id) != 1:
+            raise ApiError(422, 'invalid', 'use a single company per payment', field='invoice_ids')
+        values, _journal = _wizard_values(parsed, invoices)
+        currency = invoices.currency_id
+        preview = {}
+
+        def compute():
+            wizard = _register_wizard(invoices, values)
+            rows = deducted_rows(wizard.withholding_line_ids, currency, 'estimated')
+            residual = sum(invoices.mapped('amount_residual')) or 1.0
+            allocations = [(invoice, parsed['amount'] * invoice.amount_residual / residual) for invoice in invoices]
+            rows += gross_estimate_rows(allocations, currency)
+            deducted = sum(row['amount'] for row in rows if row['kind'] == 'D')
+            preview.update({
+                'amount': parsed['amount'],
+                'net_amount': currency.round(parsed['amount'] - deducted) + 0.0,
+                'currency': currency.name,
+                'withholding_lines': rows,
+                'blockers': _withholding_blockers(wizard, invoices),
+            })
+            raise _PreviewRollback
+
+        try:
+            with request.env.cr.savepoint():
+                compute()
+        except _PreviewRollback:
+            pass
+        return preview

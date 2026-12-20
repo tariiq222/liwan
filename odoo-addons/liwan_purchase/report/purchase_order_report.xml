@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The purchase order of LiwanOS: one document in the language of ``liwan_language`` (ar or en), untaxed amounts. -->
+    <record id="action_report_purchase_order" model="ir.actions.report">
+        <field name="name">Purchase order</field>
+        <field name="model">purchase.order</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">liwan_purchase.report_purchase_order</field>
+        <field name="report_file">liwan_purchase.report_purchase_order</field>
+        <field name="print_report_name">'Purchase order - %s' % (object.name)</field>
+    </record>
+
+    <template id="report_purchase_order">
+        <t t-call="web.html_container">
+            <t t-set="arabic" t-value="liwan_language == 'ar'"/>
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.external_layout">
+                    <t t-set="address">
+                        <div t-field="o.partner_id"
+                             t-options='{"widget": "contact", "fields": ["address", "name", "phone"], "no_marker": True}'/>
+                    </t>
+                    <div class="page" t-att-dir="'rtl' if arabic else 'ltr'" t-att-style="'text-align: right;' if arabic else ''">
+                        <h2>
+                            <t t-if="o.state == 'cancel'"><span t-esc="'أمر شراء ملغى' if arabic else 'Cancelled purchase order'"/></t>
+                            <t t-elif="o.state == 'purchase'"><span t-esc="'أمر شراء' if arabic else 'Purchase order'"/></t>
+                            <t t-else=""><span t-esc="'مسودة أمر شراء' if arabic else 'Draft purchase order'"/></t>
+                            <span t-field="o.name"/>
+                        </h2>
+                        <div class="row mb-4">
+                            <div class="col-4" t-if="o.partner_ref">
+                                <strong t-esc="'مرجع المورد' if arabic else 'Vendor reference'"/>
+                                <div t-field="o.partner_ref"/>
+                            </div>
+                            <div class="col-4">
+                                <strong t-esc="'تاريخ الأمر' if arabic else 'Order date'"/>
+                                <div t-field="o.date_order" t-options="{'widget': 'date'}"/>
+                            </div>
+                            <div class="col-4" t-if="o.date_planned">
+                                <strong t-esc="'تاريخ الوصول المتوقع' if arabic else 'Expected arrival'"/>
+                                <div t-field="o.date_planned" t-options="{'widget': 'date'}"/>
+                            </div>
+                        </div>
+                        <table class="table table-sm o_main_table">
+                            <thead>
+                                <tr>
+                                    <th><span t-esc="'الوصف' if arabic else 'Description'"/></th>
+                                    <th class="text-end"><span t-esc="'الكمية' if arabic else 'Quantity'"/></th>
+                                    <th class="text-end"><span t-esc="'سعر الوحدة' if arabic else 'Unit price'"/></th>
+                                    <th class="text-end"><span t-esc="'المجموع' if arabic else 'Amount'"/></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr t-foreach="o.order_line.filtered(lambda line: not line.display_type)" t-as="line">
+                                    <td><span t-field="line.name"/></td>
+                                    <td class="text-end">
+                                        <span t-field="line.product_qty"/>
+                                        <span t-field="line.product_uom_id.name"/>
+                                    </td>
+                                    <td class="text-end"><span t-field="line.price_unit"/></td>
+                                    <td class="text-end">
+                                        <span t-field="line.price_subtotal" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div class="row justify-content-end">
+                            <div class="col-5">
+                                <table class="table table-sm">
+                                    <tr>
+                                        <td><strong t-esc="'الإجمالي قبل الضريبة' if arabic else 'Total before tax'"/></td>
+                                        <td class="text-end">
+                                            <span t-field="o.amount_untaxed" t-options="{'widget': 'monetary', 'display_currency': o.currency_id}"/>
+                                        </td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </div>
+                        <p t-if="o.note" t-field="o.note"/>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

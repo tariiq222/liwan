@@ -190,6 +190,20 @@
       "handler": "delete_line",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/finance/cheques/deposits/{deposit_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "delete_cheque_deposit",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/finance/currency-rates/{rate_id}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -218,6 +232,34 @@
       "handler": "delete_entry",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/finance/entries/{entry_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unschedule_entry",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/finance/entry-templates/{template_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "delete_entry_template",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/finance/invoices/{invoice_id}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -230,6 +272,20 @@
         "finance.enabled"
       ],
       "handler": "delete_invoice",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/finance/invoices/{invoice_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unschedule_invoice",
       "no_capability_reason": null
     },
     "DELETE /api/v1/finance/zakat/adjustments/{adjustment_id}": {
@@ -288,6 +344,21 @@
         "hr.enabled"
       ],
       "handler": "delete_department",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments/{attachment_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "delete_receipt",
       "no_capability_reason": null
     },
     "DELETE /api/v1/hr/leave/approval-process": {
@@ -2502,6 +2573,118 @@
       "handler": "get_budget",
       "no_capability_reason": null
     },
+    "GET /api/v1/finance/cheques": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_cheques",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_cheque_deposits",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits/eligible": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "eligible_cheques",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits/{deposit_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/deposits/{deposit_id}/pdf": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cheque_deposit_pdf",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/summary": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cheque_summary",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/{cheque_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_cheque",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/cheques/{cheque_id}/pdf": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cheque_pdf",
+      "no_capability_reason": null
+    },
     "GET /api/v1/finance/countries": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -2614,6 +2797,62 @@
         "finance.enabled"
       ],
       "handler": "entry_approval",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/entry-templates": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_entry_templates",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/entry-templates/{template_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_entry_template",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/fiscal-positions": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_fiscal_positions",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/fiscal-positions/{position_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_fiscal_position",
       "no_capability_reason": null
     },
     "GET /api/v1/finance/fiscal-years": {
@@ -2923,6 +3162,34 @@
         "finance.enabled"
       ],
       "handler": "payment_approval",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/reconcile-models": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "list_reconcile_models",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/finance/reconcile-models/{rule_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "get_reconcile_model",
       "no_capability_reason": null
     },
     "GET /api/v1/finance/reports/aged-partner-balance": {
@@ -3625,6 +3892,187 @@
         "hr.enabled"
       ],
       "handler": "get_employee",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/categories": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.expenses.config"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "list_categories",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "list_claims",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "get_claim",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "list_receipts",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments/{attachment_id}/download": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "download_receipt",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/claims/{claim_id}/posting-preview": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.post",
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "get_posting_preview",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/custody": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "list_custody",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/custody/{custody_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "get_custody",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/finance-settings": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config",
+        "hr.expenses.post"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "get_finance_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/hr/expenses/settings": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve",
+        "hr.expenses.post",
+        "hr.expenses.config",
+        "hr.custody.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "get_settings",
       "no_capability_reason": null
     },
     "GET /api/v1/hr/expiring": {
@@ -5908,6 +6356,221 @@
       "handler": "read_test",
       "no_capability_reason": null
     },
+    "GET /api/v1/inventory/adjustments": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_adjustments",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/locations": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_locations",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/locations/{location_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_location",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/moves": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_moves",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/pickings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_pickings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/pickings/{picking_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_picking",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/scraps": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_scraps",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/settings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read",
+        "inventory.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "read_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/settings/presets": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "read_presets",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/stock": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_stock",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/stock/products/{product_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_product_stock",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/valuation": {
+      "addon": "liwan_inventory_finance",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read",
+        "finance.closing.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled",
+        "finance.enabled"
+      ],
+      "handler": "read_valuation",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/valuation/closing-preview": {
+      "addon": "liwan_inventory_finance",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read",
+        "finance.closing.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled",
+        "finance.enabled"
+      ],
+      "handler": "preview_closing",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/warehouses": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "list_warehouses",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/inventory/warehouses/{warehouse_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "get_warehouse",
+      "no_capability_reason": null
+    },
     "GET /api/v1/mail/domain": {
       "addon": "liwan_notify",
       "auth": "user",
@@ -6987,6 +7650,76 @@
       ],
       "handler": "quotation_pdf",
       "no_capability_reason": "Customer of one sent staff quotation under /api/v1/public/ (auth='public', no session): the quotation's own access token, compared in constant time by liwan.sales.answer, is the authorization and every refusal is the same 404; no capability applies."
+    },
+    "GET /api/v1/purchase/orders": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "list_orders",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/orders/{order_id}": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "get_order",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/orders/{order_id}/pdf": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "order_pdf",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/settings": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "read_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/purchase/settings/presets": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "read_presets",
+      "no_capability_reason": null
     },
     "GET /api/v1/reports/projects/analytics": {
       "addon": "liwan_pmo",
@@ -8431,6 +9164,34 @@
       "handler": "patch_line",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/finance/cheques/deposits/{deposit_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/cheques/{cheque_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_cheque",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/finance/currencies/{code}": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -8471,6 +9232,34 @@
         "finance.enabled"
       ],
       "handler": "patch_entry",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/entry-templates/{template_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_entry_template",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/fiscal-positions/{position_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_fiscal_position",
       "no_capability_reason": null
     },
     "PATCH /api/v1/finance/invoices/{invoice_id}": {
@@ -8570,6 +9359,20 @@
         "finance.enabled"
       ],
       "handler": "patch_payment",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/finance/reconcile-models/{rule_id}": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "patch_reconcile_model",
       "no_capability_reason": null
     },
     "PATCH /api/v1/finance/settings": {
@@ -8698,6 +9501,83 @@
         "hr.enabled"
       ],
       "handler": "patch_employee",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/categories/{category_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "patch_category",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/claims/{claim_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "patch_claim",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/custody/{custody_id}": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "patch_custody",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/finance-settings": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "patch_finance_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/hr/expenses/settings": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "patch_settings",
       "no_capability_reason": null
     },
     "PATCH /api/v1/hr/insurance/dependents/{dependent_id}": {
@@ -9426,6 +10306,48 @@
       "handler": "patch_sender",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/inventory/locations/{location_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "update_location",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inventory/pickings/{picking_id}": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "update_picking",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/inventory/settings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "write_settings",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/me/appearance": {
       "addon": "liwan_api",
       "auth": "user",
@@ -9757,6 +10679,34 @@
         "pmo.enabled"
       ],
       "handler": "patch_stakeholder",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/purchase/orders/{order_id}": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "update_order",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/purchase/settings": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "write_settings",
       "no_capability_reason": null
     },
     "PATCH /api/v1/sales/orders/{order_id}": {
@@ -10270,6 +11220,20 @@
         "ai.enabled"
       ],
       "handler": "apply_setting",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/ai/tools/preview": {
+      "addon": "liwan_ai",
+      "auth": "user",
+      "capability_keys": [
+        "ai.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "ai.enabled"
+      ],
+      "handler": "preview_tool",
       "no_capability_reason": null
     },
     "POST /api/v1/ai/usage/service": {
@@ -11488,6 +12452,34 @@
       "handler": "validate_asset",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/bank-statement-lines/{line_id}/proposal/confirm": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "confirm_proposal",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/bank-statement-lines/{line_id}/proposal/reject": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reject_proposal",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/bank-statement-lines/{line_id}/reconcile": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11500,6 +12492,20 @@
         "finance.enabled"
       ],
       "handler": "reconcile",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/bank-statement-lines/{line_id}/reconcile-preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reconcile_preview",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/bank-statement-lines/{line_id}/unreconcile": {
@@ -11570,6 +12576,20 @@
         "finance.enabled"
       ],
       "handler": "auto_reconcile",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/bank-statements/{statement_id}/proposals/confirm": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "confirm_proposals",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/budgets": {
@@ -11654,6 +12674,149 @@
         "finance.enabled"
       ],
       "handler": "reset_budget",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/deposits": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/deposits/{deposit_id}/reset-to-draft": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reset_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/deposits/{deposit_id}/validate": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "validate_cheque_deposit",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/setup-journal": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.journals.manage",
+        "finance.accounts.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "setup_cheque_journal",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/bounce": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "bounce_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/cancel": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "any",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "cancel_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/mark-printed": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "mark_cheque_printed",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/post": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "post_cheque",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/cheques/{cheque_id}/reset-to-draft": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "any",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "reset_cheque",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/currencies/{code}/rates": {
@@ -11786,6 +12949,76 @@
       "handler": "unreconcile_entry",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/entry-templates": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_entry_template",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/entry-templates/{template_id}/entries": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "generate_entry",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/fiscal-positions": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_fiscal_position",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/fiscal-positions/{position_id}/archive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "archive_fiscal_position",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/fiscal-positions/{position_id}/unarchive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.taxes.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unarchive_fiscal_position",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/fiscal-years/{year}/close": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -11842,6 +13075,20 @@
         "finance.enabled"
       ],
       "handler": "create_invoice",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/invoices/tax-preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "preview_invoice_taxes_route",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/invoices/{invoice_id}/approval/approve": {
@@ -12212,6 +13459,20 @@
       "handler": "create_transfer",
       "no_capability_reason": null
     },
+    "POST /api/v1/finance/payments/withholding-preview": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.payments.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "preview_payment_withholding",
+      "no_capability_reason": null
+    },
     "POST /api/v1/finance/payments/{payment_id}/allocate": {
       "addon": "liwan_finance",
       "auth": "user",
@@ -12340,6 +13601,48 @@
         "finance.enabled"
       ],
       "handler": "unallocate_payment",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/reconcile-models": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "create_reconcile_model",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/reconcile-models/{rule_id}/archive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "archive_reconcile_model",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/finance/reconcile-models/{rule_id}/unarchive": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.bank.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "body",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "unarchive_reconcile_model",
       "no_capability_reason": null
     },
     "POST /api/v1/finance/setup/fiscal/lock": {
@@ -12802,6 +14105,263 @@
         "hr.enabled"
       ],
       "handler": "unarchive_employee",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/categories": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.config"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "create_category",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "create_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/approval": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "decide_approval",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/approve": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "approve_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/cancel": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "cancel_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/lines/{line_id}/attachments": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "upload_receipt",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/payment": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.post",
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "pay_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/post": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.post",
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "finance.enabled"
+      ],
+      "handler": "post_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/refuse": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit",
+        "hr.expenses.approve"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "refuse_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/submit": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "submit_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/claims/{claim_id}/withdraw": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.expenses.submit"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses"
+      ],
+      "handler": "withdraw_claim",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "create_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/cancel": {
+      "addon": "liwan_hr",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody"
+      ],
+      "handler": "cancel_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/close": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody",
+        "finance.enabled"
+      ],
+      "handler": "close_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/issue": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody",
+        "finance.enabled"
+      ],
+      "handler": "issue_custody",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/hr/expenses/custody/{custody_id}/returns": {
+      "addon": "liwan_hr_expense_finance",
+      "auth": "user",
+      "capability_keys": [
+        "hr.custody.manage",
+        "finance.payments.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "hr.enabled",
+        "hr.expenses",
+        "hr.custody",
+        "finance.enabled"
+      ],
+      "handler": "return_custody",
       "no_capability_reason": null
     },
     "POST /api/v1/hr/insurance/dependents/{dependent_id}/end": {
@@ -14527,6 +16087,162 @@
       "handler": "send_test",
       "no_capability_reason": null
     },
+    "POST /api/v1/inventory/adjustments": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_adjustment",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/locations": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_location",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/locations/{location_id}/archive": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "archive_location",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/locations/{location_id}/restore": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "restore_location",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/cancel": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "cancel_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/confirm": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "confirm_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/reserve": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "reserve_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/pickings/{picking_id}/validate": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "validate_picking",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/scraps": {
+      "addon": "liwan_inventory",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled"
+      ],
+      "handler": "create_scrap",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/inventory/valuation/closing": {
+      "addon": "liwan_inventory_finance",
+      "auth": "user",
+      "capability_keys": [
+        "inventory.stock.manage",
+        "finance.closing.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "inventory.enabled",
+        "finance.enabled"
+      ],
+      "handler": "post_closing",
+      "no_capability_reason": null
+    },
     "POST /api/v1/mail/domain/start": {
       "addon": "liwan_notify",
       "auth": "user",
@@ -15609,6 +17325,132 @@
       "handler": "decline_quotation",
       "no_capability_reason": "Customer of one sent staff quotation under /api/v1/public/ (auth='public', no session): the quotation's own access token, compared in constant time by liwan.sales.answer, is the authorization and every refusal is the same 404; no capability applies."
     },
+    "POST /api/v1/purchase/orders": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "create_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/approval/approve": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.approve"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "approve_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/approval/reject": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.approve"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "reject_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/approval/withdraw": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "withdraw_approval",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/cancel": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "cancel_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/confirm": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "confirm_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/receive": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.receipts.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "receive_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/orders/{order_id}/submit-approval": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.orders.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "submit_approval",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/purchase/settings/approval/default-process": {
+      "addon": "liwan_purchase",
+      "auth": "user",
+      "capability_keys": [
+        "purchase.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "purchase.enabled"
+      ],
+      "handler": "create_default_process",
+      "no_capability_reason": null
+    },
     "POST /api/v1/sales/orders": {
       "addon": "liwan_sales",
       "auth": "user",
@@ -15664,6 +17506,22 @@
         "sales.enabled"
       ],
       "handler": "move_order",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/sales/orders/{order_id}/deliveries": {
+      "addon": "liwan_inventory_sales",
+      "auth": "user",
+      "capability_keys": [
+        "sales.orders.confirm",
+        "inventory.stock.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled",
+        "inventory.enabled"
+      ],
+      "handler": "create_order_delivery",
       "no_capability_reason": null
     },
     "POST /api/v1/sales/orders/{order_id}/duplicate": {
@@ -16168,6 +18026,34 @@
       "capability_source": "body",
       "feature_keys": [],
       "handler": "set_access",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/finance/entries/{entry_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.entries.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "schedule_entry",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/finance/invoices/{invoice_id}/schedule": {
+      "addon": "liwan_finance",
+      "auth": "user",
+      "capability_keys": [
+        "finance.invoices.post"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "finance.enabled"
+      ],
+      "handler": "schedule_invoice",
       "no_capability_reason": null
     },
     "PUT /api/v1/helpdesk/tickets/{ticket_id}/opportunity": {

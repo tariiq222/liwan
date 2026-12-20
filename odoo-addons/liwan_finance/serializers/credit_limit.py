@@ -9,8 +9,13 @@ RESET_KEYS = frozenset({'expected_credit_limit', 'expected_default_credit_limit'
 OVERRIDE_KEYS = RESET_KEYS | {'credit_limit'}
 
 
-def dump_partner_credit_limit(partner, company, can_manage):
-    """Strict configured partner credit limit shape; never includes balances, exposure or CE warning text."""
+def dump_partner_credit_limit(partner, company, can_manage, open_cheque_amount):
+    """Strict configured partner credit limit shape; never includes balances, exposure or CE warning text.
+
+    ``open_cheque_amount`` is the uncollected incoming cheque amount of the main company and its branches that the exposure
+    adds on top of the receivable; it is 0 when no credit check applies to the partner and ``null`` unless the caller holds
+    ``finance.payments.read`` in the main company.
+    """
     partner.ensure_one()
     company.ensure_one()
     scoped = partner.with_company(company).with_context(allowed_company_ids=[company.id])
@@ -21,6 +26,7 @@ def dump_partner_credit_limit(partner, company, can_manage):
         'credit_limit': currency.round(scoped.credit_limit) + 0.0,
         'use_partner_credit_limit': bool(scoped.use_partner_credit_limit),
         'account_default_credit_limit': default_credit_limit(scoped.env, company),
+        'open_cheque_amount': open_cheque_amount,
         'can_manage': bool(can_manage),
     }
 

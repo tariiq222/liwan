@@ -14,7 +14,7 @@ page: /my-tasks
 1. Open «My tasks».
 2. Pick a tab: «Open», «Closed» or «Archived».
 3. Pick «All», «Assigned to me» or «Created by me».
-4. Type in «Search my tasks».
+4. Type in «Search tasks».
 
 ## Mark a task done, cancel it or reopen it
 page: /my-tasks

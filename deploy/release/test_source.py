@@ -158,7 +158,7 @@ class SourceTest(unittest.TestCase):
 
     def test_required_platforms(self):
         self.assertEqual(source.required_platforms('arm64'), ['linux/arm64'])
-        self.assertEqual(source.required_platforms('amd64'), ['linux/amd64', 'linux/arm64'])
+        self.assertEqual(source.required_platforms('amd64'), ['linux/amd64'])
 
     def test_unreachable_github_is_a_failure_not_a_refusal(self):
         subject, _ = build('')

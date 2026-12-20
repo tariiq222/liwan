@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 {
     'name': 'liwan HR',
-    'summary': 'liwan platform: the HR pillar — /api/v1/hr departments, employees, leave and its approval workflow, recruitment, shifts, onboarding, offboarding, assets, warnings, medical insurance, employee accounts and documents',
-    'version': '19.0.1.26.0',
+    'summary': 'liwan platform: the HR pillar — /api/v1/hr departments, employees, leave and its approval workflow, recruitment, shifts, onboarding, offboarding, assets, warnings, medical insurance, expense claims and custody, employee accounts and documents',
+    'version': '19.0.1.27.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -28,7 +28,9 @@
         'security/hr_insurance_rules.xml',
         'security/hr_leave_rules.xml',
         'security/hr_payroll_rules.xml',
+        'security/hr_expense_rules.xml',
         'data/hr_access_permissions.xml',
+        'data/hr_expense_sequence.xml',
         'data/hr_insurance_cron.xml',
         'data/hr_gosi_rate_data.xml',
         'data/res_bank_data.xml',

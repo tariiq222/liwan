@@ -1,52 +1,106 @@
 {
-  "basis_digest": "70be474c82a06c216c1db34d038f4a81a01d9959d1e610cf9c100dc6df4b624e",
+  "basis_digest": "c0ad64dd0e19284ea68a4c5c3a205ab5821354d6d6044d2b918e4478206102af",
   "blockers": [],
   "by_currency": [
     {
       "currency": "USD",
-      "gain": 25.0,
-      "loss": 0.0,
-      "net": 25.0
+      "gain": 105.27,
+      "loss": 130.27,
+      "net": -25.0
     }
   ],
-  "date": "2026-12-16",
+  "date": "2025-01-31",
   "lines": {
     "items": [
       {
         "account": {
           "id": 1,
-          "name": "102011 Accounts Receivable"
+          "name": "201035 Outstanding Withholding"
         },
-        "adjustment": 25.0,
+        "adjustment": -5.27,
         "currency": "USD",
-        "date_maturity": "2025-01-01",
-        "item_id": 453,
+        "date_maturity": null,
+        "item_id": 15783,
         "partner": {
           "id": 2,
-          "name": "Al Noor Trading"
+          "name": "Overseas Consulting LLC"
         },
         "previous": 0.0,
-        "rate": 4.0,
-        "residual_company": 375.0,
-        "residual_currency": 100.0,
-        "target": 25.0
+        "rate": 3.5,
+        "residual_company": 78.95,
+        "residual_currency": 21.05,
+        "target": -5.27
+      },
+      {
+        "account": {
+          "id": 1,
+          "name": "201035 Outstanding Withholding"
+        },
+        "adjustment": 5.27,
+        "currency": "USD",
+        "date_maturity": null,
+        "item_id": 15784,
+        "partner": {
+          "id": 2,
+          "name": "Overseas Consulting LLC"
+        },
+        "previous": 0.0,
+        "rate": 3.5,
+        "residual_company": -78.95,
+        "residual_currency": -21.05,
+        "target": 5.27
+      },
+      {
+        "account": {
+          "id": 3,
+          "name": "201002 Payables"
+        },
+        "adjustment": 100.0,
+        "currency": "USD",
+        "date_maturity": "2026-12-17",
+        "item_id": 15785,
+        "partner": {
+          "id": 2,
+          "name": "Overseas Consulting LLC"
+        },
+        "previous": 0.0,
+        "rate": 3.5,
+        "residual_company": -1500.0,
+        "residual_currency": -400.0,
+        "target": 100.0
+      },
+      {
+        "account": {
+          "id": 4,
+          "name": "11009892 USD bank"
+        },
+        "adjustment": -125.0,
+        "currency": "USD",
+        "date_maturity": null,
+        "item_id": null,
+        "partner": null,
+        "previous": 0.0,
+        "rate": 3.5,
+        "residual_company": 1875.0,
+        "residual_currency": 500.0,
+        "target": -125.0
       }
     ],
-    "total": 1
+    "total": 4
   },
   "method": "open_items",
   "rates": [
     {
       "currency": "USD",
       "date": "2025-01-31",
-      "rate": 4.0
+      "rate": 3.5
     }
   ],
   "reversal": "next_day",
-  "reversal_date": "2026-12-17",
+  "reversal_date": "2025-02-01",
   "totals": {
-    "gain": 25.0,
-    "loss": 0.0,
-    "net": 25.0
+    "gain": 105.27,
+    "loss": 130.27,
+    "net": -25.0
   }
 }

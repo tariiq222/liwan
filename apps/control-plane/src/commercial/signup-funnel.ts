@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import type { Analytics } from '@liwan/commercial-contracts'
 import { notOnlyAiTopupSql, periodBounds, type Period } from './analytics-model.js'
+import { invoiceDueSql } from './invoice-due.js'
 import { creditedMinorSql } from './refund-credit.js'
 
 /** Cohort by signup date and the apps selected at enrollment. Money counts after confirmation and net of full credits. */
@@ -39,7 +40,7 @@ export async function signupFunnel(db: Pick<Pool, 'query'>, period: Period, now:
       ORDER BY i.paid_at,i.id LIMIT 1
     ) paid ON true
     LEFT JOIN LATERAL (
-      SELECT i.due_at + make_interval(days => p.grace_days) AS due,
+      SELECT ${invoiceDueSql('i')} + make_interval(days => p.grace_days) AS due,
         CASE WHEN i.status='paid' AND i.total_minor > ${creditedMinorSql('i.id')} THEN i.paid_at END AS renewed_at
       FROM renewals r JOIN invoices i ON i.id=r.invoice_id
       JOIN orders o ON o.id=r.order_id JOIN subscription_revisions v ON v.id=o.target_revision_id

@@ -38,7 +38,7 @@ from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from deploy import alerts  # noqa: E402 - path set just above
+from deploy import alerts, odoo_sizing  # noqa: E402 - path set just above
 from deploy.backup import cli  # noqa: E402 - path set above
 from deploy.backup.errors import BackupError  # noqa: E402 - path set above
 from deploy.release import common, pools, proof  # noqa: E402
@@ -117,12 +117,13 @@ SERVICE_NAME = re.compile(r'^  ([a-z][a-z0-9-]*):\s*$')
 # A3.4a: command, minimum major version (0 = any), apt package that provides it. Node 22 comes from NodeSource.
 PACKAGES = (('node', 22, 'nodejs (NodeSource node_22.x repository)'), ('npm', 0, 'nodejs (NodeSource node_22.x repository)'),
             ('pg_dump', 16, 'postgresql-client-16'), ('git', 0, 'git'), ('python3', 0, 'python3'))
-# A3.5: disk alert (D22, 70%) on LIWAN_RELEASE_DISK_PATH, /var/lib/docker and the shared stack's directory. The host has 12 GB RAM
-# and a 4 GB swap file, so the defaults leave a little below each; optional release config keys override the two sizes.
+# A3.5: disk alert (D22, 70%) on LIWAN_RELEASE_DISK_PATH, /var/lib/docker and the shared stack's directory. Memory and swap are
+# checked against the box profile the shared env file names (`LIWAN_BOX_PROFILE`, `deploy/odoo_sizing.py`): the host must have
+# the profile's memory less what the kernel keeps for itself, and its swap (none for a profile without swap).
 DISK_ALERT_PERCENT = 70
 DOCKER_DISK_PATH = '/var/lib/docker'
-MIN_MEMORY_MIB, MIN_SWAP_MIB = 11000, 4000
-MEMORY_KEY, SWAP_KEY = 'LIWAN_BRINGUP_MIN_MEMORY_MIB', 'LIWAN_BRINGUP_MIN_SWAP_MIB'
+MEMORY_MARGIN_MIB = 1536
+SWAP_MARGIN_MIB = 96
 BYTES_PER_MIB = 1024 * 1024
 # A4.16 to A4.23: the operator values a served stack uses, which an env template carries as a REPLACE_WITH placeholder.
 # Empty is not a neutral default: secret storage raises at the first stored secret, the mail relay refuses every message,
@@ -978,17 +979,26 @@ def check_disk(ctx: Context) -> Status:
     return missing('; '.join(problems)) if problems else OK
 
 
-def size_check(index: int, key: str, default: int, label: str) -> Callable[[Context], Status]:
+def profile_minimum_mib(profile: odoo_sizing.BoxProfile, index: int) -> int:
+    """The memory (``0``) or swap (``1``) the box profile needs, less the margin the kernel and the swap file keep."""
+    if index == 0:
+        return profile.box.memory_gib * 1024 - MEMORY_MARGIN_MIB
+    swap_mib = profile.assumptions.swap_gib * 1024
+    return max(0, swap_mib - SWAP_MARGIN_MIB) if swap_mib else 0
+
+
+def size_check(index: int, label: str) -> Callable[[Context], Status]:
     def check(ctx: Context) -> Status:
         config = ctx.config()
         if config is None:
             return NEEDS_CONFIG
-        override = config.get(key)
-        if override and not (override.isascii() and override.isdigit()):
-            raise ItemError(f'{key} must be a whole number')
-        minimum = int(override or default)
+        try:
+            profile = odoo_sizing.profile_named((ctx.shared_env() or {}).get(odoo_sizing.BOX_PROFILE_KEY))
+        except odoo_sizing.SizingError as error:
+            raise ItemError(str(error)) from None
+        minimum = profile_minimum_mib(profile, index)
         have = ctx.host.meminfo()[index] // BYTES_PER_MIB
-        return missing(f'{label} is {have} MiB, need {minimum} MiB') if have < minimum else OK
+        return missing(f'{label} is {have} MiB, the {profile.name} profile needs {minimum} MiB') if have < minimum else OK
 
     return check
 
@@ -1982,8 +1992,8 @@ REGISTRY: list[Item] = [
          'are ok; keep it false otherwise (A4.15)'),
     *[package_item(*package) for package in PACKAGES],
     Item('disk', check_disk, 'free disk space (A3.5)'),
-    Item('memory', size_check(0, MEMORY_KEY, MIN_MEMORY_MIB, 'memory'), 'the host is too small (A3.5)'),
-    Item('swap', size_check(1, SWAP_KEY, MIN_SWAP_MIB, 'swap'), 'add the swap file of A3.5 and list it in /etc/fstab'),
+    Item('memory', size_check(0, 'memory'), 'the host is too small (A3.5)'),
+    Item('swap', size_check(1, 'swap'), 'add the swap file of A3.5 and list it in /etc/fstab (only a profile with swap needs one)'),
     Item('firewall-rules', check_firewall_rules, 'add the five firewall rules of A3.6 as root', apply_firewall_rules),
     Item('firewall-unit', check_firewall_unit, f'install and enable {FIREWALL_UNIT} (A3.6)', apply_firewall_unit),
     Item('release-proof-openssl', check_proof_openssl,

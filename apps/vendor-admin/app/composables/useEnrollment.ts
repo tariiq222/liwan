@@ -9,7 +9,7 @@ import { groupedTotpSecret } from '../utils/totp'
 /** `invalid`: the link is refused; `retry`: it could not be checked right now (the link is kept). */
 export type EnrollmentStep = 'checking' | 'invalid' | 'retry' | 'passkey' | 'totp' | 'recovery'
 
-const MIN_PASSWORD_LENGTH = 12
+const MIN_PASSWORD_LENGTH = 10
 
 export interface EnrollmentDeps {
   post: AuthPost

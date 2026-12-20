@@ -123,8 +123,40 @@
       "productHint": "Picking a product fills the description and unit price and adds the product's tax. Removing the product returns the line's tax to the account's default and keeps the description and price. All of them stay editable.",
       "priceFromProduct": "From the product on save"
     },
+    "purchaseNature": {
+      "label": "Purchase supply nature (import / customs)",
+      "none": "Domestic / default",
+      "goods": "Imported goods (foreign supplier)",
+      "service": "Imported services (reverse charge)",
+      "customs_vat": "Customs VAT voucher",
+      "hint": "Required on cross-border vendor lines or customs VAT bills to apply statutory Saudi import VAT treatment."
+    },
+    "taxPreview": {
+      "fiscalPosition": "Effective fiscal position",
+      "noFiscalPosition": "No fiscal position",
+      "loading": "Calculating tax…",
+      "errorTitle": "Tax treatment needs attention",
+      "fixPartnerCountry": "Update partner country",
+      "openTaxes": "Open Taxes settings",
+      "resolvedTaxes": "Resolved tax",
+      "noTaxes": "No tax",
+      "serverComputedNote": "Taxes are calculated live by the server fiscal-position and VAT engine."
+    },
+    "importGuidance": {
+      "goodsTitle": "Imported goods — customs VAT follow-up",
+      "goodsBody": "This foreign supplier bill records the goods base at 0% (VAT return box 8 base) so supplier payable stays the invoice amount. Record the actual VAT paid to Customs/ZATCA on a separate bill using \"Customs VAT voucher\" with the import reference, actual payment date, collector and exact VAT paid.",
+      "customsVatTitle": "Customs VAT paid voucher",
+      "customsVatBody": "Enter only the actual VAT amount paid to Customs/ZATCA (100% tax-included in VAT return box 8 tax with zero additional taxable base) and reference the imported goods bill.",
+      "serviceTitle": "Imported services — reverse charge mechanism",
+      "serviceBody": "15% reverse-charge VAT is recorded in VAT return box 9 (base and offsetting +15% / -15% tax legs, net zero impact on supplier payable).",
+      "vatReturnTitle": "Review import VAT in the VAT return",
+      "vatReturnBody": "Inspect box 8 (imports paid at customs) and box 9 (reverse-charge imports) along with both journal item legs in the VAT return.",
+      "recordCustomsBill": "Record customs VAT bill",
+      "viewVatReturn": "View VAT return"
+    },
     "record": {
       "taxes": "Taxes",
+      "fiscalPosition": "Fiscal position",
       "lineTotal": "Before tax",
       "untaxed": "Amount before tax",
       "tax": "Tax",
@@ -199,6 +231,7 @@
       "hasPayments": "The document has payments: cancel them or reset them to draft first.",
       "invalidState": "This action is not available in the current status.",
       "periodLocked": "The accounting period is locked for this date.",
+      "scheduleStopRequired": "Stop the schedule before deleting or cancelling its last document",
       "missingExchangeRate": "No exchange rate is available for this currency on the invoice date. Add a valid rate or use the company currency.",
       "pdfUnavailable": "The PDF could not be produced now. Try again later.",
       "zatcaNotOnboarded": "The sales journal is not onboarded with ZATCA yet.",
@@ -211,7 +244,36 @@
       "retryTooSoon": "Sent to ZATCA too recently. Wait until the time shown, then retry.",
       "amountExceedsResidual": "The amount is greater than the open balance.",
       "journalCurrencyMismatch": "The journal currency differs from the documents currency.",
-      "noJournal": "This company has no journal for this kind of document. Create one in the finance settings first."
+      "noJournal": "This company has no journal for this kind of document. Create one in the finance settings first.",
+      "moduleDisabled": "This section is switched off in Finance settings. Turn it on first.",
+      "postdatedChequesDisabled": "Post-dated cheques are turned off.",
+      "chequeAccountNotReconcilable": "The cheque account is not reconcilable.",
+      "chequesUnsettled": "Open cheques must be settled before this section can be turned off.",
+      "postdatedChequesOpen": "Post-dated cheques are still open. Settle them before turning this off.",
+      "chequeNotMature": "This cheque is not yet mature.",
+      "chequeBounced": "This cheque has bounced.",
+      "chequeInDeposit": "This cheque is already in a deposit batch.",
+      "chequeAlreadyCleared": "This cheque is already cleared.",
+      "chequeNumberMissing": "Enter the cheque number first.",
+      "emptyDeposit": "Add at least one cheque before validating.",
+      "invalidDepositAccounts": "The deposit journals are not set up for cheques.",
+      "depositHasBouncedCheques": "A bounced cheque cannot stay in this deposit.",
+      "depositAlreadyCleared": "This deposit is already cleared.",
+      "purchaseNatureRequired": "Choose a purchase supply nature (imported goods, imported services or customs VAT) for cross-border vendor lines.",
+      "importTaxMismatch": "The selected tax or vendor country conflicts with the required Saudi import VAT treatment. Review the supply nature or vendor country.",
+      "taxSetupMissing": "A required Saudi import VAT tax or a referenced tax is missing or archived in Taxes settings.",
+      "fiscalPositionChanged": "The fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines.",
+      "invalidTaxMapping": "The fiscal position tax mapping is invalid or points to an archived tax.",
+      "withholdingRequired": "The payment was refused: a service line of a non-resident vendor has no withholding tax. Open the bill and add it first.",
+      "withholdingSetupMissing": "Something the withholding taxes of the bills need is missing: an archived tax, a numbering sequence or the cash-basis tax journal. An authorized user must complete it first.",
+      "withholdingSplitRequired": "A partial payment of several bills with deducted withholding must be registered one bill at a time. Pay the bills in full together, or register one payment per bill.",
+      "withholdingDuplicate": "A line carries more than one withholding tax. Keep only one.",
+      "withholdingMixed": "A line carries both a deducted and a company-borne withholding tax. Keep only one.",
+      "withholdingTaxInvalid": "This withholding tax is not valid for the company. Choose one of the offered categories.",
+      "withholdingNotService": "Withholding applies to service lines of vendor bills only, not to goods or customs VAT.",
+      "withholdingBillFirst": "A non-resident vendor is paid against a bill so its withholding is calculated. Register the vendor bill first, then pay it.",
+      "withholdingRegistrationRequired": "The withholding of this bill is deducted only by a payment registered against it. Register the payment from the bill.",
+      "withholdingPaymentReallocation": "This payment carries the withholding of the bills it was registered against. Cancel it and register it again against the bills."
     },
     "payments": {
       "title": "Payments",
@@ -336,7 +398,109 @@
           "transferAccountMissing": "The company has no internal transfer account. Choose one in the finance setup, then try again.",
           "journalCurrencyMismatch": "The journals use different currencies. A transfer needs two journals in the same currency."
         }
+      },
+      "withholding": {
+        "title": "Withholding",
+        "hint": "Calculated by the server for the amount you entered; nothing is saved by this preview.",
+        "error": "The withholding could not be checked, so the payment cannot be registered yet. Try again.",
+        "checking": "Checking the withholding for this payment…",
+        "gross": "Payment amount",
+        "net": "Vendor receives",
+        "rows": "Withholding lines",
+        "blockersTitle": "This payment cannot be registered yet",
+        "blockers": {
+          "withholding_required": "A service line of a non-resident vendor has no withholding tax.",
+          "withholding_setup_missing": "The withholding setup of the bills is incomplete.",
+          "withholding_split_required": "A partial payment of several bills with deducted withholding must be registered one bill at a time."
+        },
+        "fix": {
+          "withholding_required": "Open the bill and correct it: a posted bill is corrected with a credit note and a replacement bill that carries the withholding tax. Then come back.",
+          "withholding_split_required": "Pay the bills in full together, keep only one bill in this payment, or register the others separately."
+        },
+        "fixNoRight": "Ask an authorized user to fix this.",
+        "openBill": "Open the bill",
+        "openTaxes": "Open Taxes",
+        "kind": {
+          "D": "Deducted from the vendor",
+          "G": "Borne by the company"
+        },
+        "stage": {
+          "estimated": "Estimated",
+          "posted": "Realized",
+          "reversed": "Reversed"
+        },
+        "base": "Base",
+        "amount": "Withholding",
+        "estimateNote": "Estimated amounts become realized when the payment is posted.",
+        "netAmount": "Net to vendor",
+        "recordTitle": "Withholding tax",
+        "recordHint": "Deducted rows reduce what the vendor receives. Company-borne rows never reduce it.",
+        "reversedNote": "This payment was cancelled or its cheque bounced; its withholding is reversed.",
+        "keepFirst": "Keep only the first bill",
+        "retry": "Try again",
+        "payInFull": "Pay in full",
+        "setup": {
+          "tax_active": {
+            "title": "A withholding tax on the bill is archived.",
+            "fix": "Activate it in Taxes, then come back.",
+            "fixNoRight": "Ask a tax manager to activate it in Taxes, then come back."
+          },
+          "withholding_sequence_id": {
+            "title": "A withholding tax on the bill has no numbering sequence for its payment lines.",
+            "fix": "A tax manager must set it in the chart setup; this cannot be done from the taxes list."
+          },
+          "tax_cash_basis_journal_id": {
+            "title": "The company has no cash-basis tax journal for the company-borne withholding.",
+            "fix": "An accounting setup manager must set it; this cannot be done from the taxes list."
+          }
+        }
       }
+    },
+    "withholding": {
+      "refusedTitle": "The taxes of this line were refused",
+      "resetTaxes": "Use the default taxes for this line",
+      "title": "Withholding tax",
+      "hint": "This vendor is non-resident. Choose the category of the payment withholding for this service line.",
+      "category": "Category",
+      "none": "No withholding",
+      "rate": "{rate}%",
+      "kind": "Who bears it",
+      "deducted": "Deducted from the vendor",
+      "deductedHint": "The vendor receives the bill amount less the withholding; the company pays the tax authority the deducted amount.",
+      "gross": "Borne by the company",
+      "grossHint": "The vendor receives the full bill amount and the company pays the withholding on top. This is an extra cost to the company, and the server calculates it when the bill is settled.",
+      "unavailable": "Archived. A tax manager must activate this tax in Taxes first.",
+      "unavailableNoRight": "Archived. Ask a tax manager to activate this tax first.",
+      "openTaxes": "Open archived withholding taxes",
+      "missingRequired": "Withholding tax required before this bill can be paid.",
+      "missingSuggested": "Withholding tax is recommended on this service line.",
+      "pickKind": "Choose who bears this tax.",
+      "categories": {
+        "rental": "Rent",
+        "tickets_or_air_freight": "Tickets or air freight",
+        "international_telecommunication": "International telecommunication",
+        "distributed_profits": "Distributed profits",
+        "insurance_and_reinsurance": "Insurance and reinsurance",
+        "royalties": "Royalties",
+        "others": "Other services",
+        "managerial": "Management services"
+      },
+      "summaryRequired": "The bill cannot be paid until the marked lines have a withholding tax.",
+      "summarySuggested": "The marked service lines have no withholding tax. You can still save and pay the bill.",
+      "lineMark": "Line {number}",
+      "removed": {
+        "vendor": "The withholding tax you chose for this line was removed because the vendor changed.",
+        "nature": "The withholding tax you chose for this line was removed because the supply nature changed.",
+        "product": "The withholding tax you chose for this line was removed because the product changed.",
+        "defaults": "The withholding tax you chose for this line was removed with the line's taxes, which are back to the defaults."
+      },
+      "removedDismiss": "Dismiss",
+      "refusedAskTaxManager": "Ask a tax manager to review the tax setup, then try again.",
+      "removedChooseAgain": "Choose it again.",
+      "pendingTitle": "The server is resolving the taxes of this line. The bill can be saved when it answers.",
+      "pendingFailed": "The taxes of this line could not be resolved, so the bill cannot be saved yet.",
+      "pendingRetry": "Try again",
+      "pendingIncomplete": "Complete the lines of the bill first: the server resolves this line's taxes once they are valid."
     }
   }
 }

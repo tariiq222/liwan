@@ -82,9 +82,10 @@ Read `docs/parallel-work.md` before parallel work or changing shared files.
   after a merge (`wt done --orchestrator <id>`, or `wt lane remove` for a temporary lane) fall under the standing
   authorization in [integration-rules.md](docs/agents/integration-rules.md), as do the push of the task branch,
   opening the PR and marking it ready once the conditions in the standing authorization hold (clean independent review,
-  tester on sensitive work, local checks; owner decision 2026-11-23). Current-head `ci-result` is a condition for the merge, not
-  for ready. Merging and auto-merge each need the owner's explicit words in the current
-  conversation, as do deploying, release tags, force-push, direct push to `main` and discarding work.
+  tester on sensitive work, local checks; owner decision 2026-11-23), and enabling auto-merge on that ready PR
+  (owner decision 2026-12-17). Current-head `ci-result` is a condition for the merge, not for ready. Deploying, release
+  tags, force-push, direct push to `main` and discarding work each need the owner's explicit words in the current
+  conversation.
 - Local verification does not prove production deployment. Report fresh test
   evidence and the actual branch/runtime state.
 
@@ -265,8 +266,8 @@ another application) needs the owner's approval, recorded by the owner as an
   directory in the same commit.
 - `main` is protected on GitHub with PR and current CI requirements and no admin bypass.
   Integration uses a pull request; direct pushes and protection bypasses are prohibited. The
-  preservation procedure, the standing authorization (local commit, push, PR and ready after a clean review,
-  lane return after a merge), the steps that need the owner's explicit words (merge, auto-merge), the independent review that precedes
+  preservation procedure, the standing authorization (local commit, push, PR, ready and auto-merge after a clean review,
+  lane return after a merge), the steps that need the owner's explicit words (release tags, deployment), the independent review that precedes
   every push ([section](docs/agents/integration-rules.md#independent-review-before-every-push-owner-decision-2026-11-21)),
   the exclusions and the merge checklist have one
   owner: [integration-rules.md](docs/agents/integration-rules.md). Read it before any push and before integrating an
@@ -279,8 +280,9 @@ another application) needs the owner's approval, recorded by the owner as an
 - The flow from a task branch to staging and production (keywords «انشر»,
   «انشر على الاستيج», «انشر على الإنتاج»; GitHub is the only source, CI and build system) is in
   [integration-rules.md](docs/agents/integration-rules.md#from-task-branch-to-each-environment-owner-decision-2026-11-21).
-- The `ci` workflow runs on PRs, on pushes to `main` and in a full manual dispatch; the last two run all thirteen
-  stages. Release tags, the full-run requirement and the live-protection checks are in
+- The `ci` workflow runs on PRs, on merge-queue entries (`merge_group`), on pushes to `main` and in a manual
+  dispatch (`full: true` runs all thirteen stages; the default selects the affected stages, while the push to
+  `main` runs all thirteen). Release tags, the full-run requirement and the live-protection checks are in
   [integration-rules.md](docs/agents/integration-rules.md); check scope is in
   [testing.md](docs/testing.md#ci-workflow).
 - Only task branches and tags are pushed; `main` changes only through a merged PR.

@@ -11,10 +11,11 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_api.controllers.vat import check_vat
 from odoo.addons.liwan_core.models.protected_write import marked
+from odoo.addons.liwan_finance.models.approval_control import lock
 from odoo.addons.liwan_finance.models.res_partner import FINANCE_PARTNER_MARKER
 from odoo.addons.liwan_finance.serializers.parsing import require_nonempty
 from odoo.addons.liwan_finance.serializers.partner import (
-    dump_partner,
+    dump_partner_detail,
     dump_partners,
     parse_partner_create,
     parse_partner_patch,
@@ -82,10 +83,38 @@ def _partner_values(parsed, partner=None):
     A new partner defaults to the current company's country, so the VAT check has a country to validate against;
     the state must belong to the partner's country. The company of a new partner is the customers service's.
     """
+    if 'fiscal_position_id' in parsed:
+        # Setting or clearing the manual override requires both partners.manage and taxes.manage (even on null clear).
+        require_capability('finance.taxes.manage')
+        if partner and partner.commercial_partner_id != partner:
+            raise ApiError(
+                422, 'invalid',
+                'fiscal_position_id can only be set on the commercial partner, not a child contact',
+                field='fiscal_position_id',
+            )
     values = {
         key: value for key, value in parsed.items()
-        if key not in ('customer', 'vendor', 'state_id', 'country_id', *IDENTITY_KEYS)
+        if key not in ('customer', 'vendor', 'state_id', 'country_id', 'fiscal_position_id', 'non_resident', *IDENTITY_KEYS)
     }
+    if 'fiscal_position_id' in parsed:
+        position_id = parsed['fiscal_position_id']
+        if position_id is None:
+            values['property_account_position_id'] = False
+        else:
+            Position = request.env['account.fiscal.position']
+            position = Position.with_context(active_test=False).search(
+                [('id', '=', position_id), *Position._check_company_domain(request.env.company)], limit=1,
+            )
+            if position:
+                lock(position)
+                position.invalidate_recordset(['active'])
+            if not position or not position.active:
+                raise ApiError(
+                    422, 'invalid',
+                    'fiscal_position_id must reference an active fiscal position of this company',
+                    field='fiscal_position_id',
+                )
+            values['property_account_position_id'] = position.id
     for kind, field in PARTNER_KINDS.items():
         if kind in parsed:
             values[field] = _rank(partner, kind, parsed[kind])
@@ -102,11 +131,44 @@ def _partner_values(parsed, partner=None):
     return values
 
 
+def _require_shared_party_authority(partner):
+    """A shared party (no company) is every branch's: its tax residence is declared with ``finance.partners.manage`` in the
+    root company too, read from the root's own session."""
+    if partner.company_id:
+        return
+    root = request.env.company.root_id
+    if root == request.env.company:
+        return
+    allowed = root in request.env.user.company_ids and request.env['liwan.access.service'].with_company(root)._liwan_has_capability(
+        request.env.user, 'finance.partners.manage', company=root,
+    )
+    if not allowed:
+        raise ApiError(403, 'forbidden', 'declaring a shared party non-resident needs the root company partner right',
+                       field='non_resident')
+
+
+def _write_non_resident(partner, parsed):
+    """Declare the tax residence through the customers service, the one writer of a party.
+
+    Only a declaration needs the shared party authority: setting the flag, or changing it. A value that changes nothing
+    (``false`` on a new party included) is accepted from a branch alone."""
+    if 'non_resident' not in parsed:
+        return
+    if parsed['non_resident'] or partner.liwan_non_resident != parsed['non_resident']:
+        _require_shared_party_authority(partner)
+    request.env['liwan.customers.service']._liwan_set_non_resident(partner, parsed['non_resident'])
+
+
 def _write_accounting(partner, values):
     """Write Finance's own fields of a party under the Finance marker of the liwan_core write guard."""
     if values:
-        with marked(request.env, {FINANCE_PARTNER_MARKER: partner.ids}):
-            partner.write(values)
+        # CE commercial sync propagates commercial fields (including property_account_position_id and vat)
+        # to child contacts belonging to the same commercial entity.
+        sync_targets = partner | request.env['res.partner'].with_context(active_test=False).search([
+            ('id', 'child_of', partner.ids), ('commercial_partner_id', '=', partner.commercial_partner_id.id),
+        ])
+        with marked(request.env, {FINANCE_PARTNER_MARKER: sync_targets.ids}):
+            partner.with_company(request.env.company).write(values)
 
 
 class FinancePartnerController(http.Controller):
@@ -132,7 +194,7 @@ class FinancePartnerController(http.Controller):
     @requires_feature('finance.enabled', operation='read')
     def get_partner(self, partner_id):
         require_capability('finance.partners.read')
-        return dump_partner(find_partner(partner_id))
+        return dump_partner_detail(find_partner(partner_id))
 
     @http.route('/api/v1/finance/partners', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -143,9 +205,11 @@ class FinancePartnerController(http.Controller):
         values = _partner_values(parsed)
         identity = _identity(parsed)
         partner = request.env['liwan.customers.service']._liwan_create(identity)
+        _write_non_resident(partner, parsed)
         _write_accounting(partner, values)
-        request.env['liwan.finance.audit.event']._liwan_log('partner_created', partner, fields_written={**identity, **values})
-        return request.make_json_response(dump_partner(partner), status=201)
+        written = {**identity, **values, **({'non_resident': True} if 'non_resident' in parsed else {})}
+        request.env['liwan.finance.audit.event']._liwan_log('partner_created', partner, fields_written=written)
+        return request.make_json_response(dump_partner_detail(partner), status=201)
 
     @http.route('/api/v1/finance/partners/<int:partner_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
@@ -158,9 +222,11 @@ class FinancePartnerController(http.Controller):
         values = _partner_values(parsed, partner)
         identity = _identity(parsed)
         request.env['liwan.customers.service']._liwan_update(partner, identity)
+        _write_non_resident(partner, parsed)
         _write_accounting(partner, values)
-        request.env['liwan.finance.audit.event']._liwan_log('partner_changed', partner, fields_written={**identity, **values})
-        return dump_partner(partner)
+        written = {**identity, **values, **({'non_resident': True} if 'non_resident' in parsed else {})}
+        request.env['liwan.finance.audit.event']._liwan_log('partner_changed', partner, fields_written=written)
+        return dump_partner_detail(partner)
 
     @http.route('/api/v1/finance/partners/<int:partner_id>/archive', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -170,7 +236,7 @@ class FinancePartnerController(http.Controller):
         partner = find_partner(partner_id)
         request.env['liwan.customers.service']._liwan_archive(partner)
         request.env['liwan.finance.audit.event']._liwan_log('partner_archived', partner)
-        return dump_partner(partner)
+        return dump_partner_detail(partner)
 
     @http.route('/api/v1/finance/partners/<int:partner_id>/unarchive', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -180,4 +246,4 @@ class FinancePartnerController(http.Controller):
         partner = find_partner(partner_id)
         request.env['liwan.customers.service']._liwan_restore(partner)
         request.env['liwan.finance.audit.event']._liwan_log('partner_unarchived', partner)
-        return dump_partner(partner)
+        return dump_partner_detail(partner)

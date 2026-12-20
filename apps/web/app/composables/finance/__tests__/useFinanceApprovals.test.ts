@@ -14,6 +14,7 @@ import {
   useFinanceDocumentApprovalAction,
   useSaveFinanceApprovalProcessEditor,
 } from '../useFinanceApprovals'
+import { financeChequeKeys } from '../useFinanceCheques'
 import { financeEntryKeys } from '../useFinanceEntries'
 import { financeInvoiceKeys } from '../useFinanceInvoices'
 import { financePaymentKeys, useFinancePaymentPost } from '../useFinancePayments'
@@ -52,10 +53,12 @@ const invoiceDetail = FinanceInvoiceDetailSchema.parse({
   amount_residual: 1150,
   zatca_environment: null,
   ref: '',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,
   lines: [],
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: approvalDetail,
   allowed_actions: [],
   blocked_actions: [{ action: 'post', reason: 'approval_required' }],
@@ -65,6 +68,7 @@ const paymentDetail = FinancePaymentDetailSchema.parse({
   id: 9,
   name: null,
   payment_type: 'outbound',
+  is_cheque: false,
   partner_type: 'supplier',
   state: 'draft',
   partner: { id: 2, name: 'مورد' },
@@ -73,6 +77,8 @@ const paymentDetail = FinancePaymentDetailSchema.parse({
   memo: '',
   currency: 'SAR',
   amount: 500,
+  net_amount: 500,
+  withholding_lines: [],
   unallocated: 0,
   exchange_difference: 0,
   invoices: [],
@@ -93,6 +99,7 @@ const entryDetail = JournalEntryDetailSchema.parse({
   currency: 'SAR',
   amount_total: 1000,
   lines: [],
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: approvalDetail,
   allowed_actions: [],
   blocked_actions: [{ action: 'post', reason: 'approval_required' }],
@@ -158,6 +165,28 @@ describe('useFinanceApprovals', () => {
     })
     expect(client.getQueryData(financePaymentKeys.record(9))).toEqual(pairedDetail)
     expect(client.getQueryState(financePaymentKeys.record(10))?.isInvalidated).toBe(true)
+    client.clear()
+  })
+
+  it('approves a cheque payment and invalidates the cheques cache', async () => {
+    const chequePayment = { ...paymentDetail, is_cheque: true }
+    const api = vi.fn().mockResolvedValue(chequePayment)
+    stubSession(api)
+    const client = new QueryClient()
+    client.setQueryData(financeChequeKeys.record(9), { id: 9 })
+    const app = createSSRApp({
+      async setup() {
+        await useFinanceDocumentApprovalAction('payments').mutateAsync({
+          id: 9,
+          action: 'approve',
+          body: { request_id: 11, revision: 2 },
+        })
+        return () => null
+      },
+    }).use(VueQueryPlugin, { queryClient: client })
+
+    await renderToString(app)
+    expect(client.getQueryState(financeChequeKeys.record(9))?.isInvalidated).toBe(true)
     client.clear()
   })
 

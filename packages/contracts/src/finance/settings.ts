@@ -44,8 +44,26 @@ export const FinanceLockedDepreciationSchema = z.enum(['carry_forward', 'refuse'
  * the document (company scope; future postings only; sale documents are always refused).
  */
 export const FinanceLockedBillDateSchema = z.enum(['first_open_period', 'refuse'])
+
+/**
+ * What the automatic matching of a bank statement does (company scope; future matching only): `certain_only` reconciles
+ * the lines with exactly one certain open item, `rules_with_review` also proposes the reconciliation rules on the lines
+ * no open item settles, each proposal waiting for a person. Switching to `rules_with_review` turns every rule that would
+ * reconcile by itself into a manual one; switching back removes the pending proposals and keeps the rules.
+ */
+export const FinanceAutoMatchScopeSchema = z.enum(['certain_only', 'rules_with_review'])
+export const FinanceRecurringOnLockSchema = z.enum(['refuse_notify', 'next_open_day'])
 export const FinanceFxRevaluationMethodSchema = z.enum(['open_items', 'account_balances'])
 export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
+/**
+ * Withholding on settling a service bill of a non-resident vendor, for the exact company (not inherited): `off` no
+ * prompt, `suggest` prompt and warn, `enforce` refuse the payment while a service line lacks its withholding tax.
+ * Selected taxes are honoured in every mode; a change applies to future settlements only.
+ */
+export const FinanceVendorWithholdingSchema = z.enum(['off', 'suggest', 'enforce'])
+
+/** Whether the company accepts cheque dates later than the payment date. */
+export const FinanceChequesPostdatedSchema = z.enum(['off', 'on'])
 
 /**
  * Customer credit limit enforcement for the exact company (`off` disabled, `warn` warn on SO confirm & customer invoice
@@ -53,7 +71,15 @@ export const FinanceFxReversalSchema = z.enum(['next_day', 'none'])
  */
 export const FinanceCreditLimitModeSchema = z.enum(['off', 'warn', 'block'])
 
-export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment'])
+/**
+ * Whether a received customer cheque stays in the credit exposure until the bank collects it: `count` (default) adds
+ * the posted incoming cheques that are in hand or deposited and not yet matched at the bank, `ignore` leaves the stock
+ * exposure. A company setting read in the company of the document being checked; a new branch starts with a copy of
+ * its parent's value. The cheques counted are the customer's across the main company and its branches.
+ */
+export const FinanceCreditOpenChequesSchema = z.enum(['count', 'ignore'])
+
+export const FinancePostingKindSchema = z.enum(['customer_invoice', 'vendor_bill', 'payment', 'entry', 'payroll_entry', 'salary_payment', 'expense_entry', 'expense_payment'])
 export const FinanceSegregationModeSchema = z.enum(['off', 'creator_cannot_post', 'create_approve_post'])
 export const FinanceApprovalModeSchema = z.enum(['off', 'always', 'above_threshold'])
 export const FinanceInvoiceDateOnPostSchema = z.enum(['keep', 'set_at_post'])
@@ -87,6 +113,9 @@ const policyMap = z.object({
   // Contributed by liwan_hr_finance; absent when not installed or not visible in scope.
   payroll_entry: FinancePostingPolicySchema.optional(),
   salary_payment: FinancePostingPolicySchema.optional(),
+  // Contributed by liwan_hr_expense_finance; absent when not installed or not visible in scope.
+  expense_entry: FinancePostingPolicySchema.optional(),
+  expense_payment: FinancePostingPolicySchema.optional(),
 }).strict()
 
 const policyPatch = z.object({
@@ -96,6 +125,8 @@ const policyPatch = z.object({
   entry: FinancePostingPolicyPatchSchema.optional(),
   payroll_entry: FinancePostingPolicyPatchSchema.optional(),
   salary_payment: FinancePostingPolicyPatchSchema.optional(),
+  expense_entry: FinancePostingPolicyPatchSchema.optional(),
+  expense_payment: FinancePostingPolicyPatchSchema.optional(),
 }).strict().refine(hasChanges, PATCH_MESSAGE)
 
 const inheritableSettings = z.object({
@@ -121,9 +152,15 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   statement_locked_lines: FinanceStatementLockedLinesSchema,
   locked_depreciation: FinanceLockedDepreciationSchema,
   locked_bill_date: FinanceLockedBillDateSchema,
+  auto_match_scope: FinanceAutoMatchScopeSchema,
+  recurring_on_lock: FinanceRecurringOnLockSchema,
+  cheques_postdated: FinanceChequesPostdatedSchema,
+  scheduled_document_count: z.number().int().nonnegative(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema,
   fx_reversal: FinanceFxReversalSchema,
+  vendor_withholding: FinanceVendorWithholdingSchema,
   credit_limit_mode: FinanceCreditLimitModeSchema,
+  credit_open_cheques: FinanceCreditOpenChequesSchema,
   account_default_credit_limit: FinanceCreditLimitAmountSchema,
   can_manage: z.boolean(),
   revision: z.number().int().positive(),
@@ -136,9 +173,14 @@ const settingsChanges = z.object({
   statement_locked_lines: FinanceStatementLockedLinesSchema.optional(),
   locked_depreciation: FinanceLockedDepreciationSchema.optional(),
   locked_bill_date: FinanceLockedBillDateSchema.optional(),
+  auto_match_scope: FinanceAutoMatchScopeSchema.optional(),
+  recurring_on_lock: FinanceRecurringOnLockSchema.optional(),
+  cheques_postdated: FinanceChequesPostdatedSchema.optional(),
   fx_revaluation_method: FinanceFxRevaluationMethodSchema.optional(),
   fx_reversal: FinanceFxReversalSchema.optional(),
+  vendor_withholding: FinanceVendorWithholdingSchema.optional(),
   credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
+  credit_open_cheques: FinanceCreditOpenChequesSchema.optional(),
   account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
   payment_posting_mode: FinancePaymentPostingModeSchema.optional(),
@@ -165,6 +207,9 @@ export const FinanceSettingsPatchSchema = settingsChanges.extend({
     issue(['confirm_own'], 'Confirming a switch requires branch_policy to be own')
   }
   // Only refuse contradictions visible in this partial body. The server validates the merged company and branch policies.
+  if (patch.modules?.cheques === false && patch.cheques_postdated === 'on') {
+    issue(['cheques_postdated'], 'Enable the cheques module to accept postdated cheques')
+  }
   for (const kind of FinancePostingKindSchema.options) {
     const policy = patch.policy?.[kind]
     if (!policy) continue
@@ -180,7 +225,8 @@ export const FinanceSettingsPatchSchema = settingsChanges.extend({
     }
   }
   if (patch.modules?.approvals === true && patch.payment_posting_mode === 'immediate'
-    && (needsSeparateActor(patch.policy?.payment) || needsSeparateActor(patch.policy?.salary_payment))) {
+    && (needsSeparateActor(patch.policy?.payment) || needsSeparateActor(patch.policy?.salary_payment)
+      || needsSeparateActor(patch.policy?.expense_payment))) {
     issue(['payment_posting_mode'], 'Use draft_then_post with a payment policy that requires another actor')
   }
 })
@@ -196,7 +242,9 @@ export const FinanceSettingsPresetSchema = z.object({
   key: FinanceSettingsPresetKeySchema,
   values: z.object({
     modules: modules.pick({ cheques: true, multi_currency: true }).partial().strict().optional(),
+    cheques_postdated: FinanceChequesPostdatedSchema.optional(),
     credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
+    credit_open_cheques: FinanceCreditOpenChequesSchema.optional(),
     policy: z.object({
       vendor_bill: z.object({ segregation: z.enum(['off', 'creator_cannot_post']) }).strict(),
     }).strict().optional(),
@@ -215,9 +263,14 @@ export type FinanceSections = z.infer<typeof FinanceSectionsSchema>
 export type FinanceStatementLockedLines = z.infer<typeof FinanceStatementLockedLinesSchema>
 export type FinanceLockedDepreciation = z.infer<typeof FinanceLockedDepreciationSchema>
 export type FinanceLockedBillDate = z.infer<typeof FinanceLockedBillDateSchema>
+export type FinanceRecurringOnLock = z.infer<typeof FinanceRecurringOnLockSchema>
+export type FinanceChequesPostdated = z.infer<typeof FinanceChequesPostdatedSchema>
 export type FinanceFxRevaluationMethod = z.infer<typeof FinanceFxRevaluationMethodSchema>
+export type FinanceAutoMatchScope = z.infer<typeof FinanceAutoMatchScopeSchema>
 export type FinanceFxReversal = z.infer<typeof FinanceFxReversalSchema>
+export type FinanceVendorWithholding = z.infer<typeof FinanceVendorWithholdingSchema>
 export type FinanceCreditLimitMode = z.infer<typeof FinanceCreditLimitModeSchema>
+export type FinanceCreditOpenCheques = z.infer<typeof FinanceCreditOpenChequesSchema>
 export type FinancePostingKind = z.infer<typeof FinancePostingKindSchema>
 export type FinanceSegregationMode = z.infer<typeof FinanceSegregationModeSchema>
 export type FinanceApprovalMode = z.infer<typeof FinanceApprovalModeSchema>

@@ -11,9 +11,11 @@ import { enqueueBillingNotice, type SkipReason } from './billing-notices.js'
 import { DUPLICATE_REFUSAL_CODE, failSavedCardAttempt, refuseSavedCardAttempt } from './saved-card-failure.js'
 import { LIVE_ATTEMPT_STATUSES } from './form-payments.js'
 import { lookup, paymentReturnUrls } from './payments.js'
-import { SAVED_CARD_CHARGE_DAYS, SAVED_CARD_REDRIVE_MINUTES, chargeDueOn } from './notice-timings.js'
+import { FORM_PAYMENT_HOLD_HOURS, SAVED_CARD_CHARGE_DAYS, SAVED_CARD_REDRIVE_MINUTES, chargeDueOn } from './notice-timings.js'
 import { MIN_CHARGE_MINOR, PaymentError, type ChargeTokenOutcome, type PaymentAdapter } from './payment-adapter.js'
 import type { ReturnOrigin } from './return-origin.js'
+import { invoiceUnderReviewSql } from './invoice-due.js'
+import { collectsFirstPeriodSql } from './trial-checkout.js'
 
 type Row = Record<string, any>
 type Money = { minor: number; currency: string; exponent: number }
@@ -26,6 +28,21 @@ type Plan =
 /** Tells the customer, once per invoice and only before any charge was made for it, that this invoice is paid by hand and why. */
 const noteSkip = (client: PoolClient, subscriptionId: string, invoiceId: string, made: number, reason: SkipReason) =>
   made === 0 ? enqueueBillingNotice(client, `card_charge_skipped:${invoiceId}`, { type: 'card_charge_skipped', subscription_id: subscriptionId, invoice_id: invoiceId, skip_reason: reason }) : Promise.resolve(false)
+
+/**
+ * Whether an invoice that replaced a rejected transfer may not be charged now. It is charged like any renewal the customer agreed to, except
+ * while its money may already be here: a card payment that reached an order it replaced, may still reach it, or was refused there as a
+ * duplicate. The first paid period is never charged: that agreement covers renewals only.
+ */
+async function replacementHeld(client: PoolClient, order: Row): Promise<boolean> {
+  if (!order.replaces_order_id) return false
+  // A replacement keeps the quote of the order it replaced, so the quote names the whole chain.
+  return (await client.query(`SELECT ${collectsFirstPeriodSql('$1::uuid')} OR EXISTS (SELECT 1 FROM orders o WHERE o.quote_id=$2 AND o.id<>$1 AND (
+      EXISTS (SELECT 1 FROM payment_attempts a WHERE a.order_id=o.id AND a.kind<>'bank_transfer' AND (a.status='succeeded' OR a.status = ANY($3::text[])
+        OR ((a.kind='hosted_invoice' OR (a.kind='form' AND a.provider_ref IS NULL)) AND a.declined_payment_ref IS NULL AND a.updated_at > now() - make_interval(hours => $4))))
+      OR EXISTS (SELECT 1 FROM audit_events e WHERE e.action='payment.saved_card_charge_refused' AND e.subject=o.id::text AND e.metadata->>'code'=$5))) AS held`,
+  [order.id, order.quote_id, LIVE_ATTEMPT_STATUSES, FORM_PAYMENT_HOLD_HOURS, DUPLICATE_REFUSAL_CODE])).rows[0].held
+}
 
 /**
  * Decides, under the subscription row lock, whether this order's invoice is charged now, and reserves the attempt when it is. It repeats
@@ -48,6 +65,8 @@ async function planCharge(client: PoolClient, input: { order_id: string; subscri
   if (!order || order.payment_state !== 'awaiting_payment' || order.cancelled || !renewal || !['invoiced', 'charging', 'past_due'].includes(renewal.status)) return { kind: 'skip' }
   const invoice = (await client.query("SELECT * FROM invoices WHERE id=$1 AND status='issued'", [renewal.invoice_id])).rows[0]
   if (!invoice || Number(invoice.total_minor) <= 0) return { kind: 'skip' }
+  // A transfer sales recorded waits for finance: charging the card meanwhile would collect the same invoice twice.
+  if ((await client.query(`SELECT 1 WHERE ${invoiceUnderReviewSql('$1')}`, [invoice.id])).rowCount || await replacementHeld(client, order)) return { kind: 'skip' }
   const attempts = (await client.query('SELECT *,COALESCE(charge_sent_at,created_at) < now() - make_interval(mins => $2) AS stale,payment_hold_until > now() AS held FROM payment_attempts WHERE order_id=$1 ORDER BY created_at,id',
     [order.id, SAVED_CARD_REDRIVE_MINUTES])).rows as Row[]
   // A refusal as a duplicate says an earlier payment with the same details may exist: the schedule never charges this invoice again, the vendor looks it up.

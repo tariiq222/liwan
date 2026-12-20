@@ -1,5 +1,7 @@
 # Catalog, live entitlements and invoice-driven price
 
+> Status (2026-12-19): implemented on `main` — `latestPublishedRelease` in `commercial/catalog-releases.ts`, the publish gate in `commercial/catalog-gate.ts` and the entitlement compilation in `commercial/catalog-entitlements.ts` are present. The body below is the original plan.
+
 > Reviewed against the code on 2026-11-26. The first draft of this plan named a file that
 > does not exist and treated four fallback queries as the entitlement source. Both are
 > corrected below. Where a claim is not yet verified it is marked, not assumed.

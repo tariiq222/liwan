@@ -1,5 +1,7 @@
 # PMO phase 3: change control
 
+> Status (2026-12-19): implemented on `main` — change requests and approvals are in `odoo-addons/liwan_pmo/models/project_change.py` with the Nuxt UI under `pages/projects/`. The body below is the original plan.
+
 Part of the [PMO PMI gaps master plan](2026-10-15-pmo-pmi-gaps-master.md). Owner decision 2026-10-29 (issue #24): phase 3 is in Launch 1.
 Branch `codex/pmo-change-control`. Depends on phase 1 (charter approval, merged).
 

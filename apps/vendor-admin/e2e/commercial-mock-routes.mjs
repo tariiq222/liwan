@@ -51,9 +51,43 @@ function vendorInvoice(invoice) {
   // An unpaid renewal invoice can be voided unless a customer transfer claim stands in the way (the server's word, never the page's).
   const unpaidRenewal = invoice.kind === 'renewal' && invoice.status === 'issued'
   const claimed = invoice.id === CLAIMED_RENEWAL_INVOICE_ID
-  return { ...invoice, adjustments: [], voidable: unpaidRenewal && !claimed, void_block: unpaidRenewal && claimed ? 'transfer_claimed' : null,
+  return { ...invoice, adjustments: [], transfer_review: invoice.transfer_review ?? null, voidable: unpaidRenewal && !claimed, void_block: unpaidRenewal && claimed ? 'transfer_claimed' : null,
     refund: { refundable: Boolean(paid) && !later, first_payment: Boolean(paid) && !later, until, window_days: REFUND_WINDOW_DAYS, locks_subscription: false } }
 }
+/**
+ * Not in the list: invoices carrying a transfer sales recorded with its receipt. `activated` ones are paid (the account activated when sales
+ * recorded it); the held one is still issued and waits for finance. One was recorded by the owner account itself (id 1), so the owner cannot review it.
+ */
+export const TRANSFER_INVOICES = { activated: 'inv-transfer-activated', held: 'inv-transfer-held', self: 'inv-transfer-self' }
+export const RECEIPT_ID = '00000000-0000-4000-8000-0000000000aa'
+const transferInvoice = (id) => {
+  const base = byId(fixtures.invoices, id === TRANSFER_INVOICES.held ? 'inv-1' : 'inv-2')
+  const recordedBy = id === TRANSFER_INVOICES.self ? 'account:1' : 'account:9'
+  return { ...base, id, order_id: `order-${id}`, transfer_review: {
+    state: 'pending', activated: id !== TRANSFER_INVOICES.held, receipt_id: RECEIPT_ID, reference: 'BANK-REF-2210', value_date: '2026-12-18',
+    recorded_by: recordedBy, recorded_by_name: id === TRANSFER_INVOICES.self ? 'Owner' : 'سارة من المبيعات', reviewed_by: null, reviewed_by_name: null, reviewed_at: null, reason_code: null, replacement_invoice_id: null } }
+}
+
+/** A customer's process log: sixty steps, newest first, so the log pages at 25 (25, 25, 10). Every step carries only whitelisted facts. */
+const LOG_STEPS = ['receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'payment.bank_transfer_received', 'invoice.replaced']
+function processLog(customerId, page) {
+  const all = customerId === 'cust-alpha' ? Array.from({ length: 60 }, (_, index) => {
+    const step = LOG_STEPS[index % LOG_STEPS.length]
+    const rejected = step === 'transfer.rejected'
+    const finance = step === 'transfer.approved' || step === 'transfer.rejected'
+    // The system confirms an arrived transfer and issues the replacement invoice; sales attach and record; finance decides.
+    const system = step === 'payment.bank_transfer_received' || step === 'invoice.replaced'
+    return { id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, step, actor: system ? 'system' : finance ? 'account:7' : 'account:9', actor_name: system ? null : finance ? 'منى من المالية' : 'سارة من المبيعات',
+      reason_code: rejected ? 'amount_mismatch' : step === 'transfer.approved' ? 'confirmed' : 'recorded',
+      changes: step === 'receipt.uploaded' ? { size_bytes: { from: null, to: 183_500 } }
+        : step === 'invoice.replaced' ? { replacement_invoice_id: { from: null, to: 'inv-2' }, due_at: { from: null, to: '2026-12-22T09:00:00.000Z' } }
+          : { amount_minor: { from: null, to: 30000 }, review_state: { from: 'pending', to: rejected ? 'rejected' : 'approved' }, value_date: { from: null, to: '2026-12-18' } },
+      invoice_id: 'inv-1', receipt_id: step.startsWith('payment') ? null : RECEIPT_ID, created_at: new Date(Date.UTC(2026, 11, 19, 12) - index * 3_600_000).toISOString() }
+  }) : []
+  const from = (Math.max(1, page) - 1) * 25
+  return { items: all.slice(from, from + 25), total: all.length }
+}
+
 /** Not in the list (the list specs count its rows): unpaid renewal invoices, one voidable and one with a customer transfer claim in the way. */
 const RENEWAL_INVOICE_ID = 'inv-renewal'
 const CLAIMED_RENEWAL_INVOICE_ID = 'inv-renewal-claimed'
@@ -176,7 +210,13 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)\/(branches|usage)$/.exec(path))) send(fixtures.subscriptionParts[`${m[1]}:${m[2]}`])
   else if (path === '/v1/commercial/invoices') { const listed = page(fixtures.invoices, url, i => (!q(url, 'status') || i.status === q(url, 'status')) && (!q(url, 'customer_id') || i.customer_id === q(url, 'customer_id'))); send({ ...listed, items: listed.items.map(vendorInvoice), summary: invoiceSummary(q(url, 'customer_id')) }) }
   else if ((m = /^\/v1\/commercial\/invoices\/([^/]+)\/document$/.exec(path))) send(invoiceDocument(m[1]))
-  else if ((m = /^\/v1\/commercial\/invoices\/([^/]+)$/.exec(path))) send(m[1] === STUCK_INVOICE_ID ? { ...vendorInvoice(stuckInvoice()), adjustments: stuckInvoice().adjustments } : vendorInvoice(m[1] === LATER_TOPUP_INVOICE_ID ? laterTopupInvoice() : [RENEWAL_INVOICE_ID, CLAIMED_RENEWAL_INVOICE_ID].includes(m[1]) ? renewalInvoice(m[1]) : byId(fixtures.invoices, m[1])))
+  else if (path === '/v1/commercial/billing-settings') send({ refund_window_days: 14, onboarding_fee_minor: 0, onboarding_currency: 'SAR', onboarding_exponent: 2, bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
+    seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record' })
+  else if ((m = /^\/v1\/commercial\/customers\/([^/]+)\/process-log$/.exec(path))) send(processLog(m[1], Number(q(url, 'page')) || 1))
+  else if ((m = /^\/v1\/commercial\/receipts\/([^/]+)$/.exec(path))) {
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="receipt-${m[1]}.pdf"` }); res.end(Buffer.from('%PDF-1.7 mock receipt'))
+  }
+  else if ((m = /^\/v1\/commercial\/invoices\/([^/]+)$/.exec(path))) send(m[1] === STUCK_INVOICE_ID ? { ...vendorInvoice(stuckInvoice()), adjustments: stuckInvoice().adjustments } : vendorInvoice(Object.values(TRANSFER_INVOICES).includes(m[1]) ? transferInvoice(m[1]) : m[1] === LATER_TOPUP_INVOICE_ID ? laterTopupInvoice() : [RENEWAL_INVOICE_ID, CLAIMED_RENEWAL_INVOICE_ID].includes(m[1]) ? renewalInvoice(m[1]) : byId(fixtures.invoices, m[1])))
   else if ((m = /^\/v1\/commercial\/orders\/([^/]+)\/payment-attempts$/.exec(path))) send(fixtures.paymentAttempts[decodeURIComponent(m[1])] ?? { items: [], total: 0 })
   else if (path === '/v1/commercial/plans') send(page(fixtures.plans, url, p => (!q(url, 'status') || p.status === q(url, 'status')) && (!q(url, 'q') || p.name.includes(q(url, 'q')))))
   else if ((m = /^\/v1\/commercial\/plans\/([^/]+)$/.exec(path))) send(byId(fixtures.plans, m[1]))

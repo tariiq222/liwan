@@ -1,0 +1,72 @@
+{
+  "purchaseSettings": {
+    "readOnlyTitle": "View only",
+    "readOnly": "Changing the purchase settings needs the «Manage purchase settings» right in the main company.",
+    "approval": {
+      "title": "Purchase order approval",
+      "hint": "When a confirmed purchase order needs approval before it goes to the vendor. A change applies to orders confirmed after it, and a pending approval request can still be decided.",
+      "mode": "Approval mode",
+      "modeHint": "Approval is checked when the order is confirmed.",
+      "options": {
+        "off": "No approval",
+        "offHint": "The order is confirmed straight away, without anyone's approval.",
+        "always": "Approve every order",
+        "alwaysHint": "Every purchase order goes through approval, even one whose total is zero.",
+        "above_threshold": "Approve above a limit",
+        "above_thresholdHint": "An order whose total is above the limit goes through approval; one equal to the limit does not."
+      },
+      "threshold": "Approval limit",
+      "thresholdHint": "The order total is compared with it in the main company currency. It works with «Approve above a limit» only.",
+      "thresholdInvalid": "Enter a valid amount of zero or more.",
+      "process": {
+        "title": "Approval process",
+        "ready": "The process «{name}» is published and ready to decide.",
+        "notReady": "The process «{name}» is not ready to decide yet.",
+        "none": "No approval process is published for purchase orders. Approval cannot work until one is.",
+        "create": "Create the default approval process",
+        "confirmTitle": "Create a two-stage approval process?",
+        "confirmBody": "A default process for purchase orders is created and published. You can then edit its stages and owners in the approval settings.",
+        "confirmAction": "Create process",
+        "readyBadge": "Ready",
+        "notReadyBadge": "Not ready"
+      }
+    },
+    "receipt": {
+      "title": "Receiving goods",
+      "hint": "How received goods are recorded on a purchase order.",
+      "mode": "Receipt mode",
+      "modeHint": "The way you chose to receive goods.",
+      "options": {
+        "manual": "Manual",
+        "manualHint": "The receiver records the received quantities on the purchase order."
+      },
+      "effective": "Mode in force now",
+      "effectiveHint": "Read only. It can differ from the chosen one when what the chosen mode needs is missing."
+    },
+    "presets": {
+      "title": "Sector presets",
+      "hint": "Choose a preset to see the settings it would change, then confirm. Presets never change the approval mode.",
+      "services": "Services",
+      "servicesHint": "Buying services and expenses without stock.",
+      "trading": "Trading",
+      "tradingHint": "Buying goods for resale and receiving them.",
+      "contracting": "Contracting",
+      "contractingHint": "Buying materials and equipment for projects.",
+      "import_distribution": "Import and distribution",
+      "import_distributionHint": "Buying goods from overseas vendors and distributing them.",
+      "current": "Current",
+      "apply": "Apply preset",
+      "preview": "{count} setting will change | {count} settings will change",
+      "nothingToChange": "The current settings already match this preset.",
+      "confirmTitle": "Apply the «{name}» preset?",
+      "confirmBody": "The values shown are written over the current settings. You can change them afterwards.",
+      "receiptMode": "Receipt mode"
+    }
+  },
+  "errors": {
+    "codes": {
+      "approval_process_missing": "No approval process is published for purchase orders. Create the default process first.",
+      "process_in_use": "The approval process is in use: approval requests are open or approval is on."
+    }
+  }
+}

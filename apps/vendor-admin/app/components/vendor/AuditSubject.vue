@@ -3,7 +3,8 @@ import type { AuditEvent } from '@liwan/commercial-contracts'
 import { auditSubjectTo } from '@/utils/vendorAudit'
 const props = defineProps<{ event: Pick<AuditEvent, 'subject' | 'subject_ref'> }>()
 const { t } = useI18n()
-const to = computed(() => auditSubjectTo(props.event))
+const { can } = useVendorContext()
+const to = computed(() => auditSubjectTo(props.event, can))
 // A named record reads "kind · name"; an unnamed one keeps its kind and shows the stored subject (an account never shows its number alone).
 const name = computed(() => props.event.subject_ref.name ?? props.event.subject)
 </script>

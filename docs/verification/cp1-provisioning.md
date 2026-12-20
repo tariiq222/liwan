@@ -1,5 +1,7 @@
 # CP1-T4 — تمرير ملف التصنيف إلى التزويد وCompose وCI
 
+> **سجل تاريخي (ملاحظة 2026-12-19):** شريحة CP1 من مرحلة ما قبل إعادة التسمية (`/Users/tariq/code/nasq`، `NASQ_COMMERCIAL_CONFIG`)؛ الاسم والمسارات لم يعودا موجودين، وأدوات التثبيت تغيرت أيضًا (مثل `deploy/provision.sh` و`deploy/docker-compose*.yml` المحذوفة؛ `deploy/classification.py` ما زال موجودًا). التنفيذ الحالي للنمط التجاري في `liwan_platform`/`liwan_api` هو المعتمد، وهذا الملف دليل تاريخي فقط.
+
 ## النطاق والحالة
 
 استكمال D01 المعتمد في `codex/cp1-commercial-mode` فوق baseline `d194f93f65c377a4f2e23e3ca067514bb692805b`.

@@ -74,12 +74,18 @@ function me() {
 const DEFAULT_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const makeInitialSettings = (): FinanceSettings => ({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false },
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   credit_limit_mode: 'off',
+  credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,

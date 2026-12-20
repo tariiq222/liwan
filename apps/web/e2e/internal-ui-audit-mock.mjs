@@ -18,6 +18,7 @@ import { CUSTOMERS_CAPABILITIES, handleCustomers } from './customers-mock-routes
 import { handleProducts, PRODUCTS_CAPABILITIES } from './products-mock-routes.mjs'
 import { handleIntegrations, INTEGRATIONS_MANAGE, INTEGRATIONS_READ } from './integrations-mock-routes.mjs'
 import { handlePublicSales, handleSales, SALES_CAPABILITIES } from './sales-mock-routes.mjs'
+import { handleInventory, INVENTORY_CAPABILITIES } from './inventory-mock-routes.mjs'
 import { handlePayments, handlePublicPayments, PAYMENTS_LINKS_MANAGE, PAYMENTS_MANAGE, PAYMENTS_SETTINGS_MANAGE } from './payments-mock-routes.mjs'
 import { handleSsrFixtures, hasFixtureSession } from './ssr-fixture-sessions.mjs'
 import crypto from 'node:crypto'
@@ -46,6 +47,7 @@ const CAPABILITIES = [
   ...CUSTOMERS_CAPABILITIES,
   ...PRODUCTS_CAPABILITIES,
   ...SALES_CAPABILITIES,
+  ...INVENTORY_CAPABILITIES,
 ]
 
 // The HR area sub-features (`hr.<area>`) gate the recruitment, shifts, onboarding, offboarding, assets and warnings pages on top of their capabilities.
@@ -59,15 +61,15 @@ const ME = {
   company: { id: 1, name: 'LiwanOS' }, companies: [{ id: 1, name: 'LiwanOS' }], home_company_id: 1, is_root_company: true, read_only: false,
   modules: ['liwan_chat', 'liwan_hr', 'liwan_documents', 'liwan_pmo'],
   entitlements: {
-    'pmo.enabled': true, 'pmo.baselines': true, 'pmo.evm': true, 'pmo.change_control': true, 'meetings.enabled': true, 'tasks.enabled': true, 'customers.enabled': true, 'products.enabled': true, 'sales.enabled': true, 'hr.enabled': true, 'finance.enabled': true, 'chat.enabled': true, 'ai.enabled': true, 'payments.enabled': true, 'integrations.enabled': true,
+    'pmo.enabled': true, 'pmo.baselines': true, 'pmo.evm': true, 'pmo.change_control': true, 'meetings.enabled': true, 'tasks.enabled': true, 'customers.enabled': true, 'products.enabled': true, 'sales.enabled': true, 'inventory.enabled': true, 'hr.enabled': true, 'finance.enabled': true, 'chat.enabled': true, 'ai.enabled': true, 'payments.enabled': true, 'integrations.enabled': true,
     ...Object.fromEntries(INBOX_FEATURES.map(feature => [feature, true])),
     ...Object.fromEntries(HR_AREA_FEATURES.map(feature => [feature, true])),
     'users.limit': null, 'projects.max_projects': null, 'storage.limit_mb': null,
   },
   platform: {
     schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false,
-    readable_features: ['ai.enabled', 'chat.enabled', 'company_tax.enabled', 'crm.enabled', 'crm.export', 'crm.import', 'customers.enabled', 'finance.enabled', 'hr.enabled', ...HR_AREA_FEATURES, ...INBOX_FEATURES, 'integrations.enabled', 'meetings.enabled', 'payments.enabled', 'pmo.baselines', 'pmo.change_control', 'pmo.enabled', 'pmo.evm', 'products.enabled', 'sales.enabled', 'tasks.enabled'],
-    writable_features: ['ai.enabled', 'chat.enabled', 'company_tax.enabled', 'crm.enabled', 'crm.export', 'crm.import', 'customers.enabled', 'finance.enabled', 'hr.enabled', ...HR_AREA_FEATURES, ...INBOX_FEATURES, 'integrations.enabled', 'meetings.enabled', 'payments.enabled', 'pmo.baselines', 'pmo.change_control', 'pmo.enabled', 'pmo.evm', 'products.enabled', 'sales.enabled', 'tasks.enabled'],
+    readable_features: ['ai.enabled', 'chat.enabled', 'company_tax.enabled', 'crm.enabled', 'crm.export', 'crm.import', 'customers.enabled', 'finance.enabled', 'hr.enabled', ...HR_AREA_FEATURES, ...INBOX_FEATURES, 'integrations.enabled', 'meetings.enabled', 'inventory.enabled', 'payments.enabled', 'pmo.baselines', 'pmo.change_control', 'pmo.enabled', 'pmo.evm', 'products.enabled', 'sales.enabled', 'tasks.enabled'],
+    writable_features: ['ai.enabled', 'chat.enabled', 'company_tax.enabled', 'crm.enabled', 'crm.export', 'crm.import', 'customers.enabled', 'finance.enabled', 'hr.enabled', ...HR_AREA_FEATURES, ...INBOX_FEATURES, 'integrations.enabled', 'meetings.enabled', 'inventory.enabled', 'payments.enabled', 'pmo.baselines', 'pmo.change_control', 'pmo.enabled', 'pmo.evm', 'products.enabled', 'sales.enabled', 'tasks.enabled'],
   },
   terminology: { ar: {}, en: {} },
 }
@@ -528,6 +530,7 @@ async function handle(req, res) {
   if (await handleCustomers(req, res, path, url, { json, readBody })) return
   if (await handleProducts(req, res, path, url, { json, readBody })) return
   if (await handleSales(req, res, path, url, { json, readBody })) return
+  if (await handleInventory(req, res, path, url, { json, readBody })) return
   if (process.env.PROJECTS_UI_PREVIEW === '1' && await handleChanges(req, res, path, url, { json, readBody })) return
   if (process.env.PROJECTS_UI_PREVIEW === '1' && await handleBaselines(req, res, path, url, { json, readBody })) return
   if (process.env.PROJECTS_UI_PREVIEW === '1' && await handleEvm(req, res, path, url, { json, readBody })) return
@@ -581,6 +584,14 @@ async function handle(req, res) {
       ...(canCreate ? [{ name: 'pmo.draft_project', kind: 'draft', description: { ar: 'مسودة مشروع', en: 'Project draft' }, input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }, route: null, input_map: {}, result_summary: [], draft_target: '/projects/new', draft_model: 'project.project', requires_approval: true, platform: false }] : []),
     ]
     return json(res, 200, { items, total: items.length, agents: [{ ...PMO_AGENT, memory: AI_AGENT_SETTINGS.pmo.memory }], limits: { tool_calls_per_run: 8, messages_monthly: 500, messages_used: AI_AUDIT.filter(a => a.kind === 'message').length, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: true, read_only: null, output_tokens_per_run: null, input_tokens_per_run: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null } }, blocked_fields: [] })
+  }
+  // The sentence Odoo builds for a draft from the caller's own input (never the model's text); a read has no preview.
+  if (method === 'POST' && path === '/api/v1/ai/tools/preview') {
+    let body = {}
+    try { body = JSON.parse(await readBody(req) || '{}') } catch { body = {} }
+    if (body.tool !== 'pmo.draft_project') return json(res, 404, { code: 'not_found', message: 'no such tool' })
+    const name = body.input?.name
+    return json(res, 200, { summary: { ar: `مسودة مشروع باسم «${name}»، وفيها: معايير النجاح، هدف واحد`, en: `Project draft named "${name}", with: success criteria, 1 objective` } })
   }
   // The AI settings of the tenant (ai.settings.manage): provider mode, the AI acknowledgement and this month's use.
   if (path === '/api/v1/ai/settings' || path === '/api/v1/ai/consent' || path === '/api/v1/ai/consent/revoke') {
@@ -711,7 +722,7 @@ async function handle(req, res) {
           }
         : closedPlatform
       const withStaff = { ...base, entitlements: { ...base.entitlements, ...staffFeatures }, modules: opsDesk ? [...base.modules, 'liwan_operations', 'liwan_helpdesk', 'liwan_appointments'] : base.modules }
-      return json(res, 200, { ...withStaff, ...(noPolicy ? {} : { platform: staffPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
+      return json(res, 200, { ...withStaff, ...(noPolicy ? {} : { platform: staffPlatform }), appearance, capabilities: [...capabilitiesForRequest(req.headers.cookie, [...moduleUiCapabilities, PAYMENTS_MANAGE, PAYMENTS_LINKS_MANAGE, PAYMENTS_SETTINGS_MANAGE, INTEGRATIONS_READ, INTEGRATIONS_MANAGE, ...INBOX_CAPABILITIES, ...CUSTOMERS_CAPABILITIES, ...PRODUCTS_CAPABILITIES, ...SALES_CAPABILITIES, ...INVENTORY_CAPABILITIES]), AI_USE, 'ai.settings.manage'] })
     }
     const preview = moduleUiPreviewData(path, url)
     if (preview?.refusal) return json(res, preview.refusal.status, preview.refusal.body)

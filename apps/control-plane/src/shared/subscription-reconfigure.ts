@@ -5,6 +5,7 @@ import { sharedReconfigureJobSchema, type SharedReconfigureJob } from '@liwan/co
 import { transaction } from '../db.js'
 import { catalogFollowMayDeliver } from '../commercial/catalog-entitlements.js'
 import { applyReceipt, failFulfillmentOn, type SubscriptionReceipt } from '../commercial/fulfillment.js'
+import { pushTrialEndIfStale } from '../commercial/trial-checkout.js'
 import { deliveredEntitlement, observeTenantNext, pushAiIfStale } from '../commercial/ai-ledger.js'
 import { PRE_WRITE_REFUSALS, recoverableTrialPredecessors } from './commercial-recovery.js'
 import { findBlockingJob, lockTenantJobs } from './job-store.js'
@@ -83,7 +84,9 @@ export async function assertReconfigureAuthority(client:PoolClient,job:SharedRec
   // itself (the order that applied it may have been refunded since); every other restore keeps the order rule.
   const aiOnlyRestore=Boolean(job.restore && row && row.applied_revision_id===job.authority.target_revision_id
     && row.snapshot.entitlement?.digest===job.authority.entitlement.digest && sameExceptAi(row.snapshot.entitlement,job.authority.entitlement))
-  if(!row || (!aiOnlyRestore && (!['paid','not_required'].includes(row.payment_state) || row.cancelled)))throw Error('order_not_released')
+  // A rejected transfer reversed the order after it was applied: it still authorises the configuration the workspace keeps until its replacement is due.
+  const reversedApplied=Boolean(row && row.payment_state==='reversed' && row.fulfillment_state==='applied' && row.applied_revision_id===job.authority.target_revision_id)
+  if(!row || (!aiOnlyRestore && ((!reversedApplied && !['paid','not_required'].includes(row.payment_state)) || row.cancelled)))throw Error('order_not_released')
   // A paid trial renewal legitimately reuses the applied revision while the order is still
   // queued, so accepting only `target_revision_id` would mark it stale before the effect runs.
   const renewalOfApplied = row.target_revision_id === null && row.applied_revision_id === job.authority.target_revision_id
@@ -208,6 +211,7 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
       if(!claim.job.restore){
         const customer=(await client.query('SELECT customer_id FROM orders WHERE id=$1',[claim.job.authority.order_id])).rows[0]?.customer_id
         if(customer)await pushAiIfStale(client,customer,claim.job.authority.entitlement.features)
+        if(!authority.ai_push)await pushTrialEndIfStale(client,authority)
       }
     })
     return {state:'verified',receipt}

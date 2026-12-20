@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
-import { PRODUCT_LIMITS, type Product, type ProductType } from '@liwan/contracts'
+import { PRODUCT_LIMITS, type Product, type ProductInvoicePolicy, type ProductType } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
-import { productManagedReason, productFormField, productAlertVisible, type ProductFormField } from '@/composables/products/productErrors'
+import { productInventoryRefusalKey, productManagedReason, productPolicyRefusalKey, productFormField, productAlertVisible, type ProductFormField } from '@/composables/products/productErrors'
+import { useProductInventoryOffered } from '@/composables/products/productInventory'
+import { INVOICE_POLICIES, invoicePolicyOffered } from '@/composables/products/productInvoicePolicy'
 import { useNewProductManagedElsewhere, useProductManagedElsewhere } from '@/composables/products/productManagement'
 import { productCreateBody, productPatchBody, type ProductAbilities, type ProductDraft, type ProductImageChange } from '@/composables/products/productPayload'
 import { useCreateProduct, useUpdateProduct } from '@/composables/products/useProducts'
@@ -33,6 +35,12 @@ const priceInput = ref('')
 const priceError = ref<string>()
 const taxId = ref<number | null>(null)
 const image = ref<ProductImageChange>({ kind: 'keep' })
+const trackInventory = ref(false)
+// The switch exists for goods while the tenant has inventory; a service is never tracked.
+const inventoryOffered = useProductInventoryOffered(() => props.product)
+// The invoicing policy of goods exists on a saved product while the tenant delivers by picking (the key is on the product).
+const invoicePolicy = ref<ProductInvoicePolicy>('ordered')
+const policyOffered = computed(() => invoicePolicyOffered(props.product, type.value))
 const nameError = ref<string>()
 watch(name, () => { nameError.value = undefined })
 
@@ -67,7 +75,7 @@ const priceOffered = computed(() => !!props.product || abilities.value.prices)
 
 const savedState = ref('')
 const attempted = ref(false)
-const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind])
+const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind, trackInventory.value, invoicePolicy.value])
 const dirty = computed(() => savedState.value !== snapshot())
 // A refetch hands the form the same product again: it must not wipe what the user typed, so the draft is replaced only
 // for another product or while nothing was typed.
@@ -84,13 +92,17 @@ watch(() => props.product, (product, previous) => {
   priceError.value = undefined
   taxId.value = null
   image.value = { kind: 'keep' }
+  trackInventory.value = product?.track_inventory ?? false
+  invoicePolicy.value = product?.invoice_policy ?? 'ordered'
   savedState.value = snapshot()
 }, { immediate: true })
 
 const formError = ref<unknown>(null)
 const managedReason = computed(() => productManagedReason(formError.value))
+const inventoryRefusal = computed(() => productInventoryRefusalKey(formError.value) ?? productPolicyRefusalKey(formError.value))
 const errorMessage = computed(() => managedReason.value
   ? t(`products.managed.${managedReason.value}`)
+  : inventoryRefusal.value ? t(inventoryRefusal.value)
   : formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const refused = computed(() => productFormField(formError.value))
 const fieldErrors = computed<Record<ProductFormField, string>>(() => ({
@@ -100,12 +112,14 @@ const fieldErrors = computed<Record<ProductFormField, string>>(() => ({
   description: t('products.form.errors.description'),
   image: t('products.form.errors.image'),
   taxes: t('products.form.errors.taxes'),
+  invoice_policy: t('products.form.errors.invoice_policy'),
 }))
 const errorAt = (field: ProductFormField) => refused.value === field ? fieldErrors.value[field] : undefined
 const renderedFields = computed(() => {
   const shown = new Set<ProductFormField>(['name', 'type', 'description', 'image'])
   if (priceOffered.value) shown.add('list_price')
   if (taxOffered.value) shown.add('taxes')
+  if (policyOffered.value) shown.add('invoice_policy')
   return shown
 })
 const alertVisible = computed(() => productAlertVisible(formError.value, renderedFields.value))
@@ -118,7 +132,11 @@ const definitionOff = computed(() => locked.value || !abilities.value.manage)
 const priceOff = computed(() => locked.value || !abilities.value.prices)
 const submitOff = computed(() => definitionOff.value && priceOff.value)
 
-const draftOf = (): ProductDraft => ({ name: name.value, type: type.value, description: description.value, price: price.value, taxId: taxId.value, image: image.value })
+const draftOf = (): ProductDraft => ({
+  name: name.value, type: type.value, description: description.value, price: price.value, taxId: taxId.value, image: image.value,
+  trackInventory: inventoryOffered.value ? type.value === 'goods' && trackInventory.value : null,
+  invoicePolicy: policyOffered.value ? invoicePolicy.value : null,
+})
 // An edit that changes nothing saves nothing and returns the product as it is.
 async function edit(product: Product) {
   const patch = productPatchBody(product, draftOf(), abilities.value)
@@ -152,6 +170,7 @@ async function submit() {
   } finally { submitting = false }
 }
 
+const policyItems = computed(() => INVOICE_POLICIES.map(value => ({ value, label: t(`products.form.invoicePolicies.${value}`) })))
 const typeItems = computed(() => [
   { value: 'service', label: t('products.type.service') },
   { value: 'goods', label: t('products.type.goods') },
@@ -190,6 +209,12 @@ const typeItems = computed(() => [
       </div>
       <UFormField :label="t('products.form.description')" name="product-description" :error="errorAt('description')">
         <UTextarea id="product-description" v-model="description" class="w-full" :rows="3" autoresize :maxlength="PRODUCT_LIMITS.description" :disabled="definitionOff" data-testid="product-description" />
+      </UFormField>
+      <UFormField v-if="inventoryOffered && type === 'goods'" name="product-track-inventory" :label="t('products.form.trackInventory')" :help="t('products.form.trackInventoryHint')">
+        <USwitch v-model="trackInventory" :disabled="definitionOff" :aria-label="t('products.form.trackInventory')" data-testid="product-track-inventory" />
+      </UFormField>
+      <UFormField v-if="policyOffered" name="product-invoice-policy" :label="t('products.form.invoicePolicy')" :help="t('products.form.invoicePolicyHint')" :error="errorAt('invoice_policy')">
+        <USelect v-model="invoicePolicy" :items="policyItems" class="w-full" :disabled="definitionOff" :aria-label="t('products.form.invoicePolicy')" data-testid="product-invoice-policy" />
       </UFormField>
       <ProductImageField v-model="image" :stored="props.product?.has_image ?? false" :disabled="definitionOff" :error="errorAt('image')" />
     </SharedFormSection>

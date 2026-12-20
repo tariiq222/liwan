@@ -42,4 +42,13 @@ describe('SharedOptionCards', () => {
     expect(html).toContain('name="i-lucide-lock"')
     expect(html).toContain('aria-hidden="true"')
   })
+
+  it('marks the group aria-disabled while busy but leaves the radios enabled so focus is kept', async () => {
+    const busy = await renderShared('OptionCards', { modelValue: 'none', options, label: 'x', busy: true }, {}, { hydrated: true })
+    expect(busy).toContain('role="radiogroup"')
+    expect(busy).toContain('aria-disabled="true"')
+    expect(busy.match(/ disabled(?=[\s>])/g)).toHaveLength(1)
+    const idle = await renderShared('OptionCards', { modelValue: 'none', options, label: 'x' }, {}, { hydrated: true })
+    expect(idle).not.toContain('aria-disabled')
+  })
 })

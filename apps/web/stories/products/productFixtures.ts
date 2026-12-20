@@ -36,3 +36,5 @@ export const meWith = (capabilities: string[], branch?: { id: number; name: stri
   home_capabilities: capabilities,
   ...(branch ? { company: branch, companies: [{ id: 1, name: 'ليوان' }, branch], is_root_company: false } : { is_root_company: true }),
 })
+/** A goods product of a tenant that delivers by picking: it is invoiced on the quantity ordered until its policy is changed. */
+export const deliveredGoods: Product = { ...products[1]!, id: 5, name: 'زيت زيتون 1 لتر', invoice_policy: 'ordered' }

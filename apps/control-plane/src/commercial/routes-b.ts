@@ -37,11 +37,17 @@ import { refundCreditNote, requestInvoiceRefund } from './settlements.js'
 import { recheckAutomaticRefund, recordReturnedRefund, releaseRefundHold } from './stuck-refund.js'
 import { confirmBankTransfer, parseBankTransferInput } from './bank-transfer.js'
 import { voidRenewalInvoice } from './renewal-void.js'
+import { receiptFile, uploadReceipt, type ReceiptFile } from './receipts.js'
+import { recordSalesTransfer, reviewTransfer } from './transfer-review.js'
+import { processLog } from './process-log.js'
 import { billingSettings, billingSettingsInputSchema, setBillingSettings } from './billing-settings.js'
 import { refundTopup, topupRefundBodySchema } from './ai-topup.js'
 import { aiBillingSettings } from './ai-ledger.js'
 import { setAiBillingSettings } from './ai-billing-settings.js'
-import { aiBillingSettingsInputSchema } from '@liwan/commercial-contracts'
+import { aiBillingSettingsInputSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
+
+/** The one route whose body is a file: http.ts reads it as bytes under the receipt limit. */
+export const RECEIPT_UPLOAD_PATH = /^\/v1\/commercial\/invoices\/([^/]+)\/receipts$/
 
 export async function paymentEventsHttp(pool: Pool, input: {method:string;pathname:string;raw:string;headers:IncomingHttpHeaders}, runtime?: PaymentRuntime) {
   const hit=/^\/v1\/commercial\/payment-events\/([^/]+)$/.exec(input.pathname)
@@ -240,16 +246,16 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     const body=parseBody(input.raw,cancelOrderBodySchema)
     return {status:200,data:await cancelOrder(pool,{order_id:cancel[1]!,principal,reason:body.reason,adapter:runtime?.adapter ?? undefined})}
   }
-  if(m==='GET'&&path==='/invoices'){need(input,'vendor.billing.manage');const customer=url.searchParams.get('customer_id');if(customer&&!z.uuid().safeParse(customer).success)throw new CommercialHttpError('invalid',422,'customer_id');const status=url.searchParams.get('status');if(status&&!invoiceStatusSchema.safeParse(status).success)throw new CommercialHttpError('invalid',422,'status');const page=(f:string,d:number,max:number)=>{const raw=url.searchParams.get(f);if(raw===null)return d;if(!/^\d+$/.test(raw)||Number(raw)>max)throw new CommercialHttpError('invalid',422,f);return Number(raw)};const limit=page('limit',50,200);if(limit<1)throw new CommercialHttpError('invalid',422,'limit');return {status:200,data:await listVendorInvoices(pool,{customer_id:customer??undefined,status:status??undefined,limit,offset:page('offset',0,Number.MAX_SAFE_INTEGER)})}}
+  if(m==='GET'&&path==='/invoices'){need(input,'vendor.invoices.read');const customer=url.searchParams.get('customer_id');if(customer&&!z.uuid().safeParse(customer).success)throw new CommercialHttpError('invalid',422,'customer_id');const status=url.searchParams.get('status');if(status&&!invoiceStatusSchema.safeParse(status).success)throw new CommercialHttpError('invalid',422,'status');const page=(f:string,d:number,max:number)=>{const raw=url.searchParams.get(f);if(raw===null)return d;if(!/^\d+$/.test(raw)||Number(raw)>max)throw new CommercialHttpError('invalid',422,f);return Number(raw)};const limit=page('limit',50,200);if(limit<1)throw new CommercialHttpError('invalid',422,'limit');return {status:200,data:await listVendorInvoices(pool,{customer_id:customer??undefined,status:status??undefined,limit,offset:page('offset',0,Number.MAX_SAFE_INTEGER)})}}
   if(m==='GET'&&path==='/analytics'){need(input,'vendor.billing.manage');return {status:200,data:await analyticsFromQuery(pool,url)}}
   const invoice=/^\/invoices\/([^/]+)$/.exec(path)
-  if(m==='GET'&&invoice){need(input,'vendor.billing.manage');if(!z.uuid().safeParse(invoice[1]).success)throw new CommercialHttpError('not_found',404);const data=await getVendorInvoice(pool,invoice[1]!);if(!data)throw new CommercialHttpError('not_found',404);return {status:200,data}}
+  if(m==='GET'&&invoice){need(input,'vendor.invoices.read');if(!z.uuid().safeParse(invoice[1]).success)throw new CommercialHttpError('not_found',404);const data=await getVendorInvoice(pool,invoice[1]!);if(!data)throw new CommercialHttpError('not_found',404);return {status:200,data}}
   // The vendor records that a bank transfer arrived; the order is then paid through the ordinary settlement path.
   // The audit event of an export: the console posts the filters and the row count before the file is made.
-  if(m==='POST'&&path==='/invoices/export'){needGrant(input,'vendor.billing.manage');return {status:201,data:await recordInvoiceExport(pool,{...parseBody(input.raw,invoiceExportSchema),actor:principal.actor_id})}}
+  if(m==='POST'&&path==='/invoices/export'){needGrant(input,'vendor.invoices.read');return {status:201,data:await recordInvoiceExport(pool,{...parseBody(input.raw,invoiceExportSchema),actor:principal.actor_id})}}
   // The printable document: what the customer prints, never the operator's own reasons or names.
   const document=/^\/invoices\/([^/]+)\/document$/.exec(path)
-  if(m==='GET'&&document){need(input,'vendor.billing.manage');if(!z.uuid().safeParse(document[1]).success)throw new CommercialHttpError('not_found',404);const data=await getCustomerInvoice(pool,document[1]!);if(!data)throw new CommercialHttpError('not_found',404);return {status:200,data}}
+  if(m==='GET'&&document){need(input,'vendor.invoices.read');if(!z.uuid().safeParse(document[1]).success)throw new CommercialHttpError('not_found',404);const data=await getCustomerInvoice(pool,document[1]!);if(!data)throw new CommercialHttpError('not_found',404);return {status:200,data}}
   const transfer=/^\/invoices\/([^/]+)\/bank-transfer$/.exec(path)
   if(m==='POST'&&transfer){
     need(input,'vendor.billing.manage')
@@ -257,6 +263,42 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     if(!z.uuid().safeParse(transfer[1]).success)throw new CommercialHttpError('not_found',404)
     const body=parseBankTransferInput(parseBody(input.raw,z.unknown()))
     return {status:201,data:await confirmBankTransfer(pool,{invoice_id:transfer[1]!,operator:principal.actor_id,...body,adapter:runtime?.adapter ?? undefined})}
+  }
+  // A receipt is evidence for either team's recording: sales for the transfer it records, finance for the one it confirms.
+  const receiptUpload=RECEIPT_UPLOAD_PATH.exec(input.pathname)
+  if(m==='POST'&&receiptUpload){
+    if(!input.capabilities.includes('vendor.subscriptions.manage'))needGrant(input,'vendor.billing.manage')
+    if(!z.uuid().safeParse(receiptUpload[1]).success)throw new CommercialHttpError('not_found',404)
+    if(!input.upload)throw new CommercialHttpError('invalid',422,'content')
+    const result=await uploadReceipt(pool,{invoice_id:receiptUpload[1]!,...input.upload,actor:principal.actor_id})
+    return {status:result.replay?200:201,data:result.receipt}
+  }
+  const receipt=/^\/receipts\/([^/]+)$/.exec(path)
+  if(m==='GET'&&receipt){
+    need(input,'vendor.invoices.read')
+    if(!z.uuid().safeParse(receipt[1]).success)throw new CommercialHttpError('not_found',404)
+    return {status:200,data:null,file:await receiptFile(pool,receipt[1]!)}
+  }
+  const recordedTransfer=/^\/invoices\/([^/]+)\/recorded-transfer$/.exec(path)
+  if(m==='POST'&&recordedTransfer){
+    need(input,'vendor.subscriptions.manage')
+    if(!z.uuid().safeParse(recordedTransfer[1]).success)throw new CommercialHttpError('not_found',404)
+    const result=await recordSalesTransfer(pool,{invoice_id:recordedTransfer[1]!,actor:principal.actor_id,body:parseBody(input.raw,recordedTransferRequestSchema),adapter:runtime?.adapter ?? undefined})
+    return {status:result.replay?200:201,data:result}
+  }
+  const transferReview=/^\/invoices\/([^/]+)\/transfer-review$/.exec(path)
+  if(m==='POST'&&transferReview){
+    need(input,'vendor.billing.manage')
+    if(!z.uuid().safeParse(transferReview[1]).success)throw new CommercialHttpError('not_found',404)
+    return {status:200,data:await reviewTransfer(pool,{invoice_id:transferReview[1]!,reviewer:principal.actor_id,review:parseBody(input.raw,transferReviewRequestSchema),adapter:runtime?.adapter ?? undefined})}
+  }
+  const processSteps=/^\/customers\/([^/]+)\/process-log$/.exec(path)
+  if(m==='GET'&&processSteps){
+    need(input,'vendor.invoices.read')
+    if(!z.uuid().safeParse(processSteps[1]).success||!(await pool.query('SELECT 1 FROM customers WHERE id=$1',[processSteps[1]])).rowCount)throw new CommercialHttpError('not_found',404)
+    const page=z.coerce.number().int().min(1).max(10000).safeParse(url.searchParams.get('page')??1)
+    if(!page.success)throw new CommercialHttpError('invalid',422,'page')
+    return {status:200,data:await processLog(pool,processSteps[1]!,page.data)}
   }
   // Voiding an unpaid renewal invoice ends a debt and may drop a customer to the free base: it needs both the billing and the subscription grants, and a fresh step-up.
   const voidInvoice=/^\/invoices\/([^/]+)\/void$/.exec(path)

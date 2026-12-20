@@ -21,7 +21,7 @@
       "legend": "Roles",
       "hint": "Choose at least one role.",
       "owner": "Owner",
-      "customer_success": "Customer success",
+      "sales_manager": "Sales manager",
       "finance": "Finance",
       "product": "Product",
       "operations": "Operations",

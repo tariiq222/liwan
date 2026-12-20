@@ -1,13 +1,13 @@
 import { z } from 'zod'
 
-export const vendorCapabilitySchema = z.enum(['vendor.read', 'vendor.tenants.manage', 'vendor.catalog.manage', 'vendor.operations.run', 'vendor.audit.read', 'vendor.pricing.manage', 'vendor.subscriptions.manage', 'vendor.billing.manage', 'vendor.accounts.manage', 'vendor.ai.manage'])
+export const vendorCapabilitySchema = z.enum(['vendor.read', 'vendor.tenants.manage', 'vendor.catalog.manage', 'vendor.operations.run', 'vendor.audit.read', 'vendor.pricing.manage', 'vendor.subscriptions.manage', 'vendor.billing.manage', 'vendor.invoices.read', 'vendor.leads.manage', 'vendor.accounts.manage', 'vendor.ai.manage'])
 export type VendorCapability = z.infer<typeof vendorCapabilitySchema>
 
 // Wire shapes of the vendor-admin identity routes (/v1/admin/auth/*, /v1/admin/me, /v1/admin/accounts*).
 // The control plane builds every response through these schemas and the vendor-admin BFF parses with the
 // same ones, so a field added or renamed on one side fails on the other. They are strict on purpose.
 
-export const VENDOR_ROLES = ['owner', 'customer_success', 'finance', 'product', 'operations', 'support'] as const
+export const VENDOR_ROLES = ['owner', 'sales_manager', 'finance', 'product', 'operations', 'support'] as const
 export const vendorRoleSchema = z.enum(VENDOR_ROLES)
 export type VendorRole = z.infer<typeof vendorRoleSchema>
 

@@ -15,7 +15,31 @@
       "approval_stale": "The document changed after approval was requested. Withdraw and resubmit.",
       "segregation_violation": "Segregation of duties prevents the same user from performing this action.",
       "approved_invoice_too_old": "The approved invoice date exceeds the maximum allowed age before posting.",
-      "payment_intent_stale": "The open balances on the invoices intended for this draft payment changed. Review the allocation before posting."
+      "payment_intent_stale": "The open balances on the invoices intended for this draft payment changed. Review the allocation before posting.",
+      "cheque_bounced": "This cheque has bounced, so this action is unavailable.",
+      "cheque_in_deposit": "This cheque is in a validated deposit batch.",
+      "cheque_already_cleared": "This cheque is already cleared.",
+      "cheque_number_missing": "Enter the pre-printed cheque number first.",
+      "cheque_not_mature": "This cheque has not matured yet.",
+      "deposit_has_bounced_cheques": "This deposit batch contains a bounced cheque and cannot return to draft.",
+      "deposit_already_cleared": "This deposit batch is already matched at the bank.",
+      "empty_deposit": "Add at least one cheque before validating the deposit.",
+      "purchase_nature_required": "Choose the purchase supply nature (imported goods, imported services or customs VAT) on cross-border vendor lines before posting.",
+      "import_tax_mismatch": "A line tax conflicts with the required Saudi import VAT treatment or vendor country. Review and update the draft before posting.",
+      "tax_setup_missing": "A required Saudi import VAT tax or a tax used on this draft is missing or archived. Review Taxes and update the draft.",
+      "fiscal_position_changed": "The partner fiscal position or its tax mappings changed since this draft was saved. Review and save the draft lines before posting.",
+      "invalid_tax_mapping": "The fiscal position tax mapping is invalid or strips a required tax. Review the fiscal position and update the draft lines before posting.",
+      "module_disabled": "The recurring transactions section is turned off in Finance settings.",
+      "withholding_required": "This payment is refused until every service line of a non-resident vendor carries its withholding tax. Open the bill, add it to the draft, or correct the posted bill.",
+      "withholding_bill_first": "A non-resident vendor is paid against a bill so its withholding is calculated. Register the vendor bill first, then pay it.",
+      "withholding_registration_required": "The withholding of this bill is deducted only by a payment registered against it. Register the payment from the bill.",
+      "withholding_payment_reallocation": "This payment carries the withholding of the bills it was registered against. Cancel it and register it again against the bills.",
+      "withholding_setup_missing": "The company lacks something the withholding taxes of the bills need (an archived tax, a numbering sequence or the cash-basis tax journal). An authorized user must complete it before the payment can be registered.",
+      "withholding_split_required": "A partial payment of several bills with deducted withholding must be registered one bill at a time. Pay the bills in full together, or register a payment per bill.",
+      "withholding_duplicate": "A line carries more than one withholding tax. Keep one.",
+      "withholding_mixed": "A line carries both a deducted and a company-borne withholding tax. Keep one.",
+      "withholding_tax_invalid": "The selected tax is not a valid withholding tax of this company. Choose one of the offered categories.",
+      "withholding_not_service": "Withholding applies to the service lines of a vendor bill, not to goods, customs VAT or other documents."
     },
     "nav": {
       "overview": "Overview",
@@ -38,6 +62,8 @@
       "entries": "Journal entries",
       "accounts": "Chart of accounts",
       "newEntry": "New journal entry",
+      "entryTemplates": "Entry templates",
+      "newEntryTemplate": "New entry template",
       "bank": "Bank",
       "statements": "Bank statements",
       "newStatement": "New bank statement",
@@ -52,6 +78,9 @@
       "newBudget": "New budget",
       "assets": "Fixed assets",
       "newAsset": "New asset",
+      "cheques": "Cheques",
+      "newCheque": "New cheque",
+      "chequeDeposits": "Cheque deposits",
       "analytic": "Cost centers",
       "analyticSettings": "Plans and cost centers",
       "closing": "Fiscal year closing",
@@ -64,12 +93,14 @@
       "accountsSettings": "Chart of accounts setup",
       "journalsSettings": "Journals",
       "taxesSettings": "Taxes",
+      "fiscalPositionsSettings": "Fiscal positions",
       "paymentTermsSettings": "Payment terms",
       "assetProfilesSettings": "Asset profiles",
       "cashFlow": "Cash flow",
       "vatReturn": "VAT return",
       "fxRevaluations": "Currency revaluation",
-      "currenciesSettings": "Currencies and rates"
+      "currenciesSettings": "Currencies and rates",
+      "reconcileModelsSettings": "Bank reconciliation rules"
     },
     "kpi": {
       "label": "Finance figures",
@@ -152,6 +183,15 @@
         "taxHint": "The tax number is validated against the partner's country.",
         "vat": "Tax number",
         "companyRegistry": "Commercial registration",
+        "fiscalPosition": "Fiscal position override",
+        "fiscalPositionAuto": "Automatic by country",
+        "fiscalPositionHint": "Leave automatic to resolve the fiscal position from the partner country. Changes apply to new calculations and never rewrite posted documents.",
+        "fiscalPositionReadOnlyHint": "Changing the fiscal position override requires tax management permission.",
+        "fiscalPositionEffective": "Effective fiscal position",
+        "fiscalPositionOverride": "Manual override",
+        "fiscalPositionModeAuto": "Automatic",
+        "fiscalPositionModeManual": "Manual",
+        "fiscalPositionsError": "Fiscal positions could not be loaded.",
         "address": "Address",
         "street": "Street",
         "city": "City",
@@ -161,7 +201,14 @@
         "state": "Region",
         "none": "Not set",
         "retry": "Retry",
-        "hint": "The partner appears on invoices and payments according to its type."
+        "hint": "The partner appears on invoices and payments according to its type.",
+        "nonResident": "Non-resident vendor",
+        "nonResidentHint": "Shared by the whole establishment: the flag belongs to the commercial party, so every branch and contact sees the same value. Leave it off unless the vendor is known to be non-resident; it is never guessed from the country or tax number.",
+        "nonResidentForbidden": "You cannot change the non-resident flag of this party. A shared party needs the partner management right in the root company too.",
+        "nonResidentYes": "Non-resident",
+        "nonResidentNo": "Not declared non-resident",
+        "nonResidentShared": "Shared by the whole establishment; edit it on the vendor.",
+        "residence": "Tax residence"
       },
       "banks": {
         "title": "Bank accounts",
@@ -202,6 +249,8 @@
         "editAria": "Edit the credit limit of {name}",
         "editorTitle": "Edit credit limit",
         "editorHint": "Follow the company default limit or set a custom limit. The change applies to future checks and never edits existing documents.",
+        "openCheques": "Uncollected cheques",
+        "openChequesHint": "Cheques of the main company and its branches that settled invoices but the bank has not collected yet. They stay in the exposure, so it is higher than the receivable by this amount.",
         "currencyNote": "Amounts are in the company currency: {currency}.",
         "modeLabel": "Limit applied to this customer",
         "defaultOption": "Follow the company default ({amount} {currency})",
@@ -372,7 +421,7 @@
       },
       "lockedPeriod": {
         "title": "Locked-period posting",
-        "hint": "Choose how this company handles depreciation and purchase documents dated in locked periods. Changes apply only to future postings. Sales documents cannot be posted in locked periods.",
+        "hint": "Choose how this company handles depreciation, purchase documents and scheduled entries dated in locked periods. Changes apply only to future postings. Sales documents cannot be posted in locked periods.",
         "depreciation": {
           "label": "Fixed asset depreciation",
           "options": {
@@ -391,7 +440,21 @@
             "refuseHint": "Block posting purchase documents dated in a locked period."
           }
         },
+        "recurringOnLock": {
+          "label": "Scheduled entries in a locked period",
+          "options": {
+            "refuse_notify": "Hold and notify",
+            "refuse_notifyHint": "Hold the due draft and send a notification when its date falls in a locked period, while future periodic occurrences continue as scheduled.",
+            "next_open_day": "Post on the first open date",
+            "next_open_dayHint": "Post scheduled journal entries on the first open day after the lock. Vendor bills follow their own purchase document date policy, and locked customer invoices are always held."
+          }
+        },
         "assets_draft_in_locked_period": "Some draft assets start depreciating in a locked period. Review those assets before switching to refusal."
+      },
+      "recurringDisable": {
+        "title": "Turn off recurring transactions?",
+        "description": "1 active periodic schedule will be stopped immediately and will not resume automatically. Turn off this section? | {count} active periodic schedules will be stopped immediately and will not resume automatically. Turn off this section?",
+        "confirm": "Turn off section"
       },
       "modules": {
         "assets": {
@@ -442,6 +505,7 @@
         "import_distributionHint": "Importing in several currencies, and distribution.",
         "vendorBillSegregation": "Vendor bill segregation of duties",
         "creditLimitMode": "Customer credit limits",
+        "creditOpenCheques": "Uncollected cheques in credit exposure",
         "segregationInheritedNote": "Vendor bill segregation policy is inherited from {company}, so this preset applies only the module switches and customer credit limits.",
         "approvalsHintOff": "To enable approval workflows after applying a preset, turn on the Approvals section below and create a default process.",
         "approvalsHintOn": "You can create the default vendor bill approval process directly or customize policies below.",
@@ -481,6 +545,27 @@
           "runs": "Revaluations",
           "accounts": "Exchange accounts"
         }
+      },
+      "autoMatchScope": {
+        "title": "Automatic bank matching",
+        "hint": "What automatic matching does with the lines of a bank statement. It applies to future matching only.",
+        "label": "Matching scope",
+        "options": {
+          "certain_only": "Certain matches only",
+          "certain_onlyHint": "Only lines with exactly one certain open entry are matched; no rules are proposed.",
+          "rules_with_review": "Propose rules for review",
+          "rules_with_reviewHint": "Reconciliation rules are proposed on lines no open entry settles, and each proposal waits for a person. Switching turns every rule that would match by itself into a manual one."
+        },
+        "confirm": {
+          "title": "Go back to certain matches only?",
+          "description": "Pending proposals are removed and the rules stay as they are. No reconciled line is touched.",
+          "action": "Go back"
+        },
+        "links": {
+          "label": "Reconciliation rules",
+          "hint": "The rules proposed on lines while review is on.",
+          "rules": "Open the rules"
+        }
       }
     },
     "settings": {
@@ -497,6 +582,16 @@
             "warnHint": "The order confirms and the invoice posts, then a non-blocking warning shows on the record after success.",
             "block": "Block order confirmation",
             "blockHint": "Confirming a sales order above the limit is refused. Customer invoice posting is never blocked and only shows a warning."
+          }
+        },
+        "openCheques": {
+          "label": "Cheques received but not yet collected",
+          "hint": "A cheque settles the invoice at once, so a post-dated one could free credit the bank may never pay. This decides whether such cheques still count as owed. It applies to this company's checks and a new branch starts with a copy of its parent's choice.",
+          "options": {
+            "count": "Count until the bank collects",
+            "countHint": "Posted incoming cheques in hand, in a deposit or deposited but not matched at the bank count toward the customer's exposure until they clear. A returned or cancelled cheque is not counted twice.",
+            "ignore": "Do not count",
+            "ignoreHint": "A cheque lowers the exposure as soon as it is posted, as stock accounting does. Applies only while the Cheques section is on."
           }
         },
         "default": {
@@ -553,7 +648,9 @@
           "payment": "Payments & transfers",
           "entry": "Manual journal entries",
           "payroll_entry": "Payroll & EOS entries",
-          "salary_payment": "Salary payments"
+          "salary_payment": "Salary payments",
+          "expense_entry": "Expense entries",
+          "expense_payment": "Expense and custody payments"
         },
         "fields": {
           "segregation": "Segregation of duties",
@@ -622,6 +719,33 @@
             "save": "Could not save the approval process."
           }
         }
+      },
+      "vendorWithholding": {
+        "title": "Vendor withholding",
+        "hint": "What happens when a bill of a non-resident vendor with service lines is paid. The rate and category are always chosen on the bill line, never guessed.",
+        "mode": {
+          "label": "Withholding on settlement",
+          "hint": "Applies to this company only. A tax selected on a bill is honored in every mode.",
+          "options": {
+            "off": "Off",
+            "offHint": "No prompt and no requirement. Unpaid bills settle as they are; a withholding tax already chosen on a bill still applies.",
+            "suggest": "Suggest",
+            "suggestHint": "The bill editor prompts for a category on service lines of non-resident vendors and warns when it is missing. A bill without it can still be paid.",
+            "enforce": "Enforce",
+            "enforceHint": "Same prompt, and a payment is refused while a service line lacks its withholding tax. Unpaid bills already posted are rechecked when they are paid."
+          }
+        },
+        "effectTitle": "Effect on unpaid bills",
+        "effect": "Changing the setting never edits posted bills, payments or taxes. It applies to the next payment, posting or allocation, so draft bills and bills already unpaid are checked at that moment. Leaving enforce only removes the extra requirement.",
+        "scopeNoteTitle": "Scope",
+        "scopeNote": "This setting belongs to this company only. A new branch starts with a copy of its parent's value and then owns it. Whether a vendor is non-resident is a shared fact of the establishment, set on the vendor.",
+        "taxesTitle": "Withholding taxes",
+        "taxesHint": "The deducted taxes of the Saudi chart ship archived. A tax manager activates the ones in use before they can be selected on a bill.",
+        "taxesLink": "Archived withholding taxes",
+        "readOnly": "View only: changing vendor withholding needs the finance setup management right in the current company and its parent.",
+        "errors": {
+          "modeInvalid": "Choose one of the available modes."
+        }
       }
     },
     "approval": {
@@ -687,6 +811,165 @@
         "payment_intent_stale": "The target invoice balances for this draft payment changed. Review allocation and retry.",
         "execution_failed": "The approval could not be completed. No decision was saved.",
         "conflict": "The document or approval request changed elsewhere. Try again after refresh."
+      }
+    },
+    "recurring": {
+      "status": {
+        "scheduled": "Scheduled",
+        "held": "Held",
+        "notScheduled": "Not scheduled"
+      },
+      "frequency": {
+        "at_date": "Once on date",
+        "monthly": "Monthly",
+        "quarterly": "Quarterly",
+        "yearly": "Yearly"
+      },
+      "filters": {
+        "label": "Schedule",
+        "all": "All",
+        "scheduled": "Scheduled",
+        "held": "Held"
+      },
+      "schedule": {
+        "title": "Schedule & recurrence",
+        "pageTitle": "Posting schedule",
+        "formTitle": "Schedule settings",
+        "formHint": "This document posts automatically on its date, and creates the next document in the series when posted if periodic.",
+        "state": "Status",
+        "frequency": "Frequency",
+        "nextDate": "Next posting date",
+        "until": "Repeat until",
+        "untilHint": "Leave blank to keep repeating with no end date.",
+        "untilBeforeDate": "End date cannot be earlier than the document date.",
+        "noEnd": "No end date",
+        "author": "Scheduled by",
+        "origin": "Series origin",
+        "startsOn": "Scheduled posting starts on the document date: {date}",
+        "set": "Schedule posting",
+        "edit": "Edit schedule",
+        "stop": "Stop schedule",
+        "save": "Save schedule",
+        "stopConfirmTitle": "Stop this schedule?",
+        "stopConfirmDescription": "The document remains a draft and will not post automatically or create future occurrences.",
+        "stopConfirmAction": "Stop schedule"
+      },
+      "holdReasons": {
+        "period_locked": "Scheduled posting was held because the document date falls in a locked period.",
+        "approval_required": "Scheduled posting was held because this document requires approval before posting.",
+        "approval_stale": "Scheduled posting was held because the document changed after approval.",
+        "approved_invoice_too_old": "Scheduled posting was held because the approved invoice exceeded the allowed posting age.",
+        "poster_required": "Scheduled posting was held because segregation of duties requires another user to post.",
+        "author_unauthorized": "Scheduled posting was held because the scheduling author no longer has posting permission.",
+        "invoice_date_past": "Scheduled posting was held because the sales invoice is dated before today.",
+        "zatca_not_onboarded": "Scheduled posting was held because the sales journal is not onboarded to ZATCA.",
+        "supplier_invoice_required": "Scheduled posting was held because taxed vendor bills require reviewing the supplier tax invoice and posting manually.",
+        "feature_not_included": "Scheduled posting was held because the subscription does not include Finance writes.",
+        "module_disabled": "Scheduled posting was held because the recurring transactions section is turned off.",
+        "posting_failed": "Scheduled posting was held due to an accounting validation error.",
+        "missing_exchange_rate": "There is no exchange rate for the document date.",
+        "withholding_invalid": "Scheduled posting was held because a bill line carries a withholding tax that is not valid for it.",
+        "withholding_required": "Scheduled posting was held because a service line of this non-resident vendor has no withholding tax, which vendor withholding requires."
+      },
+      "holdNextStep": {
+        "period_locked": "Move the document date to an open period, or review locked-period settings, then post manually or reschedule.",
+        "approval_required": "Submit the document for approval and post it once approved.",
+        "approval_stale": "Withdraw and resubmit the approval request, then post the document.",
+        "approved_invoice_too_old": "Withdraw approval, update the invoice date, re-approve and post.",
+        "poster_required": "Another user with posting permission must post this document manually.",
+        "author_unauthorized": "Update the schedule as a user with posting permission, or post manually.",
+        "invoice_date_past": "Update the invoice date to today or a future date, then post or reschedule.",
+        "zatca_not_onboarded": "Onboard the sales journal to ZATCA in Finance settings and retry.",
+        "supplier_invoice_required": "Review the draft details and tax amounts against the supplier tax invoice, then post it manually.",
+        "feature_not_included": "Review the subscription in account settings, then post or reschedule.",
+        "module_disabled": "Turn on recurring transactions in Finance settings, or post the document manually.",
+        "posting_failed": "Review the document details and lines, then post manually or reschedule.",
+        "missing_exchange_rate": "Enter the exchange rate for this date, then reschedule or post the document manually.",
+        "withholding_invalid": "Correct the withholding tax on the bill lines, then post manually or reschedule.",
+        "withholding_required": "Add the withholding tax to each service line, then post manually or reschedule."
+      },
+      "templates": {
+        "title": "Entry templates",
+        "new": "New entry template",
+        "edit": "Edit entry template",
+        "recordTitle": "Entry template",
+        "search": "Search by template name or reference…",
+        "empty": "No entry templates yet",
+        "emptyHint": "Create a template for recurring entries such as rent or accruals to generate balanced drafts quickly.",
+        "countTag": "{count} template | {count} templates",
+        "footer": "Showing {shown} of {total} template | Showing {shown} of {total} templates",
+        "columns": {
+          "name": "Template name",
+          "journal": "Journal",
+          "ref": "Default reference"
+        },
+        "metrics": {
+          "totalLines": "Total lines",
+          "inputLines": "Input lines",
+          "computedLines": "Computed lines"
+        },
+        "directions": {
+          "debit": "Debit",
+          "credit": "Credit"
+        },
+        "kinds": {
+          "input": "Input amount",
+          "computed": "Computed formula"
+        },
+        "lines": {
+          "title": "Template lines",
+          "sequence": "Code",
+          "label": "Label",
+          "direction": "Direction",
+          "kind": "Kind",
+          "formula": "Formula"
+        },
+        "form": {
+          "details": "Template details",
+          "name": "Template name",
+          "nameRequired": "Template name is required.",
+          "linesHint": "Add at least two lines. Any computed line can reference earlier lines using L1, L2…",
+          "lineHeading": "Line L{seq}",
+          "addLine": "Add line",
+          "sequenceInvalid": "Enter a unique positive line number.",
+          "formulaHint": "Use numbers, + - * /, parentheses, and earlier line codes such as L1 * 0.15.",
+          "formulaInvalid": "Formula is invalid or references a non-earlier line.",
+          "create": "Create template"
+        },
+        "actions": {
+          "generate": "Generate entry",
+          "delete": "Delete template",
+          "menuFor": "Actions for template {name}"
+        },
+        "deleteConfirmTitle": "Delete template «{name}»?",
+        "deleteConfirmDescription": "Entries already generated from this template stay untouched, but the template cannot be restored."
+      },
+      "generate": {
+        "title": "Generate entry from template",
+        "details": "New entry details",
+        "partnerOverride": "Override partner for all lines (optional)",
+        "partnerHint": "When selected, this partner is applied to all lines of the generated entry.",
+        "amountsTitle": "Input line amounts",
+        "amountsHint": "Enter an amount for each input line; computed lines are calculated automatically.",
+        "allComputed": "All lines in this template are computed automatically and need no input amounts.",
+        "amount": "Amount",
+        "amountInvalid": "Enter a valid non-negative amount.",
+        "scheduleTitle": "Posting schedule (optional)",
+        "scheduleHint": "You can schedule the generated draft right away so it posts automatically on its date.",
+        "scheduleToggle": "Schedule this entry for automatic posting",
+        "submit": "Generate draft entry"
+      },
+      "errors": {
+        "notDraft": "Only draft documents can be scheduled.",
+        "notSchedulable": "This document cannot be scheduled right now.",
+        "scheduleStopRequired": "Stop the schedule before deleting or cancelling its last document",
+        "moduleDisabled": "The recurring transactions section is turned off in Finance settings.",
+        "periodLocked": "This document's date falls in a locked period.",
+        "conflict": "Conflict with the current document or template state. Refresh and try again.",
+        "invalid": "Review the values entered and try again.",
+        "nameTaken": "Another entry template in this company already has this name.",
+        "formulaInvalid": "A template line formula is invalid or does not produce a balanced entry.",
+        "amountsMismatch": "Input amounts do not match the template or do not balance the entry."
       }
     }
   }

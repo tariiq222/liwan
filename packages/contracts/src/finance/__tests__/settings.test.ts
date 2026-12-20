@@ -19,9 +19,15 @@ const SETTINGS = {
   statement_locked_lines: 'refuse_file',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  auto_match_scope: 'certain_only',
+  recurring_on_lock: 'refuse_notify',
+  cheques_postdated: 'off',
+  scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
+  vendor_withholding: 'suggest',
   credit_limit_mode: 'off',
+  credit_open_cheques: 'count',
   account_default_credit_limit: 0,
   branch_policy: 'inherit_parent',
   payment_posting_mode: 'immediate',
@@ -46,6 +52,10 @@ describe('finance settings contract', () => {
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, statement_locked_lines: 'import_all' })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, locked_depreciation: 'skip' })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, locked_bill_date: 'allow' })).toThrow()
+    expect(FinanceSettingsSchema.parse({ ...SETTINGS, auto_match_scope: 'rules_with_review' }).auto_match_scope).toBe('rules_with_review')
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, auto_match_scope: 'always' })).toThrow()
+    const { auto_match_scope: _scope, ...withoutScope } = SETTINGS
+    expect(() => FinanceSettingsSchema.parse(withoutScope)).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, revision: 0 })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, secret: 1 })).toThrow()
   })
@@ -74,6 +84,9 @@ describe('finance settings contract', () => {
     expect(FinanceSettingsPatchSchema.parse(depr)).toEqual(depr)
     const bill = { locked_bill_date: 'refuse', revision: 2 }
     expect(FinanceSettingsPatchSchema.parse(bill)).toEqual(bill)
+    const scope = { auto_match_scope: 'rules_with_review', revision: 2 }
+    expect(FinanceSettingsPatchSchema.parse(scope)).toEqual(scope)
+    expect(() => FinanceSettingsPatchSchema.parse({ auto_match_scope: 'always', revision: 2 })).toThrow()
     const both = {
       modules: { cheques: true }, statement_locked_lines: 'refuse_file', locked_depreciation: 'carry_forward', locked_bill_date: 'first_open_period', revision: 2,
     }
@@ -86,7 +99,7 @@ describe('finance settings contract', () => {
 
   it('lists the sector presets', () => {
     const list = {
-      items: [{ key: 'trading', values: { modules: { cheques: true, multi_currency: true }, policy: { vendor_bill: { segregation: 'creator_cannot_post' } } }, matches: false }],
+      items: [{ key: 'trading', values: { modules: { cheques: true, multi_currency: true }, cheques_postdated: 'on', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } }, matches: false }],
       total: 1,
     }
     expect(FinanceSettingsPresetListSchema.parse(list)).toEqual(list)
@@ -96,11 +109,17 @@ describe('finance settings contract', () => {
     })).toThrow()
   })
 
+  it('rejects enabling postdated cheques alongside an explicit cheque module disable', () => {
+    const patch = { revision: 1, cheques_postdated: 'on' }
+    expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
+    expect(FinanceSettingsPatchSchema.safeParse({ ...patch, modules: { cheques: false } }).error?.issues[0]?.path).toEqual(['cheques_postdated'])
+  })
+
   it('requires core policy rows and recognizes only typed bridge contributions and inheritable choices', () => {
     const own_policy = { policy: POLICY_MAP, payment_posting_mode: 'draft_then_post', approved_invoice_max_age_days: 0 }
     const inheritance = { ...SETTINGS, policy_inherited: true, policy_read_only: true, own_policy, effective_source_revision: 0 }
     expect(FinanceSettingsSchema.parse(inheritance)).toEqual(inheritance)
-    const withPayroll = { ...SETTINGS, policy: { ...POLICY_MAP, payroll_entry: POLICY, salary_payment: POLICY } }
+    const withPayroll = { ...SETTINGS, policy: { ...POLICY_MAP, payroll_entry: POLICY, salary_payment: POLICY, expense_entry: POLICY, expense_payment: POLICY } }
     expect(FinanceSettingsSchema.parse(withPayroll)).toEqual(withPayroll)
     for (const bad of [
       { policy: { ...POLICY_MAP, payment: undefined } }, { policy: { ...POLICY_MAP, custom: POLICY } },
@@ -141,7 +160,7 @@ describe('finance settings contract', () => {
 
   it('validates conflicts known from the patch without guessing omitted persisted values', () => {
     const gated = { segregation: 'creator_cannot_post' }
-    for (const kind of ['payment', 'salary_payment']) {
+    for (const kind of ['payment', 'salary_payment', 'expense_payment']) {
       const patch = { revision: 1, modules: { approvals: true }, payment_posting_mode: 'immediate', policy: { [kind]: gated } }
       const invalid = FinanceSettingsPatchSchema.safeParse(patch)
       expect(invalid.error?.issues).toEqual(expect.arrayContaining([expect.objectContaining({ path: ['payment_posting_mode'] })]))
@@ -214,5 +233,22 @@ describe('finance settings contract', () => {
     }
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, credit_limit_block: false })).toThrow()
     expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, credit: 100 })).toThrow()
+  })
+
+  it('validates credit_open_cheques on GET, PATCH and presets', () => {
+    for (const credit_open_cheques of ['count', 'ignore'] as const) {
+      const settings = { ...SETTINGS, credit_open_cheques }
+      expect(FinanceSettingsSchema.parse(settings)).toEqual(settings)
+      const patch = { revision: 2, credit_open_cheques }
+      expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
+      const preset = { key: 'trading' as const, values: { credit_limit_mode: 'block' as const, credit_open_cheques }, matches: false }
+      expect(FinanceSettingsPresetListSchema.parse({ items: [preset], total: 1 }).items[0]).toEqual(preset)
+    }
+    for (const bad of [{ credit_open_cheques: 'yes' }, { credit_open_cheques: true }, { credit_open_cheques: null }, { credit_open_cheques: '' }]) {
+      expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, ...bad })).toThrow()
+      expect(() => FinanceSettingsPatchSchema.parse({ revision: 2, ...bad })).toThrow()
+    }
+    const { credit_open_cheques: _omitted, ...without } = SETTINGS
+    expect(() => FinanceSettingsSchema.parse(without)).toThrow()
   })
 })

@@ -30,7 +30,11 @@ TAG_POLICY_KEY = 'LIWAN_RELEASE_TAG_POLICY'
 TAG_POLICIES = ('highest', 'explicit')
 ENVIRONMENT_NAME = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 ARCHITECTURES = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}
-RELEASE_PLATFORM = 'linux/arm64'
+# The platform of the release document's carrier image. Every ``liwan-release:<commit>`` is a scratch image holding one
+# file, never run. The ones the publish workflow writes are linux/amd64; naming it keeps the read independent of the
+# host's own architecture and of how the daemon resolves a missing platform. Every carrier published before the workflow
+# built for amd64 is linux/arm64 only and is not readable here.
+CARRIER_PLATFORM = 'linux/amd64'
 VERSION_PART = r'(0|[1-9][0-9]*)'  # ASCII digits, no leading zero
 RELEASE_TAG = re.compile(rf'release/19\.0\.{VERSION_PART}\.{VERSION_PART}\.{VERSION_PART}')
 COMMIT = re.compile(r'^[0-9a-f]{40}$')
@@ -105,11 +109,8 @@ def explicit_tag(policy: str | None, tag: str | None, *, rebuild: bool = False) 
 
 
 def required_platforms(host: str) -> list[str]:
-    """The host's own architecture, and always arm64 as well (staging and production both run on Arm)."""
-    wanted = [f'linux/{host}']
-    if RELEASE_PLATFORM not in wanted:
-        wanted.append(RELEASE_PLATFORM)
-    return wanted
+    """A host requires its own platform only: a document without it is refused, naming what the document covers."""
+    return [f'linux/{host}']
 
 
 class Source:
@@ -211,14 +212,15 @@ class Source:
         commit = candidate['commit']
         image = f'{REGISTRY}/{RELEASE_IMAGE}:{commit}'
         try:
-            self.run_command(['docker', 'pull', '--quiet', image], env=self.child_env)
+            self.run_command(['docker', 'pull', '--quiet', '--platform', CARRIER_PLATFORM, image], env=self.child_env)
         except CommandFailed:
             raise ReleaseError('document_not_published', EXIT_REFUSED, f'{image} cannot be pulled') from None
         self.tmp.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(dir=self.tmp))
         container = None
         try:
-            container = self.run_command(['docker', 'create', image, RELEASE_FILE], env=self.child_env)[1].strip()
+            container = self.run_command(['docker', 'create', '--platform', CARRIER_PLATFORM, image, RELEASE_FILE],
+                                         env=self.child_env)[1].strip()
             self.run_command(['docker', 'cp', f'{container}:{RELEASE_FILE}', str(work / 'release.json')],
                              env=self.child_env)
             # The bytes as stored: the proof signs the exact document the registry published, so a file with CRLF

@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.models.ai_tool_registry import (
     QUERY_SCHEMA,
     read_tool,
 )
+from odoo.addons.liwan_finance.models.account_payment_cheque import CHEQUE_STATES
 from odoo.addons.liwan_finance.models.finance_settings import CHOICE_KEYS, MODULE_KEYS
 
 OWNER = 'liwan_finance'
@@ -48,10 +49,19 @@ FINANCE_AI_TOOLS = (
         ['items[].id', 'items[].name', 'items[].payment_type', 'items[].state', 'items[].partner.name', 'items[].date', 'items[].currency', 'items[].amount', 'total'],
     ),
     read_tool(
+        OWNER, FEATURE, 'finance.list_cheques', 'finance.payments.read',
+        ('يعرض الشيكات الواردة والصادرة وحالة تسويتها', 'List incoming and outgoing cheques and their clearing status'),
+        '/api/v1/finance/cheques',
+        {'cheque_status': {'type': 'string', 'enum': list(CHEQUE_STATES)}, 'date_from': DATE_SCHEMA, 'date_to': DATE_SCHEMA, 'limit': PAGE_SCHEMA},
+        {'cheque_status': '$cheque_status', 'date_from': '$date_from', 'date_to': '$date_to', 'limit': '$limit'},
+        ['items[].id', 'items[].payment_type', 'items[].cheque_status', 'items[].date', 'items[].maturity_date',
+         'items[].currency', 'items[].amount', 'total'],
+    ),
+    read_tool(
         OWNER, FEATURE, 'finance.get_settings', 'finance.setup.read',
         (
-            'يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وسياسات الفترة المقفلة وإعدادات حد الائتمان وإعادة تقييم العملات',
-            'Show Finance sections, locked-period policies, credit limit settings, FX revaluation method and reversal policy',
+            'يعرض أقسام المالية المفعّلة لهذه الشركة وغير المفعّلة وسياسات الفترة المقفلة وإعدادات حد الائتمان واحتساب الشيكات غير المحصّلة وإعادة تقييم العملات ونطاق المطابقة التلقائية للكشوف البنكية والقيود المتكررة',
+            'Show Finance sections, locked-period policies, credit limit settings (including whether uncollected customer cheques count), FX revaluation method and reversal policy, the bank auto-match scope, and recurring entry lock behavior',
         ),
         '/api/v1/finance/settings', {}, {},
         [

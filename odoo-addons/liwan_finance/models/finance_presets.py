@@ -7,19 +7,20 @@ are those of ``PATCH /api/v1/finance/settings``. No preset selects a review proc
 """
 
 # Selling services: cheques are rare, so the section stays off until the company needs it.
-SERVICES = {'modules': {'cheques': False, 'multi_currency': True}, 'credit_limit_mode': 'off'}
+SERVICES = {'modules': {'cheques': False, 'multi_currency': True}, 'cheques_postdated': 'off', 'credit_limit_mode': 'off'}
 # Trading and contracting settle in cheques, often post-dated.
 PURCHASING = {
     'modules': {'cheques': True, 'multi_currency': True},
+    'cheques_postdated': 'on',
     'policy': {'vendor_bill': {'segregation': 'creator_cannot_post'}},
 }
 
 # The order of the list is the order of the cards.
 SECTOR_PRESETS = {
     'services': SERVICES,
-    'trading': {**PURCHASING, 'credit_limit_mode': 'block'},
-    'contracting': {**PURCHASING, 'credit_limit_mode': 'warn'},
-    'import_distribution': {**PURCHASING, 'credit_limit_mode': 'block'},
+    'trading': {**PURCHASING, 'credit_limit_mode': 'block', 'credit_open_cheques': 'count'},
+    'contracting': {**PURCHASING, 'credit_limit_mode': 'warn', 'credit_open_cheques': 'count'},
+    'import_distribution': {**PURCHASING, 'credit_limit_mode': 'block', 'credit_open_cheques': 'count'},
 }
 
 

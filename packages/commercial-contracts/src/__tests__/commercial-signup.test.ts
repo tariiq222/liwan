@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  signupAppSchema, signupAppsSchema, signupCompleteSchema, signupOfferSchema, signupResendSchema, signupStartSchema,
+  emailCheckResultSchema, emailCheckSchema, signupAppSchema, signupAppsSchema, signupCompleteSchema, signupOfferSchema,
+  signupResendSchema, signupSetupDraftRequestSchema, signupSetupDraftSchema, signupStartSchema,
   signupStatusRequestSchema, signupStatusSchema, signupVerifySchema, slugCheckResultSchema, slugCheckSchema,
 } from '../commercial/signup.js'
 
@@ -53,7 +54,7 @@ describe('signup wire contracts', () => {
     expect(signupAppsSchema.parse(['crm', 'projects', 'people'])).toEqual(['crm', 'projects', 'people'])
     expect(signupAppsSchema.safeParse(['crm', 'crm']).success).toBe(false)
   })
-  it('validates dynamic signup offers with base price, included apps, optional apps and tax', () => {
+  it('validates dynamic signup offers with base price, optional annual prices, included apps, optional apps and tax', () => {
     expect(signupOfferSchema.parse(offer)).toEqual(offer)
     expect(signupOfferSchema.parse({
       ...offer,
@@ -61,8 +62,25 @@ describe('signup wire contracts', () => {
       currency: 'USD',
       currency_exponent: 2,
       base_monthly_minor: 19900,
+      base_annual_minor: 199000,
       tax: { kind: 'vat_exclusive', rate_bps: 1500 },
-    })).toMatchObject({ trial_days: 30, currency: 'USD', base_monthly_minor: 19900, tax: { kind: 'vat_exclusive', rate_bps: 1500 } })
+      apps: [
+        { id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly_minor: 9900, annual_minor: 99000, limits: {} },
+        { id: 'people', name_ar: 'الموارد البشرية', name_en: 'People', monthly_minor: 0, annual_minor: 0, limits: {} },
+      ],
+    })).toMatchObject({
+      trial_days: 30,
+      currency: 'USD',
+      base_monthly_minor: 19900,
+      base_annual_minor: 199000,
+      tax: { kind: 'vat_exclusive', rate_bps: 1500 },
+      apps: [
+        { id: 'crm', monthly_minor: 9900, annual_minor: 99000 },
+        { id: 'people', monthly_minor: 0, annual_minor: 0 },
+      ],
+    })
+    expect(signupOfferSchema.safeParse({ ...offer, base_annual_minor: -1 }).success).toBe(false)
+    expect(signupOfferSchema.safeParse({ ...offer, apps: [{ ...offer.apps[0], annual_minor: -1 }] }).success).toBe(false)
     expect(signupOfferSchema.safeParse({ ...offer, trial_days: 0 }).success).toBe(false)
     expect(signupOfferSchema.safeParse({ ...offer, currency: 'sar' }).success).toBe(false)
     expect(signupOfferSchema.safeParse({ ...offer, extra_field: true }).success).toBe(false)
@@ -100,6 +118,41 @@ describe('signup wire contracts', () => {
     expect(slugCheckSchema.safeParse({ slug: 'a'.repeat(61) }).success).toBe(false)
     for (const result of ['available', 'unavailable', 'invalid']) expect(slugCheckResultSchema.parse(result)).toBe(result)
     expect(slugCheckResultSchema.safeParse('taken').success).toBe(false)
+  })
+  it('validates email check requests and results', () => {
+    expect(emailCheckSchema.parse({ email: '  Owner@Acme.sa  ' })).toEqual({ email: 'Owner@Acme.sa' })
+    expect(emailCheckSchema.safeParse({ email: 'a'.repeat(255) }).success).toBe(false)
+    expect(emailCheckSchema.safeParse({ email: 'a@b.sa', extra: true }).success).toBe(false)
+    for (const result of ['ok', 'business_email_required', 'invalid']) expect(emailCheckResultSchema.parse(result)).toBe(result)
+    expect(emailCheckResultSchema.safeParse('taken').success).toBe(false)
+  })
+  it('validates optional quick setup draft payloads and bounds team emails', () => {
+    expect(signupSetupDraftSchema.parse({})).toEqual({})
+    expect(signupSetupDraftRequestSchema.parse({
+      signup_id,
+      draft: {
+        company_registry: ' 1010123456 ',
+        vat: ' 300000000000003 ',
+        city: ' Riyadh ',
+        website: ' https://acme.sa ',
+        team_emails: [' Alice@Acme.sa ', 'bob@acme.sa'],
+      },
+    })).toEqual({
+      signup_id,
+      draft: {
+        company_registry: '1010123456',
+        vat: '300000000000003',
+        city: 'Riyadh',
+        website: 'https://acme.sa',
+        team_emails: ['alice@acme.sa', 'bob@acme.sa'],
+      },
+    })
+    expect(signupSetupDraftSchema.safeParse({ team_emails: ['not-an-email'] }).success).toBe(false)
+    expect(signupSetupDraftSchema.safeParse({
+      team_emails: ['a@b.sa', 'b@b.sa', 'c@b.sa', 'd@b.sa', 'e@b.sa', 'f@b.sa'],
+    }).success).toBe(false)
+    expect(signupSetupDraftSchema.safeParse({ extra: 'nope' }).success).toBe(false)
+    expect(signupSetupDraftRequestSchema.safeParse({ signup_id: 'bad', draft: {} }).success).toBe(false)
   })
   it('reports the provisioning wait with an optional handoff link', () => {
     expect(signupStatusSchema.parse({ state: 'preparing' })).toEqual({ state: 'preparing' })

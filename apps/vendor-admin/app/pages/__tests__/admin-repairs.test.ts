@@ -16,6 +16,7 @@ import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/ut
 import { adjustmentStatusBadge, paymentAttemptBadge, customerDisplayBadge, operationStatusBadge } from '../../utils/vendorBadges'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { formatBusinessDate, formatBusinessDateTime } from '../../utils/vendorTime'
+import { transferBindings } from '../../__tests__/transferBindings'
 
 const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
 const stripImports = (s: string) => s.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
@@ -31,7 +32,7 @@ const creditNote = { id: 'note1', invoice_id: invoice.id, customer_id: 'customer
 const plan = { id: 'plan2', name: 'New plan', included_bundle_revision_ids: ['bundle2'], optional_bundle_revision_ids: [] as string[], trial_days: 0, prices: [{ cadence: { unit: 'month', count: 1 }, amount: money }], included_users: 3, included_storage_mb: 5120 }
 const attempt = { id: 'attempt1', order_id: order.id, invoice_id: invoice.id, status: 'pending', amount: money, created_at: '2026-10-04T12:34:00Z', provider_ref: 'private-provider-reference', redirect_url: 'https://private.example/pay' }
 
-async function page(name: string, options: { path?: string; tab?: string; tenantId?: string; query?: Record<string, string>; grants?: string[]; subscription?: unknown; orderId?: string | null; attempts?: unknown[]; attemptsError?: unknown; attemptsLoading?: boolean; hydrated?: boolean; tenantError?: unknown; adjustments?: unknown[]; plansError?: unknown; bundlesError?: unknown } = {}) {
+async function page(name: string, options: { invoices?: unknown[]; path?: string; tab?: string; tenantId?: string; query?: Record<string, string>; grants?: string[]; subscription?: unknown; orderId?: string | null; attempts?: unknown[]; attemptsError?: unknown; attemptsLoading?: boolean; hydrated?: boolean; tenantError?: unknown; adjustments?: unknown[]; plansError?: unknown; bundlesError?: unknown } = {}) {
   const filename = resolve(import.meta.dirname, '..', name)
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
   const script = stripImports(compileScript(descriptor, { id: 'admin-repairs' }).content).replaceAll('import.meta.client', 'false').replace('export default', 'return')
@@ -40,7 +41,7 @@ async function page(name: string, options: { path?: string; tab?: string; tenant
   const api = {
     customer: vi.fn(async () => { calls.push('customer'); return { ...customer, tenant_id: options.tenantId ?? null, subscription: current } }),
     subscription: vi.fn(async () => { calls.push('subscription'); return current }),
-    branches: vi.fn(async () => null), usage: vi.fn(async () => null), listInvoices: vi.fn(async () => ({ items: [], total: 0 })),
+    branches: vi.fn(async () => null), usage: vi.fn(async () => null), listInvoices: vi.fn(async () => ({ items: options.invoices ?? [], total: (options.invoices ?? []).length })),
     invoice: vi.fn(async () => ({ ...invoice, adjustments: options.adjustments ?? invoice.adjustments, order_id: options.orderId === undefined ? invoice.order_id : options.orderId })),
     refundCreditNote: vi.fn(async () => ({ ...creditNote, status: 'refunded' })),
     paymentAttempts: vi.fn(async () => { if (options.attemptsError) throw options.attemptsError; return { items: options.attempts ?? [attempt], total: (options.attempts ?? [attempt]).length } }),
@@ -53,14 +54,14 @@ async function page(name: string, options: { path?: string; tab?: string; tenant
   const hydrated = Vue.ref(options.hydrated ?? true)
   const slots = new Map<string, unknown>()
   const bindings = {
-    formatBusinessDate, formatBusinessDateTime,
+    ...transferBindings, formatBusinessDate, formatBusinessDateTime,
     invoiceStatusBadge, adjustmentStatusBadge, paymentAttemptBadge, customerDisplayBadge, operationStatusBadge, formatCommercialMoney, cadenceLabel,
     ...subscriptions, ...ownerOnly, ...stuckRefund, ...deletionUtils, ...commercial, ...clients, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, reactive: Vue.reactive, onMounted: () => {}, onBeforeUnmount: () => {}, safeReturnTo, sharedTenantLoginUrl: () => null, buildVendorPolicy: () => ({}),
     definePageMeta: () => {}, useHydrated: () => hydrated,
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
     useRoute: () => ({ params: { id: options.tenantId && name.startsWith('tenants/') ? options.tenantId : 'customer1' }, path: options.path ?? '/customers/customer1', query: { returnTo: '/customers?state=active', ...(options.tab ? { tab: options.tab } : {}), ...options.query }, fullPath: '/customers/customer1?returnTo=%2Fcustomers' }),
-    useVendorContext: () => ({ sharedOnboardingEnabled: Vue.ref(false), can: (grant: string) => (options.grants ?? ['vendor.read', 'vendor.billing.manage', 'vendor.subscriptions.manage']).includes(grant) }),
+    useVendorContext: () => ({ sharedOnboardingEnabled: Vue.ref(false), can: (grant: string) => (options.grants ?? ['vendor.read', 'vendor.invoices.read', 'vendor.billing.manage', 'vendor.subscriptions.manage']).includes(grant) }),
     useVendorSubscriptions: () => api, useCopyLink: () => ({ copy: vi.fn(), outcomeFor: () => null }),
     useVendorCommercial: () => ({ listPlans: async () => { if (options.plansError) throw options.plansError; return { items: [plan] } }, listBundles: async () => { if (options.bundlesError) throw options.bundlesError; return { items: [] } }, releases: async () => [] }),
     useVendorApi: () => ({ request: async (path: string) => path === 'catalog' ? { items: [] } : { tenants: 1, available_operations: [] } }),
@@ -149,6 +150,31 @@ describe('customer detail repairs', () => {
     await p.state.createPayLink()
     expect(p.api.createPaymentAttempt).toHaveBeenCalledWith(order.id)
     expect(p.state.payLink.value).toBe('https://pay.example.test/i/1')
+  })
+  it('offers neither cancellation nor a payment link while a transfer recorded for the order waits for finance, and a refused link says why', async () => {
+    const awaiting = { ...subscription, pending_order: { ...order, payment_state: 'awaiting_payment', fulfillment_state: 'not_started' } }
+    const reviewed = (state: string) => [{ ...invoice, transfer_review: { state } }]
+    const open = await page('customers/[id].vue', { tab: 'subscription', subscription: awaiting, invoices: reviewed('rejected') })
+    expect((await open.rendered()).html).toContain('vendor.customers.cancelOrder.action'); expect((await open.rendered()).html).toContain('vendor.customers.payLink.create')
+    const waiting = await page('customers/[id].vue', { tab: 'subscription', subscription: awaiting, invoices: reviewed('pending') })
+    const html = (await waiting.rendered()).html
+    expect(html).not.toContain('vendor.customers.cancelOrder.action'); expect(html).not.toContain('vendor.customers.payLink.create')
+    // Another order's review does not hide this order's actions.
+    const other = await page('customers/[id].vue', { tab: 'subscription', subscription: awaiting, invoices: [{ ...invoice, order_id: 'someone-else', transfer_review: { state: 'pending' } }] })
+    expect((await other.rendered()).html).toContain('vendor.customers.payLink.create')
+    // A review that began after the page loaded: the server refuses, and the refusal is shown in words.
+    open.api.createPaymentAttempt.mockRejectedValueOnce(Object.assign(new Error('x'), { statusCode: 409, data: { code: 'transfer_review_pending' } }))
+    await open.state.createPayLink()
+    expect(open.state.payLinkFailure.value).toBe('vendor.pricing.errors.transfer_review_pending')
+  })
+  it('closes an open cancellation form, and its typed reason, when the cancellation stops being offered', async () => {
+    const awaiting = { ...subscription, pending_order: { ...order, payment_state: 'awaiting_payment', fulfillment_state: 'not_started' } }
+    const p = await page('customers/[id].vue', { tab: 'subscription', subscription: awaiting })
+    p.state.cancelOpen.value = true; p.state.cancelReason.value = 'customer asked'
+    p.api.listInvoices.mockResolvedValue({ items: [{ ...invoice, transfer_review: { state: 'pending' } }], total: 1 })
+    await (p.slots.get('vendor:customer-extra:customer1') as { refresh: () => Promise<void> }).refresh()
+    expect(p.state.canCancel.value).toBe(false)
+    expect(p.state.cancelOpen.value).toBe(false); expect(p.state.cancelReason.value).toBe('')
   })
   it('offers removing the saved card and stopping automatic renewal beside the card facts, with a reason, and only to a subscription manager', async () => {
     const card = { id: 'pm-1', brand: 'visa', last_four: '4242', exp_month: 3, exp_year: 2030, status: 'active', is_default: true }

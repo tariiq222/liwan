@@ -114,6 +114,7 @@ const stored: JournalEntryDetail = {
   journal: { id: 5, name: 'Miscellaneous' },
   currency: 'SAR',
   amount_total: 250,
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null },
   allowed_actions: ['edit', 'delete', 'post'],
   blocked_actions: [],

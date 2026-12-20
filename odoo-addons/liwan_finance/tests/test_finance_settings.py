@@ -189,6 +189,8 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
             ({'locked_depreciation': None, 'revision': revision}, 'locked_depreciation'),
             ({'locked_bill_date': 'skip', 'revision': revision}, 'locked_bill_date'),
             ({'locked_bill_date': None, 'revision': revision}, 'locked_bill_date'),
+            ({'auto_match_scope': 'always', 'revision': revision}, 'auto_match_scope'),
+            ({'auto_match_scope': None, 'revision': revision}, 'auto_match_scope'),
         ):
             with self.subTest(payload=payload):
                 self.assertRefused(self.api('PATCH', SETTINGS, json=payload), 422, 'invalid', field)
@@ -277,6 +279,33 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.switch_to(branch)
         self.assertEqual(self.write_ok({'approvals': True})['statement_locked_lines'], 'import_open_lines')
 
+    # --- the bank auto-match scope ----------------------------------------------------------------------
+
+    def scope(self, value, revision=None):
+        return self.api('PATCH', SETTINGS, json={'auto_match_scope': value, 'revision': revision or self.read()['revision']})
+
+    def test_the_auto_match_scope_defaults_to_certain_only_and_is_written_audited_and_copied(self):
+        self.assertEqual((self.read()['auto_match_scope'], self.row().auto_match_scope), ('certain_only', 'certain_only'))
+        result = self.scope('rules_with_review')
+        self.assertEqual((result.status_code, result.json()['auto_match_scope']), (200, 'rules_with_review'))
+        self.assertEqual(self.row().auto_match_scope, 'rules_with_review')
+        self.assertEqual(
+            [(event.fields_written, event.outcome) for event in self.events()],
+            [('auto_match_scope', 'auto_match_scope: certain_only>rules_with_review; 0 reconcile rules set to manual')],
+        )
+        self.assertEqual(self.scope('rules_with_review').json()['revision'], 2)
+        branch = self.branch_of(self.company)
+        self.assertEqual(self.row(branch).auto_match_scope, 'rules_with_review')
+        self.scope('certain_only')
+        self.assertEqual(self.row(branch).auto_match_scope, 'rules_with_review')
+
+    def test_a_stale_read_or_a_reader_cannot_change_the_auto_match_scope(self):
+        self.write_ok({'cheques': True})
+        self.assertRefused(self.scope('rules_with_review', revision=1), 409, 'conflict')
+        self.authenticate(READER_LOGIN, PASSWORD)
+        self.assertRefused(self.scope('rules_with_review'), 403, 'forbidden')
+        self.assertEqual(self.row().auto_match_scope, 'certain_only')
+
     # --- locked_depreciation and locked_bill_date choices -----------------------------------------------
 
     def test_locked_depreciation_and_bill_date_start_at_defaults_and_patch_independently(self):
@@ -305,11 +334,15 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         self.switch_to(branch)
         self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'revision': 1}), 403, 'forbidden')
         self.assertRefused(self.api('PATCH', SETTINGS, json={'locked_bill_date': 'refuse', 'revision': 1}), 403, 'forbidden')
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'recurring_on_lock': 'next_open_day', 'revision': 1}), 403, 'forbidden')
         self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('carry_forward', 'first_open_period'))
 
     def test_new_branch_copies_locked_depreciation_and_bill_date_from_parent(self):
-        self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'locked_bill_date': 'refuse', 'revision': 1})
+        self.api('PATCH', SETTINGS, json={'locked_depreciation': 'refuse', 'locked_bill_date': 'refuse',
+                                         'recurring_on_lock': 'next_open_day', 'revision': 1})
         branch = self.branch_of(self.company)
+        self.assertEqual(self.row(branch).recurring_on_lock, 'next_open_day')
+        self.assertRefused(self.api('PATCH', SETTINGS, json={'recurring_on_lock': 'refuse_notify', 'revision': 1}), 409, 'conflict')
         self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('refuse', 'refuse'))
         self.api('PATCH', SETTINGS, json={'locked_depreciation': 'carry_forward', 'locked_bill_date': 'first_open_period', 'revision': 2})
         self.assertEqual((self.row(branch).locked_depreciation, self.row(branch).locked_bill_date), ('refuse', 'refuse'))
@@ -732,8 +765,8 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         for key, item in items.items():
             with self.subTest(key=key):
                 self.assertTrue(item['values']['modules']['multi_currency'])
-                expected_keys = {'modules', 'credit_limit_mode'} if key == 'services' else {'modules', 'policy', 'credit_limit_mode'}
-                self.assertEqual(set(item['values']), expected_keys)
+                keys = {'modules', 'cheques_postdated', 'credit_limit_mode'}
+                self.assertEqual(set(item['values']), keys if key == 'services' else keys | {'policy', 'credit_open_cheques'})
                 self.assertEqual(item['values'], SECTOR_PRESETS[key])
         # Services leave the defaults as they are; the others also switch cheques on.
         self.assertEqual({key: item['matches'] for key, item in items.items()}, {
@@ -744,6 +777,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
         trading = next(item for item in self.api('GET', PRESETS).json()['items'] if item['key'] == 'trading')
         body = self.api('PATCH', SETTINGS, json={'revision': 1, **trading['values']}).json()
         self.assertTrue(body['modules']['cheques'])
+        self.assertEqual(body['cheques_postdated'], 'on')
         self.assertEqual(body['credit_limit_mode'], 'block')
         after = {item['key']: item['matches'] for item in self.api('GET', PRESETS).json()['items']}
         self.assertEqual(after, {'services': False, 'trading': True, 'contracting': False, 'import_distribution': True})

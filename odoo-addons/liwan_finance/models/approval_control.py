@@ -9,8 +9,10 @@ from odoo import SUPERUSER_ID, fields, models
 from odoo.exceptions import AccessError, LockError
 
 from . import posting_source
+from .fiscal_position import compute_revision
 from .payment_transaction import generated_credit, generated_invoice
 from .posting_gate import PostingRefused, is_period_locked
+from .purchase_tax import expected_fiscal_position
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
 
@@ -36,6 +38,7 @@ class ControlledPayment(models.Model):
 
 
 def lock(records):
+    records = records.filtered('id')
     if not records:
         return
     try:
@@ -43,6 +46,7 @@ def lock(records):
     except LockError as exc:
         code = 'conflict'
         raise LiwanAccessRule(code, records.env._('This record is busy. Refresh and retry.'), status=409) from exc
+    records.invalidate_recordset()
 
 
 def lock_policies(company):
@@ -87,6 +91,7 @@ def lock_documents(docs):
     else:
         moves = docs
     lock(moves)
+    lock(moves.fiscal_position_id)
     lock(moves.line_ids)
     if payments:
         lock(intents)
@@ -110,8 +115,33 @@ def segregation(doc):
     return policy(doc).segregation if enabled(doc) else 'off'
 
 
+def _is_root(uid):
+    return uid == SUPERUSER_ID
+
+
 def creators(doc):
+    if doc._name == 'account.move':
+        if doc.auto_post_origin_id and doc.auto_post_origin_id != doc:
+            return set((doc.auto_post_origin_id.create_uid | doc.liwan_recurring_author_id).ids)
+        return set((doc.create_uid | doc.liwan_recurring_author_id).ids)
     return set(legs(doc).create_uid.ids)
+
+
+def unknown_creator(doc):
+    if not all(leg.create_uid for leg in legs(doc)):
+        return True
+    if doc._name != 'account.move':
+        return False
+    if doc.auto_post_origin_id and doc.auto_post_origin_id != doc:
+        return (
+            not doc.auto_post_origin_id.create_uid
+            or _is_root(doc.auto_post_origin_id.create_uid.id)
+            or not doc.liwan_recurring_author_id
+            or _is_root(doc.liwan_recurring_author_id.id)
+        )
+    if not (doc.liwan_recurring_author_id or doc.auto_post_origin_id):
+        return False  # not part of a schedule: A1's create_uid rule alone
+    return _is_root(doc.create_uid.id) or (bool(doc.liwan_recurring_author_id) and _is_root(doc.liwan_recurring_author_id.id))
 
 
 def exposure(doc):
@@ -150,18 +180,31 @@ def _facts(doc):
     common = [doc.id, doc.company_id.id, doc.date, doc.journal_id.id, doc.currency_id.id, doc.partner_id.id,
               doc._liwan_posting_kind().name, getattr(doc, 'liwan_source_digest', False)]
     if doc._name == 'account.payment':
+        cheque = [doc.liwan_is_cheque, None if doc.check_manual_sequencing else doc.check_number,
+                  doc.liwan_cheque_number, doc.liwan_cheque_bank_name, doc.liwan_cheque_maturity_date] if doc.liwan_is_cheque else []
         return [*common, doc.amount, doc.payment_type, doc.partner_type, doc.memo, doc.partner_bank_id.id,
-                doc.payment_method_line_id.id, doc.destination_account_id.id, doc.outstanding_account_id.id,
+                doc.payment_method_line_id.id, doc.destination_account_id.id, doc.outstanding_account_id.id, *cheque,
                 doc.paired_internal_transfer_payment_id.id, doc.payment_token_id.id,
                 [(i.move_line_id.id, i.amount, i.residual, i.residual_currency, i.currency_id.id, i.fingerprint)
-                 for i in doc.liwan_intent_ids], _facts(doc.move_id) if doc.move_id else None]
+                 for i in doc.liwan_intent_ids],
+                doc.should_withhold_tax,
+                sorted((w.tax_id.id, w.account_id.id, w.base_amount, w.amount) for w in doc.withholding_line_ids),
+                _facts(doc.move_id) if doc.move_id else None]
     lines = [(line.id, line.display_type, line.sequence, line.account_id.id, line.partner_id.id, line.name,
               line.product_id.id, line.product_uom_id.id, line.quantity, line.price_unit, line.discount,
               line.debit, line.credit, line.amount_currency, line.currency_id.id, line.date_maturity,
-              sorted(line.tax_ids.ids), line.tax_line_id.id, line.analytic_distribution, line.asset_profile_id.id)
+              sorted(line.tax_ids.ids), line.tax_line_id.id, line.analytic_distribution, line.asset_profile_id.id,
+              line.liwan_purchase_nature or False)
              for line in doc.line_ids.sorted('id')]
+    live_fpos = expected_fiscal_position(
+        doc.env, doc.company_id, doc.partner_id,
+        delivery=doc.partner_shipping_id or None, move_type=doc.move_type,
+    ) if doc.is_invoice(include_receipts=True) else doc.env['account.fiscal.position']
+    fpos_rev = compute_revision(doc.fiscal_position_id) if doc.fiscal_position_id else 0
+    live_fpos_rev = compute_revision(live_fpos) if live_fpos else 0
     return [*common, doc.move_type, doc.ref, doc.invoice_date, doc.invoice_date_due, doc.invoice_payment_term_id.id,
-            doc.invoice_currency_rate, doc.fiscal_position_id.id, doc.partner_bank_id.id, doc.reversed_entry_id.id,
+            doc.invoice_currency_rate, doc.fiscal_position_id.id, fpos_rev, live_fpos.id, live_fpos_rev,
+            doc.partner_bank_id.id, doc.reversed_entry_id.id,
             doc.debit_origin_id.id, doc.narration, doc.amount_total, lines]
 
 
@@ -231,6 +274,8 @@ def guard_create(model, vals_list):
 def guard_edit(docs, vals=None):
     if not docs:
         return
+    if vals and docs._name == 'account.move' and docs._liwan_schedule_metadata_write(vals):
+        return
     if vals and _FIELDS.intersection(vals):
         if set(vals) <= _FIELDS and all(_mark(doc) in docs.env.cr.precommit.data.get(_CONTROL, ()) for doc in docs):
             return
@@ -282,7 +327,7 @@ def post_block(doc):
     if not doc._liwan_posting_kind().policy or not enabled(doc):
         return None
     rule = segregation(doc)
-    if rule != 'off' and (not all(leg.create_uid for leg in legs(doc)) or doc.env.uid in creators(doc)):
+    if rule != 'off' and (unknown_creator(doc) or doc.env.uid in creators(doc)):
         return 'segregation_violation'
     request = doc.liwan_approval_request_id
     if not request:
@@ -309,7 +354,7 @@ def post_block(doc):
 def check_post_right(doc, family):
     """Apply the same live posting grant to booking and undoing a booking."""
     env = doc.env
-    if env.uid == SUPERUSER_ID:
+    if _is_root(env.uid):
         return
     env['liwan.entitlement.service'].require('finance.enabled')
     access = env['liwan.access.service']
@@ -321,18 +366,18 @@ def check_post_right(doc, family):
             raise AccessError(env._('Creating an asset requires asset management rights.'))
 
 
-def check_schedule(move):
-    """CE's cron is not a substitute for an independent poster or an approval."""
+def check_schedule(move, frequency):
+    """Check scheduling authority now; review and segregation apply afresh to every occurrence."""
     kind = move._liwan_posting_kind()
-    if not kind.policy:
+    if not kind.policy and frequency == 'at_date':
         return
     if move.liwan_approval_request_id:
         raise PostingRefused(move.env._('Withdraw the approval before changing this draft.'), 'approval_frozen')
-    check_post_right(move, kind.family)
-    if enabled(move):
-        row = policy(move)
-        if row.segregation != 'off' or row.approval != 'off':
-            raise AccessError(move.env._('Use the posting action.'))
+    move._liwan_require_schedulable()
+    if frequency != 'at_date':
+        move.env['liwan.finance.settings']._liwan_require_module('recurring', move.company_id)
+    if not move._liwan_recurring_copy():
+        check_post_right(move, kind.family)
 
 
 def check_post(doc):

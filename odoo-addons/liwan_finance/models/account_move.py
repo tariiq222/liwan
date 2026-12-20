@@ -6,11 +6,15 @@ from odoo.exceptions import AccessError
 from odoo.tools.image import image_data_uri
 
 from . import approval_control as control
+from .account_payment_cheque import CHEQUE_BOUNCE
 from .credit_limit import (
     commit_collected_invoice_post_warning,
     evaluate_collected_invoice_post,
+    open_cheque_exposure,
 )
 from .payment_transaction import remember_invoices
+from .purchase_tax import require_valid_move_taxes
+from .vendor_withholding import check_manual_payment_entry, check_partial
 from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.models.posting_gate import (
     PostingKind,
@@ -28,14 +32,40 @@ _KIND = object()
 _CLOSING = object()
 _CASH_BASIS = 'liwan.finance.cash_basis'
 _REVERSAL = 'liwan.finance.reversal'
+CHEQUE_DEPOSIT = object()
+# The rate difference and cash basis entries of the partials being unlinked, which stock reverses after the partials are
+# gone (``account.partial.reconcile.unlink``); set only there.
+_UNDONE_EXCHANGE = 'liwan.finance.undone_exchange'
+_UNDONE_CASH_BASIS = 'liwan.finance.undone_cash_basis'
 
 
 class AccountPartialReconcile(models.Model):
     _inherit = 'account.partial.reconcile'
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        """Every payable match (registration, allocation, bank matching, a direct ORM reconcile) passes the vendor
+        withholding guard; a refusal rolls the whole reconciliation back."""
+        partials = super().create(vals_list)
+        for partial in partials:
+            check_partial(partial)
+        return partials
+
     def _create_tax_cash_basis_moves(self):
         with marked(self.env, {_CASH_BASIS: self.ids}):
             return super()._create_tax_cash_basis_moves()
+
+    def unlink(self):
+        """Stock unlinks the partials first and then reverses their rate difference and cash basis entries, which by then
+        have lost the link that makes them system entries (``exchange_move_id``, ``tax_cash_basis_rec_id``). They keep
+        their kind for the call, so their reversals post as theirs, never as journal entries typed by hand."""
+        cash_basis = self.env['account.move'].search([('tax_cash_basis_rec_id', 'in', self.ids)])
+        undone = self.env.cr.precommit.data
+        with marked(self.env, {
+            _UNDONE_EXCHANGE: {*undone.get(_UNDONE_EXCHANGE, ()), *self.exchange_move_id.ids},
+            _UNDONE_CASH_BASIS: {*undone.get(_UNDONE_CASH_BASIS, ()), *cash_basis.ids},
+        }):
+            return super().unlink()
 
 
 class AccountMove(models.Model):
@@ -44,11 +74,28 @@ class AccountMove(models.Model):
     # Set only by the fiscal year-end close (controllers/finance_closing.py); never editable through the API.
     # Consumers of P&L actuals (reports, budgets) leave the moves with this year set out.
     liwan_closing_year = fields.Integer(string='Year-end closing of fiscal year', readonly=True, copy=False, index=True)
+    liwan_check_deposit_id = fields.Many2one('account.check.deposit', readonly=True, copy=False, check_company=True,
+                                           ondelete='set null', index='btree_not_null')
+    liwan_bounced_payment_id = fields.Many2one('account.payment', readonly=True, copy=False, check_company=True,
+                                              ondelete='restrict', index='btree_not_null')
 
     _closing_year_unique = models.UniqueIndex(
         '(company_id, liwan_closing_year) WHERE liwan_closing_year != 0',
         'A company has one year-end closing entry per fiscal year.',
     )
+
+    def _build_credit_warning_message(self, record, current_amount=0.0, exclude_current=False, exclude_amount=0.0):
+        """Count the customer's uncollected incoming cheques as exposure, for invoices and sales orders alike.
+
+        A cheque already lowered the receivable (``credit``) at once, so a post-dated one would free credit the bank may
+        never pay. Stock adds ``current_amount`` to ``credit`` and ``credit_to_invoice``; the open cheques ride on it.
+        """
+        partner = record.partner_id.commercial_partner_id
+        if partner.credit_limit:
+            current_amount += open_cheque_exposure(partner, record.company_id)
+        return super()._build_credit_warning_message(
+            record, current_amount=current_amount, exclude_current=exclude_current, exclude_amount=exclude_amount,
+        )
 
     @api.model
     def _liwan_closing_entry(self, values):
@@ -74,6 +121,10 @@ class AccountMove(models.Model):
         control.guard_create(self, vals_list)
         for vals in vals_list:
             self._liwan_check_origins(vals)
+            for field, marker in (('liwan_check_deposit_id', CHEQUE_DEPOSIT), ('liwan_bounced_payment_id', CHEQUE_BOUNCE)):
+                origin = vals.get(field, self.env.context.get(f'default_{field}'))
+                if origin and self.env.context.get('liwan_cheque_origin') != (marker, origin):
+                    raise AccessError(self.env._('Use the cheque action to create this accounting entry.'))
             payment = vals.get('origin_payment_id') or self.env.context.get('default_origin_payment_id')
             if payment and not control.is_posting(self.env['account.payment'].browse(payment)):
                 raise AccessError(self.env._('Generate the payment move through its payment.'))
@@ -84,17 +135,26 @@ class AccountMove(models.Model):
             if vals.get('reversed_entry_id') in self.env.cr.precommit.data.get(_REVERSAL, ()):
                 # The reversal wizard defaults future credits to auto-post. They need their own poster.
                 vals['auto_post'] = 'no'
+            self._liwan_prepare_schedule_create(vals)
         with marked(self.env, {'liwan.finance.creating': [True]}):
             # CE copy() runs dynamic line sync on its source. Exclude frozen drafts only;
             # posted source invoices must still participate in credit-note tax recomputation.
             source = self.filtered(lambda move: not (move.state == 'draft' and move.liwan_approval_request_id))
             moves = super(AccountMove, source).create(vals_list)
         for move in moves.filtered(lambda item: item.auto_post != 'no'):
-            control.check_schedule(move)
+            control.lock_policies(move.company_id)
+            control.check_schedule(move, move.auto_post)
         remember_invoices(moves)
         return moves
 
     def write(self, vals):
+        if {'liwan_check_deposit_id', 'liwan_bounced_payment_id'}.intersection(vals):
+            raise AccessError(self.env._('The cheque entry origin cannot be changed.'))
+        if vals.get('state') in ('draft', 'cancel'):
+            self._liwan_guard_cheque_move_lifecycle()
+        if self._liwan_cron_drop(vals):
+            return self._liwan_recover_schedule()
+        vals = self._liwan_prepare_schedule_write(vals)
         if 'reversed_entry_id' in vals and any(move.reversed_entry_id.id != vals['reversed_entry_id'] for move in self):
             raise AccessError(self.env._('The document origin cannot be changed.'))
         if {'tax_cash_basis_rec_id', 'reversed_entry_id'}.intersection(vals):
@@ -105,15 +165,37 @@ class AccountMove(models.Model):
             raise AccessError(self.env._('A closing year cannot be edited.'))
         if vals.get('state') == 'posted' and any(not control.is_posting(move) for move in self):
             raise AccessError(self.env._('Use the posting action.'))
-        if vals.get('auto_post', 'no') != 'no':
-            for move in self:
-                control.check_schedule(move)
         control.guard_edit(self, vals)
+        if self._liwan_schedule_metadata_write(vals):
+            # CE's invoice sync writes dirty flags even for metadata. Frozen drafts must keep their lines untouched.
+            return super(AccountMove, self.with_context(skip_invoice_sync=True)).write(vals)
         return super().write(vals)
 
     def unlink(self):
+        self._liwan_guard_cheque_move_lifecycle()
         control.guard_edit(self)
+        if self._liwan_has_recurring_copies():
+            raise PostingRefused(
+                self.env._('This document is the origin of a recurring series and cannot be deleted.'),
+                'has_recurring_copies',
+            )
         return super().unlink()
+
+    def button_draft(self):
+        self._liwan_guard_cheque_move_lifecycle()
+        return super().button_draft()
+
+    def button_cancel(self):
+        self._liwan_guard_cheque_move_lifecycle()
+        return super().button_cancel()
+
+    def _liwan_guard_cheque_move_lifecycle(self):
+        for move in self:
+            if (move.liwan_bounced_payment_id or (move.liwan_check_deposit_id and
+                    self.env.context.get('liwan_cheque_origin') != (CHEQUE_DEPOSIT, move.liwan_check_deposit_id.id))):
+                raise AccessError(self.env._('Use the cheque or deposit to change its accounting entry.'))
+            if move.origin_payment_id.liwan_is_cheque:
+                move.origin_payment_id._liwan_guard_cheque_action('reset_to_draft')
 
     def _liwan_detail_extras(self):
         """What an installed bridge adds to the wire shape of this document's record page, as ``{key: value}``."""
@@ -161,6 +243,7 @@ class AccountMove(models.Model):
             PostingKind('entry', policy='entry', family='entries'),
             PostingKind('payment', policy='payment', family='payments'),
             PostingKind('bank_statement_line'), PostingKind('asset'), PostingKind('closing'),
+            PostingKind('check_deposit'), PostingKind('check_bounce'),
         ]
         kinds += [PostingKind(name, system=True) for name in ('exchange_difference', 'cash_basis', 'gateway_payment')]
         return {kind.name: kind for kind in kinds}
@@ -182,6 +265,13 @@ class AccountMove(models.Model):
         before the post). The gate checks the kind against the registry, so a name sent from outside never counts."""
         return self.with_context(liwan_posting_kind=self._liwan_posting_kinds()[name], _liwan_origin=_KIND)
 
+    @api.model
+    def _liwan_creating_exchange_difference(self):
+        """Whether this environment is stock creating the rate difference entries of a reconciliation
+        (``account.move.line._create_exchange_difference_moves``, marked as the ``exchange_difference`` kind)."""
+        return (self.env.context.get('_liwan_origin') is _KIND
+                and self.env.context.get('liwan_posting_kind') == self._liwan_posting_kinds()['exchange_difference'])
+
     def _liwan_posting_kind(self):
         """The kind of this move: the one its caller marked, else what its stored facts say it is."""
         self.ensure_one()
@@ -191,8 +281,11 @@ class AccountMove(models.Model):
             if self.env.context.get('_liwan_origin') is not _KIND or marked not in kinds.values():
                 raise PostingRefused(self.env._('Unknown posting kind.'), 'invalid')
             return marked
-        if self.move_type == 'entry' and self.tax_cash_basis_rec_id:
+        undone = self.env.cr.precommit.data
+        if self.move_type == 'entry' and (self.tax_cash_basis_rec_id or self.id in undone.get(_UNDONE_CASH_BASIS, ())):
             return kinds['cash_basis']
+        if self.move_type == 'entry' and self.id in undone.get(_UNDONE_EXCHANGE, ()):
+            return kinds['exchange_difference']
         if self.move_type == 'entry' and self.reversed_entry_id and self.reversed_entry_id._liwan_posting_kind().system:
             return self.reversed_entry_id._liwan_posting_kind()  # the reversal of a rate difference or cash basis entry
         if self.origin_payment_id:
@@ -211,6 +304,10 @@ class AccountMove(models.Model):
                     return kinds['asset']
             if self.liwan_closing_year:
                 return kinds['closing']
+            if self.liwan_check_deposit_id:
+                return kinds['check_deposit']
+            if self.liwan_bounced_payment_id:
+                return kinds['check_bounce']
         return kinds[MOVE_TYPE_KINDS[self.move_type]]
 
     def _liwan_require_postable(self, soft=False):
@@ -240,21 +337,30 @@ class AccountMove(models.Model):
         """
         if not self:
             return super()._post(soft)
+        if soft and self._liwan_scheduled_batch():
+            return self._liwan_post_scheduled_batch()
         controlled = self.filtered(lambda move: move._liwan_posting_kind().policy and not move.origin_payment_id)
         control.lock_documents(controlled)
         self._liwan_require_postable(soft)
         self.invoice_line_ids._liwan_require_kept_taxes()
+        today = fields.Date.context_today(self)
         for move in self:
+            if move.liwan_check_deposit_id or move.liwan_bounced_payment_id:
+                control.check_post_right(move, 'payments')
+            if move.move_type in ('out_invoice', 'out_refund', 'in_invoice', 'in_refund') and not move._liwan_posting_kind().system:
+                require_valid_move_taxes(move)
             if move.origin_payment_id and not control.is_posting(move.origin_payment_id) and not move._liwan_posting_kind().system:
                 raise PostingRefused(self.env._('Post the originating payment instead.'), 'invalid_state')
-        today = fields.Date.context_today(self)
+            if not (soft and move.date > today):
+                # Checked when the entry posts, a scheduled or approved one included, not when it is scheduled.
+                check_manual_payment_entry(move)
         ready = controlled.filtered(lambda move: not soft or move.date <= today)
         for move in controlled - ready:
-            control.check_schedule(move)
+            control.check_schedule(move, move.auto_post if move.auto_post != 'no' else 'at_date')
+        scheduled = self.filtered(lambda move: soft and move.date <= today and move.auto_post != 'no')
+        for move in scheduled:
+            move._liwan_require_unattended()
         for move in ready:
-            if soft and move.auto_post != 'no':
-                # Recheck pre-existing schedules against the policy in force on the due date.
-                control.check_schedule(move)
             control.check_post(move)
         with self.env.cr.savepoint(), control.posting(ready | (self - controlled)):
             for move in ready.filtered(control.rewrite_date):
@@ -264,6 +370,9 @@ class AccountMove(models.Model):
             self._liwan_require_postable(soft)
             warned = {move.id for move in ready if evaluate_collected_invoice_post(move)}
             posted = super()._post(soft)
+            for move in posted & scheduled:
+                move._liwan_log_scheduled_post()
+            posted.filtered('liwan_hold_reason')._liwan_clear_hold()
             for move in (posted & ready).filtered('liwan_approval_request_id'):
                 control.consume(move)
             for move in posted:

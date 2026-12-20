@@ -44,7 +44,12 @@ No Odoo runtime is involved: routes are extracted statically (AST over
   authenticated JSON route, 404 on a route whose path names the record (the parameter it does not find) and on the
   routes `SINGLETON_RECORD_404` in `tools/api_surface.py` declares as addressing the database's one record instead —
   `/api/v1/telephony/settings` `GET` and `PATCH` answer 404 `not_found` when the installed settings row is missing —
-  and the session cookie security scheme (browser traffic is same-origin; no bearer tokens).
+  and the session cookie security scheme (browser traffic is same-origin). Browser traffic carries no bearer
+  token; besides the public namespace and the inbox hooks listed in `tools/route_gate_allowlist.json`, two machine-auth routes are the recorded exceptions: `POST /api/v1/ai/usage/service`
+  (`odoo-addons/liwan_ai/controllers/ai.py:107`, `auth='bearer'`, service-to-service calls, declared as
+  `bearerAuth` in `docs/api/openapi.json`) and `POST /api/v1/telephony/events`
+  (`odoo-addons/liwan_telephony/controllers/telephony_events.py:378`, `auth='telephony_events'`,
+  provider callbacks verified by HMAC, no session).
 - All contract schemas from `@liwan/contracts` under
   `components/schemas`, harvested live from the Zod sources.
 - The routes declared in `PAGED_ROUTES` in `tools/api_surface.py` — today only

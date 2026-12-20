@@ -2,6 +2,8 @@
 """The setup agent (spec 2026-11-04 §6.5): the platform's own agent, free for every tenant, that helps configure the
 enabled applications from their declared settings. It runs only in a setup conversation (``mode=setup``), on the
 platform provider and against the vendor's monthly assistance budget ``ai.assist.monthly``, never in an ordinary one."""
+from decimal import Decimal
+
 from odoo import api, models
 
 from odoo.addons.liwan_ai.models.access_service import AI_SETTINGS_MANAGE, AI_USE
@@ -12,6 +14,7 @@ from odoo.addons.liwan_ai.serializers.settings import (
     MAX_SPEND_CEILING,
 )
 from odoo.addons.liwan_api.models.ai_agent_registry import AI_SERVICE_FEATURE
+from odoo.addons.liwan_api.models.ai_tool_registry import clip_text
 
 OWNER = 'liwan_ai'
 SETTING_KEY_SCHEMA = {'type': 'string', 'pattern': r'^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'}
@@ -81,6 +84,7 @@ SETUP_TOOLS = (
         },
         'input_map': {'path': {'key': '$key'}, 'body': {'value': '$value', 'expected': '$expected'}},
         'result_summary': ['key', 'before', 'after'],
+        'preview': '_liwan_ai_preview_apply_setting',
     },
 )
 
@@ -100,6 +104,7 @@ AI_SETTINGS = (
         ('يحد استخدام كل موظف للمساعد داخل حد الباقة؛ صفر يعني أن حد الباقة وحده يسري.',
          "Caps each employee's use of the assistant within the plan; zero leaves only the plan limit."),
         min=0, max=MAX_MESSAGES_PER_USER,
+        display={'zero': {'ar': 'حد الباقة فقط', 'en': 'the plan limit only'}},
     ),
     _setting(
         'monthly_spend_ceiling', 'integer', ('سقف الإنفاق الشهري على المساعد', 'Monthly spending ceiling for the assistant'),
@@ -107,12 +112,18 @@ AI_SETTINGS = (
          ("Stops the assistant from starting new runs once this month's deductions from the balance reach the ceiling, in units of "
           '0.00001 USD; zero means no ceiling.')),
         min=0, max=MAX_SPEND_CEILING,
+        # The stored unit is 0.00001 USD: the card shows dollars.
+        display={'scale': 100_000, 'unit': {'ar': 'دولار', 'en': 'USD'}, 'zero': {'ar': 'بلا سقف', 'en': 'no ceiling'}},
     ),
     _setting(
         'external_send', 'selection', ('التواصل مع جهات خارجية', 'Contact with outside parties'),
         ('«draft_only» يجعل المساعد يجهّز الرسالة والموظف يرسلها، و«approve» يسمح له بالإرسال بعد موافقة الموظف.',
          '"draft_only" has the assistant prepare the message for the employee to send; "approve" lets it send after approval.'),
         options=list(EXTERNAL_SEND_MODES),
+        option_labels={
+            'draft_only': {'ar': 'مسودة فقط', 'en': 'Draft only'},
+            'approve': {'ar': 'إرسال بعد موافقة الموظف', 'en': 'Send after the employee approves'},
+        },
     ),
     _setting(
         'knowledge_enabled', 'boolean', ('البحث في سجلات الشركة', "Search the company's records"),
@@ -140,9 +151,71 @@ class LiwanAiSetupAgent(models.AbstractModel):
         return (*super()._liwan_ai_agent_definitions(), SETUP_AGENT)
 
 
+ON_OFF = {True: {'ar': 'مفعّل', 'en': 'on'}, False: {'ar': 'متوقف', 'en': 'off'}}
+NOT_SET = {'ar': 'غير محدد', 'en': 'not set'}
+EMPTY_VALUE = {'ar': 'قيمة فارغة', 'en': 'an empty value'}
+
+
+def _number_text(value, scale):
+    """``value`` divided by ``scale`` (a power of ten) with at least two decimals and never rounded: the user approves exactly
+    what the sentence says."""
+    shown = format(Decimal(value).scaleb(-(len(str(scale)) - 1)).normalize(), 'f')
+    whole, _, decimals = shown.partition('.')
+    return f"{whole}.{decimals.ljust(2, '0')}"
+
+
+def _integer_text(item, value):
+    """An integer value as its setting declares it shows (``display``): what zero means, and the unit of a scaled quantity."""
+    display = item.get('display') or {}
+    if value == 0 and isinstance(display.get('zero'), dict):
+        return display['zero']
+    if display.get('scale'):
+        number = _number_text(value, display['scale'])
+        return {language: f"{number} {display['unit'][language]}" for language in ('ar', 'en')}
+    return {'ar': str(value), 'en': str(value)}
+
+
+def _setting_value_text(item, value):
+    """``value`` of the setting ``item`` (``None``: not declared) as the card names it, in both languages: on or off for a
+    switch, the option label for a selection, the quantity with its unit and the meaning of zero for an integer. An unset value
+    is "not set", a switch excepted. A value of another type than the setting's (the card is shown before the change is
+    refused) and a setting that is not declared are named by what the value is, as quoted text that cannot alter the sentence."""
+    kind = item['type'] if item else None
+    if value is None or (value is False and kind in ('selection', 'integer')):
+        return ON_OFF[False] if kind == 'boolean' else NOT_SET
+    if isinstance(value, bool):
+        return ON_OFF[value]
+    if kind == 'selection' and isinstance(value, str) and value in item['option_labels']:
+        return item['option_labels'][value]
+    if kind == 'integer' and isinstance(value, int):
+        return _integer_text(item, value)
+    text = clip_text(value)
+    return {'ar': text, 'en': text} if text else EMPTY_VALUE
+
+
 class LiwanAiSetupTools(models.AbstractModel):
     _inherit = 'liwan.ai.tool.registry'
 
     @api.model
     def _liwan_ai_tool_definitions(self):
         return super()._liwan_ai_tool_definitions() + SETUP_TOOLS
+
+    @api.model
+    def _liwan_ai_preview_apply_setting(self, tool_input):
+        """The card of ``ai.apply_setting``: the setting by its label, its real value now (read as the caller, not the model's
+        ``expected``) and the new one. A setting the caller may not manage, or that does not exist, is named by its key and
+        the sentence says that the change may be refused."""
+        registry = self.env['liwan.ai.setting.registry']
+        key = tool_input['key']
+        item = next((item for item in registry._liwan_ai_manageable() if item['key'] == key), None)
+        new = _setting_value_text(item, tool_input['value'])
+        if item is None:
+            return {
+                'ar': f"سأغيّر الإعداد «{key}» إلى «{new['ar']}» (لا يظهر لك هذا الإعداد وقد يُرفض التنفيذ)",
+                'en': f'I will change the setting "{key}" to "{new["en"]}" (this setting is not visible to you and the change may be refused)',
+            }
+        current = _setting_value_text(item, registry._liwan_ai_current_value(item))
+        return {
+            'ar': f"سأغيّر إعداد «{item['label_ar']}» من «{current['ar']}» إلى «{new['ar']}»",
+            'en': f'I will change the setting "{item["label_en"]}" from "{current["en"]}" to "{new["en"]}"',
+        }

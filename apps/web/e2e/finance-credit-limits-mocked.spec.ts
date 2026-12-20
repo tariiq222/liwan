@@ -8,7 +8,7 @@ import {
   FinancePartnerCreditLimitSchema,
   FinanceSettingsSchema,
   type FinanceInvoiceDetail,
-  type FinancePartner,
+  type FinancePartnerDetail,
   type FinancePartnerCreditLimit,
   type FinancePartnerCreditLimitPatch,
   type FinanceSettings,
@@ -36,7 +36,7 @@ type Mode = 'manager' | 'viewer' | 'partnersOnly'
 let mode: Mode = 'manager'
 
 const COMPANY = { id: 1, name: 'ليوان' }
-const PARTNER: FinancePartner = {
+const PARTNER: FinancePartnerDetail = {
   id: 1,
   name: 'شركة النخبة للتجارة',
   vat: '300123456700003',
@@ -49,6 +49,9 @@ const PARTNER: FinancePartner = {
   customer: true,
   vendor: false,
   active: true,
+  fiscal_position_override: null,
+  effective_fiscal_position: null,
+  non_resident: false,
 }
 
 const SETUP = {
@@ -74,9 +77,13 @@ const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as con
 function makeSettings(overrides: Partial<FinanceSettings> = {}): FinanceSettings {
   return FinanceSettingsSchema.parse({
     modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
+    cheques_postdated: 'off',
     statement_locked_lines: 'refuse_file',
+    auto_match_scope: 'certain_only',
     locked_depreciation: 'carry_forward',
     locked_bill_date: 'first_open_period',
+    recurring_on_lock: 'refuse_notify',
+    scheduled_document_count: 0,
     fx_revaluation_method: 'open_items',
     fx_reversal: 'next_day',
     payment_posting_mode: 'immediate',
@@ -95,6 +102,8 @@ function makeSettings(overrides: Partial<FinanceSettings> = {}): FinanceSettings
     own_policy: null,
     pending_approval_count: 0,
     credit_limit_mode: 'warn',
+    credit_open_cheques: 'count',
+    vendor_withholding: 'suggest',
     account_default_credit_limit: 7500,
     can_manage: true,
     revision: 1,
@@ -109,6 +118,7 @@ function makeCreditLimit(overrides: Partial<FinancePartnerCreditLimit> = {}): Fi
     credit_limit: 7500,
     use_partner_credit_limit: false,
     account_default_credit_limit: 7500,
+    open_cheque_amount: 0,
     can_manage: true,
     ...overrides,
   })
@@ -161,13 +171,15 @@ function makeInvoice(id: number, moveType: 'out_invoice' | 'out_refund'): Financ
     amount_total: 1150,
     amount_residual: 1150,
     zatca_environment: null,
+    schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
     ref: `REF-${id}`,
+    fiscal_position: null,
     debit_origin: null,
     credit_origin: null,
     zatca: null,
     lines: [{
       id: id * 10 + 1, name: 'استشارات', product: null, account: { id: 40, name: 'إيرادات' }, quantity: 1, price_unit: 1000,
-      discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null,
+      discount: 0, taxes: [], price_subtotal: 1000, price_total: 1150, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null,
     }],
     approval: {
       required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0,
@@ -237,9 +249,9 @@ function me() {
 
 const PRESET_VALUES: Record<string, Record<string, unknown>> = {
   services: { modules: { cheques: false, multi_currency: true }, credit_limit_mode: 'off' },
-  trading: { modules: { cheques: true, multi_currency: true }, credit_limit_mode: 'block', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } },
-  contracting: { modules: { cheques: true, multi_currency: true }, credit_limit_mode: 'warn', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } },
-  import_distribution: { modules: { cheques: true, multi_currency: true }, credit_limit_mode: 'block', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } },
+  trading: { modules: { cheques: true, multi_currency: true }, credit_limit_mode: 'block', credit_open_cheques: 'count', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } },
+  contracting: { modules: { cheques: true, multi_currency: true }, credit_limit_mode: 'warn', credit_open_cheques: 'count', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } },
+  import_distribution: { modules: { cheques: true, multi_currency: true }, credit_limit_mode: 'block', credit_open_cheques: 'count', policy: { vendor_bill: { segregation: 'creator_cannot_post' } } },
 }
 
 function presetsFor(current: FinanceSettings) {
@@ -247,6 +259,7 @@ function presetsFor(current: FinanceSettings) {
     const modules = values.modules as Record<string, boolean>
     const moduleMatch = Object.entries(modules).every(([name, value]) => current.modules[name as keyof typeof current.modules] === value)
     const modeMatch = current.credit_limit_mode === values.credit_limit_mode
+      && (values.credit_open_cheques === undefined || current.credit_open_cheques === values.credit_open_cheques)
     const policy = (values.policy as { vendor_bill: { segregation: string } } | undefined)?.vendor_bill
     const policyMatch = !policy || current.policy.vendor_bill.segregation === policy.segregation
     return { key, values, matches: moduleMatch && modeMatch && policyMatch }
@@ -320,6 +333,7 @@ async function fulfillApi(route: Route) {
 
 function applySettingsPatch(body: FinanceSettingsPatch) {
   const nextMode = body.credit_limit_mode ?? settings.credit_limit_mode
+  const nextOpenCheques = body.credit_open_cheques ?? settings.credit_open_cheques
   const nextDefault = body.account_default_credit_limit ?? settings.account_default_credit_limit
   const nextModules = { ...settings.modules, ...(body.modules ?? {}) }
   const nextPolicy = {
@@ -329,6 +343,7 @@ function applySettingsPatch(body: FinanceSettingsPatch) {
   settings = {
     ...settings,
     credit_limit_mode: nextMode,
+    credit_open_cheques: nextOpenCheques,
     account_default_credit_limit: nextDefault,
     modules: nextModules,
     policy: nextPolicy,
@@ -548,6 +563,21 @@ test('a manager edits mode and default limit in one PATCH and a reload serves th
   expect(settingsPatches).toHaveLength(1)
 })
 
+test('a manager stops counting uncollected cheques in the exposure with a one-key PATCH', async ({ page }) => {
+  await openCreditSettings(page)
+  const card = settingsCard(page)
+  const openCheques = page.getByTestId('finance-credit-open-cheques')
+  await expect(openCheques.getByRole('radio', { name: /احتسابها حتى يحصّلها البنك/ })).toBeChecked()
+  await chooseOption(openCheques, /عدم احتسابها/)
+  await expect(saveBar(page)).toBeVisible()
+  await saveButton(page).click()
+  await expect(saveBar(page)).toBeHidden()
+  expect(settingsPatches).toHaveLength(1)
+  expect(settingsPatches[0]?.body).toEqual({ credit_open_cheques: 'ignore', revision: 1, effective_source_revision: 1 })
+  expect(settings.credit_open_cheques).toBe('ignore')
+  await expect(card.getByTestId('finance-credit-open-cheques').getByRole('radio', { name: /عدم احتسابها/ })).toBeChecked()
+})
+
 test('a stale settings save keeps the draft, offers a reload and then shows the current values', async ({ page }) => {
   await openCreditSettings(page)
   const card = settingsCard(page)
@@ -681,6 +711,19 @@ test('the partner record shows the configured limit and its edit link; the edito
   await expect(page).toHaveURL(/\/finance\/partners\/1\?returnTo=%2Ffinance%2Fpartners%3Fkind%3Dcustomer|\/finance\/partners\/1\?returnTo=\/finance\/partners\?kind=customer/)
   await expect(page.getByTestId('finance-partner-credit-limit-current')).toContainText('12,000.00')
   await expect(page.getByTestId('finance-partner-credit-limit-kind')).toHaveText('حد مخصص')
+})
+
+test('the partner record shows the uncollected cheque amount as its own figure only while some count', async ({ page }) => {
+  creditLimit = { ...creditLimit, open_cheque_amount: 2500 }
+  await openPage(page, '/finance/partners/1')
+  await expect(partnerSection(page)).toBeVisible({ timeout: 15_000 })
+  const figure = page.getByTestId('finance-partner-credit-limit-open-cheques')
+  await expect(figure).toContainText('2,500.00')
+  await expect(page.getByTestId('finance-partner-credit-limit-open-cheques-hint')).toContainText('لم يحصّلها البنك بعد')
+  creditLimit = { ...creditLimit, open_cheque_amount: 0 }
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(partnerSection(page)).toBeVisible({ timeout: 15_000 })
+  await expect(figure).toHaveCount(0)
 })
 
 test('the editor resets a custom limit to the company default and can exempt with zero', async ({ page }) => {

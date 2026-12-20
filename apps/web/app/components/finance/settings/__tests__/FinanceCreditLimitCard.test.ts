@@ -14,9 +14,13 @@ vi.mock('@/composables/finance/useFinanceSettings', () => ({
 const defaultRow = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const baseSettings: FinanceSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: true },
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
@@ -35,6 +39,8 @@ const baseSettings: FinanceSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'warn',
+  credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 7500,
   can_manage: true,
   revision: 2,
@@ -110,6 +116,17 @@ describe('FinanceCreditLimitCard', () => {
     // Editing follows `can_manage`, never the inherited-approval-policy flags.
     expect(html).toContain('data-disabled="false"')
     expect(html).not.toContain('data-alert="finance.settings.creditLimits.readOnly"')
+  })
+
+  it('offers counting or ignoring uncollected cheques with their explanations at the saved value', async () => {
+    const html = await renderCard({ ...baseSettings, credit_open_cheques: 'ignore' })
+    expect(html).toContain('finance.settings.creditLimits.openCheques.label')
+    for (const value of ['count', 'ignore']) {
+      expect(html).toContain(`data-option="${value}"`)
+      expect(html).toContain(`finance.settings.creditLimits.openCheques.options.${value}`)
+      expect(html).toContain(`finance.settings.creditLimits.openCheques.options.${value}Hint`)
+    }
+    expect(html).toContain('data-model="ignore"')
   })
 
   it('renders read-only controls and the read-only notice when the caller cannot manage', async () => {

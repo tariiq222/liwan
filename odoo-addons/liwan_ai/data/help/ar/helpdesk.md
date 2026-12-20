@@ -1,5 +1,5 @@
 # الدعم الفني
-pages: helpdesk ticket
+pages: helpdesk
 
 ## فتح تذكرة لعميل
 page: /helpdesk/new

@@ -154,7 +154,7 @@ status-check policy is current-head `ci-result` only. It fails if a selected sta
 was skipped or missing, or any stage failed/cancelled. Only unselected stages may
 be skipped. The branch need not be up to date with `main` (merge `main` in only on a
 conflict or a needed change, see `docs/agents/integration-rules.md`); resolve review
-findings/conversations before an explicitly authorized protected merge. Recheck live GitHub rules;
+findings/conversations before enabling auto-merge. Recheck live GitHub rules;
 source policy alone does not establish remote protection settings. CI does not
 repair code, merge PRs, create tags or deploy.
 
@@ -428,8 +428,7 @@ database at run time, not the application code, and it does not allowlist anythi
 runs the same stage on `main`, so an advisory published against an unchanged base image fails there before a release. The stage also
 writes a CycloneDX SBOM (packages and licenses, from the pinned Trivy) for each image into `LIWAN_SBOM_DIR`; both the `ci` image
 job and the `image-scan` workflow upload them as the `image-sbom` artifact (30 days), and a generator error fails the stage.
-This stage publishes nothing. The `publish` workflow (`.github/workflows/publish.yml`, `deploy/ci/publish.sh`) runs on `release/**` tags only, never on pull requests or pushes to `main`. It builds and gates the images for linux/arm64 on an arm64 runner (staging and production are arm64; no amd64 image is built or published), and pushes the
-images and the per-commit release document to private GHCR; `deploy/image_pins.py` fails on a broken pin
+This stage publishes nothing. The `publish` workflow (`.github/workflows/publish.yml`, `deploy/ci/publish.sh`) runs on `release/**` tags only, never on pull requests or pushes to `main`. It builds and gates the images for linux/amd64 in one native job on an x86_64 runner; the job pushes the `<commit>` image tags after the scan passes, and only after that the per-commit release document is pushed to private GHCR; `deploy/image_pins.py` fails on a broken pin
 or a mistyped image name (owned images have the `released` status and no digest in the repository). A change under
 `apps/web`, `apps/vendor-admin`, `apps/ai-service`, `packages/ui`, `packages/commercial-ui` or
 `packages/commercial-contracts` selects the `image` stage on the push to `main` because those images build from them. Mock browser tests and RTL stories cover their listed flows, not every possible

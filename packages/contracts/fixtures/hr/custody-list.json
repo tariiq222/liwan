@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "allowed_actions": [
+        "edit",
+        "cancel"
+      ],
+      "amount": 1000.0,
+      "balance": 1000.0,
+      "currency": "SAR",
+      "employee": {
+        "id": 1,
+        "name": "Expense Claimant"
+      },
+      "finance": null,
+      "id": 1,
+      "issued_at": null,
+      "name": "CUS/0001",
+      "purpose": "Site visits",
+      "returns": [],
+      "revision": 1,
+      "state": "draft"
+    }
+  ],
+  "total": 1
+}

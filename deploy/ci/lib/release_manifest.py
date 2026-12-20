@@ -13,10 +13,12 @@ manifest format has fields a reviewer normally fills in, which CI cannot judge, 
 is conservative: mode ``infrastructure_maintenance``, every LiwanOS module listed for upgrade, and
 compatibility evidence that names this workflow run, not a human review. ``images`` carries every
 published image, including the ones the release manifest format has no field for (proxy, AI egress,
-mail relay). ``platforms`` carries, for the same references, the digest of the image of each
-architecture the document covers (``linux/arm64`` for every document the publish workflow writes); every
-reference covers the same architectures, and a host pulls the image of its own architecture. The document has no signature: its trust is the registry write
-credential and the GitHub ``release/*`` tag commit (on ``main``) it names (plan decision D17).
+mail relay), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
+the same references, the digest of the image of each architecture the document covers: ``linux/amd64`` alone for every
+document the publish workflow writes (every LiwanOS server is x86_64); the reader also accepts a document that covers
+``linux/arm64`` or both. Every reference covers the same architectures, and a host pulls the image of its own architecture. The document has no
+signature: its trust is the registry write credential and the GitHub ``release/*`` tag commit (on ``main``) it names
+(plan decision D17).
 
 ``parse_release_document`` is the one reader: the release command calls it on the text of
 ``/release.json`` and names the architectures it needs, so a document that lacks one is refused with
@@ -49,7 +51,7 @@ AI_STATE_VERSION = '1'
 # The CI manifest carries no human review: it is valid only as the conservative maintenance-mode document
 # (mode `infrastructure_maintenance`, `oldWritesCompatible: False`), never as evidence that a release is online-safe.
 REVIEWER = 'unreviewed-ci'
-# The accepted vocabulary when READING: documents published before the arm64-only workflow also list linux/amd64.
+# The accepted vocabulary, when reading and when writing.
 PLATFORMS = ('linux/amd64', 'linux/arm64')
 REGISTRY = 'ghcr.io/tariiq222'
 COMMIT = re.compile(r'[a-f0-9]{40}')
@@ -70,7 +72,7 @@ def validate_document(document: object, commit: str | None = None, required: tup
     """The document itself, or a ValueError that names the first thing wrong with it.
 
     ``commit`` is the commit the caller is deploying; ``required`` the platforms the host needs
-    (for example ``('linux/arm64',)``): a document that lacks one is refused.
+    (for example ``('linux/amd64',)``): a document that lacks one is refused.
     """
     if not isinstance(document, dict) or document.get('schemaVersion') != SCHEMA_VERSION:
         raise ValueError(f'the release document is not a schemaVersion {SCHEMA_VERSION} object')

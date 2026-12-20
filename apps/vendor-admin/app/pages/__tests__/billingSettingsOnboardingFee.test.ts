@@ -5,6 +5,7 @@ import { renderToString } from '@vue/server-renderer'
 import * as Vue from 'vue'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { transferActivationSchema } from '@liwan/commercial-contracts'
 import * as vendorCommercial from '../../utils/vendorCommercial'
 
 // The mounting harness of admin-repairs.test.ts: the page's SFC script and template are compiled in place, every
@@ -18,7 +19,7 @@ afterEach(() => scopes.splice(0).forEach(s => s.stop()))
 const settings = {
   refund_window_days: 14, onboarding_fee_minor: 49900, onboarding_currency: 'SAR', onboarding_exponent: 2,
   bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
-  seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '',
+  seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record' as 'on_record' | 'on_finance_confirm',
 }
 
 type Options = { settings?: Partial<typeof settings>; hydrated?: boolean; grants?: string[]; reloadFails?: boolean }
@@ -35,7 +36,7 @@ async function page(options: Options = {}) {
     return loaded
   })
   const bindings = {
-    ...vendorCommercial, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
+    ...vendorCommercial, transferActivationSchema, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     computed: Vue.computed, ref: Vue.ref, nextTick: Vue.nextTick, watch: Vue.watch, reactive: Vue.reactive,
     definePageMeta: () => {}, useHydrated: () => Vue.ref(options.hydrated ?? true),
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
@@ -255,8 +256,8 @@ describe('billing settings seller identity', () => {
     p.state.draft.seller_commercial_registration = '1010000000'
     await p.state.submit()
     expect(p.sent()).toMatchObject({ seller_legal_name_ar: 'شركة ليوان', seller_legal_name_en: 'Liwan Co.', seller_commercial_registration: '1010000000', seller_city: 'Riyadh', reason: 'quarterly pricing review' })
-    expect(Object.keys(p.sent()).filter(key => /vat|tax/i.test(key))).toEqual([])
-    expect((await p.rendered()).html).not.toMatch(/vat|tax/i)
+    expect(Object.keys(p.sent()).filter(key => /(^|[^a-z])vat([^a-z]|$)|tax/i.test(key))).toEqual([])
+    expect((await p.rendered()).html).not.toMatch(/(^|[^a-z])vat([^a-z]|$)|tax/i)
   })
 
   it('refuses a malformed contact email and sends nothing', async () => {
@@ -318,5 +319,27 @@ describe('billing settings IBAN', () => {
     const p = await page(); p.ready()
     p.state.draft.bank_iban = value
     expect(p.state.errors.value.iban).toBe('vendor.billingSettings.errors.iban')
+  })
+})
+
+describe('billing settings transfer activation', () => {
+  it('loads the stored choice, offers both choices explained, and sends the changed one', async () => {
+    const p = await page(); p.ready()
+    expect(p.state.draft.transfer_activation).toBe('on_record')
+    expect(p.state.activationOptions.value.map((option: { value: string }) => option.value)).toEqual(['on_record', 'on_finance_confirm'])
+    expect(p.state.activationOptions.value.every((option: { label: string; description: string }) => option.label && option.description)).toBe(true)
+    p.state.draft.transfer_activation = 'on_finance_confirm'
+    await p.state.submit()
+    expect(p.sent()).toMatchObject({ transfer_activation: 'on_finance_confirm' })
+  })
+
+  it('makes the page unsaved as soon as the choice changes, and puts the stored choice back on revert', async () => {
+    const p = await page({ settings: { transfer_activation: 'on_finance_confirm' } }); p.ready()
+    expect(p.state.draft.transfer_activation).toBe('on_finance_confirm')
+    expect(p.state.dirty.value).toBe(false)
+    p.state.draft.transfer_activation = 'on_record'
+    expect(p.state.dirty.value).toBe(true)
+    p.state.reset()
+    expect(p.state.draft.transfer_activation).toBe('on_finance_confirm')
   })
 })

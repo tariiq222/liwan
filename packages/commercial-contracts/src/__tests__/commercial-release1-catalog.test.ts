@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { catalogApplicationsFromSolution } from '../commercial/catalog.js'
-import { compileEntitlements } from '../commercial/entitlements.js'
+import { compilePlanEntitlements } from '../commercial/plan-entitlements.js'
 import { AI_ENTITLEMENT_KEYS } from '../commercial/ai-topup.js'
 import type { BundleRevision, CatalogRelease, PlanRevision } from '../commercial/types.js'
 
@@ -18,8 +18,8 @@ const INCLUDED = ['tasks.enabled', 'chat.enabled', 'meetings.enabled', 'ai.enabl
 const SOLD = ['crm.enabled', 'inbox.enabled', 'hr.enabled', 'finance.enabled', 'pmo.enabled', 'appointments.enabled', 'sales.enabled', 'helpdesk.enabled', 'telephony.enabled']
 /** Every key of one sold application (the keys of the catalog tier), used to prove a purchase opens only its own. */
 const KEYS_OF: Record<string, string[]> = {
-  people: ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll'],
-  finance: ['finance.enabled'],
+  people: ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'],
+  finance: ['finance.enabled', 'purchase.enabled'],
   projects: ['pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm'],
 }
 
@@ -43,7 +43,7 @@ function bundle(release: CatalogRelease, n: number, app: string): BundleRevision
 
 function features(purchased: BundleRevision[]) {
   const release = releaseOf()
-  return compileEntitlements({ release, plan: plan(release, purchased), bundles: purchased, terms: null, quantities: { users: 3, storage_mb: 5120 } }).features
+  return compilePlanEntitlements({ release, plan: plan(release, purchased), bundles: purchased, terms: null, quantities: { users: 3, storage_mb: 5120 } }).features
 }
 
 describe('release 1 catalog composition (platform_v5)', () => {
@@ -70,7 +70,7 @@ describe('release 1 catalog composition (platform_v5)', () => {
   it('installs the whole release in every tenant while locking the unsold applications', () => {
     const release = releaseOf()
     const all = release.applications.flatMap(app => app.modules).sort()
-    expect(compileEntitlements({ release, plan: plan(release, []), bundles: [], terms: null, quantities: { users: 3, storage_mb: 5120 } }).modules).toEqual(all)
+    expect(compilePlanEntitlements({ release, plan: plan(release, []), bundles: [], terms: null, quantities: { users: 3, storage_mb: 5120 } }).modules).toEqual(all)
   })
 })
 
@@ -82,7 +82,7 @@ describe('release 1 entitlement boundaries', () => {
     // AI_LIMITS carries none of them and compiles: a plan is never asked for a derived value.
     expect(Object.keys(base.platform_limits).filter(k => AI_ENTITLEMENT_KEYS.includes(k))).toEqual([])
     const compile = (platform_limits: Record<string, number | null>, terms: unknown = null) =>
-      compileEntitlements({ release, plan: { ...base, platform_limits }, bundles: [], terms: terms as never, quantities: { users: 3, storage_mb: 5120 } })
+      compilePlanEntitlements({ release, plan: { ...base, platform_limits }, bundles: [], terms: terms as never, quantities: { users: 3, storage_mb: 5120 } })
     for (const key of AI_ENTITLEMENT_KEYS) {
       expect(() => compile({ ...AI_LIMITS, [key]: 5 }), key).toThrow(expect.objectContaining({ code: 'platform_limit_derived' }))
       expect(() => compile(AI_LIMITS, { limits: { [key]: 5 } }), key).toThrow(expect.objectContaining({ code: 'platform_limit_derived' }))
@@ -132,6 +132,14 @@ describe('release 1 entitlement boundaries', () => {
     for (const included of INCLUDED) expect(open[included], included).toBe(true)
   })
 
+  it('grants purchasing with the Finance bundle alone and keeps no purchase tier of its own', () => {
+    const release = releaseOf()
+    expect(features([])['purchase.enabled']).toBe(false)
+    expect(features([bundle(release, 3, 'finance')])['purchase.enabled']).toBe(true)
+    expect(release.applications.map(app => app.id)).not.toContain('purchase')
+    expect(release.applications.find(app => app.id === 'finance')?.modules).toContain('liwan_purchase')
+  })
+
   it('opens the Saudi integrations for a customer that buys nothing', () => {
     expect(features([])['integrations.enabled']).toBe(true)
   })
@@ -146,7 +154,7 @@ describe('release 1 entitlement boundaries', () => {
 
   it('refuses to grant the always-included core, which is installed but not sold, and the free Saudi integrations, which are no application', () => {
     const release = releaseOf()
-    const compile = (app: string) => compileEntitlements({ release, plan: plan(release, [bundle(release, 9, app)]), bundles: [bundle(release, 9, app)], terms: null, quantities: { users: 3, storage_mb: 5120 } })
+    const compile = (app: string) => compilePlanEntitlements({ release, plan: plan(release, [bundle(release, 9, app)]), bundles: [bundle(release, 9, app)], terms: null, quantities: { users: 3, storage_mb: 5120 } })
     expect(() => compile('core')).toThrow(expect.objectContaining({ code: 'app_not_selectable' }))
     expect(() => compile('integrations')).toThrow(expect.objectContaining({ code: 'unknown_app' }))
   })

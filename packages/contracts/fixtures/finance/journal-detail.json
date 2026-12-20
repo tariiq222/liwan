@@ -1,12 +1,32 @@
 {
   "active": true,
-  "code": "BRS",
+  "bank_acc_number": "2087411111",
+  "bank_name": "Original bank",
+  "check_manual_sequencing": null,
+  "check_next_number": null,
+  "code": "BNK1",
   "currency": "SAR",
   "default_account": {
     "id": 2,
-    "name": "500001 Sales Account"
+    "name": "101001 Bank"
   },
   "id": 1,
-  "name": "Branch sales",
-  "type": "sale"
+  "inbound_payment_methods": [
+    {
+      "code": "manual",
+      "id": 3,
+      "name": "Manual Payment",
+      "payment_account": null
+    }
+  ],
+  "name": "Bank",
+  "outbound_payment_methods": [
+    {
+      "code": "manual",
+      "id": 4,
+      "name": "Manual Payment",
+      "payment_account": null
+    }
+  ],
+  "type": "bank"
 }

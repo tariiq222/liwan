@@ -1,0 +1,34 @@
+{
+  "amount": 1000.0,
+  "blockers": [
+    {
+      "code": "withholding_setup_missing",
+      "details": {
+        "full_amount": null,
+        "invoice_ids": [
+          7423
+        ],
+        "lines": {},
+        "partner_ids": [],
+        "setup": [
+          "tax_active"
+        ]
+      }
+    }
+  ],
+  "currency": "SAR",
+  "net_amount": 850.0,
+  "withholding_lines": [
+    {
+      "amount": 150.0,
+      "base": 1000.0,
+      "currency": "SAR",
+      "kind": "D",
+      "stage": "estimated",
+      "tax": {
+        "id": 1,
+        "name": "15% WH R D"
+      }
+    }
+  ]
+}

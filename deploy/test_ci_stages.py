@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Execute the CI stage scripts against controlled process boundaries."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -861,13 +862,20 @@ class TestPublishWorkflow(unittest.TestCase):
     script = commands('publish')
     document = yaml.safe_load(workflow)
     jobs = document['jobs']
-    pushing = ('build-arm64', 'release')
+    pushing = ('build', 'release')
 
     def step(self, job, name):
         return next(step for step in self.jobs[job]['steps'] if step.get('name') == name)
 
     def function(self, name):
         return re.search(rf'(?ms)^{name}\(\) \{{\n(.*?)^\}}$', self.script).group(1)
+
+    def runs(self, job, **values):
+        """Whether the `if` of a job lets it run, for the given needs values (for example `needs.build.result='failure'`)."""
+        condition = re.sub(r'^\$\{\{|\}\}$', '', str(self.jobs[job]['if']).strip()).strip()
+        condition = condition.replace('!cancelled()', 'True').replace('&&', ' and ').replace('||', ' or ')
+        condition = re.sub(r'needs\.[\w.-]+', lambda name: repr(values.get(name.group().replace('.', '_').replace('-', '_'))), condition)
+        return bool(eval(condition, {'__builtins__': {}}))  # noqa: S307 - a boolean expression of literals from our own workflow
 
     def run_script(self, *args, **env):
         base = {'PATH': os.environ['PATH'], 'GITHUB_SHA': 'c' * 40, 'GITHUB_RUN_ID': '1', 'GITHUB_REPOSITORY': 'tariiq222/liwan',
@@ -896,10 +904,10 @@ class TestPublishWorkflow(unittest.TestCase):
         for name, job in self.jobs.items():
             self.assertTrue(name == 'plan' or 'plan' in job['needs'], name)  # every job waits for the guarded one
 
-    def test_runners_are_github_hosted_and_only_the_two_known_labels_exist(self):
+    def test_runners_are_github_hosted_and_x86_64_only(self):
         self.assertNotIn('self-hosted', self.workflow)
-        self.assertEqual({job['runs-on'] for job in self.jobs.values()}, {'ubuntu-24.04', 'ubuntu-24.04-arm'})
-        self.assertEqual([name for name, job in self.jobs.items() if job['runs-on'] == 'ubuntu-24.04-arm'], ['build-arm64'])
+        self.assertEqual({job['runs-on'] for job in self.jobs.values()}, {'ubuntu-24.04'})
+        self.assertNotIn('-arm', self.workflow)
 
     def test_the_token_can_write_packages_only_in_the_jobs_that_push(self):
         self.assertEqual(self.document['permissions'], {'contents': 'read'})
@@ -908,20 +916,39 @@ class TestPublishWorkflow(unittest.TestCase):
                 granted = job.get('permissions', self.document['permissions']).get('packages')
                 self.assertEqual(granted == 'write', name in self.pushing)
 
-    def test_the_only_build_job_is_the_arm64_one_and_no_amd64_is_built_or_required(self):
-        self.assertEqual([name for name, job in self.jobs.items() if 'build' in name], ['build-arm64'])
-        self.assertNotIn('amd64', self.workflow)
-        self.assertNotIn('PUBLISH_PLATFORM', self.workflow)  # the platform is the script's own constant
-        self.assertEqual(self.jobs['build-arm64']['runs-on'], 'ubuntu-24.04-arm')
-        self.assertEqual(self.jobs['build-arm64']['if'], "needs.plan.outputs.state == 'build'")
+    def test_the_one_build_job_is_native_and_shares_nothing(self):
+        build = self.jobs['build']
+        self.assertEqual([name for name in self.jobs if 'build' in name], ['build'])
+        self.assertNotIn('strategy', build)  # one platform, so no matrix of legs
+        self.assertNotIn('name', build)
+        self.assertEqual(build['if'], "needs.plan.outputs.state == 'build'")
+        self.assertNotIn('PUBLISH_PLATFORM', self.workflow)  # the platform is the script's, never an input
+        # No cache, artifact or job-level concurrency group: the registry tag is the only thing the jobs hand on.
+        for gone in ('actions/cache', 'upload-artifact', 'download-artifact', 'cache-from', 'cache-to'):
+            self.assertNotIn(gone, self.workflow)
+        for name, job in self.jobs.items():
+            self.assertNotIn('concurrency', job, name)
 
-    def test_the_release_job_runs_only_after_a_successful_arm64_build(self):
+    def test_the_release_job_runs_only_when_the_build_succeeded(self):
         release = self.jobs['release']
-        self.assertEqual(release['needs'], ['plan', 'build-arm64'])
-        self.assertIn("needs.plan.outputs.state == 'build'", release['if'])
-        self.assertIn("needs.build-arm64.result == 'success'", release['if'])
+        self.assertEqual(release['needs'], ['plan', 'build'])
+        self.assertIn('-t "$anchor:$GITHUB_SHA"', self.function('release'))  # the document is written under the commit tag
+        self.assertEqual(self.step('release', 'Publish the release document')['run'], 'deploy/ci/publish.sh release')
         self.assertNotIn('skipped', release['if'])  # a skipped build can never let the document be written
-        self.assertIn('-t "$anchor:$GITHUB_SHA"', self.function('merge'))  # the document is replaced under the same tag
+        for result in ('success', 'failure', 'cancelled', 'skipped'):
+            with self.subTest(build=result):
+                self.assertEqual(self.runs('release', needs_plan_outputs_state='build', needs_build_result=result),
+                                 result == 'success')
+        for state in ('published', 'build-failed', None):
+            self.assertFalse(self.runs('release', needs_plan_outputs_state=state, needs_build_result='success'), state)
+
+    def test_staging_is_told_only_for_a_published_document_or_a_finished_release(self):
+        for plan, state, release, told in (('success', 'published', 'skipped', True), ('success', 'build', 'success', True),
+                                           ('success', 'build', 'failure', False), ('success', 'build', 'skipped', False),
+                                           ('success', 'build', 'cancelled', False), ('failure', 'published', 'skipped', False)):
+            with self.subTest(plan=plan, state=state, release=release):
+                self.assertEqual(self.runs('notify-staging', needs_plan_result=plan, needs_plan_outputs_state=state,
+                                           needs_release_result=release), told)
 
     def test_only_a_release_tag_calls_a_hook_and_it_is_the_staging_one(self):
         staging = self.jobs['notify-staging']
@@ -985,7 +1012,7 @@ class TestPublishWorkflow(unittest.TestCase):
                 self.assertIn('release/19.0.X.Y.Z tags only', process.stderr)
 
     def test_every_command_that_touches_images_refuses_a_branch_ref(self):
-        for command in ('check', 'build', 'push', 'merge'):
+        for command in ('check', 'build', 'push', 'release'):
             with self.subTest(command=command):
                 process = self.run_script(command, GITHUB_REF='refs/heads/main')
                 self.assertEqual(process.returncode, 1)
@@ -995,22 +1022,22 @@ class TestPublishWorkflow(unittest.TestCase):
         condition = self.jobs['notify-staging']['if']
         self.assertIn("needs.plan.outputs.state == 'published'", condition)
         self.assertIn("needs.release.result == 'success'", condition)
-        for name in ('build-arm64', 'release'):
+        for name in ('build', 'release'):
             self.assertIn("needs.plan.outputs.state == 'build'", self.jobs[name]['if'])
         self.assertIn('state published', self.function('check'))
 
     def test_nothing_reaches_the_registry_before_the_scan(self):
         build = self.function('build')
-        self.assertIn('--load -t "$(arch_tag "$image")"', build)
+        self.assertIn('--load -t "$image:$GITHUB_SHA"', build)
         self.assertIn('LIWAN_IMAGE_PREBUILT=1 deploy/ci/image.sh', build)
         for forbidden in ('docker build ', 'push', 'imagetools create'):
             self.assertNotIn(forbidden, build)
         push = self.function('push')
         self.assertIn('docker push --quiet "$tag"', push)
         self.assertNotIn('image.sh', push)
-        steps = [step.get('name') for step in self.jobs['build-arm64']['steps']]
+        steps = [step.get('name') for step in self.jobs['build']['steps']]
         self.assertLess(steps.index('Build and scan the images'), steps.index('Push the images'))
-        scan = self.jobs['build-arm64']['steps'][steps.index('Build and scan the images')]
+        scan = self.jobs['build']['steps'][steps.index('Build and scan the images')]
         self.assertEqual(scan['env'], {'LIWAN_IMAGE_BLOCK_HIGH': '1'})
         daily = (ROOT / '.github/workflows/image-scan.yml').read_text()
         self.assertIn("\n  LIWAN_IMAGE_BLOCK_HIGH: '1'\n", daily)
@@ -1019,14 +1046,18 @@ class TestPublishWorkflow(unittest.TestCase):
         push = self.function('push')
         self.assertIn('digest="$(manifest_digest "$tag")"', push)
         self.assertIn('holds $digest, not the image this run pushed', push)
-        self.assertIn('--platforms "$work/platforms.json"', self.function('merge'))
+        self.assertIn('--platforms "$work/platforms.json"', self.function('release'))
 
     def test_the_release_document_is_a_scratch_image_with_exactly_one_file(self):
-        merge = self.function('merge')
-        self.assertIn("printf 'FROM scratch\\nCOPY release.json /release.json\\n'", merge)
-        self.assertIn('anchor="$(registry)/liwan-release"', merge)
-        self.assertIn('--platform "$PLATFORM" --provenance=false --push -t "$anchor:$GITHUB_SHA"', merge)
-        self.assertEqual(re.findall(r'(?m)^PLATFORM="([^"]+)"$', self.script), ['linux/arm64'])
+        release = self.function('release')
+        self.assertIn("printf 'FROM scratch\\nCOPY release.json /release.json\\n'", release)
+        self.assertIn('anchor="$(registry)/liwan-release"', release)
+        self.assertIn('--platform "$PLATFORM" --provenance=false --push -t "$anchor:$GITHUB_SHA"', release)
+        # One published platform, named once; the images and the carrier are built for it and nothing else.
+        self.assertEqual(re.findall(r'(?m)^PLATFORM=(.*)$', self.script), ['linux/amd64'])
+        for gone in ('PLATFORMS', 'PRIMARY_PLATFORM', 'DOCUMENT_PLATFORMS', 'arch_tag', 'build_platform', 'imagetools create',
+                     'PUBLISH_PLATFORM', 'arm64', 'aarch64'):
+            self.assertNotIn(gone, re.sub(r'(?m)^#.*$', '', self.script).replace('linux/amd64', ''), gone)
 
     def test_builds_are_native_never_emulated(self):
         for forbidden in ('qemu', 'binfmt'):
@@ -1053,13 +1084,15 @@ class TestPublishWorkflow(unittest.TestCase):
 
 
 class TestPublishScriptExecution(unittest.TestCase):
-    """Runs publish.sh check, push and merge against a stub docker and curl and a local git repository standing in for GitHub."""
+    """Runs publish.sh check, build, push and release against a stub docker and curl and a local git repository standing in for GitHub."""
     tag = 'refs/tags/release/19.0.1.0.0'
     docker_stub = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$STUB_LOG"
 case "$1 $2 $3" in
   "buildx imagetools inspect")
     ref="$4"
+    # STUB_MISSING_TAG: a glob of the image tags the registry does not hold.
+    if [ -n "${STUB_MISSING_TAG:-}" ] && [[ "$ref" == $STUB_MISSING_TAG ]]; then echo "ERROR: $ref: not found" >&2; exit 1; fi
     if [[ "$ref" == *liwan-release:* ]]; then
       case "${STUB_ANCHOR:-missing}" in
         missing) echo "ERROR: $ref: not found" >&2; exit 1 ;;
@@ -1069,7 +1102,14 @@ case "$1 $2 $3" in
       esac
     fi
     echo "{\"digest\":\"sha256:$(printf '%s' "$ref" | shasum -a 256 | cut -d' ' -f1)\"}"; exit 0 ;;
+  "image inspect --format")
+    tag="${@: -1}"
+    echo "${tag%:*}@sha256:$(printf '%s' "$tag" | shasum -a 256 | cut -d' ' -f1)"; exit 0 ;;
   "create "*)
+    [ -z "${STUB_CREATE_FAILS:-}" ] || { echo "ERROR: cannot create" >&2; exit 1; }
+    # STUB_CARRIER_PLATFORMS: the platforms the carrier image holds (a carrier published before the build moved to amd64 holds linux/arm64 alone).
+    platform=""; for arg in "$@"; do [ "${prev:-}" = --platform ] && platform="$arg"; prev="$arg"; done
+    case ",${STUB_CARRIER_PLATFORMS-linux/amd64}," in *",$platform,"*) ;; *) echo "ERROR: no matching manifest for $platform" >&2; exit 1 ;; esac
     # A local store: an image already in it is not refreshed by a buildx --push, only by a forced pull.
     registry="$STUB_DOCDIR"
     [ -f "$STUB_OUT/release.json" ] && registry="${STUB_AFTER_WRITE_DOCDIR:-$STUB_OUT}"
@@ -1077,10 +1117,16 @@ case "$1 $2 $3" in
     echo cid-1; exit 0 ;;
   "cp "*) tar -cf - -C "$STUB_LOCAL" release.json; exit 0 ;;
   "buildx build"*)
+    [ -z "${STUB_FAIL_BUILD:-}" ] || exit 1
     for arg in "$@"; do [ "${prev:-}" = --metadata-file ] && echo '{"containerimage.digest":"sha256:'$(printf '0%.0s' $(seq 64))'"}' > "$arg"; prev="$arg"; last="$arg"; done
     cp "$last/release.json" "$STUB_OUT/release.json"; exit 0 ;;
 esac
 exit 0
+"""
+    # The machine the build runs on: `uname -m` answers $STUB_MACHINE (an x86_64 runner unless a test says otherwise).
+    uname_stub = r"""#!/usr/bin/env bash
+if [ "$*" = -m ]; then echo "${STUB_MACHINE-x86_64}"; exit 0; fi
+exec /usr/bin/uname "$@"
 """
     curl_stub = r"""#!/usr/bin/env bash
 echo "curl $*" >> "$STUB_LOG"
@@ -1106,7 +1152,7 @@ esac
         cls.root, cls.bin, cls.out, cls.log = root, root / 'bin', root / 'out', root / 'log'
         cls.bin.mkdir()
         cls.out.mkdir()
-        for name, body in (('docker', cls.docker_stub), ('curl', cls.curl_stub)):
+        for name, body in (('docker', cls.docker_stub), ('curl', cls.curl_stub), ('uname', cls.uname_stub)):
             (cls.bin / name).write_text(body)
             (cls.bin / name).chmod(0o755)
         server = root / 'gh/o/r.git'
@@ -1191,16 +1237,16 @@ esac
     def written_document(self):
         return json.loads((self.out / 'release.json').read_text()) if (self.out / 'release.json').exists() else None
 
-    def accepted(self, document, required=('linux/arm64',)):
+    def accepted(self, document, required=('linux/amd64',)):
         return load_release_manifest().parse_release_document(json.dumps(document), self.main_sha, required)
 
-    def test_the_release_document_is_read_for_the_arm64_platform_it_was_built_for(self):
-        folder, _ = self.document('arm64-carrier', ['linux/arm64'])
+    def test_the_release_document_is_read_for_amd64_the_platform_of_the_carrier_image(self):
+        folder, _ = self.document('amd64-carrier', ['linux/amd64'])
         self.run_publish('check', self.tag, anchor='present', docs=folder)
         creates = [call for call in self.calls() if call.startswith('docker create ')]
         self.assertTrue(creates)
         for call in creates:
-            self.assertIn('--platform linux/arm64', call)
+            self.assertIn('--platform linux/amd64', call)
 
     def test_a_tag_without_a_document_is_built(self):
         self.assertEqual(self.run_publish('check', self.tag).returncode, 0)
@@ -1221,20 +1267,50 @@ esac
         self.run_publish('check', self.tag, anchor='unknown')
         self.assertEqual(self.outputs()['state'], 'build')
 
-    def test_a_tag_whose_document_covers_arm64_rebuilds_nothing(self):
-        for name, platforms in (('arm-only', ['linux/arm64']), ('both', ['linux/amd64', 'linux/arm64'])):
+    def test_an_existing_valid_document_that_records_amd64_is_final(self):
+        # A commit published for amd64 stays as it is, and so would a document covering both. A rerun rebuilds
+        # nothing, pushes nothing, writes nothing and still tells staging (state `published`).
+        for name, platforms in (('amd-only', ['linux/amd64']), ('both', ['linux/arm64', 'linux/amd64'])):
             folder, _ = self.document(name, platforms)
             with self.subTest(document=name):
                 self.run_publish('check', self.tag, anchor='present', docs=folder)
                 self.assertEqual(self.outputs(), {'state': 'published'})
-                self.run_publish('merge', self.tag, anchor='present', docs=folder)
-                self.assertFalse([call for call in self.calls() if call.startswith(('docker buildx build', 'docker buildx imagetools create'))])
-                self.assertIsNone(self.written_document())
+                for command in ('push', 'release'):
+                    process = self.run_publish(command, self.tag, anchor='present', docs=folder, STUB_CARRIER_PLATFORMS='linux/arm64,linux/amd64')
+                    self.assertEqual(process.returncode, 0, process.stderr)
+                    self.assertIn('already published and final', process.stdout)
+                    self.assertFalse([call for call in self.calls()
+                                      if call.startswith(('docker buildx build', 'docker buildx imagetools create', 'docker push'))])
+                    self.assertIsNone(self.written_document())
 
-    def test_a_tag_whose_document_lacks_arm64_is_built(self):
-        folder, _ = self.document('amd64-only', ['linux/amd64'])
-        self.run_publish('check', self.tag, anchor='present', docs=folder)
-        self.assertEqual(self.outputs(), {'state': 'build'})
+    def test_an_incomplete_or_invalid_document_is_not_final_and_is_built_again(self):
+        # A document that is not JSON (a write cut short) and one that is not valid for this commit are replaced.
+        garbage = self.root / 'garbage'
+        garbage.mkdir(exist_ok=True)
+        (garbage / 'release.json').write_text('{')
+        other, _ = self.document('other-commit', ['linux/amd64'])
+        document = json.loads((other / 'release.json').read_text())
+        document['commit'] = 'e' * 40
+        (other / 'release.json').write_text(json.dumps(document))
+        for name, folder in (('not json', garbage), ('another commit', other)):
+            with self.subTest(document=name):
+                process = self.run_publish('check', self.tag, anchor='present', docs=folder)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertEqual(self.outputs(), {'state': 'build'})
+
+    def test_a_document_that_cannot_be_read_from_the_registry_is_never_replaced(self):
+        # An unreadable document might be final: the run stops instead of treating it as absent. That includes the
+        # carrier published before the build moved to amd64, which holds linux/arm64 alone.
+        folder, _ = self.document('amd-only', ['linux/amd64'])
+        for name, env in (('create fails', {'STUB_CREATE_FAILS': '1'}), ('arm64-only carrier', {'STUB_CARRIER_PLATFORMS': 'linux/arm64'})):
+            for command in ('check', 'push', 'release'):
+                with self.subTest(case=name, command=command):
+                    process = self.run_publish(command, self.tag, anchor='present', docs=folder, **env)
+                    self.assertEqual(process.returncode, 1)
+                    self.assertIn('a document that may be final is not replaced', process.stderr)
+                    self.assertEqual(self.outputs(), {})
+                    self.assertFalse([call for call in self.calls()
+                                      if call.startswith(('docker buildx build', 'docker push'))])
 
     def test_a_tag_whose_commit_is_not_in_main_is_refused(self):
         process = self.run_publish('check', self.tag, sha=self.other_sha)
@@ -1301,40 +1377,59 @@ esac
         self.assertIn('is green', process.stdout)
         self.assertEqual(self.outputs(), {'state': 'build'})
 
-    def test_merge_reads_only_arm64_tags_and_writes_a_document_listing_exactly_arm64(self):
-        process = self.run_publish('merge', self.tag)
+    def tag_digest(self, image):
+        """The digest the docker stub answers for the commit tag of an image."""
+        return 'sha256:' + hashlib.sha256(f'{image}:{self.main_sha}'.encode()).hexdigest()
+
+    def test_release_reads_the_commit_tag_of_every_image_and_writes_a_document_for_amd64(self):
+        process = self.run_publish('release', self.tag)
         self.assertEqual(process.returncode, 0, process.stderr)
-        tags = [call.split()[4] for call in self.calls() if call.startswith('docker buildx imagetools inspect') and 'liwan-release' not in call]
-        self.assertEqual(len(tags), len(self.builds))
-        self.assertTrue(all(tag.endswith(f'{self.main_sha}-arm64') for tag in tags), tags)
+        read = [call.split()[4] for call in self.calls() if call.startswith('docker buildx imagetools inspect') and 'liwan-release' not in call]
+        self.assertEqual(sorted(read), sorted(f'{image}:{self.main_sha}' for image, *_ in self.builds))
+        self.assertFalse([call for call in self.calls() if call.startswith('docker buildx imagetools create')])  # no index to join
         written = self.written_document()
-        for platforms in written['platforms'].values():
-            self.assertEqual(sorted(platforms), ['linux/arm64'])
+        for image, reference, *_ in self.builds:
+            self.assertEqual(written['platforms'][reference], {'linux/amd64': self.tag_digest(image)})
+            self.assertEqual(written['images'][reference], f'{image}@{self.tag_digest(image)}')
         carrier = [call for call in self.calls() if call.startswith('docker buildx build') and f'liwan-release:{self.main_sha}' in call]
         self.assertEqual(len(carrier), 1)
-        self.assertIn('--platform linux/arm64 ', carrier[0])
-        self.assertNotIn('amd64', ' '.join(self.calls()))
+        self.assertIn('--platform linux/amd64 ', carrier[0])
 
-    def test_the_document_merge_writes_is_accepted_by_the_release_reader_for_arm64(self):
-        self.assertEqual(self.run_publish('merge', self.tag).returncode, 0)
+    def test_the_document_release_writes_is_accepted_by_an_amd64_host_and_refused_by_an_arm64_one(self):
+        self.assertEqual(self.run_publish('release', self.tag).returncode, 0)
         document = self.written_document()
-        self.assertEqual(self.accepted(document)['commit'], self.main_sha)
+        self.assertEqual(self.accepted(document, ('linux/amd64',))['commit'], self.main_sha)
+        with self.assertRaisesRegex(ValueError, r'no linux/arm64 image \(it covers linux/amd64\)'):
+            self.accepted(document, ('linux/arm64',))
 
-    def test_a_document_that_also_lists_amd64_is_still_accepted(self):
+    def test_a_document_that_covers_both_platforms_is_still_accepted_by_either_host(self):
         folder, _ = self.document('both', ['linux/amd64', 'linux/arm64'])
         document = json.loads((folder / 'release.json').read_text())
-        self.assertEqual(self.accepted(document)['commit'], self.main_sha)
-        self.assertEqual(self.accepted(document, ('linux/amd64', 'linux/arm64'))['commit'], self.main_sha)
+        for required in (('linux/amd64',), ('linux/arm64',), ('linux/amd64', 'linux/arm64')):
+            self.assertEqual(self.accepted(document, required)['commit'], self.main_sha)
 
-    def test_merge_replaces_an_amd64_only_document_of_the_commit_with_an_arm64_one(self):
-        folder, _ = self.document('amd64-only', ['linux/amd64'])
-        process = self.run_publish('merge', self.tag, anchor='present', docs=folder)
+    def test_release_without_the_tag_of_an_image_writes_nothing(self):
+        last_image = self.builds[-1][0]
+        for pattern in ('*/liwan-*:*', f'*{last_image.rsplit("/", 1)[1]}:*'):  # every image, or only the last one
+            with self.subTest(pattern=pattern):
+                process = self.run_publish('release', self.tag, STUB_MISSING_TAG=pattern)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('is not in the registry: the build did not push it, so no release document is written', process.stderr)
+                self.assertIsNone(self.written_document())
+                # Nothing is created before every tag is known: no carrier image.
+                self.assertFalse([call for call in self.calls() if call.startswith('docker buildx build')])
+
+    def test_release_replaces_an_invalid_document(self):
+        folder = self.root / 'garbage'
+        folder.mkdir(exist_ok=True)
+        (folder / 'release.json').write_text('{')  # a write cut short
+        process = self.run_publish('release', self.tag, anchor='present', docs=folder)
         self.assertEqual(process.returncode, 0, process.stderr)
         for platforms in self.written_document()['platforms'].values():
-            self.assertEqual(sorted(platforms), ['linux/arm64'])
+            self.assertEqual(sorted(platforms), ['linux/amd64'])
 
-    def test_merge_refuses_a_registry_answer_it_cannot_read(self):
-        process = self.run_publish('merge', self.tag, anchor='denied')
+    def test_release_refuses_a_registry_answer_it_cannot_read(self):
+        process = self.run_publish('release', self.tag, anchor='denied')
         self.assertEqual(process.returncode, 1)
         self.assertIsNone(self.written_document())
 
@@ -1349,28 +1444,44 @@ esac
             with self.subTest(tag=tag):
                 self.assertEqual(self.run_publish('check', f'refs/tags/{tag}').returncode, 0)
 
-    def test_push_does_nothing_when_the_document_already_covers_arm64(self):
-        for name, platforms in (('arm-only', ['linux/arm64']), ('both', ['linux/amd64', 'linux/arm64'])):
-            folder, _ = self.document(name, platforms)
-            with self.subTest(document=name):
-                process = self.run_publish('push', self.tag, anchor='present', docs=folder)
-                self.assertEqual(process.returncode, 0, process.stderr)
-                self.assertIn('already covers', process.stdout)
-                self.assertFalse([call for call in self.calls() if call.startswith(('docker push', 'docker image inspect'))])
+    def test_push_sends_the_commit_tag_of_every_image(self):
+        process = self.run_publish('push', self.tag)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        pushed = [call.split()[-1] for call in self.calls() if call.startswith('docker push')]
+        self.assertEqual(sorted(pushed), sorted(f'{image}:{self.main_sha}' for image, *_ in self.builds))
 
-    def test_push_goes_on_when_the_document_lacks_arm64_or_does_not_exist(self):
-        amd64_only, _ = self.document('amd64-only', ['linux/amd64'])
-        for anchor, folder in (('present', amd64_only), ('missing', None)):
+    def test_build_makes_the_amd64_image_under_the_commit_tag(self):
+        process = self.run_publish('build', self.tag, STUB_FAIL_BUILD='1')  # stops at the first build
+        self.assertEqual(process.returncode, 1)
+        builds = [call for call in self.calls() if call.startswith('docker buildx build')]
+        self.assertEqual(len(builds), 1)
+        self.assertIn('--platform linux/amd64 ', builds[0])
+        self.assertIn(f' -t {self.builds[0][0]}:{self.main_sha} ', builds[0])
+
+    def test_a_machine_that_is_not_x86_64_is_refused_before_anything_is_touched(self):
+        for machine in ('aarch64', 'arm64', 'riscv64', 'i686', 'armv7l', 'ppc64le', ''):
+            for command in ('build', 'push'):
+                with self.subTest(machine=machine, command=command):
+                    process = self.run_publish(command, self.tag, STUB_MACHINE=machine)
+                    self.assertEqual(process.returncode, 1)
+                    self.assertIn(f'cannot build on a {machine} machine', process.stderr)
+                    self.assertFalse(self.calls())
+
+    def test_push_goes_on_when_the_document_is_not_final_or_does_not_exist(self):
+        garbage = self.root / 'garbage'
+        garbage.mkdir(exist_ok=True)
+        (garbage / 'release.json').write_text('{')
+        for anchor, folder in (('present', garbage), ('missing', None)):
             with self.subTest(anchor=anchor):
                 self.run_publish('push', self.tag, anchor=anchor, docs=folder)
                 self.assertTrue([call for call in self.calls() if call.startswith('docker push')])
 
     def test_a_document_another_run_replaced_during_the_write_fails_loudly(self):
-        older, _ = self.document('amd64-only', ['linux/amd64'])
-        process = self.run_publish('merge', self.tag, STUB_AFTER_WRITE_DOCDIR=str(older))
+        other, _ = self.document('replacement', ['linux/arm64'])  # a document that does not hold the digests this run wrote
+        process = self.run_publish('release', self.tag, STUB_AFTER_WRITE_DOCDIR=str(other))
         self.assertEqual(process.returncode, 1)
         self.assertIn('another run replaced the document', process.stderr)
-        self.assertEqual(self.run_publish('merge', self.tag).returncode, 0)
+        self.assertEqual(self.run_publish('release', self.tag).returncode, 0)
 
     def test_every_package_is_checked_before_anything_is_pushed_and_only_private_passes(self):
         self.assertEqual(self.run_publish('check', self.tag).returncode, 0)
@@ -1380,7 +1491,7 @@ esac
         self.assertTrue(all(call.split()[-1].startswith('https://api.github.com/users/tariiq222/packages/container/')
                             for call in self.calls() if call.startswith('curl') and '/packages/container/' in call))
         for mode in ('public', 'internal', 'missing', 'forbidden', 'empty'):  # 404 and 403 and a network error exit non-zero
-            for command in ('check', 'merge', 'push'):
+            for command in ('check', 'release', 'push'):
                 with self.subTest(mode=mode, command=command):
                     process = self.run_publish(command, self.tag, STUB_VISIBILITY=mode, STUB_ONLY_PACKAGE='liwan-release'
                                                if mode == 'empty' else 'liwan-odoo')

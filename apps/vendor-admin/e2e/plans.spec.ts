@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { expectNoSecondH1, fitsWidth, login, mobileRows, open, rows } from './commercial-helpers'
+import { expectNoSecondH1, fitsWidth, hydrated, login, mobileRows, open, rows } from './commercial-helpers'
 test.beforeEach(async ({ page }) => { await login(page) })
 
 test('the list is the list template with rows and the create button', async ({ page }) => {
@@ -36,6 +36,8 @@ test('a validated plan can be edited, with a notice that saving returns it to dr
  await page.route(`**/api/vendor/v1/commercial/plans/${draft.id}`, route => route.fulfill({ json: { ...draft, status: 'validated' } }))
  await open(page, `/plans/${draft.id}`)
  const edit = page.locator('[data-slot="page-header"] a[href*="/edit"]'); await expect(edit).toBeVisible()
+ // Before hydration the link is a full page load: the server would fetch the plan and the route above would not apply.
+ await hydrated(page)
  await edit.click(); await expect(page).toHaveURL(/\/edit/)
  await expect(page.getByTestId('plan-form')).toBeVisible(); await expect(page.getByText('حفظ التعديل يعيده إلى مسودة')).toBeVisible()
 })

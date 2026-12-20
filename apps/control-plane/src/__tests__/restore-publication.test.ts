@@ -44,7 +44,7 @@ describe.skipIf(!url)('durable publication (live PG, physical observation seam)'
     await migrate(pool)
     root = await realpath(await mkdtemp(join(tmpdir(), 'liwan-restore-commercial-')))
     runtime = { schemaVersion: 1, projectName: 'liwan-restore-commercial-'+randomUUID().slice(0,8), composeFile: join(root,'compose.yml'), envFile: join(root,'env'), stateDir: root, domainSuffix: 'restore.invalid' }
-    await vendorAccount(pool, ['customer_success', 'operations'], 7)
+    await vendorAccount(pool, ['sales_manager', 'operations'], 7)
   })
   afterAll(async () => { await pool.end(); if (root) await rm(root, { recursive: true, force: true }) })
 
@@ -185,11 +185,11 @@ describe.skipIf(!url)('durable publication (live PG, physical observation seam)'
   it('revocation between queue and dispatch prevents publication', async () => {
     const f = await fixture(false)
     await requestRestorePublication(pool,runtime,actor,f.tenant,f.approval,'Restore confirmed')
-    await replaceRoles(pool,7,['customer_success'])
+    await replaceRoles(pool,7,['sales_manager'])
     try {
       await dispatchRestorePublication(pool,runtime,{observe:f.observe})
       expect(await restorePublication(pool,f.tenant,f.approval)).toMatchObject({status:'needs_intervention'})
-    } finally { await replaceRoles(pool,7,['customer_success','operations']) }
+    } finally { await replaceRoles(pool,7,['sales_manager','operations']) }
   })
   it('changed physical observation stays closed with safe error, no automatic requeue', async () => {
     const f = await fixture(false)

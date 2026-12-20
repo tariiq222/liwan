@@ -526,13 +526,13 @@ class TestDownPayments(SalesFinanceCase):
         self.post_invoice(newest['id'])
         self.assertEqual((invoice.state, invoice.amount_total, invoice.amount_residual), ('posted', 0.01, 0.01))
 
-    def test_an_undelivered_100_good_has_no_final_invoice_even_when_the_deposit_covers_it(self):
-        """A good invoiced on delivery is not invoiced because its deposit was paid: the quantity is what allows it."""
-        goods = self.env['product.template'].create({
-            'name': 'Good invoiced on delivery', 'type': 'consu', 'list_price': 100.0, 'invoice_policy': 'delivery',
+    def test_an_undelivered_100_service_has_no_final_invoice_even_when_the_deposit_covers_it(self):
+        """A service invoiced on delivery is not invoiced because its deposit was paid: the quantity is what allows it."""
+        service = self.env['product.template'].create({
+            'name': 'Service invoiced on delivery', 'type': 'service', 'list_price': 100.0, 'invoice_policy': 'delivery',
             'taxes_id': [Command.clear()],
         })
-        order = self.confirmed(lines=[self.line(goods, 1)])
+        order = self.confirmed(lines=[self.line(service, 1)])
         deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
         self.post_invoice(deposit)
         refused = self.pay(self.biller, order, {'method': 'order'}, expect=422)

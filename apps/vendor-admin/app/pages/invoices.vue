@@ -1,4 +1,4 @@
 <script setup lang="ts">
-definePageMeta({ capability: 'vendor.billing.manage' })
+definePageMeta({ capability: 'vendor.invoices.read' })
 </script>
 <template><NuxtPage /></template>

@@ -1,5 +1,7 @@
 # PMO phase 5: earned value (EVM)
 
+> Status (2026-12-19): implemented on `main` — earned-value math is in `odoo-addons/liwan_pmo/models/project_evm_math.py`. The body below is the original plan.
+
 Part of the [PMO PMI gaps master plan](2026-10-15-pmo-pmi-gaps-master.md). Owner decision 2026-10-29 (issue #24): phase 5 is in Launch 1. Branch `codex/pmo-evm`, stacked on `codex/pmo-baselines` (phase 4).
 
 ## Goal

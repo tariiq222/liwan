@@ -15,6 +15,7 @@
       "catalog": "Liwan applications",
       "operations": "Operations",
       "releases": "Application releases",
+      "leads": "Leads",
       "invoices": "Invoices",
       "billing-settings": "Billing settings",
       "ai-billing-settings": "AI billing",
@@ -37,7 +38,7 @@
       "dark": "Dark",
       "roles": {
         "owner": "Platform owner",
-        "customer_success": "Customer success",
+        "sales_manager": "Sales manager",
         "finance": "Finance",
         "product": "Product",
         "operations": "Technical operations",

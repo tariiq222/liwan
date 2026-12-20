@@ -8,21 +8,21 @@ const product: Product = {
   company: null, active: true, taxes: [{ id: 11, name: 'VAT', amount: 15 }],
 }
 const image: ProductImage = { name: 'a.png', mimetype: 'image/png', data: 'AAAA' }
-const saved = (): ProductDraft => ({ name: product.name, type: product.type, description: product.description ?? '', price: product.list_price, taxId: null, image: { kind: 'keep' } })
+const saved = (): ProductDraft => ({ name: product.name, type: product.type, description: product.description ?? '', price: product.list_price, taxId: null, image: { kind: 'keep' }, trackInventory: null, invoicePolicy: null })
 const both = { manage: true, prices: true }
 const manager = { manage: true, prices: false }
 const pricer = { manage: false, prices: true }
 
 describe('productCreateBody', () => {
   it('sends the typed definition, the price only to a holder of the price right, and a single tax as [id]', () => {
-    const draft: ProductDraft = { name: '  شاي  ', type: 'goods', description: '  ', price: 22, taxId: 11, image: { kind: 'set', image } }
+    const draft: ProductDraft = { name: '  شاي  ', type: 'goods', description: '  ', price: 22, taxId: 11, image: { kind: 'set', image }, trackInventory: null, invoicePolicy: null }
     expect(productCreateBody(draft, both)).toEqual({ name: 'شاي', type: 'goods', list_price: 22, taxes: [11], image })
     expect(productCreateBody(draft, manager)).toEqual({ name: 'شاي', type: 'goods', taxes: [11], image })
   })
 
   it('leaves out an empty price, description, tax and image', () => {
-    expect(productCreateBody({ name: 'x', type: 'service', description: '', price: null, taxId: null, image: { kind: 'keep' } }, both)).toEqual({ name: 'x', type: 'service' })
-    expect(productCreateBody({ name: 'x', type: 'service', description: 'd', price: 0, taxId: null, image: { kind: 'remove' } }, both)).toEqual({ name: 'x', type: 'service', list_price: 0, description: 'd' })
+    expect(productCreateBody({ name: 'x', type: 'service', description: '', price: null, taxId: null, image: { kind: 'keep' }, trackInventory: null, invoicePolicy: null }, both)).toEqual({ name: 'x', type: 'service' })
+    expect(productCreateBody({ name: 'x', type: 'service', description: 'd', price: 0, taxId: null, image: { kind: 'remove' }, trackInventory: null, invoicePolicy: null }, both)).toEqual({ name: 'x', type: 'service', list_price: 0, description: 'd' })
   })
 })
 
@@ -59,5 +59,50 @@ describe('productPatchBody', () => {
 
   it('does not send the price when it is emptied', () => {
     expect(productPatchBody(product, { ...saved(), price: null }, both)).toEqual({})
+  })
+})
+
+describe('track_inventory', () => {
+  const goods: Product = { ...product, type: 'goods', track_inventory: false }
+  const tracked = (trackInventory: boolean | null): ProductDraft => ({ ...saved(), type: 'goods', trackInventory })
+
+  it('sends the switch on create only when it is turned on', () => {
+    expect(productCreateBody({ ...tracked(true), name: 'x' }, both)).toMatchObject({ track_inventory: true })
+    expect(productCreateBody({ ...tracked(false), name: 'x' }, both)).not.toHaveProperty('track_inventory')
+    expect(productCreateBody({ ...tracked(null), name: 'x' }, both)).not.toHaveProperty('track_inventory')
+  })
+
+  it('sends it on edit only when it differs from the saved product, and never when the form does not offer it', () => {
+    expect(productPatchBody(goods, tracked(true), manager)).toEqual({ track_inventory: true })
+    expect(productPatchBody(goods, tracked(false), manager)).toEqual({})
+    expect(productPatchBody({ ...goods, track_inventory: true }, tracked(false), manager)).toEqual({ track_inventory: false })
+    expect(productPatchBody(goods, tracked(null), manager)).toEqual({})
+  })
+
+  it('never sends it for a holder of the price right alone', () => {
+    expect(productPatchBody(goods, tracked(true), pricer)).toEqual({})
+  })
+})
+
+describe('invoice_policy', () => {
+  const goods: Product = { ...product, type: 'goods', invoice_policy: 'ordered' }
+  const policy = (invoicePolicy: ProductDraft['invoicePolicy']): ProductDraft => ({ ...saved(), type: 'goods', invoicePolicy })
+
+  it('sends the policy the form shows when a service becomes goods, so the server does not give it the default instead', () => {
+    const service: Product = { ...product, type: 'service', invoice_policy: 'ordered' }
+    expect(productPatchBody(service, policy('ordered'), manager)).toEqual({ type: 'goods', invoice_policy: 'ordered' })
+    expect(productPatchBody(service, policy('delivered'), manager)).toEqual({ type: 'goods', invoice_policy: 'delivered' })
+    expect(productPatchBody(service, policy(null), manager)).toEqual({ type: 'goods' })
+  })
+
+  it('sends it on edit only when it differs from the saved product, and never when the form does not offer it', () => {
+    expect(productPatchBody(goods, policy('delivered'), manager)).toEqual({ invoice_policy: 'delivered' })
+    expect(productPatchBody(goods, policy('ordered'), manager)).toEqual({})
+    expect(productPatchBody({ ...goods, invoice_policy: 'delivered' }, policy('ordered'), manager)).toEqual({ invoice_policy: 'ordered' })
+    expect(productPatchBody(goods, policy(null), manager)).toEqual({})
+  })
+
+  it('never sends it for a holder of the price right alone', () => {
+    expect(productPatchBody(goods, policy('delivered'), pricer)).toEqual({})
   })
 })

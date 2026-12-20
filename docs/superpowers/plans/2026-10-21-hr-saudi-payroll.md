@@ -1,5 +1,7 @@
 # HR Saudi Payroll Implementation Plan
 
+> Status (2026-12-19): implemented on `main` — the payroll models in `odoo-addons/liwan_hr`, the `liwan_hr_finance` bridge and the HR payroll web area are all present. Open release gates are tracked in [docs/WORKSPACE.md](../../WORKSPACE.md). The deployment artifacts this plan names (`deploy/provision.sh`, `deploy/catalog/solutions/platform_v4.json`) were later removed; those references are historical.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A payroll officer runs the Saudi payroll month in LiwanOS (inputs, compute, review, approve), the accountant posts it to accounting, exports the bank salary file, records the payment and exports the WPS file, with GOSI, end of service and self-service payslips, and no spreadsheet in between.

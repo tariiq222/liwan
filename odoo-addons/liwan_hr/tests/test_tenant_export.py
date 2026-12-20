@@ -28,6 +28,12 @@ KEYS = (
     'hr_leave_settings',
     'hr_shift_settings',
     'hr_warning_settings',
+    'hr_expense_categories',
+    'hr_expense_settings',
+    'hr_expense_claims',
+    'hr_expense_lines',
+    'hr_custody',
+    'hr_custody_returns',
 )
 FORBIDDEN_PAYROLL_MODELS = frozenset({
     *COMPENSATION_MODELS,

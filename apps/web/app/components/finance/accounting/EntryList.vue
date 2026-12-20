@@ -6,6 +6,7 @@ import { useFinanceEntryList, useFinanceGeneralJournals } from '@/composables/fi
 import { useRouteListFilters } from '@/composables/useRouteListFilters'
 import Money from '../invoices/Money.vue'
 import { listReturnTo, useListLocation } from '../invoices/listLocation'
+import { FINANCE_SCHEDULE_FILTERS, scheduleStatusBadge } from '../schedule/scheduleModel'
 import { ENTRY_PAGE_SIZE, ENTRY_STATES, entryActiveFilterCount, entryFiltersFromQuery, entryListParams } from './entryListParams'
 import { ENTRIES_PATH, entryRecordPath, entryTitle } from './entryPaths'
 import { ENTRY_STATE_TONE } from './entryTones'
@@ -37,15 +38,19 @@ const stateItems = computed(() => [
   { value: 'all', label: t('financeAccounting.filters.allStates') },
   ...ENTRY_STATES.map(state => ({ value: state, label: t(`financeAccounting.states.${state}`) })),
 ])
+const scheduleItems = computed(() => [
+  { value: 'all', label: t('finance.recurring.filters.all') },
+  ...FINANCE_SCHEDULE_FILTERS.map(value => ({ value, label: t(`finance.recurring.filters.${value}`) })),
+])
 const journalItems = computed(() => [
   { value: 'all', label: t('financeAccounting.filters.allJournals') },
   ...(journals.data.value?.items ?? []).map(journal => ({ value: String(journal.id), label: journal.name })),
 ])
 function clearFilters() {
   search.value = ''
-  void update({ q: undefined, state: undefined, journal_id: undefined, date_from: undefined, date_to: undefined, page: undefined })
+  void update({ q: undefined, state: undefined, schedule: undefined, journal_id: undefined, date_from: undefined, date_to: undefined, page: undefined })
 }
-function setChoice(key: 'state' | 'journal_id', value: unknown) {
+function setChoice(key: 'state' | 'schedule' | 'journal_id', value: unknown) {
   void update({ [key]: value === 'all' ? undefined : String(value), page: undefined })
 }
 function setDate(key: 'date_from' | 'date_to', value: string | null) {
@@ -70,7 +75,7 @@ const label = (entry: JournalEntry) => entryTitle(entry, t('financeAccounting.dr
   <SharedForbiddenState v-if="!allowed" :description="t('financeAccounting.forbidden')" />
   <SharedListCard v-else>
     <template #filters>
-      <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="!!filters.state || !!filters.journalId || !!filters.dateFrom || !!filters.dateTo" :disabled="!hydrated" @clear="clearFilters">
+      <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="!!filters.state || !!filters.schedule || !!filters.journalId || !!filters.dateFrom || !!filters.dateTo" :disabled="!hydrated" @clear="clearFilters">
         <template #search>
           <form @submit.prevent="update({ q: search.trim() || undefined, page: undefined })">
             <UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('financeAccounting.filters.search')" :aria-label="t('financeAccounting.filters.search')" :disabled="!hydrated" />
@@ -78,6 +83,9 @@ const label = (entry: JournalEntry) => entryTitle(entry, t('financeAccounting.dr
         </template>
         <SharedFilterField :label="t('financeAccounting.filters.state')" for="finance-entry-filter-state">
           <USelect id="finance-entry-filter-state" class="w-full md:w-44" :model-value="filters.state ?? 'all'" :items="stateItems" :disabled="!hydrated" @update:model-value="setChoice('state', $event)" />
+        </SharedFilterField>
+        <SharedFilterField :label="t('finance.recurring.filters.label')" for="finance-entry-filter-schedule">
+          <USelect id="finance-entry-filter-schedule" class="w-full md:w-44" :model-value="filters.schedule ?? 'all'" :items="scheduleItems" :disabled="!hydrated" data-testid="finance-entry-filter-schedule" @update:model-value="setChoice('schedule', $event)" />
         </SharedFilterField>
         <SharedFilterField :label="t('financeAccounting.filters.journal')" for="finance-entry-filter-journal">
           <USelect id="finance-entry-filter-journal" class="w-full md:w-56" :model-value="filters.journalId ? String(filters.journalId) : 'all'" :items="journalItems" :disabled="!hydrated" @update:model-value="setChoice('journal_id', $event)" />
@@ -102,12 +110,20 @@ const label = (entry: JournalEntry) => entryTitle(entry, t('financeAccounting.dr
           <template #journal-cell="{ row }">{{ row.original.journal.name }}</template>
           <template #ref-cell="{ row }">{{ row.original.ref || dash }}</template>
           <template #amount_total-cell="{ row }"><Money :amount="row.original.amount_total" :currency="row.original.currency" /></template>
-          <template #state-cell="{ row }"><SharedStatusBadge size="sm" :tone="ENTRY_STATE_TONE[row.original.state]" :label="t(`financeAccounting.states.${row.original.state}`)" /></template>
+          <template #state-cell="{ row }">
+            <span class="flex flex-wrap items-center gap-1">
+              <SharedStatusBadge size="sm" :tone="ENTRY_STATE_TONE[row.original.state]" :label="t(`financeAccounting.states.${row.original.state}`)" />
+              <SharedStatusBadge v-if="scheduleStatusBadge(row.original.schedule)" size="sm" :tone="scheduleStatusBadge(row.original.schedule)!.tone" :label="t(scheduleStatusBadge(row.original.schedule)!.labelKey)" :data-testid="`finance-entry-schedule-chip-${row.original.id}`" />
+            </span>
+          </template>
           <template #mobile-row="{ row }">
             <NuxtLink :to="recordTo(row)" class="flex min-w-0 flex-col gap-2">
               <span class="flex items-center justify-between gap-2">
                 <span class="min-w-0 truncate font-semibold text-highlighted"><bdi>{{ label(row) }}</bdi></span>
-                <SharedStatusBadge size="sm" :tone="ENTRY_STATE_TONE[row.state]" :label="t(`financeAccounting.states.${row.state}`)" />
+                <span class="flex shrink-0 items-center gap-1">
+                  <SharedStatusBadge v-if="scheduleStatusBadge(row.schedule)" size="sm" :tone="scheduleStatusBadge(row.schedule)!.tone" :label="t(scheduleStatusBadge(row.schedule)!.labelKey)" />
+                  <SharedStatusBadge size="sm" :tone="ENTRY_STATE_TONE[row.state]" :label="t(`financeAccounting.states.${row.state}`)" />
+                </span>
               </span>
               <span class="truncate text-sm text-muted">{{ row.journal.name }} · <bdi class="tabular-nums">{{ row.date }}</bdi></span>
               <span class="flex items-center justify-between gap-2 text-sm">

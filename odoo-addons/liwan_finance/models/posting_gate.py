@@ -113,15 +113,16 @@ def zatca_blocks_posting(move):
 def refusal(error, *, day=None, journal=None, has_tax=False, move=None, company=None):
     """The ApiError for an Odoo UserError/ValidationError.
 
-    The gate's own refusal keeps its code and field. Else ``period_locked`` when a lock date covers ``day`` for
+    The gate's own refusal keeps its code, its field and its details (only the text of a refusal without details goes
+    to ``details.detail``: the message already carries it), so a route answers a refusal exactly as its contract and
+    its preview describe it. Else ``period_locked`` when a lock date covers ``day`` for
     ``journal`` (``company`` is then required), ``zatca_not_onboarded`` when ``move`` cannot post because its sales
     journal is not ZATCA-onboarded (other errors may be listed in ``details.detail``), else ``invalid``.
     The original Odoo text is kept in ``details.detail``.
     """
     detail = {'detail': str(error)}
     if isinstance(error, PostingRefused):
-        details = {**detail, **error.details} if error.details else detail
-        return ApiError(422, error.code, str(error), field=error.field, details=details)
+        return ApiError(422, error.code, str(error), field=error.field, details=error.details or detail)
     if is_period_locked(day, journal, has_tax, company=company):
         return period_locked(details=detail)
     if move and zatca_blocks_posting(move):

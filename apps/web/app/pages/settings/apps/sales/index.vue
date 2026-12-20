@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SalesDeliveryCard from '@/components/sales/settings/SalesDeliveryCard.vue'
 import SalesInvoicingCard from '@/components/sales/settings/SalesInvoicingCard.vue'
 import SalesOpportunityCard from '@/components/sales/settings/SalesOpportunityCard.vue'
 import SalesPaymentCard from '@/components/sales/settings/SalesPaymentCard.vue'
@@ -41,6 +42,7 @@ async function reloadSettings() {
           <SalesQuotationsCard v-if="shows('quotations')" :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <SalesInvoicingCard v-if="shows('invoicing') && settings.data.value.invoice_down_payment !== undefined" :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <SalesOpportunityCard v-if="shows('opportunity') && settings.data.value.opportunity_win !== undefined" :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
+          <SalesDeliveryCard v-if="shows('delivery') && settings.data.value.delivery_mode !== undefined" :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
           <SalesPaymentCard v-if="shows('payments') && settings.data.value.payment_to_confirm !== undefined" :settings="settings.data.value" :can-edit="settings.data.value.can_manage" :reload-settings="reloadSettings" />
         </template>
       </SharedPageState>

@@ -5,6 +5,7 @@ import {
   FinanceInvoiceDetailSchema,
   FinanceInvoiceListSchema,
   FinanceInvoicePostSchema,
+  FinanceInvoiceTaxPreviewSchema,
   FinancePartnerListSchema,
   FinanceZatcaSubmissionSchema,
   type FinanceCreditNoteCreate,
@@ -13,14 +14,18 @@ import {
   type FinanceInvoiceDetail,
   type FinanceInvoicePatch,
   type FinanceInvoicePost,
+  type FinanceInvoiceTaxPreviewRequest,
 } from '@liwan/contracts'
 import type { InvoiceListParams } from '@/components/finance/invoices/invoiceListParams'
+import { financeSetupScopeToken } from './financeFiscalSetup'
+import { useFinanceSetupScope } from './useFinanceSetup'
 
 export const financeInvoiceKeys = {
   all: ['finance', 'invoices'] as const,
   list: (params: InvoiceListParams) => ['finance', 'invoices', 'list', params] as const,
   record: (id: number) => ['finance', 'invoices', 'record', id] as const,
   partners: (kind: PartnerPickerKind, q: string) => ['finance', 'partners', 'picker', kind, q] as const,
+  taxPreview: (scope: string, body: FinanceInvoiceTaxPreviewRequest | null) => ['finance', 'invoices', 'tax-preview', scope, body] as const,
 }
 
 export type PartnerPickerKind = 'customer' | 'vendor' | 'any'
@@ -57,6 +62,8 @@ export function useFinanceInvoicesByIds(ids: MaybeRefOrGetter<readonly number[]>
       records: results.flatMap(result => result.data ? [result.data] : []),
       pending: results.some(result => result.isPending),
       error: results.find(result => result.error)?.error ?? null,
+      /** Asks again for the documents whose request failed. */
+      retry: () => { for (const result of results) if (result.error) void result.refetch() },
     }),
   })
 }
@@ -115,6 +122,31 @@ function useInvoiceWrite<T, Answer extends InvoiceWriteAnswer = FinanceInvoiceDe
       const source = sourceId?.(input)
       if (source && source !== detail.id) void qc.invalidateQueries({ queryKey: financeInvoiceKeys.record(source) })
     },
+  })
+}
+
+/**
+ * Live non-persisting tax preview computed by the server's fiscal-position and Saudi import VAT resolver. `data` is the answer
+ * for exactly this request or absent: a previous request's answer is never kept (the editor keeps its own prompt control).
+ */
+export function useFinanceInvoiceTaxPreview(
+  body: MaybeRefOrGetter<FinanceInvoiceTaxPreviewRequest | null>,
+  enabled: MaybeRefOrGetter<boolean> = true,
+) {
+  const { $api } = useApi()
+  const { scope } = useFinanceSetupScope()
+  const payload = computed(() => toValue(body))
+  const token = computed(() => (scope.value ? financeSetupScopeToken(scope.value) : 'none'))
+  return useQuery({
+    queryKey: computed(() => financeInvoiceKeys.taxPreview(token.value, payload.value)),
+    enabled: computed(() => toValue(enabled) && scope.value !== null && payload.value !== null),
+    retry: false,
+    queryFn: ({ signal }) => $api('/api/v1/finance/invoices/tax-preview', {
+      method: 'POST',
+      body: payload.value!,
+      signal,
+      schema: FinanceInvoiceTaxPreviewSchema,
+    }),
   })
 }
 

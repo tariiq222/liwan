@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { FinanceInvoiceCreateSchema, FinanceInvoicePatchSchema, type FinanceInvoiceDetail } from '@liwan/contracts'
+import { FinanceInvoiceCreateSchema, FinanceInvoicePatchSchema, FinanceInvoiceTaxPreviewRequestSchema, type FinanceInvoiceDetail } from '@liwan/contracts'
 import {
   applyLineProduct,
+  applyLinePurchaseNature,
   buildInvoiceCreate,
   buildInvoicePatch,
   buildLinePayload,
+  buildTaxPreviewRequest,
   emptyInvoiceDraft,
   estimateInvoiceTotals,
   hasInvoiceErrors,
@@ -13,6 +15,9 @@ import {
   newLine,
   offersAssetProfile,
   offersProduct,
+  offersPurchaseNature,
+  lineTaxIds,
+  resetLineTaxesOnPartnerChange,
   validateInvoiceDraft,
   type InvoiceTaxEstimateInput,
 } from '../invoiceLines'
@@ -34,6 +39,20 @@ describe('line payload', () => {
 
   it('"no tax" sends an explicit empty tax list', () => {
     expect(buildLinePayload({ ...filled().lines[0]!, noTax: true }).tax_ids).toEqual([])
+  })
+
+  it('"no tax" drops the VAT but still sends a withholding tax the line carries, in the payload and the preview request', () => {
+    const line = { ...filled().lines[0]!, noTax: true, taxIds: [211] }
+    expect(buildLinePayload(line).tax_ids).toEqual([211])
+    expect(lineTaxIds(line)).toEqual([211])
+    expect(lineTaxIds({ noTax: true, taxIds: null })).toEqual([])
+    expect(lineTaxIds({ noTax: false, taxIds: null })).toBeNull()
+    expect(lineTaxIds({ noTax: false, taxIds: [7] })).toEqual([7])
+    const draft = filled()
+    draft.partnerId = 12
+    draft.lines[0]!.noTax = true
+    draft.lines[0]!.taxIds = [211]
+    expect(buildTaxPreviewRequest('in_invoice', draft)?.lines[0]?.tax_ids).toEqual([211])
   })
 
   it('keeps the taxes and account a loaded line already had', () => {
@@ -71,6 +90,7 @@ describe('draft validation', () => {
 })
 
 const NO_APPROVAL = { required: false, status: 'not_required' as const, frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [], steps: null, events: null, cycle: null, process_revision: null }
+const NO_SCHEDULE = { auto_post: 'no' as const, until: null, origin_id: null, author: null, held: null }
 
 describe('editor state', () => {
   const record: FinanceInvoiceDetail = {
@@ -78,14 +98,27 @@ describe('editor state', () => {
     journal: { id: 1, name: 'Purchases' }, partner: { id: 5, name: 'Acme' },
     date: '2026-04-02', invoice_date: '2026-04-01', invoice_date_due: null, payment_term: null, ref: 'R1',
     currency: 'SAR', amount_untaxed: 30, amount_tax: 4.5, amount_total: 34.5, amount_residual: 34.5,
-    zatca: null, zatca_environment: null, debit_origin: null, credit_origin: null, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
-    lines: [{ id: 1, name: 'Item', product: null, account: { id: 40, name: 'Purchases' }, quantity: 3, price_unit: 10, discount: 0, taxes: [{ id: 2, name: 'VAT' }], price_subtotal: 30, price_total: 34.5, analytic_distribution: [], asset_profile: null, asset: null }],
+    fiscal_position: null,
+    zatca: null, zatca_environment: null, debit_origin: null, credit_origin: null, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
+    lines: [{ id: 1, name: 'Item', product: null, account: { id: 40, name: 'Purchases' }, quantity: 3, price_unit: 10, discount: 0, taxes: [{ id: 2, name: 'VAT', withholding: null }], price_subtotal: 30, price_total: 34.5, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null }],
   }
 
   it('loads a record with its taxes and account so a patch keeps them', () => {
     const draft = invoiceDraftFromRecord(record)
     expect(draft).toMatchObject({ partnerId: 5, invoiceDate: '2026-04-01', invoiceDateDue: null, ref: 'R1' })
     expect(buildLinePayload(draft.lines[0]!)).toEqual({ name: 'Item', quantity: 3, price_unit: 10, discount: 0, tax_ids: [2], account_id: 40 })
+  })
+
+  it('reopens a line whose only tax is withholding as a no-VAT line that still carries it', () => {
+    const lineWith = (taxes: Array<{ id: number; name: string; withholding: 'D' | 'G' | null }>) => ({ ...record, lines: record.lines.map(line => ({ ...line, taxes })) })
+    const onlyWithholding = invoiceDraftFromRecord(lineWith([{ id: 21, name: 'WHT', withholding: 'D' }])).lines[0]!
+    expect(onlyWithholding).toMatchObject({ noTax: true, taxIds: [21], taxKinds: { 21: 'D' } })
+    expect(buildLinePayload(onlyWithholding).tax_ids).toEqual([21])
+    const both = invoiceDraftFromRecord(lineWith([{ id: 2, name: 'VAT', withholding: null }, { id: 21, name: 'WHT', withholding: 'G' }])).lines[0]!
+    expect(both).toMatchObject({ noTax: false, taxIds: [2, 21], taxKinds: { 2: 'vat', 21: 'G' } })
+    expect(invoiceDraftFromRecord(lineWith([])).lines[0]).toMatchObject({ noTax: true, taxIds: [] })
+    // A zero-rated VAT is still VAT: the line is taxed.
+    expect(invoiceDraftFromRecord(lineWith([{ id: 3, name: 'Zero 0%', withholding: null }])).lines[0]!.noTax).toBe(false)
   })
 
   it('keeps the asset profile of a bill line through the load and save round trip', () => {
@@ -149,6 +182,8 @@ describe('the asset profile of a line', () => {
   })
 })
 
+const unknownKind = () => undefined
+const kinds = (map: Record<number, 'D' | 'G' | 'vat'>) => (id: number) => map[id]
 const SAR = { name: 'SAR' }
 
 describe('a product on a line', () => {
@@ -158,7 +193,7 @@ describe('a product on a line', () => {
 
   it('picking fills the label and the unit price, hands the taxes back to the server and sends the product', () => {
     const line = { ...newLine(), name: 'old', priceUnit: '5', taxIds: [3], noTax: true }
-    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120.5, currency: SAR }, null)
+    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120.5, currency: SAR }, null, unknownKind)
     expect(line).toMatchObject({ productId: 9, productName: 'Audit', name: 'Audit', priceUnit: '120.5', taxIds: null, noTax: false })
     const payload = buildLinePayload(line)
     expect(payload).toMatchObject({ product_id: 9, name: 'Audit', price_unit: 120.5 })
@@ -167,10 +202,10 @@ describe('a product on a line', () => {
 
   it('a document in the pick currency copies the price, one in another currency leaves it for the server', () => {
     const same = newLine()
-    applyLineProduct(same, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'SAR')
+    applyLineProduct(same, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'SAR', unknownKind)
     expect(same.priceUnit).toBe('200')
     const foreign = newLine()
-    applyLineProduct(foreign, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'USD')
+    applyLineProduct(foreign, { id: 9, name: 'Audit', unit_price: 200, currency: SAR }, 'USD', unknownKind)
     expect(foreign).toMatchObject({ productId: 9, name: 'Audit', priceUnit: '' })
     const payload = buildLinePayload(foreign)
     expect(payload).toMatchObject({ product_id: 9, name: 'Audit' })
@@ -185,9 +220,9 @@ describe('a product on a line', () => {
 
   it('dropping the product keeps the label and price and returns the taxes to the plain-line default', () => {
     const line = { ...newLine(), name: 'Audit', priceUnit: '120', taxIds: [3], noTax: true }
-    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120, currency: SAR }, null)
+    applyLineProduct(line, { id: 9, name: 'Audit', unit_price: 120, currency: SAR }, null, unknownKind)
     line.noTax = true
-    applyLineProduct(line, null, null)
+    applyLineProduct(line, null, null, unknownKind)
     expect(line).toMatchObject({ productId: null, productName: '', name: 'Audit', priceUnit: '120', taxIds: null, noTax: false })
     const payload = buildLinePayload(line)
     expect(payload).not.toHaveProperty('product_id')
@@ -198,10 +233,10 @@ describe('a product on a line', () => {
     const invoice: FinanceInvoiceDetail = {
       id: 1, name: '', move_type: 'out_invoice', state: 'draft', payment_state: 'not_paid', partner: { id: 5, name: 'P' }, journal: { id: 1, name: 'J' },
       date: '2026-04-01', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 0, amount_tax: 0, amount_total: 0, amount_residual: 0, zatca_environment: null,
-      ref: '', debit_origin: null, credit_origin: null, zatca: null, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
+      ref: '', fiscal_position: null, debit_origin: null, credit_origin: null, zatca: null, schedule: NO_SCHEDULE, approval: NO_APPROVAL, allowed_actions: [], blocked_actions: [],
       lines: [{
-        id: 3, name: 'Audit', product: { id: 9, name: 'Audit' }, account: null, quantity: 1, price_unit: 100, discount: 0, taxes: [{ id: 2, name: 'VAT' }],
-        price_subtotal: 100, price_total: 115, analytic_distribution: [], asset_profile: null, asset: null,
+        id: 3, name: 'Audit', product: { id: 9, name: 'Audit' }, account: null, quantity: 1, price_unit: 100, discount: 0, taxes: [{ id: 2, name: 'VAT', withholding: null }],
+        price_subtotal: 100, price_total: 115, analytic_distribution: [], asset_profile: null, asset: null, purchase_nature: null,
       }],
     }
     const draft = invoiceDraftFromRecord(invoice)
@@ -252,5 +287,64 @@ describe('estimateInvoiceTotals', () => {
     expect(estimateInvoiceTotals([unknown], [exclusiveVat], 'sale')).toBeNull()
     expect(estimateInvoiceTotals([fixed], [exclusiveVat, fixedTax], 'sale')).toBeNull()
     expect(estimateInvoiceTotals([mixed], [exclusiveVat, inclusiveVat], 'sale')).toBeNull()
+  })
+
+  it('returns null for division taxes and purchase lines carrying a purchaseNature so server tax-preview owns them', () => {
+    const divisionTax: InvoiceTaxEstimateInput = { id: 5, amount: 100, amount_type: 'division', price_include: true, active: true, type_tax_use: 'purchase' }
+    const customs = { ...newLine(), priceUnit: '150', taxIds: [divisionTax.id] }
+    const importGoods = { ...newLine(), priceUnit: '1000', purchaseNature: 'goods' as const }
+    expect(estimateInvoiceTotals([customs], [exclusiveVat, divisionTax], 'purchase')).toBeNull()
+    expect(estimateInvoiceTotals([importGoods], [exclusiveVat], 'purchase')).toBeNull()
+  })
+})
+
+describe('purchase nature and live tax preview payload', () => {
+  it('offers purchase nature only on vendor bills and vendor refunds', () => {
+    expect(offersPurchaseNature('in_invoice')).toBe(true)
+    expect(offersPurchaseNature('in_refund')).toBe(true)
+    expect(offersPurchaseNature('out_invoice')).toBe(false)
+    expect(offersPurchaseNature('out_refund')).toBe(false)
+  })
+
+  it('clears stale taxIds and noTax when purchaseNature changes, and clears non-noTax taxIds on partner change', () => {
+    const line = { ...newLine(), name: 'Cloud SaaS', priceUnit: '1000', taxIds: [2], noTax: true }
+    applyLinePurchaseNature(line, 'service', unknownKind)
+    expect(line).toMatchObject({ purchaseNature: 'service', taxIds: null, noTax: false })
+    expect(buildLinePayload(line)).toMatchObject({ purchase_nature: 'service' })
+    expect(buildLinePayload(line)).not.toHaveProperty('tax_ids')
+
+    const lines = [
+      { ...newLine(), taxIds: [2], noTax: false },
+      { ...newLine(), taxIds: [], noTax: true },
+    ]
+    resetLineTaxesOnPartnerChange(lines, unknownKind)
+    expect(lines[0]!.taxIds).toBeNull()
+    expect(lines[1]!.noTax).toBe(true)
+  })
+
+  it('drops a withholding tax kept on a "no tax" line when the vendor changes', () => {
+    const line = { ...newLine(), taxIds: [211], noTax: true }
+    resetLineTaxesOnPartnerChange([line], kinds({ 211: 'D' }))
+    expect(line).toMatchObject({ noTax: true, taxIds: [] })
+    expect(buildLinePayload(line).tax_ids).toEqual([])
+  })
+
+  it('builds a strict tax-preview request once partner and line prices are valid, and omits purchase_nature on sales', () => {
+    const draft = emptyInvoiceDraft()
+    expect(buildTaxPreviewRequest('in_invoice', draft)).toBeNull()
+    draft.partnerId = 12
+    expect(buildTaxPreviewRequest('in_invoice', draft)).toBeNull()
+    draft.lines[0]!.priceUnit = '1000'
+    draft.lines[0]!.purchaseNature = 'goods'
+    const purchaseReq = buildTaxPreviewRequest('in_invoice', draft, 44)
+    expect(purchaseReq).not.toBeNull()
+    expect(FinanceInvoiceTaxPreviewRequestSchema.parse(purchaseReq)).toEqual({
+      invoice_id: 44,
+      move_type: 'in_invoice',
+      partner_id: 12,
+      lines: [{ quantity: 1, price_unit: 1000, discount: 0, purchase_nature: 'goods' }],
+    })
+    const saleReq = buildTaxPreviewRequest('out_invoice', draft)
+    expect(FinanceInvoiceTaxPreviewRequestSchema.parse(saleReq).lines[0]).not.toHaveProperty('purchase_nature')
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hostingModelSchema, operationRequestSchema, sharedJobSchema, sharedOnboardingRequestSchema, tenantCreateSchema, vendorCapabilitySchema } from '../index'
-import { signServiceRequest, verifyServiceRequest } from '../server'
+import { signServiceRequest, readServiceAssertion, verifyServiceRequest } from '../server'
 
 describe('commercial input contracts', () => {
   it('knows exactly three hosting models and no bare managed', () => {
@@ -75,6 +75,14 @@ describe('service request signature', () => {
     for (const change of [{ path: '/v1/tenants?q=two' }, { body: '{"name":"Two"}' }, { method: 'PUT' }, { actor: 18 }, { issuer: 'another' }, { timestamp: 1_800_000_001 }, { nonce: 'another' }]) {
       expect(verifyServiceRequest({ ...args, ...change, headers, now: 1_800_000_000 })).toBeNull()
     }
+  })
+
+  it('reads what an assertion claims before the body is known, and refuses a missing, malformed or stale header', () => {
+    const headers = signServiceRequest(args), now = args.timestamp
+    expect(readServiceAssertion({ headers, now })).toMatchObject({ actor: 17, issuer: args.issuer, nonce: args.nonce, timestamp: now })
+    for (const header of Object.keys(headers)) expect(readServiceAssertion({ headers: { ...headers, [header]: undefined }, now }), header).toBeNull()
+    expect(readServiceAssertion({ headers: { ...headers, 'x-liwan-signature': 'short' }, now })).toBeNull()
+    expect(readServiceAssertion({ headers, now: now + 31 })).toBeNull()
   })
 
   it('rejects stale signatures and short keys', () => {

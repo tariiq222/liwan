@@ -572,8 +572,14 @@
       "products": {
         "description": "The product and service catalogue and their prices."
       },
+      "inventory": {
+        "description": "Stock on hand, moves, transfers, counts, warehouses and locations."
+      },
       "telephony": {
         "description": "A call log that shows the customer and the employee of each call, and the recording for whoever may listen to it."
+      },
+      "purchase": {
+        "description": "Purchase orders, receiving and supplier purchase approvals."
       }
     }
   }

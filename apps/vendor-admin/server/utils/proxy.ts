@@ -1,9 +1,10 @@
-import { getMethod, getRequestURL, type H3Event } from 'h3'
-import { PROXY_INVALID, readJsonObject } from './body'
-import { controlCall, UPSTREAM_TIMEOUT_MS } from './control'
+import { getHeader, getMethod, getRequestURL, send, setHeader, setResponseStatus, type H3Event } from 'h3'
+import { RECEIPT_MEDIA_TYPES } from '@liwan/commercial-contracts'
+import { PROXY_INVALID, readJsonObject, readReceiptBytes } from './body'
+import { controlCall, controlFile, UPSTREAM_TIMEOUT_MS } from './control'
 import { bffFail, respond } from './errors'
 import { assertSameOrigin } from './origin'
-import { clearSession, readSession } from './session-cookie'
+import { clearSession, readSession, type AdminSession } from './session-cookie'
 import { bffConfig } from './config'
 
 const METHODS = ['GET', 'POST', 'PATCH', 'DELETE']
@@ -14,6 +15,9 @@ const SEGMENT = '[A-Za-z0-9_-]+'
 // commercial/http.ts, commercial/routes-b.ts). Plain segments only: dots, percent escapes and backslashes can never match.
 // Commercial routes are listed one by one: payment events, the payment simulator, renewals and
 // the customer-facing /v1/customer/** surface are never reachable from the browser.
+/** The one route whose body is a file; the receipt types are the contract's. */
+const RECEIPT_UPLOAD = new RegExp(`^/v1/commercial/invoices/${SEGMENT}/receipts$`)
+const RECEIPT_TYPES: readonly string[] = RECEIPT_MEDIA_TYPES
 const ALLOWED = [
   new RegExp(`^/v1/(audit|context|operations|overview|targets|tenants|shared/tenants)(/${SEGMENT})*$`),
   // Catalog versions are read-only in the console; validation and publishing live in the release pipeline.
@@ -31,6 +35,11 @@ const ALLOWED = [
   // Vendor-wide AI billing: top-up amounts, the conversion rate and the free allowances.
   /^\/v1\/commercial\/ai-billing-settings$/,
   new RegExp(`^/v1/commercial/invoices/${SEGMENT}/bank-transfer$`),
+  // A sales-recorded transfer: the receipt file, the transfer that cites it, and finance's decision. Downloading a receipt and reading a customer's process log.
+  RECEIPT_UPLOAD,
+  new RegExp(`^/v1/commercial/invoices/${SEGMENT}/(recorded-transfer|transfer-review)$`),
+  new RegExp(`^/v1/commercial/receipts/${SEGMENT}$`),
+  new RegExp(`^/v1/commercial/customers/${SEGMENT}/process-log$`),
   // A2: the customer-requested refund. Creates the pending vendor credit note; the provider reference is recorded
   // through the existing invoice-adjustments refund route above.
   new RegExp(`^/v1/commercial/invoices/${SEGMENT}/refund-request$`),
@@ -52,6 +61,8 @@ const ALLOWED = [
   // Removing a customer's saved card, and stopping its automatic renewal without touching the card: reason and fresh step-up, POST only.
   new RegExp(`^/v1/commercial/subscriptions/${SEGMENT}/payment-methods/${SEGMENT}/remove$`),
   /^\/v1\/platform\/ai-provider(\/(presets|models|test|redeliver))?$/,
+  // The leads inbox: the list, the assignee choices (display names only) and one lead to read or change.
+  new RegExp(`^/v1/leads(/${SEGMENT})?$`),
   /^\/v1\/admin\/(me|accounts)$/,
   /^\/v1\/admin\/accounts\/[1-9][0-9]{0,15}\/(roles|disable|enable|reset)$/,
 ]
@@ -62,6 +73,9 @@ const SLOW_UPSTREAM = [
   { pattern: /^\/v1\/platform\/ai-provider\/models$/, timeoutMs: 30_000 },
   { pattern: /^\/v1\/platform\/ai-provider\/test$/, timeoutMs: 55_000 },
 ] as const
+
+// A receipt is up to 5 MB: the default 10 s is short for the upload and the stored file's download.
+const RECEIPT_TIMEOUT_MS = 30_000
 
 /** The upstream timeout for a control-plane path (query ignored). */
 export function upstreamTimeoutMs(path: string): number {
@@ -86,6 +100,10 @@ const METHOD_BOUND = [
   { pattern: /^\/v1\/commercial\/billing-settings$/, methods: ['GET', 'PATCH', 'POST'] },
   { pattern: /^\/v1\/commercial\/ai-billing-settings$/, methods: ['GET', 'PATCH'] },
   { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/bank-transfer$`), methods: ['POST'] },
+  { pattern: RECEIPT_UPLOAD, methods: ['POST'] },
+  { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/(recorded-transfer|transfer-review)$`), methods: ['POST'] },
+  { pattern: new RegExp(`^/v1/commercial/receipts/${SEGMENT}$`), methods: ['GET'] },
+  { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/process-log$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/refund-request$`), methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/void$`), methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/invoices/${SEGMENT}/document$`), methods: ['GET'] },
@@ -125,15 +143,42 @@ function upstreamPath(event: H3Event, method: string): string {
   return `${path}${url.search}`
 }
 
+const RECEIPT_DOWNLOAD = new RegExp(`^/v1/commercial/receipts/${SEGMENT}$`)
+const SAFE_DISPOSITION = /^attachment; filename="[A-Za-z0-9._-]{1,80}"$/
+
+/** A stored receipt leaves only as a download: the type is one of the three, the file is never rendered by the browser, and nothing is cached. */
+async function sendReceiptFile(event: H3Event, path: string, session: AdminSession): Promise<unknown> {
+  const result = await controlFile(event, { path, method: 'GET', session, timeoutMs: RECEIPT_TIMEOUT_MS })
+  if (!('file' in result)) return respond(event, result.status, result.data)
+  const { bytes, contentType, disposition } = result.file
+  const type = contentType.split(';', 1)[0]!.trim().toLowerCase()
+  setResponseStatus(event, 200)
+  setHeader(event, 'content-type', RECEIPT_TYPES.includes(type) ? type : 'application/octet-stream')
+  setHeader(event, 'content-disposition', SAFE_DISPOSITION.test(disposition) ? disposition : 'attachment; filename="receipt"')
+  setHeader(event, 'x-content-type-options', 'nosniff')
+  setHeader(event, 'cache-control', 'no-store')
+  setHeader(event, 'content-security-policy', "default-src 'none'; sandbox")
+  return send(event, Buffer.from(bytes))
+}
+
 /** Signed pass-through of one browser API call, as the account named by the session cookie. */
 export async function proxyVendorRequest(event: H3Event): Promise<unknown> {
   bffConfig(event)
   const method = getMethod(event).toUpperCase()
   if (!METHODS.includes(method)) bffFail(405, 'method_not_allowed')
-  assertSameOrigin(event)
+  const uploadsReceipt = method === 'POST' && RECEIPT_UPLOAD.test(`/v1/${getRequestURL(event).pathname.slice(BROWSER_PREFIX.length)}`)
+  assertSameOrigin(event, uploadsReceipt ? RECEIPT_TYPES : undefined)
   const session = readSession(event)
   if (!session) return bffFail(401, 'unauthorized')
   const path = upstreamPath(event, method)
+  if (RECEIPT_DOWNLOAD.test(path.split('?', 1)[0]!)) return sendReceiptFile(event, path, session)
+  if (uploadsReceipt) {
+    // The bytes are signed as received; the upstream judges the file against its declared type.
+    const contentType = getHeader(event, 'content-type')!.split(';', 1)[0]!.trim().toLowerCase()
+    const result = await controlCall(event, { path, method, body: new Uint8Array(await readReceiptBytes(event)), contentType, session, timeoutMs: RECEIPT_TIMEOUT_MS })
+    if (result.status === 401) clearSession(event)
+    return respond(event, result.status, result.data)
+  }
   const body = method === 'GET' ? undefined : (await readJsonObject(event, PROXY_INVALID)).raw
   const result = await controlCall(event, { path, method, body, session, timeoutMs: upstreamTimeoutMs(path), passThrough502: upstreamPassThrough502(path) })
   if (result.status === 401) clearSession(event)

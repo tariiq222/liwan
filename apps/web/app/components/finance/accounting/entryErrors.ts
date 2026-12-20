@@ -7,6 +7,7 @@ const CODE_KEYS = {
   asset_linked_entry: 'assetLinkedEntry',
   invalid_state: 'invalidState',
   period_locked: 'periodLocked',
+  schedule_stop_required: 'scheduleStopRequired',
 } as const
 
 export function entryErrorKey(code: string): string | null {

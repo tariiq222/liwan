@@ -1,0 +1,189 @@
+{
+  "items": [
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "Inter-warehouse transit",
+      "id": 1,
+      "name": "Inter-warehouse transit",
+      "parent": null,
+      "usage": "transit",
+      "warehouse": null
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "INVR/Input",
+      "id": 3,
+      "name": "Input",
+      "parent": {
+        "id": 4,
+        "name": "INVR"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 5,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "INVR/Output",
+      "id": 6,
+      "name": "Output",
+      "parent": {
+        "id": 4,
+        "name": "INVR"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 5,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "INVR/Packing Zone",
+      "id": 7,
+      "name": "Packing Zone",
+      "parent": {
+        "id": 4,
+        "name": "INVR"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 5,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "INVR/Quality Control",
+      "id": 8,
+      "name": "Quality Control",
+      "parent": {
+        "id": 4,
+        "name": "INVR"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 5,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "INVR/Stock/Shelf A",
+      "id": 9,
+      "name": "Shelf A",
+      "parent": {
+        "id": 10,
+        "name": "INVR/Stock"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 5,
+        "name": "Warehouse INVR"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "WH/Input",
+      "id": 11,
+      "name": "Input",
+      "parent": {
+        "id": 12,
+        "name": "WH"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 2,
+        "name": "My Company"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "WH/Output",
+      "id": 13,
+      "name": "Output",
+      "parent": {
+        "id": 12,
+        "name": "WH"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 2,
+        "name": "My Company"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "WH/Packing Zone",
+      "id": 14,
+      "name": "Packing Zone",
+      "parent": {
+        "id": 12,
+        "name": "WH"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 2,
+        "name": "My Company"
+      }
+    },
+    {
+      "active": false,
+      "company": {
+        "id": 2,
+        "name": "My Company"
+      },
+      "complete_name": "WH/Quality Control",
+      "id": 15,
+      "name": "Quality Control",
+      "parent": {
+        "id": 12,
+        "name": "WH"
+      },
+      "usage": "internal",
+      "warehouse": {
+        "id": 2,
+        "name": "My Company"
+      }
+    }
+  ],
+  "total": 10
+}

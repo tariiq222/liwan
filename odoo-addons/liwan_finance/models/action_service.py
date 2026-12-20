@@ -12,6 +12,14 @@ from odoo import api, models
 
 from .approval_control import canonical, post_block
 from .posting_source import source_managed
+from .purchase_tax import invoice_tax_post_block
+from .vendor_withholding import (
+    BILL_FIRST,
+    REALLOCATION,
+    REQUIRED,
+    advance_blocked,
+    missing_coverage,
+)
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_finance.models.posting_gate import (
     accounting_date,
@@ -66,6 +74,18 @@ class LiwanFinanceActions(models.AbstractModel):
         return {'allowed_actions': allowed, 'blocked_actions': blocked}
 
     @api.model
+    def _liwan_schedule_offers(self, move, family, frozen):
+        offers = []
+        if move.auto_post != 'no':
+            offers.append(('unschedule', f'finance.{family}.manage', None))
+        if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, f'finance.{family}.post', company=move.company_id):
+            return offers
+        if move._liwan_schedulable():
+            enabled = self.env['liwan.finance.settings']._liwan_module_enabled('recurring', move.company_id)
+            offers.append(('schedule', f'finance.{family}.post', frozen if enabled else 'module_disabled'))
+        return offers
+
+    @api.model
     def _liwan_invoice_actions(self, invoice, write_block=UNSET):
         write_block = self._liwan_write_block() if write_block is UNSET else write_block
         if invoice.move_type not in WRITABLE_MOVE_TYPES:  # a receipt: it can be printed, nothing else
@@ -83,12 +103,13 @@ class LiwanFinanceActions(models.AbstractModel):
         offers = []
         if draft:
             onboarding = self._liwan_zatca_posting_block(invoice)
+            tax_block = invoice_tax_post_block(invoice)
             transition = 'approval_frozen' if invoice.liwan_approval_request_id else None
-            offers += [
-                ('edit', 'finance.invoices.manage', transition),
-                ('delete', 'finance.invoices.manage', transition),
-                ('post', 'finance.invoices.post', locked or post_block(invoice) or onboarding),
-            ]
+            offers += self._liwan_schedule_offers(invoice, 'invoices', transition)
+            offers.append(('edit', 'finance.invoices.manage', transition))
+            if not invoice._liwan_has_recurring_copies():
+                offers.append(('delete', 'finance.invoices.manage', transition))
+            offers.append(('post', 'finance.invoices.post', locked or tax_block or post_block(invoice) or onboarding))
         elif not final:
             offers.append(('reset_to_draft', 'finance.invoices.post', transition))
         if invoice.state != 'cancel' and not final:
@@ -128,15 +149,15 @@ class LiwanFinanceActions(models.AbstractModel):
         locked = 'period_locked' if is_period_locked(entry.date, entry.journal_id, company=entry.company_id) else None
         offers = []
         # Generated FX entries are read-only evidence: their routes refuse every manual action.
-        if source_managed(entry) or entry.liwan_fx_role:
+        if entry.liwan_check_deposit_id or entry.liwan_bounced_payment_id or source_managed(entry) or entry.liwan_fx_role:
             return self._liwan_resolve(entry.company_id, [], write_block)
         if entry.state == 'draft':
             frozen = 'approval_frozen' if entry.liwan_approval_request_id else None
-            offers += [
-                ('edit', 'finance.entries.manage', frozen),
-                ('delete', 'finance.entries.manage', frozen),
-                ('post', 'finance.entries.post', locked or post_block(entry)),
-            ]
+            offers += self._liwan_schedule_offers(entry, 'entries', frozen)
+            offers.append(('edit', 'finance.entries.manage', frozen))
+            if not entry._liwan_has_recurring_copies():
+                offers.append(('delete', 'finance.entries.manage', frozen))
+            offers.append(('post', 'finance.entries.post', locked or post_block(entry)))
         elif entry.state == 'posted':
             reconciled = entry.line_ids.filtered(lambda line: line.matched_debit_ids or line.matched_credit_ids)
             can_post = self.env['liwan.access.service']._liwan_has_capability(
@@ -164,15 +185,30 @@ class LiwanFinanceActions(models.AbstractModel):
             return self._liwan_resolve(payment.company_id, [], write_block)
         editable = payment.state == 'draft' and not payment.paired_internal_transfer_payment_id and not payment.liwan_intent_ids
         frozen = 'approval_frozen' if payment.state == 'draft' and canonical(payment).liwan_approval_request_id else None
+        # The same evaluator as the posting: a staged settlement of an uncovered bill, or a withholding payment that
+        # would settle something it was not registered for.
+        uncovered = None
+        if payment.state == 'draft':
+            if payment.liwan_intent_ids and missing_coverage(payment.liwan_intent_ids.move_line_id.move_id):
+                uncovered = REQUIRED
+            elif advance_blocked(payment):
+                uncovered = BILL_FIRST
+        reused = REALLOCATION if payment.withholding_line_ids else None
+        # A cancelled withholding payment stays final (its lines were computed for the bills it settled).
+        revival_block = 'payment_intent_stale' if payment.withholding_line_ids else None
         offers = [
             ('cancel', 'finance.payments.post' if posted else 'finance.payments.manage', locked if posted else frozen) if not revivable else None,
-            ('reset_to_draft', 'finance.payments.post' if payment.move_id else 'finance.payments.manage', locked) if revivable else None,
-            ('post', 'finance.payments.post', locked or post_block(payment)) if payment.state == 'draft' else None,
+            ('reset_to_draft', 'finance.payments.post' if payment.move_id else 'finance.payments.manage', locked or revival_block) if revivable else None,
+            ('post', 'finance.payments.post', locked or uncovered or post_block(payment)) if payment.state == 'draft' else None,
             ('edit', 'finance.payments.manage', frozen) if editable else None,
-            ('allocate', 'finance.payments.manage', None) if posted and unallocated > 0 else None,
-            ('unallocate', 'finance.payments.manage', None) if posted and allocated else None,
+            ('allocate', 'finance.payments.manage', reused) if posted and unallocated > 0 else None,
+            # Undoing its settlement would leave its withholding standing against nothing: cancel it instead.
+            ('unallocate', 'finance.payments.manage', reused) if posted and allocated else None,
         ]
-        return self._liwan_resolve(payment.company_id, [offer for offer in offers if offer], write_block)
+        return self._liwan_resolve(payment.company_id, [
+            (action, capability, payment._liwan_cheque_action_block(action) or reason)
+            for action, capability, reason in filter(None, offers)
+        ], write_block)
 
     @api.model
     def _liwan_budget_actions(self, budget, write_block=UNSET):

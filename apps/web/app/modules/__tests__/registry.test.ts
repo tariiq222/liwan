@@ -74,6 +74,8 @@ const TODAY: ReadonlyArray<readonly [string, string | null, boolean]> = [
   ['hr.payroll.read', 'hr.enabled', false], ['hr.payroll.manage', 'hr.enabled', true],
   ['hr.payroll.approve', 'hr.enabled', true], ['hr.payroll.config', 'hr.enabled', true],
   ['hr.payroll.audit.read', 'hr.enabled', false], ['hr.payroll.finance.manage', 'hr.enabled', true],
+  ['hr.expenses.submit', 'hr.enabled', true], ['hr.expenses.approve', 'hr.enabled', true],
+  ['hr.expenses.post', 'hr.enabled', true], ['hr.expenses.config', 'hr.enabled', true], ['hr.custody.manage', 'hr.enabled', true],
   ['documents.items.read', null, false], ['documents.items.manage', null, true],
   ['documents.items.archive', null, true], ['documents.access.manage', null, true], ['documents.library.manage', null, true],
   ['pmo.projects.read', 'pmo.enabled', false], ['pmo.projects.create', 'pmo.enabled', true],

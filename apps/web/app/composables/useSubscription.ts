@@ -1,22 +1,15 @@
-import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, rememberTrialActivationCheck, sanitizeBody, trialActivationCheck, trialReadyDestination, type TrialReadyReads } from '@/utils/subscription'
 import type { AccessIdentity } from '@/utils/accessPolicy'
-import { SetupProgressSchema } from '@liwan/contracts'
-import { SETUP_PROGRESS_ROUTE } from '@/composables/setup/useSetupProgress'
 
 export type SubscriptionList<T> = { items: T[]; total: number }
 export type CustomerCatalog = { plans: Array<Record<string, any>>; bundles: Array<Record<string, any>>; release?: Record<string, any> | null }
 /** Read-only order status; the control plane answers 404 for an order that is not this customer's. */
 export type CustomerOrderStatus = Pick<Order, 'id' | 'kind' | 'payment_state' | 'fulfillment_state' | 'due_now' | 'created_at'> & { cancelled: boolean }
 export type CustomerOrderResult = { order: NonNullable<SubscriptionView['pending_order']> }
-/** What the customer needs to make a bank transfer for one unpaid invoice (the vendor sets the account). */
-export type BankTransferInstructions = {
-  invoice_id: string; status: string; reference: string; amount_minor: number; currency: string; exponent: number
-  bank: { account_name: string; account_number: string; iban: string; instructions_ar: string; instructions_en: string }
-  claim: BankTransferClaim | null
-}
+
 const CSRF_COOKIE = '__Host-liwan_csrf'
 /** Session cookie (no maxAge): the settled trial check dies with the browser session, like the identity it names. */
 const TRIAL_ACTIVATION_COOKIE = 'liwan_trial_activation_checked'
@@ -138,14 +131,10 @@ export function useTrialActivationChecked() {
   })
 }
 
-/** Where a founder whose trial is ready goes (`trialReadyDestination`), read against this app. The route guard runs it
- *  outside a component and on the server, so the setup progress is a plain request that carries the visitor's
- *  session (`useRequestFetch`), not the setup page's query. */
+/** Where a founder whose trial is ready goes (`trialReadyDestination`), checked against this app's routes. */
 export function useTrialReadyDestination() {
   const router = useRouter()
-  const requestFetch = useRequestFetch()
   const reads: TrialReadyReads = {
-    setupProgress: async () => SetupProgressSchema.parse(await requestFetch(SETUP_PROGRESS_ROUTE)),
     // No catch-all page exists: an unknown path matches no route record.
     routeExists: path => router.resolve(path).matched.length > 0,
   }

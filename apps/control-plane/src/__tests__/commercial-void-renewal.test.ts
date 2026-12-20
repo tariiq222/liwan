@@ -304,6 +304,8 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
       try { await c.query('BEGIN'); await c.query('SET LOCAL session_replication_role=replica'); await c.query("UPDATE invoices SET status='issued',paid_at=NULL,due_at=now()-interval '10 days' WHERE order_id=$1", [f.firstOrder]); await c.query('COMMIT') } finally { c.release() }
     }
 
+    const resumes = async (f: Fixture) => (await pool.query("SELECT actor,reason,invoice_id FROM audit_events WHERE customer_id=$1 AND step='subscription.resumed' ORDER BY created_at", [f.customer])).rows
+
     it('records a vendor cancellation and arms the cancellation lock for the voided period, with no new renewal', async () => {
       const f = await unpaidRenewal()
       await endVoid(f, { reason: 'Customer left the company' })
@@ -333,7 +335,9 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
       expect(await sub(f.subscription)).toMatchObject({ state: 'suspended' })
       await endVoid(f)
       expect(await sub(f.subscription)).toMatchObject({ state: 'active', left_service_at: null })
+      expect(await resumes(f)).toEqual([{ actor: 'account:7', reason: 'invoice_voided', invoice_id: f.invoice }])
       await runLock(f)
+      expect(await resumes(f)).toHaveLength(1)
       expect(await lockRow(f.subscription)).toMatchObject({ state: 'done' })
       expect(await sub(f.subscription)).toMatchObject({ state: 'active', cancel_requested_at: null })
     })
@@ -347,6 +351,7 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
       expect(await applyDunning(pool, { now: await afterDue(f, 30) })).toEqual([]) // the armed lock holds dunning
       await runLock(f)
       expect(await sub(f.subscription)).toMatchObject({ state: 'active', cancel_requested_at: null })
+      expect(await resumes(f)).toEqual([{ actor: 'system:free-base-lock', reason: 'free_base', invoice_id: null }])
     })
     it('keeps an earlier customer cancellation request as it was', async () => {
       const f = await unpaidRenewal()

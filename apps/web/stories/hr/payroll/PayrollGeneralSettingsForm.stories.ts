@@ -13,7 +13,7 @@ const meta = {
   component: PayrollGeneralSettingsForm,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/settings/apps/hr/index.vue:174', 'نموذج الإعدادات العامة للرواتب: قاسم الأيام، وهيكل الراتب، ونوع الإجازة السنوية، وأنواع الإجازة بدون راتب، وأثر الإجازة بدون راتب والغياب على مدة الخدمة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/hr/index.vue:213', 'نموذج الإعدادات العامة للرواتب: قاسم الأيام، وهيكل الراتب، ونوع الإجازة السنوية، وأنواع الإجازة بدون راتب، وأثر الإجازة بدون راتب والغياب على مدة الخدمة.'),
   },
   args: {
     settings,

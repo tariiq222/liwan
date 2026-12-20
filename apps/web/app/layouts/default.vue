@@ -4,6 +4,7 @@ import AppSidebar from '@/components/shell/AppSidebar.vue'
 import AppTabBar from '@/components/shell/AppTabBar.vue'
 import AppTopBar from '@/components/shell/AppTopBar.vue'
 import SettingsMobileNav from '@/components/settings/SettingsMobileNav.vue'
+import SetupWizardModal from '@/components/setup/SetupWizardModal.vue'
 import ShellNoticeBar from '@/components/shell/ShellNoticeBar.vue'
 import SlideOverHost from '@/components/shell/SlideOverHost.vue'
 import { appScopeFor } from '@/utils/appScope'
@@ -107,6 +108,7 @@ watch(
     <template #overlay>
       <SlideOverHost />
       <AppDrawer v-model:open="drawerOpen" />
+      <SetupWizardModal />
     </template>
   </ShellFrame>
 </template>

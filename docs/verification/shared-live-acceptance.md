@@ -1,5 +1,7 @@
 # Shared-mode live acceptance run — evidence record
 
+> **Historical record (note 2026-12-19):** This is a dated acceptance slice, not current state. Its worktrees (`/Users/tariq/code/nasq-shared-acceptance`, `/Users/tariq/code/nasq-integration-r3`) are removed, and the Compose files it exercised (`deploy/docker-compose.yml`, `deploy/docker-compose.shared.yml`) no longer exist on `main`. Commands and paths below are kept as recorded evidence; current shared-SaaS state and pending gates live in [the unified closure record](../project-closure/saas-hosting-direction-status.md).
+
 **Status: 9 of 9 proofs pass against the committed production configuration (r3 rerun, 2026-10-01); F2, F3 and F4 remain verified live; F2b's canonical harness seed/readback and F5's measured page-load/auth-budget isolation are verified live. The control-plane provision worker and populated-avatar budget are not proven by r3.** This document
 records local, loopback-only acceptance runs of the two-tenant shared stack, each in a
 single isolated Compose project that published only `127.0.0.1:443` and `127.0.0.1:80`

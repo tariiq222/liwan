@@ -37,7 +37,7 @@ class TestEntitlements(TransactionCase):
         'liwan_pmo': {'pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm'},
         'liwan_meetings': {'meetings.enabled'},
         'liwan_hr': {
-            'hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll',
+            'hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody',
         },
         'liwan_chat': {'chat.enabled'},
         'liwan_inbox': {'inbox.enabled', 'inbox.whatsapp', 'inbox.templates', 'inbox.automation', 'inbox.flows', 'inbox.reports', 'inbox.campaigns', 'inbox.catalog'},
@@ -252,13 +252,14 @@ class TestEntitlements(TransactionCase):
             if key not in release_map:
                 self.assertIn(value['owner'], installed_owners, key)
         self.assertEqual(capability_map['settings.maintenance.manage']['owner'], 'liwan_platform')
-        # 12 core capabilities (the VAT registration among them), plus 31 for HR (25, and 6 payroll: its four keys, the audit reader
-        # of owner decision D-7 and the finance mapping), 9 for PMO (its finance reader among them) and 4 for meetings (56), the
-        # fourth being meetings.settings.manage (#162). Document permissions belong to the documents app.
-        expected = 12 + 31 * ('liwan_hr' in apps) + 9 * ('liwan_pmo' in apps) + 4 * ('liwan_meetings' in apps)
+        # 12 core capabilities (the VAT registration among them), plus 36 for HR (25, 6 payroll: its four keys, the audit reader
+        # of owner decision D-7 and the finance mapping, and 5 for expense claims and custody), 9 for PMO (its finance reader
+        # among them) and 4 for meetings (61), the fourth being meetings.settings.manage (#162). Document permissions belong
+        # to the documents app.
+        expected = 12 + 36 * ('liwan_hr' in apps) + 9 * ('liwan_pmo' in apps) + 4 * ('liwan_meetings' in apps)
         self.assertEqual(len(release_map), expected)
         if apps == set(self.APP_BOOLEANS):
-            self.assertEqual(len(release_map), 56)
+            self.assertEqual(len(release_map), 61)
         self.assertNotIn('probe.inspect', capability_map)
         self.assertNotIn('probe.enabled', self.features._liwan_feature_map())
 

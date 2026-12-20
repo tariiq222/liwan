@@ -64,6 +64,20 @@ PAYROLL_OFFBOARDING_PERMISSIONS = frozenset(
         'hr.payroll.approve',
     },
 )
+# Expense claims and custody are a section of this addon behind their own keys. Every employee claims; the HR
+# manager approves and configures; the expense officer posts claims to accounting and manages custody.
+EXPENSE_SUBMIT = 'hr.expenses.submit'
+EXPENSE_PERMISSIONS = frozenset(
+    {
+        EXPENSE_SUBMIT,
+        'hr.expenses.approve',
+        'hr.expenses.post',
+        'hr.expenses.config',
+        'hr.custody.manage',
+    },
+)
+HR_MANAGER_EXPENSE_PERMISSIONS = frozenset({'hr.expenses.approve', 'hr.expenses.config'})
+EXPENSE_OFFICER_PERMISSIONS = frozenset({'hr.employees.read', 'hr.expenses.post', 'hr.custody.manage'})
 EMPLOYEE_HR_PERMISSIONS = frozenset(
     {
         'hr.employees.read',
@@ -106,6 +120,7 @@ HR_PERMISSION_DEPENDENCIES = {
     'hr.insurance.read': {'hr.employees.read'},
     'hr.insurance.manage': {'hr.insurance.read'},
 }
+EXPENSE_PERMISSION_DEPENDENCIES = {key: {'hr.employees.read'} for key in EXPENSE_PERMISSIONS}
 PAYROLL_PERMISSION_DEPENDENCIES = {
     'hr.payroll.read': {'hr.employees.read'},
     'hr.payroll.manage': {'hr.payroll.read'},
@@ -215,14 +230,14 @@ class LiwanHrAccessService(models.AbstractModel):
     @api.model
     def _liwan_capability_definitions(self):
         return super()._liwan_capability_definitions() + tuple(
-            {'key': key, 'owner': 'liwan_hr'} for key in sorted(HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS | PAYROLL_PERMISSIONS)
+            {'key': key, 'owner': 'liwan_hr'} for key in sorted(HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS | PAYROLL_PERMISSIONS | EXPENSE_PERMISSIONS)
         )
 
     @api.model
     def _liwan_permission_dependencies(self):
         dependencies = super()._liwan_permission_dependencies()
         for key, required in (
-            HR_PERMISSION_DEPENDENCIES | PAYROLL_PERMISSION_DEPENDENCIES
+            HR_PERMISSION_DEPENDENCIES | PAYROLL_PERMISSION_DEPENDENCIES | EXPENSE_PERMISSION_DEPENDENCIES
         ).items():
             # An HR capability without a dependency (hr.recruitment.read) is listed in the
             # constant for completeness, but the composed map only names keys that require
@@ -237,8 +252,9 @@ class LiwanHrAccessService(models.AbstractModel):
     def _liwan_builtin_role_grants(self):
         grants = super()._liwan_builtin_role_grants()
         for role_xmlid, keys in (
-            ('liwan_hr.role_hr_manager', HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS),
-            ('liwan_core.role_employee', EMPLOYEE_HR_PERMISSIONS),
+            ('liwan_hr.role_hr_manager', HR_PERMISSIONS | PRIVATE_HR_PERMISSIONS | HR_MANAGER_EXPENSE_PERMISSIONS),
+            ('liwan_hr.role_expense_officer', EXPENSE_OFFICER_PERMISSIONS),
+            ('liwan_core.role_employee', EMPLOYEE_HR_PERMISSIONS | {EXPENSE_SUBMIT}),
             ('liwan_core.role_vendor_support', {'hr.leave.config'}),
             ('liwan_hr.role_payroll_manager', PAYROLL_PERMISSIONS),
             ('liwan_hr.role_payroll_offboarding_officer', PAYROLL_OFFBOARDING_PERMISSIONS),
@@ -254,7 +270,7 @@ class LiwanHrAccessService(models.AbstractModel):
         ):
             keys |= HR_PERMISSIONS - {'hr.leave.config'}
         if user.has_group('liwan_core.group_employee'):
-            keys |= EMPLOYEE_HR_PERMISSIONS
+            keys |= EMPLOYEE_HR_PERMISSIONS | {EXPENSE_SUBMIT}
         return keys
 
     @api.model

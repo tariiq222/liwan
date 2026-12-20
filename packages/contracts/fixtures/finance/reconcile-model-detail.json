@@ -1,0 +1,72 @@
+{
+  "active": true,
+  "configured": false,
+  "id": 1,
+  "lines": [
+    {
+      "account": {
+        "id": 3,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "A (\\d+)",
+      "amount_type": "regex",
+      "analytic_distribution": [],
+      "id": 2,
+      "label": "",
+      "partner": null,
+      "sequence": 10,
+      "taxes": []
+    },
+    {
+      "account": {
+        "id": 3,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "B (\\d+)",
+      "amount_type": "regex",
+      "analytic_distribution": [],
+      "id": 4,
+      "label": "",
+      "partner": null,
+      "sequence": 10,
+      "taxes": []
+    },
+    {
+      "account": {
+        "id": 3,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "C (\\d+)",
+      "amount_type": "regex",
+      "analytic_distribution": [],
+      "id": 5,
+      "label": "",
+      "partner": null,
+      "sequence": 10,
+      "taxes": []
+    },
+    {
+      "account": {
+        "id": 3,
+        "name": "600921 Bank charges"
+      },
+      "amount_string": "D (\\d+)",
+      "amount_type": "regex",
+      "analytic_distribution": [],
+      "id": 6,
+      "label": "",
+      "partner": null,
+      "sequence": 10,
+      "taxes": []
+    }
+  ],
+  "match_amount": null,
+  "match_amount_max": 0.0,
+  "match_amount_min": 0.0,
+  "match_journals": [],
+  "match_label": "contains",
+  "match_label_param": "fee",
+  "match_partners": [],
+  "name": "Bank fees",
+  "sequence": 10
+}

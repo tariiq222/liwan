@@ -17,6 +17,12 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /payments` | `finance.payments.read` |
 | `POST /payments`, `/payments/standalone`, `/payments/transfer` (201); `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/allocate`, `/unallocate` | `finance.payments.manage`; immediate creation and cancelling or resetting a booked payment also require `finance.payments.post` |
 | `POST /payments/<id>/post` | `finance.payments.post` |
+| `POST /payments/withholding-preview` (nothing persisted) | `finance.payments.manage` |
+| `GET /cheques`, `/cheques/summary`, `/cheques/<id>`, `/cheques/<id>/pdf`, `/cheques/deposits`, `/cheques/deposits/eligible`, `/cheques/deposits/<id>[/pdf]` | `finance.payments.read`, cheques enabled |
+| `POST /cheques` (201), `PATCH /cheques/<id>`, `POST /cheques/<id>/mark-printed`, `POST /cheques/deposits` (201), `PATCH/DELETE /cheques/deposits/<id>` | `finance.payments.manage`; immediate creation also requires `finance.payments.post` |
+| `POST /cheques/<id>/{post,bounce}`, `POST /cheques/deposits/<id>/{validate,reset-to-draft}` | `finance.payments.post` |
+| `POST /cheques/<id>/{cancel,reset-to-draft}` | `finance.payments.manage` for drafts; `finance.payments.post` for booked cheques |
+| `POST /cheques/setup-journal` | `finance.journals.manage` and `finance.accounts.manage` |
 | `GET /{invoices,entries,payments}/<id>/approval`, `POST …/approval/submit`, `…/withdraw` | Matching read; submit and withdraw require manage. Only the requester or a setup manager may withdraw, with a reason. |
 | `POST /{invoices,entries,payments}/<id>/approval/approve`, `…/reject` | Current reviewer with matching read and `finance.approvals.review` |
 | `GET /approval-processes/<kind>`, `GET …/editor`, `GET …/editor/resolvers`, `POST …/default`, `PATCH …/editor`, `DELETE …/<process_id>` | `finance.setup.read` for binding; `finance.setup.manage` in the governing company for editing |
@@ -51,8 +57,8 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /asset-profiles` (`archived`), `GET /asset-profiles/<id>`, `GET /assets`, `GET /assets/<id>` | `finance.assets.read` |
 | `POST /asset-profiles` (201), `PATCH /asset-profiles/<id>`, `POST /asset-profiles/<id>/archive`, `/unarchive` | `finance.assets.manage` |
 | `POST /assets` (201, a draft), `PATCH /assets/<id>` and `DELETE /assets/<id>` (204), draft only, `POST /assets/<id>/validate`, `POST /assets/<id>/correct`, `POST /assets/<id>/reset-to-draft`, `POST /assets/<id>/lines/<line_id>/reverse`, `POST /assets/<id>/dispose`, `POST /assets/compute-depreciation` | `finance.assets.manage` |
-| `GET /bank-statements`, `GET /bank-statements/<id>`, `GET /bank-statement-lines/<id>/reconcile-proposals` | `finance.bank.read` |
-| `POST /bank-statements` (201), `POST /bank-statements/import/preview`, `POST /bank-statements/import` (201), `PATCH` and `DELETE` (204) `/bank-statements/<id>`, `POST /bank-statements/<id>/auto-reconcile`, `POST /bank-statement-lines/<id>/reconcile`, `/unreconcile` | `finance.bank.manage` |
+| `GET /bank-statements`, `GET /bank-statements/<id>`, `GET /bank-statement-lines/<id>/reconcile-proposals`, `GET /reconcile-models` (`archived`, `journal_id`, `q`), `GET /reconcile-models/<id>` | `finance.bank.read` |
+| `POST /bank-statements` (201), `POST /bank-statements/import/preview`, `POST /bank-statements/import` (201), `PATCH` and `DELETE` (204) `/bank-statements/<id>`, `POST /bank-statements/<id>/auto-reconcile`, `POST /bank-statements/<id>/proposals/confirm`, `POST /bank-statement-lines/<id>/reconcile`, `/reconcile-preview`, `/unreconcile`, `/proposal/confirm`, `/proposal/reject`, `POST /reconcile-models` (201), `PATCH /reconcile-models/<id>`, `POST /reconcile-models/<id>/archive`, `/unarchive` | `finance.bank.manage` |
 | `GET /budgets` (`state`, `q`), `GET /budgets/<id>`, `GET /reports/budget-vs-actual?budget_id[&date_to]` | `finance.budgets.read` |
 | `POST /budgets` (201), `PATCH /budgets/<id>`, `POST /budgets/<id>/lines/distribute` (201), `POST /budgets/<id>/confirm`, `/cancel`, `/reset-to-draft`, `POST /budgets/<id>/lines` (201), `PATCH` and `DELETE` (204) `/budgets/<id>/lines/<line_id>` | `finance.budgets.manage` |
 | `GET /zatca/status`, `GET /zatca/documents` (`state`), `GET /invoices/<id>/zatca` | `finance.zatca.read` |
@@ -66,6 +72,8 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /audit-events` (`action`, `date_from`, `date_to`) | `finance.audit.read` |
 | `GET /partners` (`q`, `kind=customer\|vendor`, `archived=true\|false`), `GET /partners/<id>` | `finance.partners.read` |
 | `POST /partners` (201), `PATCH /partners/<id>`, `POST /partners/<id>/archive`, `/unarchive` | `finance.partners.manage` |
+| `GET /invoices/summary`, `GET /entries/summary`, `GET /budgets/summary`, `GET /assets/summary` (all tile counts for the list filters, independently of the selected state and page) | matching read (`finance.invoices.read`, `finance.entries.read`, `finance.budgets.read` with the `budgets` section, `finance.assets.read` with the `assets` section) |
+| `GET /branch-strictness`, `PATCH /branch-strictness` (`{enabled}`) | `finance.setup.read`; `PATCH` `finance.setup.manage` in the governing company |
 
 Every route also requires the `finance.enabled` feature (writes check it as a write). There is
 no partner delete: archive instead. Capability dependencies: `partners.manage` needs
@@ -83,6 +91,26 @@ Two more built-in roles (sets defined once in `models/access_service.py`):
   receivable, payable and liquidity). It does not post invoices or journal entries, close years, change setup or onboard ZATCA,
   and cannot manage budgets, assets or cost centers, or read the audit trail or zakat.
 - `finance_auditor` (مدقق): the twenty `.read` capabilities, listed literally and nothing that changes data.
+
+## Cheques
+
+`modules.cheques` opens the section for each company. It cannot be closed while an unsettled cheque or an unmatched
+deposit exists. `cheques_postdated` defaults to `off`; enabling it permits a maturity date later than the payment date,
+not deposit before that maturity. A company cannot turn off postdating while it has unsettled postdated cheques.
+
+Cheques use standard `account.payment` accounting and approval. Incoming cheques use an unlinked bank journal's manual
+inbound method and a separate, reconcilable Checks-in-Hand account. Outgoing cheques use the Community check-printing
+method and its outstanding account. Deposits use OCA's posted journal entry; clearing follows reconciliation, not the
+invoice's paid state. A returned cheque creates a separate reversal, reopens the invoice, and leaves other cheques in
+its deposit intact. Deposit and return journal entries follow the Payments posting permission and the period lock.
+The PDF routes only render documents; `mark-printed` assigns a pre-printed number and records printing explicitly.
+
+An incoming cheque must be in the currency of its journal (the company's when the journal has none), because a deposit
+takes one currency only: otherwise 422 `journal_currency_mismatch` on `journal_id`, at creation, when the cheque's
+journal or currency changes and when it posts. Bouncing, cancelling or unallocating a settlement made at another rate
+than its document reverses the exchange-difference entry as the system `exchange_difference` kind, so the Payments
+posting permission is enough and entry segregation or approval does not apply to it; an ordinary manual entry still needs
+the entries right.
 
 ## Record actions (`allowed_actions`, `blocked_actions`)
 
@@ -282,6 +310,15 @@ a `bank` or `cash` journal must name its `default_account_id` (an account of the
 routes), so the journals route never creates an account. The type is chosen at creation and `PATCH` refuses it. The
 code is unique per company (422 `invalid` on `code`). Odoo refuses to archive a journal that holds draft entries.
 
+A bank journal's payment methods name a `payment_account_id`. The route enforces what stock offers in its view only: an
+active account of the journal's company that is a current asset or current liability (or the journal's own default
+account), and reconcilable unless it is that default account; anything else is 422 `invalid` on `inbound_payment_methods`
+or `outbound_payment_methods`. While an unsettled cheque or a draft deposit depends on a cheque journal, changing the
+account of its cheque method, giving it its first bank account, changing its currency or archiving it is 422
+`cheques_unsettled`. The check follows the direction that changes: the incoming `manual` account and the first bank
+account look at incoming cheques and draft deposits, the outgoing `check_printing` account at outgoing cheques, and the
+currency and the archive at both.
+
 ## Taxes and payment terms
 
 `finance.taxes.manage` and `finance.payment_terms.manage` (each needs its `.read`) work through ACL rows, no `sudo()`.
@@ -467,7 +504,8 @@ refused by the wizard (422 `invalid`); a draft or already removed asset is 422 `
   reversed (`keep`). A line that is not reconciled is 422 `invalid_state`.
 - `PATCH /bank-statements/<id>` corrects the name and the opening and closing balances; `DELETE` removes a statement none
   of whose lines is reconciled (422 `has_reconciliations`, `details.line_ids`: undo them first). Both are audited.
-- `POST /bank-statements/<id>/auto-reconcile` `{apply?}` answers `{applied, matched, review}` and matches only the lines
+- `POST /bank-statements/<id>/auto-reconcile` `{apply?}` answers `{applied, scope, matched, proposed, review}` (`proposed` is
+  empty unless the company matches with review, below) and matches only the lines
   that have exactly one certain item: one open item that clears the line exactly, at the company currency's precision,
   and is tied to it by the same partner or by its entry number in the line reference. Uniqueness is proven over every
   row the search can see, never sampled: the search is narrowed in SQL to the posted, unreconciled items of the line's
@@ -477,14 +515,112 @@ refused by the wizard (422 `invalid`); a draft or already removed asset is 422 `
   match `INV/00010`). One proven item matches; two or more make the line `ambiguous`, and nothing is written for it: no
   residual, statement or audit change. A line in a currency other than the company's, and an open item in a foreign
   currency on its own, are never auto-matched (`no_match`); not covered by a test. Without `apply: true` nothing is
-  written. Every other line is listed in `review` as `ambiguous`, `no_match` or `failed`; nothing is guessed, and each
-  line is matched in its own savepoint so one refusal does not stop the rest. A statement line that a competing apply
+  written. Every other line is listed in `review` as `ambiguous`, `no_match` or `failed` (with the refusal's `message`,
+  and its `code` when it has one, as `withholding_*` for a vendor withholding refusal, which the dry run reports too);
+  nothing is guessed, and each line is matched in its own savepoint so one refusal does not stop the rest. A statement line that a competing apply
   reconciled meanwhile appears in neither `matched` nor `review`.
 - With `apply: true` the line is locked, then its item, and both are checked again before OCA reconciles them: a line
   that someone reconciled meanwhile is left alone, an item that no longer qualifies makes the line `no_match`, and a row
   another request holds is `failed`.
-- Not done: foreign-currency exchange differences in a reconciliation, partial matches proposed automatically, and OCA
-  reconcile models and rules (the route above is the only automatic rule).
+- Not done: partial matches proposed automatically.
+
+## Reconciliation rules and the matching scope
+
+A bank reconciliation rule is a stock `account.reconcile.model` of the company (conditions on journals, partners, the
+signed line amount and the label; 1 to 20 counterpart lines). `/reconcile-models` reads and writes them, always as
+`trigger='manual'`: the API neither reads nor writes the stock trigger. A rule needs one condition (partners, an amount
+or a label); the amount parameter a mode does not use is stored as 0. A counterpart line books an account that is not
+receivable, payable, liquidity or off balance, as `percentage` of what is left, `percentage_st_line` of the statement
+line, a `fixed` amount, or an amount read from the label (`regex`, one capture group, or two for the integer and the
+decimal part); it may carry taxes, a partner and a cost-center distribution. A rule stock seeded without accounts reads
+as `configured: false` and never proposes. Archiving a rule removes its pending proposals.
+
+`auto_match_scope` (company setting, `finance.setup.manage` in the company and its parent) is `certain_only` (default:
+`auto-reconcile` is exactly the matching above, reads no rule and no proposal, and answers `proposed: []`) or
+`rules_with_review`. Under `rules_with_review` the lines no open item settles are tried against the active rules in
+`sequence, id` order, in Python over the loaded rules (no SQL on Odoo tables); the first rule that fits and whose lines
+clear the line becomes one pending `liwan.finance.bank.proposal` (written only with `apply`, `proposed` in the answer;
+a rule whose lines do not clear the line is `rule_unbalanced` in `review`, a line in a locked period `failed`). A rule
+never reconciles a line: `POST /bank-statement-lines/<id>/proposal/confirm` books it (the lines come from the rule as it
+is at that moment; 409 `conflict` when the proposal is no longer the line's pending one, 422 `rules_disabled`,
+`invalid_state`, `rule_inactive`, `period_locked` (the tax lock too when a rule line carries a tax), `not_balanced`);
+`/proposal/reject` turns it down, keeps the rejection and never proposes that rule for that line again; the batch
+`POST /bank-statements/<id>/proposals/confirm` settles each line in its own savepoint and names the failures. A manual
+reconcile (`reconcile_model_id`, alone or after items) books the leftover with a rule; a manual or certain
+reconciliation clears the line's pending proposal. Lock order: statement line, then proposal, then journal items.
+A proposal belongs to one rule: when a run finds another rule for the line, the pending row is deleted and a new one is
+made, so the id a person saw answers 409 `conflict` and the person never confirms a rule other than the one shown. A proposal belongs to the rule as it was when it was made: archiving a rule, or changing its conditions or lines
+(`PATCH` with any condition or `lines`; a name or sequence alone keeps them), removes its pending proposals; a matching run that read the rule before the change was saved can still add a proposal of the old version, and confirming it checks the rule again and books from its current version; confirming
+a proposal whose rule has since been archived, left incomplete, outside the pattern subset below, no longer fits the line's
+conditions or books fixed amounts in a currency other than the line's is 422 `rule_inactive`, and booking such a rule by
+hand (`reconcile_model_id`) is 422 `invalid` on `reconcile_model_id`. An `apply` run also removes the pending proposal of a
+line that has become ambiguous or failed since (a dry run writes nothing). A run that applies while a rule is being changed can
+still write a proposal of the rule's old version after the change removed the old ones; confirming it checks the rule as it is
+then (`rule_inactive` when it no longer fits), so nothing is booked from a rule that changed. Two runs that apply to one
+statement at once write one pending proposal per line: the later answers 409 `conflict`. The matching is computed first, without locks,
+so postings and other writers of the company are never held up by a long run; only to write the proposals does the run lock
+the lines and then the settings row that answers for the company, as the settings write does. A switch to `certain_only`
+either commits first (the run is retried on its new snapshot and reads the new scope) or is refused as busy, so no proposal
+is written behind it; a statement shows its pending proposals only while the company matches with review, and one whose
+rule can no longer propose is shown with no lines and `balanced: false`. The patterns of the rules run for at most
+`MATCH_SECONDS` (5 s) in one request, whichever route runs them, and the budget is checked before every rule and before
+every pattern: `auto-reconcile` lists the lines it did not reach in `review` as `failed` with a message to apply again, unless
+a line already has a pending proposal, which stays untouched and is left out of the answer; the lines without a pending
+proposal are matched first, so a statement too large for one request is finished by the next runs and loses no proposal (a
+line no rule fits keeps being tried first, so many such lines can still use the whole time of every run). `GET
+/bank-statements/{id}` shows a proposal it could not compute in time as clearing nothing (`balanced: false`, no lines), and
+the batch confirm lists the proposals left when the time is spent in `failed` with code `time_spent` (they stay pending); a
+single confirm or a manual booking whose patterns find the time spent is 503 `time_spent`. A rule may read the amount of at
+most 3 lines from the label (`regex` lines): more is 422 `invalid` on `lines[n].amount_type`, and a stored rule with more is
+`configured: false`.
+Switching to `rules_with_review` turns every rule of the company that would reconcile by itself (archived ones too)
+into a manual one in the same operation; switching back removes the pending proposals and keeps the rules. Both write
+the settings audit event with the count. A company in `rules_with_review` refuses `trigger='auto_reconcile'` on
+create, write and `action_set_auto_reconcile`. The ACL rows that make this possible without `sudo()` are
+`finance.setup.manage`: read and write `account.reconcile.model`, read and delete proposals.
+
+Conditions on the amount compare the signed amount of the line: money out is negative, so `lower 50` matches every
+outgoing payment (and every incoming one below 50); a rule for fees of at most 50 is `between -50 and 0`. A rule that books
+a bank fee together with its VAT, so that the tax and the base together are the whole line, needs a price-included tax on
+its line (`price_include_override: tax_included`): with a price-excluded tax the tax comes on top of the amount, the lines
+exceed the bank line and the rule is `rule_unbalanced`.
+
+Patterns (`match_regex` and the amount of a `regex` line) run on text from the bank, and Python's `re` backtracks, so
+`models/safe_regex.py` accepts a bounded subset only, at validation (422 `invalid` on the field) and again before a stored
+pattern is compiled (a rule that fails it is `configured: false`, proposes nothing and cannot be booked). A pattern has a
+budget of choices that must stay under 20,000 over the first 128 characters of the reference or note (nothing longer is
+searched); the message of a pattern over it suggests bounding the repeats (`\d{1,10}` instead of `\d+`) or putting the
+captured amount last. Each variable quantifier (`?`, `*`, `+`, `{m,n}`) multiplies it by the lengths it can take (`?` 2, `\d{1,3}` 3,
+`.*` 129), an alternation (at the top level too: `a|b|c` adds its three branches) adds its branches, a group repeated a fixed number of times is raised to that power, and a
+quantifier at the very end of the pattern counts 1 because the first match ends the search. A group with a choice inside
+(`(a+)+`, `(a|b)*`) is never repeated a variable number of times; backreferences, lookaround, conditionals, comments and
+inline flags are refused, groups nest at most 16 deep, a repeat count is at most 100 and a pattern at most 255 characters;
+anything the scanner does not understand is refused. The cap was set by measurement (the worst accepted random pattern
+stays under about 50 ms from every start position of adversarial texts). `INV\s*(\d+)`, `FEE (\d+[.,]\d+)`,
+`fee.*?(\d+[.,]\d+)` and `\bVAT\s*(\d+)%` pass; `fee\s*(\d+[.,]\d+)\s*SAR` (three open repetitions before a required
+tail) and `a?` repeated thirty times do not. An amount read from the label follows the separators: when `.` and `,` both
+appear the last one is the decimal mark; a repeated separator groups thousands; a single `,` before exactly three digits
+groups thousands (`1,250` is 1250) except in a currency of three decimals, where it is ambiguous; a single `.` before exactly
+three digits is the decimal mark in a currency of three decimals (`2.500` is 2.5) and ambiguous in every other (`12.500`);
+any other single separator is the decimal mark. Arabic and Persian
+digits and separators, the Arabic comma included, are read. A text that stays ambiguous gives no amount: that rule proposes
+nothing for the line, and a later rule may still propose.
+
+Amounts are computed in the currency of the bank transaction (the line's foreign currency, else its journal's) and
+carried to the company currency at the rate the bank applied (`company amount / transaction amount`), the rounding
+settled on the largest line when the lines clear the transaction, so a foreign line is booked without converting twice.
+A fixed or label-read amount is in the currency of the rule's journals: it applies to a line in another currency than the
+company's only when the rule pins journals of that currency. A line may carry `foreign_currency` and `amount_currency`
+(multi-currency section; 403 `module_disabled`); reconciling it, or an item in a foreign currency, needs the exchange
+journal and accounts (422 `exchange_config_missing`). The open items list gives `currency`, `amount_residual` (company
+currency), `amount_residual_currency` (the item's currency), `amount_residual_line_currency` and
+`estimated_exchange_difference` (company currency; positive is a gain at the bank's rate). A line's `amount_residual` is in
+the currency it was paid in (its foreign currency, else its journal's), so the items to match are summed in
+`amount_residual_line_currency`: the item's own residual when it is in that currency, else its company-currency residual
+converted at the line's date, which is how the booking counts it (not capped at what is left of the line).
+
+OCA reconciles a statement line by itself when it is created outside a test; `_auto_reconcile` is overridden to do
+nothing, so every reconciliation is asked for through a route.
 
 ## Cash flow statement
 
@@ -544,6 +680,32 @@ on every entries route, reads included. Entries are in the company currency: a r
   `POST /entries/<id>/unreconcile` first (it removes the reconciliation of the entry's reconciled lines through
   `remove_move_reconcile`, 422 `invalid_state` when there is none, lock dates mapped like the reset). An entry date in a closed period is 422 `period_locked` (field `date`) on create, `PATCH`
   and `post`, refused up front because Odoo would silently move the date when posting; a refused reset maps to the same code.
+
+## Schedules and entry templates
+
+`PUT /entries/{id}/schedule` or `/invoices/{id}/schedule` sets `auto_post` (`at_date`, `monthly`, `quarterly`,
+`yearly`) and `until` (null, or an inclusive end date for periodic schedules). The document must be an unfrozen
+draft manual entry, vendor bill or customer invoice. The caller needs the family's posting permission in that
+company. `DELETE` on the same path needs manage permission and stops future automation even on a frozen draft.
+Both return the document detail. Lists accept `schedule=scheduled` or `schedule=held`; each row and detail includes
+the schedule, author, series origin and any hold reason.
+
+Odoo's auto-post cron selects the due drafts. Each occurrence must pass the live author, entitlement, approval,
+segregation and posting checks. The origin creator and scheduler, not the last poster, count as creators of a
+copy. A refusal leaves a draft with a reason, an audit event and a bell notification for authorized recipients.
+The next occurrence keeps the original calendar, including across a date adjustment. Catch-up after an outage is
+one occurrence per series per cron selection. A held draft can be reviewed and posted manually without a second copy.
+Taxed bills need human confirmation of the supplier invoice. Untaxed bills follow `locked_bill_date`. A bill's vendor
+withholding is checked again when it is due: a wrong selection holds it as `withholding_invalid` in every mode, and under
+`enforce` a service line of a non-resident vendor without its withholding tax holds it as `withholding_required`; the
+other due documents of the run post. A sale in
+a locked period stays held. An earlier issue date requires human review unless the invoice policy sets it at post.
+
+`GET /entry-templates` and `GET /entry-templates/{id}` require entry read permission. Entry managers may create,
+patch (replace all lines together) and delete templates. Computed lines use numbers, earlier `L<sequence>` references,
+parentheses and `+ - * /` only. `POST /entry-templates/{id}/entries` takes `date`, one amount per input sequence,
+optional `partner_id`, `ref` and `schedule` (requires posting rights). OCA `account_move_template` generates a
+balanced draft; the template itself never runs on a timer. Both POST routes accept `Idempotency-Key`.
 
 ## Cost centers (analytic accounting)
 
@@ -660,9 +822,13 @@ from its parent, on its first write.
 | `budgets` | on | allowed; the data stays and `models/budget_guard.py` keeps guarding it |
 | `analytic` | on | allowed; the data stays, and a draft keeps saving the distribution its lines already hold |
 | `multi_currency` | on | refused (422 `foreign_currency_items_open`) while a posted, unreconciled item of a reconcilable account is in a foreign currency, (422 `foreign_currency_drafts`) while a draft document is in a foreign currency, (422 `foreign_currency_journals`) while an active journal carries a foreign currency, and (422 `foreign_currency_accounts`) while an active account does; a foreign-currency sales order cannot be invoiced while it is off (403 `module_disabled`, and its invoicing hints say false) |
-| `recurring`, `cheques` | off | stored, editable and returned; no route is gated by them |
+| `recurring` | off | stops the company's periodic draft schedules and disables templates; keeps drafts, templates, holds and `at_date` posts; switching on does not restart schedules |
+| `cheques` | off | stored, editable and returned; no route is gated by it |
 | `approvals` | off | closes pending requests and releases approved drafts in this company, preserving evidence. Review and segregation stop; payment mode, invoice dating and statutory locks remain. |
 
+- `recurring_on_lock` (company scope, copied on branch creation) defaults to `refuse_notify`: hold locked entries.
+  `next_open_day` uses Odoo's first open accounting date for an unbound entry only. The scheduler checks the setting
+  when the document is due. `scheduled_document_count` counts periodic drafts for settings managers only.
 - `statement_locked_lines` (company scope, default `refuse_file`; a branch copies its parent's value) is what a bank
   statement import does with lines dated inside a locked period, for future imports only. `refuse_file` refuses the whole
   file (422 `period_locked` on `lines[i].date` of the first locked line, `details.rows` naming the file rows of all of
@@ -683,6 +849,11 @@ from its parent, on its first write.
   keeps `invoice_date` and posts on Odoo's first open accounting `date` (exposed on invoice shapes; assets created from
   the bill start on that moved date); `refuse` refuses them (422 `period_locked`). Sale documents (`out_*`), manual
   entries and payments in a locked period are always refused (ZATCA).
+- `vendor_withholding` (company scope, default `suggest`; a branch copies its parent's value once; not part of the
+  inherited approval policy) governs settling a service bill of a non-resident vendor: `off` no prompt, `suggest` the
+  invoice preview prompts and the payment goes through, `enforce` refuses the settlement while a service line lacks its
+  withholding tax. A change applies to future settlements only (drafts and old unpaid bills are checked at their next
+  payment, posting or allocation); see 'Vendor withholding at settlement'.
 - `GET /sections` (signed-in working-company member, `finance.enabled`): `{modules}`, the on/off map alone. Finance
   navigation and connected app screens use it without gaining access to the settings or Finance records.
 - `GET /settings` (`finance.setup.read`, held in the working company) returns the local switches, locked-period choices,
@@ -732,6 +903,8 @@ its parent can change them. A change applies only to future runs.
   accounts. `account_balances` restricts them to accounts denominated in foreign currency. Both
   include non-reconcilable foreign accounts by balance. Reconcilable positions are always tracked
   individually so partner, maturity and settlement remain attributable to the right item.
+- `auto_match_scope`: `certain_only` (default) or `rules_with_review` (see Reconciliation rules and the matching scope;
+  the switch normalizes or clears existing rules and proposals).
 - `fx_reversal`: `next_day` (default) reverses the target carrying adjustment on the following
   day. Odoo posts a future reversal on its due date even if the section is later switched off.
   `none` carries the adjustment until the next run or settlement. Partial payments release the
@@ -1042,8 +1215,8 @@ ISO-8601 UTC time `l10n_sa` stamps when it is posted.
 ## Withholding summary source
 
 `GET /reports/withholding` has no withholding model to read in Community: `l10n_account_withholding_tax` lets a
-payment withhold a tax (its `account.payment.withholding.line` is readable only by the invoicing group, which the
-report capability does not imply), and the Saudi chart ships the withholding taxes of the three groups (5%, 15%,
+payment withhold a tax (its `account.payment.withholding.line` is read by the invoicing group, `finance.payments.read`
+and `finance.approvals.review`, never by the report capability alone, within the allowed companies), and the Saudi chart ships the withholding taxes of the three groups (5%, 15%,
 20%). The summary therefore groups posted journal items, as the VAT summary does, and selects the withholding tax
 lines the way the stock 'Withholding Return' (`l10n_sa.tax_report_withholding_tax`) does: by the tax tags of its
 'tax' column (whose `tax_tags` engine is Enterprise). One row per withholding tax:
@@ -1057,6 +1230,110 @@ lines the way the stock 'Withholding Return' (`l10n_sa.tax_report_withholding_ta
 the withheld amount, both in the company currency; a cancelled payment or an unpaid bill is not included. Only
 the current company is read. A custom withholding tax without the stock tags is not recognised: it stays in the VAT
 summary. A customer withholding from a sale is not reported.
+
+A cash-basis entry copies the bill's whole `tax_base_amount` onto every partial payment's tax line, so the base of a
+gross tax is read from the prorated base lines of the same cash-basis entry (the signed balance of the lines whose
+taxes include it, once per line and tax): a bill paid 40/60 over two periods reports 40% and 60% of its base.
+
+## Vendor withholding at settlement
+
+The selection is a fact of the bill: one stock withholding tax in a service line's `tax_ids`, next to its T1 VAT tax.
+A deducted (D, default family) tax is withheld from the payment; a gross (G) tax is borne by the company. The valid
+taxes are the stock `l10n_sa` templates (`sa_withholding_tax_<rate>_<category>`, `_d` for D) whose company, use,
+scope, amount, computation, exigibility, withholding flag and Withholding Return tag match their kind
+(`models/vendor_withholding.py`); a copy or another tax is refused (422 `invalid`, `details.reason`
+`withholding_tax_invalid`). Every mode refuses two withholding taxes on a line (`withholding_duplicate`), D with G
+(`withholding_mixed`) and withholding on a goods or customs VAT line or a sale document (`withholding_not_service`) on
+preview, create, edit and post.
+
+Who must carry one: a service line (service product, or `purchase_nature` `service`; an unknown nature is never taken
+for goods) of a vendor bill whose commercial vendor is declared non-resident (`non_resident` on the partner routes,
+written by `liwan_customers`; a contact reads its party's, a shared party also needs `finance.partners.manage` in the
+root company; the partner detail shows the value settlement applies, the party's or one a former commercial party made
+itself, which only it can clear). `POST /invoices/tax-preview` answers `withholding: {mode, applicable, options,
+missing_line_indexes}`; `options` (every valid tax of the company, archived D taxes with `active: false`) are listed only
+when `applicable`. Each tax of an invoice line, in the invoice detail and the preview's lines, carries `withholding`
+(`D`, `G` or null), read from the tax itself in every mode.
+
+Settlement (`enforce`): `POST /payments` (immediate and `draft_then_post`), `POST /payments/{id}/post`, the payable
+reconciliation of every route (allocation, bank matching, a direct ORM reconcile) and an outgoing advance refuse with
+422 `withholding_required` (`details.invoice_ids`, `details.lines` `{bill id: [line indexes]}`). A bill carrying a D tax
+is settled only by a payment registered against it (its withholding lines name the tax); an advance to a non-resident
+vendor is refused (owner decision `bill_first`). In every mode the registration refuses `withholding_setup_missing`
+(`details.setup`: `tax_active` for an archived D tax, `withholding_sequence_id` for a D tax without the sequence that
+numbers its lines, `tax_cash_basis_journal_id` without cash basis for a G tax) and `withholding_split_required` for a
+partial payment of several bills with a D tax. The stock register wizard derives the D lines from the bills (the
+registration body takes none); the payment stays gross: SAR 1,000 at 5% settles payable 1,000, credits outstanding 950
+and the liability 50, plus the stock base pair. A G tax pays the vendor 1,000 and its cash-basis entry recognises 52.63.
+Each chart company gets one numbering sequence (`liwan_finance.withholding_tax`, `WHT/<year>/`) on the deducted taxes
+that have none, when the chart loads, when a company is provisioned and on upgrade (`_liwan_provision_all`), as the
+installer; a configured sequence is never replaced. A withholding tax that open vendor bills (draft, or posted and
+unsettled) use is not archived (422 `invalid`, `details.reason` `withholding_in_use`, on the route and the ORM).
+An outgoing payment to a non-resident party is decided by the commercial partner and the money direction, never by
+`partner_type`: under `enforce` it is refused at creation, edit (partner, type, direction, amount, currency) and every
+posting (route, action offer, approval-driven, ORM) unless it was registered against bills, is a transfer leg, or is a
+refund to a non-resident customer that fits its open receivable credit. A bank line or a payment that settles a
+non-resident vendor's payable credit which is no bill (a manual entry) is refused the same way. A journal entry typed
+by hand (posting kind `entry`, a reversal included) is judged per non-resident party under `enforce`. When it credits a
+money account (a bank or cash account, an outstanding payments or suspense account of the company's or its ancestors'
+bank and cash journals, a credit card), every debit that names the party on an account that is not money (a payable, a
+receivable, an expense, a prepayment) must be covered by that party's own credits on accounts that are not money, a
+netting or a reclassification; a credit on money, with no party or with another party is no cover. When it credits no
+money account only the debits on payables are judged, the same way. A debit on a payable that names no party is refused
+(`withholding_bill_first`, "name the vendor on the line"). An entry that names no party and touches no payable cannot be
+traced and posts. So an entry that pays a resident vendor from the bank and also moves a non-resident vendor's debit to
+another account of that vendor posts; "Dr payable / Cr outstanding payments", "Dr expense, vendor named / Cr bank", an
+opening entry that debits a non-resident payable, and a refund to a non-resident customer typed as an entry (use a
+payment) do not. The refusal names the vendors the caller can read and lists them in `details.partner_ids`. An approved
+or scheduled entry is judged when it posts, and the refusal of one scheduled entry leaves the others of the same cron
+run posted (it stays a draft with its schedule off); entries of every other kind (payment, bank statement line, rate
+difference, cash basis, revaluation, closing, asset, payroll) post as before. A bank statement line is judged by the
+reconciliation routes instead (`check_bank_match`, `check_bank_booking`): the reconcile preview and the booking answer
+an item a bank line may not settle with that item's own refusal on `move_line_ids` (`details.move_line_id` names it), and
+under `enforce`, for a line going out, a rule line or the leftover booked on an account that debits any account that is
+not money naming a non-resident party (the rule line's partner, else the statement line's), as for an entry typed by
+hand, and not netted by that party's own credits is refused with `withholding_bill_first` on `reconcile_model_id` or
+`account_id`, in the preview, the booking and the confirmation of a proposal (single or batch). Money paid out (an
+outgoing statement line or payment, an entry crediting a money account) never settles a non-resident party's item that
+is off a payable and no document (`check_unbacked`, in the bank routes and in every partial): only that party's
+receivable from an invoice or credit note, or an item of a payment, a statement line or a rate difference entry, may
+be, so "Dr payable / Cr clearing, vendor named" followed by money out matched with the clearing credit is refused with
+`withholding_bill_first`; a reconciliation that moves no money is not judged. A bank charge cannot be told from a payment
+by anything but the party, so on a line naming a non-resident party it is booked with no vendor on the rule line and the
+bank line. The automatic matching reports such a line (`failed` with `code`) and goes on, proposes no rule for it, drops
+a pending proposal it can no longer offer, and the statement shows such a proposal as clearing nothing with its
+`refusal`. One request reads each company's withholding setting and money accounts once (`MatchBudget`). A payment with
+withholding is matched to the bank at its net amount. Rate difference entries settle
+nothing and pass: stock's own (made for a reconciliation, or linked to one) and revaluations, never an entry merely
+in the exchange journal. Two refunds of one open credit are serialized by the company's finance settings fence: a
+later one that read before the first committed is retried on fresh data. A cancelled payment
+with withholding lines is not reset to draft (`payment_intent_stale`): register a new one. A registration locks its
+bills, so a concurrent one answers 409 `conflict`. A staged draft carries the derived lines (`liwan.finance.payment.intent` binds them in its fingerprint and compares
+them with a fresh calculation at posting; the approval digest covers them). A payment with withholding lines is never
+allocated again nor unallocated (`withholding_payment_reallocation`): cancel it and register again. A route refusal
+carries the same `details` as the contract and the preview (`invoice_ids`, `lines`, `setup`, `full_amount`, `partner_ids`). `finance.payments.read` and `finance.bank.read`
+also read the root's taxes from a branch (`SHARED_SETUP_READERS`), because their routes serialize and check them. Stock payment withholding lines are created only
+by a registration, written only while their payment posts and never removed but with it.
+
+Payments answer `withholding_lines` (`{tax, kind, base, amount, currency, stage}`, `estimated` on a draft, `posted`,
+`reversed` once cancelled; G rows from the cash-basis entries of the payment's reconciliations, or estimated from a
+draft's intended allocations) and `net_amount` (amount less D). `POST /payments/withholding-preview`
+(`finance.payments.manage`, the registration body) answers `{amount, net_amount, currency, withholding_lines,
+blockers}` from a register wizard inside a rolled-back savepoint: nothing persists.
+
+Cheques follow the same rules. `POST /cheques` naming no bill is an advance: the outgoing one to a non-resident vendor
+under `enforce` is refused with `withholding_bill_first` before it is kept (one helper with `POST /payments/standalone`)
+and again when it posts. `POST /cheques` with `invoice_ids` locks the bills and runs the registration checks above
+(`withholding_required`, `withholding_setup_missing`, `withholding_split_required`); the cheque carries the derived
+withholding lines and `net_amount`, and is written for the net: its amount in words and its printed amount are the
+amount less D. The printed stub lists the bills at gross and adds the tax withheld and the net paid
+(`_check_build_page_info`, one row each, Arabic and English). `GET /cheques/summary` totals a cheque at the net the bank pays
+out (a bounced or cancelled cheque paid nothing and counts its full amount, as its own `net_amount` does). Replies of
+`POST /cheques/deposits` kept for replay embed cheques, so the 19.0.1.24.0 migration carries their `withholding_lines` and
+`net_amount` like the other payment replies. Bouncing a cheque with withholding reverses its withholding lines with its entry (the rows answer
+`reversed`, the Withholding Return nets out) and reopens the bills in full; cancelling it does the same, and a new
+payment or cheque is registered against the bills. The customer credit exposure counts incoming customer cheques only,
+so withholding never changes it.
 
 ## OCA-backed reports, assets and bank
 
@@ -1155,12 +1432,19 @@ at most 1000 examined. `POST /bank-statement-lines/<id>/reconcile {move_line_ids
 with those items through account_reconcile_oca's reconciliation data (`reconcile_data_info`, `reconcile_bank_line`);
 what the items leave over is booked on `account_id`, a company account that is not receivable, payable or liquidity
 (else 422 `invalid` on `account_id`). Without leftover `account_id` is unused; with leftover and no `account_id` the
-answer is 422 `not_balanced`; a reconciled line is 422 `invalid_state`.
+answer is 422 `not_balanced`; a reconciled line is 422 `invalid_state`. The items settle in the order sent, each capped at
+what the ones before it leave; an item sent after the line is already settled is 422 `invalid` on `move_line_ids`
+(`details.move_line_id`), because OCA would otherwise take it whole. `POST /bank-statement-lines/<id>/reconcile-preview`
+takes the same body and answers what that booking would settle, from the same code inside a savepoint that is rolled
+back: per item what it settles of the line and what stays open of it, what is left in the line's currency and the
+company's, and `balanced`. It covers the matching and the leftover only; Odoo's own checks when the entry is posted
+run at the booking.
 The reconcile and proposal routes call private methods of account_reconcile_oca (`_default_reconcile_data`,
 `_add_account_move_line`, `_recompute_suspense_line`): **a pin bump of `account_reconcile_oca` must re-run
 `test_finance_bank`.** The auto-reconcile route also calls the core `Model.lock_for_update`, an `@api.private` method
 used here without override.
-Not covered: OCA reconcile models and rules, and foreign-currency exchange differences.
+Reconciliation rules and their proposals are described in "Reconciliation rules and the matching scope" above and in
+`models/bank_rule_engine.py`; foreign-currency lines book the rate difference through OCA.
 
 ## Budgets (`finance.budgets.*`)
 
@@ -1227,4 +1511,52 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   under `exempt_paid`) lives in `liwan_sales_finance`. Partner limit reads require `finance.partners.read` +
   `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
   in the immediate parent and target only active shared or exact-company commercial parties.
+- **Hold at delivery (block mode only).** `prepare_deliver_credit_check` judges a confirmed order before its goods leave:
+  it is held when the customer's exposure without this order is above the limit (equality passes; compared in the company
+  currency's precision). Left out are what the order still has to invoice, when it is billed to this customer, and what
+  its posted invoices and their credit notes still owe at their booked company amounts, in the root company and its
+  branches; an invoice of several orders is shared by the signed totals of their lines. Uncollected cheques stay counted,
+  those that settled this order's invoices included. Confirmation and delivery take one set of locks (settings row of the
+  order's company, commercial customer, order, lines) and touch the credit fence when they pass, so two admissions of one
+  company never share a snapshot: the second is 409 `conflict` while the first runs, and is retried after it.
+- **Open cheques stay in the exposure.** A received customer cheque lowers the receivable at once, so a post-dated one
+  would free credit the bank may never pay. With the company choice `credit_open_cheques` = `count` (default; `ignore`
+  restores the stock figure; same card, rights, parent-copy on a new branch, presets and audit as `credit_limit_mode`, and
+  read in the company of the document being checked), the exposure adds back what the customer's posted incoming cheques
+  that are `in_hand` (also in a draft deposit) or `deposited` and not matched at the bank took out of the stock
+  `credit`: the part of the cheque's receivable line reconciled with invoices (so an invoice of 1,000 settled by a 980
+  cheque with a 2% discount stays 1,000 until it clears, and a cheque that settles several invoices counts once), plus
+  its open residual (an unallocated credit) only when that line belongs to the customer itself. A contact person's
+  unallocated cheque never lowered `credit`, so it adds nothing. Amounts are the booked company amounts. A cleared
+  cheque leaves it; a bounced or cancelled one is not counted (its invoice is open again), and a draft cheque counts
+  nothing. A deposit is cleared only when the whole batch is matched at the bank: when the bank matches only part of it,
+  all its cheques stay counted. The scope is that of `credit`: the commercial party's cheques across the root company and
+  its branches, and a cheque counts only while the cheques section of its own company is on. The search loads only
+  cheques whose transit line is unmatched or whose deposit still has an open reconcilable line, never the cleared
+  history. One definition serves every check: `account.move._build_credit_warning_message` (sales-order confirmation,
+  invoice warnings) adds `account.payment._liwan_open_cheque_amount` through `credit_limit.open_cheque_exposure`.
+  `GET /partners/<id>/credit-limit` returns it as `open_cheque_amount` (company currency; `null` unless the caller holds
+  `finance.payments.read` in the root company and is a member of it; `0` when no check applies: mode off, a customer with
+  no ceiling, `ignore`).
 
+## Fiscal positions and Saudi import VAT
+
+- `GET /fiscal-positions[?q=&archived=&limit=&offset=]` and `GET /fiscal-positions/<id>` (`finance.taxes.read`), plus
+  `POST /fiscal-positions`, `PATCH /fiscal-positions/<id>` and `POST /fiscal-positions/<id>/archive|unarchive`
+  (`finance.taxes.manage`, owning company only; never delete). Automatic `l10n_sa` fiscal positions (`ksa`, `gcc`) stay
+  active and immutable in their detection criteria; CE computes `account.move.fiscal_position_id` natively.
+- Partner overrides use stock company-dependent `res.partner.property_account_position_id` through `POST /partners` and
+  `PATCH /partners/<id>` (`fiscal_position_id`, requiring both `finance.partners.manage` and `finance.taxes.manage`,
+  commercial party only). `GET /partners/<id>` exposes `fiscal_position_override` and `effective_fiscal_position` under
+  `finance.taxes.read` (null otherwise).
+- Vendor bills and vendor refunds carry nullable `purchase_nature` (`goods`, `service`, `customs_vat`) on lines and
+  `fiscal_position` on invoice detail, with non-persisting `POST /invoices/tax-preview` (`finance.invoices.manage`)
+  sharing the same resolver as draft save and model posting.
+- Worked Saudi import goods example (SAR 1,000): supplier bill (`purchase_nature='goods'`) uses
+  `sa_import_tax_paid_15_paid_to_customs` (0%): box `sa_8` base +1,000, payable 1,000. Separate actual customs VAT bill
+  (`purchase_nature='customs_vat'`, even for a domestic collector) uses `sa_import_tax_paid_15_paid_to_customs_vat`
+  (100% division, included) on the actual VAT paid (e.g. 150): box `sa_8` tax +150, debit `101060` +150, zero additional
+  taxable base.
+- Worked Saudi import services example (SAR 1,000): supplier bill (`purchase_nature='service'`) uses `sa_rcp_tax_15`:
+  box `sa_9` base +1,000, box `sa_9` tax has both posted legs (`104043` +150 and `201017` -150, net 0), payable 1,000.
+  Refunds reverse signs.

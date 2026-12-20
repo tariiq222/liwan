@@ -35,6 +35,10 @@ SECTION_ROUTES = {
         ('GET', f'{FINANCE}/analytic-accounts'), ('POST', f'{FINANCE}/analytic-accounts'),
         ('GET', f'{FINANCE}/reports/analytic'), ('GET', f'{FINANCE}/reports/analytic/lines'),
     ),
+    'cheques': (
+        ('GET', f'{FINANCE}/cheques'), ('GET', f'{FINANCE}/cheques/summary'),
+        ('GET', f'{FINANCE}/cheques/deposits'), ('POST', f'{FINANCE}/cheques/deposits'),
+    ),
 }
 # Routes that carry no section: they answer with every switch off.
 OPEN_ROUTES = (

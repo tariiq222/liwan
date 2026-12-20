@@ -56,8 +56,17 @@ CONTRACTING = {
     'payment_to_confirm': 'off',
 }
 
+# Importing and distributing goods in bulk: sold the way trading sells, so every Sales choice here is trading's; what
+# differs lives in the bridges' choices (deliveries and invoicing on delivery, credit limits, receipts).
+IMPORT_DISTRIBUTION = {**TRADING}
+
 # The order of the list is the order of the cards.
-SECTOR_PRESETS = {'services': SERVICES, 'trading': TRADING, 'contracting': CONTRACTING}
+SECTOR_PRESETS = {
+    'services': SERVICES,
+    'trading': TRADING,
+    'contracting': CONTRACTING,
+    'import_distribution': IMPORT_DISTRIBUTION,
+}
 
 
 def preset_values(keys, own, extras):

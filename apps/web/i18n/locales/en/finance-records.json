@@ -77,7 +77,29 @@
         "currency": "Currency",
         "currencyHelp": "Leave empty for the company currency.",
         "defaultAccount": "Cash or bank account",
-        "defaultAccountHelp": "The account whose balance this journal is. Create it in the chart of accounts first."
+        "defaultAccountHelp": "The account whose balance this journal is. Create it in the chart of accounts first.",
+        "bankSection": "Bank and cheque settings",
+        "bankAccNumber": "Bank account number",
+        "bankAccNumberHelp": "Links the journal to a bank account and is used when printing issued cheques.",
+        "bankName": "Bank name",
+        "methodsHelp": "Choose the transit account of every payment method this journal uses.",
+        "methodAccount": "{method} account",
+        "methodManualHelp": "The reconcilable transit account that received cheques post into.",
+        "methodCheckPrintingHelp": "The reconcilable transit account that issued cheques post into.",
+        "checkManualSequencing": "Manual cheque numbering",
+        "checkManualSequencingHelp": "When on, an issued cheque takes its sequence number from the journal when it posts.",
+        "checkNextNumber": "Next cheque number",
+        "checkNextNumberHelp": "Digits only. Leave empty to keep the current sequence.",
+        "errors": {
+          "bankAccountRequired": "Enter the bank account number before naming the bank.",
+          "checkNextNumber": "Use digits only, from 1 to 18.",
+          "bankAccountUnsettled": "A bank account cannot be added to this journal while it has unsettled incoming cheques or draft deposits. Settle or delete them first.",
+          "bankAccountInvalid": "The bank account number could not be linked to this journal. Check the number and try again.",
+          "currencyUnsettled": "The currency of this journal cannot change while it has unsettled cheques or draft deposits. Settle or delete them first.",
+          "currencyInvalid": "Choose a currency that is available for this company.",
+          "methodUnsettled": "This payment method account cannot change while unsettled cheques or draft deposits of this journal depend on it. Settle or delete them first.",
+          "methodInvalid": "Choose a current asset or current liability account that allows reconciliation, or the journal's default account."
+        }
       },
       "confirm": {
         "archiveTitle": "Archive the journal \"{name}\"?",
@@ -102,7 +124,8 @@
       },
       "amountTypes": {
         "percent": "Percent",
-        "fixed": "Fixed amount"
+        "fixed": "Fixed amount",
+        "division": "Tax included (division)"
       },
       "columns": {
         "name": "Name",
@@ -240,8 +263,209 @@
         "unarchiveDescription": "It comes back to the asset form."
       }
     },
+    "fiscalPositions": {
+      "title": "Fiscal positions",
+      "description": "Automatic or manual tax mapping rules by partner. Automatic localization positions stay protected from renaming or archival; you can create manual positions for the current company.",
+      "new": "New fiscal position",
+      "recordTitle": "Fiscal position",
+      "editTitle": "Edit fiscal position",
+      "empty": "No fiscal positions yet.",
+      "search": "Search by name",
+      "actionsNamed": "Actions for fiscal position {name}",
+      "protectedBadge": "Protected",
+      "protectedEdge": "Protected localization edge",
+      "editableEdge": "Editable",
+      "protectedEditNote": "This is an automatic localization fiscal position: its name, detection rules and protected localization mappings cannot be changed or archived. You may add additional mappings that leave stock treatment intact.",
+      "ancestorReadOnly": "This fiscal position belongs to an ancestor company and can only be modified or archived from its owning company.",
+      "footer": "Showing {shown} of {total} fiscal position | Showing {shown} of {total} fiscal positions",
+      "modes": {
+        "automatic": "Automatic",
+        "manual": "Manual"
+      },
+      "columns": {
+        "name": "Name",
+        "mode": "Application",
+        "company": "Owning company"
+      },
+      "actions": {
+        "view": "View details",
+        "createDedicatedTax": "Create dedicated tax in Taxes",
+        "reloadLatest": "Reload latest version"
+      },
+      "detail": {
+        "mappingsTitle": "Tax mappings",
+        "noMappings": "No tax replacement mappings configured for this position.",
+        "protection": "Protection",
+        "mappingCount": "Mappings",
+        "memberTaxesTitle": "Membership-only taxes",
+        "memberTaxesHint": "Taxes linked to this position without an original tax; preserved unchanged when mappings are edited.",
+        "memberTaxesPreserved": "{count} membership-only tax stays linked unchanged when you save. | {count} membership-only taxes stay linked unchanged when you save."
+      },
+      "form": {
+        "name": "Fiscal position name",
+        "mappings": "Tax mappings",
+        "mappingsHint": "Pick a domestic source tax and a dedicated destination tax of the same use (sales or purchases).",
+        "mappingsEmpty": "No tax mappings yet. Add a mapping or save the position without mappings.",
+        "sourceTax": "Source tax",
+        "destinationTax": "Destination tax",
+        "selectTax": "Choose a tax",
+        "addMapping": "Add tax mapping",
+        "removeMapping": "Remove mapping {row}"
+      },
+      "validation": {
+        "self": "A tax cannot map to itself.",
+        "duplicate": "This source and destination tax pair is duplicated.",
+        "cycle": "Tax mappings cannot chain or form cycles where a destination also appears as a source."
+      },
+      "confirm": {
+        "archiveTitle": "Archive the fiscal position \"{name}\"?",
+        "archiveDescription": "It disappears from pickers while preserving its links. Automatic positions or positions assigned to partners or open drafts cannot be archived.",
+        "unarchiveTitle": "Restore the fiscal position \"{name}\"?",
+        "unarchiveDescription": "It comes back to the pickers."
+      }
+    },
     "errors": {
-      "journal_has_drafts": "This journal still has draft entries. Post or delete them before archiving the journal."
+      "journal_has_drafts": "This journal still has draft entries. Post or delete them before archiving the journal.",
+      "cheques_unsettled": "This journal cannot be archived while it has unsettled cheques or draft deposits. Settle or delete them first.",
+      "protected_position": "This protected localization record or tax mapping cannot be changed or archived.",
+      "shared_tax_mapping": "This destination tax is already used or shared by another fiscal position with different source taxes. Create a dedicated unused destination tax in Taxes.",
+      "position_in_use": "This record is currently assigned to partners, open drafts, or active fiscal position mappings and cannot be changed or archived yet.",
+      "invalid_tax_mapping": "Invalid tax mapping: both taxes must be active, share the same use and country, use a domestic source, avoid cycles, and not generically remap required import VAT or withholding taxes.",
+      "tax_setup_missing": "One of the mapped taxes is archived or missing. Restore the archived tax in Taxes before unarchiving this fiscal position.",
+      "conflict": "This fiscal position changed after you opened it. Reload the latest version and apply your edit again.",
+      "withholding_in_use": "Open vendor bills use this withholding tax. Settle or correct them before archiving it."
+    },
+    "reconcileModels": {
+      "title": "Bank reconciliation rules",
+      "description": "Rules that propose ready-made entries on bank statement lines, such as fees and commissions. Every proposal waits for a person, and no line is reconciled by itself. Rules are tried by priority and the first one that fits a line is proposed.",
+      "new": "New rule",
+      "editTitle": "Edit reconciliation rule",
+      "empty": "There are no reconciliation rules yet.",
+      "actionsNamed": "Actions for rule {name}",
+      "footer": "Showing {shown} of {total} rule | Showing {shown} of {total} rules",
+      "scopeOff": "Matching is on \"certain matches only\", so the rules are kept but not proposed. Turn review on in the finance settings.",
+      "incomplete": "Incomplete",
+      "incompleteHint": "A line of the rule has no account, so it is not proposed until it is completed.",
+      "columns": {
+        "name": "Rule",
+        "conditions": "Conditions",
+        "lines": "What it books",
+        "priority": "Priority"
+      },
+      "conditions": {
+        "any": "Every line",
+        "journals": "Journals: {names}",
+        "partners": "Partners: {names}",
+        "amount": {
+          "lower": "Amount up to {max}",
+          "greater": "Amount from {min}",
+          "between": "Amount between {min} and {max}"
+        },
+        "label": {
+          "contains": "Label contains \"{text}\"",
+          "not_contains": "Label does not contain \"{text}\"",
+          "match_regex": "Label matches \"{text}\""
+        }
+      },
+      "form": {
+        "name": "Rule name",
+        "sequence": "Priority",
+        "sequenceHelp": "Lowest first. The first rule that fits a line is proposed.",
+        "conditionsTitle": "When it is proposed",
+        "conditionsHint": "Choose at least one condition: partners, an amount or a label. The rule is proposed on a line that meets every condition chosen.",
+        "journals": "Journals (empty = every bank and cash journal)",
+        "journalsPlaceholder": "Choose journals",
+        "partners": "Partners (empty = any partner)",
+        "partnersPlaceholder": "Search for a partner",
+        "amountMode": "Amount condition",
+        "amountModes": {
+          "any": "No condition",
+          "lower": "Up to an amount",
+          "greater": "From an amount",
+          "between": "Between two amounts"
+        },
+        "amountMin": "Lower limit",
+        "amountMax": "Upper limit",
+        "amountHint": "The amount with its sign: money in is positive, money out is negative.",
+        "labelMode": "Label condition",
+        "labelModes": {
+          "any": "No condition",
+          "contains": "Contains",
+          "not_contains": "Does not contain",
+          "match_regex": "Matches a regular expression"
+        },
+        "labelParam": "Text or expression",
+        "linesTitle": "What the rule books",
+        "linesHint": "Counterpart entries of the bank line. The lines must clear the whole amount of the line for the proposal to be confirmed.",
+        "line": "Line {number}",
+        "account": "Account",
+        "partner": "Partner (optional)",
+        "label": "Label (optional)",
+        "amountType": "How it is worked out",
+        "amountString": "Value",
+        "taxes": "Taxes",
+        "taxesPlaceholder": "Choose taxes",
+        "removeLine": "Remove line {number}",
+        "addLine": "Add a line",
+        "problems": {
+          "name": "Enter the rule name.",
+          "condition": "Choose at least one condition: partners, an amount or a label.",
+          "labelParam": "Enter the text or expression the label is matched with.",
+          "regex": "The regular expression is not valid.",
+          "amountRange": "The lower amount limit is missing or above the upper one.",
+          "lines": "Add at least one line (up to 20).",
+          "account": "Every line needs an account.",
+          "amountValue": "Every line needs a value: a percentage between 0 and 100, a positive fixed amount or a regular expression.",
+          "shares": "Cost center shares must be between 0 and 100.",
+          "sequence": "The priority is a whole number, zero or more.",
+          "regexGroup": "The expression that reads the amount needs a group that captures it, like (\\d+).",
+          "regexUnsafe": "The expression uses lookaround, a back reference, a comment or a flag, which are not accepted.",
+          "regexLength": "The expression is longer than 255 characters.",
+          "regexLines": "At most 3 lines can read their amount from the label."
+        },
+        "partnerHelp": "The partner booked on this line. Leave empty to book none.",
+        "partnerPlaceholder": "Choose a partner",
+        "clearPartner": "Clear the partner of line {number}",
+        "server": {
+          "seeField": "The server refused a value. Check the field marked below.",
+          "lines": "A rule has from one to 20 lines.",
+          "analytic_distribution": "The cost center shares are not accepted.",
+          "name": "The name is not accepted.",
+          "sequence": "The priority must be a whole number, zero or more.",
+          "match_journal_ids": "Choose bank or cash journals of this company.",
+          "match_partner_ids": "Choose partners of this company.",
+          "match_amount": "The amount condition is not valid.",
+          "match_amount_min": "The lower limit is not valid or is above the upper one.",
+          "match_amount_max": "The upper limit is not valid.",
+          "match_label": "A rule needs at least one condition: partners, an amount or a label.",
+          "match_label_param": "The text or expression is not accepted. An expression may not use lookaround or back references, and its repeats must be bounded (a limited number of digits instead of an open +).",
+          "account_id": "This account cannot take the rule's entries: receivable, payable, bank, cash, card and off-balance accounts are refused.",
+          "partner_id": "This partner cannot be used on this line.",
+          "label": "The label is not accepted.",
+          "amount_type": "This way of working it out is not accepted here. At most 3 lines can read their amount from the label.",
+          "amount_string": "The value is not accepted: a percentage above 0 and up to 100, or a positive fixed amount.",
+          "amount_string_regex": "The expression is not accepted: it needs a group that captures the amount, no lookaround or back references, and bounded repeats (a limited number of digits instead of an open +).",
+          "tax_ids": "Choose sale or purchase taxes of this company."
+        }
+      },
+      "amountTypes": {
+        "percentage": "Percentage of what is left",
+        "percentage_st_line": "Percentage of the bank line",
+        "fixed": "Fixed amount",
+        "regex": "Amount read from the label"
+      },
+      "amountStringHints": {
+        "percentage": "A percentage between 0 and 100.",
+        "percentage_st_line": "A percentage between 0 and 100.",
+        "fixed": "A positive amount.",
+        "regex": "A regular expression that captures the amount between parentheses."
+      },
+      "confirm": {
+        "archiveTitle": "Archive the rule \"{name}\"?",
+        "archiveDescription": "It is no longer proposed and its pending proposals are removed. Lines already reconciled with it stay as they are.",
+        "unarchiveTitle": "Restore the rule \"{name}\"?",
+        "unarchiveDescription": "It is proposed on new lines again."
+      }
     }
   }
 }

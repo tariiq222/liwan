@@ -1,4 +1,7 @@
-import { signupAppsSchema, signupStartSchema, workspaceSlugSchema, normalizeWorkspaceSlug, type SignupApp, type SignupChannel, type SignupOffer, type SignupStatus } from '@liwan/commercial-contracts'
+import {
+  signupAppsSchema, signupSetupDraftSchema, signupStartSchema, workspaceSlugSchema, normalizeWorkspaceSlug,
+  type EmailCheckResult, type SignupApp, type SignupChannel, type SignupOffer, type SignupSetupDraft, type SignupStatus,
+} from '@liwan/commercial-contracts'
 import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
@@ -46,7 +49,10 @@ export const signupInput = signupStartSchema
 const HANDOFF_TTL_MS = 24 * 3600_000
 export const CODE_TTL_MS = minutes(5)
 const SLUG_CHECK_LIMITS = [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 86_400_000 }] as const
+const EMAIL_CHECK_LIMITS = SLUG_CHECK_LIMITS
 const STATUS_LIMIT = { max: 30, windowMs: 60_000 }
+const DRAFT_LIMIT = { max: 30, windowMs: 60_000 }
+const signupEmailSchema = z.string().trim().toLowerCase().pipe(z.email().max(100))
 export const SIGNUP_HITS_MAX_ENTRIES = 10_000
 const SIGNUP_HITS_SWEEP_INTERVAL_MS = 60_000
 type HitWindow = { timestamps: number[]; expiresAt: number }
@@ -349,15 +355,48 @@ export class SignupService {
     return taken.rowCount ? 'unavailable' : 'available'
   }
 
-  /** The wait after complete. The header secret is the only credential: a wrong, missing or expired one answers 404 like an unknown signup. */
-  async status(id: string, secret: string | undefined): Promise<SignupStatus> {
+  /** ok | business_email_required | invalid only; never queries customer records or reveals existing registrations. */
+  async checkEmail(input: string, ip: string): Promise<EmailCheckResult> {
     const now = this.now()
-    if (this.overLimit('status', id, STATUS_LIMIT, now)) refuse('rate_limited', 429)
+    if (EMAIL_CHECK_LIMITS.some((limit, index) => this.overLimit(`email:${index}`, ip, limit, now))) refuse('rate_limited', 429)
+    const parsed = signupEmailSchema.safeParse(input)
+    if (!parsed.success) return 'invalid'
+    if (isFreeMailAddress(parsed.data) || companyDomain(parsed.data) === null) return 'business_email_required'
+    return 'ok'
+  }
+
+  /** Verifies the handoff secret header against the stored HMAC and expiry; wrong, missing or expired all answer 404. */
+  private async verifyHandoff(id: string, secret: string | undefined, now: Date) {
     const row = (await this.pool.query<{ slug: string; handoff_digest: Buffer | null; handoff_expires_at: Date | null }>(
       'SELECT slug,handoff_digest,handoff_expires_at FROM public_signups WHERE id=$1', [id])).rows[0]
     if (!row?.handoff_digest || !row.handoff_expires_at || row.handoff_expires_at <= now || !secret) refuse('not_found', 404)
     const given = this.key('handoff', secret)
     if (given.length !== row.handoff_digest.length || !timingSafeEqual(given, row.handoff_digest)) refuse('not_found', 404)
+    return row
+  }
+
+  /** Stores optional founder quick-setup fields while the workspace provisions; authenticated with the same handoff secret as status. */
+  async saveSetupDraft(id: string, secret: string | undefined, draft: SignupSetupDraft): Promise<{ ok: true }> {
+    const now = this.now()
+    if (this.overLimit('draft', id, DRAFT_LIMIT, now)) refuse('rate_limited', 429)
+    await this.verifyHandoff(id, secret, now)
+    const parsed = signupSetupDraftSchema.parse(draft)
+    const cleaned: SignupSetupDraft = {}
+    if (parsed.company_registry) cleaned.company_registry = parsed.company_registry
+    if (parsed.vat) cleaned.vat = parsed.vat
+    if (parsed.city) cleaned.city = parsed.city
+    if (parsed.website) cleaned.website = parsed.website
+    if (parsed.team_emails?.length) cleaned.team_emails = parsed.team_emails
+    const payload = Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : null
+    await this.pool.query('UPDATE public_signups SET setup_draft=$2::jsonb WHERE id=$1', [id, payload])
+    return ok
+  }
+
+  /** The wait after complete. The header secret is the only credential: a wrong, missing or expired one answers 404 like an unknown signup. */
+  async status(id: string, secret: string | undefined): Promise<SignupStatus> {
+    const now = this.now()
+    if (this.overLimit('status', id, STATUS_LIMIT, now)) refuse('rate_limited', 429)
+    const row = await this.verifyHandoff(id, secret, now)
     const w = (await this.pool.query(`SELECT w.customer_id,w.state,w.created_at,c.tenant_id,c.admin_login,s.applied_revision_id,
         EXISTS(SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND o.fulfillment_state IN ('failed','needs_intervention')) AS failed,
         -- Parked: the onboarding or the shared job it points at was quarantined, and neither ever completes by itself.

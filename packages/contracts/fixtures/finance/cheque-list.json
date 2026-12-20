@@ -1,0 +1,95 @@
+{
+  "items": [
+    {
+      "allowed_actions": [
+        "cancel",
+        "allocate",
+        "bounce"
+      ],
+      "amount": 100.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 1,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
+      "blocked_actions": [],
+      "cheque_bank_name": "Drawer Bank",
+      "cheque_number": "ABC-01",
+      "cheque_status": "in_hand",
+      "currency": "SAR",
+      "date": "2026-10-19",
+      "exchange_difference": 0.0,
+      "id": 1,
+      "invoices": [],
+      "is_cheque": true,
+      "journal": {
+        "id": 3,
+        "name": "Checks Received"
+      },
+      "maturity_date": null,
+      "memo": "",
+      "name": "PBNK2/2026/00002",
+      "net_amount": 100.0,
+      "partner": {
+        "id": 2,
+        "name": "Second drawer"
+      },
+      "partner_type": "customer",
+      "payment_type": "inbound",
+      "state": "in_process",
+      "unallocated": 100.0,
+      "withholding_lines": []
+    },
+    {
+      "allowed_actions": [
+        "cancel",
+        "allocate",
+        "bounce"
+      ],
+      "amount": 100.0,
+      "approval": {
+        "allowed_actions": [],
+        "blocked_actions": [],
+        "document_revision": 1,
+        "frozen": false,
+        "request_id": null,
+        "required": false,
+        "revision": null,
+        "status": "not_required"
+      },
+      "blocked_actions": [],
+      "cheque_bank_name": "Drawer Bank",
+      "cheque_number": "ABC-01",
+      "cheque_status": "in_hand",
+      "currency": "SAR",
+      "date": "2026-10-19",
+      "exchange_difference": 0.0,
+      "id": 4,
+      "invoices": [],
+      "is_cheque": true,
+      "journal": {
+        "id": 3,
+        "name": "Checks Received"
+      },
+      "maturity_date": null,
+      "memo": "",
+      "name": "PBNK2/2026/00001",
+      "net_amount": 100.0,
+      "partner": {
+        "id": 5,
+        "name": "Al Noor Trading"
+      },
+      "partner_type": "customer",
+      "payment_type": "inbound",
+      "state": "in_process",
+      "unallocated": 100.0,
+      "withholding_lines": []
+    }
+  ],
+  "total": 2
+}

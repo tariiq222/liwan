@@ -36,6 +36,63 @@
     "pagination": {
       "total": "{count} record | {count} records"
     },
+    "leads": {
+      "title": "Leads",
+      "search": "Search by name, company, e-mail or mobile",
+      "empty": "No leads yet.",
+      "noResults": "No leads match the filters.",
+      "unassigned": "Unassigned",
+      "retry": "Retry",
+      "assigneesLoadFailed": "The list of people who can take leads could not be loaded.",
+      "columns": {
+        "name": "Name",
+        "company": "Company",
+        "users": "Users",
+        "assignee": "Assigned to",
+        "received": "Received"
+      },
+      "status": {
+        "new": "New",
+        "contacted": "Contacted",
+        "qualified": "Qualified",
+        "won": "Won",
+        "lost": "Lost"
+      },
+      "filter": {
+        "all": "All statuses",
+        "new": "New",
+        "contacted": "Contacted",
+        "qualified": "Qualified",
+        "won": "Won",
+        "lost": "Lost",
+        "allAssignees": "Everyone"
+      },
+      "detail": {
+        "title": "Lead",
+        "receivedAt": "Received {date}",
+        "updatedAt": "Last changed {date}",
+        "workTitle": "Follow-up",
+        "save": "Save",
+        "saved": "The change is saved.",
+        "contactTitle": "Contact",
+        "email": "E-mail",
+        "mobile": "Mobile",
+        "language": "Language of the request",
+        "languages": {
+          "ar": "Arabic",
+          "en": "English"
+        },
+        "messageTitle": "Message",
+        "sourceTitle": "Source"
+      },
+      "errors": {
+        "conflict": "Someone else changed this lead first. The latest version is loaded: review it and save again.",
+        "forbidden": "You may not edit leads.",
+        "notFound": "The lead was not found. It may have been deleted at the end of its retention period.",
+        "invalid": "The lead cannot be assigned to that person or set to that status.",
+        "generic": "The change could not be saved. Try again."
+      }
+    },
     "status": {
       "registered": "Registered",
       "deleting": "Deleting",
@@ -97,7 +154,8 @@
         "tenant_deletion_stuck": "A workspace deletion is stuck ({operation}) and waits for you",
         "form_payment_review": "A card payment needs checking at the payment provider ({operation}): money may have been taken that nothing settled, or a card token was not deleted",
         "service_stale": "Stopped reporting: the process may be down, so what it runs is not running",
-        "service_unavailable": "Could not be started at launch, so what depends on it is switched off"
+        "service_unavailable": "Could not be started at launch, so what depends on it is switched off",
+        "transfer_review_pending": "A transfer sales recorded (value date {operation}) waits for a finance review"
       },
       "refundReasons": {
         "refund_exceeds_payment": "refunded more than was paid",
@@ -130,7 +188,8 @@
         "tenant_deletion_due": "Open the request",
         "tenant_deletion_stuck": "Open the deletion",
         "form_payment_review": "Open the invoices",
-        "form_payment_review_provider": "Open the audit log"
+        "form_payment_review_provider": "Open the audit log",
+        "transfer_review_pending": "Review the transfer"
       },
       "health": {
         "components": {
@@ -660,7 +719,8 @@
           "credit_pending": "Invoice credit pending",
           "credit_refunded": "Credit note refund recorded",
           "refund_requested": "Invoice refund requested",
-          "voided": "Unpaid invoice voided"
+          "voided": "Unpaid invoice voided",
+          "replaced": "Replacement invoice issued"
         },
         "invoices": {
           "exported": "Invoice list exported to CSV"
@@ -806,6 +866,17 @@
           "lookup": {
             "mailed": "Workspace address mailed to the manager"
           }
+        },
+        "lead": {
+          "updated": "Lead status or assignee changed"
+        },
+        "receipt": {
+          "uploaded": "Payment receipt attached"
+        },
+        "transfer": {
+          "recorded": "Bank transfer recorded by sales",
+          "approved": "Recorded transfer approved by finance",
+          "rejected": "Recorded transfer rejected by finance"
         }
       },
       "when": "When",
@@ -845,7 +916,8 @@
         "plan": "Plan",
         "bundle": "Add-on",
         "catalog": "Applications release",
-        "other": "Record"
+        "other": "Record",
+        "lead": "Lead"
       },
       "actors": {
         "operator": "System operator",
@@ -1222,7 +1294,23 @@
         "catalog_app_in_use": "This applications release removes an application still used by a published add-on or an active subscription. Keep the application in the release or retire its add-ons and subscriptions first.",
         "catalog_feature_removed": "This applications release removes a feature still selected by a published add-on or granted on an active subscription. Restore the feature in the release before publishing.",
         "catalog_limit_removed": "This applications release removes a limit key still referenced by a published plan, a published add-on, or an active subscription. Keep the limit key in the release before publishing.",
-        "catalog_limit_below_usage": "This applications release lowers a limit ceiling below a tenant's current usage, or fresh usage data is unavailable for an affected tenant. Refresh usage or raise the ceiling before publishing."
+        "catalog_limit_below_usage": "This applications release lowers a limit ceiling below a tenant's current usage, or fresh usage data is unavailable for an affected tenant. Refresh usage or raise the ceiling before publishing.",
+        "receipt_in_use": "This receipt file already supports another transfer. Attach the receipt of this transfer.",
+        "receipt_content_mismatch": "The file does not match its type. Choose the original PDF, JPEG or PNG receipt.",
+        "receipt_type_unsupported": "Only PDF, JPEG and PNG receipts are accepted.",
+        "unsupported_media_type": "Only PDF, JPEG and PNG receipts are accepted.",
+        "too_large": "The receipt is larger than 5 MB. Choose a smaller file.",
+        "receipt_not_found": "The receipt was not found for this invoice. Attach it again.",
+        "receipt_content_deleted": "The receipt file was deleted with the customer's data and cannot be downloaded.",
+        "transfer_already_recorded": "This invoice already has a recorded transfer. Reload the page to see it.",
+        "transfer_review_pending": "A transfer recorded for this invoice is waiting for finance, so this cannot be done now. Finance approves or rejects it first.",
+        "transfer_not_pending_review": "This transfer has already been reviewed. Reload the page to see the result.",
+        "transfer_self_review": "You recorded this transfer, so someone else must review it.",
+        "order_not_reversible": "The payment cannot be reversed now: the order is cancelled, or a credit or refund already exists on this invoice.",
+        "fulfillment_pending": "The subscription is still being activated. Try again in a few minutes.",
+        "payment_in_progress": "A card charge for this order is in progress. Wait for it to finish, then try again.",
+        "length_required": "The receipt could not be uploaded because the file size was not sent. Choose the file again.",
+        "unavailable": "The service is busy right now. Try again shortly."
       },
       "keys": {
         "ai_allowance_monthly": "Included monthly AI allowance",
@@ -1242,13 +1330,16 @@
         "crm_export": "Lead export",
         "crm_import": "Lead import",
         "finance_enabled": "Finance",
+        "purchase_enabled": "Purchasing",
         "helpdesk_auto_close": "Automatic ticket closing",
         "helpdesk_enabled": "Helpdesk",
         "helpdesk_merge": "Ticket merging",
         "helpdesk_portal": "Customer support portal",
         "helpdesk_reports": "Support reports",
         "hr_assets": "Employee assets",
+        "hr_custody": "Custody",
         "hr_enabled": "HR",
+        "hr_expenses": "Expense claims",
         "hr_insurance": "Medical insurance",
         "hr_offboarding": "Employee offboarding",
         "hr_onboarding": "Employee onboarding",
@@ -1267,6 +1358,7 @@
         "inbox_reports": "Message reports",
         "inbox_templates": "Message templates",
         "inbox_whatsapp": "WhatsApp channel",
+        "inventory_enabled": "Inventory",
         "integrations_enabled": "Saudi integrations",
         "meetings_enabled": "Meetings",
         "payments_enabled": "Own payment gateway connection",
@@ -1397,7 +1489,8 @@
         "awaiting_payment": "Awaiting payment",
         "paid": "Paid",
         "refund_pending": "Refund pending",
-        "refunded": "Refunded"
+        "refunded": "Refunded",
+        "reversed": "Reversed: the transfer was rejected"
       },
       "fulfillment": {
         "not_started": "Not started",
@@ -1894,7 +1987,9 @@
         "refund": "Refund window",
         "onboarding": "Assisted onboarding",
         "bank": "Bank transfer account",
-        "bankHint": "Customers see this account on an unpaid invoice. Leave the IBAN empty to stop offering bank transfer."
+        "bankHint": "Customers see this account on an unpaid invoice. Leave the IBAN empty to stop offering bank transfer.",
+        "transfer": "Transfers recorded by sales",
+        "transferHint": "When sales records a bank transfer with its receipt, this decides when the customer's account activates. Finance reviews every recorded transfer either way, and nobody reviews a transfer they recorded."
       },
       "fields": {
         "sellerNameAr": "Legal name (Arabic)",
@@ -1917,7 +2012,8 @@
         "onboardingFee": "Onboarding fee",
         "onboardingFeeHint": "A positive whole amount charged once when a customer starts with assisted onboarding. Enter 0 to stop offering it; leave it empty to keep the current fee.",
         "reason": "Reason for the change",
-        "reasonHint": "Recorded in the audit log with every change to these settings, and required to save. At least 3 characters."
+        "reasonHint": "Recorded in the audit log with every change to these settings, and required to save. At least 3 characters.",
+        "transferActivation": "When does the account activate?"
       },
       "errors": {
         "sellerEmail": "Enter a valid email address, or leave it empty.",
@@ -1926,7 +2022,17 @@
         "onboardingFee": "Enter a whole amount in SAR, without fractions, such as 499, or 0 to stop offering onboarding.",
         "reason": "Enter a reason of at least 3 characters."
       },
-      "errorSummary": "Fix these fields before saving"
+      "errorSummary": "Fix these fields before saving",
+      "transferActivation": {
+        "on_record": {
+          "label": "As soon as sales records it",
+          "description": "The invoice is paid and the account activates at once. Finance reviews afterwards. If finance rejects the transfer, the payment is reversed and the customer has 3 days to pay a new invoice, with the account active meanwhile."
+        },
+        "on_finance_confirm": {
+          "label": "Only after finance approves it",
+          "description": "Nothing activates until finance checks the money on the bank statement and approves. Slower for the customer, with no payment to reverse."
+        }
+      }
     },
     "invoices": {
       "title": "Invoices and collection",
@@ -2018,7 +2124,6 @@
       },
       "transfer": {
         "title": "Bank transfer received",
-        "hint": "Record a transfer you received for this invoice. The order is then paid and activated as any other payment.",
         "action": "Confirm transfer received",
         "confirm": "Record the transfer",
         "confirmHint": "The amount must match the invoice total, and the reference cannot be used twice.",
@@ -2099,7 +2204,8 @@
               "provider_refund": "Provider refund",
               "payment_after_cancellation": "Payment after cancellation",
               "automatic_refund": "Automatic refund",
-              "fulfillment_failure": "Fulfilment failure"
+              "fulfillment_failure": "Fulfilment failure",
+              "transfer_rejected": "Rejected bank transfer"
             }
           },
           "check": {
@@ -2248,6 +2354,87 @@
         "failed": "Failed",
         "canceled": "Cancelled",
         "unknown": "Unknown"
+      },
+      "recordedTransfer": {
+        "action": "Record the transfer",
+        "confirmTitle": "Record this transfer",
+        "confirmHint": "The receipt is kept with the invoice and cannot be removed. The amount must equal the invoice total and the reference cannot be used twice.",
+        "confirm": "Record the transfer",
+        "receipt": "Receipt",
+        "receiptHint": "PDF, JPEG or PNG, up to 5 MB.",
+        "receiptChoose": "Choose the receipt",
+        "receiptProblem": {
+          "type": "Choose a PDF, JPEG or PNG file.",
+          "size": "The file is larger than 5 MB.",
+          "empty": "The file is empty."
+        },
+        "referenceHint": "Copy it from the bank statement.",
+        "outcome": {
+          "activated": "The transfer is recorded and the account is active. Finance will review it.",
+          "awaiting_review": "The transfer is recorded. The account is not activated until finance approves it."
+        },
+        "replay": "This transfer was already recorded, so nothing changed."
+      },
+      "transferReview": {
+        "title": "Recorded transfer",
+        "hint": "Sales recorded this transfer with its receipt. Finance checks it against the bank statement.",
+        "state": {
+          "pending": "Waiting for finance",
+          "approved": "Approved",
+          "rejected": "Rejected"
+        },
+        "activated": {
+          "yes": "The account was activated when the transfer was recorded.",
+          "no": "The account is not activated until finance approves."
+        },
+        "recordedBy": "Recorded by",
+        "reviewedBy": "Reviewed by",
+        "reason": "Rejection reason",
+        "download": "Download the receipt",
+        "replacement": "Open the replacement invoice",
+        "financeOnly": "Only finance can approve or reject this transfer.",
+        "self": "You recorded this transfer, so you cannot review it. Another finance account must approve or reject it.",
+        "approve": {
+          "action": "Approve the transfer",
+          "title": "Approve this transfer",
+          "hint": {
+            "activated": "The money is confirmed on the bank statement. The account stays active.",
+            "held": "The money is confirmed on the bank statement. The invoice is paid and the account is activated now."
+          },
+          "confirm": "Approve",
+          "done": "The transfer was approved."
+        },
+        "reject": {
+          "action": "Reject the transfer",
+          "title": "Reject this transfer",
+          "consequence": {
+            "activated": "What happens: the payment is reversed and the customer gets a new invoice for the same amount. The customer has 3 days to pay it. The account stays active during those days, then becomes read-only if the invoice is unpaid. A second rejection does not extend the 3 days.",
+            "held": "What happens: the transfer is refused and the invoice stays open. The customer has 3 days to pay it. The account stays as it is during those days, then becomes read-only if the invoice is unpaid. A second rejection does not extend the 3 days."
+          },
+          "reason": "Why is it rejected?",
+          "choose": "Choose a reason",
+          "confirm": "Reject",
+          "done": "The transfer was rejected. The customer can pay until {date}.",
+          "doneNoDate": "The transfer was rejected."
+        },
+        "reasons": {
+          "not_received": "The money did not arrive",
+          "amount_mismatch": "The amount does not match the invoice",
+          "receipt_invalid": "The receipt is unclear or not valid",
+          "wrong_account": "Sent to another account",
+          "duplicate": "Duplicate of another transfer"
+        }
+      },
+      "bankTransfer": {
+        "title": "Pay by bank transfer",
+        "record": {
+          "title": "Record with a receipt",
+          "hint": "The customer sent a transfer receipt. Attach it and finance reviews it later; the billing settings decide whether the account activates now or after approval."
+        },
+        "confirm": {
+          "title": "Confirm the money arrived",
+          "hint": "The money is already in the bank account. The invoice is paid and the account activates now."
+        }
       }
     },
     "clientTabs": {
@@ -2258,6 +2445,91 @@
       "workspace": "Workspace",
       "operations": "Operations",
       "history": "History"
+    },
+    "processLog": {
+      "title": "Process log",
+      "hint": "Every step of this customer's payments, newest first.",
+      "empty": "No steps are recorded yet.",
+      "by": "By {name}",
+      "reason": "Reason: {reason}",
+      "invoice": "Open the invoice",
+      "receipt": "Download the receipt",
+      "replacement": "Open the replacement invoice",
+      "steps": {
+        "receipt": {
+          "uploaded": "A payment receipt was attached"
+        },
+        "transfer": {
+          "recorded": "A bank transfer was recorded",
+          "approved": "Finance approved the transfer",
+          "rejected": "Finance rejected the transfer"
+        },
+        "payment": {
+          "bank_transfer_received": "A bank transfer was confirmed as received"
+        },
+        "invoice": {
+          "replaced": "A replacement invoice was issued",
+          "voided": "The unpaid invoice was voided"
+        },
+        "subscription": {
+          "suspended": "The subscription was suspended",
+          "resumed": "The subscription was resumed"
+        }
+      },
+      "reasons": {
+        "payment_overdue": "The payment was overdue",
+        "payment_received": "The payment arrived",
+        "not_received": "The money did not arrive",
+        "amount_mismatch": "The amount does not match the invoice",
+        "receipt_invalid": "The receipt is unclear or not valid",
+        "wrong_account": "Sent to another account",
+        "duplicate": "Duplicate of another transfer",
+        "vendor_decision": "A decision by the Liwan team",
+        "invoice_voided": "The unpaid invoice was voided",
+        "free_base": "The workspace went back to the free base",
+        "customer_decision": "A decision by the customer"
+      },
+      "fields": {
+        "amount_minor": "Amount",
+        "size_bytes": "File size",
+        "value_date": "Value date",
+        "due_at": "Pay by",
+        "payment_state": "Payment",
+        "invoice_status": "Invoice",
+        "subscription_state": "Subscription",
+        "review_state": "Review"
+      },
+      "change": "{from} to {to}",
+      "values": {
+        "payment_state": {
+          "not_required": "No payment required",
+          "awaiting_payment": "Awaiting payment",
+          "paid": "Paid",
+          "refund_pending": "Refund pending",
+          "refunded": "Refunded",
+          "reversed": "Reversed"
+        },
+        "invoice_status": {
+          "draft": "Draft",
+          "issued": "Issued",
+          "paid": "Paid",
+          "void": "Void",
+          "credit_pending": "Credit pending"
+        },
+        "review_state": {
+          "pending": "Waiting for finance",
+          "approved": "Approved",
+          "rejected": "Rejected"
+        },
+        "subscription_state": {
+          "pending": "Pending",
+          "trialing": "Trial",
+          "active": "Active",
+          "past_due": "Past due",
+          "suspended": "Suspended",
+          "cancelled": "Cancelled"
+        }
+      }
     }
   }
 }

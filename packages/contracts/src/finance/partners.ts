@@ -16,6 +16,15 @@ export const FinancePartnerSchema = z.object({
   active: z.boolean(),
 }).strict()
 
+export const FinancePartnerDetailSchema = FinancePartnerSchema.extend({
+  /** Declared non-resident for tax (the commercial party's fact; a contact shows its party's and is edited there). */
+  non_resident: z.boolean(),
+  /** Company-scoped manual fiscal position override; null for automatic detection or when caller cannot read taxes. */
+  fiscal_position_override: FinanceRefSchema.nullable(),
+  /** Effective fiscal position resolved by Odoo for this partner in the current company; null when none or unreadable. */
+  effective_fiscal_position: FinanceRefSchema.nullable(),
+}).strict()
+
 export const FinancePartnerListSchema = list(FinancePartnerSchema)
 
 export const FinancePartnerCreateSchema = z.object({
@@ -30,12 +39,17 @@ export const FinancePartnerCreateSchema = z.object({
   is_company: z.boolean().optional(),
   customer: z.boolean().optional(),
   vendor: z.boolean().optional(),
+  /** Declare the commercial party non-resident for tax; a shared party also needs the right in the root company. */
+  non_resident: z.boolean().optional(),
+  /** Manual company-scoped fiscal position override; null clears to automatic detection. Requires `finance.taxes.manage`. */
+  fiscal_position_id: id.nullable().optional(),
 }).strict()
 
 export const FinancePartnerPatchSchema = FinancePartnerCreateSchema.partial().strict()
   .refine(requirePatchField, PATCH_MESSAGE)
 
 export type FinancePartner = z.infer<typeof FinancePartnerSchema>
+export type FinancePartnerDetail = z.infer<typeof FinancePartnerDetailSchema>
 export type FinancePartnerList = z.infer<typeof FinancePartnerListSchema>
 export type FinancePartnerCreate = z.infer<typeof FinancePartnerCreateSchema>
 export type FinancePartnerPatch = z.infer<typeof FinancePartnerPatchSchema>

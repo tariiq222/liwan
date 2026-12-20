@@ -12,7 +12,7 @@ import { COST_CENTER_PAGE } from '../recordPicker'
 import type { AppSearchApi } from '../../types'
 
 const ALL = [
-  'finance.invoices.read', 'finance.invoices.manage', 'finance.payments.read', 'finance.payments.manage',
+  'finance.invoices.read', 'finance.invoices.manage', 'finance.invoices.post', 'finance.payments.read', 'finance.payments.manage',
   'finance.partners.read', 'finance.partners.manage', 'finance.setup.read', 'finance.setup.manage', 'finance.statements.read',
   'finance.entries.read', 'finance.entries.manage', 'finance.entries.post',
   'finance.accounts.read', 'finance.accounts.manage', 'finance.journals.read', 'finance.journals.manage',
@@ -39,9 +39,11 @@ describe('finance manifest', () => {
     ['/finance/sales/invoices/9', 'finance.invoices.read'],
     ['/finance/sales/invoices/new', 'finance.invoices.manage'],
     ['/finance/sales/invoices/9/edit', 'finance.invoices.manage'],
+    ['/finance/sales/invoices/9/schedule', 'finance.invoices.post'],
     ['/finance/sales/credit-notes', 'finance.invoices.read'],
     ['/finance/purchases/bills', 'finance.invoices.read'],
     ['/finance/purchases/bills/new', 'finance.invoices.manage'],
+    ['/finance/purchases/bills/9/schedule', 'finance.invoices.post'],
     ['/finance/purchases/refunds/4/edit', 'finance.invoices.manage'],
     ['/finance/payments', 'finance.payments.read'],
     ['/finance/payments/7', 'finance.payments.read'],
@@ -54,6 +56,12 @@ describe('finance manifest', () => {
     ['/finance/accounting/entries', 'finance.entries.read'],
     ['/finance/accounting/entries/12', 'finance.entries.read'],
     ['/finance/accounting/entries/new', 'finance.entries.manage'],
+    ['/finance/accounting/entries/12/schedule', 'finance.entries.post'],
+    ['/finance/accounting/templates', 'finance.entries.read'],
+    ['/finance/accounting/templates/4', 'finance.entries.read'],
+    ['/finance/accounting/templates/new', 'finance.entries.manage'],
+    ['/finance/accounting/templates/4/edit', 'finance.entries.manage'],
+    ['/finance/accounting/templates/4/entries/new', 'finance.entries.manage'],
     ['/finance/accounting/accounts', 'finance.accounts.read'],
     ['/finance/bank/statements', 'finance.bank.read'],
     ['/finance/bank/statements/3', 'finance.bank.read'],
@@ -87,6 +95,10 @@ describe('finance manifest', () => {
     ['/settings/apps/finance/taxes', 'finance.taxes.read'],
     ['/settings/apps/finance/taxes/new', 'finance.taxes.manage'],
     ['/settings/apps/finance/taxes/4/edit', 'finance.taxes.manage'],
+    ['/settings/apps/finance/fiscal-positions', 'finance.taxes.read'],
+    ['/settings/apps/finance/fiscal-positions/new', 'finance.taxes.manage'],
+    ['/settings/apps/finance/fiscal-positions/4', 'finance.taxes.read'],
+    ['/settings/apps/finance/fiscal-positions/4/edit', 'finance.taxes.manage'],
     ['/settings/apps/finance/payment-terms', 'finance.payment_terms.read'],
     ['/settings/apps/finance/payment-terms/new', 'finance.payment_terms.manage'],
     ['/settings/apps/finance/payment-terms/7/edit', 'finance.payment_terms.manage'],
@@ -107,7 +119,7 @@ describe('finance manifest', () => {
     expect(canReachPath(reader, '/finance/partners/new')).toBe(false)
     expect(canReachPath(reader, '/finance/sales/invoices/new')).toBe(false)
     expect(canReachPath(reader, '/finance/payments/2')).toBe(true)
-    for (const slug of ['accounts', 'journals', 'taxes', 'payment-terms', 'asset-profiles']) {
+    for (const slug of ['accounts', 'journals', 'taxes', 'fiscal-positions', 'payment-terms', 'asset-profiles']) {
       expect(canReachPath(reader, `/settings/apps/finance/${slug}`), slug).toBe(true)
       expect(canReachPath(reader, `/settings/apps/finance/${slug}/new`), `${slug}/new`).toBe(false)
       expect(canReachPath(reader, `/settings/apps/finance/${slug}/1/edit`), `${slug}/edit`).toBe(false)
@@ -148,15 +160,15 @@ describe('finance manifest', () => {
 
   it('registers its commands with the capability of the route they open', () => {
     const commands = appCommands().filter(command => command.id.startsWith('finance.'))
-    expect(commands.map(command => command.to)).toEqual(['/finance/sales/invoices/new', '/finance/purchases/bills/new', '/finance/partners/new', '/finance/accounting/entries/new', '/finance/budgets/new', '/finance/assets/new', '/finance/bank/statements/new'])
+    expect(commands.map(command => command.to)).toEqual(['/finance/sales/invoices/new', '/finance/purchases/bills/new', '/finance/partners/new', '/finance/accounting/entries/new', '/finance/accounting/templates/new', '/finance/budgets/new', '/finance/assets/new', '/finance/cheques/new', '/finance/bank/statements/new'])
     for (const command of commands) expect(requiredCapabilityForPath(command.to), command.id).toBe(command.capability)
   })
 })
 
 describe('finance sidebar links', () => {
-  const top = ['finance-overview', 'finance-sales', 'finance-purchases', 'finance-payments', 'finance-partners', 'finance-accounting', 'finance-bank', 'finance-budgets', 'finance-assets', 'finance-reports']
+  const top = ['finance-overview', 'finance-sales', 'finance-purchases', 'finance-payments', 'finance-partners', 'finance-accounting', 'finance-bank', 'finance-budgets', 'finance-assets', 'finance-cheques', 'finance-reports']
 
-  it('keeps the ten top links in every section', () => {
+  it('keeps the top links in every section', () => {
     for (const path of ['/finance', '/finance/sales/invoices', '/finance/purchases/bills', '/finance/payments', '/finance/partners', '/finance/accounting/entries', '/finance/bank/statements/2', '/finance/budgets/3', '/finance/assets', '/finance/reports/vat']) {
       expect(ids(path).filter(id => top.includes(id)), path).toEqual(top)
     }
@@ -198,7 +210,7 @@ describe('finance sidebar links', () => {
       '/finance/reports/budget-vs-actual', '/finance/reports/zakat-base',
     ])
     for (const link of links.filter(item => item.section === 'finance.nav.reports')) expect(requiredCapabilityForPath(String(link.to))).toBe(link.capability)
-    expect(ids('/finance/accounting/entries')).toEqual(expect.arrayContaining(['accounting-entries', 'accounting-accounts']))
+    expect(ids('/finance/accounting/entries')).toEqual(expect.arrayContaining(['accounting-entries', 'accounting-templates', 'accounting-accounts']))
   })
 
   it('hides a link whose capability the identity lacks', () => {
@@ -243,7 +255,7 @@ describe('finance search providers', () => {
     calls.push([url, options.query])
     return url.endsWith('/partners')
       ? { items: [{ id: 3, name: 'النخبة', vat: '300', company_registry: '', street: '', city: '', state: null, country: null, is_company: true, customer: true, vendor: false, active: true }], total: 7 }
-      : { items: [{ id: 5, name: null, move_type: 'in_refund', state: 'draft', payment_state: 'not_paid', partner: { id: 2, name: 'الأفق' }, journal: { id: 1, name: 'J' }, date: '2026-10-01', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 1, amount_tax: 0, amount_total: 1, amount_residual: 1, zatca_environment: null }], total: 1 }
+      : { items: [{ id: 5, name: null, move_type: 'in_refund', state: 'draft', payment_state: 'not_paid', partner: { id: 2, name: 'الأفق' }, journal: { id: 1, name: 'J' }, date: '2026-10-01', invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR', amount_untaxed: 1, amount_tax: 0, amount_total: 1, amount_residual: 1, zatca_environment: null, schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null }, approval: { required: false, status: 'not_required', frozen: false, request_id: null, revision: null, document_revision: 0, allowed_actions: [], blocked_actions: [] } }], total: 1 }
   }) as unknown as AppSearchApi
 
   it('is listed after the PMO providers, in rail order', () => {

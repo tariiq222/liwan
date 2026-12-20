@@ -248,6 +248,46 @@
         <field name="group_xmlid">liwan_hr.group_cap_hr_leave_config</field>
         <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
     </record>
+    <record id="permission_hr_expenses_submit" model="liwan.access.permission">
+        <field name="key">hr.expenses.submit</field><field name="domain">hr</field>
+        <field name="resource">expenses</field><field name="action">submit</field>
+        <field name="name_ar">تقديم مطالبات المصروفات</field><field name="name_en">Submit expense claims</field>
+        <field name="description_ar">تقديم مطالبات المصروفات واستردادها</field><field name="description_en">Submit and withdraw own expense claims</field>
+        <field name="group_xmlid">liwan_hr.group_cap_hr_expenses_submit</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="False"/>
+    </record>
+    <record id="permission_hr_expenses_approve" model="liwan.access.permission">
+        <field name="key">hr.expenses.approve</field><field name="domain">hr</field>
+        <field name="resource">expenses</field><field name="action">approve</field>
+        <field name="name_ar">اعتماد مطالبات المصروفات</field><field name="name_en">Approve expense claims</field>
+        <field name="description_ar">اعتماد مطالبات المصروفات أو رفضها</field><field name="description_en">Approve or refuse expense claims</field>
+        <field name="group_xmlid">liwan_hr.group_cap_hr_expenses_approve</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_hr_expenses_post" model="liwan.access.permission">
+        <field name="key">hr.expenses.post</field><field name="domain">hr</field>
+        <field name="resource">expenses</field><field name="action">post</field>
+        <field name="name_ar">ترحيل مطالبات المصروفات</field><field name="name_en">Post expense claims</field>
+        <field name="description_ar">ترحيل المطالبات المعتمدة إلى المحاسبة وسدادها</field><field name="description_en">Post approved claims to accounting and pay them</field>
+        <field name="group_xmlid">liwan_hr.group_cap_hr_expenses_post</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_hr_expenses_config" model="liwan.access.permission">
+        <field name="key">hr.expenses.config</field><field name="domain">hr</field>
+        <field name="resource">expenses</field><field name="action">config</field>
+        <field name="name_ar">إعداد المصروفات</field><field name="name_en">Configure expenses</field>
+        <field name="description_ar">إعداد سياسة المصروفات وتصنيفاتها</field><field name="description_en">Configure the expense policy and categories</field>
+        <field name="group_xmlid">liwan_hr.group_cap_hr_expenses_config</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_hr_custody_manage" model="liwan.access.permission">
+        <field name="key">hr.custody.manage</field><field name="domain">hr</field>
+        <field name="resource">custody</field><field name="action">manage</field>
+        <field name="name_ar">إدارة العهد</field><field name="name_en">Manage custody</field>
+        <field name="description_ar">إنشاء العهد وإصدارها واسترجاعها وإغلاقها</field><field name="description_en">Create, issue, take back and close custody</field>
+        <field name="group_xmlid">liwan_hr.group_cap_hr_custody_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
     <data noupdate="1">
         <record id="role_hr_manager" model="liwan.access.role">
             <field name="key">hr_manager</field><field name="name_ar">مدير الموارد البشرية</field><field name="name_en">HR manager</field>
@@ -263,6 +303,11 @@
             <field name="key">payroll_offboarding_officer</field><field name="name_ar">مسؤول رواتب وإخلاء طرف</field><field name="name_en">Payroll and offboarding officer</field>
             <field name="description">Payroll and offboarding officer</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
             <field name="permission_ids" eval="[Command.set([ref('permission_hr_employees_read'),ref('permission_hr_offboarding_read'),ref('permission_hr_payroll_read'),ref('permission_hr_payroll_manage'),ref('permission_hr_payroll_approve')])]"/>
+        </record>
+        <record id="role_expense_officer" model="liwan.access.role">
+            <field name="key">expense_officer</field><field name="name_ar">مسؤول المصروفات والعهد</field><field name="name_en">Expense and custody officer</field>
+            <field name="description">Expense and custody officer</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([ref('permission_hr_employees_read'),ref('permission_hr_expenses_post'),ref('permission_hr_custody_manage')])]"/>
         </record>
     </data>
     <!-- Built-in roles are noupdate records: these hooks link this addon's grants and

@@ -13,6 +13,7 @@ export function financeErrorMessage(
   params?: (error: ApiError) => Record<string, unknown> | undefined,
 ): string {
   if (!(cause instanceof ApiError)) return t('errors.generic')
-  const key = keyOf(cause.code)
+  const reason = typeof cause.details?.reason === 'string' ? cause.details.reason : null
+  const key = (reason ? keyOf(reason) : null) ?? keyOf(cause.code)
   return key ? t(key, params?.(cause)) : cause.message
 }

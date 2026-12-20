@@ -30,6 +30,8 @@ const manifest: AppManifest = {
       { id: 'opportunity', labelKey: 'sales.settings.opportunity.title', icon: 'i-lucide-handshake', capability: 'sales.settings.manage', feature: 'crm.enabled' },
       // Whether a confirmed order may be invoiced in advance: it exists while the tenant has Finance.
       { id: 'invoicing', labelKey: 'sales.settings.invoicing.title', icon: 'i-lucide-receipt', capability: 'sales.settings.manage', feature: 'finance.enabled' },
+      // Whether a confirmed order makes deliveries and what new goods are invoiced on: it exists while the tenant has Inventory.
+      { id: 'delivery', labelKey: 'sales.settings.delivery.title', icon: 'i-lucide-truck', capability: 'sales.settings.manage', feature: 'inventory.enabled' },
       { id: 'payments', labelKey: 'sales.settings.payment.title', icon: 'i-lucide-credit-card', capability: 'sales.settings.manage', feature: 'payments.enabled' },
     ],
   },

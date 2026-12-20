@@ -1,6 +1,7 @@
 import { computed, ref, type ComputedRef } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
+import { invoiceUnderReview } from '../utils/subscription'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
 
 const SUBSCRIPTION_STALE_MS = 5 * 60_000
@@ -31,11 +32,21 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
   // The same rule as the subscription page: a read-only or branch session keeps no manage right.
   const canRead = computed(() => capabilities.value.includes('subscription.read'))
   const canManage = computed(() => capabilities.value.includes('subscription.manage'))
+  // An overdue or suspended subscription asks to pay; while a recorded transfer waits for finance there is nothing to pay. Not known (no billing right, a failed read) means the usual notice.
+  async function withTransferReview(sub: NoticeSubscription): Promise<NoticeSubscription> {
+    if (sub.state !== 'past_due' && sub.state !== 'suspended') return sub
+    try {
+      for (const invoice of (await api.invoices()).items) {
+        if (invoice.status === 'issued' && await invoiceUnderReview(id => api.bankTransfer(id), invoice.id)) return { ...sub, transfer_under_review: true }
+      }
+    } catch { /* not known */ }
+    return sub
+  }
   const subscription = useQuery({
     queryKey: computed(() => [...SUBSCRIPTION_KEY, me.value?.company.id ?? null, me.value?.id ?? null]),
     queryFn: async (): Promise<NoticeSubscription | null> => {
       try {
-        return await api.subscription()
+        return await withTransferReview(await api.subscription())
       } catch (cause) {
         // A company with no subscription yet answers 404: nothing to announce.
         if (((cause as { statusCode?: number })?.statusCode ?? (cause as { status?: number })?.status) === 404) return null

@@ -1,13 +1,15 @@
 name: publish
 
-# Builds the production images for linux/arm64 and publishes the release document of a release tag to the private GitHub
-# container registry (ghcr.io/tariiq222); it deploys nothing itself, it only tells an environment that a commit is ready.
+# Builds the production images for linux/amd64 (every LiwanOS server is x86_64) and publishes the release document of a
+# release tag to the private GitHub container registry (ghcr.io/tariiq222); it deploys nothing itself, it only tells an
+# environment that a commit is ready.
 #
 # It runs for a release/19.0.X.Y.Z tag only; a push to main starts no publish run. For a tag whose commit is in main it builds
-# the nine images for linux/arm64 on an arm64 runner (staging and production are arm64; nothing is emulated), scans them
-# with deploy/ci/image.sh (a fixable CRITICAL or HIGH finding stops the run), pushes them, writes liwan-release:<commit> covering linux/arm64 and tells staging. A tag whose
-# document already covers linux/arm64 rebuilds nothing and only tells staging again. Nothing here targets a live customer
-# environment.
+# the nine images once, natively on an x86_64 runner (nothing is emulated), scans them with deploy/ci/image.sh (a fixable
+# CRITICAL or HIGH finding stops the run) and pushes them under <commit>. Only when the build succeeded does the release job
+# write liwan-release:<commit> and tell staging; a failed build leaves no release document and no staging call. A tag whose
+# commit already has a valid release document rebuilds nothing, leaves the document as it is and only tells staging again
+# (deploy/ci/publish.sh, `check`). Nothing here targets a live customer environment.
 #
 # Runners are GitHub-hosted only (the repository is public). The registry is written with the
 # workflow token (packages: write on the jobs that push); no registry secret is stored.
@@ -21,7 +23,7 @@ on:
 permissions:
   contents: read
 
-# One publish run per commit at a time, so the check-then-write of `publish.sh merge` is never run by two runs at once.
+# One publish run per commit at a time, so the check-then-write of `publish.sh release` is never run by two runs at once.
 # Runs are queued, never cancelled: cancelling would leave a half-pushed commit. GitHub keeps only one pending run per
 # group, so a second release tag pushed on a commit while two runs are already queued cancels the older pending one: use
 # one release tag per commit.
@@ -69,10 +71,11 @@ jobs:
         if: always()
         run: docker logout ghcr.io > /dev/null 2>&1 || true
 
-  build-arm64:
+  build:
+    # One native job on an x86_64 runner; publish.sh refuses any other machine. The release job below needs it.
     needs: plan
     if: needs.plan.outputs.state == 'build'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: read
@@ -113,9 +116,9 @@ jobs:
           docker logout ghcr.io >/dev/null 2>&1 || true
 
   release:
-    # Joins what the arm64 job pushed and writes the release document.
-    needs: [plan, build-arm64]
-    if: ${{ !cancelled() && needs.plan.outputs.state == 'build' && needs.build-arm64.result == 'success' }}
+    # Writes the release document once the build job pushed every image.
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.state == 'build' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -129,8 +132,8 @@ jobs:
         run: deploy/ci/publish.sh login
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Join the images and publish the release document
-        run: deploy/ci/publish.sh merge
+      - name: Publish the release document
+        run: deploy/ci/publish.sh release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Clean up

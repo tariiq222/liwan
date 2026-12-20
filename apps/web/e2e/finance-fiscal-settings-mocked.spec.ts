@@ -72,9 +72,13 @@ const SECTION_MODULES = { assets: true, budgets: true, analytic: true, multi_cur
 const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as const, threshold: 0, process_id: null }
 const INITIAL_SETTINGS: FinanceSettings = {
   modules: SECTION_MODULES,
+  cheques_postdated: 'off',
   statement_locked_lines: 'refuse_file',
+  auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
   locked_bill_date: 'first_open_period',
+  recurring_on_lock: 'refuse_notify',
+  scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',
   payment_posting_mode: 'immediate',
@@ -93,6 +97,8 @@ const INITIAL_SETTINGS: FinanceSettings = {
   own_policy: null,
   pending_approval_count: 0,
   credit_limit_mode: 'off',
+  credit_open_cheques: 'count',
+  vendor_withholding: 'suggest',
   account_default_credit_limit: 0,
   can_manage: true,
   revision: 1,

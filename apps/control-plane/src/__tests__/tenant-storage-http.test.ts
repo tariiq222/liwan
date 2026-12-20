@@ -54,7 +54,7 @@ describe('tenant storage routes', () => {
     })
   })
   it('refuses a read-only role, a free operation name and an extra field, and does nothing', async () => {
-    await withServer(['customer_success'], {}, async (call, sql) => {
+    await withServer(['sales_manager'], {}, async (call, sql) => {
       expect((await call('POST', { operation: 'rotate', reason: 'Rotate the tenant key' })).status).toBe(403)
       expect(sql).toHaveLength(0)
     })
@@ -76,7 +76,7 @@ describe('tenant storage routes', () => {
     })
   })
   it('any role that can read the console may read the state, which holds no key or name', async () => {
-    await withServer(['customer_success'], {}, async call => {
+    await withServer(['sales_manager'], {}, async call => {
       const response = await call('GET')
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual({ storage: { operation: 'rotate', state: 'pending_key' } })

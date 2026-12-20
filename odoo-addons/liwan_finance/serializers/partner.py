@@ -1,10 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from .common import dump_ref
 from .parsing import parse_bool, parse_id, parse_text, reject_unknown, require_keys
+from odoo.addons.liwan_finance.models.purchase_tax import expected_fiscal_position
+from odoo.addons.liwan_finance.models.vendor_withholding import is_non_resident
 
 TEXT_FIELDS = ('vat', 'company_registry', 'street', 'city')
-ID_FIELDS = ('state_id', 'country_id')
-FLAG_FIELDS = ('is_company', 'customer', 'vendor')
+ID_FIELDS = ('state_id', 'country_id', 'fiscal_position_id')
+FLAG_FIELDS = ('is_company', 'customer', 'vendor', 'non_resident')
 WRITABLE = frozenset({'name', *TEXT_FIELDS, *ID_FIELDS, *FLAG_FIELDS})
 
 
@@ -27,6 +29,28 @@ def dump_partner(partner):
 
 def dump_partners(partners):
     return [dump_partner(partner) for partner in partners]
+
+
+def dump_partner_detail(partner):
+    env = partner.env
+    company = env.company
+    can_read_taxes = env['liwan.access.service']._liwan_has_capability(
+        env.user, 'finance.taxes.read', company=company,
+    )
+    if can_read_taxes:
+        commercial = partner.commercial_partner_id
+        override = commercial.with_company(company).property_account_position_id
+        effective = expected_fiscal_position(env, company, partner)
+    else:
+        override = effective = env['account.fiscal.position']
+    return {
+        **dump_partner(partner),
+        # The value settlement applies: the commercial party's declaration (edited at the source), or one the party
+        # made itself while it was a commercial party.
+        'non_resident': is_non_resident(partner),
+        'fiscal_position_override': dump_ref(override),
+        'effective_fiscal_position': dump_ref(effective),
+    }
 
 
 def _parse_fields(payload):

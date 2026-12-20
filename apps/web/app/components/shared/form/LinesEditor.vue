@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   requireQuantity?: boolean
   /** Leaves out the unit price, the discount and the amount (a template holds no price). */
   hidePrice?: boolean
+  /** Leaves out the quantity field (an accounting entry template has no quantity). */
+  hideQuantity?: boolean
   /** Shows the unit price as read-only text (the server prices the line) instead of a typed field. */
   priceText?: (line: T) => string
   priceHint?: string
@@ -125,8 +127,8 @@ const aria = (index: number, label: string) => t('sharedLines.aria', { number: i
         <UFormField v-if="productMode !== 'required'" class="liwan-span-full" :data-field="field(index, 'name')" :label="t('sharedLines.description')" :error="errors[index]?.name" required>
           <UInput :model-value="line.name" class="w-full" :maxlength="nameMaxLength" :disabled="off" :aria-label="aria(index, t('sharedLines.description'))" :data-testid="field(index, 'name')" @update:model-value="value => edit(index, 'name', value)" />
         </UFormField>
-        <div class="liwan-auto-grid [--liwan-auto-grid-min:10rem]">
-          <UFormField :data-field="field(index, 'quantity')" :label="t('sharedLines.quantity')" :error="errors[index]?.quantity" :required="requireQuantity">
+        <div v-if="!hideQuantity || !hidePrice" class="liwan-auto-grid [--liwan-auto-grid-min:10rem]">
+          <UFormField v-if="!hideQuantity" :data-field="field(index, 'quantity')" :label="t('sharedLines.quantity')" :error="errors[index]?.quantity" :required="requireQuantity">
             <UInput :model-value="line.quantity" dir="ltr" inputmode="decimal" class="w-full tabular-nums" :disabled="off" :aria-label="aria(index, t('sharedLines.quantity'))" :data-testid="field(index, 'quantity')" @update:model-value="value => edit(index, 'quantity', value)" />
           </UFormField>
           <UFormField v-if="!hidePrice" :data-field="field(index, 'price')" :label="t('sharedLines.unitPrice')" :help="priceHint" :error="errors[index]?.priceUnit">

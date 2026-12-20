@@ -21,13 +21,35 @@ const PRODUCT = {
 }
 const PICK = { id: 9, name: 'Haircut', type: 'service', ...PRICE }
 
+describe('the inventory contribution', () => {
+  it('is an optional boolean on the product and on its writes', () => {
+    expect(ProductSchema.parse({ ...PRODUCT, track_inventory: true }).track_inventory).toBe(true)
+    expect(() => ProductSchema.parse({ ...PRODUCT, track_inventory: 'yes' })).toThrow()
+    expect(ProductCreateSchema.parse({ name: 'Oil', type: 'goods', track_inventory: true }).track_inventory).toBe(true)
+    expect(ProductPatchSchema.parse({ track_inventory: false }).track_inventory).toBe(false)
+  })
+})
+
+describe('the invoice policy contribution', () => {
+  it('is an optional ordered or delivered on the product and on its writes', () => {
+    expect(ProductSchema.parse(PRODUCT).invoice_policy).toBeUndefined()
+    expect(ProductSchema.parse({ ...PRODUCT, invoice_policy: 'delivered' }).invoice_policy).toBe('delivered')
+    expect(ProductCreateSchema.parse({ name: 'Oil', type: 'goods', invoice_policy: 'ordered' }).invoice_policy).toBe('ordered')
+    expect(ProductPatchSchema.parse({ invoice_policy: 'delivered' }).invoice_policy).toBe('delivered')
+    for (const bad of ['order', 'delivery', true, null]) {
+      expect(() => ProductSchema.parse({ ...PRODUCT, invoice_policy: bad })).toThrow()
+      expect(() => ProductPatchSchema.parse({ invoice_policy: bad })).toThrow()
+    }
+  })
+})
+
 describe('ProductSchema', () => {
   it('accepts the serializer fields, with or without the tax contribution', () => {
     expect(ProductSchema.parse(PRODUCT)).toEqual(PRODUCT)
     const { taxes: _taxes, ...untaxed } = PRODUCT
     expect(ProductSchema.parse(untaxed).taxes).toBeUndefined()
     expect(Object.keys(ProductSchema.shape).sort()).toEqual(
-      ['active', 'company', 'description', 'has_image', 'id', 'list_price', 'name', 'price', 'taxes', 'type'],
+      ['active', 'company', 'description', 'has_image', 'id', 'invoice_policy', 'list_price', 'name', 'price', 'taxes', 'track_inventory', 'type'],
     )
     expect(() => ProductSchema.parse({ ...PRODUCT, image: null })).toThrow()
     expect(() => ProductSchema.parse({ ...PRODUCT, has_image: undefined })).toThrow()

@@ -1,5 +1,5 @@
 # Meetings
-pages: meetings meeting
+pages: meetings
 
 ## Create a new meeting
 page: /meetings/new

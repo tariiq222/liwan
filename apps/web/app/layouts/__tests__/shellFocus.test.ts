@@ -34,7 +34,7 @@ function loadLayout(route: { path: string }) {
     useShellModel: () => ({ rail: Vue.ref({ all: [] }), activeModule: Vue.ref(null), identity: Vue.ref(null) }),
     useCallChipHost: () => undefined,
     // The shell's own components are not under test here.
-    AppDrawer: {}, AppSidebar: {}, AppTabBar: {}, AppTopBar: {}, SettingsMobileNav: {}, SlideOverHost: {}, ShellNoticeBar: {},
+    AppDrawer: {}, AppSidebar: {}, AppTabBar: {}, AppTopBar: {}, SettingsMobileNav: {}, SetupWizardModal: {}, SlideOverHost: {}, ShellNoticeBar: {},
     useShellNotice: () => ({ notice: Vue.ref(null), dismiss: () => undefined }),
     usePageHeaderTitle: () => Vue.ref(null),
     shellBreadcrumb: () => [],

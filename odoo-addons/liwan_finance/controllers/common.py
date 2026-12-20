@@ -50,6 +50,14 @@ def parse_day(value, field):
     raise ApiError(422, 'invalid', f'{field} must be an ISO date (YYYY-MM-DD)', field=field)
 
 
+def schedule_domain(args):
+    state = parse_choice(args.get('schedule'), ('scheduled', 'held'), 'schedule')
+    if not state:
+        return []
+    condition = ('auto_post', '!=', 'no') if state == 'scheduled' else ('liwan_hold_reason', '!=', False)
+    return [('state', '=', 'draft'), condition]
+
+
 def filter_domain(args, date_field):
     """The partner, date-range and free-text filters every finance list shares.
 

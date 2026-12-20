@@ -11,7 +11,7 @@ const tenant='ad03d956-efef-4f80-baf3-9c23ea46e945'
 const approval="b68cb353-8e9b-4ad7-84a3-b634a8f346ca"
 const path=`/v1/shared/tenants/${tenant}/restore-publications/${approval}`
 const config={installationId:'queue-test',key,inventoryPath:'/unused',stateDir:'/unused',repositoryRoot:'/unused',python:'python3',tenantRegistryPath:'/unused/registry.json',sharedRuntimeConfigPath:'/unused/runtime.json'}
-let roles=['operations','customer_success'];let fresh=true
+let roles=['operations','sales_manager'];let fresh=true
 const client={release(){},async query(sql:string,params:unknown[]=[]){
   const session=mockSessionQuery(sql,params);if(session){if(sql.includes('FROM vendor_sessions') && !fresh)for(const row of session.rows)row.step_up_at=new Date(0);return session}
   if(sql.startsWith('SELECT 1 FROM vendor_accounts WHERE id'))return {rows:[{}],rowCount:1}
@@ -30,7 +30,7 @@ beforeAll(async()=>{
   origin=`http://127.0.0.1:${address.port}`
 })
 afterAll(async()=>{vi.unstubAllEnvs();await new Promise<void>(resolve=>server.close(()=>resolve()))})
-beforeEach(()=>{vi.mocked(requestRestorePublication).mockReset();roles=['operations','customer_success'];fresh=true})
+beforeEach(()=>{vi.mocked(requestRestorePublication).mockReset();roles=['operations','sales_manager'];fresh=true})
 async function post(value:unknown){
   const body=JSON.stringify(value)
   return fetch(origin+path,{method:'POST',body,headers:{...signServiceRequest({method:'POST',path,body,actor:7,issuer:config.installationId,key}),'content-type':'application/json'}})
@@ -51,7 +51,7 @@ it('unsigned publication is rejected',async()=>{
   expect(response.status).toBe(401);expect(requestRestorePublication).not.toHaveBeenCalled()
 })
 
-it.each([['operations'],['customer_success'],['support']])('missing publication grant is rejected (%j)',async(...grants)=>{
+it.each([['operations'],['sales_manager'],['support']])('missing publication grant is rejected (%j)',async(...grants)=>{
   roles=grants
   const response=await post({reason:'Restore verified'})
   expect(response.status).toBe(403);expect(requestRestorePublication).not.toHaveBeenCalled()

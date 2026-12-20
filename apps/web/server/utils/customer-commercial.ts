@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { H3Event } from 'h3'
-import { publicPricingSchema, signupOfferSchema, signupStatusSchema } from '@liwan/commercial-contracts'
+import { emailCheckResultSchema, publicPricingSchema, signupOfferSchema, signupSetupDraftSchema, signupStatusSchema } from '@liwan/commercial-contracts'
 import { MeSchema } from '@liwan/contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { tenantRequest } from './tenantRequest'
@@ -357,12 +357,25 @@ export async function forwardSignupRequest(event: H3Event): Promise<unknown> {
   if (!ip || !isIP(ip) || !key || key.length < 32 || !issuer) fail(503, 'unavailable', 'Signup is unavailable')
 
   const raw = await withTenantBody(event, 'public', () => boundedTenantBody(event, 4096))
-  // The waiting page's status call names its signup only through the HttpOnly cookie, so a reload or a new tab resumes it
-  // and the page never holds the secret. Without a usable cookie there is nothing to wait for: 204, so the page load
-  // that asks first logs no console error.
-  const handoff = action === 'status' ? readSignupCookie(event) : null
+  // The waiting page's status and setup-draft calls authenticate only through the HttpOnly cookie, so a reload or a new tab
+  // resumes it and the page never holds the secret. Without a usable cookie, status answers 204 (so the page load that asks
+  // first logs no console error) while setup-draft answers 404.
+  const handoff = action === 'status' || action === 'setup-draft' ? readSignupCookie(event) : null
   if (action === 'status' && !handoff) return noSignupToFollow(event)
-  const body = handoff ? JSON.stringify({ signup_id: handoff.id }) : raw?.toString('utf8')
+  if (action === 'setup-draft' && !handoff) fail(404, 'not_found', 'Not found')
+  let body: string | undefined
+  if (action === 'status') {
+    body = JSON.stringify({ signup_id: handoff!.id })
+  } else if (action === 'setup-draft') {
+    let parsed: unknown
+    try { parsed = JSON.parse(raw?.toString('utf8') ?? '') } catch { parsed = null }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) fail(422, 'invalid', 'Invalid setup draft')
+    const draft = signupSetupDraftSchema.safeParse((parsed as { draft?: unknown }).draft)
+    if (!draft.success) fail(422, 'invalid', 'Invalid setup draft')
+    body = JSON.stringify({ signup_id: handoff!.id, draft: draft.data })
+  } else {
+    body = raw?.toString('utf8')
+  }
   if (!body) fail(422, 'invalid', 'JSON is required')
   const target = new URL(`/v1/customer/signup/${action}`, customerControlBase(config))
   const signed = signServiceRequest({
@@ -399,6 +412,14 @@ export async function forwardSignupRequest(event: H3Event): Promise<unknown> {
     const signupId = (JSON.parse(body) as { signup_id?: unknown }).signup_id
     if (typeof secret !== 'string' || !SIGNUP_SECRET.test(secret) || typeof signupId !== 'string' || !SIGNUP_ID.test(signupId)) fail(503, 'unavailable', 'Signup is unavailable')
     setCookie(event, SIGNUP_COOKIE, `${signupId.toLowerCase()}.${secret}`, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: SIGNUP_COOKIE_SECONDS })
+    return { ok: true }
+  }
+  if (action === 'check-email') {
+    const result = emailCheckResultSchema.safeParse((response._data as { result?: unknown } | null)?.result)
+    if (!result.success) fail(503, 'unavailable', 'Signup is unavailable')
+    return { result: result.data }
+  }
+  if (action === 'setup-draft') {
     return { ok: true }
   }
   if (action === 'status') {

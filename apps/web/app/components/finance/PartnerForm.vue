@@ -4,25 +4,30 @@ import { refDebounced } from '@vueuse/core'
 import { ApiError } from '@/composables/useApi'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import type { FinancePartnerKind } from '@/composables/finance/financePartnerParams'
-import { useCreateFinancePartner, useFinanceCountries, useFinanceStates, useUpdateFinancePartner, type FinancePartner } from '@/composables/finance/useFinancePartners'
+import { useCreateFinancePartner, useFinanceCountries, useFinanceStates, useUpdateFinancePartner, type FinancePartnerDetail } from '@/composables/finance/useFinancePartners'
+import { useFiscalPositionOptions } from '@/composables/finance/useFiscalPositions'
 
 const props = defineProps<{
-  partner?: FinancePartner | null
+  partner?: FinancePartnerDetail | null
   backTo: RouteLocationRaw
   /** The kind the list was filtered to when the form was opened; a new partner starts as that kind. */
   initialKind?: FinancePartnerKind | null
 }>()
-const emit = defineEmits<{ saved: [partner: FinancePartner] }>()
+const emit = defineEmits<{ saved: [partner: FinancePartnerDetail] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
 const canManage = computed(() => can('finance.partners.manage'))
+const canReadTaxes = computed(() => can('finance.taxes.read'))
+const canManageTaxes = computed(() => can('finance.taxes.manage'))
 
 const formError = ref<unknown>(null)
 const errorMessage = computed(() => formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const nameError = ref<string>()
+const nonResidentRefused = ref(false)
 function fieldError(field: string) {
   if (field === 'name' && nameError.value) return nameError.value
+  if (field === 'non_resident' && nonResidentRefused.value) return t('finance.partners.form.nonResidentForbidden')
   return formError.value instanceof ApiError && formError.value.field === field ? formError.value.message : undefined
 }
 
@@ -36,7 +41,26 @@ const street = ref('')
 const city = ref('')
 const countryId = ref<number | null>(null)
 const stateId = ref<number | null>(null)
+const fiscalPositionId = ref<number | null>(null)
+const nonResident = ref(false)
 watch(name, () => { nameError.value = undefined })
+
+const AUTO_FISCAL_POSITION = 'auto'
+const fiscalPositionsQuery = useFiscalPositionOptions(canManageTaxes)
+const fiscalPositionOptions = computed(() => {
+  const options = new Map<number, string>()
+  for (const pos of fiscalPositionsQuery.data.value?.items ?? []) options.set(pos.id, pos.name)
+  if (props.partner?.fiscal_position_override) {
+    options.set(props.partner.fiscal_position_override.id, props.partner.fiscal_position_override.name)
+  }
+  return [
+    { value: AUTO_FISCAL_POSITION, label: t('finance.partners.form.fiscalPositionAuto') },
+    ...[...options].map(([value, label]) => ({ value: String(value), label })),
+  ]
+})
+function chooseFiscalPosition(value: unknown) {
+  fiscalPositionId.value = !value || value === AUTO_FISCAL_POSITION ? null : Number(value)
+}
 
 const countrySearch = ref('')
 const countriesQuery = useFinanceCountries(refDebounced(countrySearch, 250))
@@ -57,7 +81,7 @@ function idOrNull(value: unknown) { return !value || value === 'none' ? null : N
 function chooseCountry(value: unknown) { countryId.value = idOrNull(value); stateId.value = null }
 
 const savedState = ref('')
-function snapshot() { return JSON.stringify([name.value, isCompany.value, customer.value, vendor.value, vat.value, companyRegistry.value, street.value, city.value, countryId.value, stateId.value]) }
+function snapshot() { return JSON.stringify([name.value, isCompany.value, customer.value, vendor.value, vat.value, companyRegistry.value, street.value, city.value, countryId.value, stateId.value, fiscalPositionId.value, nonResident.value]) }
 const dirty = computed(() => savedState.value !== snapshot())
 watch(() => props.partner, (partner) => {
   name.value = partner?.name ?? ''
@@ -70,6 +94,8 @@ watch(() => props.partner, (partner) => {
   city.value = partner?.city ?? ''
   countryId.value = partner?.country?.id ?? null
   stateId.value = partner?.state?.id ?? null
+  fiscalPositionId.value = partner?.fiscal_position_override?.id ?? null
+  nonResident.value = partner?.non_resident ?? false
   savedState.value = snapshot()
 }, { immediate: true })
 
@@ -89,6 +115,8 @@ async function submit() {
     return
   }
   submitting = true
+  nonResidentRefused.value = false
+  let sentNonResident = false
   const body = {
     name: trimmed,
     is_company: isCompany.value,
@@ -101,15 +129,26 @@ async function submit() {
     state_id: stateId.value,
   }
   try {
+    // Only send `fiscal_position_id` when the caller holds `finance.taxes.manage` and explicitly sets/changes it.
+    const initialOverride = props.partner?.fiscal_position_override?.id ?? null
+    // The flag belongs to the commercial party: send it only when it was set or changed, so an unrelated save never needs the root-company right.
+    const residencePatch = (props.partner ? nonResident.value !== props.partner.non_resident : nonResident.value) ? { non_resident: nonResident.value } : {}
+    sentNonResident = 'non_resident' in residencePatch
+    const fiscalPatch = canManageTaxes.value && (
+      props.partner ? fiscalPositionId.value !== initialOverride : fiscalPositionId.value !== null
+    )
+      ? { fiscal_position_id: fiscalPositionId.value }
+      : {}
     // A new partner without a country takes the company's, so the key is only sent once the user chose one.
     const saved = props.partner
-      ? await update({ id: props.partner.id, patch: { ...body, country_id: countryId.value } })
-      : await create({ ...body, ...(countryId.value ? { country_id: countryId.value } : {}) })
+      ? await update({ id: props.partner.id, patch: { ...body, country_id: countryId.value, ...residencePatch, ...fiscalPatch } })
+      : await create({ ...body, ...(countryId.value ? { country_id: countryId.value } : {}), ...residencePatch, ...fiscalPatch })
     savedState.value = snapshot()
     formError.value = null
     emit('saved', saved)
   } catch (error) {
     formError.value = error
+    nonResidentRefused.value = error instanceof ApiError && error.status === 403 && sentNonResident
   } finally { submitting = false }
 }
 </script>
@@ -139,6 +178,46 @@ async function submit() {
         </UFormField>
         <UFormField :label="t('finance.partners.form.companyRegistry')" name="finance-partner-registry" :error="fieldError('company_registry')">
           <UInput id="finance-partner-registry" v-model="companyRegistry" dir="ltr" class="w-full" :disabled="disabled" />
+        </UFormField>
+        <UFormField
+          :label="t('finance.partners.form.residence')"
+          :description="t('finance.partners.form.nonResidentHint')"
+          name="finance-partner-non-resident"
+          :error="fieldError('non_resident')"
+        >
+          <UCheckbox id="finance-partner-non-resident" v-model="nonResident" :label="t('finance.partners.form.nonResident')" :disabled="disabled" data-testid="finance-partner-non-resident" />
+        </UFormField>
+        <UFormField
+          v-if="canManageTaxes"
+          :label="t('finance.partners.form.fiscalPosition')"
+          :description="t('finance.partners.form.fiscalPositionHint')"
+          name="finance-partner-fiscal-position"
+          :error="fieldError('fiscal_position_id')"
+        >
+          <div class="grid gap-2">
+            <UAlert v-if="fiscalPositionsQuery.error.value" role="alert" color="error" variant="subtle" :title="t('finance.partners.form.fiscalPositionsError')">
+              <template #actions><UButton type="button" color="neutral" variant="outline" size="sm" :disabled="disabled" :label="t('finance.partners.form.retry')" @click="fiscalPositionsQuery.refetch()" /></template>
+            </UAlert>
+            <USelect
+              id="finance-partner-fiscal-position"
+              class="w-full"
+              :model-value="fiscalPositionId ? String(fiscalPositionId) : AUTO_FISCAL_POSITION"
+              :items="fiscalPositionOptions"
+              :loading="fiscalPositionsQuery.isLoading.value"
+              :disabled="disabled"
+              data-testid="finance-partner-fiscal-position"
+              @update:model-value="chooseFiscalPosition"
+            />
+          </div>
+        </UFormField>
+        <UFormField
+          v-else-if="canReadTaxes && props.partner"
+          :label="t('finance.partners.form.fiscalPosition')"
+          :description="t('finance.partners.form.fiscalPositionReadOnlyHint')"
+        >
+          <p class="py-1.5 text-sm text-highlighted" data-testid="finance-partner-fiscal-position-readonly">
+            {{ props.partner.effective_fiscal_position?.name ?? t('finance.partners.form.fiscalPositionAuto') }}
+          </p>
         </UFormField>
       </div>
     </SharedFormSection>

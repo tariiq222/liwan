@@ -1,14 +1,16 @@
 import { computed, getCurrentScope, onScopeDispose, ref, toRaw, watch } from 'vue'
-import { AiEventSchema, AiRunDetailSchema, type AiConversationMode, type AiEvent, type AiRecordRef, type Me, type AiRunMode, type AiRunStatus, type AiRunStatusValue } from '@liwan/contracts'
+import { AiEventSchema, AiRunDetailSchema, type AiConversationMode, type AiEvent, type AiRecordRef, type Me, type AiRunMode, type AiRunDetail, type AiRunStatusValue, type AiToolRequest } from '@liwan/contracts'
 import { useAiStreamingRun } from './useAiConversation'
 import { EXPECTED_COMPANY_HEADER } from './useApi'
 
+/** The two sentences of a call as Odoo described it; both null on a reloaded card Odoo could not describe (it cannot be approved). */
+type ItemSummary = { summaryAr: string | null; summaryEn: string | null }
 export type AiThreadItem =
   | { kind: 'user'; text: string }
   | { kind: 'assistant'; text: string; records: AiRecordRef[]; streaming: boolean }
-  | { kind: 'tool'; callId: string; summaryAr: string; summaryEn: string; state: 'running' | 'ok' | 'denied' | 'failed' | 'stalled' }
-  | { kind: 'confirm'; callId: string; tool: string; input: Record<string, unknown>; summaryAr: string; summaryEn: string; state: 'pending' | 'approved' | 'rejected'; busy?: boolean }
-  | { kind: 'draft'; callId: string; tool: string; payload: Record<string, unknown>; summaryAr: string; summaryEn: string; state: 'pending' | 'approved' | 'rejected' }
+  | ({ kind: 'tool'; callId: string; state: 'running' | 'ok' | 'denied' | 'failed' | 'stalled' } & ItemSummary)
+  | ({ kind: 'confirm'; callId: string; tool: string; toolKind: 'read' | 'write_light'; input: Record<string, unknown>; state: 'pending' | 'approved' | 'rejected'; busy?: boolean } & ItemSummary)
+  | ({ kind: 'draft'; callId: string; tool: string; payload: Record<string, unknown>; state: 'pending' | 'approved' | 'rejected' } & ItemSummary)
   | { kind: 'agent'; agent: string; nameAr: string; nameEn: string }
 
 export type AiLimit = 'max_tool_calls' | 'max_steps' | 'timeout' | 'messages_monthly' | 'messages_per_user' | 'assist_monthly' | 'output_tokens' | 'input_tokens' | 'balance_empty' | 'spend_ceiling' | 'consent_required' | 'tenant_key_missing'
@@ -16,7 +18,12 @@ export type AiLimit = 'max_tool_calls' | 'max_steps' | 'timeout' | 'messages_mon
 const BLOCKING_LIMITS: ReadonlySet<AiLimit> = new Set(['messages_monthly', 'messages_per_user', 'assist_monthly', 'balance_empty', 'spend_ceiling', 'consent_required', 'tenant_key_missing'])
 export const isBlockingLimit = (limit: AiLimit | null) => limit !== null && BLOCKING_LIMITS.has(limit)
 export type AiRunState = 'idle' | 'streaming' | 'waiting_user' | 'done' | 'failed' | 'limit_reached'
-type LocalEvent = AiEvent | { event: 'decided'; data: { call_id: string; decision: 'approved' | 'rejected' | 'pending' } }
+/** A reloaded call carries null sentences when Odoo could not describe it; a live one always has both. */
+type PendingRequest = Omit<AiToolRequest, 'summary_ar' | 'summary_en'> & { summary_ar: string | null; summary_en: string | null }
+type LocalEvent =
+  | Exclude<AiEvent, { event: 'tool_request' }>
+  | { event: 'tool_request'; data: PendingRequest }
+  | { event: 'decided'; data: { call_id: string; decision: 'approved' | 'rejected' | 'pending' } }
 type DecidableItem = Extract<AiThreadItem, { kind: 'confirm' | 'draft' }>
 
 // The package limit a 403 names, as the limit the assistant shows.
@@ -75,11 +82,12 @@ export function applyEvent(items: AiThreadItem[], event: LocalEvent): AiThreadIt
     case 'tool_request': {
       // Text streamed before a tool call is final: close it so it does not stay "thinking".
       if (last?.kind === 'assistant' && last.streaming) next[next.length - 1] = { ...last, streaming: false }
-      const base = { callId: event.data.call_id, summaryAr: event.data.summary_ar, summaryEn: event.data.summary_en }
+      const { call_id: callId, kind, tool, input, summary_ar: summaryAr, summary_en: summaryEn } = event.data
+      const base = { callId, summaryAr, summaryEn }
       // A read the administrator set to approval waits for the user like a write.
-      if (event.data.kind === 'read' && !event.data.requires_approval) next.push({ kind: 'tool', ...base, state: 'running' })
-      else if (event.data.kind === 'draft') next.push({ kind: 'draft', ...base, tool: event.data.tool, payload: event.data.input, state: 'pending' })
-      else next.push({ kind: 'confirm', ...base, tool: event.data.tool, input: event.data.input, state: 'pending' })
+      if (kind === 'read' && !event.data.requires_approval) next.push({ kind: 'tool', ...base, state: 'running' })
+      else if (kind === 'draft') next.push({ kind: 'draft', ...base, tool, payload: input, state: 'pending' })
+      else next.push({ kind: 'confirm', ...base, tool, toolKind: kind, input, state: 'pending' })
       return next
     }
     case 'agent': {
@@ -363,7 +371,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
    * A run reopened by link: nothing streams to this page, so no state may wait for a stream. `waiting_tool` with a pending call
    * and `executing` ask the user (retry, or wait for the earlier request); `running` is streaming only while this page's own request is.
    */
-  function loadedStatus(value: AiRunStatusValue, pending: AiRunStatus['pending']): AiRunState {
+  function loadedStatus(value: AiRunStatusValue, pending: AiRunDetail['pending']): AiRunState {
     if (value === 'executing') return 'waiting_user'
     if (value === 'waiting_tool') return pending ? 'waiting_user' : 'idle'
     if (value === 'running') return busy ? 'streaming' : 'idle'
@@ -383,8 +391,8 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
       runId.value = run.run_id
       mode.value = run.mode
       let rebuilt: AiThreadItem[] = run.messages.map(m => m.role === 'user' ? { kind: 'user', text: m.content } : { kind: 'assistant', text: m.content, records: [], streaming: false })
-      // The status endpoint carries no summary text; the card falls back to the tool name.
-      if (run.pending) rebuilt = applyEvent(rebuilt, { event: 'tool_request', data: { ...run.pending, summary_ar: run.pending.tool, summary_en: run.pending.tool } })
+      // The run detail carries the call's two sentences, null when Odoo could not build them: the card then cannot be approved.
+      if (run.pending) rebuilt = applyEvent(rebuilt, { event: 'tool_request', data: run.pending })
       status.value = loadedStatus(run.status, run.pending)
       // A pending read nobody is running is offered again; a claimed write belongs to an earlier request and cannot be answered.
       if (run.pending?.kind === 'read' && run.status === 'waiting_tool') rebuilt = rebuilt.map(item => item.kind === 'tool' && item.callId === run.pending!.call_id ? { ...item, state: 'stalled' } : item)

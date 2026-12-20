@@ -1,0 +1,33 @@
+{
+  "available": 11.0,
+  "locations": [
+    {
+      "available": 6.0,
+      "location": {
+        "id": 2,
+        "name": "INVR/Stock"
+      },
+      "negative": false,
+      "quantity": 10.0,
+      "reserved": 4.0
+    },
+    {
+      "available": 5.0,
+      "location": {
+        "id": 3,
+        "name": "INVR/Stock/Read shelf"
+      },
+      "negative": false,
+      "quantity": 5.0,
+      "reserved": 0.0
+    }
+  ],
+  "negative": false,
+  "product": {
+    "id": 1,
+    "name": "[BOLT] Read bolts"
+  },
+  "quantity": 15.0,
+  "reserved": 4.0,
+  "unit": "Units"
+}

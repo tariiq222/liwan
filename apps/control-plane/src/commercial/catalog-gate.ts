@@ -1,7 +1,6 @@
 import type { PoolClient } from 'pg'
-import { catalogApplicationsFromSolution } from '@liwan/commercial-contracts/server'
+import { catalogApplicationsFromSolution, DERIVED_LIMIT_KEYS } from '@liwan/commercial-contracts/server'
 import type { CatalogApplication } from '@liwan/commercial-contracts'
-import { DERIVED_LIMITS } from './bundles.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { USAGE_MAX_AGE_MS } from './usage.js'
 
@@ -97,7 +96,6 @@ export async function assertCatalogCompatible(
   )
   if (!applications.length) return
 
-  const derived = new Set<string>(DERIVED_LIMITS)
   const appIds = new Set<string>()
   const appBoolKeys = new Map<string, Set<string>>()
   const allBoolKeys = new Set<string>()
@@ -113,7 +111,7 @@ export async function assertCatalogCompatible(
       if (f.kind === 'boolean') {
         bools.add(f.key)
         allBoolKeys.add(f.key)
-      } else if (!derived.has(f.key)) {
+      } else if (!DERIVED_LIMIT_KEYS.has(f.key)) {
         limits.add(f.key)
         allLimitKeys.add(f.key)
         if (!app.selectable) platformLimitKeys.add(f.key)
@@ -276,7 +274,7 @@ export async function assertCatalogCompatible(
   const bundleHasRemovedLimit = (bundle: BundleRow): boolean => {
     const selected = new Set((bundle.selections ?? []).map(sel => sel.app_id))
     for (const key of Object.keys(bundle.domain_limits ?? {})) {
-      if (derived.has(key)) continue
+      if (DERIVED_LIMIT_KEYS.has(key)) continue
       if (![...selected].some(appId => appLimitKeys.get(appId)?.has(key))) return true
     }
     return false
@@ -286,7 +284,7 @@ export async function assertCatalogCompatible(
   }
   for (const plan of plans) {
     for (const key of Object.keys(plan.platform_limits ?? {})) {
-      if (derived.has(key)) continue
+      if (DERIVED_LIMIT_KEYS.has(key)) continue
       if (!platformLimitKeys.has(key)) {
         removedLimitAffected.add(`plan:${plan.id}`)
         break
@@ -307,7 +305,7 @@ export async function assertCatalogCompatible(
         }
       }
       for (const [key, value] of Object.entries(features)) {
-        if (derived.has(key) || typeof value !== 'number') continue
+        if (DERIVED_LIMIT_KEYS.has(key) || typeof value !== 'number') continue
         if (unownedKeys.has(key)) continue
         const owner = ownedKeyApp.get(key)
         if (owner) {
@@ -337,7 +335,7 @@ export async function assertCatalogCompatible(
     for (const app of applications) {
       if (!appOwnedBySubscription(app, selectedApps, features)) continue
       for (const f of app.features) {
-        if (f.kind !== 'limit' || derived.has(f.key)) continue
+        if (f.kind !== 'limit' || DERIVED_LIMIT_KEYS.has(f.key)) continue
         const nextCeiling = typeof f.ceiling === 'number' && Number.isFinite(f.ceiling) ? f.ceiling : null
         if (nextCeiling === null) continue
         const pinnedCeiling = pinnedCeilings.get(f.key) ?? null

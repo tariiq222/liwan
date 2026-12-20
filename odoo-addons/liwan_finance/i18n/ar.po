@@ -79,6 +79,78 @@ msgstr "%(model)s %(id)s غير موجود"
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/notification_types.py:0
+msgid "Scheduled posting held: %(document)s (%(date)s). %(reason)s"
+msgstr "توقف الترحيل المجدول للمستند %(document)s بتاريخ %(date)s. %(reason)s"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/notification_types.py:0
+msgid "Draft"
+msgstr "مسودة"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__period_locked
+msgid "The period is locked."
+msgstr "الفترة المحاسبية مقفلة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__approval_required
+msgid "Approval is required."
+msgstr "يتطلب الترحيل موافقة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__approval_stale
+msgid "The approval needs to be renewed."
+msgstr "يلزم تجديد الموافقة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__approved_invoice_too_old
+msgid "The approved invoice is too old."
+msgstr "تجاوزت الفاتورة المعتمدة المدة المسموح بها للترحيل."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__poster_required
+msgid "An independent poster is required."
+msgstr "يجب أن يتولى الترحيل شخص آخر مخوّل بذلك."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__author_unauthorized
+msgid "The scheduler no longer has posting rights."
+msgstr "لم تعد لدى من أنشأ الجدول صلاحية الترحيل."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__invoice_date_past
+msgid "Check the invoice issue date."
+msgstr "راجع تاريخ إصدار الفاتورة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__zatca_not_onboarded
+msgid "Complete ZATCA onboarding."
+msgstr "أكمل الربط مع هيئة الزكاة والضريبة والجمارك."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__supplier_invoice_required
+msgid "Check the supplier tax invoice."
+msgstr "راجع الفاتورة الضريبية للمورّد."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__feature_not_included
+msgid "Finance is unavailable."
+msgstr "تطبيق المالية غير متاح."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__module_disabled
+msgid "Recurring entries are disabled."
+msgstr "قسم القيود المتكررة غير مفعّل."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__posting_failed
+msgid "Automatic posting failed."
+msgstr "تعذّر الترحيل التلقائي."
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/models/budget_guard.py:0
 msgid "A %(state)s budget cannot be changed this way."
 msgstr "لا يمكن تغيير ميزانية بحالة %(state)s بهذه الطريقة."
@@ -1242,6 +1314,12 @@ msgstr "شرط الدفع %(id)s غير موجود"
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/controllers/finance_reconcile_models.py:0
+msgid "account.reconcile.model %(id)s does not exist"
+msgstr "قاعدة المطابقة %(id)s غير موجودة"
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/controllers/finance_taxes.py:0
 msgid "account.tax %(id)s does not exist"
 msgstr "الضريبة %(id)s غير موجود"
@@ -1353,6 +1431,7 @@ msgstr "تحقّق من الموافقة على المستند قبل ترحيل
 #. module: liwan_finance
 #. odoo-python
 #: code:addons/liwan_finance/models/approval_control.py:0
+#: code:addons/liwan_finance/models/fiscal_position.py:0
 msgid "This record is busy. Refresh and retry."
 msgstr "يُعدّل مستخدم آخر هذا السجل. حدّث الصفحة وحاول مجددًا."
 
@@ -1834,3 +1913,669 @@ msgstr "يجب أن ينتهي جدول الإهلاك بعد آخر سطر إه
 #: code:addons/liwan_finance/models/account_asset.py:0
 msgid "Cannot delete an asset that has posted depreciation or disposal entries in the ledger."
 msgstr "لا يمكن حذف أصل ثابت له قيود إهلاك أو استبعاد مرحّلة في دفتر الأستاذ."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_reconcile_model.py:0
+msgid "Reconciliation rules require manual review in this company."
+msgstr "قواعد المطابقة في هذه الشركة تتطلب مراجعة يدوية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move.py:0
+msgid "This document is the origin of a recurring series and cannot be deleted."
+msgstr "هذا المستند هو بداية سلسلة متكررة ولا يمكن حذفه."
+
+#. module: liwan_finance
+#: model:ir.model.fields,field_description:liwan_finance.field_liwan_finance_settings__cheques_postdated
+msgid "Cheques Postdated"
+msgstr "الشيكات المؤجلة"
+
+#. module: liwan_finance
+#: model:ir.model.fields,field_description:liwan_finance.field_liwan_finance_settings__credit_open_cheques
+msgid "Credit Open Cheques"
+msgstr "الشيكات المفتوحة في الحد الائتماني"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__credit_open_cheques__count
+msgid "Count open cheques"
+msgstr "احتساب الشيكات غير المحصّلة"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__credit_open_cheques__ignore
+msgid "Ignore open cheques"
+msgstr "تجاهل الشيكات غير المحصّلة"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__cheques_postdated__off
+msgid "Current-dated cheques only"
+msgstr "الشيكات الحالية فقط"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__cheques_postdated__on
+msgid "Accept postdated cheques"
+msgstr "قبول الشيكات المؤجلة"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_journal.py:0
+msgid "Checks in Hand"
+msgstr "شيكات في الحيازة"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_journal.py:0
+msgid "Checks Received"
+msgstr "الشيكات الواردة"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Postdated cheques are disabled."
+msgstr "قبول الشيكات المؤجلة غير مفعّل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Maturity must be after the payment date."
+msgstr "يجب أن يكون تاريخ الاستحقاق بعد تاريخ الدفع."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "An incoming cheque must be in the currency of its journal."
+msgstr "يجب أن يكون الشيك الوارد بعملة دفتره."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Configure a reconcilable cheque transit account."
+msgstr "اضبط حسابًا وسيطًا للشيكات يقبل المطابقة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_check_deposit.py:0
+msgid "This cheque has not matured on the deposit date."
+msgstr "لم يحلّ تاريخ استحقاق هذا الشيك في تاريخ الإيداع."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "This cheque has already bounced."
+msgstr "ارتدّ هذا الشيك مسبقًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "This cheque is in a validated deposit."
+msgstr "هذا الشيك ضمن إيداع معتمد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "This cheque has already cleared."
+msgstr "تمت تسوية هذا الشيك بالفعل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment_cheque.py:0
+msgid "Bounced cheque %(number)s: %(reason)s"
+msgstr "شيك مرتجع %(number)s: %(reason)s"
+
+#. module: liwan_finance
+#: model:ir.model.fields,field_description:liwan_finance.field_account_move_line__liwan_purchase_nature
+msgid "Purchase nature"
+msgstr "طبيعة التوريد"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move_line__liwan_purchase_nature__goods
+msgid "Goods"
+msgstr "سلع"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move_line__liwan_purchase_nature__service
+msgid "Service"
+msgstr "خدمات"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move_line__liwan_purchase_nature__customs_vat
+msgid "Customs VAT"
+msgstr "ضريبة القيمة المضافة للجمارك"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__fiscal_position_created
+msgid "Fiscal position created"
+msgstr "أُنشئ الوضع الضريبي"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__fiscal_position_changed
+msgid "Fiscal position changed"
+msgstr "تغيّر الوضع الضريبي"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__fiscal_position_archived
+msgid "Fiscal position archived"
+msgstr "أُرشف الوضع الضريبي"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__fiscal_position_unarchived
+msgid "Fiscal position unarchived"
+msgstr "أُلغيت أرشفة الوضع الضريبي"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_fiscal_positions.py:0
+msgid "account.fiscal.position %(id)s does not exist"
+msgstr "الوضع الضريبي %(id)s غير موجود"
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_fiscal_positions.py:0
+msgid "A fiscal position can only be modified from its owning company."
+msgstr "لا يمكن تعديل الوضع الضريبي إلا من الشركة المالكة له."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move_line.py:0
+msgid "Cannot change purchase nature on a posted journal item."
+msgstr "لا يمكن تغيير طبيعة التوريد في بند قيد مرحّل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_move_line.py:0
+msgid "Purchase nature is only allowed on vendor bills and vendor refunds."
+msgstr "لا يُسمح بتحديد طبيعة التوريد إلا في فواتير المورّدين وإشعاراتهم الدائنة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This localization or multi-leg tax cannot have its calculation or accounts edited here."
+msgstr "لا يمكن تعديل احتساب أو حسابات هذه الضريبة النظامية أو متعددة الأطراف من هنا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This tax is referenced by a fiscal position mapping and cannot change its use or computation type."
+msgstr "هذه الضريبة مستخدمة في تحويل وضع ضريبي ولا يمكن تغيير نطاق استخدامها أو نوع احتسابها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This required localization tax cannot be archived."
+msgstr "لا يمكن أرشفة هذه الضريبة النظامية المطلوبة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Remove this tax from active fiscal position mappings before archiving it."
+msgstr "أزل هذه الضريبة من تحويلات الأوضاع الضريبية النشطة قبل أرشفتها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This tax is mapped by an active fiscal position and cannot be archived."
+msgstr "هذه الضريبة محوّلة ضمن وضع ضريبي نشط ولا يمكن أرشفتها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This fiscal position changed. Refresh and retry."
+msgstr "تغيّر هذا الوضع الضريبي. حدّث الصفحة وحاول مجددًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Duplicate tax mapping pair."
+msgstr "زوج التحويل الضريبي مكرر."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "A tax cannot map to itself."
+msgstr "لا يمكن تحويل الضريبة إلى نفسها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Tax mappings cannot chain or form cycles."
+msgstr "لا يمكن تسلسل التحويلات الضريبية أو تكوين حلقات بينها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Protected localization tax mappings cannot be removed."
+msgstr "لا يمكن إزالة تحويلات الضرائب النظامية المحمية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Cannot override stock localization treatment on an automatic fiscal position."
+msgstr "لا يمكن تجاوز المعالجة النظامية الافتراضية في وضع ضريبي تلقائي."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Referenced tax was not found."
+msgstr "الضريبة المشار إليها غير موجودة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Archived taxes cannot be used in fiscal position mappings."
+msgstr "لا يمكن استخدام الضرائب المؤرشفة في تحويلات الأوضاع الضريبية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Source and destination taxes must share the same tax use."
+msgstr "يجب أن تشترك الضريبة الأصلية والضريبة البديلة في نفس نوع الاستخدام الضريبي."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Source tax does not belong to this company chart."
+msgstr "الضريبة الأصلية لا تنتمي إلى دليل هذه الشركة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Destination tax must belong to the fiscal position company."
+msgstr "يجب أن تنتمي الضريبة البديلة إلى شركة الوضع الضريبي."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Source and destination taxes must belong to the same country."
+msgstr "يجب أن تنتمي الضريبة الأصلية والضريبة البديلة إلى نفس الدولة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Source and destination taxes have conflicting tax scopes."
+msgstr "نطاق الضريبة الأصلية يتعارض مع نطاق الضريبة البديلة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Source tax must be a domestic tax."
+msgstr "يجب أن تكون الضريبة الأصلية ضريبة محلية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Required import VAT and withholding taxes cannot be generically remapped."
+msgstr "لا يمكن إعادة تحويل ضرائب القيمة المضافة للاستيراد وضرائب الاستقطاع المطلوبة بشكل عام."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Protected localization taxes cannot be generically remapped."
+msgstr "لا يمكن إعادة تحويل الضرائب النظامية المحمية بشكل عام."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This destination tax is shared by another fiscal position with different source taxes. Create a dedicated destination tax in Taxes."
+msgstr "هذه الضريبة البديلة مشتركة مع وضع ضريبي آخر بضرائب أصلية مختلفة. أنشئ ضريبة بديلة مخصصة في صفحة الضرائب."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Cannot repurpose an already used unrestricted tax as a fiscal position destination. Create a dedicated unused destination tax in Taxes."
+msgstr "لا يمكن إعادة استخدام ضريبة عامة مستخدمة بالفعل كضريبة بديلة في وضع ضريبي. أنشئ ضريبة بديلة مخصصة غير مستخدمة في صفحة الضرائب."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Cannot convert a used membership-only tax into a replacement mapping destination."
+msgstr "لا يمكن تحويل ضريبة مستخدمة ومرتبطة بالعضوية فقط إلى ضريبة بديلة في تحويل."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Fiscal position mapping verification failed against Odoo tax mapping."
+msgstr "فشل التحقق من تحويلات الوضع الضريبي مقابل احتساب الضرائب في النظام."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Automatic localization fiscal positions cannot be renamed."
+msgstr "لا يمكن إعادة تسمية الأوضاع الضريبية النظامية التلقائية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Cannot verify fiscal position usage across all branches; archival refused."
+msgstr "تعذّر التحقق من استخدام الوضع الضريبي عبر جميع الفروع؛ رُفضت الأرشفة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This fiscal position is the company purchase receipt default and cannot be archived."
+msgstr "هذا الوضع الضريبي هو الوضع الافتراضي لإيصالات المشتريات في الشركة ولا يمكن أرشفته."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This fiscal position is assigned to one or more partners and cannot be archived."
+msgstr "هذا الوضع الضريبي معيّن لجهة تعامل واحدة أو أكثر ولا يمكن أرشفته."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "This fiscal position is referenced by open draft documents and cannot be archived."
+msgstr "هذا الوضع الضريبي مستخدم في مستندات مسودة مفتوحة ولا يمكن أرشفته."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Automatic localization fiscal positions cannot be archived."
+msgstr "لا يمكن أرشفة الأوضاع الضريبية النظامية التلقائية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Cannot restore this fiscal position while one of its mapped taxes is archived. Restore the archived tax first."
+msgstr "لا يمكن استعادة هذا الوضع الضريبي ما دامت إحدى الضرائب المحوّلة فيه مؤرشفة. استعد الضريبة المؤرشفة أولًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "This fiscal position has no replacement mapping for the selected tax and would strip it."
+msgstr "لا يحتوي هذا الوضع الضريبي على تحويل بديل للضريبة المختارة وسيؤدي إلى إزالتها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "The fiscal position maps to an inactive or missing tax."
+msgstr "يشير تحويل الوضع الضريبي إلى ضريبة غير نشطة أو مفقودة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "The fiscal position unexpectedly dropped all taxes from the line."
+msgstr "أزال الوضع الضريبي جميع الضرائب من السطر بشكل غير متوقع."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "purchase_nature is only allowed on vendor bills and vendor refunds."
+msgstr "لا يُسمح بحقل طبيعة التوريد (purchase_nature) إلا في فواتير المورّدين وإشعاراتهم الدائنة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "purchase_nature conflicts with the product type."
+msgstr "تتعارض طبيعة التوريد (purchase_nature) مع نوع المنتج."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "An archived tax cannot be used on this document."
+msgstr "لا يمكن استخدام ضريبة مؤرشفة في هذا المستند."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "Set the vendor country before applying Saudi import VAT treatment."
+msgstr "حدّد دولة المورّد قبل تطبيق معالجة ضريبة القيمة المضافة للاستيراد في السعودية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "The required Saudi customs VAT tax is missing, archived, or misconfigured."
+msgstr "ضريبة القيمة المضافة للجمارك السعودية المطلوبة مفقودة أو مؤرشفة أو غير مهيأة بشكل صحيح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "A customs_vat line must carry only the Saudi customs VAT tax."
+msgstr "يجب أن يحمل سطر ضريبة الجمارك (customs_vat) ضريبة القيمة المضافة للجمارك السعودية فقط."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "Cross-border vendor lines require purchase_nature (goods, service, or customs_vat)."
+msgstr "تتطلب بنود المورّد الخارجي تحديد طبيعة التوريد (goods أو service أو customs_vat)."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "The required Saudi import goods base tax (8(B)) is missing, archived, or misconfigured."
+msgstr "ضريبة أساس السلع المستوردة السعودية المطلوبة (8(B)) مفقودة أو مؤرشفة أو غير مهيأة بشكل صحيح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "The required Saudi reverse-charge service tax (9(B)/9(T)) is missing, archived, or misconfigured."
+msgstr "ضريبة الاحتساب العكسي للخدمات المستوردة السعودية المطلوبة (9(B)/9(T)) مفقودة أو مؤرشفة أو غير مهيأة بشكل صحيح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "Cross-border %(nature)s lines must use the required Saudi import VAT tax."
+msgstr "يجب أن تستخدم بنود %(nature)s الخارجية ضريبة القيمة المضافة للاستيراد السعودية المطلوبة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "Saudi import VAT taxes apply only to cross-border purchases or customs_vat lines."
+msgstr "لا تُطبَّق ضرائب القيمة المضافة للاستيراد السعودية إلا على المشتريات الخارجية أو بنود ضريبة الجمارك (customs_vat)."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "The partner fiscal position changed since this draft was saved. Review and update the draft lines."
+msgstr "تغيّر الوضع الضريبي لجهة التعامل منذ حفظ هذه المسودة. راجع بنود المسودة وحدّثها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "A tax on this draft has been archived. Review and update the draft lines."
+msgstr "أُرشفت إحدى الضرائب في هذه المسودة. راجع بنود المسودة وحدّثها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/purchase_tax.py:0
+msgid "The fiscal position tax mapping changed since this draft was saved. Review and update the draft lines."
+msgstr "تغيّر تحويل الضرائب في الوضع الضريبي منذ حفظ هذه المسودة. راجع بنود المسودة وحدّثها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "This document cannot be scheduled."
+msgstr "لا يمكن جدولة هذا المستند."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "Schedule metadata is managed by Finance."
+msgstr "بيانات الجدولة يديرها تطبيق المالية."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "Review the scheduled posting."
+msgstr "راجع الترحيل المجدول."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "Enter one amount for each input line."
+msgstr "أدخل مبلغًا واحدًا لكل بند إدخال."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "Computed amounts cannot be negative."
+msgstr "لا يمكن أن تكون المبالغ المحسوبة سالبة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "The computed amount is too large."
+msgstr "المبلغ المحسوب كبير جدًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_template.py:0
+msgid "Use only arithmetic and references to earlier lines."
+msgstr "استخدم العمليات الحسابية والإشارة إلى البنود السابقة فقط."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_recurring.py:0
+msgid "Entry template not found."
+msgstr "لم يتم العثور على قالب القيد."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__recurring_on_lock__refuse_notify
+msgid "Hold and notify"
+msgstr "الإيقاف مع التنبيه"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_settings__recurring_on_lock__next_open_day
+msgid "Post on the first open date"
+msgstr "الترحيل في أول تاريخ مفتوح"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__missing_exchange_rate
+msgid "Enter the exchange rate for the document date."
+msgstr "أدخل سعر الصرف لتاريخ المستند."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__withholding_invalid
+msgid "Correct the withholding tax of the bill lines."
+msgstr "صحّح ضريبة الاستقطاع في بنود الفاتورة."
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__account_move__liwan_hold_reason__withholding_required
+msgid "Add the withholding tax to the service lines."
+msgstr "أضف ضريبة الاستقطاع إلى بنود الخدمات."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/recurring_schedule.py:0
+msgid "Stop the schedule before removing its latest occurrence."
+msgstr "أوقف الجدولة قبل حذف أو إلغاء آخر مستند فيها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Withholding taxes apply to vendor bills only."
+msgstr "ضرائب الاستقطاع تخص فواتير الموردين فقط."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A line cannot carry a deducted and a company-borne withholding tax together."
+msgstr "لا يحمل البند ضريبة استقطاع مخصومة وأخرى تتحملها الشركة معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A line carries at most one withholding tax."
+msgstr "يحمل البند ضريبة استقطاع واحدة على الأكثر."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "This withholding tax is not a valid withholding tax of the company."
+msgstr "هذه الضريبة ليست ضريبة استقطاع صالحة لدى الشركة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Withholding applies to service lines, not goods or customs VAT."
+msgstr "الاستقطاع يخص بنود الخدمات، لا السلع ولا ضريبة الجمارك."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A service line of a non-resident vendor needs its withholding tax before it is paid."
+msgstr "بند الخدمة لمورد غير مقيم يحتاج ضريبة الاستقطاع قبل دفعه."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Complete the withholding setup before paying: %(fields)s."
+msgstr "أكمل إعداد الاستقطاع قبل الدفع: %(fields)s."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A partial payment of several bills with deducted withholding is registered one bill at a time; paying them in full together is allowed."
+msgstr "الدفع الجزئي لعدة فواتير عليها استقطاع مخصوم يُسجَّل لكل فاتورة على حدة، ويجوز دفعها كاملة معًا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "This payment carries the withholding of the bills it was registered against: cancel it and register it again against the bills."
+msgstr "هذه الدفعة تحمل استقطاع الفواتير التي سُجّلت عليها: ألغها وسجّلها من جديد على الفواتير."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "The withholding of this payment does not match the withholding taxes of the bills."
+msgstr "استقطاع هذه الدفعة لا يطابق ضرائب الاستقطاع في الفواتير."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "A journal entry cannot pay a non-resident vendor: register the vendor bill and pay it, so its withholding is checked. For a netting or a reclassification, set the vendor on the counter line; for a customer refund, use a payment."
+msgstr "لا يصحّ أن يدفع قيد يومي لمورد غير مقيم: سجّل فاتورة المورد وادفعها ليُتحقق من استقطاعها. وللمقاصة أو إعادة التصنيف حدّد المورد في السطر المقابل، ولردّ مبلغ لعميل استخدم دفعة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Vendors: %(vendors)s."
+msgstr "الموردون: %(vendors)s."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Name the vendor on the line: a debit on a payable that names no vendor cannot be checked for withholding."
+msgstr "حدّد المورد في السطر: لا يمكن فحص الاستقطاع لمدين على حساب الدائنين لا يحمل اسم مورد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Register the payment against the bill so its withholding is deducted."
+msgstr "سجّل الدفعة على الفاتورة ليُخصم استقطاعها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/vendor_withholding.py:0
+msgid "Register the vendor bill first: an advance to a non-resident vendor cannot carry its withholding."
+msgstr "سجّل فاتورة المورد أولًا: الدفعة المقدمة لمورد غير مقيم لا تحمل استقطاعها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Withholding is derived from the bills by payment registration."
+msgstr "الاستقطاع يُحسب من الفواتير عند تسجيل الدفعة."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Withholding lines cannot be edited: cancel the payment and register it again."
+msgstr "لا تُعدَّل بنود الاستقطاع: ألغِ الدفعة وسجّلها من جديد."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_payment.py:0
+msgid "Withholding lines cannot be removed: cancel the payment instead."
+msgstr "لا تُحذف بنود الاستقطاع: ألغِ الدفعة بدلًا من ذلك."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_tax.py:0
+#: code:addons/liwan_finance/models/fiscal_position.py:0
+msgid "Open vendor bills use this withholding tax: settle or correct them before archiving it."
+msgstr "فواتير موردين مفتوحة تستخدم ضريبة الاستقطاع هذه: سدّدها أو صحّحها قبل أرشفتها."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/account_tax.py:0
+msgid "Only the installer provisions the withholding sequences."
+msgstr "المثبِّت وحده يجهّز تسلسلات الاستقطاع."

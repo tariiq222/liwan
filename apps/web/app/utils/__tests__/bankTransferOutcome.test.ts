@@ -5,7 +5,7 @@ import { renderToString } from '@vue/server-renderer'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import * as invoiceDocument from '@liwan/commercial-ui/app/utils/invoiceDocument'
 import * as subscription from '../subscription'
-import { bankTransferOutcome, invoiceWantsTransfer, refusalKey, transferClaimState, transferNotice } from '../subscription'
+import { bankTransferOutcome, invoiceDueOn, invoiceWantsTransfer, refusalKey, transferClaimState, transferNotice } from '../subscription'
 
 /**
  * The customer invoice page asks the control plane where to transfer while an invoice is unpaid. Three answers must
@@ -135,6 +135,7 @@ describe('the customer claim on the invoice page', () => {
   })
 
   it('explains the refusals of a claim with its own messages', () => {
+    expect(refusalKey('transfer_review_pending')).toBe('subscription.bankTransfer.review.pending')
     for (const code of ['value_date_in_future', 'value_date_before_invoice', 'invalid_value_date', 'invoice_not_payable'])
       expect(refusalKey(code)).toBe(`subscription.bankTransfer.claim.${code}`)
   })
@@ -158,5 +159,58 @@ describe('the customer claim on the invoice page', () => {
     const reader = await render(false)
     expect(reader).toContain('data-testid="bank-transfer-awaiting"')
     expect(reader).not.toContain('data-testid="bank-transfer-claim"')
+  })
+})
+
+describe('a transfer recorded with a receipt, and the due date a rejection moves', () => {
+  const claim = { value_date: '2026-11-10', sender_reference: 'Ahmed', claimed_at: '2026-11-11T09:00:00.000Z' }
+  async function render(answer: Record<string, unknown>, invoiceOverride: Record<string, unknown> = {}) {
+    const api = { invoice: vi.fn(async () => ({ ...invoice, ...invoiceOverride })), bankTransfer: vi.fn(async () => ({ ...instructions, claim: null, transfer_under_review: false, ...answer })), claimBankTransfer: vi.fn() }
+    const asyncData = async (_key: string | (() => string), fetcher: () => Promise<unknown>) => ({ data: Vue.ref(await fetcher()), error: Vue.ref(undefined), pending: Vue.ref(false), refresh: () => {} })
+    const component = loadShared(page, { messages: { 'subscription.bankTransfer.review.title': 'review title', 'subscription.invoices.dueBy': 'pay by {date}' }, globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' } }), definePageMeta: () => {} },
+      modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true }) }, '@/utils/subscription': subscription, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
+    const slotted = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
+    const app = Vue.createSSRApp(component)
+    app.config.warnHandler = () => {}
+    for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, SharedRecordPage: slotted, SharedRecordSection: slotted, SharedInvoiceLines: slotted, SharedForbiddenState: slotted })) app.component(tag, stub)
+    return renderToString(app)
+  }
+
+  it('says the receipt is under review and offers no claim form, with nothing the sales team typed', async () => {
+    const html = await render({ transfer_under_review: true })
+    expect(html).toContain('data-testid="bank-transfer-review"')
+    expect(html).toContain('review title')
+    expect(html).not.toContain('data-testid="bank-transfer-claim"')
+    expect(html).not.toContain('data-testid="bank-transfer-awaiting"')
+    // The money has been handed over: the account details are no longer offered.
+    expect(html).not.toContain('data-testid="bank-transfer"')
+    expect(html).not.toContain('BANK-REF')
+  })
+
+  it('says the receipt is under review even when the vendor has no bank account configured (the details come back with a null bank)', async () => {
+    const html = await render({ bank: null, transfer_under_review: true })
+    expect(html).toContain('data-testid="bank-transfer-review"'); expect(html).not.toContain('data-testid="bank-transfer"'); expect(html).not.toContain('data-testid="bank-transfer-claim"')
+  })
+
+  it('keeps the claim form and says nothing of a review when no receipt is waiting', async () => {
+    const html = await render({})
+    expect(html).not.toContain('data-testid="bank-transfer-review"')
+    expect(html).toContain('data-testid="bank-transfer-claim"')
+  })
+
+  it('shows the customer\'s own claim as before while no receipt is under review', async () => {
+    expect(await render({ claim })).toContain('data-testid="bank-transfer-awaiting"')
+  })
+
+  it('shows the due date the control plane states, on the Riyadh calendar, only for an issued invoice', async () => {
+    // 22:30 UTC on the 21st is already the 22nd in Riyadh.
+    expect(invoiceDueOn({ status: 'issued', due_at: '2026-12-21T22:30:00.000Z' }, 'en')).toBe('Dec 22, 2026')
+    expect(invoiceDueOn({ status: 'paid', due_at: '2026-12-21T22:30:00.000Z' }, 'en')).toBe('')
+    expect(invoiceDueOn({ status: 'issued', due_at: null }, 'en')).toBe('')
+    expect(invoiceDueOn(null, 'en')).toBe('')
+    expect(await render({}, { due_at: '2026-12-21T22:30:00.000Z' })).toContain('data-testid="invoice-due"')
+    // While a recorded transfer waits for finance there is nothing to pay by a date.
+    expect(await render({ transfer_under_review: true }, { due_at: '2026-12-21T22:30:00.000Z' })).not.toContain('data-testid="invoice-due"')
+    expect(await render({}, { due_at: null })).not.toContain('data-testid="invoice-due"')
   })
 })

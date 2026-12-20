@@ -14,6 +14,7 @@ const PARTNER_LIMIT = {
   credit_limit: 50_000,
   use_partner_credit_limit: true,
   account_default_credit_limit: 10_000,
+  open_cheque_amount: 2_500,
   can_manage: true,
 }
 
@@ -35,8 +36,10 @@ const INVOICE_DETAIL = {
   amount_total: 1150,
   amount_residual: 1150,
   zatca_environment: null,
+  schedule: { auto_post: 'no', until: null, origin_id: null, author: null, held: null },
   approval: NO_APPROVAL_DETAIL,
   ref: '',
+  fiscal_position: null,
   debit_origin: null,
   credit_origin: null,
   zatca: null,
@@ -55,7 +58,14 @@ describe('FinancePartnerCreditLimitSchema', () => {
       account_default_credit_limit: 0,
       can_manage: false,
     })).toBeTruthy()
+    expect(FinancePartnerCreditLimitSchema.parse({ ...PARTNER_LIMIT, open_cheque_amount: null }).open_cheque_amount).toBeNull()
+    expect(FinancePartnerCreditLimitSchema.parse({ ...PARTNER_LIMIT, open_cheque_amount: 0 }).open_cheque_amount).toBe(0)
+    const { open_cheque_amount: _omitted, ...without } = PARTNER_LIMIT
+    expect(() => FinancePartnerCreditLimitSchema.parse(without)).toThrow()
     for (const bad of [
+      { open_cheque_amount: -1 },
+      { open_cheque_amount: '250' },
+      { open_cheque_amount: Number.POSITIVE_INFINITY },
       { credit: 1200 },
       { credit_to_invoice: 500 },
       { exposure: 1700 },

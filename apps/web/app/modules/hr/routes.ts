@@ -1,5 +1,5 @@
-/** The four fixed administrative sections of the HR sidebar. */
-export type HrSection = 'hiring' | 'people' | 'time' | 'pay'
+/** The five fixed administrative sections of the HR sidebar. */
+export type HrSection = 'hiring' | 'people' | 'time' | 'pay' | 'expenses'
 
 const under = (path: string, base: string) => path === base || path.startsWith(`${base}/`)
 
@@ -9,6 +9,7 @@ export function hrSectionOf(path: string | undefined): HrSection {
   if (under(pathname, '/hr/recruitment')) return 'hiring'
   if (under(pathname, '/hr/leave') || under(pathname, '/hr/shifts')) return 'time'
   if (under(pathname, '/hr/payroll')) return 'pay'
+  if (under(pathname, '/hr/expenses') || under(pathname, '/hr/custody')) return 'expenses'
   return 'people'
 }
 

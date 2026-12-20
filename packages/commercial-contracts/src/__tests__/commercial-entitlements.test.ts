@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { catalogApplicationsFromSolution, catalogDigest } from '../commercial/catalog.js'
-import { CommercialError, compileEntitlements } from '../commercial/entitlements.js'
+import { CommercialError } from '../commercial/entitlements.js'
+import { compilePlanEntitlements } from '../commercial/plan-entitlements.js'
 import { admitsRequiredAdmin, bundleCreateSchema, customerTermsRevisionSchema, INT4_MAX, MAX_ENTITLEMENT_LIMIT, planCreateSchema, planEditSchema, planRevisionSchema } from '../commercial/schemas.js'
 import type { BundleRevision, CatalogRelease, PlanRevision } from '../commercial/types.js'
 
@@ -18,7 +19,7 @@ const RELEASE_FEATURES = {
   'payments.enabled': true, 'integrations.enabled': true,
   'pmo.enabled': true, 'pmo.change_control': true, 'pmo.baselines': true, 'pmo.evm': true, 'projects.max_projects': 1,
   'hr.enabled': true, 'hr.recruitment': true, 'hr.shifts': true, 'hr.onboarding': true, 'hr.offboarding': true,
-  'hr.assets': true, 'hr.warnings': true, 'hr.insurance': true, 'hr.payroll': true,
+  'hr.assets': true, 'hr.warnings': true, 'hr.insurance': true, 'hr.payroll': true, 'hr.expenses': true, 'hr.custody': true,
 }
 // The compiler fixture is the release catalog itself, narrowed to the core, projects and people applications so a
 // bundle may select either sold one. These tests are about the compiler; what release 1 sells is covered by the
@@ -47,7 +48,7 @@ describe('commercial catalog and entitlement compiler', () => {
   })
   it('installs the whole release, keeps 0/null, and overrides only explicit domain limits', () => {
     const input = fixture()
-    const result = compileEntitlements({ ...input, terms: { id: id(9), customer_id: id(10), reason: 'Special terms', limits: { 'projects.max_projects': 1 } } })
+    const result = compilePlanEntitlements({ ...input, terms: { id: id(9), customer_id: id(10), reason: 'Special terms', limits: { 'projects.max_projects': 1 } } })
     expect(result.modules).toEqual(['liwan_ai', 'liwan_api', 'liwan_chat', 'liwan_core', 'liwan_documents', 'liwan_hr', 'liwan_integrations_sa', 'liwan_meetings', 'liwan_operations', 'liwan_payments', 'liwan_platform', 'liwan_pmo', 'liwan_tasks'])
     expect(result.features).toEqual(RELEASE_FEATURES)
     expect(result.compiler_version).toBe('commercial-compiler/5')
@@ -56,67 +57,67 @@ describe('commercial catalog and entitlement compiler', () => {
   it('closes every application the plan leaves out (booleans false, limits 0)', () => {
     const input = fixture()
     input.plan.optional_bundle_revision_ids = [input.bundles[1]!.id]
-    const result = compileEntitlements({ ...input, bundles: [input.bundles[1]!] })
+    const result = compilePlanEntitlements({ ...input, bundles: [input.bundles[1]!] })
     expect(result.features).toEqual({ ...RELEASE_FEATURES, 'pmo.enabled': false, 'pmo.change_control': false, 'pmo.baselines': false, 'pmo.evm': false, 'projects.max_projects': 0 })
-    expect(result.modules).toEqual(compileEntitlements(fixture()).modules)
+    expect(result.modules).toEqual(compilePlanEntitlements(fixture()).modules)
   })
   it('keeps the catalog value for an included application limit no bundle sets', () => {
     const input = fixture()
     input.bundles[0]!.domain_limits = {}
-    expect(compileEntitlements(input).features['projects.max_projects']).toBeNull()
+    expect(compilePlanEntitlements(input).features['projects.max_projects']).toBeNull()
   })
   it('opens every selectable boolean of a selected application', () => {
     const input = fixture()
     input.bundles[0]!.selections[0]!.feature_keys = ['pmo.enabled']
-    expect(compileEntitlements(input).features['pmo.baselines']).toBe(true)
+    expect(compilePlanEntitlements(input).features['pmo.baselines']).toBe(true)
   })
   it('is deterministic across bundle, selection, feature and object-key ordering', () => {
     const input = fixture()
-    const first = compileEntitlements(input)
+    const first = compilePlanEntitlements(input)
     const other = structuredClone(input)
     other.bundles.reverse(); other.bundles.forEach(b => b.selections.reverse().forEach(s => s.feature_keys.reverse()))
     other.release.applications.reverse()
-    expect(compileEntitlements(other).digest).toBe(first.digest)
+    expect(compilePlanEntitlements(other).digest).toBe(first.digest)
     expect(catalogDigest(other.release)).toBe(catalogDigest(input.release))
     expect(first.digest).toMatch(/^[a-f0-9]{64}$/)
   })
   it.each(['missing', 'users.limit'])('rejects an unsupported/nonselectable feature %s', key => {
     const input = fixture(); input.bundles[0].selections[0].feature_keys = [key]
-    expect(() => compileEntitlements(input)).toThrow('feature_not_selectable')
+    expect(() => compilePlanEntitlements(input)).toThrow('feature_not_selectable')
   })
   it('rejects selecting the always-included core as a bundle app', () => {
     const input = fixture(); input.bundles[0].selections = [{ app_id: 'core', feature_keys: [] }]
-    expect(() => compileEntitlements(input)).toThrow('app_not_selectable')
+    expect(() => compilePlanEntitlements(input)).toThrow('app_not_selectable')
   })
   it('rejects missing app dependencies, feature dependencies, conflicts and cycles', () => {
     let input = fixture(); input.release.applications.find(a => a.id === 'projects')!.requires_apps = ['messaging']
-    expect(() => compileEntitlements(input)).toThrow('dependency_missing')
+    expect(() => compilePlanEntitlements(input)).toThrow('dependency_missing')
     input = fixture(); input.release.applications.find(a => a.id === 'projects')!.features[0].requires = ['finance.enabled']
-    expect(() => compileEntitlements(input)).toThrow('dependency_missing')
+    expect(() => compilePlanEntitlements(input)).toThrow('dependency_missing')
     input = fixture(); input.release.applications.find(a => a.id === 'projects')!.conflicts_with_apps = ['people']
-    expect(() => compileEntitlements(input)).toThrow('app_conflict')
+    expect(() => compilePlanEntitlements(input)).toThrow('app_conflict')
     input = fixture(); input.release.applications.find(a => a.id === 'projects')!.requires_apps = ['people']; input.release.applications.find(a => a.id === 'people')!.requires_apps = ['projects']
-    expect(() => compileEntitlements(input)).toThrow('dependency_cycle')
+    expect(() => compilePlanEntitlements(input)).toThrow('dependency_cycle')
   })
   it('rejects inconsistent releases, disallowed bundles and missing included bundles', () => {
     let input = fixture(); input.bundles[0].catalog_release_id = id(99)
-    expect(() => compileEntitlements(input)).toThrow('catalog_release_mismatch')
+    expect(() => compilePlanEntitlements(input)).toThrow('catalog_release_mismatch')
     input = fixture(); input.plan.optional_bundle_revision_ids = []
-    expect(() => compileEntitlements(input)).toThrow('bundle_not_allowed')
+    expect(() => compilePlanEntitlements(input)).toThrow('bundle_not_allowed')
     input = fixture(); input.plan.included_bundle_revision_ids = [id(99)]
-    expect(() => compileEntitlements(input)).toThrow('bundle_missing')
+    expect(() => compilePlanEntitlements(input)).toThrow('bundle_missing')
   })
   it('rejects conflicting domain limits even with customer terms; allows identical limits', () => {
     const input = fixture(); input.bundles[1].domain_limits = { 'projects.max_projects': null }
-    expect(() => compileEntitlements(input)).toThrow('ambiguous_limit')
+    expect(() => compilePlanEntitlements(input)).toThrow('ambiguous_limit')
     input.bundles[1].domain_limits = { 'projects.max_projects': 0 }
-    expect(compileEntitlements(input).features['projects.max_projects']).toBe(0)
+    expect(compilePlanEntitlements(input).features['projects.max_projects']).toBe(0)
   })
   it('rejects platform capacities in bundles and unknown capacities', () => {
     const input = fixture(); input.bundles[0].domain_limits = { 'users.limit': 2 }
-    expect(() => compileEntitlements(input)).toThrow('invalid_limit_scope')
+    expect(() => compilePlanEntitlements(input)).toThrow('invalid_limit_scope')
     input.bundles[0].domain_limits = { 'unknown.limit': 2 }
-    expect(() => compileEntitlements(input)).toThrow('limit_not_supported')
+    expect(() => compilePlanEntitlements(input)).toThrow('limit_not_supported')
   })
   it('exposes structured error codes and field', () => {
     const error = new CommercialError('dependency_missing', 'selections')
@@ -125,12 +126,12 @@ describe('commercial catalog and entitlement compiler', () => {
   it('refuses a plan that leaves a non-derived platform limit unset, and allows an explicit null', () => {
     const input = fixture()
     input.release.applications.find(a => !a.selectable)!.features.push({ key: 'core.capacity', kind: 'limit', selectable: false, requires: [], enforcement_refs: ['probe'] })
-    expect(() => compileEntitlements(input)).toThrowError(expect.objectContaining({ code: 'platform_limit_missing', field: 'platform_limits' }))
+    expect(() => compilePlanEntitlements(input)).toThrowError(expect.objectContaining({ code: 'platform_limit_missing', field: 'platform_limits' }))
     input.plan.platform_limits = { ...AI_PLAN_LIMITS, 'core.capacity': null }
-    expect(compileEntitlements(input).features['core.capacity']).toBeNull()
+    expect(compilePlanEntitlements(input).features['core.capacity']).toBeNull()
   })
   it('refuses a chosen quantity that cannot admit the required customer administrator', () => {
-    expect(() => compileEntitlements({ ...fixture(), quantities: { users: 0, storage_mb: 0 } }))
+    expect(() => compilePlanEntitlements({ ...fixture(), quantities: { users: 0, storage_mb: 0 } }))
       .toThrowError(expect.objectContaining({ code: 'users_limit_admin_required', field: 'quantities' }))
   })
   it('bounds plan numbers by the integer columns and by what a workspace accepts', () => {
@@ -149,9 +150,9 @@ describe('commercial catalog and entitlement compiler', () => {
   })
   it('refuses a terms revision that overrides the chosen metered capacity', () => {
     const terms = (limits: Record<string, number | null>) => ({ id: id(9), customer_id: id(10), reason: 'Special terms', limits })
-    expect(() => compileEntitlements({ ...fixture(), terms: terms({ 'users.limit': 1 }) }))
+    expect(() => compilePlanEntitlements({ ...fixture(), terms: terms({ 'users.limit': 1 }) }))
       .toThrowError(expect.objectContaining({ code: 'platform_limit_derived', field: 'limits' }))
-    expect(() => compileEntitlements({ ...fixture(), terms: terms({ 'storage.limit_mb': 1024 }) }))
+    expect(() => compilePlanEntitlements({ ...fixture(), terms: terms({ 'storage.limit_mb': 1024 }) }))
       .toThrowError(expect.objectContaining({ code: 'platform_limit_derived', field: 'limits' }))
   })
   it('shares one users.limit floor across the plan input', () => {
@@ -178,7 +179,7 @@ describe('commercial catalog and entitlement compiler', () => {
     const input = fixture()
     const core = input.release.applications.find(a => !a.selectable)!
     core.features.push({ ...core.features[0]!, key: 'core.always', kind: 'boolean', selectable: false, ceiling: undefined })
-    expect(compileEntitlements(input).features['core.always']).toBe(true)
+    expect(compilePlanEntitlements(input).features['core.always']).toBe(true)
   })
   it('names an application unknown to the platform from its catalog tier', () => {
     const extended = structuredClone(release)
@@ -193,13 +194,13 @@ describe('application is the grant unit', () => {
   const release: CatalogRelease = { id: id(1), version: 'v1', source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), applications: catalogApplicationsFromSolution(solution, 'v1') }
   const bundle = (n: number, app: string): BundleRevision => ({ id: id(n), bundle_id: id(n + 20), version: 1, edit_revision: 1, name: app, description: app, audience: { kind: 'public' }, status: 'published', available: true, catalog_release_id: release.id, selections: [{ app_id: app, feature_keys: [] }], domain_limits: {}, prices: [] })
   const plan: PlanRevision = { id: id(4), plan_id: id(5), version: 1, edit_revision: 1, name: 'Plan', status: 'published', available: true, audience: { kind: 'public' }, term_months: 12, prices: [], platform_limits: AI_PLAN_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [id(2), id(3)], included_extra_branches: 1, extra_branch_prices: [], extra_branches_limit: 8, included_users: 20, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [], storage_prices: [], policy_revision_id: id(6), currency: 'SAR', trial_days: 0, grace_days: 0, auto_suspend: false, auto_renew_allowed: false }
-  it('grants all nine HR features when the people application is selected', () => {
-    const snap = compileEntitlements({ release, plan, bundles: [bundle(3, 'people')], terms: null, quantities: { users: 20, storage_mb: 0 } })
-    for (const k of ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll'])
+  it('grants all eleven HR features when the people application is selected', () => {
+    const snap = compilePlanEntitlements({ release, plan, bundles: [bundle(3, 'people')], terms: null, quantities: { users: 20, storage_mb: 0 } })
+    for (const k of ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll', 'hr.expenses', 'hr.custody'])
       expect(snap.features[k]).toBe(true)
   })
   it('does not grant a feature of an application that was not selected', () => {
-    const snap = compileEntitlements({ release, plan, bundles: [bundle(3, 'people')], terms: null, quantities: { users: 20, storage_mb: 0 } })
+    const snap = compilePlanEntitlements({ release, plan, bundles: [bundle(3, 'people')], terms: null, quantities: { users: 20, storage_mb: 0 } })
     expect(snap.features['pmo.enabled']).toBe(false)
     expect(snap.features['finance.enabled']).toBeUndefined()
   })
@@ -208,14 +209,14 @@ describe('application is the grant unit', () => {
 describe('entitlement metered limits', () => {
   it('writes the chosen quantities into the platform limits', () => {
     const input = fixture()
-    const snap = compileEntitlements({ ...input, quantities: { users: 10, storage_mb: 20480 } })
+    const snap = compilePlanEntitlements({ ...input, quantities: { users: 10, storage_mb: 20480 } })
     expect(snap.features['users.limit']).toBe(10)
     expect(snap.features['storage.limit_mb']).toBe(20480)
   })
   it('refuses a plan that still carries a users limit', () => {
     const input = fixture()
     input.plan.platform_limits = { 'users.limit': 10 }
-    expect(() => compileEntitlements({ ...input, quantities: { users: 10, storage_mb: 20480 } }))
+    expect(() => compilePlanEntitlements({ ...input, quantities: { users: 10, storage_mb: 20480 } }))
       .toThrowError(expect.objectContaining({ code: 'platform_limit_derived', field: 'platform_limits' }))
   })
 })
