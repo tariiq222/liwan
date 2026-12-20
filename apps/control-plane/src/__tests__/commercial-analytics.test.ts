@@ -102,6 +102,12 @@ suite('live PostgreSQL vendor analytics', () => {
   })
   afterAll(async () => { await pool.end() })
 
+  /** Ends the subscription at `at`, with the audit row every ending writes. */
+  async function leave(db: Pool, subscription_id: string, at: string, cause: string) {
+    await db.query("UPDATE subscriptions SET state='cancelled',revision=revision+1 WHERE id=$1", [subscription_id])
+    await db.query('UPDATE subscriptions SET left_service_at=$2 WHERE id=$1', [subscription_id, at])
+    await db.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata,created_at) VALUES($1,'vendor-test','subscription.cancellation_effective',$2,'Test',$3,$4)", [randomUUID(), subscription_id, JSON.stringify({ cause }), at])
+  }
   const minor = (figure: any) => (figure.available ? figure.value.minor : figure)
 
   it('computes revenue and movement for the period, from every subscription', async () => {
@@ -225,7 +231,7 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await solo.end() }
   })
 
-  it('takes a refunded order out of MRR from the moment its free-base lock was armed', async () => {
+  it('takes a subscription whose first payment was refunded out of the book, past included', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
@@ -233,11 +239,9 @@ suite('live PostgreSQL vendor analytics', () => {
       const paid = await seedCustomer(solo, { name: 'M refunded', state: 'active', steps: [{ at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 5000 }] })
       const booked = await getAnalytics(solo, period, now)
       expect(minor(booked.current.revenue.mrr) - minor(before.current.revenue.mrr)).toBe(5000)
-      const revision = (await solo.query('SELECT target_revision_id FROM orders WHERE id=$1', [paid.orders[0]!.id])).rows[0].target_revision_id
-      await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state)
-        VALUES($1,$2,'2026-10-02','2026-10-08T09:00:00Z','refund','pending')`, [paid.subscription_id, revision])
+      await leave(solo, paid.subscription_id, '2026-10-08T09:00:00Z', 'refund')
       const after = await getAnalytics(solo, period, now)
-      expect(minor(after.current.revenue.mrr)).toBe(minor(before.current.revenue.mrr))
+      for (const figure of ['mrr', 'new_mrr', 'churned_mrr', 'contraction_mrr'] as const) expect(minor(after.current.revenue[figure]), figure).toBe(minor(before.current.revenue[figure]))
       await solo.query('ROLLBACK')
     } finally { await solo.end() }
   })
@@ -352,38 +356,75 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await empty.end() }
   })
 
-  it('counts a cancelled subscription that dropped to the free base as churn on its effective date, and keeps the paid history it dropped from', async () => {
-    const before = await getAnalytics(pool, period, now)
-    const k = await seedCustomer(pool, { name: 'K cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
-      { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 30000, paid_at: '2026-09-10T08:00:00Z' },
-      { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
-    const first = (await pool.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [k.subscription_id])).rows[0].id
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state,order_id,next_attempt_at)
-      VALUES($1,$2,'2026-10-12','2026-10-12T00:00:00Z','cancelled','done',$3,'2026-10-12T00:00:00Z')`, [k.subscription_id, first, k.orders[1]!.id])
-    const after = await getAnalytics(pool, period, now)
-    expect(minor(after.current.revenue.churned_mrr)).toBe(minor(before.current.revenue.churned_mrr) + 30000)
-    expect(minor(after.current.revenue.contraction_mrr)).toBe(minor(before.current.revenue.contraction_mrr))
-    expect(after.current.customers.churned).toEqual({ available: true, value: 1 })
-    expect(after.current.customers.churn_rate_by_count).toMatchObject({ available: true })
-    expect(minor(after.current.revenue.mrr)).toBe(minor(before.current.revenue.mrr))
+  it('counts a cancelled subscription as churn on the day it left service, and keeps the paid history before it', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const september = { from: '2026-09-15', to: '2026-09-30' }
+      const before = await getAnalytics(solo, period, now), past = await getAnalytics(solo, september, now)
+      const k = await seedCustomer(solo, { name: 'K cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
+        { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 30000, paid_at: '2026-09-10T08:00:00Z' },
+        // Paid before the end and delivered after it: the account was already stopped, so it never billed this.
+        { at: '2026-10-13T00:00:00Z', plan_revision_id: p1, base_minor: 50000 }] })
+      await leave(solo, k.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
+      const after = await getAnalytics(solo, period, now)
+      expect(minor(after.current.revenue.churned_mrr)).toBe(minor(before.current.revenue.churned_mrr) + 30000)
+      for (const figure of ['mrr', 'contraction_mrr', 'expansion_mrr'] as const) expect(minor(after.current.revenue[figure]), figure).toBe(minor(before.current.revenue[figure]))
+      expect(after.current.customers.churned).toEqual({ available: true, value: 1 })
+      expect(minor((await getAnalytics(solo, september, now)).current.revenue.mrr)).toBe(minor(past.current.revenue.mrr) + 30000)
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
   })
 
-  it('keeps the history a trial-end lock excluded after the same row is rewritten for a cancellation', async () => {
-    const august = { from: '2026-08-01', to: '2026-08-15' }
-    const before = await getAnalytics(pool, august, now)
-    const l = await seedCustomer(pool, { name: 'L trialled then cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
-      { at: '2026-08-01T09:00:00Z', plan_revision_id: p1, base_minor: 20000 },
-      { at: '2026-08-12T09:00:00Z', plan_revision_id: p1, base_minor: 0 },
-      { at: '2026-09-05T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-09-05T08:00:00Z' },
-      { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
-    const first = (await pool.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [l.subscription_id])).rows[0].id
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state,order_id,next_attempt_at,excluded_until)
-      VALUES($1,$2,'2026-10-12','2026-10-12T00:00:00Z','cancelled','done',$3,'2026-10-12T00:00:00Z','2026-08-10T00:00:00Z')`, [l.subscription_id, first, l.orders[3]!.id])
-    const after = await getAnalytics(pool, august, now)
-    // The unbilled trial-era order (20000, before the trial-end cutoff) is still not revenue.
-    expect(minor(after.current.revenue.new_mrr)).toBe(minor(before.current.revenue.new_mrr))
-    const autumn = await getAnalytics(pool, { from: '2026-10-01', to: '2026-10-15' }, now)
-    expect(minor(autumn.current.revenue.churned_mrr)).toBeGreaterThanOrEqual(10000)
+  it('never books a trial that was cancelled before it ended', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const before = await getAnalytics(solo, period, now)
+      const trial = await seedCustomer(solo, { name: 'T cancelled in the trial', state: 'trialing', trial_ends_at: '2026-10-10T00:00:00Z', steps: [{ at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 20000 }] })
+      await leave(solo, trial.subscription_id, '2026-10-05T00:00:00Z', 'cancelled_now')
+      const after = await getAnalytics(solo, period, now)
+      expect(after.current.revenue).toEqual(before.current.revenue)
+      expect([after.current.customers.new, after.current.customers.churned]).toEqual([before.current.customers.new, before.current.customers.churned])
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  })
+
+  it('leaves a subscription the vendor suspended out of the billable book, whatever its own state is, without calling it churn', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const before = await getAnalytics(solo, period, now)
+      await solo.query('UPDATE subscriptions SET manual_suspension=true,revision=revision+1 WHERE id=$1', [b.subscription_id])
+      const after = await getAnalytics(solo, period, now)
+      expect(minor(after.current.revenue.mrr)).toBe(minor(before.current.revenue.mrr) - 10000)
+      expect(after.current.customers.churned).toEqual({ available: true, value: 0 })
+      expect(after.snapshot.low_usage).toEqual([])
+      const count = (data: typeof after, state: string) => data.snapshot.states.find(s => s.state === state)?.count ?? 0
+      expect([count(after, 'suspended'), count(after, 'active')]).toEqual([count(before, 'suspended') + 1, count(before, 'active') - 1])
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  })
+
+  it('keeps what a trial-end lock excluded out of the history of a subscription cancelled later', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const august = { from: '2026-08-01', to: '2026-08-15' }
+      const before = await getAnalytics(solo, august, now)
+      const l = await seedCustomer(solo, { name: 'L trialled then cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
+        { at: '2026-08-01T09:00:00Z', plan_revision_id: p1, base_minor: 20000 },
+        { at: '2026-08-12T09:00:00Z', plan_revision_id: p1, base_minor: 0 },
+        { at: '2026-09-05T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-09-05T08:00:00Z' }] })
+      const first = (await solo.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [l.subscription_id])).rows[0].id
+      await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,state,order_id,next_attempt_at)
+        VALUES($1,$2,'2026-08-10','2026-08-10T00:00:00Z','2026-08-10T00:00:00Z','trial_end','done',$3,'2026-08-10T00:00:00Z')`, [l.subscription_id, first, l.orders[1]!.id])
+      await leave(solo, l.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
+      // The unbilled trial-era order (20000, before the trial-end cutoff) is still not revenue.
+      expect(minor((await getAnalytics(solo, august, now)).current.revenue.new_mrr)).toBe(minor(before.current.revenue.new_mrr))
+      expect(minor((await getAnalytics(solo, period, now)).current.revenue.churned_mrr)).toBe(10000)
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
   })
 
   it('counts paid users and paid storage in the book, not only base, bundles and branches', async () => {
@@ -405,17 +446,16 @@ suite('live PostgreSQL vendor analytics', () => {
       await solo.query('TRUNCATE customers CASCADE')
       await seedCustomer(solo, { name: 'Opening and staying', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }] })
       const opening = await seedCustomer(solo, { name: 'Opening and leaving', state: 'active', steps: [
-        { at: '2026-09-02T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }, { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
+        { at: '2026-09-02T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }] })
       const joiners = [
         await seedCustomer(solo, { name: 'Joined then left 1', state: 'active', steps: [
-          { at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }, { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] }),
+          { at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }] }),
         await seedCustomer(solo, { name: 'Joined then left 2', state: 'active', steps: [
-          { at: '2026-10-03T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }, { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })]
-      for (const seeded of [opening, ...joiners]) {
-        const first = (await solo.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [seeded.subscription_id])).rows[0].id
-        await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state,order_id,next_attempt_at)
-          VALUES($1,$2,'2026-10-12','2026-10-12T00:00:00Z','cancelled','done',$3,'2026-10-12T00:00:00Z')`, [seeded.subscription_id, first, seeded.orders[1]!.id])
-      }
+          { at: '2026-10-03T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }] })]
+      for (const seeded of [opening, ...joiners]) await leave(solo, seeded.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
+      // Left before the period opened: in neither side of the rate.
+      const earlier = await seedCustomer(solo, { name: 'Left in September', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 40000 }] })
+      await leave(solo, earlier.subscription_id, '2026-09-20T00:00:00Z', 'cancelled_now')
       const { current } = await getAnalytics(solo, period, now)
       // Every churn is still reported as a movement; the rate only asks how much of the opening book left.
       expect(current.customers.churned).toEqual({ available: true, value: 3 })

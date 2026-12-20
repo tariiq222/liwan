@@ -862,7 +862,6 @@
           "cancel_requested": "Renewal cancellation requested",
           "cancel_withdrawn": "Renewal cancellation withdrawn",
           "cancellation_effective": "Subscription cancellation took effect",
-          "refund_lock_armed": "Lock armed after the first payment refund",
           "resumed": "Subscription resumed",
           "suspended": "Subscription suspended"
         },

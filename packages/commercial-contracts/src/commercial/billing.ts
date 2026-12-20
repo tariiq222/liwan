@@ -116,7 +116,7 @@ export const releaseRefundHoldRequestSchema = z.strictObject({ reason: z.string(
 export const returnedRefundResolutionSchema = z.enum(['record', 'already_recorded'])
 export const recordReturnedRefundRequestSchema = z.strictObject({ reason: z.string().trim().min(3).max(1000), resolution: returnedRefundResolutionSchema })
 
-/** What the subscription does after the vendor voids an unpaid renewal invoice: `end` drops it to the free base at once, `rebill` leaves it to the next renewal run, which issues a new invoice for the same period. */
+/** What the subscription does after the vendor voids an unpaid renewal invoice: `end` ends it at once (read-only, with everything it owes voided), `rebill` leaves it to the next renewal run, which issues a new invoice for the same period. */
 export const voidRenewalOutcomeSchema = z.enum(['end', 'rebill'])
 /** Vendor-only: void one unpaid renewal invoice. No credit note is made: no money was received. */
 export const voidRenewalInvoiceRequestSchema = z.strictObject({

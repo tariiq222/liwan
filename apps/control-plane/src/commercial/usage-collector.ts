@@ -98,7 +98,7 @@ async function recordLifecycle(pool: Pool, target: { tenant_id: string; database
     const bound = await client.query(`SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled
       AND database_name=$2 AND registry_revision=$3 FOR SHARE`, [target.tenant_id, target.database_name, target.registry_revision])
     if (!bound.rowCount) return
-    const trialing = subscription?.state === 'trialing' || subscription?.suspended_from === 'trialing'
+    const trialing = subscription?.state === 'trialing'
     const ready = observed.post_trial_supported === true && observed.excess_supported === true
     if (trialing && ready && subscription.trial_ends_at && subscription.applied_revision_id && !subscription.target_revision_id) {
       const tenant = (await client.query('SELECT post_trial_supported,excess_supported FROM tenants WHERE id=$1 FOR SHARE', [target.tenant_id])).rows[0]
@@ -129,7 +129,7 @@ async function recordLifecycle(pool: Pool, target: { tenant_id: string; database
   })
 }
 
-/** Persist Odoo's observed usage for every shared tenant that can still be used (any state but suspended, operations enabled), the
+/** Persist Odoo's observed usage for every shared tenant that can still be used (its tenant status is active, operations enabled), the
  * least recently ATTEMPTED first, at most LIMIT tenants and BUDGET_MS per run (each observation bounded and
  * cancelled on timeout), so a run is short and a failing tenant cannot starve the others. Only one run
  * collects at a time across workers (advisory lock; a second caller returns { locked: true }).
@@ -153,7 +153,7 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
           JOIN tenants t ON t.id=s.tenant_id AND t.operations_enabled=true AND t.status NOT IN ('deleting','deleted')
           JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
           WHERE s.applied_revision_id IS NOT NULL AND (${tenantStatusSql('s')}='active'
-            OR (s.suspended_from='trialing' AND s.trial_ends_at IS NOT NULL AND s.target_revision_id IS NULL
+            OR (s.state='trialing' AND s.trial_ends_at IS NOT NULL AND s.target_revision_id IS NULL
               AND (t.post_trial_supported IS NOT TRUE OR t.excess_supported IS NOT TRUE)))
           ORDER BY b.control_tenant_id, s.id) x
         LEFT JOIN usage_collection_attempts a ON a.tenant_id=x.tenant_id

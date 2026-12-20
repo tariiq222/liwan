@@ -196,7 +196,7 @@ suite('the vendor changes the address on record of a workspace', () => {
 
   it('sends a notice that was queued before the change to the new address, with the workspace line', async () => {
     const f = await workspace()
-    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,'free_base.locked',$2,$3,'{\"cause\":\"refund\"}')", [randomUUID(), f.subscription, randomUUID()])
+    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,'free_base.locked',$2,$3,'{\"cause\":\"trial_end\"}')", [randomUUID(), f.subscription, randomUUID()])
     expect(await change(f.customer, 'new@example.test')).toMatchObject({ status: 200 })
     expect(await sendOverLimitNotices(pool, { mail, returnOrigin: origin })).toBe(1)
     expect(mailsTo(f.old)).toHaveLength(0)

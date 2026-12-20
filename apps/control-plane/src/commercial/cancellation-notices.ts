@@ -5,7 +5,7 @@ import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
 import { daysText } from './billing-notices.js'
 import { holdsFreeBaseLockSql } from './free-base.js'
-import { CANCELLATION_NOTICE_KIND, type CancellationNoticePayload } from './cancellation.js'
+import { CANCELLATION_NOTICE_KIND, type CancellationNoticePayload } from './subscription-end.js'
 import { CANCELLATION_REMINDER_DAYS } from './notice-timings.js'
 import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 
@@ -16,25 +16,34 @@ export function cancellationNotice(payload: CancellationNoticePayload, daysLeft:
   const p = (ar: string, en: string): MailBlock => ({ type: 'p', ar, en })
   const bodies: Record<CancellationNoticePayload['type'], { title: { ar: string; en: string }; blocks: MailBlock[] }> = {
     cancelled: { title: { ar: 'ألغينا تجديد اشتراكك', en: 'Your renewal is cancelled' }, blocks: [
-      p(`تبقى تطبيقاتك المدفوعة متاحة حتى ${last}. في ${on} تعود مساحة العمل إلى القاعدة المجانية.`, `Your paid apps stay available through ${last}. On ${on} your workspace returns to the free base.`),
-      p('بياناتك محفوظة، والتطبيقات غير المشمولة في القاعدة المجانية تصبح للقراءة والتصدير فقط.', 'Your data is kept, and apps the free base does not include become read-only and exportable.'),
+      p(`تبقى تطبيقاتك المدفوعة متاحة حتى ${last}. في ${on} ينتهي الاشتراك وتصبح مساحة العمل للقراءة والتصدير فقط.`, `Your paid apps stay available through ${last}. On ${on} the subscription ends and your workspace becomes read-only, with export.`),
+      p('بياناتك محفوظة ويمكنك تصديرها.', 'Your data is kept and you can export it.'),
       p(`إن غيّرت رأيك فاستأنف الاشتراك من صفحة الاشتراك قبل ${on}.`, `If you change your mind, resume the subscription from Subscription before ${on}.`)] },
     resumed: { title: { ar: 'استأنفنا اشتراكك', en: 'Your subscription is resumed' }, blocks: [
       p(`أُلغي طلب الإلغاء، وسيتجدد اشتراكك في ${on} كالمعتاد.`, `The cancellation was withdrawn. Your subscription renews on ${on} as usual.`)] },
     ending_soon: { title: { ar: 'فترة اشتراكك المدفوع تنتهي قريبًا', en: 'Your paid period ends soon' }, blocks: [
-      p(`لأنك ألغيت التجديد، تبقى تطبيقاتك المدفوعة متاحة حتى ${last}. في ${on} (بعد ${daysText(daysLeft, 'ar')}) تعود مساحة العمل إلى القاعدة المجانية وتبقى بياناتك محفوظة.`,
-        `Because you cancelled the renewal, your paid apps stay available through ${last}. On ${on} (in ${daysText(daysLeft, 'en')}) your workspace returns to the free base and your data is kept.`),
+      p(`لأنك ألغيت التجديد، تبقى تطبيقاتك المدفوعة متاحة حتى ${last}. في ${on} (بعد ${daysText(daysLeft, 'ar')}) تصبح مساحة العمل للقراءة والتصدير فقط وتبقى بياناتك محفوظة.`,
+        `Because you cancelled the renewal, your paid apps stay available through ${last}. On ${on} (in ${daysText(daysLeft, 'en')}) your workspace becomes read-only, with export, and your data is kept.`),
       p('لإبقاء اشتراكك استأنفه من صفحة الاشتراك.', 'To keep your subscription, resume it from Subscription.')] },
+    ended: { title: { ar: 'انتهى اشتراكك', en: 'Your subscription ended' }, blocks: [
+      payload.type === 'ended' && payload.cause === 'refund'
+        ? p(`سجّلنا استرداد دفعتك الأولى، فانتهى اشتراكك في ${on}.`, `Your first payment was refunded, so your subscription ended on ${on}.`)
+        : p(`انتهى اشتراكك في ${on}.`, `Your subscription ended on ${on}.`),
+      p('بياناتك محفوظة، ومساحة عملك الآن للقراءة والتصدير فقط، ولا فواتير مستحقة عليك.', 'Your data is kept, your workspace is now read-only, with export, and you owe nothing.')] },
   }
   const body = bodies[payload.type]
   return { title: body.title, tag: { ar: 'الاشتراك', en: 'Subscription' },
     blocks: [...body.blocks, ...(origin ? [{ type: 'button', ar: 'صفحة الاشتراك', en: 'Subscription', url: `${origin}/subscription` } as const] : []), ...workspaceCard(name, origin)] }
 }
 
-/** The renewal date the cancellation takes effect on, if the subscription is still cancelled for it and no lock has started. */
+/** The renewal date the cancellation takes effect on, if the renewal is still cancelled for it and has not ended. */
 async function stillCancelledFor(pool: Pool, payload: CancellationNoticePayload): Promise<{ customer_id: string; name: string; admin_login: string | null } | undefined> {
   return (await pool.query(`SELECT c.id AS customer_id,c.name,c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1
     AND s.cancel_requested_at IS NOT NULL AND s.renewal_at::text=$2 AND NOT ${holdsFreeBaseLockSql('s')}`, [payload.subscription_id, payload.effective_on])).rows[0]
+}
+
+async function endedRecipient(pool: Pool, subscriptionId: string): Promise<{ customer_id: string; name: string; admin_login: string | null } | undefined> {
+  return (await pool.query("SELECT c.id AS customer_id,c.name,c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1 AND s.state='cancelled'", [subscriptionId])).rows[0]
 }
 
 async function queueReminders(pool: Pool, today: string): Promise<void> {
@@ -68,7 +77,7 @@ export async function sendCancellationNotices(pool: Pool, input: { now: Date; ma
       const { payload } = row
       const recipient = payload.type === 'resumed'
         ? (await pool.query(`SELECT c.id AS customer_id,c.name,c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1 AND s.cancel_requested_at IS NULL`, [payload.subscription_id])).rows[0]
-        : await stillCancelledFor(pool, payload)
+        : payload.type === 'ended' ? await endedRecipient(pool, payload.subscription_id) : await stillCancelledFor(pool, payload)
       if (!recipient) { await completeOutbox(pool, row.id); continue }
       if (!recipient.admin_login) { await failOutbox(pool, row.id, 'no_recipient'); continue }
       const notice = cancellationNotice(payload, daysBetween(today, payload.effective_on), await workspaceOrigin(input.returnOrigin, recipient.customer_id), recipient.name)

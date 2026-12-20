@@ -10,6 +10,7 @@ import { generateRenewals, applyDunning } from './renewals.js'
 import { chargeSavedCards } from './saved-card-charges.js'
 import { expireTrials } from './trial-expiry.js'
 import { processFreeBaseLocks } from './free-base-lock.js'
+import { processCancellations } from './cancellation.js'
 import { syncTenantStatus, type TenantStatusRunner } from './suspension.js'
 import { returnOriginFromEnv, unusableReturnOrigin } from './return-origin.js'
 import { sendTrialNotices } from './trial-notices.js'
@@ -206,6 +207,7 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
         await job('trial-expiry', () => expireTrials(pool, { now: new Date(now) }))
         const adapter = o.paymentAdapter
         await job('free-base-lock', () => processFreeBaseLocks(pool, { now: new Date(now), adapter }))
+        await job('cancellations', () => processCancellations(pool, { now: new Date(now) }))
         await job('renewals', () => generateRenewals(pool, { now: new Date(now), returnOrigin }))
         if (adapter) await job('saved-card-charges', () => chargeSavedCards(pool, { now: new Date(now), adapter, returnOrigin }))
         await job('dunning', () => applyDunning(pool, { now: new Date(now) }))

@@ -25,7 +25,7 @@ import { transaction } from '../db.js'
 import { digestOf } from '../commercial/lifecycle.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
-import { processRefundOutbox, refundCreditNote } from '../commercial/settlements.js'
+import { processRefundOutbox } from '../commercial/settlements.js'
 import { recoverCommercialSystemJobs } from '../shared/commercial-recovery.js'
 import { trialEndPreview } from '../commercial/trial-preview.js'
 import { claimBankTransfer, confirmBankTransfer } from '../commercial/bank-transfer.js'
@@ -1087,7 +1087,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     await lock(f)
     const pushed: string[] = []
     await syncTenantStatus(pool, { limit: 100, runner: async v => { if (v.tenant_id === f.tenant) pushed.push(v.status) } })
-    expect(await row(f.subscription)).toMatchObject({ state: 'suspended', manual_suspension: true })
+    expect(await row(f.subscription)).toMatchObject({ state: 'active', manual_suspension: true })
     expect(pushed).toEqual(['suspended'])
   })
 
@@ -1177,7 +1177,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       ...await okRunner(input), post_trial_supported: true, excess_supported: true,
     }))).toMatchObject({ state: 'verified' })
     expect(await row(f.subscription)).toMatchObject({
-      state: 'suspended', suspended_from: 'trialing', manual_suspension: true, trial_ends_at: previous.trial_ends_at,
+      state: 'trialing', manual_suspension: true, trial_ends_at: previous.trial_ends_at,
     })
   })
 
@@ -1207,25 +1207,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     expect(await lapseRow(good.subscription)).toMatchObject({ state: 'ordered' })
   })
 
-  // Owner decision 2026-11-13: recording the refund of the customer's first payment drops the subscription to the free base.
-  const operator = { issuer: 'vendor-test', actorUid: 7 }
   const invoiceOf = async (orderId: string) => (await pool.query('SELECT * FROM invoices WHERE order_id=$1', [orderId])).rows[0]
-  /** The vendor's pending full refund of the invoice, recorded with a provider reference. */
-  async function refundInvoice(invoiceId: string) {
-    const note = randomUUID()
-    await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
-      SELECT $1,id,customer_id,'credit_note','Customer asked within 14 days',total_minor,currency,exponent,'pending','vendor-test','vendor','vendor_refund' FROM invoices WHERE id=$2`, [note, invoiceId])
-    return refundCreditNote(pool, { adjustment_id: note, actor: operator, request: { external_reference: `MOY-${randomUUID().slice(0, 8)}`, reason: 'Refunded in the provider dashboard' } })
-  }
-  // The lock is armed at the real time of the record, so it is processed no earlier than that.
-  const refundAt = () => new Date(Math.max(later(30).getTime(), Date.now() + 60_000))
-  async function settleRefundLock(f: Fixture, at = refundAt()) {
-    await lower(f, at)
-    const order = await lapseOrder(f.subscription)
-    expect(await runJob(order.id, okRunner)).toMatchObject({ state: 'verified' })
-    await processFreeBaseLocks(pool, { now: at, adapter, subscription_id: f.subscription })
-    return order
-  }
   /** A customer the vendor sold a paid subscription to, with no trial: paid and delivered. */
   async function paidCustomer(): Promise<Fixture & { order: string }> {
     const customer = randomUUID(), tenant = randomUUID()
@@ -1250,108 +1232,16 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     return { customer, tenant, subscription: sub.id, bind, principal, order: order.id }
   }
 
-  it('drops a paid customer who never trialled to the free base and leaves the trial outcome empty', async () => {
-    const f = await paidCustomer()
-    const before = await row(f.subscription)
-    expect(before).toMatchObject({ state: 'active', trial_outcome: null })
-    await refundInvoice((await invoiceOf(f.order)).id)
-    expect(await lapseRow(f.subscription)).toMatchObject({ state: 'pending', cause: 'refund', trial_ended_at: null })
-    expect(await getSubscription(pool, f.customer)).toMatchObject({ pending_free_base_lock: 'refund' })
-    await expect(createQuoteForCustomer(pool, { customer_id: f.customer, request: { ...request(), kind: 'change', subscription_id: f.subscription } }, refundAt()))
-      .rejects.toMatchObject({ code: 'lock_pending' })
-    await settleRefundLock(f)
-    const after = await row(f.subscription)
-    expect(after).toMatchObject({ state: 'active', trial_outcome: null })
-    expect(after.renewal_at).toEqual(before.renewal_at)
-    expect(await lapseRow(f.subscription)).toMatchObject({ state: 'done', cause: 'refund' })
-    expect((await getSubscription(pool, f.customer)).applied?.bundle_revision_ids).toEqual([])
-    const notice = (await pool.query("SELECT payload FROM commercial_outbox WHERE kind='free_base.locked' AND aggregate_id=$1", [f.subscription])).rows
-    expect(notice).toEqual([{ payload: { cause: 'refund', outcome: 'free_base', kept: { bundle_revision_ids: [], paid_users: 0, paid_storage_gb: 0, paid_extra_branches: 0 } } }])
-  })
-
-  it('drops a converted trial whose conversion payment is refunded, and records the free-base outcome', async () => {
-    const f = await endedTrial()
-    const conversionAt = days(-5)
-    const converted = await convertTrial(pool, { customer_id: f.customer, now: conversionAt, returnOrigin: origin })
-    const hosted = await openCheckoutPayment(f, converted.order!.id, conversionAt)
-    adapter.settle(hosted.provider_ref!, 'succeeded')
-    await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(hosted.provider_ref!), headers: {}, adapter, now: conversionAt })
-    expect(await runJob(converted.order!.id, okRunner)).toMatchObject({ state: 'verified' })
-    // The worker has delivered the deadline lift queued at payment.
-    await pool.query("UPDATE shared_jobs SET state='verified' WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end' AND state='queued'", [f.tenant])
-    expect(await row(f.subscription)).toMatchObject({ state: 'active', trial_outcome: 'converted' })
-    await refundInvoice((await invoiceOf(converted.order!.id)).id)
-    await settleRefundLock(f)
-    expect(await row(f.subscription)).toMatchObject({ state: 'active', trial_outcome: 'free_base' })
-    expect((await getSubscription(pool, f.customer)).applied?.bundle_revision_ids).toEqual([])
-  })
-
-  it('re-arms a lapsed trial that bought after its lock, and keeps what a later unrefunded payment bought', async () => {
+  it('shows a drop to the free base the tenant cannot take yet in the vendor attention list', async () => {
     const f = await endedTrial()
     await lapse(f)
-    await lock(f)
-    expect(await lapseRow(f.subscription)).toMatchObject({ state: 'done', cause: 'trial_end', order_seq: 1 })
-    const users = await change(f, { requested_users: 5, bundle_revision_ids: [] }, later(5))
-    expect(await runJob(users.order.id, okRunner)).toMatchObject({ state: 'verified' })
-    const app = await change(f, { requested_users: 5, bundle_revision_ids: [bundle.id] }, later(10))
-    expect(await runJob(app.order.id, okRunner)).toMatchObject({ state: 'verified' })
-    const paidConfiguration = (await row(f.subscription)).applied_revision_id
-    const renewalAt = (await row(f.subscription)).renewal_at
-    await refundInvoice((await invoiceOf(users.order.id)).id)
-    // The configuration the lock replaces is the one applied now, not the old trial revision.
-    expect(await lapseRow(f.subscription)).toMatchObject({ state: 'pending', cause: 'refund', pre_lock_revision_id: paidConfiguration })
-    const at = refundAt()
-    await settleRefundLock(f, at)
-    expect(await lapseRow(f.subscription)).toMatchObject({ state: 'done', cause: 'refund', order_seq: 2, pre_lock_revision_id: paidConfiguration })
-    const applied = (await getSubscription(pool, f.customer)).applied!
-    expect(applied.bundle_revision_ids).toEqual([bundle.id])
-    expect(applied.entitlement.features['users.limit']).toBe(3)
-    const settled = await row(f.subscription)
-    expect(settled).toMatchObject({ trial_outcome: 'kept_subset' })
-    // The kept app is priced, so the lock bills from the current period as a trial end does. The app is paid through
-    // that period, so its renewal owes nothing; the next one charges the kept app alone.
-    const day = async () => (await pool.query('SELECT renewal_at::text AS day FROM subscriptions WHERE id=$1', [f.subscription])).rows[0].day as string
-    const period = (await pool.query("SELECT period_start::text AS start,(period_start + interval '1 month')::date::text AS next FROM free_base_locks WHERE subscription_id=$1", [f.subscription])).rows[0]
-    expect(await day()).toBe(period.start)
-    expect(renewalAt).not.toBeNull()
-    const [paidThrough] = await generateRenewals(pool, { now: at, subscription_id: f.subscription, returnOrigin: origin })
-    expect(paidThrough?.due_now.minor).toBe(0)
-    for (let pass = 0; pass < 20 && await day() !== period.next; pass++) await processFulfillmentOutbox(pool, { limit: 100 })
-    expect(await day()).toBe(period.next)
-    const [next] = await generateRenewals(pool, { now: new Date(`${period.next}T09:00:00+03:00`), subscription_id: f.subscription, returnOrigin: origin })
-    expect(next?.due_now.minor).toBe(19900)
-    const charged = (await pool.query("SELECT key FROM invoice_lines WHERE invoice_id=(SELECT id FROM invoices WHERE order_id=$1) AND kind<>'tax' AND amount_minor>0", [next!.id])).rows
-    expect(charged.map(line => line.key)).toEqual([expect.stringContaining(bundle.id)])
-  })
-
-  it('reopens a trial after a refund lock from the configuration the refund replaced', async () => {
-    const f = await endedTrial()
-    await lapse(f)
-    await lock(f)
-    const bought = await change(f, { requested_users: 5, bundle_revision_ids: [bundle.id] }, later(5))
-    expect(await runJob(bought.order.id, okRunner)).toMatchObject({ state: 'verified' })
-    const paidConfiguration = (await row(f.subscription)).applied_revision_id
-    await refundInvoice((await invoiceOf(bought.order.id)).id)
-    const at = refundAt()
-    await settleRefundLock(f, at)
-    expect(await getSubscription(pool, f.customer)).toMatchObject({ trial_outcome: 'free_base', trial_reopenable: true })
-    await extendTrial(pool, { subscription_id: f.subscription, days: 5, reason: 'Vendor reopened trial', actor: vendor.actor_id, now: at })
-    const reopened = (await pool.query('SELECT r.snapshot FROM subscriptions s JOIN subscription_revisions r ON r.id=s.target_revision_id WHERE s.id=$1', [f.subscription])).rows[0].snapshot
-    const source = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [paidConfiguration])).rows[0].snapshot
-    expect(reopened.bundle_revision_ids).toEqual(source.bundle_revision_ids)
-    expect(reopened.entitlement.features['users.limit']).toBe(5)
-    expect(await lapseRow(f.subscription)).toMatchObject({ state: 'superseded' })
-  })
-
-  it('shows a refund lock the tenant cannot take yet in the vendor attention list', async () => {
-    const f = await paidCustomer()
-    await refundInvoice((await invoiceOf(f.order)).id)
     await pool.query('UPDATE tenants SET post_trial_supported=false WHERE id=$1', [f.tenant])
-    await processFreeBaseLocks(pool, { now: refundAt(), adapter, subscription_id: f.subscription })
+    await processFreeBaseLocks(pool, { now, adapter, subscription_id: f.subscription })
     expect(await lapseRow(f.subscription)).toMatchObject({ state: 'pending', reason: 'tenant_upgrade_required' })
     const { items } = await attention(pool, true)
     expect(items.find(item => item.customer_id === f.customer)).toMatchObject({ kind: 'free_base_blocked', detail: 'tenant_upgrade_required' })
   })
+
   describe('what the customer is told and shown around the trial end', () => {
     const during = new Date(now.getTime() - 2 * 86_400_000)
     const mailbox = () => { const sent: any[] = []; return { sent, mail: { send: async (m: any) => { sent.push(m); return { accepted: true, provider_message_id: 'p' } } } as any } }

@@ -252,7 +252,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
   })
 
   /**
-   * A delivered first payment of a subscription past its trial: the refund the vendor records drops it to the free base.
+   * A delivered first payment of a subscription past its trial: the refund the vendor records ends it.
    * `lines` are the invoice's (kind, amount) lines; `state` is the subscription state.
    */
   /** A delivered first payment; `provider` is how it was paid: a bank transfer has no provider payment to refund, so its refund is recorded by hand. */
@@ -281,7 +281,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     return { customer, sub, revision, order, invoice, attempt, total }
   }
   const lockOf = async (sub: string) => (await pool.query('SELECT *,period_start::text AS start FROM free_base_locks WHERE subscription_id=$1', [sub])).rows[0]
-  const lockAudits = async (sub: string) => (await pool.query("SELECT * FROM audit_events WHERE subject=$1 AND action='subscription.refund_lock_armed'", [sub])).rows
+  const endAudits = async (sub: string) => (await pool.query("SELECT * FROM audit_events WHERE subject=$1 AND action='subscription.cancellation_effective'", [sub])).rows
+  const stateOf = async (sub: string) => (await pool.query('SELECT state FROM subscriptions WHERE id=$1', [sub])).rows[0].state
   const pendingNote = async (invoice: string, cause = 'vendor_refund', minor?: number) => {
     const id = randomUUID()
     await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
@@ -290,36 +291,37 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     return id
   }
 
-  it('drops the subscription to the free base when the vendor records the refund of the first payment, once per reference', async () => {
+  it('ends the subscription when the vendor records the refund of the first payment, once per reference', async () => {
     const f = await deliveredFirstPayment({ provider: 'bank_transfer' })
     const note = await askRefund(f.invoice)
     expect((await getVendorInvoice(pool, f.invoice))!.refund.locks_subscription).toBe(true)
     await recordRef(note.id, 'MOY-LOCK-1')
-    expect(await lockOf(f.sub)).toMatchObject({ cause: 'refund', state: 'pending', pre_lock_revision_id: f.revision, start: '2026-01-01', trial_ended_at: null })
-    const [armed] = await lockAudits(f.sub)
-    expect(armed.metadata).toEqual({ invoice_id: f.invoice, adjustment_id: note.id })
-    // A retry after a lost response returns the recorded note and arms nothing more.
+    expect(await stateOf(f.sub)).toBe('cancelled')
+    expect(await lockOf(f.sub)).toBeUndefined()
+    const [ended] = await endAudits(f.sub)
+    expect(ended).toMatchObject({ actor: 'vendor-test:7', metadata: { cause: 'refund', by: 'vendor', previous_state: 'active', invoice_id: f.invoice, adjustment_id: note.id } })
+    // A retry after a lost response returns the recorded note and ends nothing more.
     await recordRef(note.id, 'MOY-LOCK-1')
-    expect(await lockAudits(f.sub)).toHaveLength(1)
+    expect(await endAudits(f.sub)).toHaveLength(1)
   })
-  it('drops on a provider refund only once the provider notes cover the whole invoice', async () => {
+  it('ends on a provider refund only once the provider notes cover the whole invoice', async () => {
     const f = await deliveredFirstPayment()
     await enqueueRefund(f, refundedPayload(f, 4000))
     await processRefundOutbox(pool)
     const [part] = await notesOf(f.invoice)
     await recordRef(part.id, 'MOY-PART-1')
-    expect(await lockOf(f.sub)).toBeUndefined()
+    expect(await stateOf(f.sub)).toBe('active')
     await enqueueRefund(f, refundedPayload(f, f.total))
     await processRefundOutbox(pool)
     const rest = (await notesOf(f.invoice)).find(n => n.status === 'pending')
     expect((await getVendorInvoice(pool, f.invoice))!.refund.locks_subscription).toBe(true)
     await recordRef(rest.id, 'MOY-REST-1')
-    expect(await lockOf(f.sub)).toMatchObject({ cause: 'refund', state: 'pending' })
+    expect(await stateOf(f.sub)).toBe('cancelled')
   })
-  it('never drops for a top-up-only invoice, a system note, a trialing subscription or a later payment', async () => {
+  it('never ends for a top-up-only invoice, a system note, a trialing subscription or a later payment', async () => {
     const topup = await deliveredFirstPayment({ lines: [['ai_topup', 5000]] })
     await recordRef(await pendingNote(topup.invoice), 'MOY-TOPUP-1')
-    expect(await lockOf(topup.sub)).toBeUndefined()
+    expect(await stateOf(topup.sub)).toBe('active')
     for (const cause of ['fulfillment_failure', 'payment_after_cancellation', 'duplicate_payment', 'automatic_refund']) {
       const f = await deliveredFirstPayment()
       expect((await getVendorInvoice(pool, f.invoice))!.refund.locks_subscription).toBe(false)
@@ -327,11 +329,11 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
         SELECT $1,id,customer_id,'credit_note','System note',total_minor,currency,exponent,'pending','system','system',$2 FROM invoices WHERE id=$3`, [randomUUID(), cause, f.invoice])
       const [note] = await notesOf(f.invoice)
       await recordRef(note.id, `MOY-${cause}`)
-      expect(await lockOf(f.sub), cause).toBeUndefined()
+      expect(await stateOf(f.sub), cause).toBe('active')
     }
     const trialing = await deliveredFirstPayment({ state: 'trialing' })
     await recordRef(await pendingNote(trialing.invoice), 'MOY-TRIAL-1')
-    expect(await lockOf(trialing.sub)).toBeUndefined()
+    expect(await stateOf(trialing.sub)).toBe('trialing')
     // A second payment on the same subscription is not the first: its refund stays with manual review.
     const f = await deliveredFirstPayment()
     const second = randomUUID(), secondOrder = randomUUID(), secondAttempt = randomUUID()
@@ -345,7 +347,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
       VALUES($1,$2,$3,'moyasar','live',$4,5000,'SAR',2,'succeeded',now() + interval '1 day','hosted_invoice')`, [secondAttempt, secondOrder, second, `moy-${secondAttempt}`])
     await pool.query('UPDATE orders SET paid_attempt_id=$2 WHERE id=$1', [secondOrder, secondAttempt])
     await recordRef(await pendingNote(second), 'MOY-SECOND-1')
-    expect(await lockOf(f.sub)).toBeUndefined()
+    expect(await stateOf(f.sub)).toBe('active')
   })
   it('refuses to record while an earlier lock order is still being delivered, and records nothing', async () => {
     const f = await deliveredFirstPayment({ provider: 'bank_transfer' })
@@ -355,7 +357,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await expect(recordRef(note.id, 'MOY-ORDERED-1')).rejects.toMatchObject({ status: 409, code: 'lock_pending' })
     expect((await row(note.id)).status).toBe('pending')
     expect(await lockOf(f.sub)).toMatchObject({ cause: 'trial_end', state: 'ordered' })
-    expect(await lockAudits(f.sub)).toHaveLength(0)
+    expect(await endAudits(f.sub)).toHaveLength(0)
   })
   it('voids the unpaid renewal of the paid configuration when the refund is recorded', async () => {
     const f = await deliveredFirstPayment({ state: 'past_due', provider: 'bank_transfer' })
@@ -369,7 +371,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect((await pool.query('SELECT status FROM invoices WHERE id=$1', [renewalInvoice])).rows[0].status).toBe('void')
     expect((await pool.query('SELECT cancelled,automatic_refund FROM orders WHERE id=$1', [renewalOrder])).rows[0]).toEqual({ cancelled: true, automatic_refund: true })
     expect((await pool.query('SELECT status FROM renewals WHERE order_id=$1', [renewalOrder])).rows[0].status).toBe('superseded')
-    expect(await lockOf(f.sub)).toMatchObject({ cause: 'refund', state: 'pending' })
+    expect(await stateOf(f.sub)).toBe('cancelled')
   })
   it('turns no provider refund of an order still being delivered into a credit note', async () => {
     // A provider refund becomes a note only after delivery (`flagProviderRefundForCredit` returns for any other state);
@@ -384,7 +386,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(await notesOf(f.invoice)).toHaveLength(0)
     // The provider's money is already back and the order no longer counts as paid, so it is never delivered: nothing paid stays.
     expect((await pool.query('SELECT payment_state FROM orders WHERE id=$1', [f.order])).rows[0].payment_state).not.toBe('paid')
-    expect(await lockOf(f.sub)).toBeUndefined()
+    expect(await stateOf(f.sub)).toBe('active')
   })
   it('refuses to open the refund of a paid order that is still being delivered', async () => {
     const f = await deliveredFirstPayment()
@@ -408,7 +410,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
   const refundAudits = async (note: string) => (await pool.query("SELECT * FROM audit_events WHERE subject=$1 AND action='invoice.credit_refunded'", [note])).rows
   const providerPayment = (f: { adapter: SimulatorAdapter; ref: string }) => f.adapter.lookupAttempt(f.ref)
 
-  it('refunds a provider-paid first invoice through the provider with one call, records the provider reference and arms the lock once', async () => {
+  it('refunds a provider-paid first invoice through the provider with one call, records the provider reference and ends the subscription once', async () => {
     const f = await simulatorPaid()
     const refund = vi.spyOn(f.adapter, 'refund')
     const note = await askRefund(f.invoice)
@@ -427,8 +429,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'done' })])
     // The operator who asked is the actor of the audit; the system step is named in its metadata.
     expect(await refundAudits(note.id)).toEqual([expect.objectContaining({ actor: 'vendor-test:7', metadata: expect.objectContaining({ automatic: true, executed_by: 'system', external_reference: stored.refund_reference }) })])
-    expect(await lockOf(f.sub)).toMatchObject({ cause: 'refund', state: 'pending' })
-    expect(await lockAudits(f.sub)).toEqual([expect.objectContaining({ actor: 'vendor-test:7' })])
+    expect(await stateOf(f.sub)).toBe('cancelled')
+    expect(await endAudits(f.sub)).toEqual([expect.objectContaining({ actor: 'vendor-test:7' })])
     expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]).toMatchObject({ automatic_refund: { state: 'done' }, manual_record_allowed: false })
     // A later pass does nothing, and neither does the form: the money is back.
     expect(await processRefundOutbox(pool, f.adapter)).toBe(0)
@@ -448,7 +450,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await processRefundOutbox(pool, f.adapter)
     expect(refund).toHaveBeenCalledTimes(1)
     expect(await vendorNoteOf(f.invoice)).toEqual([expect.objectContaining({ status: 'refunded' })])
-    expect(await lockAudits(f.sub)).toHaveLength(1)
+    expect(await endAudits(f.sub)).toHaveLength(1)
   })
 
   it('finishes recording after a crash between the provider refund and the note, without refunding again', async () => {
@@ -461,10 +463,10 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await processRefundOutbox(pool, f.adapter)
     expect(refund).not.toHaveBeenCalled()
     expect(await vendorNoteOf(f.invoice)).toEqual([expect.objectContaining({ status: 'refunded', refunded_by: 'system' })])
-    expect(await lockAudits(f.sub)).toHaveLength(1)
+    expect(await endAudits(f.sub)).toHaveLength(1)
   })
 
-  it('adds no second note and no second lock when the provider reports the refund afterwards, in either order', async () => {
+  it('adds no second note and no second end when the provider reports the refund afterwards, in either order', async () => {
     const after = await simulatorPaid()
     await askRefund(after.invoice)
     await processRefundOutbox(pool, after.adapter)
@@ -472,7 +474,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await applyConfirmedEvent(pool, { ...event, event_id: 'evt-after-1' })
     await processRefundOutbox(pool, after.adapter)
     expect(await notesOf(after.invoice)).toEqual([expect.objectContaining({ origin: 'vendor', status: 'refunded' })])
-    expect(await lockAudits(after.sub)).toHaveLength(1)
+    expect(await endAudits(after.sub)).toHaveLength(1)
     // The event arrives before the worker records: the pending vendor note already is that money.
     const before = await simulatorPaid()
     await askRefund(before.invoice)
@@ -485,7 +487,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await pool.query("UPDATE commercial_outbox SET next_attempt_at=now() WHERE kind='reconcile.refund' AND aggregate_id=$1", [before.order])
     await processRefundOutbox(pool, before.adapter)
     expect(await notesOf(before.invoice)).toEqual([expect.objectContaining({ origin: 'vendor', status: 'refunded' })])
-    expect(await lockAudits(before.sub)).toHaveLength(1)
+    expect(await endAudits(before.sub)).toHaveLength(1)
   })
 
   it('leaves the note pending when the provider cannot refund, shows the failure, and only then lets the operator record it by hand', async () => {
@@ -499,7 +501,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect((await attention(pool, true)).items.filter(i => i.kind === 'refund_not_sent' && i.customer_id === f.customer)).toHaveLength(1)
     expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]).toMatchObject({ status: 'pending', automatic_refund: { state: 'failed', reason: 'provider_refund_unavailable' }, manual_record_allowed: true })
     await expect(recordRef(note.id, 'MANUAL-1')).resolves.toMatchObject({ status: 'refunded', refund_reference: 'MANUAL-1', refunded_by: 'vendor-test:7' })
-    expect(await lockOf(f.sub)).toMatchObject({ cause: 'refund' })
+    expect(await stateOf(f.sub)).toBe('cancelled')
     expect((await attention(pool, true)).items.filter(i => i.kind === 'refund_not_sent' && i.customer_id === f.customer)).toHaveLength(0)
   })
 
@@ -533,7 +535,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(refundVoided).not.toHaveBeenCalled()
     expect((await providerPayment(voided)).refunded).toBeUndefined()
     expect(await refundRows(voided.order)).toEqual([expect.objectContaining({ status: 'failed', payload: expect.objectContaining({ error: 'refund_note_unavailable' }) })])
-    expect(await lockOf(voided.sub)).toBeUndefined()
+    expect(await stateOf(voided.sub)).toBe('active')
     // Recorded by hand (the row was failed or removed first): the row closes as done and the provider is not asked.
     const recorded = await simulatorPaid()
     const refundRecorded = vi.spyOn(recorded.adapter, 'refund')
@@ -562,7 +564,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(refund).toHaveBeenCalledTimes(1)
     expect((await vendorNoteOf(f.invoice))[0]).toMatchObject({ status: 'refunded', refunded_by: 'system' })
     expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'done' })])
-    expect(await lockAudits(f.sub)).toHaveLength(1)
+    expect(await endAudits(f.sub)).toHaveLength(1)
   })
   /** Orders a free-base lock on the subscription so recording the refund is refused with `lock_pending`, and runs the worker `runs` more times past the hand-off limit. */
   const blockRecording = (f: { sub: string; revision: string; order: string }) => pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,trial_ended_at,cause,state,order_id)
@@ -594,7 +596,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(refund).toHaveBeenCalledTimes(1)
     expect((await vendorNoteOf(f.invoice))[0]).toMatchObject({ status: 'refunded', refunded_by: 'system' })
     expect(await refundRows(f.order)).toEqual([expect.objectContaining({ status: 'done' })])
-    expect(await lockAudits(f.sub)).toHaveLength(1)
+    expect(await endAudits(f.sub)).toHaveLength(1)
   })
 
   it('keeps the same protection when the worker died after the provider refunded and recording then keeps failing', async () => {
@@ -639,7 +641,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     expect(row.payload.provider_refund).toBeUndefined()
     expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]).toMatchObject({ status: 'pending', automatic_refund: { state: 'failed' }, manual_record_allowed: true })
     await expect(recordRef(note.id, 'MANUAL-2')).resolves.toMatchObject({ status: 'refunded', refund_reference: 'MANUAL-2' })
-    expect(await lockOf(f.sub)).toMatchObject({ cause: 'refund' })
+    expect(await stateOf(f.sub)).toBe('cancelled')
   })
 
   it('cannot lead to a second payment when the refund call has an unknown outcome: the row waits, the form is closed, the provider settles it', async () => {

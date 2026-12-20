@@ -12,7 +12,7 @@ const statesSql = `WITH customer_states AS (
     WHEN o.payment_state='awaiting_payment' THEN 'awaiting_payment'
     WHEN o.payment_state IN ('refund_pending','refunded') THEN 'failed'
     WHEN o.id IS NOT NULL THEN 'activating'
-    WHEN s.state IN ('suspended','cancelled') THEN 'inactive'
+    WHEN s.state IN ('suspended','cancelled') OR s.manual_suspension THEN 'inactive'
     WHEN s.state='pending' AND ${cancelledFirstOrderSql('s')} THEN 'inactive'
     WHEN s.state='pending' AND s.applied_revision_id IS NULL THEN 'awaiting_payment'
     WHEN s.state='pending' OR s.applied_revision_id IS NULL THEN 'activating'

@@ -21,7 +21,7 @@ import { getUsage } from './usage.js'
 import { createBranchQuote, needPayment, type PaymentRuntime } from './customer-http.js'
 import { endTrial, extendTrial, startTrial } from './trial.js'
 import { resumeSubscription, suspendSubscription } from './suspension.js'
-import { cancelAtPeriodEnd, resumeCancelled } from './cancellation.js'
+import { cancelAtPeriodEnd, cancelNow, resumeCancelled } from './cancellation.js'
 import { assertCustomerNotRetiring, assertOrderNotRetiring, assertSubscriptionNotRetiring } from './tenant-deletion-read.js'
 import { latestTenantDeletionRequest, listTenantDeletionRequests, tenantDeletionRunOf } from './tenant-deletion-read.js'
 import { tenantDeletionMode } from './tenant-deletion-run.js'
@@ -184,6 +184,15 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     const act=renewalCancel[2]==='cancel-renewal'?cancelAtPeriodEnd:resumeCancelled
     return {status:200,data:await act(pool,{subscription_id:renewalCancel[1],by:'vendor',actor:principal.actor_id,reason:body.reason,now:new Date()})}
   }
+  const cancelled=/^\/subscriptions\/([^/]+)\/cancel-now$/.exec(path)
+  if(m==='POST'&&cancelled){
+    need(input,'vendor.subscriptions.manage')
+    if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
+    if(!z.uuid().safeParse(cancelled[1]).success)throw new CommercialHttpError('not_found',404)
+    await assertSubscriptionNotRetiring(pool,cancelled[1]!)
+    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000)}))
+    return {status:200,data:await cancelNow(pool,{subscription_id:cancelled[1]!,actor:principal.actor_id,reason:body.reason,now:new Date()})}
+  }
   const cardRemoval=/^\/subscriptions\/([^/]+)\/payment-methods\/([^/]+)\/remove$/.exec(path)
   if(m==='POST'&&cardRemoval){
     need(input,'vendor.subscriptions.manage')
@@ -300,7 +309,7 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     if(!page.success)throw new CommercialHttpError('invalid',422,'page')
     return {status:200,data:await processLog(pool,processSteps[1]!,page.data)}
   }
-  // Voiding an unpaid renewal invoice ends a debt and may drop a customer to the free base: it needs both the billing and the subscription grants, and a fresh step-up.
+  // Voiding an unpaid renewal invoice ends a debt and may end the subscription: it needs both the billing and the subscription grants, and a fresh step-up.
   const voidInvoice=/^\/invoices\/([^/]+)\/void$/.exec(path)
   if(m==='POST'&&voidInvoice){
     need(input,'vendor.billing.manage','vendor.subscriptions.manage')
@@ -367,8 +376,8 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     need(input,'vendor.billing.manage')
     if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
     if(!z.uuid().safeParse(refundRequest[1]).success)throw new CommercialHttpError('not_found',404)
-    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000),units_used:topupRefundBodySchema.shape.units_used.optional()}))
-    return {status:201,data:await requestInvoiceRefund(pool,{invoice_id:refundRequest[1]!,actor:{issuer:input.issuer,actorUid:input.actor},reason:body.reason,units_used:body.units_used})}
+    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000),units_used:topupRefundBodySchema.shape.units_used.optional(),requested_on:z.iso.date().optional()}))
+    return {status:201,data:await requestInvoiceRefund(pool,{invoice_id:refundRequest[1]!,actor:{issuer:input.issuer,actorUid:input.actor},reason:body.reason,units_used:body.units_used,requested_on:body.requested_on})}
   }
   const settle=/^\/payment-simulator\/([^/]+)\/settle$/.exec(path)
   if(settle){

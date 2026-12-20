@@ -13,7 +13,7 @@ const rowsSql = `WITH client_rows AS (
       WHEN o.payment_state='awaiting_payment' THEN 'awaiting_payment'
       WHEN o.payment_state IN ('refund_pending','refunded') THEN 'failed'
       WHEN o.id IS NOT NULL THEN 'activating'
-      WHEN s.state IN ('suspended','cancelled') THEN 'inactive'
+      WHEN s.state IN ('suspended','cancelled') OR s.manual_suspension THEN 'inactive'
       WHEN s.state='pending' AND s.applied_revision_id IS NULL AND EXISTS (SELECT 1 FROM orders x WHERE x.subscription_id=s.id AND x.cancelled) THEN 'inactive'
     WHEN s.state='pending' AND s.applied_revision_id IS NULL THEN 'awaiting_payment'
       WHEN s.state='pending' OR s.applied_revision_id IS NULL THEN 'activating'

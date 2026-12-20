@@ -19,7 +19,7 @@ import { getSubscription } from '../commercial/subscriptions.js'
 import { sendVendorAlerts } from '../commercial/vendor-alerts.js'
 import { confirmDeletion, expireDeletionCodes, markDueDeletions, requestDeletion, withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { generateRenewals } from '../commercial/renewals.js'
-import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
+import { processCancellations } from '../commercial/cancellation.js'
 import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from '../commercial/notice-timings.js'
 
@@ -297,16 +297,25 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     await withdrawDeletion(pool, { ...who, customer_id: lifted.customer, by: 'customer', reason: null })
     await generate(await renewalDay(lifted))
     expect(await renewalsOf(lifted)).toBe(1)
-    // A cancel that was recorded drops the tenant to the free base through the existing cancelled lock at the renewal date.
+    // A cancel that was recorded ends the subscription at the renewal date.
     const stopped = await paidCustomer()
     await confirmed(stopped)
     const stoppedDay = await renewalDay(stopped)
     expect(await generate(stoppedDay)).toHaveLength(0)
-    await processFreeBaseLocks(pool, { now: new Date(`${stoppedDay}T09:00:00Z`), adapter, subscription_id: stopped.subscription })
-    expect((await pool.query('SELECT cause FROM free_base_locks WHERE subscription_id=$1', [stopped.subscription])).rows[0]).toMatchObject({ cause: 'cancelled' })
+    await processCancellations(pool, { now: new Date(`${stoppedDay}T09:00:00Z`), subscription_id: stopped.subscription })
+    expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1', [stopped.subscription])).rows[0]).toEqual({ state: 'cancelled' })
+
+    // A subscription that already ended bills nothing, and the mail says so instead of calling it a paid one.
+    const ended = await paidCustomer()
+    await pool.query("UPDATE subscriptions SET state='cancelled',revision=revision+1 WHERE id=$1", [ended.subscription])
+    await confirmed(ended)
+    expect(await row(ended.customer)).toMatchObject({ renewal_outcome: 'not_cancellable', renewal_refusal: 'subscription_cancelled' })
 
     // The customer's notice and the owner's alert both say the renewal was not stopped and why, in words.
     await send()
+    const endedMail = mailsTo(ended).find(m => m.subject.includes('جدولنا'))!
+    expect(endedMail.text).toContain('اشتراكك منتهٍ، فلا شيء يتجدد')
+    expect(endedMail.text).toContain('Your subscription has ended, so nothing renews.')
     const confirmedMail = mailsTo(blocked).find(m => m.subject.includes('جدولنا'))!
     expect(confirmedMail.text).toContain('لم نوقف تجديد اشتراكك المدفوع لأن عليك فاتورة متأخرة')
     expect(confirmedMail.text).toContain('did not stop your paid subscription from renewing because an invoice is overdue')

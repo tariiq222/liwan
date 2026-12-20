@@ -6,7 +6,7 @@ import { billingSettings, sellerIdentityOf } from './billing-settings.js'
 import { voidStateOf } from './invoice-void-rules.js'
 import { stuckRefundViews } from './stuck-refund.js'
 import { transferReviews } from './transfer-review-read.js'
-import { refundEligibilityForInvoices, refundLockedInvoices, systemRefunds, type Refundability, type SystemRefund } from './settlements.js'
+import { refundEligibilityForInvoices, refundEndingInvoices, systemRefunds, type Refundability, type SystemRefund } from './settlements.js'
 
 export type InvoiceView = Invoice
 /** Vendor-console view: the customer-facing invoice plus the customer's name, whether the owner may still refund its
@@ -200,7 +200,7 @@ async function hydrateVendor(pool: Q, rows: any[]): Promise<VendorInvoiceView[]>
   const notes = rows.length ? (await pool.query('SELECT * FROM invoice_adjustments WHERE invoice_id = ANY($1::uuid[]) ORDER BY created_at,id', [rows.map(r => r.id)])).rows : []
   // One batched query for the page rather than three per invoice (B: performance).
   const eligibility = await refundEligibilityForInvoices(pool, rows.map(r => r.id))
-  const locking = await refundLockedInvoices(pool, rows.map(r => r.id), ['refunded', 'pending'])
+  const locking = await refundEndingInvoices(pool, rows.map(r => r.id), ['refunded', 'pending'])
   const claims = rows.length ? (await pool.query('SELECT invoice_id,value_date::text AS value_date,sender_reference,claimed_at FROM bank_transfer_claims WHERE receipt_id IS NULL AND invoice_id = ANY($1::uuid[])', [rows.map(r => r.id)])).rows : []
   const reviews = await transferReviews(pool, rows.map(r => r.id))
   const automatic = await systemRefunds(pool, notes.map(n => n.id))

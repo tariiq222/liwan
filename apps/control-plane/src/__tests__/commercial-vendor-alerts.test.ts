@@ -90,7 +90,10 @@ suite('live PostgreSQL owner alerts', () => {
     expect(paid.to).toBe('owner@example.test'); expect(paid.text).toContain(`${origin}/customers/${b.customer}`)
     const transfer = ch.mails.find(m => m.subject.includes('تحويل بنكي'))!
     expect(transfer.subject).toContain('[يتطلب إجراء]'); expect(transfer.text).toContain('REF-77'); expect(transfer.text).toContain('أكّد التحويل')
-    expect(ch.mails.find(m => m.text.includes('ينتهي الاشتراك'))!.text).toContain('2026-12-01')
+    const leaving = ch.mails.find(m => m.text.includes('ينتهي الاشتراك'))!.text
+    expect(leaving).toContain('2026-12-01')
+    expect(leaving).toContain('للقراءة والتصدير')
+    expect(leaving).not.toContain('الباقة المجانية')
     expect(ch.texts.length).toBe(ch.mails.length)
     const before = [ch.mails.length, (await alerts()).length]
     await run(ch); await run(ch)

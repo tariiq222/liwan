@@ -20,8 +20,8 @@ suite('record the returned refund of a stuck automatic refund on PostgreSQL', ()
   afterAll(async () => { await pool.end() })
   const refundAudits = async (note: string) => (await pool.query("SELECT actor,reason,metadata FROM audit_events WHERE subject=$1 AND action='invoice.credit_refunded'", [note])).rows
   const closedAudits = async (note: string) => (await pool.query("SELECT actor,reason,metadata FROM audit_events WHERE subject=$1 AND action='payment.refund_duplicate_closed'", [note])).rows
-  const lockOf = async (sub: string) => (await pool.query('SELECT * FROM free_base_locks WHERE subscription_id=$1', [sub])).rows[0]
-  const lockAudits = async (sub: string) => (await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='subscription.refund_lock_armed'", [sub])).rows
+  const stateOf = async (sub: string) => (await pool.query('SELECT state FROM subscriptions WHERE id=$1', [sub])).rows[0].state
+  const endAudits = async (sub: string) => (await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='subscription.cancellation_effective'", [sub])).rows
   const note = async (id: string) => (await pool.query('SELECT * FROM invoice_adjustments WHERE id=$1', [id])).rows[0]
   async function expectUntouched(f: { order: string; note: string; holder?: { note: string } }, before: { row: unknown; note: unknown; holder?: unknown }) {
     expect(await fx.refundRow(f.order)).toEqual(before.row)
@@ -49,13 +49,13 @@ suite('record the returned refund of a stuck automatic refund on PostgreSQL', ()
       expect((await getVendorInvoice(pool, f.invoice))!.adjustments[0]!.automatic_refund).toMatchObject({ state: 'done', stuck: null })
     })
 
-    it('arms the free-base lock once, as the worker\'s own recording does', async () => {
+    it('ends the subscription once, as the worker\'s own recording does', async () => {
       const f = await fx.returnedInConflict()
       await call(f.note, 'record', record, { adapter: f.adapter })
-      expect(await lockOf(f.sub)).toMatchObject({ cause: 'refund', state: 'pending' })
-      expect(await lockAudits(f.sub)).toHaveLength(1)
+      expect(await stateOf(f.sub)).toBe('cancelled')
+      expect(await endAudits(f.sub)).toHaveLength(1)
       await call(f.note, 'record', record, { adapter: f.adapter })
-      expect(await lockAudits(f.sub)).toHaveLength(1)
+      expect(await endAudits(f.sub)).toHaveLength(1)
     })
 
     it('records the plain payment id when no other note holds it', async () => {
@@ -117,7 +117,7 @@ suite('record the returned refund of a stuck automatic refund on PostgreSQL', ()
       expect(await closedAudits(f.note)).toEqual([expect.objectContaining({ actor: 'vendor-test:7', reason: duplicate.reason,
         metadata: expect.objectContaining({ conflicting_adjustment_id: f.holder.note, payment_id: f.paymentId, invoice_id: f.invoice }) })])
       expect(await refundAudits(f.note)).toHaveLength(0)
-      expect(await lockOf(f.sub)).toBeUndefined()
+      expect(await stateOf(f.sub)).toBe('active')
     })
 
     it('settles the undelivered order when the note it voids was the one that kept it refund_pending', async () => {

@@ -7,7 +7,7 @@ import { orderView } from './orders.js'
 import { cancellationBlockersSql, cancelRefusalFromFacts } from './cancellation-rules.js'
 import { DEFAULT_PAYMENT_METHOD_WHERE, paymentMethodView } from './payment-methods.js'
 import { OPEN_DELETION_STATES, tenantDeletionView } from './tenant-deletion-read.js'
-import { owesAtRenewal } from './free-base.js'
+import { owesAtRenewal } from './quote-sources.js'
 
 const asDate = (value: Date | string | null): Date | null => value === null ? null : new Date(value)
 const iso = (value: Date | string | null): string | null => asDate(value)?.toISOString() ?? null
@@ -50,7 +50,7 @@ export function subscriptionView(row: Record<string, any>) {
   // configuration that owes nothing at renewal. Nothing applied yet, or no baseline, is never the free base.
   const onFreeBase = Boolean(pricing) && !owesAtRenewal(pricing)
   const view = subscriptionViewSchema.parse({
-    id: row.id, customer_id: row.customer_id, tenant_id: row.tenant_id, state: row.state,
+    id: row.id, customer_id: row.customer_id, tenant_id: row.tenant_id, state: row.state, vendor_suspended: row.manual_suspension,
     applied: revision(row.applied_row), target: revision(row.target_row), order_cancelled: row.order_cancelled,
     pending_order: pending ? orderView({ ...pending, effective_at: asDate(pending.effective_at), created_at: asDate(pending.created_at) }) : null,
     revision: row.revision, renewal_at: row.renewal_at === null ? null : dateOnly(row.renewal_at),

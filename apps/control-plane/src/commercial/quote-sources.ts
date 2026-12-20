@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
-import { paidStorageGb, paidUnits, type Price, type Quote } from '@liwan/commercial-contracts'
+import { paidStorageGb, paidUnits, riyadhDate, type Price, type Quote } from '@liwan/commercial-contracts'
+import { compilePlanEntitlements, sealEntitlement } from '@liwan/commercial-contracts/server'
 import { loadCustomerTerms } from './customer-terms.js'
 import { policyWire } from './policies.js'
 import { CommercialHttpError } from './lifecycle.js'
@@ -86,4 +87,60 @@ export async function pricingOf(client: Pick<PoolClient, 'query'>, snapshot: Rec
   const plan = (await client.query('SELECT included_users,included_storage_mb FROM plan_revisions WHERE id=$1', [snapshot.plan_revision_id])).rows[0]
   if (!quote || !plan) throw bad('baseline_missing', 'subscription_id', 409)
   return pricingBaseline(quote, { extra_branches: snapshot.included_extra_branches, users: plan.included_users, storage_mb: plan.included_storage_mb })
+}
+
+type Pricing = {
+  paid_extra_branches: number; paid_users: number; paid_storage_gb: number; base_minor: number
+  bundle_minor: Record<string, number>; branch_unit_minor: number; user_unit_minor: number; storage_unit_minor: number
+}
+
+/**
+ * Whether a subscription's applied pricing owes anything at renewal. The pricing baseline is the single record of
+ * what a subscription costs per period, so a renewal that owes nothing (the free base, or a free plan) needs no
+ * invoice, no payment attempt, no return origin and no dunning. A snapshot without a baseline is treated as owing.
+ */
+export function owesAtRenewal(pricing: Pricing | undefined | null): boolean {
+  if (!pricing) return true
+  const bundles = Object.values(pricing.bundle_minor).reduce((sum, minor) => sum + minor, 0)
+  return pricing.base_minor + bundles + pricing.paid_extra_branches * pricing.branch_unit_minor
+    + pricing.paid_users * pricing.user_unit_minor + pricing.paid_storage_gb * pricing.storage_unit_minor > 0
+}
+
+/** `owesAtRenewal` as SQL over a pricing jsonb expression, for lists that cannot call the function. */
+export const owesAtRenewalSql = (pricing: string) => `(${pricing} IS NULL OR (
+  COALESCE((SELECT sum(value::numeric) FROM jsonb_each_text(${pricing}->'bundle_minor')), 0) + COALESCE((${pricing}->>'base_minor')::numeric, 0)
+  + COALESCE((${pricing}->>'paid_extra_branches')::numeric * (${pricing}->>'branch_unit_minor')::numeric, 0)
+  + COALESCE((${pricing}->>'paid_users')::numeric * (${pricing}->>'user_unit_minor')::numeric, 0)
+  + COALESCE((${pricing}->>'paid_storage_gb')::numeric * (${pricing}->>'storage_unit_minor')::numeric, 0)) > 0)`
+
+/** The quantities a configuration was bought with: the plan's included amounts plus what its pricing baseline bills. The trial checkout and the price shown for after the trial both start from these. */
+export function purchasedQuantities(plan: { included_users: number; included_storage_mb: number }, snapshot: Record<string, any>, pricing: Pick<Pricing, 'paid_users' | 'paid_storage_gb' | 'paid_extra_branches'>) {
+  return { users: plan.included_users + pricing.paid_users, storage_mb: plan.included_storage_mb + pricing.paid_storage_gb * 1024,
+    extra_branches: Number(snapshot.included_extra_branches) + pricing.paid_extra_branches }
+}
+
+/** The catalog limit is a sales ceiling. An applied post-trial entitlement grants the purchased capacity. */
+export function compilePurchasedEntitlement(input: Parameters<typeof compilePlanEntitlements>[0] & { extraBranches?: number }) {
+  const entitlement = compilePlanEntitlements(input)
+  if (input.extraBranches === undefined) return entitlement
+  const ceiling = entitlement.features['branches.extra_limit']
+  const extra = typeof ceiling === 'number' ? Math.min(ceiling, input.extraBranches) : input.extraBranches
+  return sealEntitlement({ ...entitlement, features: { ...entitlement.features, 'branches.extra_limit': extra } })
+}
+
+/**
+ * The period a subscription runs in, as a row of `period_start` and `period_end`: the one its latest delivered renewal paid for, or the one its
+ * applied configuration started with. An ordinary renewal keeps the applied revision, so the snapshot alone goes on naming the first period.
+ * `subscriptionId` and `snapshot` are SQL expressions.
+ */
+export const currentPeriodSql = (subscriptionId: string, snapshot: string) => `(SELECT period_start,period_end FROM (
+    SELECT (${snapshot}->>'period_start')::date AS period_start,(${snapshot}->>'period_end')::date AS period_end,false AS renewed
+    UNION ALL SELECT r.period_start,r.period_end,true FROM renewals r JOIN orders o ON o.id=r.order_id
+      WHERE r.subscription_id=${subscriptionId} AND o.fulfillment_state='applied') periods
+  ORDER BY period_start DESC,renewed DESC LIMIT 1)`
+
+/** The same period for one subscription, the one definition that pricing, acceptance and a catalog release use. A running trial ends at its own date, which can be extended without a new revision. */
+export async function currentPeriodOn(client: Pick<PoolClient, 'query'>, subscription: { id: string; state: string; trial_ends_at: Date | null }, snapshot: Record<string, any>): Promise<{ start: string; end: string }> {
+  const { rows: [period] } = await client.query(`SELECT period_start::text AS start,period_end::text AS "end" FROM ${currentPeriodSql('$1', '$2::jsonb')} period`, [subscription.id, JSON.stringify(snapshot)])
+  return { start: period.start, end: subscription.state === 'trialing' && subscription.trial_ends_at ? riyadhDate(subscription.trial_ends_at) : period.end }
 }

@@ -2,8 +2,10 @@ import type { Pool } from 'pg'
 // Renewal dates are calendar dates of the business, so "today" and the renewal instant are read in its zone, never the session's.
 import { ATTENTION_LIMIT, attentionItemSchema, attentionSchema, BUSINESS_TIME_ZONE } from '@liwan/commercial-contracts'
 import { creditedMinorSql } from './refund-credit.js'
-import { holdsFreeBaseLockSql, owesAtRenewalSql } from './free-base.js'
+import { holdsFreeBaseLockSql } from './free-base.js'
+import { owesAtRenewalSql } from './quote-sources.js'
 import { tenantStatusSql } from './suspension.js'
+import { tenantRetiringSql } from './tenant-deletion-read.js'
 import { downComponents } from '../service-health.js'
 import { onboardingStageQuarantineSql, sharedJobQuarantineSql } from '../shared/onboarding.js'
 import { logText } from '../log-text.js'
@@ -110,14 +112,14 @@ const subjectsSql = `WITH latest AS (
   -- A trial whose end date is older than one scheduler interval and whose end has not run: new orders are closed
   -- (trial_ending) until it does, and the paid applications are still writable, so it must not wait unseen.
   SELECT c.id AS customer_id, c.name, c.tenant_id, s.trial_ends_at FROM subscriptions s JOIN customers c ON c.id=s.customer_id
-  WHERE s.state='trialing' AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at < now() - make_interval(mins => ${TRIAL_END_OVERDUE_MINUTES}) AND NOT ${trialHeldSql('s.id')}
+  WHERE s.state='trialing' AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at < now() - make_interval(mins => ${TRIAL_END_OVERDUE_MINUTES}) AND NOT ${trialHeldSql('s.id')}
 ), status_undelivered AS (
   -- A tenant status Odoo has not confirmed, in either direction: a suspension that did not stop the workspace, or a resume that left it
   -- stopped while its subscription is active. It is reported once the pushes have failed five times or the wait passed two hours.
   SELECT c.id AS customer_id,c.name,c.tenant_id,s.tenant_status_pending_since,s.tenant_status_failures,${tenantStatusSql('s')} AS wanted
   FROM subscriptions s JOIN customers c ON c.id=s.customer_id
   WHERE s.tenant_status_pushed IS DISTINCT FROM ${tenantStatusSql('s')} AND (${tenantStatusSql('s')}='suspended' OR s.tenant_status_pushed='suspended')
-    AND s.tenant_status_pending_since IS NOT NULL
+    AND s.tenant_status_pending_since IS NOT NULL AND NOT ${tenantRetiringSql('s.customer_id')}
     AND (s.tenant_status_failures >= 5 OR s.tenant_status_pending_since <= now() - interval '2 hours')
 ), renewing AS (
   SELECT * FROM latest WHERE ${renewalDue}

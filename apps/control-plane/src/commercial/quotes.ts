@@ -6,13 +6,13 @@ import type { PoolClient } from 'pg'
 import { transaction } from '../db.js'
 import { CommercialHttpError, toIssue } from './lifecycle.js'
 import { bundleRevision, loadRelease } from './bundles.js'
-import { loadQuoteSources, pricingOf } from './quote-sources.js'
+import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingOf } from './quote-sources.js'
 import { loadCustomerTerms } from './customer-terms.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { planIssues, planRevision } from './plans.js'
 import { assertPolicyIssuable, getPolicy } from './policies.js'
 import { assertDowngradeFitsUsage } from './usage.js'
-import { compilePurchasedEntitlement, unresolvedFreeBaseLock } from './free-base.js'
+import { unresolvedFreeBaseLock } from './free-base.js'
 import { resolveTopupAmount } from './ai-topup.js'
 
 const TTL_MS = 30 * 60 * 1000
@@ -119,7 +119,7 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
     if (!applied) throw bad('subscription_required', 'kind', 409)
     if (JSON.stringify(applied.cadence) !== JSON.stringify(input.cadence)) throw bad('cadence_change_unsupported', 'cadence')
     if (value.topupOnly && (input.plan_revision_id !== applied.plan_revision_id || !sameIds(input.bundle_revision_ids, applied.bundle_revision_ids) || input.terms_revision_id || input.requested_extra_branches !== applied.extra_branch_count)) throw selfChangeDisabled()
-    period = appliedPeriod(s, applied)
+    period = await currentPeriodOn(client, s, applied)
     if (s.state === 'trialing' && !s.trial_ends_at && (await client.query(
       'SELECT 1 FROM public_signup_trials WHERE customer_id=$1 AND requires_first_login', [value.customer_id],
     )).rowCount) throw bad('trial_awaiting_first_login', 'subscription_id', 409)
@@ -178,10 +178,4 @@ export function buildQuoteOn(client: PoolClient, value: QuoteInput, now: Date): 
 const sameIds = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((id, i) => id === [...b].sort()[i])
 export function createQuoteForCustomer(pool: Pool, value: QuoteInput, now = new Date()): Promise<Quote> {
   return transaction(pool, client => quoteForCustomerOn(client, value, now, true))
-}
-
-/** Trial dates can be extended without mutating the last applied revision. */
-export function appliedPeriod(subscription: { state: string; trial_ends_at: Date | null }, applied: { period_start: string; period_end: string }) {
-  return { start: applied.period_start, end: subscription.state === 'trialing' && subscription.trial_ends_at
-    ? riyadhDate(subscription.trial_ends_at) : applied.period_end }
 }

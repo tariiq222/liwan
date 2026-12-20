@@ -46,6 +46,10 @@ describe('subscription view + display state', () => {
     expect(subscriptionDisplayState(view({ state: 'active', applied: null }))).toBe('activating')
     expect(subscriptionDisplayState(view({ state: 'suspended', applied: rev as never }))).toBe('inactive')
   })
+  it('a vendor suspension is inactive whatever the subscription state underneath', () => {
+    expect(subscriptionDisplayState(view({ state: 'trialing', applied: rev as never, vendor_suspended: true }))).toBe('inactive')
+    expect(subscriptionDisplayState(view({ state: 'active', applied: rev as never, vendor_suspended: false }))).toBe('active')
+  })
   it('a never-applied subscription whose order was cancelled is inactive, not awaiting payment', () => {
     expect(subscriptionDisplayState(view())).toBe('awaiting_payment')
     expect(subscriptionDisplayState(view({ order_cancelled: true }))).toBe('inactive')

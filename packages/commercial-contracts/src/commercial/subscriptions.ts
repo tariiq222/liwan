@@ -20,7 +20,7 @@ export const subscriptionRevisionSchema = z.strictObject({
 export const trialOutcomeSchema = z.enum(['converted', 'kept_subset', 'free_base'])
 /** Why a subscription is being dropped to the free base: its trial ended, its first post-trial invoice went unpaid, its first payment was refunded, or it was cancelled and its paid period ended. */
 export const freeBaseLockCauseSchema = z.enum(['trial_end', 'first_invoice_unpaid', 'refund', 'cancelled'])
-/** A cancellation at the period end: renewals stop, the paid period stays, and the subscription drops to the free base on `effective_on` (its renewal date). */
+/** A cancellation at the period end: renewals stop, the paid period stays, and the subscription ends (read-only, with export) on `effective_on` (its renewal date). */
 export const subscriptionCancellationSchema = z.strictObject({
   requested_at: z.string(), requested_by: z.enum(['customer', 'vendor']), effective_on: isoDate,
 })
@@ -34,6 +34,8 @@ export const paymentMethodViewSchema = z.strictObject({
 export const subscriptionViewSchema = z.strictObject({
   id: z.string().min(1), customer_id: z.string().min(1), tenant_id: z.string().nullable(),
   state: subscriptionStateSchema,
+  // The vendor stopped the workspace. It stands beside `state`, which goes on and is what the account returns to when it is lifted.
+  vendor_suspended: z.boolean().optional(),
   applied: subscriptionRevisionSchema.nullable(), target: subscriptionRevisionSchema.nullable(),
   pending_order: orderSchema.nullable(),
   /** A never-applied subscription whose order was cancelled: nothing is owed and nothing will be activated. */
@@ -85,13 +87,13 @@ export type SubscriptionView = z.infer<typeof subscriptionViewSchema>
 export type SubscriptionCancellation = z.infer<typeof subscriptionCancellationSchema>
 export type FreeBaseLockCause = z.infer<typeof freeBaseLockCauseSchema>
 
-/** UI label keys → بانتظار الدفع / جارٍ التفعيل / مفعّل / تعذر التنفيذ. `inactive` = suspended/cancelled. */
+/** UI label keys → بانتظار الدفع / جارٍ التفعيل / مفعّل / تعذر التنفيذ. `inactive` = suspended (by the vendor or for non-payment) or cancelled. */
 export type SubscriptionDisplayState = 'awaiting_payment' | 'activating' | 'active' | 'failed' | 'inactive'
 export const SUBSCRIPTION_DISPLAY_LABELS_AR: Record<SubscriptionDisplayState, string> = {
   awaiting_payment: 'بانتظار الدفع', activating: 'جارٍ التفعيل', active: 'مفعّل', failed: 'تعذر التنفيذ', inactive: 'متوقف',
 }
 
-type DisplayInput = Pick<SubscriptionView, 'state' | 'applied' | 'pending_order'> & Partial<Pick<SubscriptionView, 'order_cancelled'>>
+type DisplayInput = Pick<SubscriptionView, 'state' | 'applied' | 'pending_order'> & Partial<Pick<SubscriptionView, 'order_cancelled' | 'vendor_suspended'>>
 
 /** Never 'active' because payment succeeded or a job was queued: applied needs a receipt-verified applied revision. */
 export function subscriptionDisplayState(view: DisplayInput): SubscriptionDisplayState {
@@ -103,6 +105,7 @@ export function subscriptionDisplayState(view: DisplayInput): SubscriptionDispla
     // paid / not_required but fulfillment not confirmed (incl. 'applied' not yet reflected in applied revision)
     return 'activating'
   }
+  if (view.vendor_suspended) return 'inactive'
   switch (view.state) {
     case 'suspended': case 'cancelled': return 'inactive'
     case 'pending': return view.applied ? 'activating' : view.order_cancelled ? 'inactive' : 'awaiting_payment'

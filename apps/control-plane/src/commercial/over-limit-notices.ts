@@ -17,12 +17,6 @@ export function overLimitNotice(payload: LockNotice, origin: string | null = nul
 function overLimitBody(payload: LockNotice): { title: { ar: string; en: string }; blocks: MailBlock[] } {
   const p = (ar: string, en: string): MailBlock => ({ type: 'p', ar, en })
   const buyAgain = p('يمكنك شراء المزايا مجددًا من صفحة الاشتراك.', 'You can buy the features again from Subscription.')
-  if (payload.cause === 'refund') return { title: { ar: 'تحديث اشتراكك بعد الاسترداد', en: 'Your subscription after the refund' }, blocks: [
-    p('سجّلنا استرداد دفعتك الأولى، فعاد اشتراكك إلى القاعدة المجانية.', 'Your first payment was refunded, so your subscription is back on the free base.'), buyAgain] }
-  if (payload.cause === 'cancelled') return { title: { ar: 'انتهى اشتراكك المدفوع', en: 'Your paid subscription ended' }, blocks: [
-    p('انتهت مدة اشتراكك بعد إلغاء التجديد، وعادت مساحة عملك إلى القاعدة المجانية.', 'Your subscription ended after you cancelled the renewal, and your workspace is back on the free base.'),
-    p('بياناتك محفوظة، والتطبيقات غير المشمولة فيها للقراءة والتصدير فقط.', 'Your data is kept, and apps the free base does not include are read-only and exportable.'),
-    p('يمكنك الاشتراك من جديد في أي وقت من صفحة الاشتراك.', 'You can subscribe again any time from Subscription.')] }
   const title = { ar: 'تحديث اشتراكك بعد انتهاء التجربة', en: 'Your subscription after the trial' }
   if (payload.cause === 'first_invoice_unpaid') return { title, blocks: [
     p('انتهت مهلة دفع الفاتورة الأولى.', 'The grace period for the first invoice ended.'), buyAgain] }

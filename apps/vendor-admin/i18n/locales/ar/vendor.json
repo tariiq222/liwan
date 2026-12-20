@@ -862,7 +862,6 @@
           "cancel_requested": "طلب إيقاف تجديد الاشتراك",
           "cancel_withdrawn": "سحب طلب إيقاف التجديد",
           "cancellation_effective": "سريان إلغاء الاشتراك",
-          "refund_lock_armed": "تجهيز القفل بعد استرداد الدفعة الأولى",
           "resumed": "استئناف اشتراك معلّق",
           "suspended": "تعليق اشتراك"
         },

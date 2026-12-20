@@ -6,7 +6,7 @@ import type { Pool, PoolClient } from 'pg'
 import { addCadence, riyadhDate, type Quote } from '@liwan/commercial-contracts'
 import { computeQuote } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
-import { latestPublishedBundlePrices, loadQuoteSources, pricingBaseline, pricingOf } from './quote-sources.js'
+import { latestPublishedBundlePrices, loadQuoteSources, owesAtRenewal, pricingBaseline, pricingOf, purchasedQuantities } from './quote-sources.js'
 import { dateOnly } from './date-only.js'
 import { assertPolicyIssuable, policyWire } from './policies.js'
 import { issueInvoiceFromQuote } from './invoices.js'
@@ -19,7 +19,7 @@ import { rearmUnpaidTrialLock } from './free-base-lock.js'
 import { recordSubscriptionState } from './process-log.js'
 import { invoiceDueSql, invoiceHeldSql, transferRejectedSql } from './invoice-due.js'
 import { recompiledEntitlementOn } from './catalog-entitlements.js'
-import { holdsFreeBaseLockSql, owesAtRenewal, purchasedQuantities } from './free-base.js'
+import { holdsFreeBaseLockSql } from './free-base.js'
 
 const date = (v: any): string => dateOnly(v)
 
@@ -64,10 +64,10 @@ export async function onRenewalPaid(client: PoolClient, order_id: string) {
   await resumePaidSubscription(client, renewal.subscription_id)
 }
 
-/** A payment ends what dunning did for it. A suspension the vendor ordered stays until the vendor resumes. */
+/** A payment ends what dunning did for it. A suspension the vendor ordered stands beside the state and stays until the vendor lifts it. */
 export async function resumePaidSubscription(client: PoolClient, subscriptionId: string) {
   const before = (await client.query(`SELECT id,customer_id,state FROM subscriptions WHERE id=$1 AND state IN ('active','past_due','suspended')
-    AND (state<>'active' OR grace_ends_at IS NOT NULL) AND NOT manual_suspension FOR UPDATE`, [subscriptionId])).rows[0]
+    AND (state<>'active' OR grace_ends_at IS NOT NULL) FOR UPDATE`, [subscriptionId])).rows[0]
   if (!before) return
   await client.query("UPDATE subscriptions SET state='active',grace_ends_at=NULL,revision=revision+1 WHERE id=$1", [subscriptionId])
   if (before.state === 'suspended') await recordSubscriptionState(client, { actor: 'system:billing', subscription: before, to: 'active', reason: 'payment_received' })
@@ -76,10 +76,10 @@ export async function resumePaidSubscription(client: PoolClient, subscriptionId:
 /**
  * Brings a subscription that dunning moved to `past_due` or `suspended` back to `active` once the voided invoice was the last overdue one.
  * A suspension the vendor ordered stays. The state change is a plain revisioned update: the triggers clear the time it left service and
- * queue the workspace resume, which the status sync delivers exactly as it does for `resumeSubscription`. Returns the state afterwards.
+ * queue the workspace resume, which the status sync delivers. Returns the state afterwards.
  */
 export async function endDunning(client: PoolClient, subscription: Record<string, any>, { now = new Date(), actor, invoice_id }: { now?: Date; actor: string; invoice_id?: string }): Promise<string> {
-  if (!['past_due', 'suspended'].includes(subscription.state) || subscription.manual_suspension) return subscription.state
+  if (!['past_due', 'suspended'].includes(subscription.state)) return subscription.state
   const stillOverdue = await client.query(`SELECT 1 FROM invoices i WHERE i.subscription_id=$1 AND i.status='issued' AND ${invoiceDueSql('i')} < $2 LIMIT 1`, [subscription.id, now])
   if (stillOverdue.rowCount) return subscription.state
   await client.query("UPDATE subscriptions SET state='active',grace_ends_at=NULL,revision=revision+1 WHERE id=$1", [subscription.id])
@@ -250,7 +250,7 @@ async function recordRenewalFailure(pool: Pool, subscriptionId: string, error: u
 
 export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Date } = {}) {
   const due = (await pool.query(`SELECT s.id FROM subscriptions s WHERE s.state IN ('active','past_due')
-    AND NOT s.manual_suspension AND NOT ${holdsFreeBaseLockSql('s')}
+    AND NOT ${holdsFreeBaseLockSql('s')}
     AND EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND ${invoiceDueSql('i')} < $1 AND NOT ${invoiceHeldSql('i.id')})
     ORDER BY s.id`, [now])).rows
   const results: { subscription_id: string; state: string }[] = []
@@ -260,7 +260,7 @@ export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Dat
         const row = (await client.query(`SELECT s.*,sr.snapshot,p.grace_days,p.auto_suspend FROM subscriptions s
           JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
           JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
-          WHERE s.id=$1 AND s.state IN ('active','past_due') AND NOT s.manual_suspension
+          WHERE s.id=$1 AND s.state IN ('active','past_due')
           AND NOT ${holdsFreeBaseLockSql('s')} FOR UPDATE OF s SKIP LOCKED`, [id])).rows[0]
         if (!row) return
         // An invoice whose transfer waits for finance is held alone, read after the lock: every other one still follows its own dates.

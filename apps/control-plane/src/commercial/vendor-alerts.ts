@@ -194,7 +194,7 @@ async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candi
     WHERE a.action IN ('subscription.cancel_requested','subscription.cancel_withdrawn') AND a.created_at >= $1`, [since])).rows) {
     const cancelled = row.action === 'subscription.cancel_requested'
     add(`audit:${row.id}`, cancelled ? 'cancel_requested' : 'cancel_withdrawn', row,
-      { lines: cancelled && row.effective_on ? [`ينتهي الاشتراك في ${cleanAlertText(row.effective_on, 10)} ويرجع إلى الباقة المجانية.`] : [] })
+      { lines: cancelled && row.effective_on ? [`ينتهي الاشتراك في ${cleanAlertText(row.effective_on, 10)} وتصير المساحة للقراءة والتصدير فقط.`] : [] })
   }
 
   // A deletion request's three customer steps are audit events written in the transaction that changes the state; the due step is the attention item.

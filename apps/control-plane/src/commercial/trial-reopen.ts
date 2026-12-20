@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { queueTrialPolicyRevision } from './trial-policy-order.js'
-import { voidUnpaidRenewals } from './free-base-lock.js'
+import { voidUnpaidRenewals } from './renewal-void.js'
 import { recordSubscriptionState } from './process-log.js'
 
 type Query = Pick<PoolClient, 'query'>

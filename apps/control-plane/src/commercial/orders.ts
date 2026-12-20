@@ -9,11 +9,10 @@ import { endDunning } from './renewals.js'
 import { collectsFirstPeriodSql, revertTrialCheckoutOn } from './trial-checkout.js'
 import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
 import { requireCapability } from './authorization.js'
-import { appliedPeriod } from './quotes.js'
-import { loadQuoteSources, pricingBaseline } from './quote-sources.js'
+import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingBaseline } from './quote-sources.js'
 import { assertPolicyIssuable } from './policies.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
-import { compilePurchasedEntitlement, unresolvedFreeBaseLock } from './free-base.js'
+import { unresolvedFreeBaseLock } from './free-base.js'
 import { issueInvoiceFromQuote } from './invoices.js'
 import { enqueueOutbox } from './outbox.js'
 import { lookup } from './payments.js'
@@ -222,6 +221,8 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
   // priced for the free-base period and then collide with the lock (or with a conversion that bills the same period again). The
   // customer upgrades right after the lock, which is minutes in the normal case and visible to the vendor when it is blocked.
   if (subscription.manual_suspension) throw new CommercialHttpError('subscription_suspended', 409)
+  // A stopped account buys nothing new: an unpaid one settles its invoice first, and a cancelled one has no period to change.
+  if (['suspended', 'cancelled'].includes(subscription.state)) throw new CommercialHttpError(`subscription_${subscription.state}`, 409)
   if (subscription.applied_revision_id && await unresolvedFreeBaseLock(client, subscription)) throw new CommercialHttpError('lock_pending', 409, 'subscription_id')
   // A cancelled subscription takes no paid change: it would be prorated for a period the customer is leaving and dropped, unrefunded, at the
   // period end. Refusing keeps the customer from paying for something that ends; resuming the subscription reopens changes.
@@ -259,7 +260,7 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
     assertCoveredBranchChange(customerPlaces, { extra_branches: quote.requested_extra_branches, due_now_minor: branchRequest ? quote.due_now.minor : 0 })
     if ((quote.terms_revision_id ?? null) !== (customerPlaces.terms_revision_id ?? null)) throw new CommercialHttpError('self_change_disabled', 403)
   }
-  const period = previous ? appliedPeriod(subscription, previous) : null
+  const period = previous ? await currentPeriodOn(client, subscription, previous) : null
   const periodStart = period ? period.start : quote.effective_date
   const periodEnd = period ? period.end : quote.next_renewal_at
   const included = sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches

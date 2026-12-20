@@ -22,7 +22,6 @@ import { hasReachableManager } from './orders.js'
 import { deliveredEntitlement } from './ai-ledger.js'
 import { trialEndsAt } from './renewals.js'
 import { WORKSPACE_DELAY_MS } from './workspace-delay-notice.js'
-import { recordSubscriptionState } from './process-log.js'
 import { trialHeld } from './invoice-due.js'
 import { logText } from '../log-text.js'
 
@@ -78,14 +77,14 @@ const PERMANENT_CODES = [...UNRETRYABLE_ENQUEUE_REFUSALS, 'order_not_found']
 export const FULFILLMENT_MAX_ATTEMPTS = 10
 
 /**
- * Receipt application is atomic with branch activation and the commercial revision. A receipt never ends a trial: while the
- * subscription is `trialing` it only changes what is applied, and the transition out of the trial belongs to `endTrialOn` (lapse
- * or conversion), so an order applying after the end date but before that runs cannot turn the trial into a paid subscription.
+ * Receipt application is atomic with branch activation and the commercial revision. Only a first order activates a subscription: every
+ * later receipt changes what is applied and leaves the state to what decides it (the trial's end, a payment, dunning, a cancellation), so
+ * delivering a covered change or a catalog release never reopens an account that is stopped, nor turns a trial into a paid subscription.
  */
 export async function applyReceipt(pool: Pool, input: { order_id: string; receipt: SubscriptionReceipt; verifiedDigest?: string }) {
   try { return await transaction(pool, async client => {
     const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
-      s.state AS subscription_state,s.manual_suspension,r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
+      r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
       JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF o,s`, [input.order_id])
     const order = result.rows[0]
     if (!order) throw new Error('order_not_found')
@@ -99,14 +98,11 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
     const next = nextOrderState(started, { type: 'fulfillment_applied', receipt, target_revision_id: order.target_revision_id })
     await client.query('UPDATE orders SET fulfillment_state=$2 WHERE id=$1', [order.id, next.fulfillment_state])
     await client.query(`UPDATE subscriptions SET applied_revision_id=$2,target_revision_id=NULL,
-      state=CASE WHEN manual_suspension THEN state WHEN $3='renewal' THEN 'active' WHEN state='trialing' THEN 'trialing' ELSE 'active' END,
+      state=CASE WHEN state='pending' AND applied_revision_id IS NULL THEN 'active' ELSE state END,
       trial_paid_through=CASE WHEN $3='renewal' THEN NULL ELSE trial_paid_through END,
       trial_ends_at=CASE WHEN $3='renewal' THEN NULL ELSE trial_ends_at END,
       renewal_at=CASE WHEN applied_revision_id IS NULL OR $3='renewal' THEN COALESCE((SELECT period_end FROM renewals WHERE order_id=$5),$4::date,renewal_at) ELSE renewal_at END,
       revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, order.kind, order.snapshot.period_end??null, order.id])
-    if (order.subscription_state === 'suspended' && !order.manual_suspension) await recordSubscriptionState(client, { to: 'active',
-      subscription: { id: order.subscription_id, customer_id: order.customer_id, state: 'suspended' },
-      ...(String(order.idempotency_key).startsWith('free-base-lock:') ? { actor: 'system:free-base-lock', reason: 'free_base' } : { actor: 'system:billing', reason: 'payment_received' }) })
     // A plan that does not allow automatic renewal ends it the moment it is applied; the saved card stays.
     await disableAutoRenewIfPlanForbids(client, order.subscription_id)
     if(!order.applied_revision_id){
@@ -274,7 +270,7 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         if(!pending.rowCount)return null
         const found=await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
           s.trial_ends_at,EXISTS (SELECT 1 FROM public_signup_trials t
-            WHERE t.customer_id=s.customer_id AND t.requires_first_login) AS starts_on_login,s.state AS subscription_state,s.suspended_from,s.revision,s.commercial_expiry_revision,r.snapshot,
+            WHERE t.customer_id=s.customer_id AND t.requires_first_login) AS starts_on_login,s.state AS subscription_state,s.revision,s.commercial_expiry_revision,r.snapshot,
           (SELECT trial_ended_at FROM free_base_locks WHERE subscription_id=s.id AND state='pending' AND cause IN ('trial_end','first_invoice_unpaid')) AS trial_lock_cutoff
           FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN subscription_revisions r ON r.id=o.target_revision_id
           WHERE o.id=$1 FOR UPDATE OF o,s`,[row.aggregate_id])
@@ -335,7 +331,7 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         const deliveredCutoff = order.trial_lock_cutoff ?? order.trial_ends_at ?? (order.starts_on_login ? unopenedTrialCutoff : null)
         // The trial's own deadline stays lifted while a transfer waits for finance; a rejection sends it back.
         const lifted = !order.trial_lock_cutoff && await trialHeld(client, order.subscription_id)
-        const trialCutoff = deliveredCutoff && !lifted && order.kind !== 'renewal' && !lock && (order.subscription_state === 'trialing' || order.suspended_from === 'trialing' || order.trial_lock_cutoff)
+        const trialCutoff = deliveredCutoff && !lifted && order.kind !== 'renewal' && !lock && (order.subscription_state === 'trialing' || order.trial_lock_cutoff)
           ? new Date(deliveredCutoff) : null
         const trialPolicy = trialCutoff ? await trialAuthority(client, { ...order, id: order.subscription_id }, order.snapshot, trialCutoff)
           : { trial_ends_at: null, ...(lock ? { excess_settle: true as const } : {}) }

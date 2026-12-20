@@ -46,8 +46,8 @@ then the order, then the invoice (the order `free-base-lock.ts` uses):
   cancelled. `grace_ends_at` is cleared. A subscription in `past_due`, or suspended for non-payment, returns to
   `active` when no other overdue invoice remains. A vendor suspension (`manual_suspension`) is not lifted.
 - **Subscription,** chosen by the operator in the form:
-  - `end`: record a vendor cancellation and arm the free-base lock for this period start, as `armCancellationLock`
-    does. The workspace drops to the free base. The existing cancellation notice is sent.
+  - `end`: end the subscription at once (`endSubscriptionOn`): `cancelled`, read-only with export, every other unpaid
+    invoice voided too, and the customer told. A vendor suspension does not block it.
   - `rebill`: nothing more. The next renewal run issues a new invoice for the same period with a new due date; that
     invoice is the notice.
 
@@ -90,7 +90,7 @@ discounts, bulk void, undoing a void, an automatic write-off policy, the `waive`
    `chargeSavedCards` and `applyDunning` skip the voided one; a late capture is refunded.
 3. The `end` outcome: vendor cancellation plus the armed lock. Check first that the lock runner accepts a
    subscription that was suspended a moment before, and whether the lock cause `cancelled` is right or a new cause is
-   needed. Tests: the lock row, the drop to the free base on the next lock run, the cancellation notice, no new renewal.
+   needed. Tests: the ended subscription, its other unpaid invoices voided, the notice, no new renewal.
 4. Route `POST /invoices/:id/void` with both capabilities and step-up. Tests: 403 without either grant,
    `step_up_required`, 404, 422 for a short reason.
 5. Vendor console: the action on `apps/vendor-admin/app/pages/invoices/[id].vue` with reason, outcome choice and the

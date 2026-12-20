@@ -14,8 +14,6 @@ export interface PricingBaseline {
 export interface AppliedOrder {
   subscription_id: string, applied_at: number, plan_id: string, plan_name: string
   mrr_minor: number, branch_mrr_minor: number, cycle_minor: number, arr_minor: number
-  /** The order that dropped a cancelled subscription to the free base: its lost recurring revenue is churn, not contraction. */
-  churn?: boolean
   /** The revision owes something each period (`owesAtRenewal`); a free-base or free-plan subscription is a customer but not a paying one. */
   paying: boolean
 }
@@ -91,15 +89,21 @@ export interface Movement { new_minor: number, expansion_minor: number, contract
   opening_churned_customers: number, opening_churned_minor: number
 }
 
-/** What the orders applied in [from, to) did to recurring revenue. */
-export function movementIn(timelines: Timelines, from: number, to: number): Movement {
+/** What the orders applied in [from, to) did to recurring revenue, and what left with the subscriptions that ended in it (`ended`: when each left service). */
+export function movementIn(timelines: Timelines, ended: ReadonlyMap<string, number>, from: number, to: number): Movement {
   const movement: Movement = { new_minor: 0, expansion_minor: 0, contraction_minor: 0, churned_minor: 0, new_customers: 0, churned_customers: 0, plan_changes: [], opening_churned_customers: 0, opening_churned_minor: 0 }
   const changes = new Map<string, PlanChange>()
-  for (const timeline of timelines.values()) {
-    const opening = inForceAt(timeline, from)
-    if (opening && timeline.some((order, index) => order.churn && order.applied_at >= from && order.applied_at < to && order.mrr_minor < timeline[index - 1]!.mrr_minor)) {
-      movement.opening_churned_customers += 1
-      movement.opening_churned_minor += opening.mrr_minor
+  for (const [id, timeline] of timelines) {
+    const left = ended.get(id)
+    const last = left !== undefined && left >= from && left < to ? inForceAt(timeline, left) : null
+    if (last?.mrr_minor) {
+      movement.churned_minor += last.mrr_minor
+      movement.churned_customers += 1
+      const opening = inForceAt(timeline, from)
+      if (opening) {
+        movement.opening_churned_customers += 1
+        movement.opening_churned_minor += opening.mrr_minor
+      }
     }
     timeline.forEach((order, index) => {
       if (order.applied_at < from || order.applied_at >= to) return
@@ -111,7 +115,6 @@ export function movementIn(timelines: Timelines, from: number, to: number): Move
       }
       const delta = order.mrr_minor - previous.mrr_minor
       if (delta > 0) movement.expansion_minor += delta
-      else if (order.churn && delta < 0) { movement.churned_minor -= delta; movement.churned_customers += 1 }
       else movement.contraction_minor -= delta
       if (previous.plan_id === order.plan_id) return
       const direction = delta > 0 ? 'upgrade' : delta < 0 ? 'downgrade' : 'lateral'
@@ -164,7 +167,7 @@ export function settleTrials(timelines: Timelines, trialEnds: ReadonlyMap<string
   return settled
 }
 
-/** The departed (suspended or cancelled) subscriptions and when each left service, epoch ms; null when it left before the time was recorded. */
+/** The departed (suspended by dunning or by the vendor, or cancelled) subscriptions and when each left service, epoch ms; null when it left before the time was recorded. */
 export type Departed = ReadonlyMap<string, number | null>
 
 /**
