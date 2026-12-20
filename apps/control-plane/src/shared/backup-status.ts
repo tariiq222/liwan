@@ -6,13 +6,14 @@ import type { Pool } from 'pg'
 import { z } from 'zod'
 import {
   BACKUP_STATUS_PAGE_SIZE, backupDailySchema, backupOutcomeSchema, backupPruneSchema,
-  backupStatusSchema, backupStorageSchema, type BackupStatus,
+  backupStatusSchema, backupStorageSchema, backupWatchSchema, type BackupStatus,
 } from '@liwan/commercial-contracts'
 import { readCompletedRegistry, registryTenantIdSchema } from './registry-store.js'
 
 const CONTROL_SOURCE = 'control-plane'
 const MAX_REPORT_BYTES = 8192
 const REPORT_MAX_AGE_MS = 90 * 60_000
+const WATCH_MAX_AGE_MS = 15 * 60_000
 const MAX_RPO_MS = 60 * 60_000
 const timestamp = z.iso.datetime()
 const identity = {
@@ -37,6 +38,8 @@ const drillReportSchema = z.strictObject({
   verified: z.boolean(),
   elapsed_seconds: z.number().nonnegative().nullable(),
 })
+
+const watchReportSchema = backupWatchSchema.extend(identity)
 
 type Evidence = NonNullable<BackupStatus['control']>
 type Scheduled = Evidence['scheduled']
@@ -81,9 +84,10 @@ async function readReport(directory: string, filename: string): Promise<ReportRe
 }
 
 async function readEvidence(directory: string, source: string, digest: string | null, now: number): Promise<Evidence> {
-  const [summary, drill] = await Promise.all([
+  const [summary, drill, independent] = await Promise.all([
     readReport(directory, `${source}.json`),
     readReport(directory, `${source}.drill.json`),
+    readReport(directory, `${source}.watch.json`),
   ])
   let scheduled = unknownEvidence(summary.state === 'uncovered' ? 'uncovered' : 'unknown')
   if (summary.state === 'read') {
@@ -103,15 +107,22 @@ async function readEvidence(directory: string, source: string, digest: string | 
       }
     }
   }
+  const checked = watchReportSchema.safeParse(independent.state === 'read' ? independent.value : null)
+  let watch: Evidence['watch'] = null
+  if (checked.success && checked.data.source === source && checked.data.binding_sha256 === digest) {
+    const { checked_at, status } = checked.data
+    const checkedAt = Date.parse(checked_at)
+    if (checkedAt <= now) watch = { checked_at, status: now - checkedAt > WATCH_MAX_AGE_MS ? 'unknown' : status }
+  }
   const result = drillReportSchema.safeParse(drill.state === 'read' ? drill.value : null)
   if (result.success && result.data.source === source && result.data.binding_sha256 === digest) {
     const { finished_at, captured_at, verified, elapsed_seconds } = result.data
     const finished = Date.parse(finished_at)
     if (finished <= now && (captured_at === null ? !verified : Date.parse(captured_at) <= finished)) {
-      return { scheduled, drill: { finished_at, captured_at, verified, elapsed_seconds } }
+      return { scheduled, watch, drill: { finished_at, captured_at, verified, elapsed_seconds } }
     }
   }
-  return { scheduled, drill: null }
+  return { scheduled, watch, drill: null }
 }
 
 type WorkspaceRow = {
@@ -165,7 +176,7 @@ export async function listBackupStatus(pool: Pool, options: {
   const now = Date.now()
   const [control, items] = await Promise.all([
     options.includeControl
-      ? (directory ? readEvidence(directory, CONTROL_SOURCE, null, now) : { scheduled: unknownEvidence('unknown'), drill: null })
+      ? (directory ? readEvidence(directory, CONTROL_SOURCE, null, now) : { scheduled: unknownEvidence('unknown'), drill: null, watch: null })
       : null,
     Promise.all(rows.map(async row => {
       const { tenant_id, tenant_name, customer_id, source, host, database, filestore, enabled, retired, registry_revision, snapshot_revision } = row
@@ -175,7 +186,7 @@ export async function listBackupStatus(pool: Pool, options: {
         target.registryRevision === registry_revision && registry?.snapshotRevision === snapshot_revision
       const report = eligible && directory
         ? await readEvidence(directory, target.tenantId, createHash('sha256').update([target.tenantId, target.database, target.filestore].join('\n')).digest('hex'), now)
-        : { scheduled: unknownEvidence(directory && source === null ? 'uncovered' : 'unknown'), drill: null }
+        : { scheduled: unknownEvidence(directory && source === null ? 'uncovered' : 'unknown'), drill: null, watch: null }
       const manual = row.manual_backup_id && row.manual_created_at
         ? { backup_id: row.manual_backup_id, created_at: row.manual_created_at.toISOString() }
         : null

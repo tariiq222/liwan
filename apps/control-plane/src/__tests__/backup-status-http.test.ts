@@ -51,6 +51,9 @@ const report = (overrides: Record<string, unknown> = {}) => ({
   outcome: 'captured', daily: 'ok', prune: 'ok', storage: 'offsite', rpo_breached: false,
   binding_sha256: digest, ...overrides,
 })
+const watch = (overrides: Record<string, unknown> = {}) => ({
+  version: 1, source: 'alpha', binding_sha256: digest, checked_at: date(-2), status: 'fresh', ...overrides,
+})
 async function put(source: string, input: unknown) {
   await writeFile(join(reportDir, source + '.json'), JSON.stringify(input), { mode: 0o644 })
 }
@@ -95,6 +98,9 @@ it('requires a signed vendor reader and accepts GET only', async () => {
 it('projects only safe evidence and only exposes the control database to operations staff', async () => {
   const summary = report()
   const drill = { version: 1, source: 'alpha', binding_sha256: digest, finished_at: date(-120), captured_at: date(-150), verified: false, elapsed_seconds: 73 }
+  const check = watch()
+  await put('alpha.watch', check)
+  await put('control-plane.watch', watch({ source: 'control-plane', binding_sha256: null, status: 'uncovered' }))
   await put('alpha', summary)
   await put('alpha.drill', drill)
   await put('control-plane', report({ source: 'control-plane', binding_sha256: null, storage: 'local' }))
@@ -105,12 +111,15 @@ it('projects only safe evidence and only exposes the control database to operati
     control: null, checked_at: expect.any(String), total: 1, items: [{
       tenant_id: tenant, tenant_name: 'Alpha Co', customer_id: null,
       scheduled: { state: 'reported', reported_at: summary.reported_at, captured_at: summary.captured_at, outcome: 'captured', daily: 'ok', prune: 'ok', storage: 'offsite', rpo_breached: false },
+      watch: { checked_at: check.checked_at, status: 'fresh' },
       drill: { finished_at: drill.finished_at, captured_at: drill.captured_at, verified: false, elapsed_seconds: 73 },
       manual: { backup_id: copy, created_at: (rows[0]!.manual_created_at as Date).toISOString() },
     }],
   })
   roles = ['operations']
-  expect((await (await get()).json()).control.scheduled).toMatchObject({ state: 'reported', storage: 'local' })
+  const control = (await (await get()).json()).control
+  expect(control.scheduled).toMatchObject({ state: 'reported', storage: 'local' })
+  expect(control.watch).toEqual({ checked_at: expect.any(String), status: 'uncovered' })
   for (const value of [database, binding.host, digest, reportDir]) expect(JSON.stringify(payload)).not.toContain(value)
 })
 
@@ -138,13 +147,14 @@ it('keeps a missing report uncovered and does not read arbitrary or unpublished 
 
 it.each(['published mismatch', 'pending', 'retired', 'spoofed reserved name'])('refuses evidence when the current registry binding is %s', async (state) => {
   await put('alpha', report())
+  await put('alpha.watch', watch())
   if (state === 'published mismatch') rows[0]!.database = 'other_database'
   if (state === 'pending') await writeFile(registryPath + '.pending', '{}')
   if (state === 'retired') rows[0]!.retired = true
   if (state === 'spoofed reserved name') rows[0]!.source = 'control-plane'
   const response = await get()
   expect(response.status).toBe(200)
-  expect((await response.json()).items[0].scheduled).toMatchObject({ outcome: 'unknown', reported_at: null })
+  expect((await response.json()).items[0]).toMatchObject({ scheduled: { outcome: 'unknown', reported_at: null }, watch: null })
 })
 
 it('refuses linked, invalid UTF-8, oversized and publicly writable reports', async () => {
@@ -196,4 +206,42 @@ it.each([
   await put('alpha.drill', { version: 1, source: 'alpha', binding_sha256: digest, finished_at: date(-10), captured_at: date(-20), verified: true, elapsed_seconds: 1, ...over })
   const response = await get()
   expect((await response.json()).items[0]).toMatchObject({ scheduled: { outcome: 'captured' }, drill: null })
+})
+
+it('preserves the check time but returns unknown once independent watch evidence is older than 15 minutes', async () => {
+  const checked_at = date(-16)
+  await put('alpha.watch', watch({ checked_at }))
+  const response = await get()
+  expect(response.status).toBe(200)
+  expect((await response.json()).items[0]).toMatchObject({
+    scheduled: { state: 'uncovered' }, watch: { checked_at, status: 'unknown' },
+  })
+})
+
+it('preserves a timely stale verdict from independent evidence', async () => {
+  const checked_at = date(-14)
+  await put('alpha.watch', watch({ checked_at, status: 'stale' }))
+  const response = await get()
+  expect((await response.json()).items[0].watch).toEqual({ checked_at, status: 'stale' })
+})
+
+it.each([
+  ['foreign source', { source: 'foreign' }],
+  ['foreign binding', { binding_sha256: null }],
+  ['future time', { checked_at: new Date(Date.now() + 60_000).toISOString() }],
+  ['invalid timestamp', { checked_at: 'yesterday' }],
+  ['unsupported status', { status: 'success' }],
+  ['unexpected key', { artifact_path: '/private/file' }],
+])('rejects independent watch evidence with %s', async (_case, override) => {
+  await put('alpha.watch', watch(override))
+  const response = await get()
+  expect((await response.json()).items[0].watch).toBeNull()
+})
+
+it('treats absent and linked independent reports as unavailable', async () => {
+  expect((await (await get()).json()).items[0].watch).toBeNull()
+  const path = join(root, 'valid-watch.json')
+  await writeFile(path, JSON.stringify(watch()))
+  await symlink(path, join(reportDir, 'alpha.watch.json'))
+  expect((await (await get()).json()).items[0].watch).toBeNull()
 })

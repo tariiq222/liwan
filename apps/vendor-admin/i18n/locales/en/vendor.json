@@ -464,6 +464,14 @@
       "source": "Source",
       "control": "Control plane database",
       "scheduled": "Scheduled backups",
+      "watch": "Independent monitoring",
+      "noWatch": "No monitoring report available",
+      "watchState": {
+        "fresh": "Recent backup observed",
+        "stale": "Backup age exceeds the watch threshold",
+        "unknown": "Monitoring result unknown",
+        "uncovered": "Source outside monitoring coverage"
+      },
       "manual": "Manual backups",
       "drill": "Latest restore drill",
       "checkedAt": "Status checked at",

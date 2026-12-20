@@ -23,7 +23,11 @@ const scheduledSchema = z.strictObject({
   storage: backupStorageSchema.nullable(),
   rpo_breached: z.boolean().nullable(),
 })
-const evidence = { scheduled: scheduledSchema, drill: drillSchema.nullable() }
+export const backupWatchSchema = z.strictObject({
+  checked_at: time,
+  status: z.enum(['fresh', 'stale', 'unknown', 'uncovered']),
+})
+const evidence = { scheduled: scheduledSchema, drill: drillSchema.nullable(), watch: backupWatchSchema.nullable() }
 const workspaceSchema = z.strictObject({
   tenant_id: z.uuid(),
   tenant_name: z.string(),

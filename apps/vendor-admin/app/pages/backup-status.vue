@@ -19,7 +19,7 @@ const { data, pending, error, refresh } = await useAsyncData(
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / BACKUP_STATUS_PAGE_SIZE)))
 const checkedAt = computed(() => data.value?.checked_at ?? '')
 type TenantRow = BackupStatus['items'][number]
-type Row = Pick<TenantRow, 'scheduled' | 'drill'> & {
+type Row = Pick<TenantRow, 'scheduled' | 'drill' | 'watch'> & {
   id: string; label: string; to?: { path: string; query: { tab: string } }; manual?: TenantRow['manual']
 }
 const rows = computed<Row[]>(() => {
@@ -28,14 +28,14 @@ const rows = computed<Row[]>(() => {
     id: item.tenant_id,
     label: item.tenant_name,
     to: { path: item.customer_id ? `/customers/${item.customer_id}` : `/tenants/${item.tenant_id}`, query: { tab: 'operations' } },
-    scheduled: item.scheduled, drill: item.drill, manual: item.manual,
+    scheduled: item.scheduled, drill: item.drill, watch: item.watch, manual: item.manual,
   }))
   return data.value.control ? [{ id: 'control-plane', label: t('vendor.backupStatus.control'), ...data.value.control }, ...workspaces] : workspaces
 })
-const sections = ['scheduled', 'manual', 'drill'] as const
+const sections = ['scheduled', 'watch', 'manual', 'drill'] as const
 const columns = computed<TableColumn<Row>[]>(() => [
   { id: 'source', header: t('vendor.backupStatus.source') },
-  ...sections.map(id => ({ id, header: t(`vendor.backupStatus.${id}`), meta: { class: { td: 'align-top whitespace-normal min-w-40' } } })),
+  ...sections.map(id => ({ id, header: t(`vendor.backupStatus.${id}`), meta: { class: { td: 'align-top whitespace-normal min-w-36' } } })),
 ])
 function goToPage(next: number) {
   return router.replace({ path: '/backup-status', query: next > 1 ? { page: next } : {} })
@@ -60,7 +60,7 @@ function goToPage(next: number) {
         <span v-else class="font-medium">{{ original.label }}</span>
       </template>
       <template v-for="section in sections" :key="section" #[`${section}-cell`]="{ row: { original } }">
-        <VendorBackupEvidence :section="section" :checked-at="checkedAt" :scheduled="original.scheduled" :manual="original.manual" :drill="original.drill" />
+        <VendorBackupEvidence :section="section" :checked-at="checkedAt" :scheduled="original.scheduled" :manual="original.manual" :drill="original.drill" :watch="original.watch" />
       </template>
       <template #mobile-row="{ row }">
         <NuxtLink v-if="row.to" :to="row.to" class="font-medium text-primary hover:underline"><bdi>{{ row.label }}</bdi></NuxtLink>
@@ -68,7 +68,7 @@ function goToPage(next: number) {
         <dl class="mt-2 space-y-2">
           <div v-for="section in sections" :key="section" class="space-y-1">
             <dt class="text-sm font-medium text-muted">{{ t(`vendor.backupStatus.${section}`) }}</dt>
-            <dd><VendorBackupEvidence :section="section" :checked-at="checkedAt" :scheduled="row.scheduled" :manual="row.manual" :drill="row.drill" /></dd>
+            <dd><VendorBackupEvidence :section="section" :checked-at="checkedAt" :scheduled="row.scheduled" :manual="row.manual" :drill="row.drill" :watch="row.watch" /></dd>
           </div>
         </dl>
       </template>

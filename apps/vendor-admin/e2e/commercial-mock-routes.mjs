@@ -182,10 +182,12 @@ function backupStatus(includeControl) {
     control: includeControl ? {
       scheduled: { ...uncovered, state: 'reported', reported_at: checked_at, captured_at: '2026-12-20T09:40:00.000Z', outcome: 'captured', daily: 'ok', prune: 'ok', storage: 'offsite', rpo_breached: false },
       drill: null,
+      watch: { checked_at: '2026-12-20T09:57:00.000Z', status: 'fresh' },
     } : null,
     items: [{
       tenant_id: '00000000-0000-4000-8000-0000000000ba', tenant_name: 'مساحة النسخ التجريبية', customer_id: null,
       scheduled: uncovered,
+      watch: { checked_at: '2026-12-20T09:58:00.000Z', status: 'uncovered' },
       drill: { finished_at: '2026-12-19T09:00:00.000Z', captured_at: '2026-12-19T08:00:00.000Z', elapsed_seconds: 35, verified: false },
       manual: { backup_id: '00000000-0000-4000-8000-0000000000bb', created_at: '2026-12-19T08:00:00.000Z' },
     }],
