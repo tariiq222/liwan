@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { ProjectEvm } from '@liwan/contracts'
-import { formatEvmMoney, formatIndex, indexBadgeTone, indexTone } from './evm'
+import { formatEvmMoney, formatIndex, indexBadgeTone, indexBandKey, indexTone } from './evm'
 
 // CPI and SPI as headline tiles (colour bands), then the amounts and the forecasts. A null figure reads "not enough data".
 const props = defineProps<{ evm: ProjectEvm }>()
 const { t, locale } = useI18n()
 const unknown = computed(() => t('projects.evm.notEnough'))
-const money = (value: number | null) => value === null || !props.evm.currency ? unknown.value : formatEvmMoney(value, props.evm.currency)
+const money = (value: number | null) => value === null || !props.evm.currency ? unknown.value : formatEvmMoney(value, props.evm.currency, locale.value)
 const rows = computed(() => [
   ['bac', props.evm.bac], ['pv', props.evm.pv], ['ev', props.evm.ev], ['ac', props.evm.ac], ['sv', props.evm.sv], ['cv', props.evm.cv],
   ['eac', props.evm.eac], ['etc', props.evm.etc], ['vac', props.evm.vac], ['tcpi', props.evm.tcpi],
@@ -30,7 +30,7 @@ const isIndex = (key: string) => key === 'tcpi'
         :data-testid="`evm-${key}`"
         :data-band="indexTone(value)"
       >
-        <SharedStatusBadge v-if="value !== null" class="mt-1 w-fit" size="sm" :tone="indexBadgeTone(value)" :label="t(`projects.evm.bands.${indexTone(value)}`)" />
+        <SharedStatusBadge v-if="value !== null" class="mt-1 w-fit" size="sm" :tone="indexBadgeTone(value)" :label="t(indexBandKey(key, value)!)" />
       </SharedMetricTile>
     </div>
     <SharedRecordSection variant="panel" data-testid="evm-figures">

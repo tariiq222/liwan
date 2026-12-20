@@ -99,9 +99,9 @@ function updatedAt(value: string | null | undefined) {
             <SharedStatusBadge v-bind="projectBadge(row.project.status)" data-testid="project-status" />
           </div>
           <dl class="grid grid-cols-2 gap-3 text-xs">
-            <div><dt class="text-muted">{{ t('projects.dashboard.recentProgress') }}</dt><dd dir="ltr" class="tabular-nums">{{ formatNullablePercent(row.progress, t('projects.dashboard.unavailable')) }}</dd></div>
+            <div><dt class="text-muted">{{ t('projects.dashboard.recentProgress') }}</dt><dd class="tabular-nums"><bdi dir="ltr">{{ formatNullablePercent(row.progress, t('projects.dashboard.unavailable')) }}</bdi></dd></div>
             <div v-if="(row.overdue_task_count ?? 0) > 0"><dt class="text-muted">{{ t('projects.dashboard.attention.overdueTasks') }}</dt><dd class="font-medium tabular-nums text-error">{{ row.overdue_task_count }}</dd></div>
-            <div><dt class="text-muted">{{ t('projects.dashboard.recentUpdated') }}</dt><dd><time v-if="row.updated_at" :datetime="row.updated_at" dir="ltr">{{ updatedAt(row.updated_at) }}</time><span v-else>{{ updatedAt(row.updated_at) }}</span></dd></div>
+            <div><dt class="text-muted">{{ t('projects.dashboard.recentUpdated') }}</dt><dd class="tabular-nums"><time v-if="row.updated_at" :datetime="row.updated_at" dir="ltr">{{ updatedAt(row.updated_at) }}</time><span v-else>{{ updatedAt(row.updated_at) }}</span></dd></div>
           </dl>
         </div>
       </template>

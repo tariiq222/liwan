@@ -1453,7 +1453,7 @@
         },
         "firstResponse": {
           "title": "First response time",
-          "description": "How long customers waited for the first agent reply",
+          "description": "How long customers waited for the first agent reply — Green: fast · Amber: moderate · Red: slow",
           "empty": "No first responses in this period",
           "series": "Conversations",
           "buckets": {

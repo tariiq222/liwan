@@ -175,33 +175,92 @@ const donutCenterLabel = computed(() => {
 const donutCenterFontSize = computed(() => {
   const length = (donut.value?.centerLabel ?? '').replace(/[\u2066-\u2069\u200e\u200f]/g, '').trim().length
   if (length >= 8) return fontSize.value === 'large' ? '16px' : '15px'
-  if (length >= 5) return fontSize.value === 'large' ? '22px' : '20px'
+  if (length >= 6) return fontSize.value === 'large' ? '22px' : '20px'
   return fontSize.value === 'large' ? '28px' : '26px'
 })
+interface NiceAxisScale {
+  ceiling: number
+  step: number
+  ticks: number[]
+}
+function niceAxis(maxValue: number, targetTicks = 4, options?: { integerOnly?: boolean }): NiceAxisScale {
+  if (!Number.isFinite(maxValue) || maxValue <= 0) {
+    return { ceiling: 1, step: 1, ticks: [0, 1] }
+  }
+  const intervals = Math.max(1, targetTicks)
+  const rawStep = maxValue / intervals
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep))
+  const fraction = rawStep / magnitude
+  const niceFraction = fraction <= 1
+    ? 1
+    : fraction <= 2
+      ? 2
+      : fraction <= 2.5 && (!options?.integerOnly || Number.isInteger(2.5 * magnitude))
+        ? 2.5
+        : fraction <= 5
+          ? 5
+          : 10
+  let step = niceFraction * magnitude
+  if (options?.integerOnly && step < 1) step = 1
+  const count = Math.max(1, Math.ceil(maxValue / step - 1e-9))
+  const ceiling = Number((count * step).toPrecision(12))
+  const ticks = Array.from({ length: count + 1 }, (_, index) => Number((index * step).toPrecision(12)))
+  return { ceiling, step, ticks }
+}
 const line = computed<DashboardLineChart | null>(() => props.chart.kind === 'line' ? props.chart : null)
 const lineKey = computed(() => line.value?.series.key ?? '')
 const lineColor = computed(() => chartColors.value[0]!)
 type LineRow = Record<string, number | undefined> & { x: number }
 // One data set for the container: the line's points carry the series key, each marker row carries its own key.
 // In RTL, X values are negated (and line points reversed to stay ascending) so time progresses right-to-left.
+// When multiple markers share an X day, apply a small symmetric horizontal offset (<= 0.45 day) so they sit
+// side by side without colliding while Math.round(Math.abs(x)) still resolves to the exact true date in tooltips.
 const lineRows = computed<LineRow[]>(() => {
   if (!line.value) return []
   const sign = isRtl.value ? -1 : 1
   const points = isRtl.value ? [...line.value.data].reverse() : line.value.data
+  const markerGroups = new Map<number, number[]>()
+  line.value.markers.forEach((marker, index) => {
+    const group = markerGroups.get(marker.x) ?? []
+    group.push(index)
+    markerGroups.set(marker.x, group)
+  })
   return [
     ...points.map(point => ({ x: point.x * sign, [line.value!.series.key]: point.y })),
-    ...line.value.markers.map(marker => ({ x: marker.x * sign, [marker.key]: marker.y })),
+    ...line.value.markers.map((marker, index) => {
+      const group = markerGroups.get(marker.x) ?? [index]
+      let offset = 0
+      if (group.length > 1) {
+        const slot = group.indexOf(index)
+        const halfSpan = (group.length - 1) / 2
+        const maxOffset = Math.min(0.4, 0.45 / halfSpan)
+        offset = (slot - halfSpan) * (maxOffset * 2)
+      }
+      return { x: (marker.x + offset) * sign, [marker.key]: marker.y }
+    }),
   ]
 })
 const lineXDomain = computed<[number, number]>(() => {
   const xs = lineRows.value.map(row => row.x)
   return [Math.min(...xs), Math.max(...xs)]
 })
-// The plot spans zero, the highest value and, for a net refund, the lowest (negative) marker, each with 8% headroom.
-const lineYDomain = computed<[number, number]>(() => {
+// The plot spans zero, the highest value and, for a net refund, the lowest (negative) marker, on clean nice ticks.
+const lineYScale = computed<{ domain: [number, number]; ticks: number[] }>(() => {
   const values = lineRows.value.flatMap(row => Object.entries(row).filter(([key]) => key !== 'x').map(([, value]) => value ?? 0))
-  return [Math.min(0, ...values) * 1.08, Math.max(1, ...values) * 1.08]
+  const minVal = Math.min(0, ...values)
+  const maxVal = Math.max(0, ...values)
+  if (minVal < 0) {
+    const { step } = niceAxis(maxVal - minVal, 4)
+    const minIndex = Math.floor(minVal / step + 1e-9)
+    const maxIndex = Math.ceil(maxVal / step - 1e-9)
+    const ticks = Array.from({ length: maxIndex - minIndex + 1 }, (_, i) => Number(((minIndex + i) * step).toPrecision(12)))
+    return { domain: [ticks[0]!, ticks.at(-1)!], ticks }
+  }
+  const { ceiling, ticks } = niceAxis(maxVal, 4)
+  return { domain: [0, ceiling], ticks }
 })
+const lineYDomain = computed<[number, number]>(() => lineYScale.value.domain)
+const lineYTickValues = computed<number[]>(() => lineYScale.value.ticks)
 const dayFormatter = computed(() => new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric', timeZone: 'UTC' }))
 const compactFormatter = computed(() => new Intl.NumberFormat(locale.value, { notation: 'compact', maximumFractionDigits: 1 }))
 const barPlotRef = ref<HTMLElement | null>(null)
@@ -243,8 +302,22 @@ const chartDuration = computed(() => prefersReducedMotion.value || barData.value
 const numberFormatter = computed(() => new Intl.NumberFormat(locale.value))
 const decimalFormatter = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }))
 const formatNumber = (value: number) => numberFormatter.value.format(value)
-const percentFormatter = computed(() => new Intl.NumberFormat(locale.value, { style: 'percent', maximumFractionDigits: 1 }))
-const formatPercent = (value: number) => percentFormatter.value.format(value / 100)
+const percentFormatter = computed(() => new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }))
+const formatPercent = (value: number) => percentFormatter.value.format(value / 100).replace(/٪/g, '%')
+const effectiveBarContainerWidth = computed(() =>
+  barPlotWidth.value > 0 ? barPlotWidth.value : (isNarrowViewport.value ? 320 : 600),
+)
+const isNarrowBarPlot = computed(() => effectiveBarContainerWidth.value < 480)
+const isBarHorizontallyScrollable = computed(() =>
+  bars.value?.orientation === 'vertical'
+  && plotData.value.length * (bars.value?.series.length ?? 0) > 24
+  && effectiveBarContainerWidth.value < 520,
+)
+const barScrollPlotWidth = computed(() => {
+  if (!isBarHorizontallyScrollable.value || !bars.value) return 0
+  const perCategory = Math.max(26, bars.value.series.length * 10)
+  return Math.max(Math.round(effectiveBarContainerWidth.value), plotData.value.length * perCategory)
+})
 const barNumericValues = computed(() => {
   if (!bars.value) return []
   return bars.value.data.flatMap(item =>
@@ -259,25 +332,31 @@ const barDataMax = computed(() => {
 const barHasFractionalValues = computed(() =>
   bars.value?.valueFormat !== 'percent' && barNumericValues.value.some(value => !Number.isInteger(value)),
 )
+const barValueAxis = computed<NiceAxisScale>(() => {
+  if (!bars.value) return { ceiling: 1, step: 1, ticks: [0, 1] }
+  if (bars.value.valueFormat === 'percent') {
+    const max = Math.max(100, barDataMax.value)
+    return niceAxis(max, isNarrowBarPlot.value ? 4 : 5)
+  }
+  const targetTicks = bars.value.orientation === 'horizontal' && isNarrowBarPlot.value ? 3 : 5
+  return niceAxis(barDataMax.value, targetTicks, { integerOnly: !barHasFractionalValues.value })
+})
 const barXDomain = computed<[number, number] | undefined>(() => {
   if (!bars.value) return undefined
   if (bars.value.orientation === 'horizontal') {
-    const max = bars.value.maxValue ?? 100
-    return mirrorValues.value ? [-max, 0] : [0, max]
+    const ceiling = barValueAxis.value.ceiling
+    return mirrorValues.value ? [-ceiling, 0] : [0, ceiling]
   }
   return [0, Math.max(barData.value.length - 1, 0)]
 })
 const barYDomain = computed<[number, number | undefined]>(() => {
   if (bars.value?.orientation === 'horizontal') return [0, Math.max(barData.value.length - 1, 0)]
-  const max = barHasFractionalValues.value ? Math.max(barDataMax.value, 0.01) : Math.max(1, barDataMax.value)
-  return [0, max * 1.1]
+  return [0, barValueAxis.value.ceiling]
 })
 const barValueTickValues = computed<number[] | undefined>(() => {
-  if (!bars.value || bars.value.valueFormat === 'percent' || barHasFractionalValues.value) return undefined
-  if (barDataMax.value > 4) return undefined
-  const maxInteger = Math.max(1, Math.ceil(barDataMax.value))
-  const ticks = Array.from({ length: maxInteger + 1 }, (_, index) => index)
-  return mirrorValues.value ? ticks.map(value => -value).reverse() : ticks
+  if (!bars.value) return undefined
+  const ticks = barValueAxis.value.ticks
+  return mirrorValues.value ? ticks.map(value => (value === 0 ? 0 : -value)).reverse() : ticks
 })
 const valueTick = (value: number | Date) => {
   const number = Math.abs(Number(value))
@@ -285,7 +364,10 @@ const valueTick = (value: number | Date) => {
   if (barHasFractionalValues.value) return decimalFormatter.value.format(number)
   return Number.isInteger(number) ? formatNumber(number) : ''
 }
-const usableBarWidth = computed(() => Math.max(200, (barPlotWidth.value || (isNarrowViewport.value ? 320 : 600)) - 48))
+const usableBarWidth = computed(() => {
+  const baseWidth = isBarHorizontallyScrollable.value ? barScrollPlotWidth.value : effectiveBarContainerWidth.value
+  return Math.max(200, baseWidth - 48)
+})
 const barTickValues = computed(() => {
   const total = plotData.value.length
   if (bars.value?.orientation === 'horizontal' || total <= 8) {
@@ -423,8 +505,8 @@ watch([mode, fontSize], () => { void nextTick(readTokens) }, { flush: 'post' })
             :stroke-width="2"
             :duration="0"
           />
-          <VisAxis type="x" :num-ticks="5" :tick-format="(day: number) => dayFormatter.format(Math.abs(day) * 86_400_000)" :grid-line="false" :domain-line="false" :duration="0" />
-          <VisAxis type="y" :position="axisSide" :num-ticks="4" :tick-format="(value: number) => compactFormatter.format(value)" :grid-line="true" :domain-line="false" :tick-line="false" :duration="0" />
+          <VisAxis type="x" :num-ticks="5" :tick-format="(day: number) => dayFormatter.format(Math.round(Math.abs(day)) * 86_400_000)" :grid-line="false" :domain-line="false" :duration="0" />
+          <VisAxis type="y" :position="axisSide" :tick-values="lineYTickValues" :tick-format="(value: number) => compactFormatter.format(value)" :grid-line="true" :domain-line="false" :tick-line="false" :duration="0" />
           <VisCrosshair :x="(row: LineRow) => row.x" :y="(row: LineRow) => row[lineKey]" :color="lineColor" :template="lineTooltip" />
           <VisTooltip :triggers="lineTooltipTriggers" />
         </VisXYContainer>
@@ -435,8 +517,13 @@ watch([mode, fontSize], () => { void nextTick(readTokens) }, { flush: 'post' })
           <span class="min-w-0 truncate">{{ line.series.label }}</span>
           <bdi dir="ltr" class="shrink-0 tabular-nums text-highlighted">{{ line.seriesDisplay }}</bdi>
         </li>
-        <li v-for="marker in line.markers" :key="marker.key" class="chart-donut-legend-item">
-          <span class="chart-donut-legend-swatch" :style="{ backgroundColor: toneColor(marker.tone) }" aria-hidden="true" />
+        <li v-for="(marker, markerIndex) in line.markers" :key="marker.key" class="chart-donut-legend-item">
+          <span
+            class="chart-donut-legend-swatch"
+            :class="markerIndex % 2 === 1 ? 'rounded-none rotate-45' : undefined"
+            :style="{ backgroundColor: toneColor(marker.tone), borderRadius: markerIndex % 2 === 1 ? '0px' : undefined }"
+            aria-hidden="true"
+          />
           <span class="min-w-0 truncate">{{ marker.label }}</span>
           <bdi dir="ltr" class="shrink-0 tabular-nums text-highlighted">{{ marker.display }}</bdi>
         </li>
@@ -488,35 +575,51 @@ watch([mode, fontSize], () => { void nextTick(readTokens) }, { flush: 'post' })
       :style="{ '--vis-axis-tick-label-font-size': `var(--project-type-caption, ${fontSize === 'large' ? '16px' : '12px'})` }"
     >
       <div class="chart-bar-stack min-h-0 min-w-0" :class="bars.orientation === 'horizontal' ? 'overflow-y-auto' : undefined">
-        <div ref="barPlotRef" class="chart-bar-plot w-full" dir="ltr" :style="{ height: `${barPlotHeight}px`, '--chart-motion-duration': `${chartDuration}ms` }">
-          <VisXYContainer
-            :key="`${motionEpoch}-${isRtl}`"
-            :data="plotData"
-            :height="barPlotHeight"
-            :duration="chartDuration"
-            :x-domain="barXDomain"
-            :y-domain="barYDomain"
-            :padding="barPadding"
-            :prevent-empty-domain="true"
-            class="w-full"
+        <div
+          ref="barPlotRef"
+          class="w-full min-w-0"
+          :class="isBarHorizontallyScrollable ? 'overflow-x-auto' : undefined"
+          :dir="isBarHorizontallyScrollable ? (isRtl ? 'rtl' : 'ltr') : undefined"
+        >
+          <div
+            class="chart-bar-plot"
+            :class="isBarHorizontallyScrollable ? undefined : 'w-full'"
+            dir="ltr"
+            :style="{
+              height: `${barPlotHeight}px`,
+              width: isBarHorizontallyScrollable ? `${barScrollPlotWidth}px` : undefined,
+              '--chart-motion-duration': `${chartDuration}ms`,
+            }"
           >
-            <VisGroupedBar
-              :x="barX"
-              :y="plottedSeriesIndices.map(originalIndex => (datum: { values: Record<string, number | null> }, rowIndex: number) => barY(datum, rowIndex, originalIndex))"
-              :orientation="bars.orientation"
-              :rounded-corners="6"
-              :group-padding="0.16"
-              :bar-padding="0.12"
-              :bar-min-height="0"
+            <VisXYContainer
+              :key="`${motionEpoch}-${isRtl}`"
+              :data="plotData"
+              :height="barPlotHeight"
               :duration="chartDuration"
-              :color="(datum: { tone?: ChartTone }, plottedIndex: number) => barColor(datum, plottedSeriesIndices[plottedIndex] ?? plottedIndex)"
-            />
-            <VisAxis v-if="bars.orientation === 'horizontal'" type="x" position="top" :tick-values="barValueTickValues" :tick-format="valueTick" :grid-line="true" :domain-line="false" :tick-line="false" :duration="chartDuration" />
-            <VisAxis v-else type="x" :tick-values="barTickValues" :tick-format="barTick" :tick-text-angle="0" :tick-text-fit-mode="'wrap'" :tick-text-width="barTickWidth" :tick-text-separator="[' · ', ' ']" :tick-text-hide-overlapping="plotData.length > 8" :grid-line="false" :domain-line="false" :duration="chartDuration" />
-            <VisAxis v-if="bars.orientation === 'horizontal'" type="y" :position="axisSide" :tick-values="barTickValues" :tick-format="barTick" :tick-text-fit-mode="'wrap'" :tick-text-width="220" :tick-text-separator="[' · ', ' ']" :grid-line="false" :domain-line="false" :tick-line="false" :duration="chartDuration" />
-            <VisAxis v-else type="y" :position="axisSide" :tick-values="barValueTickValues" :tick-format="valueTick" :grid-line="true" :domain-line="false" :tick-line="false" :duration="chartDuration" />
-            <VisTooltip :triggers="barTooltipTriggers" />
-          </VisXYContainer>
+              :x-domain="barXDomain"
+              :y-domain="barYDomain"
+              :padding="barPadding"
+              :prevent-empty-domain="true"
+              class="w-full"
+            >
+              <VisGroupedBar
+                :x="barX"
+                :y="plottedSeriesIndices.map(originalIndex => (datum: { values: Record<string, number | null> }, rowIndex: number) => barY(datum, rowIndex, originalIndex))"
+                :orientation="bars.orientation"
+                :rounded-corners="6"
+                :group-padding="0.16"
+                :bar-padding="0.12"
+                :bar-min-height="0"
+                :duration="chartDuration"
+                :color="(datum: { tone?: ChartTone }, plottedIndex: number) => barColor(datum, plottedSeriesIndices[plottedIndex] ?? plottedIndex)"
+              />
+              <VisAxis v-if="bars.orientation === 'horizontal'" type="x" position="top" :tick-values="barValueTickValues" :tick-format="valueTick" :grid-line="true" :domain-line="false" :tick-line="false" :duration="chartDuration" />
+              <VisAxis v-else type="x" :tick-values="barTickValues" :tick-format="barTick" :tick-text-angle="0" :tick-text-fit-mode="'wrap'" :tick-text-width="barTickWidth" :tick-text-separator="[' · ', ' ']" :tick-text-hide-overlapping="plotData.length > 8" :grid-line="false" :domain-line="false" :duration="chartDuration" />
+              <VisAxis v-if="bars.orientation === 'horizontal'" type="y" :position="axisSide" :tick-values="barTickValues" :tick-format="barTick" :tick-text-fit-mode="'wrap'" :tick-text-width="220" :tick-text-separator="[' · ', ' ']" :grid-line="false" :domain-line="false" :tick-line="false" :duration="chartDuration" />
+              <VisAxis v-else type="y" :position="axisSide" :tick-values="barValueTickValues" :tick-format="valueTick" :grid-line="true" :domain-line="false" :tick-line="false" :duration="chartDuration" />
+              <VisTooltip :triggers="barTooltipTriggers" />
+            </VisXYContainer>
+          </div>
         </div>
         <ChartLegendContent v-if="bars.series.length > 1" :config="chartConfig" vertical-align="bottom" class="chart-bar-legend w-full flex-wrap gap-x-4 gap-y-1 px-2 text-xs" />
       </div>

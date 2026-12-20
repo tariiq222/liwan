@@ -115,4 +115,27 @@ describe('SharedMetricTile', () => {
     const html = await render({ value: '1,250 SAR', valueDir: 'ltr' })
     expect(html).toMatch(/<p class="[^"]*w-fit max-w-full justify-self-start[^"]*" dir="ltr">\s*1,250 SAR/)
   })
+
+  it('keeps an exact sm:h-8 header row and sm:size-8 icon box even without an icon or with appTile', async () => {
+    const withAppTile = await render({ density: 'compact' })
+    expect(withAppTile).toContain('sm:h-8')
+    expect(withAppTile).not.toContain('sm:min-h-8')
+    expect(withAppTile).toContain('sm:size-8')
+    expect(withAppTile).toContain('liwan-app-tile liwan-app-tile-md !size-8')
+
+    const noIcon = await render({ density: 'compact', icon: undefined })
+    expect(noIcon).toContain('sm:h-8')
+    expect(noIcon).toContain('sm:size-8')
+  })
+
+  it('applies semantic hintTone colours and defaults to text-muted', async () => {
+    const muted = await render({ density: 'compact', hint: 'Stable' })
+    expect(muted).toContain('text-muted')
+    const good = await render({ density: 'compact', hint: '+12%', hintTone: 'success' })
+    expect(good).toContain('text-status-success-foreground')
+    const bad = await render({ density: 'compact', hint: '-8%', hintTone: 'danger' })
+    expect(bad).toContain('text-status-danger-foreground')
+    const warn = await render({ hint: 'Watch', hintTone: 'warning' })
+    expect(warn).toContain('text-status-warning-foreground')
+  })
 })

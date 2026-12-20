@@ -15,10 +15,10 @@ describe('the report tiles', () => {
     const tiles = salesReportTiles(summary, t, 'en')
     expect(tiles.map(tile => tile.id)).toEqual(['confirmedOrders', 'confirmedTotal', 'quotations', 'cancelled'])
     expect(tiles[0]!.value).toBe(3)
-    expect(tiles[1]!.value).toMatch(/345/)
-    expect(tiles[1]!.value).toMatch(/SAR/)
-    expect(tiles[1]!.hint).toContain('300')
+    expect(tiles[1]!.value).toBe('345.00 SAR')
+    expect(tiles[1]!.hint).toContain('300.00 SAR')
     expect(tiles[2]!.value).toBe(1)
+    expect(salesReportTiles(summary, t, 'ar')[1]!.value).toBe('345.00 ر.س')
   })
 
   it('warn only when something was cancelled', () => {

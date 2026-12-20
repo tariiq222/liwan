@@ -4,12 +4,19 @@ import type { DashboardLineChart } from '@/utils/projectChartData'
 import type { StateTone } from '@/composables/taskState'
 
 export type IndexTone = 'neutral' | 'success' | 'warning' | 'danger'
+export type EvmIndexKind = 'spi' | 'cpi'
 
 /** CPI and SPI bands: below 0.9 is a problem, 0.9 to just under 1 needs attention, 1 or more is on plan; null says nothing. */
 export function indexTone(value: number | null): IndexTone {
   if (value === null) return 'neutral'
   if (value < 0.9) return 'danger'
   return value < 1 ? 'warning' : 'success'
+}
+
+/** Translation key for the SPI (schedule) or CPI (cost) band badge; null when the index has no value. */
+export function indexBandKey(kind: EvmIndexKind, value: number | null): string | null {
+  const tone = indexTone(value)
+  return tone === 'neutral' ? null : `projects.evm.bands.${kind}.${tone}`
 }
 
 const BADGE_TONE: Record<IndexTone, StateTone> = { neutral: 'neutral', success: 'success', warning: 'warning', danger: 'destructive' }
@@ -23,7 +30,8 @@ export function formatIndex(value: number | null, unknown: string, locale = 'en'
 /** An EVM monetary amount with thousands separators and typographic minus (`−`) for negative variances. */
 export function formatEvmMoney(
   value: number,
-  currency: { symbol: string; decimal_places: number } | null | undefined,
+  currency: { name?: string; symbol: string; decimal_places: number } | null | undefined,
+  locale?: string,
 ): string {
   const places = Math.max(currency?.decimal_places ?? 2, 0)
   const formatted = new Intl.NumberFormat('en-US', {
@@ -31,7 +39,9 @@ export function formatEvmMoney(
     maximumFractionDigits: places,
   }).format(Math.abs(value))
   const signed = value < 0 ? `\u2212${formatted}` : formatted
-  return currency?.symbol ? `${signed} ${currency.symbol}` : signed
+  const isSar = currency?.name?.trim().toUpperCase() === 'SAR' || currency?.symbol === 'ر.س' || currency?.symbol === 'ر.س.'
+  const unit = isSar ? (locale?.startsWith('en') ? 'SAR' : 'ر.س') : currency?.symbol
+  return unit ? `${signed} ${unit}` : signed
 }
 
 /** Whole days since the epoch for an ISO calendar date, so the time axis is linear and free of time zones. */

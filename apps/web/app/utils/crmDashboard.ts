@@ -1,11 +1,13 @@
 import type { CrmDashboard } from '@liwan/contracts'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
-import { CRM_LIST_PATH, formatPrice } from './crmOpportunity'
+import { CRM_LIST_PATH } from './crmOpportunity'
 
 type Translate = (key: string, named?: Record<string, unknown>) => string
 
+const DASHBOARD_MONEY = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
 function formatDashboardMoney(value: number, currency?: string | null): string {
-  const formatted = formatPrice(value)
+  const formatted = DASHBOARD_MONEY.format(Number.isFinite(value) ? value : 0)
   return currency ? `${formatted} ${currency}` : formatted
 }
 

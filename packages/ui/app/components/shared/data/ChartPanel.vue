@@ -63,7 +63,7 @@ const height = computed(() => CHART_HEIGHT[props.size])
       <SaduLoader />
     </div>
     <p v-else-if="props.empty" class="flex items-center justify-center text-center text-sm text-muted" :style="{ minHeight: height }">{{ emptyLine }}</p>
-    <div v-else ref="chartHost" class="min-w-0" :style="{ minHeight: props.defer ? height : undefined }">
+    <div v-else ref="chartHost" class="min-w-0" :style="{ minHeight: !activated ? height : undefined }">
       <slot v-if="activated" :height="height" />
     </div>
   </UCard>

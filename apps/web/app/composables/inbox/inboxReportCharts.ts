@@ -2,7 +2,7 @@ import type {
   InboxCostCategoryRow, InboxCostPoint, InboxCostReport, InboxFirstResponseBuckets, InboxPricingType, InboxReportBreakdownRow, InboxReportGranularity,
   InboxReportMetrics, InboxReportPoint, InboxTemplateAnalyticsPoint,
 } from '@liwan/contracts'
-import type { KpiTile, KpiTone } from '@liwan/ui/app/utils/kpiTile'
+import type { KpiHintTone, KpiTile, KpiTone } from '@liwan/ui/app/utils/kpiTile'
 import type { ReportBarChart as DashboardBarChart, ReportBarDatum as DashboardBarDatum, ReportDatum as ChartDatum, ReportDonutChart as DashboardDonutChart } from './inboxChartTypes'
 
 // Pure mappers from the report wire shapes to the existing DashboardChart kinds (donut and bar) and the KPI strip. They
@@ -67,12 +67,19 @@ export function changeTone(change: Change | null, higherIsBetter: boolean): KpiT
   return (change.direction === 'up') === higherIsBetter ? 'success' : 'danger'
 }
 
+/** Semantic colour for a directional delta hint: `'success'` when favorable, `'danger'` when unfavorable. */
+export function changeHintTone(change: Change | null, higherIsBetter: boolean): KpiHintTone | undefined {
+  if (!change || change.direction === 'flat') return undefined
+  return (change.direction === 'up') === higherIsBetter ? 'success' : 'danger'
+}
+
 function changeHint(change: Change | null, t: Translate, locale?: string): string {
   if (!change) return t('inbox.reports.change.none')
   if (change.direction === 'flat') return t('inbox.reports.change.flat')
-  if (change.ratio === null) return t('inbox.reports.change.new')
+  if (change.ratio === null) return `↑ ${t('inbox.reports.change.new')}`
   const value = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(change.ratio)
-  return t(`inbox.reports.change.${change.direction}`, { value })
+  const arrow = change.direction === 'up' ? '↑' : '↓'
+  return `${arrow} ${t(`inbox.reports.change.${change.direction}`, { value })}`
 }
 
 // ---------------------------------------------------------------- KPI strip
@@ -85,28 +92,39 @@ export function durationUnits(t: Translate): DurationUnits {
 export function overviewTiles(totals: InboxReportMetrics, previous: InboxReportMetrics, t: Translate, locale?: string, templatesTo?: string): KpiTile[] {
   const count = new Intl.NumberFormat(locale)
   const units = durationUnits(t)
-  const hint = (current: number | null, before: number | null) => changeHint(changeOf(current, before), t, locale)
+  const hintProps = (current: number | null, before: number | null, higherIsBetter?: boolean) => {
+    const change = changeOf(current, before)
+    const hintTone = higherIsBetter === undefined ? undefined : changeHintTone(change, higherIsBetter)
+    return { hint: changeHint(change, t, locale), ...(hintTone ? { hintTone } : {}) }
+  }
   const tone = (current: number | null, before: number | null, higherIsBetter: boolean) => changeTone(changeOf(current, before), higherIsBetter)
   const failures = totals.templates_failed
+  const messagesIn = count.format(totals.messages_in)
+  const messagesOut = count.format(totals.messages_out)
+  // The strip sets its figures left-to-right; in Arabic the title reads "واردة / صادرة" (RTL), so isolate the pair RTL
+  // with each number isolated LTR so inbound stays on the right under "واردة" and outbound on the left under "صادرة".
+  const messagesValue = locale?.startsWith('ar')
+    ? `\u2067\u2066${messagesIn}\u2069 / \u2066${messagesOut}\u2069\u2069`
+    : `${messagesIn} / ${messagesOut}`
   return [
-    { id: 'opened', icon: 'i-lucide-message-circle-plus', label: t('inbox.reports.kpi.opened'), value: count.format(totals.conversations_opened), hint: hint(totals.conversations_opened, previous.conversations_opened) },
-    { id: 'resolved', icon: 'i-lucide-circle-check', label: t('inbox.reports.kpi.resolved'), value: count.format(totals.conversations_resolved), hint: hint(totals.conversations_resolved, previous.conversations_resolved), tone: tone(totals.conversations_resolved, previous.conversations_resolved, true) },
-    { id: 'first-response', icon: 'i-lucide-timer', label: t('inbox.reports.kpi.firstResponse'), value: formatDuration(totals.first_response.average_seconds, units, locale), hint: hint(totals.first_response.average_seconds, previous.first_response.average_seconds), tone: tone(totals.first_response.average_seconds, previous.first_response.average_seconds, false) },
-    { id: 'resolution', icon: 'i-lucide-hourglass', label: t('inbox.reports.kpi.resolution'), value: formatDuration(totals.resolution.average_seconds, units, locale), hint: hint(totals.resolution.average_seconds, previous.resolution.average_seconds), tone: tone(totals.resolution.average_seconds, previous.resolution.average_seconds, false) },
+    { id: 'opened', icon: 'i-lucide-message-circle-plus', label: t('inbox.reports.kpi.opened'), value: count.format(totals.conversations_opened), ...hintProps(totals.conversations_opened, previous.conversations_opened) },
+    { id: 'resolved', icon: 'i-lucide-circle-check', label: t('inbox.reports.kpi.resolved'), value: count.format(totals.conversations_resolved), ...hintProps(totals.conversations_resolved, previous.conversations_resolved, true), tone: tone(totals.conversations_resolved, previous.conversations_resolved, true) },
+    { id: 'first-response', icon: 'i-lucide-timer', label: t('inbox.reports.kpi.firstResponse'), value: formatDuration(totals.first_response.average_seconds, units, locale), ...hintProps(totals.first_response.average_seconds, previous.first_response.average_seconds, false), tone: tone(totals.first_response.average_seconds, previous.first_response.average_seconds, false) },
+    { id: 'resolution', icon: 'i-lucide-hourglass', label: t('inbox.reports.kpi.resolution'), value: formatDuration(totals.resolution.average_seconds, units, locale), ...hintProps(totals.resolution.average_seconds, previous.resolution.average_seconds, false), tone: tone(totals.resolution.average_seconds, previous.resolution.average_seconds, false) },
     {
       id: 'csat', icon: 'i-lucide-smile', label: t('inbox.reports.kpi.csat'), value: formatRatio(totals.csat.score, locale),
-      hint: hint(totals.csat.score, previous.csat.score), tone: tone(totals.csat.score, previous.csat.score, true),
+      ...hintProps(totals.csat.score, previous.csat.score, true), tone: tone(totals.csat.score, previous.csat.score, true),
       ...(totals.csat.score === null ? {} : { progress: Math.round(totals.csat.score * 100) }),
     },
-    { id: 'automated', icon: 'i-lucide-bot', label: t('inbox.reports.kpi.automated'), value: formatRatio(totals.automated_share, locale), hint: hint(totals.automated_share, previous.automated_share) },
+    { id: 'automated', icon: 'i-lucide-bot', label: t('inbox.reports.kpi.automated'), value: formatRatio(totals.automated_share, locale), ...hintProps(totals.automated_share, previous.automated_share) },
     {
       id: 'messages', icon: 'i-lucide-messages-square', label: t('inbox.reports.kpi.messages'),
-      value: `${count.format(totals.messages_in)} / ${count.format(totals.messages_out)}`,
-      hint: hint(totals.messages_in + totals.messages_out, previous.messages_in + previous.messages_out),
+      value: messagesValue,
+      ...hintProps(totals.messages_in + totals.messages_out, previous.messages_in + previous.messages_out),
     },
     {
       id: 'template-failures', icon: 'i-lucide-triangle-alert', label: t('inbox.reports.kpi.templateFailures'), value: count.format(failures),
-      hint: hint(failures, previous.templates_failed), ...(failures > 0 ? { tone: 'danger' as const } : {}), ...(templatesTo ? { to: templatesTo } : {}),
+      ...hintProps(failures, previous.templates_failed, false), ...(failures > 0 ? { tone: 'danger' as const } : {}), ...(templatesTo ? { to: templatesTo } : {}),
     },
   ]
 }
@@ -135,7 +153,7 @@ export function volumeChart(series: readonly InboxReportPoint[], granularity: In
 export const hasVolume = (series: readonly InboxReportPoint[]) => series.some(point => point.messages_in + point.messages_out + point.messages_automated > 0)
 
 const BUCKETS = ['under_5m', 'under_15m', 'under_1h', 'under_4h', 'under_24h', 'over_24h'] as const
-const BUCKET_TONE = { under_5m: 'success', under_15m: 'success', under_1h: 'info', under_4h: 'warning', under_24h: 'warning', over_24h: 'danger' } as const
+const BUCKET_TONE = { under_5m: 'success', under_15m: 'success', under_1h: 'warning', under_4h: 'warning', under_24h: 'danger', over_24h: 'danger' } as const
 
 /** The six waiting-time buckets of the first agent reply, the slow ones in warm tones. */
 export function firstResponseChart(buckets: InboxFirstResponseBuckets, bucketLabelOf: (bucket: (typeof BUCKETS)[number]) => string, seriesLabel: string): DashboardBarChart {

@@ -1,5 +1,6 @@
 import type { FinanceReportLine } from '@liwan/contracts'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
+import { formatCurrency } from '../../../utils/formatCurrency'
 import type { LoadedReport } from './reportConfig'
 import { misValue } from './reportRows'
 import { sideTone } from '../budgets/budgetFigures'
@@ -11,17 +12,14 @@ type Tile = (id: string, value: number, currency: string, icon: NonNullable<KpiT
 
 const OVER_90 = ['days_91_120', 'days_over_120'] as const
 
-function currencyFormat(currency: string): Intl.NumberFormatOptions {
-  return { style: 'currency', currency, currencyDisplay: 'code' }
-}
-
 /**
  * The tiles above a report. Every figure is a total the server sent with the report (or the sum of two of them), never added up
  * from a paged list. A partner statement in several currencies has no single total, and the general ledger sends none: no tiles.
  */
-export function reportKpiTiles(report: LoadedReport, t: Translate, n: FormatNumber): KpiTile[] {
+export function reportKpiTiles(report: LoadedReport, t: Translate, n: FormatNumber, locale = 'en'): KpiTile[] {
+  const money = (value: number, currency: string) => formatCurrency(value, currency, locale)
   const tile: Tile = (id, value, currency, icon, tone = 'neutral') =>
-    ({ id, label: t(`financeReports.kpi.${id}`), value: n(value, currencyFormat(currency)), icon, tone })
+    ({ id, label: t(`financeReports.kpi.${id}`), value: money(value, currency), icon, tone })
   switch (report.slug) {
     case 'trial-balance': {
       const { totals } = report.data
@@ -92,7 +90,7 @@ export function reportKpiTiles(report: LoadedReport, t: Translate, n: FormatNumb
       const { totals, currency } = report.data
       const side = (id: 'debit' | 'credit', icon: NonNullable<KpiTile['icon']>): KpiTile => ({
         ...tile(`budget${id === 'debit' ? 'Debit' : 'Credit'}`, totals[id].actual, currency, icon, sideTone(id, totals[id])),
-        hint: t('financeReports.kpi.budgetOf', { amount: n(totals[id].budget, currencyFormat(currency)) }),
+        hint: t('financeReports.kpi.budgetOf', { amount: money(totals[id].budget, currency) }),
       })
       return [side('debit', 'i-lucide-arrow-down-left'), side('credit', 'i-lucide-arrow-up-right'), tile('budgetNet', totals.net.actual, currency, 'i-lucide-scale')]
     }

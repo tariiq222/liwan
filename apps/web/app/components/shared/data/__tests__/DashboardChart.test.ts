@@ -33,18 +33,13 @@ function loadProductionBarTooltip() {
   }) as (raw: unknown) => Record<string, unknown> | undefined
 }
 
-function loadProductionLineYDomain(rows: Array<Record<string, number | null>>) {
-  const ast = ts.createSourceFile('DashboardChart.ts', script, ts.ScriptTarget.Latest, true)
-  const declaration = ast.statements.find(statement =>
-    ts.isVariableStatement(statement) && statement.declarationList.declarations.some(item => ts.isIdentifier(item.name) && item.name.text === 'lineYDomain'),
+function loadProductionLineYScale(rows: Array<Record<string, number | null>>) {
+  return evalProduction<{ domain: [number, number]; ticks: number[] }>(
+    ['niceAxis', 'lineYScale', 'lineYDomain', 'lineYTickValues'],
+    'const lineRows = { value: rows }',
+    '{ domain: lineYDomain.value, ticks: lineYTickValues.value }',
+    { rows },
   )
-  if (!declaration) throw new Error('DashboardChart lineYDomain was not found')
-
-  const code = ts.transpileModule(`const lineRows = { value: rows }\n${declaration.getText(ast)}`, {
-    compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 },
-  }).outputText
-
-  return new Function('computed', 'rows', `${code}; return lineYDomain.value`)(computed, rows) as [number, number]
 }
 
 // Vue probes `then` to detect a promise and `__isScriptSetup` to decide
@@ -143,22 +138,27 @@ describe('DashboardChart production tooltip behavior', () => {
   })
 })
 
-describe('DashboardChart line plot domain', () => {
-  it('starts at zero for non-negative values and keeps headroom above the highest', () => {
-    const [low, high] = loadProductionLineYDomain([{ x: 1, planned: 0 }, { x: 2, planned: 100, earned: 40 }])
-    expect(low).toBe(0)
-    expect(high).toBeCloseTo(108)
+describe('DashboardChart line plot domain and nice ticks', () => {
+  it('uses clean nice ceilings and gridline-aligned ticks for non-negative values', () => {
+    const evm = loadProductionLineYScale([{ x: 1, planned: 0 }, { x: 2, planned: 120000, earned: 40000 }])
+    expect(evm.domain).toEqual([0, 150000])
+    expect(evm.ticks).toEqual([0, 50000, 100000, 150000])
+
+    const small = loadProductionLineYScale([{ x: 1, planned: 0 }, { x: 2, planned: 100, earned: 40 }])
+    expect(small.domain).toEqual([0, 100])
+    expect(small.ticks).toEqual([0, 25, 50, 75, 100])
   })
 
-  it('reaches below zero so a negative marker (a net refund) stays inside the plot', () => {
-    const [low, high] = loadProductionLineYDomain([{ x: 1, planned: 50 }, { x: 2, actual: -200 }])
-    expect(low).toBeCloseTo(-216)
-    expect(high).toBeCloseTo(54)
+  it('reaches below zero on clean step ticks so a negative marker (a net refund) stays inside the plot', () => {
+    const refund = loadProductionLineYScale([{ x: 1, planned: 50 }, { x: 2, actual: -200 }])
+    expect(refund.domain).toEqual([-200, 100])
+    expect(refund.ticks).toEqual([-200, -100, 0, 100])
   })
 
   it('never collapses to an empty domain when every value is zero', () => {
-    const [low, high] = loadProductionLineYDomain([{ x: 1, planned: 0 }])
-    expect([low, high]).toEqual([0, 1.08])
+    const empty = loadProductionLineYScale([{ x: 1, planned: 0 }])
+    expect(empty.domain).toEqual([0, 1])
+    expect(empty.ticks).toEqual([0, 1])
   })
 })
 
@@ -236,22 +236,28 @@ describe('DashboardChart RTL bar ordering, ticks, decimals, and headroom', () =>
     expect(ltrMulti).toEqual([0, 1])
   })
 
-  it('formats fractional ticks on decimal charts and restricts small integer count charts to integer ticks with headroom', () => {
+  it('computes clean nice ceilings and explicit gridline-aligned ticks for fractional, integer, horizontal, and percent bar charts', () => {
+    const barAxisSymbols = [
+      'niceAxis', 'decimalFormatter', 'numberFormatter', 'formatNumber', 'percentFormatter', 'formatPercent',
+      'effectiveBarContainerWidth', 'isNarrowBarPlot', 'barNumericValues', 'barDataMax', 'barHasFractionalValues',
+      'barValueAxis', 'barXDomain', 'barYDomain', 'barValueTickValues', 'valueTick',
+    ]
+
     const fractionalChart = {
       kind: 'bar',
       orientation: 'vertical',
       series: [{ key: 'cost', label: 'Cost' }],
-      data: [{ name: '01/12', values: { cost: 0.75 } }, { name: '02/12', values: { cost: 1.9 } }],
+      data: [{ name: '01/12', values: { cost: 0.75 } }, { name: '02/12', values: { cost: 2.05 } }],
     }
     const fractional = evalProduction<{ yDomain: [number, number]; tickValues: number[] | undefined; halfTick: string }>(
-      ['decimalFormatter', 'numberFormatter', 'formatNumber', 'percentFormatter', 'formatPercent', 'barNumericValues', 'barDataMax', 'barHasFractionalValues', 'barYDomain', 'barValueTickValues', 'valueTick'],
-      'const locale = { value: "en-US" }; const mirrorValues = { value: false }; const barData = { value: chart.data }; const bars = { value: chart }',
+      barAxisSymbols,
+      'const locale = { value: "en-US" }; const mirrorValues = { value: false }; const barData = { value: chart.data }; const bars = { value: chart }; const barPlotWidth = { value: 600 }; const isNarrowViewport = { value: false }',
       '{ yDomain: barYDomain.value, tickValues: barValueTickValues.value, halfTick: valueTick(0.5) }',
       { chart: fractionalChart },
     )
     expect(fractional.halfTick).toBe('0.5')
-    expect(fractional.tickValues).toBeUndefined()
-    expect(fractional.yDomain[1]).toBeCloseTo(2.09)
+    expect(fractional.yDomain).toEqual([0, 2.5])
+    expect(fractional.tickValues).toEqual([0, 0.5, 1, 1.5, 2, 2.5])
 
     const smallCountChart = {
       kind: 'bar',
@@ -260,20 +266,108 @@ describe('DashboardChart RTL bar ordering, ticks, decimals, and headroom', () =>
       data: [{ name: '0-25%', values: { count: 1 } }, { name: '26-50%', values: { count: 0 } }],
     }
     const smallCount = evalProduction<{ yDomain: [number, number]; tickValues: number[] | undefined }>(
-      ['barNumericValues', 'barDataMax', 'barHasFractionalValues', 'barYDomain', 'barValueTickValues'],
-      'const mirrorValues = { value: false }; const barData = { value: chart.data }; const bars = { value: chart }',
+      barAxisSymbols,
+      'const locale = { value: "ar" }; const mirrorValues = { value: false }; const barData = { value: chart.data }; const bars = { value: chart }; const barPlotWidth = { value: 600 }; const isNarrowViewport = { value: false }',
       '{ yDomain: barYDomain.value, tickValues: barValueTickValues.value }',
       { chart: smallCountChart },
     )
+    expect(smallCount.yDomain).toEqual([0, 1])
     expect(smallCount.tickValues).toEqual([0, 1])
-    expect(smallCount.yDomain[1]).toBeCloseTo(1.1)
+
+    const deptChart = {
+      kind: 'bar',
+      orientation: 'horizontal',
+      series: [{ key: 'resolved', label: 'Resolved' }],
+      data: [{ name: 'Support', values: { resolved: 215 } }],
+    }
+    const deptNarrowRtl = evalProduction<{ xDomain: [number, number]; tickValues: number[] | undefined }>(
+      barAxisSymbols,
+      'const locale = { value: "ar" }; const mirrorValues = { value: true }; const barData = { value: chart.data }; const bars = { value: chart }; const barPlotWidth = { value: 340 }; const isNarrowViewport = { value: true }',
+      '{ xDomain: barXDomain.value, tickValues: barValueTickValues.value }',
+      { chart: deptChart },
+    )
+    expect(deptNarrowRtl.xDomain).toEqual([-300, 0])
+    expect(deptNarrowRtl.tickValues).toEqual([-300, -200, -100, 0])
+
+    const pricingChart = {
+      kind: 'bar',
+      orientation: 'horizontal',
+      series: [{ key: 'volume', label: 'Volume' }],
+      data: [{ name: 'Service', values: { volume: 2618 } }],
+    }
+    const pricing = evalProduction<{ xDomain: [number, number]; tickValues: number[] | undefined }>(
+      barAxisSymbols,
+      'const locale = { value: "ar" }; const mirrorValues = { value: false }; const barData = { value: chart.data }; const bars = { value: chart }; const barPlotWidth = { value: 600 }; const isNarrowViewport = { value: false }',
+      '{ xDomain: barXDomain.value, tickValues: barValueTickValues.value }',
+      { chart: pricingChart },
+    )
+    expect(pricing.xDomain).toEqual([0, 3000])
+    expect(pricing.tickValues).toEqual([0, 1000, 2000, 3000])
+
+    const percentChart = {
+      kind: 'bar',
+      orientation: 'horizontal',
+      valueFormat: 'percent',
+      maxValue: 100,
+      series: [{ key: 'pct', label: 'Progress' }],
+      data: [{ name: 'P1', values: { pct: 72 } }],
+    }
+    const percentDesktop = evalProduction<{ tickValues: number[] | undefined; formatted100: string; formattedFrac: string }>(
+      barAxisSymbols,
+      'const locale = { value: "ar" }; const mirrorValues = { value: false }; const barData = { value: chart.data }; const bars = { value: chart }; const barPlotWidth = { value: 600 }; const isNarrowViewport = { value: false }',
+      '{ tickValues: barValueTickValues.value, formatted100: valueTick(100), formattedFrac: formatPercent(16.7) }',
+      { chart: percentChart },
+    )
+    expect(percentDesktop.tickValues).toEqual([0, 20, 40, 60, 80, 100])
+    expect(percentDesktop.formatted100).toBe('100%')
+    expect(percentDesktop.formattedFrac).toBe('16.7%')
+
+    const percentNarrow = evalProduction<number[] | undefined>(
+      barAxisSymbols,
+      'const locale = { value: "ar" }; const mirrorValues = { value: false }; const barData = { value: chart.data }; const bars = { value: chart }; const barPlotWidth = { value: 340 }; const isNarrowViewport = { value: true }',
+      'barValueTickValues.value',
+      { chart: percentChart },
+    )
+    expect(percentNarrow).toEqual([0, 25, 50, 75, 100])
+  })
+
+  it('enables horizontal scroll on narrow screens only for dense vertical grouped bar charts (> 24 bars)', () => {
+    const scrollSymbols = ['effectiveBarContainerWidth', 'isBarHorizontallyScrollable', 'barScrollPlotWidth']
+    const thirtyDays = Array.from({ length: 30 }, (_, i) => ({ name: `${i + 1}/12` }))
+    const threeSeries = [{ key: 'a' }, { key: 'b' }, { key: 'c' }]
+
+    const denseMobile = evalProduction<{ scrollable: boolean; width: number }>(
+      scrollSymbols,
+      'const bars = { value: { orientation: "vertical", series: threeSeries } }; const plotData = { value: thirtyDays }; const barPlotWidth = { value: 320 }; const isNarrowViewport = { value: true }',
+      '{ scrollable: isBarHorizontallyScrollable.value, width: barScrollPlotWidth.value }',
+      { thirtyDays, threeSeries },
+    )
+    expect(denseMobile).toEqual({ scrollable: true, width: 900 })
+
+    const denseDesktop = evalProduction<boolean>(
+      scrollSymbols,
+      'const bars = { value: { orientation: "vertical", series: threeSeries } }; const plotData = { value: thirtyDays }; const barPlotWidth = { value: 640 }; const isNarrowViewport = { value: false }',
+      'isBarHorizontallyScrollable.value',
+      { thirtyDays, threeSeries },
+    )
+    expect(denseDesktop).toBe(false)
+
+    const sixCategories = Array.from({ length: 6 }, (_, i) => ({ name: `B${i}` }))
+    const compactMobile = evalProduction<{ scrollable: boolean; width: number }>(
+      scrollSymbols,
+      'const bars = { value: { orientation: "vertical", series: [{ key: "count" }] } }; const plotData = { value: sixCategories }; const barPlotWidth = { value: 320 }; const isNarrowViewport = { value: true }',
+      '{ scrollable: isBarHorizontallyScrollable.value, width: barScrollPlotWidth.value }',
+      { sixCategories },
+    )
+    expect(compactMobile).toEqual({ scrollable: false, width: 0 })
   })
 
   it('fits <= 8 categories without dropping ticks and steps > 8 categories at narrow widths', () => {
+    const tickSymbols = ['effectiveBarContainerWidth', 'isBarHorizontallyScrollable', 'barScrollPlotWidth', 'usableBarWidth', 'barTickValues']
     const sixBuckets = Array.from({ length: 6 }, (_, i) => ({ name: `B${i}` }))
     const sixTicks = evalProduction<number[]>(
-      ['usableBarWidth', 'barTickValues'],
-      'const isRtl = { value: true }; const bars = { value: { orientation: "vertical" } }; const plotData = { value: sixBuckets }; const barPlotWidth = { value: 320 }; const isNarrowViewport = { value: true }',
+      tickSymbols,
+      'const isRtl = { value: true }; const bars = { value: { orientation: "vertical", series: [{ key: "c" }] } }; const plotData = { value: sixBuckets }; const barPlotWidth = { value: 320 }; const isNarrowViewport = { value: true }',
       'barTickValues.value',
       { sixBuckets },
     )
@@ -281,8 +375,8 @@ describe('DashboardChart RTL bar ordering, ticks, decimals, and headroom', () =>
 
     const twelveDays = Array.from({ length: 12 }, (_, i) => ({ name: `${i + 1}/12` }))
     const narrowTicks = evalProduction<number[]>(
-      ['usableBarWidth', 'barTickValues'],
-      'const isRtl = { value: true }; const bars = { value: { orientation: "vertical" } }; const plotData = { value: twelveDays }; const barPlotWidth = { value: 320 }; const isNarrowViewport = { value: true }',
+      tickSymbols,
+      'const isRtl = { value: true }; const bars = { value: { orientation: "vertical", series: [{ key: "c" }] } }; const plotData = { value: twelveDays }; const barPlotWidth = { value: 320 }; const isNarrowViewport = { value: true }',
       'barTickValues.value',
       { twelveDays },
     )
@@ -290,8 +384,8 @@ describe('DashboardChart RTL bar ordering, ticks, decimals, and headroom', () =>
     expect(narrowTicks.at(-1)).toBe(11)
 
     const wideTicks = evalProduction<number[]>(
-      ['usableBarWidth', 'barTickValues'],
-      'const isRtl = { value: true }; const bars = { value: { orientation: "vertical" } }; const plotData = { value: twelveDays }; const barPlotWidth = { value: 640 }; const isNarrowViewport = { value: false }',
+      tickSymbols,
+      'const isRtl = { value: true }; const bars = { value: { orientation: "vertical", series: [{ key: "c" }] } }; const plotData = { value: twelveDays }; const barPlotWidth = { value: 640 }; const isNarrowViewport = { value: false }',
       'barTickValues.value',
       { twelveDays },
     )
@@ -366,28 +460,38 @@ describe('DashboardChart donut center label and EVM line RTL', () => {
     expect(currency.label).toBe('\u2066US$ 43.35\u2069')
     expect(currency.size).toBe('15px')
 
-    const medium = evalProduction<string>(
+    const sixChars = evalProduction<string>(
       ['donutCenterFontSize'],
-      'const donut = { value: { centerLabel: "1,250" } }; const fontSize = { value: "medium" }',
+      'const donut = { value: { centerLabel: "$43.35" } }; const fontSize = { value: "medium" }',
       'donutCenterFontSize.value',
     )
-    expect(medium).toBe('20px')
+    expect(sixChars).toBe('20px')
+
+    const fiveChars = evalProduction<string>(
+      ['donutCenterFontSize'],
+      'const donut = { value: { centerLabel: "71.2%" } }; const fontSize = { value: "medium" }',
+      'donutCenterFontSize.value',
+    )
+    expect(fiveChars).toBe('26px')
 
     const short = evalProduction<string>(
       ['donutCenterFontSize'],
-      'const donut = { value: { centerLabel: "84%" } }; const fontSize = { value: "medium" }',
+      'const donut = { value: { centerLabel: "2,529" } }; const fontSize = { value: "medium" }',
       'donutCenterFontSize.value',
     )
     expect(short).toBe('26px')
   })
 
-  it('mirrors line X values in RTL while keeping line points ascending', () => {
+  it('mirrors line X values in RTL, offsets colliding markers symmetrically, and matches legend diamond swatch', () => {
     const lineChart = {
       kind: 'line',
       series: { key: 'pv', label: 'PV' },
       seriesDisplay: '100',
       data: [{ x: 20000, y: 10 }, { x: 20010, y: 50 }, { x: 20020, y: 100 }],
-      markers: [{ key: 'ev', label: 'EV', display: '40', x: 20010, y: 40, tone: 'success' }],
+      markers: [
+        { key: 'ev', label: 'EV', display: '40', x: 20010, y: 40, tone: 'success' },
+        { key: 'ac', label: 'AC', display: '45', x: 20010, y: 45, tone: 'warning' },
+      ],
     }
     const rtl = evalProduction<{ rows: Array<{ x: number }>; xDomain: [number, number] }>(
       ['lineRows', 'lineXDomain'],
@@ -397,7 +501,13 @@ describe('DashboardChart donut center label and EVM line RTL', () => {
     )
     expect(rtl.xDomain).toEqual([-20020, -20000])
     expect(rtl.rows.slice(0, 3).map(r => r.x)).toEqual([-20020, -20010, -20000])
-    expect(rtl.rows[3]!.x).toBe(-20010)
+    expect(rtl.rows[3]!.x).toBeCloseTo(-20009.6)
+    expect(rtl.rows[4]!.x).toBeCloseTo(-20010.4)
+    expect(Math.round(Math.abs(rtl.rows[3]!.x))).toBe(20010)
+    expect(Math.round(Math.abs(rtl.rows[4]!.x))).toBe(20010)
+
+    const template = parse(readFileSync(filename, 'utf8'), { filename }).descriptor.template!.content
+    expect(template).toContain('rounded-none rotate-45')
   })
 })
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectEvm } from '@liwan/contracts'
-import { evmLineChart, formatEvmMoney, formatIndex, indexBadgeTone, indexTone } from '../evm'
+import { evmLineChart, formatEvmMoney, formatIndex, indexBadgeTone, indexBandKey, indexTone } from '../evm'
 
 describe('earned value presentation', () => {
   it('colours the index bands: below 0.9 danger, 0.9 to under 1 warning, 1 or more success', () => {
@@ -12,6 +12,11 @@ describe('earned value presentation', () => {
     expect(indexTone(1.4)).toBe('success')
     expect(indexTone(null)).toBe('neutral')
     expect(indexBadgeTone(0.5)).toBe('destructive')
+    expect(indexBandKey('spi', 0.85)).toBe('projects.evm.bands.spi.danger')
+    expect(indexBandKey('cpi', 0.85)).toBe('projects.evm.bands.cpi.danger')
+    expect(indexBandKey('cpi', 0.95)).toBe('projects.evm.bands.cpi.warning')
+    expect(indexBandKey('cpi', 1.05)).toBe('projects.evm.bands.cpi.success')
+    expect(indexBandKey('cpi', null)).toBeNull()
   })
 
   it('shows two decimals, and the not-enough-data label for a null index', () => {
@@ -21,8 +26,9 @@ describe('earned value presentation', () => {
   })
 
   it('formats EVM money with thousands separators and a proper minus sign', () => {
-    const sar = { symbol: 'ر.س', decimal_places: 2 }
-    expect(formatEvmMoney(120000, sar)).toBe('120,000.00 ر.س')
+    const sar = { name: 'SAR', symbol: 'ر.س', decimal_places: 2 }
+    expect(formatEvmMoney(120000, sar, 'ar')).toBe('120,000.00 ر.س')
+    expect(formatEvmMoney(120000, sar, 'en')).toBe('120,000.00 SAR')
     expect(formatEvmMoney(-18000, sar)).toBe('−18,000.00 ر.س')
     expect(formatEvmMoney(-0, sar)).toBe('0.00 ر.س')
     expect(formatEvmMoney(42000, null)).toBe('42,000.00')
