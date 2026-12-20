@@ -42,6 +42,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/queues/config` | PUT | private (Odoo) | Writes the tenant's agent ring time, wrap-up time and missed-call limit and applies them to its agents |
 | `/agents/{extension}/status` | PUT | private (Odoo) | Stores the status (`available`/`break`/`offline`) requested for an agent of the tenant and applies it |
 | `/agents/state` | GET | private (Odoo) | Answers `{"agents": [{"extension", "device_registered", "engine_state"}]}` for the tenant's active extensions, queue members and agents with a status; `engine_state` is the `mod_callcenter` agent state, or `null` for an extension that is no agent; `502` when FreeSWITCH or `cell-db` is unreachable |
+| `/internal/tenants/{tenant_id}` | DELETE | control plane (`X-Liwan-PBX-Admin-Token`) | Purges all cell-local state of a deleted tenant (`cell-db` rows & cache, SQLite sessions/queue/pending uploads, local recording files, live ESL call tracking, FreeSWITCH Sofia gateways/ACLs) without touching any other tenant; requires `?database=` matching the tenant's database (409 on mismatch), and fails closed with `403` when `PBX_ADMIN_TOKEN` is unset |
 
 ## Local IVR
 

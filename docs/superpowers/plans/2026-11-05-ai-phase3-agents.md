@@ -1,5 +1,7 @@
 # AI phase 3: agents and tools — implementation plan
 
+> Status (2026-12-19): implemented on `main` — the agent and tool registries are `ai_agent_setting.py` and `tool_registry.py` in `odoo-addons/liwan_ai`. The body below is the original plan.
+
 **Goal:** one smart conversation that routes each request to a specialist agent per application, under administrator settings that can only narrow what an agent does.
 
 **Spec:** [2026-11-04 LiwanOS AI agents](../specs/2026-11-04-liwan-ai-agents-design.md) §6.5–6.7, §6.9 (external channels, monitoring), §8a phase 3.

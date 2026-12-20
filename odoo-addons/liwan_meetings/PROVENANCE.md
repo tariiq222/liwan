@@ -22,4 +22,6 @@ Sudo exceptions (READ only):
 
 Participant comments use stock `_mail_post_access = 'read'`. There is no `message_post` sudo.
 
-The absorbed engine is a fresh-database baseline (`migrations/19.0.1.2.0/README.md`): a database that ran `cyan_meeting_minutes` is not upgraded in place.
+The absorbed engine is a fresh-database baseline: a database that ran `cyan_meeting_minutes`
+is not upgraded in place, and no migration directory carries it forward (the first one,
+`migrations/19.0.1.5.0/`, only carries LiwanOS changes).

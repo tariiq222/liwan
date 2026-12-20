@@ -1,5 +1,7 @@
 # Void an unpaid renewal invoice from the vendor console
 
+> Status note, 2026-12-19: implemented on `main` (`apps/control-plane/src/commercial/renewal-void.ts`, wired in `routes-b.ts`); the branch `cp-audit-decisions` no longer exists, so the branch pointer below is historical.
+
 > Design for plan task T44 of [the audit fixes plan](../plans/2026-11-21-vendor-console-audit-fixes.md). Status:
 > the owner took the decisions of section 5 on 2026-11-22; built in six commits on branch `cp-audit-decisions` (not merged; see the audit plan, section 5). Paths are under
 > `apps/control-plane/src/commercial/` unless noted. The study read code only; nothing was run.

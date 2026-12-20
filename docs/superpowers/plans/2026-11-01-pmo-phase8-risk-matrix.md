@@ -1,5 +1,7 @@
 # PMO phase 8: risk matrix
 
+> Status (2026-12-19): not implemented as of this date — the risk register on `main` keeps only the basic probability × impact score; no category, response strategy or residual-risk fields and no risk-categories route exist. Not dropped by any recorded decision; the body below is the original plan.
+
 Part of the [PMO PMI gaps master plan](2026-10-15-pmo-pmi-gaps-master.md). Owner decision 2026-10-29 (issue #24): phase 8 is in Launch 1. Branch `codex/pmo-risk-matrix`. No dependency, but it edits `models/project_governance.py`, so it runs after phase 3 merges and never in parallel with a change to that file.
 
 ## Goal

@@ -1,5 +1,7 @@
 # Implementation plan: HR-60 leave approval on the operations workflow engine (new bridge `liwan_hr_operations`)
 
+> Status (2026-12-19): superseded — this plan was never built as written. The `liwan_hr_operations` bridge does not exist; leave approval runs on the shared approval service `liwan_approval_service` (rank 3), which `liwan_hr` uses directly (`odoo-addons/liwan_hr/models/hr_leave.py`, `serializers/leave_approval.py`). The body below is the original plan and names architecture that was replaced.
+
 > Historical plan from 2026-10-29. See the [repository layout](../../agents/repository-layout.md) for the current ownership, HR approval routes and process lifecycle.
 
 Status: plan, 2026-10-29. Owner decision: tariiq222/liwan#165 (HR-60), comments «قرارات المالك 2026-10-29» and

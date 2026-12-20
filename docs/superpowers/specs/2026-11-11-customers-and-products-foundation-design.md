@@ -1,5 +1,7 @@
 # Customers and products foundation design
 
+> Status note, 2026-12-19: `liwan_products` and its bridge `liwan_products_account` are on `main` beside `liwan_customers`, so the line "PRs 3 to 5 of that plan and all of `liwan_products` are not built" below is historical. Evidence read on `main` at `01da8ade3`.
+
 Status: the owner approved the direction and four decisions on 2026-11-11 (section 2.1). On 2026-11-12 three further reviews found design faults and the owner set the goal that one build serves any sector through free settings, with no sector presets for now; the changes are in section 2.2, and the owner approved them on 2026-11-12. Of this design, PR 1 of the [customers plan](../plans/2026-11-12-liwan-customers.md) is on `main` since `74a8ed6b5` (2026-11-13): `liwan_customers` with its three creators. PR 2 (the directory, the settings page and customer fields) is on `main` since `969c3e66c` (2026-11-13). PRs 3 to 5 of that plan and all of `liwan_products` are not built. On 2026-11-13 the owner named the product service `liwan_products` (section 2.5); the owner decided the open points of its [implementation plan](../plans/2026-11-13-liwan-products.md) the same day (section 2.6). The evidence is a read of `main` at `b3db19af2`; no test was run and no load was measured. Section 11 lists which claims were checked in code.
 
 This file records the design. It does not change the rules in [AGENTS.md](../../../AGENTS.md). [repository-layout.md](../../agents/repository-layout.md) and `tools/arch_layers.json` change in the pull requests that build it.

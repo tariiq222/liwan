@@ -10,9 +10,9 @@ connected data, workflows, and permissions. Its breadth of ambition is
 comparable to Odoo: replace fragmented systems and subscriptions with one
 coherent platform that companies can adopt progressively, aiming to reduce
 total subscription, integration, and operating cost. PMO and HR are initial
-applications, not the full product definition. Sales, finance, purchasing,
-inventory, and other company functions are part of the broader vision, not
-claims of currently delivered functionality. See the owner-approved
+applications, not the full product definition. Sales, finance, purchasing and
+inventory are implemented on `main`; other company functions remain part of
+the broader vision, not claims of currently delivered functionality. See the owner-approved
 [product definition](../../apps/web/PRODUCT.md) dated 2026-09-30. Current delivery
 limits describe implementation stages, not permanent product exclusions.
 
@@ -26,6 +26,9 @@ complete list. Applications without an entry below: `liwan_finance` (Finance, `/
 service `liwan_payments` (online payments through the
 tenant's own gateway account, `/api/v1/payments`). The AI registries live in `liwan_api`, and each
 application declares its AI agent and tools in its own addon (see `liwan_ai` below).
+
+Unmerged branches and local lanes are not tracked here; check live state with
+`git branch --no-merged origin/main` and `npm run wt -- status`.
 
 - `odoo-addons/liwan_core` depends on `base` only. It owns the access service, the system capabilities, the
   built-in `employee`, `system_admin` and `vendor_support` roles, assignments, access audit, migration and identity
@@ -318,6 +321,45 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   the neutral commerce hooks, and the carts that become online orders of `liwan.payments.service` (checkout, pay
   link, paid and cancelled notes). Feature `inbox.catalog`; capabilities `inbox.catalog.manage` and
   `inbox.orders.manage`.
+- `odoo-addons/liwan_inventory` (Inventory, `/api/v1/inventory`, rank 4) depends on the foundation `liwan_api`,
+  the shared service `liwan_products` and stock `stock`/`sale_stock` (delivery of a sale is switched off by default).
+  It owns the inventory application over stock's engine: warehouses, locations (archive/restore), stock on hand,
+  moves, transfers/pickings (confirm, reserve, validate, cancel), adjustments and scraps; the
+  `/api/v1/inventory` routes with `inventory.enabled`, `inventory.stock.read`/`inventory.stock.manage` and
+  `inventory.settings.manage`, the `inventory_keeper` and `inventory_manager` roles, and the tenant settings
+  (`negative_stock` policy and sector presets). Pages live under `/inventory`, settings at
+  `/settings/apps/inventory`, contracts in `packages/contracts/src/inventory`. Its one elevated read is the
+  cross-branch count documented in `tools/arch_documented_sudo.json`. Its contract is
+  `odoo-addons/liwan_inventory/README.md`. Valuation and periodic stock closing belong to `liwan_inventory_finance`,
+  and sales delivery belongs to `liwan_inventory_sales` (both described below).
+- `odoo-addons/liwan_purchase` (Purchasing, `/api/v1/purchase`, rank 4) depends on `liwan_api`, `liwan_customers`,
+  `liwan_products`, `liwan_approval_service` and stock `purchase_stock`. It owns purchase orders on `purchase.order`,
+  order approval through `liwan_approval_service`, one-step receiving on confirmed orders, the bilingual order PDF
+  (`/api/v1/purchase/orders/<id>/pdf`), `purchase.enabled` (shipped inside the Finance tier in
+  `deploy/catalog/solutions/platform_v5.json` with no separate price of its own), the five `purchase.*` capabilities
+  and three built-in roles (`purchase_buyer`, `purchase_receiver`, `purchase_manager`), per-company record rules in
+  `security/purchase_rules.xml`, and tenant settings (`order_approval`, `order_threshold`, `receipt_mode`) with sector
+  presets. Pages live under `/purchase`, settings at `/settings/apps/purchase`, contracts in
+  `packages/contracts/src/purchase`. It has no `sudo()`.
+- `odoo-addons/liwan_helpdesk_crm` (bridge, rank 5, `auto_install` on `liwan_helpdesk` and `liwan_crm`) owns
+  `helpdesk.ticket.liwan_lead_id` and `GET`/`PUT`/`DELETE /api/v1/helpdesk/tickets/<id>/opportunity`; linking
+  requires the ticket write and CRM visibility of the opportunity, while unlinking needs only the ticket write.
+  It has no `sudo()`.
+- `odoo-addons/liwan_helpdesk_documents` (bridge, rank 5, `auto_install` on `liwan_documents` and
+  `liwan_helpdesk`) owns `liwan.document.helpdesk_ticket_id` and the `helpdesk.ticket` document-library context
+  (`/api/v1/documents?context_kind=helpdesk.ticket&context_id=<id>` and the
+  `/api/v1/document-contexts/helpdesk.ticket/<id>/...` routes of `liwan_document_service`); it adds no route of
+  its own and has no `sudo()`.
+- `odoo-addons/liwan_helpdesk_inbox` (bridge, rank 5, `auto_install` on `liwan_inbox` and `liwan_helpdesk`) owns
+  `helpdesk.ticket.liwan_conversation_id` and `GET`/`POST /api/v1/inbox/conversations/<id>/tickets`. One
+  conversation has one open ticket at a time (409 `open_ticket_exists`); the open-ticket count is the bridge's
+  single documented `sudo()` in `tools/arch_documented_sudo.json`.
+- `odoo-addons/liwan_helpdesk_sales` (bridge, rank 5, `auto_install` on `liwan_helpdesk` and `liwan_sales`) owns
+  `sale.order.helpdesk_ticket_id` and `GET`/`POST /api/v1/helpdesk/tickets/<id>/quotations`; quotations bill a
+  ticket in the ticket's own company and use Sales pricing, visibility and creation rules. It has no `sudo()`.
+- `odoo-addons/liwan_helpdesk_tasks` (bridge, rank 5, `auto_install` on `liwan_helpdesk` and `liwan_tasks`) owns
+  `project.task.liwan_helpdesk_ticket_id` and `GET`/`POST /api/v1/helpdesk/tickets/<id>/tasks`; the linked
+  records are personal tasks of `liwan_tasks` and a closed ticket takes no new task. It has no `sudo()`.
 - `odoo-addons/liwan_sales_crm` (bridge, rank 5, `auto_install` on `liwan_sales` and `liwan_crm`) owns the `liwan_lead_id`
   link of a quotation to an opportunity, the routes that list and create the quotations of an opportunity
   (`/api/v1/crm/opportunities/<id>/orders`), the win of the opportunity when one of its orders is confirmed (through the
@@ -359,8 +401,8 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   access rows the two privacy capabilities need on those models.
 - `packages/contracts/src/<namespace>` holds the Zod wire contracts (current namespaces: `access`, `ai`,
   `appointments`, `auth`, `chat`, `common`, `crm`, `customers`, `documents`, `finance`, `helpdesk`, `hr`,
-  `inbox`, `integrations`, `mail`, `maintenance`, `meetings`, `operations`, `payments`, `pmo`, `products`,
-  `sales`, `storage`, `tasks`, `telephony`, `tenant-export`); each has a barrel re-exported from `src/index.ts`.
+  `inbox`, `integrations`, `inventory`, `mail`, `maintenance`, `meetings`, `operations`, `payments`, `pmo`, `products`,
+  `purchase`, `sales`, `storage`, `tasks`, `telephony`, `tenant-export`); each has a barrel re-exported from `src/index.ts`.
 - `apps/web` holds Nuxt pages, components, composables, and per-pillar locale
   files. `/hr` is the shipped HR directory; `/people` is not the HR route.
   PMO components live in `app/components/pmo/{projects,tasks}`, personal-task

@@ -1,5 +1,7 @@
 # AI phase 4a: employee memory, company memory and offboarding — implementation plan
 
+> Status (2026-12-19): implemented on `main` — employee and company memory are in `apps/ai-service/src/liwan_ai_service/memory.py` and the `liwan_ai` models. The body below is the original plan.
+
 **Goal:** the assistant remembers each employee's way of working and each company's identity and tone, under the
 employee's and the administrator's control, and forgets a leaver.
 

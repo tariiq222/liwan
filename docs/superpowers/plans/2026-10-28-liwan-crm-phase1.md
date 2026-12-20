@@ -1,5 +1,7 @@
 # LiwanOS CRM phase 1 Implementation Plan
 
+> Status (2026-12-19): implemented on `main` — the `liwan_crm` addon with its bridges (`liwan_crm_inbox`, `liwan_crm_meetings`, `liwan_crm_tasks`, `liwan_sales_crm`) and the Nuxt UI under `apps/web/app/pages/crm/`. The body below is the original plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ship `liwan_crm`, a sector-flexible, tenant-configurable CRM application (file import, call

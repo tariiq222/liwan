@@ -170,6 +170,12 @@ used. With `customer_answer` `none` the mail still carries the link and the page
 `GET /api/v1/sales/orders/{id}/pdf` (`sales.read`, within the visibility) is the stock report
 `sale.action_report_saleorder`; a missing wkhtmltopdf is 503 `pdf_unavailable`.
 
+`POST /api/v1/sales/orders/{id}/share-link` (`sales.quotations.manage`, own document) returns `{path}`: the customer's
+public quotation path `/quote/<id>?access_token=<token>` ready to copy, without mailing. A draft is moved to `sent` with
+the same state and refusal rules as `/send` (404 unreadable, 403 `forbidden`, 403 `transition_forbidden` when cancelled,
+422 `quotation_expired`, 422 `invalid` on `lines` without a product line); a sent or confirmed order keeps its state,
+answer and snapshot, and no e-mail is queued.
+
 An expired quotation (stock `is_expired`: a validity date before today, state `draft` or `sent`) cannot be sent,
 accepted or confirmed. Staff extend it: reopen, change the validity date, send again.
 

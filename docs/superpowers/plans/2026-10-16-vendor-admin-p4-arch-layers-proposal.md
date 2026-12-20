@@ -1,5 +1,7 @@
 # Vendor admin phase 4: proposed `tools/arch_layers.json` edit
 
+> Status (2026-12-19): not yet applied — `tools/arch_layers.json` on `main` still carries the `vendor` page gate and the web `vendor` prefixes this proposal removes. Applying it still needs the owner's `Architecture-approved-by:` trailer.
+
 Status: proposal for the owner. Agents do not apply it: `tools/arch_policy.py --base` counts removing a commercial
 page gate as weakening, so the commit that applies it needs the `Architecture-approved-by:` trailer, added by the owner.
 

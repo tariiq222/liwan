@@ -1,5 +1,7 @@
 # Approved-leave Cancellation Implementation Plan
 
+> Status (2026-12-19): implemented on `main` — approved-leave cancellation is policy-gated in `liwan_hr`; `models/hr_leave.py` refuses direct cancellation and routes it through the policy-checked wizard. The body below is the original plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Existing authorization covers implementation; the coordinator owns integrated checks and protected delivery.
 
 **Goal:** Deliver configurable employee cancellation of approved leave, defaulting to an audited manager approval that retains native cancellation effects.

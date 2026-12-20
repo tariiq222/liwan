@@ -1,5 +1,7 @@
 # AI phase 2: settings, provider, residency consent, limits, monitoring — implementation plan
 
+> Status (2026-12-19): implemented on `main` — the tenant AI settings, residency consent, limits and monitoring are the `ai_settings`/`setting_registry` models in `odoo-addons/liwan_ai` and the AI settings page in the web app. The body below is the original plan.
+
 **Goal:** a tenant administrator controls the AI from one settings page: platform provider or the tenant's own key,
 data residency with a signed consent, retention, monthly token limit, and a short monitoring view; the server
 enforces every choice.

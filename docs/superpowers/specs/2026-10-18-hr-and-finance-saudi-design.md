@@ -1,5 +1,7 @@
 # HR and Finance applications for the Saudi market — design
 
+> Status note, 2026-12-19: "Nothing in this document is built yet" is historical. Both applications are implemented on `main`: `odoo-addons/liwan_hr/` and `odoo-addons/liwan_finance/`. The payroll phase has its own spec and its own owner approval (2026-10-19, recorded in [AGENTS.md](../../../AGENTS.md)).
+
 Status: draft for owner approval (2026-10-18). Nothing in this document is built yet.
 
 ## Intent

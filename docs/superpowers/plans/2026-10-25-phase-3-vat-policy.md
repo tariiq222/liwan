@@ -1,5 +1,7 @@
 # Phase 3 — A VAT rate the owner can change from the console
 
+> Status (2026-12-19): the mechanism was implemented in the control plane on `main`, but current behavior follows a later owner decision: the owner is not registered for VAT and the control plane issues no tax invoices, so `policies.ts` refuses `vat_exclusive` policies (`vatPolicyIssue`) and quotations carry no VAT. The 15% example in the body below is historical, not current behavior.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The owner changes the VAT rate from the vendor console; new quotations use the new rate, and every already-issued invoice keeps the rate it was issued with.

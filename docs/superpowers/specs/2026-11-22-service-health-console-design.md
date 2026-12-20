@@ -1,5 +1,7 @@
 # Service health in the vendor console
 
+> Status note, 2026-12-19: merged on `main` (`apps/control-plane/src/service-health.ts` and the vendor-console pages); the branch pointer and the "not merged" claims below are historical.
+
 > Design. Status: the owner approved building it and took the decisions of section 5 on 2026-11-22. Built on the branch `claude/gallant-gauss-gxh9lh` (seven commits, section 7); not merged, not deployed, and the host timer is installed on no server.
 > Paths are under `apps/control-plane/src/` unless noted. The study read code only; nothing was run.
 
