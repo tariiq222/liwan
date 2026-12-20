@@ -35,7 +35,7 @@ const usedKeys = (): string[] => {
 const DYNAMIC = [
   'commercial.pricing.cadence.month', 'commercial.pricing.cadence.year',
   ...['draft', 'issued', 'paid', 'void', 'credit_pending'].map(state => `commercial.invoice.statuses.${state}`),
-  ...['vendor_refund', 'duplicate_payment', 'provider_refund', 'payment_after_cancellation', 'automatic_refund', 'fulfillment_failure'].map(cause => `commercial.invoice.document.causes.${cause}`),
+  ...['vendor_refund', 'duplicate_payment', 'provider_refund', 'payment_after_cancellation', 'automatic_refund', 'fulfillment_failure', 'transfer_rejected'].map(cause => `commercial.invoice.document.causes.${cause}`),
   ...['pending', 'applied', 'refunded'].map(status => `commercial.invoice.document.noteStatuses.${status}`),
 ]
 

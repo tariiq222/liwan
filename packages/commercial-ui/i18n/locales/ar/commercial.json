@@ -68,7 +68,8 @@
           "provider_refund": "دفعة أعادها مزود الدفع",
           "payment_after_cancellation": "استرداد دفعة وصلت بعد الإلغاء",
           "automatic_refund": "دفعة معادة، لم يُسلَّم الطلب",
-          "fulfillment_failure": "استرداد، تعذّر تفعيل الاشتراك"
+          "fulfillment_failure": "استرداد، تعذّر تفعيل الاشتراك",
+          "transfer_rejected": "إلغاء دفعة لم يُؤكَّد وصولها"
         },
         "noteStatuses": {
           "pending": "الاسترداد معلّق",

@@ -1,6 +1,6 @@
 import { commercialFailure } from '@/utils/vendorCommercial'
 import { normalizeQuoteResponse, withoutDraftTerms } from '@/utils/vendorSubscriptions'
-import type { Attention, TenantDeletionRequest, TenantDeletionRun, Adjustment, BranchSummary, ClientList, Quote, SubscriptionView, UsageSnapshot, CustomerTermsRevision, Order, PaymentAttempt, VoidRenewalOutcome, CustomerInvoice, InvoiceExport, ReturnedRefundResolution } from '@liwan/commercial-contracts'
+import type { Attention, PaymentReceipt, ProcessLogList, RecordedTransferRequest, RecordedTransferResult, TransferReviewRequest, TransferReviewResult, TenantDeletionRequest, TenantDeletionRun, Adjustment, BranchSummary, ClientList, Quote, SubscriptionView, UsageSnapshot, CustomerTermsRevision, Order, PaymentAttempt, VoidRenewalOutcome, CustomerInvoice, InvoiceExport, ReturnedRefundResolution } from '@liwan/commercial-contracts'
 import type { AdminLoginChange, AdminLoginPreview, StuckRefundResult, VendorCustomer, VendorInvoice, VendorInvoiceList } from '@/utils/vendorSubscriptions'
 
 /** Typed access to the vendor customer / subscription / invoice endpoints (proxy /api/vendor/v1 → /v1). Totals and prices always come from the server. */
@@ -45,6 +45,14 @@ export function useVendorSubscriptions() {
     voidRenewalInvoice: (id: string, body: { reason: string; outcome: VoidRenewalOutcome }) => request<VendorInvoice>(`commercial/invoices/${seg(id)}/void`, { method: 'POST', body: { reason: body.reason.trim(), outcome: body.outcome } }),
     // The vendor records a bank transfer that arrived; the control plane then pays the order through its normal path.
     recordBankTransfer: (id: string, body: { reference: string; amount: number; value_date: string }) => request<unknown>(`commercial/invoices/${seg(id)}/bank-transfer`, { method: 'POST', body: { reference: body.reference.trim(), amount: body.amount, value_date: body.value_date } }),
+    /** Stores the receipt file of one invoice. The browser sends the file itself with its own type; the control plane checks the bytes and answers the same receipt for the same file. */
+    uploadReceipt: (invoiceId: string, file: File) => request<PaymentReceipt>(`commercial/invoices/${seg(invoiceId)}/receipts`, { method: 'POST', body: file, headers: { 'content-type': file.type } }),
+    /** Sales records a transfer that cites a stored receipt; the billing setting decides whether the account activates now or waits for finance. */
+    recordTransfer: (invoiceId: string, body: RecordedTransferRequest) => request<RecordedTransferResult>(`commercial/invoices/${seg(invoiceId)}/recorded-transfer`, { method: 'POST', body: { ...body, reference: body.reference.trim() } }),
+    /** Finance approves a recorded transfer or rejects it with a reason code (a fresh step-up is asked for). */
+    reviewTransfer: (invoiceId: string, body: TransferReviewRequest) => request<TransferReviewResult>(`commercial/invoices/${seg(invoiceId)}/transfer-review`, { method: 'POST', body }),
+    /** The steps of one customer's payments, newest first, 25 a page. */
+    processLog: (customerId: string, page: number) => request<ProcessLogList>(`commercial/customers/${seg(customerId)}/process-log`, { query: { page: page > 1 ? page : undefined } }),
     saveTerms: (body: unknown) => request<CustomerTermsRevision>('commercial/customer-terms', { method: 'POST', body }),
     /** Draft `terms` bodies return a preview only (never persisted, never acceptable). */
     customerQuote: async (body: Record<string, unknown>) => normalizeQuoteResponse<Quote>(await request<unknown>('commercial/customer-quotes', { method: 'POST', body })),

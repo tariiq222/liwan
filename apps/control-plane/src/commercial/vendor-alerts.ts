@@ -69,6 +69,7 @@ export type AlertEvent = keyof typeof EVENTS
 const ATTENTION_ALERT_EVENT: Partial<Record<AttentionKind, AlertEvent>> = { bank_transfer_claimed: 'bank_transfer_claimed', refund_rejected: 'refund_rejected', refund_not_sent: 'refund_not_sent', refund_unrecorded: 'refund_unrecorded', tenant_deletion_due: 'deletion_due', tenant_deletion_stuck: 'deletion_stuck' }
 const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'service_down', 'alert_failed']
 const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'service_down' | 'alert_failed'>, string> = {
+  transfer_review_pending: 'تحويل سجّلته المبيعات ينتظر مراجعة المالية',
   billing_blocked: 'الفوترة موقوفة لهذا العميل',
   free_base_blocked: 'تعذّر رجوع العميل إلى الباقة المجانية',
   renewal_failed: 'فشل تجديد الاشتراك',

@@ -3,6 +3,10 @@ import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
 import { acceptQuoteRequestSchema, orderSchema, initialOrderStates, quoteSchema, addCadence, type AcceptQuoteRequest, type Principal, type Quote } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
+import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
+import { recordInvoiceVoided } from './process-log.js'
+import { endDunning } from './renewals.js'
+import { collectsFirstPeriodSql, revertTrialCheckoutOn } from './trial-checkout.js'
 import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
 import { requireCapability } from './authorization.js'
 import { appliedPeriod } from './quotes.js'
@@ -67,10 +71,18 @@ export function isPaidFirstOrder(order: { payment_state?: string; kind?: string 
 export const cancelOrderBodySchema = z.strictObject({ reason: z.string().max(1000).default('') })
 
 const LIVE_ATTEMPT = ['created','redirected','pending','unknown']
-const cancellable = (order: Record<string, any>) => order.kind !== 'renewal' && !order.cancelled
-  && order.payment_state === 'awaiting_payment' && order.fulfillment_state === 'not_started'
+/**
+ * A renewal, and the replacement of what the customer still has, are owed: cancelling them would erase the debt. The replacement of a renewal
+ * never delivered can go. A first period returns to its trial, which the vendor's own suspension would stop; any other period is invoiced
+ * again by the next renewal run, so only the vendor may cancel it.
+ */
+function assertCancellable(order: Record<string, any>, principal: Principal) {
+  const owed = order.replaces_held || (order.kind === 'renewal' && !(order.replaces_order_id && (order.first_period || principal.kind === 'vendor')))
+  if (owed || order.cancelled || order.payment_state !== 'awaiting_payment' || order.fulfillment_state !== 'not_started') throw new CommercialHttpError('order_not_cancellable', 409)
+  if (order.replaces_order_id && order.first_period && order.vendor_suspended) throw new CommercialHttpError('subscription_suspended', 409)
+}
 
-/** Locks the customer, subscription and order in the one order every payment path uses, and re-checks scope. */
+/** Locks the customer, subscription and order in the one order every payment path uses, and re-checks scope and that no transfer of it waits for finance. */
 async function lockOrder(client: PoolClient, input: { order_id: string; principal: Principal }) {
   const { principal } = input
   const found = (await client.query('SELECT customer_id,subscription_id FROM orders WHERE id=$1', [input.order_id])).rows[0]
@@ -80,16 +92,31 @@ async function lockOrder(client: PoolClient, input: { order_id: string; principa
     || (principal.kind === 'customer' && (principal.customer_id !== found.customer_id || principal.tenant_id !== customer.tenant_id)))
     throw new CommercialHttpError('not_found', 404)
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [found.subscription_id])
-  return (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [input.order_id])).rows[0]
+  const order = (await client.query(`SELECT o.*,${replacesHeldSql('o')} AS replaces_held,${collectsFirstPeriodSql('o.id')} AS first_period,
+      (SELECT s.manual_suspension FROM subscriptions s WHERE s.id=o.subscription_id) AS vendor_suspended FROM orders o WHERE o.id=$1 FOR UPDATE OF o`, [input.order_id])).rows[0]
+  await assertNotUnderReview(client, { order_id: order.id })
+  return order
+}
+
+/** What cancelling an unpaid replacement undoes besides its order: the period it held, the read-only state its due date caused and the trial its checkout had ended. */
+async function releaseReplacement(client: PoolClient, order: Record<string, any>, invoiceIds: string[], principal: Principal) {
+  const reason = principal.actor_id === 'system:free-base-lock' ? 'free_base' : principal.kind === 'customer' ? 'customer_decision' : 'vendor_decision'
+  await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
+  for (const invoice_id of invoiceIds) await recordInvoiceVoided(client, { actor: principal.actor_id, order, invoice_id, reason })
+  const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0]
+  await endDunning(client, subscription, { actor: principal.actor_id, invoice_id: invoiceIds[0] })
+  if (order.first_period && !await revertTrialCheckoutOn(client, order as Parameters<typeof revertTrialCheckoutOn>[1], 'First period cancelled before delivery; the trial runs to its deadline'))
+    throw new CommercialHttpError('order_not_cancellable', 409)
 }
 
 async function settleCancellation(client: PoolClient, order: Record<string, any>, principal: Principal, reason: string) {
   const updated = (await client.query('UPDATE orders SET cancelled=true,automatic_refund=$2 WHERE id=$1 RETURNING *', [order.id, principal.actor_id === 'system:free-base-lock'])).rows[0]
-  await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id,order.target_revision_id])
   // Retain immutable purchase evidence while releasing unfulfilled reservations
   // and preventing dunning from collecting the canceled purchase invoice.
   const released = await client.query("UPDATE commercial_branches SET state='archived',archived_at=now() WHERE order_id=$1 AND subscription_id=$2 AND kind='extra' AND state='pending' RETURNING id", [order.id,order.subscription_id])
   const voided = await client.query("UPDATE invoices SET status='void' WHERE order_id=$1 AND status='issued' RETURNING id", [order.id])
+  if (order.replaces_order_id) await releaseReplacement(client, order, voided.rows.map(r => r.id), principal)
+  await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id,order.target_revision_id])
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
     [randomUUID(),principal.actor_id,'order.cancelled',order.id,reason,JSON.stringify({ customer_id: order.customer_id, target_revision_id: order.target_revision_id, archived_branch_ids: released.rows.map(r => r.id), void_invoice_ids: voided.rows.map(r => r.id) })])
   return orderView(updated)
@@ -108,9 +135,7 @@ export async function cancelOrder(pool: Pool, input: { order_id: string; princip
   if (reason.trim().length < 3) throw new CommercialHttpError('reason_required', 422)
   const reserved = await transaction(pool, async client => {
     const order = await lockOrder(client, input)
-    // Renewal cycles have a separate collection lifecycle and a unique period;
-    // purchase cancellation must not silently erase that cycle's obligation.
-    if (!cancellable(order)) throw new CommercialHttpError('order_not_cancellable', 409)
+    assertCancellable(order, principal)
     const attempts = (await client.query('SELECT * FROM payment_attempts WHERE order_id=$1 AND status = ANY($2::text[]) FOR UPDATE', [order.id, LIVE_ATTEMPT])).rows
     if (!attempts.length) return { done: await settleCancellation(client, order, principal, reason) }
     // Preflight every attempt before any provider or local cancellation effect.
@@ -140,7 +165,7 @@ export async function cancelOrder(pool: Pool, input: { order_id: string; princip
   }
   return transaction(pool, async client => {
     const order = await lockOrder(client, input)
-    if (!cancellable(order)) throw new CommercialHttpError('order_not_cancellable', 409)
+    assertCancellable(order, principal)
     const attempts = (await client.query('SELECT * FROM payment_attempts WHERE order_id=$1 FOR UPDATE', [order.id])).rows
     if (attempts.some(a => a.status === 'succeeded')) throw new CommercialHttpError('order_not_cancellable', 409)
     const open = attempts.filter(a => LIVE_ATTEMPT.includes(a.status))

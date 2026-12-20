@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { queueTrialPolicyRevision } from './trial-policy-order.js'
 import { voidUnpaidRenewals } from './free-base-lock.js'
+import { recordSubscriptionState } from './process-log.js'
 
 type Query = Pick<PoolClient, 'query'>
 type Subscription = {
@@ -48,6 +49,7 @@ export async function reopenTrialOn(client: PoolClient, sub: Subscription, input
   const { revisionId, periodEnd } = queued
   await client.query(`UPDATE subscriptions SET state='trialing',trial_ends_at=$2,trial_ended_at=NULL,trial_outcome=NULL,trial_paid_through=NULL,
     grace_ends_at=NULL,billing_blocked_at=NULL,renewal_at=$3,target_revision_id=$4,revision=revision+1 WHERE id=$1`, [sub.id,input.endsAt,periodEnd,revisionId])
+  if (sub.state === 'suspended') await recordSubscriptionState(client, { actor: input.actor, subscription: sub, to: 'trialing', reason: 'vendor_decision', metadata: { operator_reason: input.reason } })
   if (lapse) await client.query("UPDATE free_base_locks SET state='superseded',reason=NULL WHERE subscription_id=$1", [sub.id])
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
     [randomUUID(), input.actor, 'trial.reopened', sub.id, input.reason, JSON.stringify({

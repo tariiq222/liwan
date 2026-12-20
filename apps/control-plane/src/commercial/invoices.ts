@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { adjustmentSchema, customerCreditNoteSchema, invoiceSchema, TAX_LABELS, type Adjustment, type BankTransferClaim, type VoidBlock, type CustomerCreditNote, type CustomerInvoice, type SellerIdentity, type Invoice, type InvoiceExport, type Money, type Quote, type StuckRefund } from '@liwan/commercial-contracts'
+import { adjustmentSchema, customerCreditNoteSchema, invoiceSchema, TAX_LABELS, type Adjustment, type BankTransferClaim, type VoidBlock, type CustomerCreditNote, type CustomerInvoice, type SellerIdentity, type Invoice, type InvoiceExport, type Money, type Quote, type StuckRefund, type TransferReviewView } from '@liwan/commercial-contracts'
 import { dateOnly } from './date-only.js'
 import { billingSettings, sellerIdentityOf } from './billing-settings.js'
 import { voidStateOf } from './invoice-void-rules.js'
 import { stuckRefundViews } from './stuck-refund.js'
+import { transferReviews } from './transfer-review-read.js'
 import { refundEligibilityForInvoices, refundLockedInvoices, systemRefunds, type Refundability, type SystemRefund } from './settlements.js'
 
 export type InvoiceView = Invoice
@@ -20,7 +21,7 @@ export type InvoiceView = Invoice
 export type AutomaticRefund = { state: 'in_progress' | 'refunded_recording' | 'provider_unverified' | 'done' | 'failed'; reason: string | null; stuck: StuckRefund | null }
 /** A credit note as the vendor console sees it: the server also says whether the operator may record its refund by hand (only with no automatic refund, or one that failed with no money returned). */
 export type VendorAdjustment = Adjustment & { automatic_refund: AutomaticRefund | null; manual_record_allowed: boolean }
-export type VendorInvoiceView = InvoiceView & { customer_name: string; adjustments: VendorAdjustment[]; bank_transfer_claim: BankTransferClaim | null; refund: Refundability & { locks_subscription: boolean }
+export type VendorInvoiceView = InvoiceView & { customer_name: string; adjustments: VendorAdjustment[]; bank_transfer_claim: BankTransferClaim | null; transfer_review: TransferReviewView | null; refund: Refundability & { locks_subscription: boolean }
   /** The void action of an unpaid renewal invoice: whether it can run now, and why not when it applies but is blocked (both false/null when it does not apply). */
   voidable: boolean; void_block: VoidBlock | null }
 export type VendorInvoiceSummary = { outstanding: Money[] }
@@ -67,7 +68,7 @@ export function invoiceDueDays(env: Record<string, string | undefined> = process
 
 export async function issueInvoiceFromQuote(
   client: PoolClient,
-  { order, quote, dueDays = invoiceDueDays() }: { order: { id: string; customer_id: string; subscription_id: string; kind: string }; quote: Quote; dueDays?: number },
+  { order, quote, dueDays = invoiceDueDays(), dueAt }: { order: { id: string; customer_id: string; subscription_id: string; kind: string }; quote: Quote; dueDays?: number; dueAt?: Date },
 ): Promise<InvoiceView | null> {
   if (quote.due_now.minor === 0) return null
   const now = quote.lines.filter(l => l.timing === 'now')
@@ -84,10 +85,10 @@ export async function issueInvoiceFromQuote(
   const ins = await client.query(
     `INSERT INTO invoices(id, customer_id, subscription_id, order_id, kind, status, currency, exponent,
        subtotal_minor, tax_minor, total_minor, period_start, period_end, due_at, seller)
-     VALUES($1,$2,$3,$4,$5,'issued',$6,$7,$8,$9,$10,$11,$12, now() + make_interval(days => $13), $14) RETURNING *`,
+     VALUES($1,$2,$3,$4,$5,'issued',$6,$7,$8,$9,$10,$11,$12, COALESCE($15::timestamptz, now() + make_interval(days => $13)), $14) RETURNING *`,
     // The seller identity is copied onto the invoice now: the settings row only holds the current one, and an issued invoice never changes.
     [id, order.customer_id, order.subscription_id, order.id, kind, currency, exponent, subtotal, tax, total, periodStart, periodEnd, dueDays,
-      seller ? JSON.stringify(seller) : null],
+      seller ? JSON.stringify(seller) : null, dueAt ?? null],
   )
   const lines: any[] = []
   for (let i = 0; i < now.length; i++) {
@@ -119,7 +120,8 @@ async function hydrate(pool: Q, rows: any[]): Promise<InvoiceView[]> {
   if (!rows.length) return []
   const ids = rows.map(r => r.id)
   const ls = (await pool.query('SELECT * FROM invoice_lines WHERE invoice_id = ANY($1::uuid[])', [ids])).rows
-  return rows.map(r => invoiceView(r, ls.filter(l => l.invoice_id === r.id)))
+  const due = new Map((await pool.query('SELECT invoice_id,due_at FROM invoice_due_extensions WHERE invoice_id = ANY($1::uuid[])', [ids])).rows.map(r => [r.invoice_id, r.due_at]))
+  return rows.map(r => invoiceView({ ...r, due_at: due.get(r.id) ?? r.due_at }, ls.filter(l => l.invoice_id === r.id)))
 }
 
 type InvoiceFilter = { customer_id?: string; status?: string; limit?: number; offset?: number }
@@ -199,12 +201,13 @@ async function hydrateVendor(pool: Q, rows: any[]): Promise<VendorInvoiceView[]>
   // One batched query for the page rather than three per invoice (B: performance).
   const eligibility = await refundEligibilityForInvoices(pool, rows.map(r => r.id))
   const locking = await refundLockedInvoices(pool, rows.map(r => r.id), ['refunded', 'pending'])
-  const claims = rows.length ? (await pool.query('SELECT invoice_id,value_date::text AS value_date,sender_reference,claimed_at FROM bank_transfer_claims WHERE invoice_id = ANY($1::uuid[])', [rows.map(r => r.id)])).rows : []
+  const claims = rows.length ? (await pool.query('SELECT invoice_id,value_date::text AS value_date,sender_reference,claimed_at FROM bank_transfer_claims WHERE receipt_id IS NULL AND invoice_id = ANY($1::uuid[])', [rows.map(r => r.id)])).rows : []
+  const reviews = await transferReviews(pool, rows.map(r => r.id))
   const automatic = await systemRefunds(pool, notes.map(n => n.id))
   const stuck = await stuckRefundViews(pool, notes, automatic)
   // Only an unpaid renewal invoice can offer the void; every other row skips the reads.
   const voids = await Promise.all(rows.map(r => r.kind === 'renewal' && r.status === 'issued' ? voidStateOf(pool, r.id) : { voidable: false, void_block: null }))
-  return views.map((v, i) => ({ ...v, ...voids[i]!, customer_name: rows[i].customer_name as string, bank_transfer_claim: claimView(claims.find(c => c.invoice_id === v.id)), adjustments: notes.filter(n => n.invoice_id === v.id).map(n => vendorAdjustmentView(n, automatic.get(n.id), stuck.get(n.id))),
+  return views.map((v, i) => ({ ...v, ...voids[i]!, customer_name: rows[i].customer_name as string, bank_transfer_claim: claimView(claims.find(c => c.invoice_id === v.id)), transfer_review: reviews.get(v.id) ?? null, adjustments: notes.filter(n => n.invoice_id === v.id).map(n => vendorAdjustmentView(n, automatic.get(n.id), stuck.get(n.id))),
     refund: { ...(eligibility.get(rows[i].id) ?? { refundable: false, first_payment: false, until: null, window_days: 0 }), locks_subscription: locking.has(rows[i].id) } }))
 }
 

@@ -34,7 +34,7 @@ const CHECKS: { code: string; sql: string }[] = [
   { code: 'no_payment_after_due', sql: `NOT EXISTS (SELECT 1 FROM payment_attempts a JOIN orders o ON o.id=a.order_id WHERE o.customer_id=$1 AND a.status='succeeded'
       AND (a.succeeded_at > $4::timestamptz OR (a.kind='bank_transfer' AND a.created_at > $4::timestamptz)) AND o.payment_state <> 'refunded')` },
   // A transfer the customer says it made and the operator has not recorded or rejected yet: money may be in the bank for an invoice that is still issued.
-  { code: 'no_transfer_pending', sql: `NOT EXISTS (SELECT 1 FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE i.customer_id=$1 AND i.status='issued')` },
+  { code: 'no_transfer_pending', sql: `NOT EXISTS (SELECT 1 FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE i.customer_id=$1 AND (i.status='issued' OR k.receipt_id IS NOT NULL))` },
   { code: 'no_charging_renewal', sql: `NOT EXISTS (SELECT 1 FROM renewals r JOIN orders o ON o.id=r.order_id WHERE o.customer_id=$1 AND r.status='charging')` },
   { code: 'no_unfulfilled_order', sql: `NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id=$1 AND NOT o.cancelled AND o.payment_state='paid'
       AND o.fulfillment_state IN ('queued','applying','failed','needs_intervention'))` },

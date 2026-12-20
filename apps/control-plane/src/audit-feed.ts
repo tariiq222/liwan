@@ -38,7 +38,7 @@ function filters(query: AuditListQuery): { where: string; params: unknown[] } {
   if (query.q) conditions.push(bind(`(a.action ILIKE $N OR a.actor ILIKE $N OR a.subject ILIKE $N OR a.reason ILIKE $N OR a.subject IN (${NAMED_SUBJECTS}) OR a.actor IN (${NAMED_ACCOUNTS}))`, contains(query.q)))
   if (query.actor) conditions.push(bind(`(a.actor ILIKE $N OR a.actor IN (${NAMED_ACCOUNTS}))`, contains(query.actor)))
   if (query.action) conditions.push(bind(`(a.action = $N OR starts_with(a.action, $N || '.'))`, query.action))
-  if (query.customer_id) conditions.push(bind(`(a.subject IN (${CUSTOMER_SUBJECTS}) OR a.metadata->>'customer_id' = $N::text)`, query.customer_id))
+  if (query.customer_id) conditions.push(bind(`(a.subject IN (${CUSTOMER_SUBJECTS}) OR a.metadata->>'customer_id' = $N::text OR a.customer_id::text = $N::text)`, query.customer_id))
   if (query.from) conditions.push(bind(`a.created_at >= ($N::text)::date::timestamp AT TIME ZONE '${BUSINESS_TIME_ZONE}'`, query.from))
   if (query.to) conditions.push(bind(`a.created_at < (($N::text)::date + 1)::timestamp AT TIME ZONE '${BUSINESS_TIME_ZONE}'`, query.to))
   return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params }
@@ -46,11 +46,17 @@ function filters(query: AuditListQuery): { where: string; params: unknown[] } {
 
 type Resolved = { kind: AuditSubjectKind; name: string | null; customer_id: string | null; tenant_id: string | null; invoice_id: string | null }
 
+/** The display name of each `account:<id>` actor that still exists. */
+export async function actorNames(pool: Pick<Pool, 'query'>, actors: string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(actors.map(value => ACCOUNT.exec(value)?.[1]).filter((id): id is string => Boolean(id)))]
+  const accounts = ids.length ? (await pool.query('SELECT id::text AS id, display_name FROM vendor_accounts WHERE id = ANY($1::bigint[])', [ids])).rows : []
+  return new Map(accounts.map(row => [`account:${row.id}`, row.display_name]))
+}
+
 // A lead is shown by its id only: its name and company are personal data that vendor.audit.read does not grant reading.
 async function resolveSubjects(pool: Pool, subjects: string[], actors: string[]) {
   const ids = [...new Set(subjects.filter(subject => UUID.test(subject)))]
-  const accountIds = [...new Set([...subjects, ...actors].map(value => ACCOUNT.exec(value)?.[1]).filter((id): id is string => Boolean(id)))]
-  const [records, accounts] = await Promise.all([
+  const [records, accountNames] = await Promise.all([
     ids.length ? pool.query(`SELECT 'customer' AS kind, c.id::text AS ref, c.name, c.id AS customer_id, c.tenant_id, NULL::uuid AS invoice_id FROM customers c WHERE c.id = ANY($1::uuid[])
       UNION ALL SELECT 'tenant', t.id::text, t.name, c.id, t.id, NULL::uuid FROM tenants t LEFT JOIN customers c ON c.tenant_id = t.id WHERE t.id = ANY($1::uuid[])
       UNION ALL SELECT 'order', o.id::text, c.name, c.id, c.tenant_id, NULL::uuid FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = ANY($1::uuid[])
@@ -63,9 +69,8 @@ async function resolveSubjects(pool: Pool, subjects: string[], actors: string[])
       UNION ALL SELECT 'plan', id::text, name, NULL::uuid, NULL::uuid, NULL::uuid FROM plan_revisions WHERE id = ANY($1::uuid[])
       UNION ALL SELECT 'bundle', id::text, name, NULL::uuid, NULL::uuid, NULL::uuid FROM bundle_revisions WHERE id = ANY($1::uuid[])
       UNION ALL SELECT 'catalog', id::text, version, NULL::uuid, NULL::uuid, NULL::uuid FROM catalog_entries WHERE id = ANY($1::uuid[])`, [ids]) : { rows: [] },
-    accountIds.length ? pool.query('SELECT id::text AS id, display_name FROM vendor_accounts WHERE id = ANY($1::bigint[])', [accountIds]) : { rows: [] },
+    actorNames(pool, [...subjects, ...actors]),
   ])
-  const accountNames = new Map<string, string>(accounts.rows.map(row => [`account:${row.id}`, row.display_name]))
   const byRef = new Map<string, Resolved>(records.rows.map(row => [row.ref, { kind: row.kind, name: row.name, customer_id: row.customer_id, tenant_id: row.tenant_id, invoice_id: row.invoice_id }]))
   const subjectRef = (subject: string): Resolved => ACCOUNT.test(subject)
     ? { kind: 'account', name: accountNames.get(subject) ?? null, customer_id: null, tenant_id: null, invoice_id: null }

@@ -10,7 +10,7 @@ export const TOKEN = 'T'.repeat(43)
 export const ORIGIN = 'http://localhost:3103'
 export const CONTROL = 'http://127.0.0.1:4701'
 
-export type Upstream = { url: URL; method: string; headers: Record<string, string>; body: string | undefined }
+export type Upstream = { url: URL; method: string; headers: Record<string, string>; body: string | undefined; bytes: Uint8Array | undefined }
 
 export function stubConfig(overrides: Record<string, unknown> = {}) {
   vi.stubGlobal('useRuntimeConfig', () => ({
@@ -22,7 +22,7 @@ export function stubConfig(overrides: Record<string, unknown> = {}) {
 export function stubUpstream(reply: (request: Upstream) => Response | Promise<Response>) {
   const calls: Upstream[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: URL | string, init: RequestInit) => {
-    const call = { url: new URL(url), method: String(init.method), headers: init.headers as Record<string, string>, body: init.body as string | undefined }
+    const call = { url: new URL(url), method: String(init.method), headers: init.headers as Record<string, string>, body: typeof init.body === 'string' ? init.body : undefined, bytes: init.body instanceof Uint8Array ? init.body : undefined }
     calls.push(call)
     return reply(call)
   }))
@@ -32,7 +32,7 @@ export function stubUpstream(reply: (request: Upstream) => Response | Promise<Re
 export const json = (status: number, body?: unknown) =>
   status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body ?? {}), { status, headers: { 'content-type': 'application/json' } })
 
-export type Sent = { method?: string; body?: unknown; rawBody?: string; headers?: Record<string, string> }
+export type Sent = { method?: string; body?: unknown; rawBody?: string; rawBytes?: Buffer; headers?: Record<string, string> }
 
 /** Sends one request through a handler on a real loopback server, as the browser would (same-origin JSON unless overridden). */
 export async function send(handler: EventHandler, path: string, sent: Sent = {}) {
@@ -44,21 +44,22 @@ export async function send(handler: EventHandler, path: string, sent: Sent = {})
   try {
     const raw = sent.rawBody ?? (sent.body === undefined ? undefined : JSON.stringify(sent.body))
     const headers: Record<string, string> = method === 'GET' ? {} : { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin' }
-    const response = await new Promise<{ status: number; text: string; headers: Headers }>((resolve, reject) => {
+    const response = await new Promise<{ status: number; text: string; bytes: Buffer; headers: Headers }>((resolve, reject) => {
       const req = request({ port: (server.address() as AddressInfo).port, method, path, headers: { ...headers, ...sent.headers } }, (res) => {
-        let text = ''
-        res.on('data', (chunk) => { text += chunk })
+        const parts: Buffer[] = []
+        res.on('data', (chunk: Buffer) => { parts.push(chunk) })
         res.on('end', () => {
+          const bytes = Buffer.concat(parts); const text = bytes.toString('utf8')
           const out = new Headers()
           for (const [name, value] of Object.entries(res.headers)) for (const v of [value].flat()) if (v !== undefined) out.append(name, v)
-          resolve({ status: res.statusCode ?? 0, text, headers: out })
+          resolve({ status: res.statusCode ?? 0, text, bytes, headers: out })
         })
       })
       req.on('error', reject)
-      if (method !== 'GET') req.write(raw ?? '{}')
+      if (method !== 'GET') req.write(sent.rawBytes ?? raw ?? '{}')
       req.end()
     })
-    return { status: response.status, text: response.text, body: response.text ? JSON.parse(response.text) : null, headers: response.headers }
+    return { status: response.status, text: response.text, bytes: response.bytes, body: response.text && (response.headers.get('content-type') ?? '').includes('json') ? JSON.parse(response.text) : null, headers: response.headers }
   } finally {
     server.closeAllConnections()
     await new Promise(resolve => server.close(resolve))

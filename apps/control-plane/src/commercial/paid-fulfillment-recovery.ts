@@ -9,6 +9,8 @@ import { enqueueReconfigureJob } from '../shared/job-store.js'
 import { enqueueOutbox } from './outbox.js'
 import { markTopupRefunded } from './ai-ledger.js'
 import { recordFulfillmentFailure } from './settlements.js'
+import { paymentUnderReviewSql } from './invoice-due.js'
+import { CommercialHttpError } from './lifecycle.js'
 import { logText } from '../log-text.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
 
@@ -145,6 +147,30 @@ async function requeueTrialPolicy(client: PoolClient, order: RecoveryOrder, subs
     [order.id, next.fulfillment_state])
 }
 
+/** The order's last delivery job and its link. The job is missing while a worker holds it. */
+async function deliveryOf(client: PoolClient, orderId: string) {
+  const open = (await client.query(`SELECT id,state FROM shared_jobs WHERE payload->>'operation'='reconfigure'
+    AND payload->'authority'->>'order_id'=$1 AND state IN ('running','queued','needs_intervention')
+    ORDER BY created_at DESC LIMIT 1`, [orderId])).rows[0]
+  const effect = (await client.query<EffectLink>('SELECT job_id,operation_id FROM fulfillment_effects WHERE order_id=$1', [orderId])).rows[0]
+  const jobId = open?.id ?? effect?.job_id
+  const job = jobId ? (await client.query<RecoveryJob>('SELECT id,state,control_tenant_id,payload,journal FROM shared_jobs WHERE id=$1 FOR UPDATE SKIP LOCKED', [jobId])).rows[0] : undefined
+  return { effect, jobId, job }
+}
+
+/**
+ * Ends the delivery of a paid order whose transfer finance rejects, before anything reached the workspace. One that is running, or that may have
+ * written, is refused: the rejection is decided when it ends. The caller holds the subscription and the order.
+ */
+export async function closeUndelivered(client: PoolClient, order: Record<string, any>) {
+  const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0]
+  const { effect, jobId, job } = await deliveryOf(client, order.id)
+  if (!jobId) return
+  const delivery = matchingJob(order, subscription, effect, job)
+  if (!job || !delivery || !(provenPreWrite(job, delivery) || (job.state === 'queued' && !job.journal))) throw new CommercialHttpError('fulfillment_pending', 409)
+  await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
+}
+
 export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
   const due = (await pool.query(`SELECT id,subscription_id FROM orders o WHERE ${recoverable} AND NOT cancelled
     AND fulfillment_state IN ('failed','needs_intervention') AND COALESCE(fulfillment_retry_at,created_at)<=$1 ORDER BY created_at,id LIMIT 20`, [now])).rows
@@ -156,12 +182,7 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         const order = (await client.query(`SELECT o.* FROM orders o WHERE id=$1 AND ${recoverable} AND NOT cancelled
           AND fulfillment_state IN ('failed','needs_intervention') AND COALESCE(fulfillment_retry_at,created_at)<=$2 FOR UPDATE SKIP LOCKED`, [candidate.id, now])).rows[0]
         if (!order) return
-        const open = (await client.query(`SELECT id,state FROM shared_jobs WHERE payload->>'operation'='reconfigure'
-          AND payload->'authority'->>'order_id'=$1 AND state IN ('running','queued','needs_intervention')
-          ORDER BY created_at DESC LIMIT 1`, [order.id])).rows[0]
-        const effect = (await client.query<EffectLink>('SELECT job_id,operation_id FROM fulfillment_effects WHERE order_id=$1', [order.id])).rows[0]
-        const jobId = open?.id ?? effect?.job_id
-        const job = jobId ? (await client.query<RecoveryJob>('SELECT id,state,control_tenant_id,payload,journal FROM shared_jobs WHERE id=$1 FOR UPDATE SKIP LOCKED', [jobId])).rows[0] : undefined
+        const { effect, jobId, job } = await deliveryOf(client, order.id)
         if (jobId && (!job || ['running','queued','verified'].includes(job.state))) return
         const delivery = matchingJob(order, subscription, effect, job)
         const currentTarget = subscription.target_revision_id === order.target_revision_id
@@ -202,6 +223,11 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
             else await deferRecovery(client, order.id, now)
             return
           }
+        }
+        // Money finance has not confirmed is not credited back: its decision releases the order, or a later pass does.
+        if ((await client.query(`SELECT 1 FROM invoices i WHERE i.order_id=$1 AND ${paymentUnderReviewSql('i.id')}`, [order.id])).rowCount) {
+          await deferRecovery(client, order.id, now)
+          return
         }
         if (job?.state === 'needs_intervention') await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
         if (order.payment_state === 'paid') {
