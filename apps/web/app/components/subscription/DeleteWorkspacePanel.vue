@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { lastServiceDay, riyadhDayText } from '@/utils/subscription'
 import type { TenantDeletion } from '@liwan/commercial-contracts'
 import { TENANT_DELETION_WINDOW_DAYS, daysBetween, riyadhDate } from '@liwan/commercial-contracts'
-import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
+import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { normalizeDigits } from '@/utils/moneyInput'
 const props = defineProps<{ deletion: TenantDeletion | null; pending?: boolean; hydrated?: boolean; error?: string; canExport?: boolean }>()
 const emit = defineEmits<{ request: []; confirm: [input: { code: string; companyName: string }]; withdraw: [] }>()
@@ -12,13 +13,15 @@ const blocked = computed(() => props.pending || props.hydrated === false)
 const normalizedCode = computed(() => normalizeDigits(code.value).replace(/\s+/g, ''))
 const validCode = computed(() => /^\d{6}$/.test(normalizedCode.value))
 const canConfirm = computed(() => validCode.value && companyName.value.trim().length > 0 && !blocked.value)
-const dueDate = computed(() => (props.deletion?.due_at ? formatDate(props.deletion.due_at, 'Asia/Riyadh') : ''))
+// The last day the workspace works before the deletion is due, as the notice and the agreement card name it.
+const dueDay = computed(() => (props.deletion?.due_at ? lastServiceDay(props.deletion.due_at) : null))
+const dueDate = computed(() => riyadhDayText(dueDay.value))
 const holdEnd = computed(() => (props.deletion?.hold_until ? formatDateTime(props.deletion.hold_until, 'Asia/Riyadh') : ''))
 const scheduled = computed(() => props.deletion?.state === 'confirmed' || props.deletion?.state === 'due')
 // Counted in the browser only, so server and client render the same markup.
 const today = ref<string | null>(null)
 onMounted(() => { today.value = riyadhDate(new Date()) })
-const daysLeft = computed(() => (today.value && props.deletion?.due_at ? Math.max(0, daysBetween(today.value, riyadhDate(props.deletion.due_at))) : null))
+const daysLeft = computed(() => (today.value && dueDay.value ? Math.max(0, daysBetween(today.value, dueDay.value)) : null))
 function submitConfirm() {
   if (!canConfirm.value) return
   emit('confirm', { code: normalizedCode.value, companyName: companyName.value })

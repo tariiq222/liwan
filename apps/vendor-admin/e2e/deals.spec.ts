@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { expectNoSecondH1, fitsWidth, hydrated, login, open, RESTRICTED_EMAIL } from './commercial-helpers'
-import { CONVERTED_CUSTOMER_ID, PAID_CUSTOMER_ID, TRIAL_CUSTOMER_ID, WAITING_AGREEMENT_ID } from './agreements-mock.mjs'
-import { addVirtualAuthenticator, ageStepUp, emptyGuidePrices, issueKeys, loseIssueAnswer, requireStepUp, touchAgreement } from './support'
+import { CONVERTED_CUSTOMER_ID, INCREASE_AGREEMENT_ID, INCREASE_CUSTOMER_ID, ISSUED_AGREEMENT_ID, ISSUED_CUSTOMER_ID, PAID_AGREEMENT_ID, PAID_CUSTOMER_ID, SCHEDULED_AGREEMENT_ID, SCHEDULED_CUSTOMER_ID, TRIAL_AGREEMENT_ID, TRIAL_CUSTOMER_ID, WAITING_AGREEMENT_ID } from './agreements-mock.mjs'
+import { addVirtualAuthenticator, ageStepUp, emptyGuidePrices, issueKeys, loseIssueAnswer, moveDeal, requireStepUp, touchAgreement } from './support'
+import { AGREEMENT_FLOWS } from '@liwan/commercial-contracts/testing'
 
 // The deal from the form to the invoice, against a mock that reads every body with the contract's schemas and prices it with the contract's functions.
 const GAMMA = '00000000-0000-4000-8000-00000000c003'
@@ -173,12 +174,185 @@ test('the owner finds the waiting draft on the overview, approves it with the pa
   await page.getByTestId('agreement-approve').click()
   await page.getByLabel('السبب').fill('أول عميل في قطاعه')
   await confirm(page, 'اعتماد').click()
-  await expect(page.getByTestId('agreement-approval')).toContainText('Owner')
+  await expect(page.getByTestId('agreement-turn')).toContainText('وافق Owner')
   await expect(page.getByTestId('agreement-issue')).toBeVisible()
   await page.getByLabel('المبلغ المتكرر').fill('390')
   await page.getByTestId('deal-save').click()
   // An edit is another deal: the approval is gone.
   await expect(page.getByTestId('agreement-state')).toHaveText('بانتظار موافقة المالك')
+})
+
+test('the owner sends a deal back with a reason, and the reason stays until the deal is saved again', async ({ page, context }) => {
+  await addVirtualAuthenticator(context, page)
+  await openReady(page, WAITING)
+  await page.getByTestId('agreement-send-back').click()
+  await confirm(page, 'إعادة للتعديل').click()
+  await expect(page.getByTestId('agreement-state')).toHaveText('بانتظار موافقة المالك')
+  await page.getByLabel('ما المطلوب تعديله؟').fill('ارفع المبلغ إلى أقل سعر')
+  await confirm(page, 'إعادة للتعديل').click()
+  await expect(page.getByTestId('agreement-done')).toContainText('أُعيدت الصفقة للبائع')
+  await expect(page.getByTestId('agreement-returned')).toContainText('ارفع المبلغ إلى أقل سعر')
+  await expect(page.getByTestId('agreement-state')).toHaveText('مسودة')
+  // Sent back by mistake: the owner may still approve it as it is.
+  await expect(page.getByTestId('agreement-approve')).toBeVisible()
+  await expect(page.getByTestId('agreement-send-back')).toHaveCount(0)
+  await openReady(page, '/overview')
+  await page.locator('[data-kind="agreement_returned"]').getByRole('link').click()
+  await hydrated(page)
+  await page.getByLabel('المبلغ المتكرر').fill('390')
+  await page.getByTestId('deal-save').click()
+  await expect(page.getByTestId('agreement-returned')).toHaveCount(0)
+  await expect(page.getByTestId('agreement-state')).toHaveText('بانتظار موافقة المالك')
+})
+
+test('the owner approves a deal that was sent back by mistake', async ({ page, context }) => {
+  await addVirtualAuthenticator(context, page)
+  await moveDeal(WAITING_AGREEMENT_ID, AGREEMENT_FLOWS.draft_returned)
+  await openReady(page, WAITING)
+  await page.getByTestId('agreement-approve').click()
+  await page.getByLabel('السبب').fill('أُعيدت بالخطأ')
+  await confirm(page, 'اعتماد').click()
+  await expect(page.getByTestId('agreement-done')).toBeVisible()
+  await expect(page.getByTestId('agreement-failure')).toHaveCount(0)
+  await expect(page.getByTestId('agreement-returned')).toHaveCount(0)
+  await expect(page.getByTestId('agreement-issue')).toBeVisible()
+})
+
+test('a draft is discarded after a confirmation, and another deal can start', async ({ page }) => {
+  await openReady(page, WAITING)
+  await page.getByTestId('agreement-discard').click()
+  await confirm(page, 'سحب المسودة').click()
+  await expect(page.getByTestId('agreement-state')).toHaveText('مسحوبة')
+  await expect(page.getByTestId('deal-form')).toHaveCount(0)
+  await openReady(page, `/customers/${GAMMA}/agreements/new`)
+  await expect(page.getByTestId('deal-open-exists')).toHaveCount(0)
+})
+
+test('a deal sent back elsewhere refuses the approval and offers where it stands now', async ({ page }) => {
+  await openReady(page, WAITING)
+  await page.getByTestId('agreement-approve').click()
+  await page.getByLabel('السبب').fill('أول عميل في قطاعه')
+  await moveDeal(WAITING_AGREEMENT_ID, AGREEMENT_FLOWS.awaiting_payment)
+  await confirm(page, 'اعتماد').click()
+  await expect(page.getByTestId('agreement-failure')).toContainText('لم تعد الصفقة مسودة')
+  await page.getByTestId('agreement-load-newer').click()
+  await expect(page.getByTestId('agreement-state')).toHaveText('صادرة')
+})
+
+// Each row of the flow: what the line under the badge says and the one action offered, on the deal page and, for the line, in the customer's list.
+type Deal = { customer: string; id: string }
+const DRAFT: Deal = { customer: GAMMA, id: WAITING_AGREEMENT_ID }
+const ISSUED: Deal = { customer: ISSUED_CUSTOMER_ID, id: ISSUED_AGREEMENT_ID }
+const SCHEDULED: Deal = { customer: SCHEDULED_CUSTOMER_ID, id: SCHEDULED_AGREEMENT_ID }
+const TRIAL: Deal = { customer: TRIAL_CUSTOMER_ID, id: TRIAL_AGREEMENT_ID }
+const ACTIVE: Deal = { customer: PAID_CUSTOMER_ID, id: PAID_AGREEMENT_ID }
+const pageOf = (deal: Deal) => `/customers/${deal.customer}/agreements/${deal.id}`
+const STANDINGS: [keyof typeof AGREEMENT_FLOWS, Deal, string, string | null][] = [
+  ['draft', DRAFT, 'الدور على البائع Sara Sales: إصدار الصفقة', 'agreement-issue'],
+  ['draft_returned', DRAFT, 'الدور على البائع Sara Sales: تعديل الصفقة', 'deal-save'],
+  ['awaiting_approval', DRAFT, 'دورك: الموافقة على الصفقة', 'agreement-approve'],
+  ['awaiting_payment', ISSUED, 'الدور على العميل: دفع الفاتورة', null],
+  ['transfer_under_review', ISSUED, 'دورك: مراجعة الحوالة البنكية', 'agreement-review-transfer'],
+  ['draft_ending', DRAFT, 'لا إجراء مطلوب', null],
+  ['transfer_rejected', ISSUED, 'بعد رفض حوالته', null],
+  ['refunded', ISSUED, 'أُعيد المبلغ إلى العميل', 'agreement-withdraw'],
+  ['delivering', ISSUED, 'يجري تطبيقها', null],
+  ['delivery_stalled', ISSUED, 'تعثّر تجهيز مساحة العمل', 'agreement-repair'],
+  ['trial', TRIAL, 'تجربة حتى', null],
+  ['trial_first_invoice', TRIAL, 'دفع أول فاتورة', null],
+  ['active_unpaid', ACTIVE, 'الدور على العميل: دفع الفاتورة المستحقة في', null],
+  ['active_under_review', ACTIVE, 'دورك: مراجعة الحوالة البنكية', 'agreement-review-transfer'],
+  ['active_ending', ACTIVE, 'آخر يوم لاشتراك العميل', null],
+  ['active', ACTIVE, 'التجديد', null],
+  ['scheduled', SCHEDULED, 'تبدأ يوم التجديد', null],
+  ['scheduled_usage_unknown', SCHEDULED, 'لا قراءة حديثة', null],
+  ['scheduled_above_usage', SCHEDULED, 'تقليل استخدامه', null],
+  ['scheduled_deferred', SCHEDULED, 'تقليل استخدامه', null],
+  ['scheduled_ending', SCHEDULED, 'آخر يوم لاشتراك العميل', null],
+  ['scheduled_refused', SCHEDULED, 'رفضته مساحة العمل', 'agreement-withdraw'],
+]
+const PRIMARY = ['agreement-issue', 'agreement-approve', 'agreement-review-transfer', 'agreement-repair']
+/** Besides the next action: the owner may approve a returned draft as it is. */
+const SECOND: Record<string, string> = { draft_returned: 'agreement-approve' }
+test('every standing of a deal says whose turn it is and offers only the next action', async ({ page }) => {
+  for (const [name, deal, line, next] of STANDINGS) {
+    // A draft that waits for nobody is priced above the floor.
+    if (name === 'draft') await touchAgreement(deal.id, { recurring_minor: 80000 })
+    await moveDeal(deal.id, AGREEMENT_FLOWS[name])
+    await openReady(page, pageOf(deal))
+    await expect(page.getByTestId('agreement-turn'), name).toContainText(line)
+    if (next) await expect(page.getByTestId(next), name).toBeVisible()
+    for (const other of PRIMARY.filter(id => id !== next && id !== SECOND[name])) await expect(page.getByTestId(other), `${name}: ${other}`).toHaveCount(0)
+    if (next === 'agreement-review-transfer') await expect(page.getByTestId(next), name).toHaveAttribute('href', /\/invoices\/inv-1\?/)
+    await expect(page.getByTestId('agreement-scheduled-notice'), name).toHaveCount(['scheduled_above_usage', 'scheduled_deferred', 'scheduled_refused'].includes(name) ? 1 : 0)
+    await open(page, `/customers/${deal.customer}?tab=subscription`)
+    await expect(page.getByTestId('agreement-row').first().getByTestId('agreement-turn'), name).toContainText(line)
+    if (name === 'draft') await touchAgreement(deal.id, { recurring_minor: 40000 })
+  }
+})
+
+test('a scheduled agreement above usage says the numbers, on its page and on the overview', async ({ page }) => {
+  await moveDeal(SCHEDULED_AGREEMENT_ID, AGREEMENT_FLOWS.scheduled_above_usage)
+  await openReady(page, '/overview')
+  const item = page.locator('[data-kind="agreement_above_usage"]')
+  await expect(item).toContainText('المستخدمون: يستخدم العميل 12، والمتفق عليه 5')
+  await item.getByRole('link').click()
+  await expect(page.getByTestId('agreement-scheduled-notice')).toContainText('المستخدمون: يستخدم 12، والمتفق عليه 5')
+  await expect(page.getByTestId('agreement-terms')).toContainText('المستخدمون5')
+  // The customer has agreement 1 until the renewal: 400.00 and the setup fee of 250.00 that day, nothing before it.
+  const renewal = /\d{2}\/\d{2}\/\d{4}/.exec((await page.getByTestId('agreement-turn').textContent())!)![0]
+  await expect(figures(page)).toHaveAttribute('data-kind', 'renewal')
+  const figure = (label: string) => figures(page).locator('dl > div').filter({ has: page.getByText(label, { exact: true }) }).locator('dd')
+  await expect(figure('إجمالي فاتورة التجديد')).toContainText('650.00')
+  await expect(figure('المستحق الآن')).toContainText(/(^|\D)0\.00/)
+  await expect(figure('يوم الاستحقاق')).toContainText(renewal); await expect(figure('يوم البداية')).toContainText(renewal)
+  await expect(figures(page)).not.toContainText('إجمالي أول فاتورة')
+  await expect(page.getByTestId('agreement-withdraw')).toBeVisible()
+})
+
+test('a deal whose invoice was paid no longer says that something is due', async ({ page }) => {
+  for (const [name, due] of [['awaiting_payment', 1], ['transfer_under_review', 1], ['delivering', 0], ['delivery_stalled', 0], ['refunded', 0]] as const) {
+    await moveDeal(ISSUED.id, AGREEMENT_FLOWS[name])
+    await openReady(page, pageOf(ISSUED))
+    await expect(figures(page), name).toContainText('1,100.00')
+    await expect(figures(page).getByText('المستحق الآن', { exact: true }), name).toHaveCount(due)
+    await expect(page.getByTestId('agreement-withdraw'), name).toHaveCount(name === 'awaiting_payment' || name === 'refunded' ? 1 : 0)
+    // The card names the same due day as the line under the badge.
+    if (name === 'awaiting_payment') await expect(figures(page)).toContainText(/\d{2}\/\d{2}\/\d{4}/.exec((await page.getByTestId('agreement-turn').textContent())!)![0])
+  }
+})
+
+test('an increase issued ten days ago still asks what its order asks', async ({ page }) => {
+  // 20 of the 30 days are left today, which would make it 100.00; all 30 were left when it was issued.
+  await openReady(page, pageOf({ customer: INCREASE_CUSTOMER_ID, id: INCREASE_AGREEMENT_ID }))
+  await expect(figures(page)).toHaveAttribute('data-kind', 'increase')
+  await expect(figures(page).locator('dl > div').filter({ has: page.getByText('المستحق الآن', { exact: true }) }).locator('dd')).toHaveText(/(^|\D)150\.00/)
+  await open(page, `/customers/${INCREASE_CUSTOMER_ID}?tab=subscription`)
+  await expect(page.getByText(/(^|\D)150\.00/)).toBeVisible()
+  // Issuing one today stores the amount it showed.
+  await openReady(page, `/customers/${PAID_CUSTOMER_ID}/agreements/new`)
+  await page.getByTestId('deal-users').fill('15')
+  await page.getByLabel('المبلغ المتكرر').fill('750')
+  await page.getByTestId('deal-save').click()
+  await expect(page).toHaveURL(AGREEMENT_URL)
+  await page.getByTestId('agreement-issue').click()
+  await confirm(page, 'إصدار الفاتورة').click()
+  await expect(page.getByTestId('agreement-state')).toHaveText('صادرة')
+  await expect(figures(page)).toContainText('100.00')
+})
+
+test('a phone shows the decision before the terms, and a draft under edit its form first', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const top = async (id: string) => (await page.getByTestId(id).boundingBox())!.y
+  await openReady(page, WAITING)
+  expect(await top('agreement-next')).toBeLessThan(await top('deal-form'))
+  await openReady(page, pageOf(SCHEDULED))
+  expect(await top('agreement-next')).toBeLessThan(await top('agreement-terms'))
+  await openReady(page, pageOf(ISSUED))
+  expect(await top('agreement-next')).toBeLessThan(await top('agreement-terms'))
+  await moveDeal(DRAFT.id, AGREEMENT_FLOWS.draft_returned)
+  await openReady(page, WAITING)
+  expect(await top('deal-form')).toBeLessThan(await top('agreement-next'))
 })
 
 test('approving without a recent confirmation asks for the passkey', async ({ page }) => {
@@ -189,7 +363,7 @@ test('approving without a recent confirmation asks for the passkey', async ({ pa
   const asked = page.waitForRequest(request => request.url().includes('/step-up'))
   await confirm(page, 'اعتماد').click()
   await asked
-  await expect(page.getByTestId('agreement-approval')).toHaveCount(0)
+  await expect(page.getByTestId('agreement-state')).toHaveText('بانتظار موافقة المالك')
 })
 
 test('a draft changed by someone else is loaded again without losing what was typed', async ({ page }) => {
@@ -248,6 +422,7 @@ test('a role without the sales grant sees neither the deal nor the guide prices'
 })
 
 test('the deal and the guide prices fit a phone', async ({ page }) => {
+  await moveDeal(WAITING_AGREEMENT_ID, AGREEMENT_FLOWS.draft_returned)
   await page.setViewportSize({ width: 390, height: 844 })
   for (const path of ['/customers/new', `/customers/${PAID_CUSTOMER_ID}/agreements/new`, WAITING, '/catalog/guide-prices']) {
     await open(page, path)

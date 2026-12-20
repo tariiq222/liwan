@@ -1,6 +1,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { normalizeWorkspaceSlug, workspaceSlugSchema, type Agreement } from '@liwan/commercial-contracts'
+import { AGREEMENT_FLOWS } from '@liwan/commercial-contracts/testing'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { dealAgreement, dealId, dealRelease, dealTerms, guidePrice } from '../../__tests__/dealFixtures'
 import { mountPage } from '../../__tests__/pageHarness'
@@ -14,16 +15,18 @@ import { tierLabel } from '../../utils/catalogLabels'
 import { ownerOnlyAccess } from '../../utils/ownerOnly'
 import { isLeadConflict, leadErrorKey } from '../../utils/vendorLeads'
 import { publishedVersions } from '../../utils/vendorCatalogVersions'
-import { formatBusinessDateTime } from '../../utils/vendorTime'
+import { limitWords } from '../../utils/vendorAgreementFlow'
+import { formatBusinessDate, formatBusinessDateTime } from '../../utils/vendorTime'
 
 for (const [name, value] of Object.entries({ computed, reactive, ref, watch })) vi.stubGlobal(name, value)
-vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+const useI18n = () => ({ t: (key: string) => key, te: () => true })
+vi.stubGlobal('useI18n', useI18n)
 const mounted: { stop: () => void }[] = []
 afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 const SELLER = ['vendor.read', 'vendor.subscriptions.manage', 'vendor.tenants.manage']
 const refusal = (code: string, status = 409) => ({ status, data: { code } })
 const common = (grants: string[]) => ({
-  ...agreements, ...commercial, ...subscriptions, safeReturnTo, useDealForm, formatBusinessDateTime, createError: (e: unknown) => e,
+  ...agreements, ...commercial, ...subscriptions, safeReturnTo, useDealForm, formatBusinessDate, formatBusinessDateTime, limitWords, useI18n, createError: (e: unknown) => e,
   useVendorContext: () => ({ can: (grant: string) => grants.includes(grant), sharedOnboardingEnabled: ref(true), ready: Promise.resolve() }),
 })
 
@@ -31,11 +34,11 @@ describe('a draft agreement', () => {
   async function draftPage(first: Agreement = dealAgreement(), grants = SELLER) {
     let stored = first
     const data = ref<Record<string, unknown> | null>(null)
-    const load = () => { data.value = { customer: { id: dealId(10), name: 'Noor Trading', tenant_id: dealId(11) }, subscription: null, agreements: [stored], releases: [dealRelease], guidePrices: { items: [], total: 0, ai_default_units: 1000 } } }
+    const load = () => { data.value = { customer: { id: dealId(10), name: 'Noor Trading', tenant_id: dealId(11) }, subscription: null, agreements: [stored], releases: [dealRelease], guidePrices: { items: [], total: 0, ai_default_units: 1000 }, loadedAt: new Date() } }
     load()
-    const api = { update: vi.fn(async () => stored), issue: vi.fn(async () => ({})), approve: vi.fn(async () => stored), withdraw: vi.fn(async () => stored) }
+    const api = { update: vi.fn(async () => stored), issue: vi.fn(async () => ({})), approve: vi.fn(async () => stored), sendBack: vi.fn(async () => stored), discard: vi.fn(async () => stored), withdraw: vi.fn(async () => stored) }
     const page = await mountPage('customers/[id]/agreements/[agreementId].vue', {
-      ...common(grants), useVendorAgreements: () => api, useRoute: () => ({ params: { id: dealId(10), agreementId: first.id }, query: {} }),
+      ...common(grants), useVendorAgreements: () => api, useRoute: () => ({ params: { id: dealId(10), agreementId: first.id }, query: {}, fullPath: `/customers/${dealId(10)}/agreements/${first.id}` }),
       useDealContext: async () => ({ data, error: ref(null), pending: ref(false), refresh: async () => load(), release: computed(() => dealRelease), base: computed(() => null) }),
     })
     mounted.push(page)
@@ -79,7 +82,7 @@ describe('a draft agreement', () => {
   })
 
   it('lets only an approver approve a deal below the floor, with a reason and the digest shown', async () => {
-    const below = dealAgreement({ needs_approval: true, floor_minor: 55000 })
+    const below = dealAgreement({ needs_approval: true, floor_minor: 55000, flow: AGREEMENT_FLOWS.awaiting_approval })
     const seller = await draftPage(below)
     expect(await seller.ids()).toContain('agreement-waiting'); expect(await seller.ids()).not.toContain('agreement-issue'); expect(await seller.ids()).not.toContain('agreement-approve')
     const owner = await draftPage(below, [...SELLER, 'vendor.deals.approve'])
@@ -89,6 +92,95 @@ describe('a draft agreement', () => {
     owner.page.state.reason.value = 'Agreed with the owner'
     await owner.page.state.withReason('approve')
     expect(owner.api.approve).toHaveBeenCalledWith(below.id, { edit_revision: 1, digest: below.digest, reason: 'Agreed with the owner' })
+  })
+
+  it('sends a deal back with a reason and the digest shown, and only for who may approve it', async () => {
+    const waiting = dealAgreement({ needs_approval: true, flow: AGREEMENT_FLOWS.awaiting_approval })
+    expect(await (await draftPage(waiting)).ids()).not.toContain('agreement-send-back')
+    const { page, api, ids } = await draftPage(waiting, [...SELLER, 'vendor.deals.approve'])
+    expect(await ids()).toContain('agreement-send-back')
+    page.state.open('sendBack'); await page.state.withReason('sendBack')
+    expect(api.sendBack).not.toHaveBeenCalled()
+    page.state.reason.value = 'Raise the amount'
+    await page.state.withReason('sendBack')
+    expect(api.sendBack).toHaveBeenCalledWith(waiting.id, { edit_revision: 1, digest: waiting.digest, reason: 'Raise the amount' })
+  })
+
+  it('shows the owner\'s reason on a returned draft, keeps saving the primary action with approving as the second, and shows neither on another draft', async () => {
+    const returned = await draftPage(dealAgreement({ needs_approval: true, flow: AGREEMENT_FLOWS.draft_returned }), [...SELLER, 'vendor.deals.approve'])
+    const { html, captured } = await returned.page.rendered()
+    expect(captured.some(node => node.props['data-testid'] === 'agreement-returned')).toBe(true)
+    expect(captured.find(node => node.props['data-testid'] === 'deal-save')?.props.color).toBe('primary')
+    expect(captured.find(node => node.props['data-testid'] === 'agreement-approve')?.props).toMatchObject({ color: 'neutral', variant: 'outline' })
+    for (const id of ['agreement-issue', 'agreement-send-back']) expect(html + JSON.stringify(captured.map(node => node.props['data-testid']))).not.toContain(id)
+    expect(await (await draftPage()).ids()).not.toContain('agreement-returned')
+  })
+
+  it('lets the owner approve a draft that was sent back by mistake, and nobody else', async () => {
+    const back = dealAgreement({ needs_approval: true, flow: AGREEMENT_FLOWS.draft_returned })
+    expect(await (await draftPage(back)).ids()).not.toContain('agreement-approve')
+    const { page, api } = await draftPage(back, [...SELLER, 'vendor.deals.approve'])
+    page.state.reason.value = 'Sent back by mistake'
+    await page.state.withReason('sendBack'); expect(api.sendBack).not.toHaveBeenCalled()
+    await page.state.withReason('approve')
+    expect(api.approve).toHaveBeenCalledWith(back.id, { edit_revision: 1, digest: back.digest, reason: 'Sent back by mistake' })
+  })
+
+  it('discards a draft after a confirmation, and never an issued agreement', async () => {
+    const { page, api, ids } = await draftPage()
+    expect(await ids()).toContain('agreement-discard')
+    page.state.open('discard'); expect(await ids()).toContain('agreement-confirm')
+    await page.state.discard()
+    expect(api.discard).toHaveBeenCalledWith(dealId(20), { edit_revision: 1 })
+    expect(await (await draftPage(dealAgreement({ status: 'issued', flow: AGREEMENT_FLOWS.awaiting_payment }))).ids()).not.toContain('agreement-discard')
+  })
+
+  it('offers the one next action the flow names, to who may take it', async () => {
+    const primary = ['agreement-approve', 'agreement-issue', 'agreement-review-transfer', 'agreement-repair']
+    const offered = async (name: keyof typeof AGREEMENT_FLOWS, grants = [...SELLER, 'vendor.deals.approve', 'vendor.billing.manage']) => {
+      const { stage } = AGREEMENT_FLOWS[name]
+      const status = stage === 'awaiting_approval' ? 'draft' : stage === 'scheduled' ? 'issued' : stage
+      const { ids } = await draftPage(dealAgreement({ status, flow: AGREEMENT_FLOWS[name] }), grants)
+      const shown = await ids(); return primary.filter(id => shown.includes(id))
+    }
+    expect(await offered('draft')).toEqual(['agreement-issue']); expect(await offered('draft_approved')).toEqual(['agreement-issue'])
+    expect(await offered('awaiting_approval')).toEqual(['agreement-approve']); expect(await offered('awaiting_approval', SELLER)).toEqual([])
+    expect(await offered('transfer_under_review')).toEqual(['agreement-review-transfer']); expect(await offered('transfer_under_review', SELLER)).toEqual([])
+    expect(await offered('active_under_review')).toEqual(['agreement-review-transfer']); expect(await offered('active_under_review', SELLER)).toEqual([])
+    expect(await offered('delivery_stalled')).toEqual(['agreement-repair'])
+    // The returned draft is the seller's to revise; approving it stays the owner's.
+    expect(await offered('draft_returned', SELLER)).toEqual([])
+    for (const name of ['awaiting_payment', 'delivering', 'refunded', 'scheduled', 'scheduled_above_usage', 'active', 'active_unpaid', 'active_ending', 'draft_ending', 'scheduled_ending', 'closed'] as const) expect(await offered(name), name).toEqual([])
+  })
+
+  it('reviews the transfer on the invoice the flow names, whatever else is open', async () => {
+    for (const [status, flow] of [['issued', AGREEMENT_FLOWS.transfer_under_review], ['active', AGREEMENT_FLOWS.active_under_review]] as const) {
+      const { page } = await draftPage(dealAgreement({ status, flow: { ...flow, invoice_id: 'inv-7' } }), [...SELLER, 'vendor.billing.manage'])
+      const links = (await page.rendered()).captured.filter(node => node.props['data-testid'] === 'agreement-review-transfer')
+      expect(links.map(node => (node.props.to as { path: string }).path), status).toEqual(['/invoices/inv-7'])
+    }
+  })
+
+  it('calls a scheduled agreement refused only when the next step is to withdraw it', async () => {
+    const title = async (flow: Agreement['flow']) => (await (await draftPage(dealAgreement({ status: 'issued', flow }))).page.rendered()).captured.find(node => node.props['data-testid'] === 'agreement-scheduled-notice')?.props.title
+    expect(await title(AGREEMENT_FLOWS.scheduled_refused)).toBe('vendor.agreements.scheduled.refused.title')
+    expect(await title({ ...AGREEMENT_FLOWS.scheduled_deferred, limit: null })).toBe('vendor.agreements.scheduled.deferredUnknown.title')
+    expect(await title({ ...AGREEMENT_FLOWS.scheduled, reason: 'deferred' })).toBeUndefined()
+  })
+
+  it('puts the decision first where nothing is written, and the form first on a draft under edit', async () => {
+    const first = async (agreement: Agreement, grants = SELLER) => (await (await draftPage(agreement, grants)).page.rendered()).captured.find(node => node.name === 'SharedRecordPage')?.props['aside-first']
+    const waiting = dealAgreement({ needs_approval: true, flow: AGREEMENT_FLOWS.awaiting_approval })
+    expect(await first(waiting, [...SELLER, 'vendor.deals.approve'])).toBe(true); expect(await first(waiting)).toBe(false)
+    expect(await first(dealAgreement())).toBe(false); expect(await first(dealAgreement({ status: 'issued', flow: AGREEMENT_FLOWS.scheduled }))).toBe(true)
+  })
+
+  it('warns about a scheduled agreement the customer is above, next to withdrawing it', async () => {
+    for (const name of ['scheduled_above_usage', 'scheduled_deferred', 'scheduled_refused'] as const) {
+      const shown = await (await draftPage(dealAgreement({ status: 'issued', flow: AGREEMENT_FLOWS[name] }))).ids()
+      expect(shown, name).toContain('agreement-scheduled-notice'); expect(shown, name).toContain('agreement-withdraw')
+    }
+    expect(await (await draftPage(dealAgreement({ status: 'issued', flow: AGREEMENT_FLOWS.scheduled }))).ids()).not.toContain('agreement-scheduled-notice')
   })
 
   it('offers only withdrawing once issued, with a reason', async () => {

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AGREEMENT_REFUSALS, AGREEMENT_REFUSAL_CODES, GUIDE_INCLUDED_DEFAULTS, AUDIT_ACTIONS, PROCESS_STEPS, VENDOR_ROLES, agreementApproveRequestSchema, agreementDisplayState, agreementDraftSchema, agreementEditSchema,
-  agreementIssueAnswerSchema, agreementIssueRequestSchema, agreementListSchema, agreementRefusalCodeSchema, agreementSchema, agreementTermsSchema, customerAgreementAnswerSchema,
+  AGREEMENT_REFUSALS, AGREEMENT_REFUSAL_CODES, GUIDE_INCLUDED_DEFAULTS, AUDIT_ACTIONS, PROCESS_STEPS, VENDOR_ROLES, agreementApproveRequestSchema, agreementDraftSchema, agreementEditSchema,
+  agreementDiscardRequestSchema, agreementIssueAnswerSchema, agreementIssueRequestSchema, agreementReturnRequestSchema, agreementListSchema, agreementRefusalCodeSchema, agreementSchema, agreementTermsSchema, customerAgreementAnswerSchema,
   customerAgreementSchema, customerCreateSchema, guidePriceListSchema, guidePricePutSchema, guidePriceSchema, processChangesSchema, subscriptionRevisionSchema, vendorCapabilitySchema,
   type Agreement, type AgreementTerms,
 } from '../index.js'
+import { AGREEMENT_FLOWS, CUSTOMER_AGREEMENT_FLOWS } from '../testing.js'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const at = '2031-01-01T10:00:00.000Z'
@@ -14,7 +15,7 @@ const terms: AgreementTerms = {
 }
 const agreement: Agreement = {
   id: id(2), customer_id: id(3), version: 1, origin: 'deal', status: 'draft', edit_revision: 1, seller: { id: 7, display_name: 'Sara' }, terms, digest: 'a'.repeat(64),
-  issued_at: null, guide_minor: 90000, floor_minor: 60000, needs_approval: false, approval: null, withdrawable: false, created_at: at,
+  issued_at: null, guide_minor: 90000, floor_minor: 60000, needs_approval: false, approval: null, withdrawable: false, flow: AGREEMENT_FLOWS.draft, created_at: at,
 }
 const accepts = (change: Record<string, unknown>) => agreementTermsSchema.safeParse({ ...terms, ...change }).success
 
@@ -107,30 +108,50 @@ describe('agreementSchema', () => {
       expect(agreementEditSchema.safeParse({ edit_revision: 1, terms: { ...terms, ...over } }).success).toBe(false)
     }
     const { catalog_release_id: _release, ...shown } = sold
-    expect(customerAgreementSchema.safeParse({ id: id(2), version: 1, status: 'active', issued_at: at, ...shown }).success).toBe(true)
+    expect(customerAgreementSchema.safeParse({ id: id(2), version: 1, status: 'active', issued_at: at, flow: CUSTOMER_AGREEMENT_FLOWS.active, ...shown }).success).toBe(true)
   })
   it('lists in the {items,total} envelope only', () => {
     expect(agreementListSchema.safeParse({ items: [agreement], total: 1 }).success).toBe(true)
     expect(agreementListSchema.safeParse({ items: [agreement], total: 1, page: 1 }).success).toBe(false)
   })
-  it('names the state a screen shows', () => {
-    const state = (change: object) => agreementDisplayState({ ...agreement, ...change })
-    expect(state({})).toBe('draft')
-    expect(state({ needs_approval: true })).toBe('awaiting_approval')
-    expect(state({ needs_approval: true, approval: { by: { id: 1, display_name: 'Owner' }, at } })).toBe('draft')
-    expect(state({ status: 'issued' })).toBe('issued')
-    expect(state({ status: 'issued', terms: { ...terms, starts: 'renewal' } })).toBe('scheduled')
-    for (const status of ['active', 'superseded', 'withdrawn', 'ended'] as const) expect(state({ status })).toBe(status)
+  it('always says where the deal stands, and a limit or a return only with its own reason', () => {
+    const { flow: _flow, ...silent } = agreement, flow = (over: object) => agreementSchema.safeParse({ ...agreement, flow: { ...AGREEMENT_FLOWS.draft, ...over } }).success
+    expect(agreementSchema.safeParse(silent).success).toBe(false)
+    const { returned } = AGREEMENT_FLOWS.draft_returned, { limit } = AGREEMENT_FLOWS.scheduled_above_usage
+    expect(flow({ reason: 'returned', returned })).toBe(true)
+    expect(flow({ reason: 'returned' })).toBe(false)
+    expect(flow({ returned })).toBe(false)
+    expect(flow({ reason: 'above_usage', limit })).toBe(true)
+    expect(flow({ reason: 'above_usage' })).toBe(false)
+    expect(flow({ reason: 'deferred' })).toBe(true)
+    expect(flow({ limit })).toBe(false)
+    expect(flow({ amount: undefined })).toBe(false)
+    const amount = { currency: 'SAR', exponent: 2, minor: 4000 }
+    expect(flow({ amount, order_id: 'o1', invoice_id: 'i1' })).toBe(true); expect(flow({ amount, order_id: 'o1' })).toBe(true)
+    // The amount and the order it belongs to come together; an invoice never without its order.
+    for (const over of [{ amount }, { order_id: 'o1' }, { invoice_id: 'i1' }]) expect(flow(over), JSON.stringify(over)).toBe(false)
+  })
+  it('takes a return with a reason and the terms the owner saw, and a discard with the revision alone', () => {
+    const body = { edit_revision: 2, digest: 'a'.repeat(64), reason: 'Raise the amount' }
+    expect(agreementReturnRequestSchema.safeParse(body).success).toBe(true)
+    for (const broken of [{ reason: '  ' }, { digest: undefined }, { edit_revision: 0 }]) expect(agreementReturnRequestSchema.safeParse({ ...body, ...broken }).success).toBe(false)
+    expect(agreementDiscardRequestSchema.safeParse({ edit_revision: 2 }).success).toBe(true)
+    expect(agreementDiscardRequestSchema.safeParse({}).success).toBe(false)
+    expect(AGREEMENT_REFUSALS.approval_not_required).toBe(409)
   })
 })
 
 describe('customerAgreementSchema', () => {
   const { catalog_release_id: _r, ...agreed } = terms
-  const customerView = { id: id(2), version: 1, status: 'active', issued_at: at, ...agreed }
+  const customerView = { id: id(2), version: 1, status: 'active', issued_at: at, flow: CUSTOMER_AGREEMENT_FLOWS.active, ...agreed }
   it('shows what was agreed and nothing about how it was priced', () => {
     expect(customerAgreementSchema.safeParse(customerView).success).toBe(true)
     for (const secret of [{ guide_minor: 1 }, { floor_minor: 1 }, { seller: { id: 1, display_name: 'x' } }, { approval: null }, { digest: 'a'.repeat(64) }, { edit_revision: 1 }, { catalog_release_id: id(1) }])
       expect(customerAgreementSchema.safeParse({ ...customerView, ...secret }).success, JSON.stringify(secret)).toBe(false)
+  })
+  it('says whose turn it is without the owner, the seller or a return', () => {
+    for (const over of [{ returned: AGREEMENT_FLOWS.draft_returned.returned }, { returned: null }, { stage: 'draft' }, { turn: 'owner' }, { turn: 'seller' }, { next: 'approve' }, { reason: 'returned' }, { reason: 'below_floor' }])
+      expect(customerAgreementSchema.safeParse({ ...customerView, flow: { ...customerView.flow, ...over } }).success, JSON.stringify(over)).toBe(false)
   })
   it('never carries a draft, a withdrawn or an ended agreement', () => {
     for (const status of ['draft', 'withdrawn', 'ended', 'superseded']) expect(customerAgreementSchema.safeParse({ ...customerView, status }).success).toBe(false)
@@ -201,7 +222,7 @@ describe('refusals, capability and process steps', () => {
     expect(VENDOR_ROLES).toContain('owner')
   })
   it('logs the agreement steps as audit actions with their facts', () => {
-    const steps = ['created', 'approved', 'issued', 'withdrawn', 'activated', 'scheduled', 'deferred', 'ended'].map(step => `agreement.${step}`)
+    const steps = ['created', 'approved', 'returned', 'discarded', 'issued', 'withdrawn', 'activated', 'scheduled', 'deferred', 'ended'].map(step => `agreement.${step}`)
     for (const step of steps) { expect(AUDIT_ACTIONS).toContain(step); expect(PROCESS_STEPS).toContain(step) }
     expect(processChangesSchema.safeParse({ recurring_minor: { from: 50000, to: 80000 }, users: { from: 3, to: 5 }, starts_on: { from: null, to: '2031-02-01' }, app_count: { from: 2, to: 3 } }).success).toBe(true)
     expect(processChangesSchema.safeParse({ limit_key: { from: null, to: 'users.limit' }, limit_used: { from: null, to: 12 }, limit_agreed: { from: null, to: 5 } }).success).toBe(true)

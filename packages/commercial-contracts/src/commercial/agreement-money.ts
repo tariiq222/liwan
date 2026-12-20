@@ -1,4 +1,5 @@
 import { addCadence, daysBetween, remainingDays } from './calendar.js'
+import type { AgreementFlowReason } from './agreement-flow.js'
 import type { AgreementTerms, GuidePrice } from './agreements.js'
 import { AGREEMENT_STORAGE_UNIT_MB } from './agreements.js'
 import { prorateMinor } from './pricing.js'
@@ -73,13 +74,16 @@ export function guideAndFloorMinor(terms: Pick<AgreementTerms, 'apps' | 'users' 
 }
 
 /**
- * Terms need the owner's approval when a priced item is missing, the agreed amount is below the floor, or the AI allowance is above the vendor's default
+ * Why terms need the owner's approval, or null when they do not. They do when a priced item is missing, the agreed amount is below the floor, or the AI allowance is above the vendor's default
  * (`ai_default_units`, answered with the guide prices). At the floor, at the default and with no allowance of their own they do not.
  */
-export function needsApproval(terms: Parameters<typeof guideAndFloorMinor>[0] & Pick<AgreementTerms, 'recurring_minor' | 'ai_allowance_units'>, book: GuideBook, ai_default_units: number): boolean {
+export function approvalReason(terms: Parameters<typeof guideAndFloorMinor>[0] & Pick<AgreementTerms, 'recurring_minor' | 'ai_allowance_units'>, book: GuideBook, ai_default_units: number): Extract<AgreementFlowReason, 'no_guide_price' | 'below_floor' | 'ai_above_default'> | null {
   const { floor_minor } = guideAndFloorMinor(terms, book)
-  return floor_minor === null || terms.recurring_minor < floor_minor || (terms.ai_allowance_units ?? 0) > ai_default_units
+  if (floor_minor === null) return 'no_guide_price'
+  if (terms.recurring_minor < floor_minor) return 'below_floor'
+  return (terms.ai_allowance_units ?? 0) > ai_default_units ? 'ai_above_default' : null
 }
+export const needsApproval = (...input: Parameters<typeof approvalReason>): boolean => approvalReason(...input) !== null
 
 type Capacity = Pick<AgreementTerms, 'apps' | 'users' | 'storage_mb' | 'extra_branches' | 'ai_allowance_units' | 'cadence' | 'recurring_minor'>
 /** A limit that is set and then lowered, or set and then left to the vendor's default (which may be lower), has fallen. A limit newly set has not. */

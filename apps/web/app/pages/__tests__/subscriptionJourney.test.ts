@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { subscriptionDisplayState } from '@liwan/commercial-contracts'
-import { changeDueNow, forgetIdempotencyKey, idempotencyKey, pendingAgreementPayment, safeIdemAction, sanitizeBody, usageFigure, usageMetricLabel } from '../../utils/subscription'
+import { riyadhDate, subscriptionDisplayState } from '@liwan/commercial-contracts'
+import { CUSTOMER_AGREEMENT_FLOWS as FLOWS } from '@liwan/commercial-contracts/testing'
+import { customerFlowText, daysSince, forgetIdempotencyKey, idempotencyKey, limitFigures, riyadhDayText, safeIdemAction, sanitizeBody, usageFigure, usageMetricLabel } from '../../utils/subscription'
 import { deriveCustomerCapabilities } from '../../utils/customerCapabilities'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -69,7 +70,7 @@ describe('permission gating', () => {
   })
   it('subscription page formats dates and reports failed sections', () => {
     const s = overview()
-    expect(read('app/components/subscription/Agreement.vue')).toContain('formatDate(renewalAt)'); expect(s).not.toContain('trialEndsAt?.slice'); expect(s).not.toContain('.catch(() => null)')
+    expect(read('app/components/subscription/Agreement.vue')).toContain('riyadhDayText(on)'); expect(s).not.toContain('trialEndsAt?.slice'); expect(s).not.toContain('.catch(() => null)')
     expect(s).toContain("failed.has('invoices')"); expect(s).toContain("failed.has('agreement')")
   })
   it('invoice page labels non-official invoices and has no physical RTL classes', () => {
@@ -77,31 +78,32 @@ describe('permission gating', () => {
     for (const source of [overview(), read('app/components/subscription/Agreement.vue'), ...['ai-balance.vue', 'requests/new.vue', 'status.vue', 'branches.vue', 'branches/new.vue', 'invoices/index.vue', 'invoices/[id].vue'].map(page)]) expect(source).not.toMatch(/\b(ml|mr|pl|pr)-\d/)
   })
 })
-describe('the agreement waiting for payment (utils)', () => {
-  const sub = (over: Record<string, unknown> = {}) => ({ state: 'pending', trial_ends_at: null, pending_order: null, ...over })
-  const awaiting = { id: 'o1', payment_state: 'awaiting_payment', fulfillment_state: 'not_started' } as never
-  const invoice = { id: 'i1', order_id: 'o2' }
-  it('follows the open order, then the open invoice, then review, then the trial', () => {
-    const now = { starts: 'now' as const }
-    expect(pendingAgreementPayment({ agreement: now, sub: sub({ pending_order: awaiting }), invoice, underReview: false })).toEqual({ state: 'awaiting_payment', orderId: 'o1' })
-    expect(pendingAgreementPayment({ agreement: now, sub: sub(), invoice, underReview: false })).toEqual({ state: 'awaiting_payment', orderId: 'o2' })
-    expect(pendingAgreementPayment({ agreement: now, sub: sub({ pending_order: awaiting }), invoice, underReview: true })).toEqual({ state: 'under_review', invoiceId: 'i1' })
-    expect(pendingAgreementPayment({ agreement: now, sub: sub({ state: 'trialing', trial_ends_at: '2099-01-01T00:00:00.000Z' }), invoice: null, underReview: false })).toEqual({ state: 'trial_running' })
-    expect(pendingAgreementPayment({ agreement: now, sub: sub(), invoice: null, underReview: false })).toEqual({ state: 'none' })
+describe('the agreement waiting to start (utils)', () => {
+  it('words every flow the customer answer carries, and none it does not know', () => {
+    expect(Object.fromEntries(Object.entries(FLOWS).map(([name, flow]) => [name, customerFlowText(flow)]))).toEqual({
+      active: null, pay: 'pay', under_review: 'review', preparing: 'preparing', refunded: 'refunded', ending: 'ending', scheduled: 'scheduled', above_usage: 'above_usage', deferred: 'deferred',
+    })
   })
-  it('has nothing to pay for a change that starts on the renewal day', () => {
-    expect(pendingAgreementPayment({ agreement: { starts: 'renewal' }, sub: sub({ pending_order: awaiting }), invoice, underReview: false })).toEqual({ state: 'none' })
+  it('reads a limit as the counts a customer knows: users, gigabytes, branches', () => {
+    expect(limitFigures({ key: 'users.limit', used: 12, agreed: 5 })).toEqual({ kind: 'users', used: 12, agreed: 5 })
+    expect(limitFigures({ key: 'storage.limit_mb', used: 15360, agreed: 10240 })).toEqual({ kind: 'storage', used: 15, agreed: 10 })
+    expect(limitFigures({ key: 'storage.limit_mb', used: 1536, agreed: 1024 })).toEqual({ kind: 'storage', used: 1.5, agreed: 1 })
+    expect(limitFigures({ key: 'branches.extra_limit', used: 3, agreed: 1 })).toEqual({ kind: 'branches', used: 3, agreed: 1 })
+    expect(limitFigures({ key: 'projects.max_projects', used: 9, agreed: 5 }).kind).toBe('other')
   })
-  it('an order that is not awaiting payment is no payment to make', () => {
-    const paid = { id: 'o1', payment_state: 'paid', fulfillment_state: 'queued' } as never
-    expect(pendingAgreementPayment({ agreement: { starts: 'now' }, sub: sub({ pending_order: paid }), invoice: null, underReview: false })).toEqual({ state: 'none' })
+  it('counts the days a turn has lasted in Riyadh days, today being 0', () => {
+    const now = new Date('2031-01-10T12:00:00.000Z')
+    expect(daysSince('2031-01-10T08:00:00.000Z', now)).toBe(0); expect(daysSince('2031-01-09T08:00:00.000Z', now)).toBe(1); expect(daysSince('2031-01-07T08:00:00.000Z', now)).toBe(3)
+    // A day that began in Riyadh is that day, whatever the UTC date says; a turn in the future is today.
+    expect(daysSince('2031-01-09T22:00:00.000Z', now)).toBe(0); expect(daysSince('2031-02-01T08:00:00.000Z', now)).toBe(0)
   })
-  it('asks only what the open order says is due now', () => {
-    const due = { currency: 'SAR', exponent: 2, minor: 4000 }
-    expect(changeDueNow({ payment_state: 'awaiting_payment', fulfillment_state: 'not_started', due_now: due })).toEqual(due)
-    expect(changeDueNow({ payment_state: 'awaiting_payment', fulfillment_state: 'not_started', due_now: { ...due, minor: 0 } })).toBeNull()
-    expect(changeDueNow({ payment_state: 'paid', fulfillment_state: 'applied', due_now: due })).toBeNull()
-    expect(changeDueNow(null)).toBeNull()
+  it('shows an end on one Riyadh day wherever it is shown: a midnight end and a noon end, as an instant or as the day the server names', () => {
+    // The server names the day of a trial's end as `riyadhDate(trial_ends_at)`; the notice shows the instant itself. Both must read the same.
+    for (const [instant, text] of [['2099-01-15T21:00:00.000Z', '16/01/2099'], ['2099-01-16T09:00:00.000Z', '16/01/2099'], ['2099-01-16T20:59:00.000Z', '16/01/2099']] as const) {
+      expect(riyadhDayText(instant).replace(/[\u2066-\u2069]/g, ''), instant).toBe(text)
+      expect(riyadhDayText(riyadhDate(instant)), `${instant} as its day`).toBe(riyadhDayText(instant))
+    }
+    expect(riyadhDayText(null)).toBe(''); expect(riyadhDayText('')).toBe('')
   })
 })
 describe('idempotency and quote handling', () => {

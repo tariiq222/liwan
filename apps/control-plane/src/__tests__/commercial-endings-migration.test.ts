@@ -84,7 +84,9 @@ suite('schema 098: one way to stop an account', () => {
     }
     for (const s of [plain, trial, unpaid]) {
       // The columns the migration drops. A running trial also renews on the day it ends.
-      const { suspended_from: _from, trial_outcome: _outcome, trial_ended_at: _ended, trial_paid_through: _through, ...was } = before.get(s.id)
+      const { suspended_from: _from, trial_outcome: _outcome, trial_ended_at: _ended, trial_paid_through: _through, ...kept } = before.get(s.id)
+      // Schema 101 adds one, empty.
+      const was = { ...kept, usage_awaited_since: null }
       expect(await row(s.id)).toEqual(s === trial ? { ...was, revision: was.revision + 1, renewal_at: expect.any(Date) } : was)
     }
     expect(await syncTenantStatus(pool, { runner: async () => ({}) })).toEqual({ pushed: [], failed: [] })

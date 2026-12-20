@@ -1,4 +1,4 @@
-import type { Agreement, AgreementApproveRequest, AgreementDraft, AgreementEdit, AgreementIssueAnswer, AgreementIssueRequest, AgreementWithdrawRequest, GuidePriceList, GuidePricePut } from '@liwan/commercial-contracts'
+import type { Agreement, AgreementApproveRequest, AgreementDiscardRequest, AgreementDraft, AgreementEdit, AgreementIssueAnswer, AgreementIssueRequest, AgreementReturnRequest, AgreementWithdrawRequest, GuidePriceList, GuidePricePut } from '@liwan/commercial-contracts'
 import type { VendorListEnvelope } from '@/utils/vendorCommercial'
 
 /** Typed access to the agreements and the guide prices. The control plane owns every rule; the revision comes from the agreement as last read. */
@@ -21,6 +21,8 @@ export function useVendorAgreements() {
     update: (id: string, body: AgreementEdit) => request<Agreement>(path(id), { method: 'PATCH', body }),
     issue: (id: string, body: AgreementIssueRequest) => request<AgreementIssueAnswer>(`${path(id)}/issue`, { method: 'POST', body }),
     approve: (id: string, body: AgreementApproveRequest) => request<Agreement>(`${path(id)}/approve`, { method: 'POST', body }),
+    sendBack: (id: string, body: AgreementReturnRequest) => request<Agreement>(`${path(id)}/return`, { method: 'POST', body }),
+    discard: (id: string, body: AgreementDiscardRequest) => request<Agreement>(`${path(id)}/discard`, { method: 'POST', body }),
     withdraw: (id: string, body: AgreementWithdrawRequest) => request<Agreement>(`${path(id)}/withdraw`, { method: 'POST', body }),
     guidePrices: () => request<GuidePriceList>('commercial/guide-prices'),
     saveGuidePrices: (body: GuidePricePut) => request<GuidePriceList>('commercial/guide-prices', { method: 'PUT', body }),

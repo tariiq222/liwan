@@ -47,9 +47,13 @@ export async function scheduleFulfillmentRecovery(client: PoolClient, order: Rec
     [order.id, minutes, code])
 }
 
+/** The orders that change what a subscription runs. A branch is sold inside the agreement today; one paid for before agreements may still go back. */
+const CHANGE_KINDS = ['change', 'branch_add', 'branch_restore']
+export const isSubscriptionChange = (order: { kind: string }) => CHANGE_KINDS.includes(order.kind)
+
 // What owes nothing (a first trial, a change inside a trial or a covered one) recovers like a paid order. A catalog follow is not a purchase: the next release delivers it.
 // A change whose payment went back while it was delivered is not delivered again: it is closed.
-const recoverable = `(o.payment_state='paid' OR (o.payment_state='refunded' AND o.kind='change') OR (o.payment_state='not_required' AND o.idempotency_key NOT LIKE '${CATALOG_FOLLOW_KEY_PREFIX}%'))`
+const recoverable = `(o.payment_state='paid' OR (o.payment_state='refunded' AND o.kind IN (${CHANGE_KINDS.map(kind => `'${kind}'`).join(',')})) OR (o.payment_state='not_required' AND o.idempotency_key NOT LIKE '${CATALOG_FOLLOW_KEY_PREFIX}%'))`
 
 type RecoveryJob = {
   id: string; state: string; control_tenant_id: string; payload: unknown
@@ -133,11 +137,16 @@ export async function closeUndelivered(client: PoolClient, order: Record<string,
   await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
 }
 
+/** The branches an order reserved take no place once it is closed: a new one failed, a restored one is in the archive again. */
+const releaseBranches = (client: PoolClient, orderId: string) => client.query(`UPDATE commercial_branches SET state=CASE WHEN odoo_company_id IS NULL THEN 'failed' ELSE 'archived' END,
+  archived_at=CASE WHEN odoo_company_id IS NULL THEN NULL ELSE now() END WHERE order_id=$1 AND state='pending'`, [orderId])
+
 /** Closes an order whose whole payment went back before anything was delivered: it buys nothing, and its period is free. The caller holds the customer, the subscription and the order. */
 export async function closeReturned(client: PoolClient, order: Record<string, any>) {
   await client.query('UPDATE orders SET cancelled=true,fulfillment_retry_at=NULL WHERE id=$1', [order.id])
   await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
   await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id, order.target_revision_id])
+  await releaseBranches(client, order.id)
 }
 
 /**
@@ -231,9 +240,7 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         await client.query("UPDATE orders SET fulfillment_state='failed',cancelled=true,fulfillment_retry_at=NULL WHERE id=$1", [order.id])
         await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [subscription.id, order.target_revision_id])
         await withdrawAgreementOf(client, order.target_revision_id, { actor: 'commercial-fulfillment', reason: 'vendor_decision' })
-        // Reservations for failed add/restore orders must not consume capacity after release.
-        await client.query(`UPDATE commercial_branches SET state=CASE WHEN odoo_company_id IS NULL THEN 'failed' ELSE 'archived' END,
-          archived_at=CASE WHEN odoo_company_id IS NULL THEN NULL ELSE now() END WHERE order_id=$1 AND state='pending'`, [order.id])
+        await releaseBranches(client, order.id)
       })
     } catch (error) {
       console.error('[paid-fulfillment-recovery] order %s: %s', candidate.id, logText(error))

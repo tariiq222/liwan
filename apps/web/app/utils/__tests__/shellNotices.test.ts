@@ -114,6 +114,9 @@ describe('workspace deletion notice', () => {
     expect(selectNotice(inputs({ subscription: hold }))).toMatchObject({ key: 'workspace_deletion', level: 'hold', severity: 'error', dismissible: false, params: { date: '2027-02-14' } })
   })
   it('shows nothing for an unconfirmed request, for deleting, for a plain member or when withdrawn', () => {
+    // An end at midnight leaves the day before, the one the agreement card names.
+    for (const [due_at, date] of [['2027-02-11T21:00:00Z', '2027-02-11'], ['2027-02-12T09:00:00Z', '2027-02-12']] as const) for (const state of ['confirmed', 'due'])
+      expect(selectNotice(inputs({ subscription: sub({ deletion: { state, due_at, hold_until: state === 'due' ? due_at : null } }) })), `${state} ${due_at}`).toMatchObject({ params: { date } })
     for (const state of ['requested', 'deleting']) expect(key({ subscription: sub({ deletion: { state, due_at: '2027-02-12T00:00:00Z', hold_until: null } }) })).toBeNull()
     expect(key({ canManage: false, subscription: confirmed })).toBeNull()
     expect(key({ subscription: sub({ deletion: null }) })).toBeNull()

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
-import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { formatSubscriptionMoney } from '@/utils/subscription'
+import { formatSubscriptionMoney, riyadhDayText } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t, locale } = useI18n(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities()
 const allowed = computed(() => can('billing.read'))
@@ -14,8 +13,8 @@ const invoiceTo = (inv: (typeof items.value)[number]) => `/subscription/invoices
 const printTo = (inv: (typeof items.value)[number]) => `/subscription/invoices/print/${encodeURIComponent(inv.id)}`
 const printLabel = (inv: (typeof items.value)[number]) => t('subscription.invoices.print.rowAction', { number: inv.number ?? inv.id })
 const periodText = (inv: (typeof items.value)[number]) => t('subscription.pay.periodRange', {
-  start: formatDate(inv.period_start, 'Asia/Riyadh') || inv.period_start,
-  end: formatDate(inv.period_end, 'Asia/Riyadh') || inv.period_end,
+  start: riyadhDayText(inv.period_start) || inv.period_start,
+  end: riyadhDayText(inv.period_end) || inv.period_end,
 })
 
 const columns = computed<TableColumn<(typeof items.value)[number]>[]>(() => [

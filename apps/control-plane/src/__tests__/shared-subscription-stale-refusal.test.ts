@@ -52,5 +52,5 @@ describe.skipIf(!scratchUrl)('subscription refusal fencing on PostgreSQL', () =>
       await Promise.allSettled([former, replacement])
     }
     expect(await replacement).toMatchObject({ state: 'verified' })
-  }, 20_000)
+  })
 })

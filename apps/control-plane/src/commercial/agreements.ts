@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import {
-  addCadence, AGREEMENT_PAGE_SIZE, agreementDisplayState, changeStartRefusal, endsTooEarly, guideAndFloorMinor, needsApproval, riyadhDate,
-  type Agreement, type AgreementApproveRequest, type AgreementDraft, type AgreementEdit, type AgreementIssueAnswer, type AgreementIssueRequest, type AgreementStatus, type AgreementTerms, type AgreementWithdrawRequest,
+  addCadence, AGREEMENT_PAGE_SIZE, approvalReason, changeStartRefusal, endsTooEarly, guideAndFloorMinor, riyadhDate,
+  type Agreement, type AgreementApproveRequest, type AgreementDiscardRequest, type AgreementDraft, type AgreementEdit, type AgreementIssueAnswer, type AgreementIssueRequest, type AgreementReturnRequest, type AgreementStatus, type AgreementTerms, type AgreementWithdrawRequest,
   type CatalogRelease, type CustomerAgreement, type CustomerAgreementAnswer, type EntitlementSnapshot, type Principal,
 } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { chargeOfAgreement, chargeOfChange, chargeOfTrial } from './agreement-charge.js'
+import { agreementFlows, approvalReasonOf, customerFlow, withdrawRefusal } from './agreement-flow.js'
 import {
-  agreementRecord, agreementRecords, appliedAgreement, insertDraft, recordAgreementStep, replaceTerms, withdrawAgreement, type AgreementRecord,
+  agreementRecord, agreementRecords, appliedAgreement, insertDraft, NOT_RETURNED, recordAgreementStep, replaceTerms, withdrawAgreement, type AgreementRecord,
 } from './agreement-records.js'
 import { asRefusal, compileLatest, compileTerms, targetOfAgreement } from './agreement-target.js'
 import { getRelease } from './catalog-releases.js'
@@ -39,22 +40,27 @@ function guideOf(terms: AgreementTerms, { items }: PriceBook): { guide_minor: nu
 }
 /** Whether the terms need the owner. Guide prices of another currency cannot judge them: `currency_mismatch`. */
 function approvalNeeded(terms: AgreementTerms, book: PriceBook): boolean {
-  try { return needsApproval(terms, book.items, book.ai_default_units) } catch (error) { return asRefusal(error) }
+  try { return approvalReason(terms, book.items, book.ai_default_units) !== null } catch (error) { return asRefusal(error) }
 }
 
-/** The console's view. */
-function view(record: AgreementRecord, book: PriceBook): Agreement {
-  const { id, customer_id, version, origin, status, edit_revision, seller, terms, digest, approver, approved_at, approved_digest } = record
-  const guide = guideOf(terms, book)
-  return {
-    id, customer_id, version, origin, status, edit_revision, seller, terms, digest, issued_at: iso(record.issued_at) as string | null, ...guide,
-    needs_approval: status === 'draft' && (guide.floor_minor === null || needsApproval(terms, book.items, book.ai_default_units)),
-    approval: approver && approved_digest === digest ? { by: approver, at: approved_at!.toISOString() } : null,
-    withdrawable: status === 'issued' && withdrawRefusal(record.order) === null,
-    created_at: record.created_at.toISOString(),
-  }
+type Q = Pick<PoolClient, 'query'>
+
+/** The console's view of each record, in the order given. */
+async function views(client: Q, records: AgreementRecord[], book: PriceBook, now = new Date()): Promise<Agreement[]> {
+  const flows = await agreementFlows(client, records, book, now)
+  return records.map((record, i) => {
+    const { id, customer_id, version, origin, status, edit_revision, seller, terms, digest, approver, approved_at, approved_digest } = record
+    return {
+      id, customer_id, version, origin, status, edit_revision, seller, terms, digest, issued_at: iso(record.issued_at) as string | null, ...guideOf(terms, book),
+      needs_approval: status === 'draft' && approvalReasonOf(terms, book) !== null,
+      approval: approver && approved_digest === digest ? { by: approver, at: approved_at!.toISOString() } : null,
+      // A transfer the customer reported or finance reviews settles first: the order is not cancelled under it.
+      withdrawable: status === 'issued' && withdrawRefusal(record.order) === null && flows[i]!.next !== 'review_transfer',
+      flow: flows[i]!, created_at: record.created_at.toISOString(),
+    }
+  })
 }
-const viewOf = async (client: Pick<PoolClient, 'query'>, id: string) => view((await agreementRecord(client, id))!, await priceBook(client))
+const viewOf = async (client: Q, id: string, now?: Date) => (await views(client, [(await agreementRecord(client, id))!], await priceBook(client), now))[0]!
 
 export async function listAgreements(pool: Pool, { customer_id = null, status = null, page = 1 }: { customer_id?: string | null; status?: AgreementStatus | null; page?: number }) {
   const where = '($1::uuid IS NULL OR a.customer_id=$1) AND ($2::text IS NULL OR a.status=$2)', params = [customer_id, status]
@@ -62,29 +68,32 @@ export async function listAgreements(pool: Pool, { customer_id = null, status = 
     agreementRecords(pool, where, [...params, AGREEMENT_PAGE_SIZE, (page - 1) * AGREEMENT_PAGE_SIZE], 'LIMIT $3 OFFSET $4'),
     pool.query(`SELECT count(*)::int AS total FROM agreements a WHERE ${where}`, params), priceBook(pool),
   ])
-  return { items: records.map(record => view(record, book)), total: count.rows[0].total as number }
+  return { items: await views(pool, records, book), total: count.rows[0].total as number }
 }
-/** The drafts that cannot be issued before the owner approves them. */
-export async function draftsAwaitingApproval(db: Pick<Pool, 'query'>): Promise<string[]> {
-  const drafts = await agreementRecords(db as Pick<PoolClient, 'query'>, "a.status='draft'", [])
+/** The drafts that wait for the owner now. One sent back to sales does not. */
+export async function draftsAwaitingApproval(db: Q): Promise<string[]> {
+  const drafts = await agreementRecords(db, "a.status='draft'", [])
   if (!drafts.length) return []
   const book = await priceBook(db)
-  return drafts.filter(draft => agreementDisplayState(view(draft, book)) === 'awaiting_approval').map(draft => draft.id)
+  return drafts.filter(draft => awaitsApproval(draft, book)).map(draft => draft.id)
 }
+/** Whether the draft cannot be issued before the owner approves it, and the owner did not answer yet. */
+const awaitsApproval = (draft: AgreementRecord, book: PriceBook) => !draft.returned && draft.approved_digest !== draft.digest && approvalReasonOf(draft.terms, book) !== null
 export async function getAgreement(pool: Pool, id: string): Promise<Agreement> {
   const record = await agreementRecord(pool, id)
   if (!record) throw refusal('not_found', 404)
-  return view(record, await priceBook(pool))
+  return (await views(pool, [record], await priceBook(pool)))[0]!
 }
 
 /** What the tenant reads of its own agreements: the one in force, and the one that has not taken effect. Nothing of the price behind it, who sold it or a draft. */
-export async function customerAgreements(pool: Pool, customerId: string): Promise<CustomerAgreementAnswer> {
+export async function customerAgreements(pool: Pool, customerId: string, now = new Date()): Promise<CustomerAgreementAnswer> {
   const records = await agreementRecords(pool, "a.customer_id=$1 AND a.status IN ('issued','active')", [customerId])
+  const flows = await agreementFlows(pool, records, await priceBook(pool), now)
   const shown = (status: CustomerAgreement['status']): CustomerAgreement | null => {
-    const record = records.find(r => r.status === status)
+    const at = records.findIndex(r => r.status === status), record = records[at]
     if (!record) return null
     const { catalog_release_id: _release, ...terms } = record.terms
-    return { id: record.id, version: record.version, status, issued_at: record.issued_at!.toISOString(), ...terms }
+    return { id: record.id, version: record.version, status, issued_at: record.issued_at!.toISOString(), flow: customerFlow(flows[at]!), ...terms }
   }
   return { active: shown('active'), pending: shown('issued') }
 }
@@ -145,9 +154,8 @@ export async function createDraft(pool: Pool, { customer_id, terms: value }: Agr
     const book = await priceBook(client)
     await assertSellable(client, customer_id, terms, book, now)
     const id = await insertDraft(client, { customer_id, seller: account, terms })
-    const record = (await agreementRecord(client, id))!
-    await recordAgreementStep(client, 'agreement.created', record, null, { actor: principal.actor_id, reason: 'vendor_decision' })
-    return view(record, book)
+    await recordAgreementStep(client, 'agreement.created', (await agreementRecord(client, id))!, null, { actor: principal.actor_id, reason: 'vendor_decision' })
+    return viewOf(client, id)
   })
 }
 
@@ -157,23 +165,54 @@ export async function editDraft(pool: Pool, id: string, { edit_revision, terms: 
     const record = await locked(client, id)
     await assertCustomerNotRetiring(client, record.customer_id)
     assertDraft(record, edit_revision)
-    await assertSellable(client, record.customer_id, terms, await priceBook(client), now)
-    await replaceTerms(client, id, terms)
+    const book = await priceBook(client)
+    await assertSellable(client, record.customer_id, terms, book, now)
+    await replaceTerms(client, id, terms, awaitsApproval(record, book) && approvalReasonOf(terms, book) !== null)
     return viewOf(client, id)
   })
+}
+
+/** The draft an owner decides on, as it was shown: one edited since has another digest. */
+async function lockedForOwner(client: PoolClient, id: string, { edit_revision, digest }: Pick<AgreementApproveRequest, 'edit_revision' | 'digest'>): Promise<AgreementRecord> {
+  const record = await locked(client, id)
+  await assertCustomerNotRetiring(client, record.customer_id)
+  assertDraft(record, edit_revision)
+  if (record.digest !== digest) throw refusal('revision_conflict', 409)
+  return record
 }
 
 /** The owner approves the terms it was shown. Approving them again changes nothing. */
 export async function approveAgreement(pool: Pool, id: string, { edit_revision, digest, reason }: AgreementApproveRequest, { account, principal }: Account): Promise<Agreement> {
   return transaction(pool, async client => {
-    const record = await locked(client, id)
-    await assertCustomerNotRetiring(client, record.customer_id)
-    assertDraft(record, edit_revision)
-    if (record.digest !== digest) throw refusal('revision_conflict', 409)
+    const record = await lockedForOwner(client, id, { edit_revision, digest })
     if (record.approved_digest !== digest) {
-      await client.query('UPDATE agreements SET approver_account_id=$2,approved_at=now(),approved_digest=digest WHERE id=$1', [id, account])
+      await client.query(`UPDATE agreements SET approver_account_id=$2,approved_at=now(),approved_digest=digest,${NOT_RETURNED} WHERE id=$1`, [id, account])
       await recordAgreementStep(client, 'agreement.approved', record, record.status, { actor: principal.actor_id, reason: 'vendor_decision', metadata: { operator_reason: reason } })
     }
+    return viewOf(client, id)
+  })
+}
+
+/** The owner sends a draft that waits for approval back to sales with a reason. The next edit, or an approval, ends that; sending it back again changes nothing. */
+export async function returnAgreement(pool: Pool, id: string, { edit_revision, digest, reason }: AgreementReturnRequest, { account, principal }: Account): Promise<Agreement> {
+  return transaction(pool, async client => {
+    const record = await lockedForOwner(client, id, { edit_revision, digest })
+    if (!record.returned) {
+      if (!awaitsApproval(record, await priceBook(client))) throw refusal('approval_not_required', 409)
+      await client.query('UPDATE agreements SET returned_by_account_id=$2,returned_at=now(),return_reason=$3 WHERE id=$1', [id, account, reason])
+      await recordAgreementStep(client, 'agreement.returned', record, record.status, { actor: principal.actor_id, reason: 'vendor_decision', metadata: { operator_reason: reason } })
+    }
+    return viewOf(client, id)
+  })
+}
+
+/** Sales gives a draft up, which frees the customer for another deal. The customer never saw it. */
+export async function discardDraft(pool: Pool, id: string, { edit_revision }: AgreementDiscardRequest, principal: Principal): Promise<Agreement> {
+  return transaction(pool, async client => {
+    const record = await locked(client, id)
+    assertDraft(record, edit_revision)
+    await client.query(`UPDATE agreements SET status='withdrawn',${NOT_RETURNED} WHERE id=$1`, [id])
+    await recordAgreementStep(client, 'agreement.discarded', { ...record, status: 'withdrawn' }, 'draft', { actor: principal.actor_id, reason: 'vendor_decision' })
     return viewOf(client, id)
   })
 }
@@ -240,25 +279,15 @@ export async function issueAgreement(pool: Pool, id: string, { edit_revision: ed
     const early = applied && changeStartRefusal({ from: applied.terms, to: terms, in_trial: subscription!.state === 'trialing' })
     if (early) throw refusal(early, 422, 'starts')
     const entitlement = await compileLatest(client, terms), scheduled = terms.starts === 'renewal'
-    await client.query("UPDATE agreements SET status='issued',issued_at=now(),issue_key=$2 WHERE id=$1", [id, key])
+    await client.query(`UPDATE agreements SET status='issued',issued_at=now(),issue_key=$2,${NOT_RETURNED} WHERE id=$1`, [id, key])
     if (scheduled) await assertSchedulable(client, running, entitlement, now)
     const order = scheduled ? null : await placeOrder(client, issue, running, entitlement)
     await recordAgreementStep(client, scheduled ? 'agreement.scheduled' : 'agreement.issued', { ...record, status: 'issued' }, 'draft', { actor: principal.actor_id, reason: 'vendor_decision' },
       scheduled ? { starts_on: { from: null, to: subscription!.renewal_on } } : {})
-    return { agreement: await viewOf(client, id), order, replay: false }
+    return { agreement: await viewOf(client, id, now), order, replay: false }
   })
 }
 
-/**
- * Why an issued agreement cannot be withdrawn, from the state of its order, or null when it can. Paid is paid: what was bought is delivered or refunded, never
- * withdrawn, until its money went back undelivered. One that owes nothing is on its way.
- */
-function withdrawRefusal(order: AgreementRecord['order']): 'subscription_change_pending' | 'agreement_paid' | null {
-  if (!order || order.payment_state === 'awaiting_payment') return null
-  if (order.payment_state === 'not_required') return 'subscription_change_pending'
-  if (order.payment_state !== 'refunded') return 'agreement_paid'
-  return ['applying', 'applied'].includes(order.fulfillment_state) ? 'subscription_change_pending' : null
-}
 function assertWithdrawable(order: AgreementRecord['order']) {
   const code = withdrawRefusal(order)
   if (code) throw refusal(code, 409)

@@ -23,6 +23,8 @@ const STEP_FIELDS: Record<ProcessStep, readonly ProcessChangeField[]> = {
   'subscription.ended': ['subscription_state', 'end_cause'],
   'agreement.created': AGREEMENT_FIELDS,
   'agreement.approved': AGREEMENT_FIELDS,
+  'agreement.returned': AGREEMENT_FIELDS,
+  'agreement.discarded': AGREEMENT_FIELDS,
   'agreement.issued': AGREEMENT_FIELDS,
   'agreement.scheduled': AGREEMENT_FIELDS,
   'agreement.deferred': [...AGREEMENT_FIELDS, 'limit_key', 'limit_used', 'limit_agreed'],

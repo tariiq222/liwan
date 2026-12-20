@@ -12,13 +12,13 @@ const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'a
 const notFound = res => json(res, 404, { code: 'not_found', message: 'Not found' })
 
 // The server-built "today" list: the stub derives it from the fixtures, overdue invoices only for billing callers.
-function attention(canBill, customerId, approvals) {
+function attention(canBill, customerId, deals) {
   const [alpha, beta, gamma] = fixtures.customers.items
   const failed = fixtures.operations.items.find(o => o.status === 'failed')
   const base = { customer_id: null, tenant_id: null, operation_id: null, invoice_id: null, detail: null }
   const all = [
     ...(canBill ? [{ ...base, kind: 'past_due', customer_id: alpha.id, tenant_id: alpha.tenant_id, invoice_id: 'inv-1', name: alpha.name, since: '2026-10-04T00:00:00Z' }] : []),
-    ...approvals,
+    ...deals,
     { ...base, kind: 'stalled_activation', customer_id: beta.id, tenant_id: beta.tenant_id, name: beta.name, since: '2026-10-14T00:00:00Z', detail: 'applying' },
     { ...base, kind: 'operation_failed', tenant_id: failed.tenant_id, operation_id: failed.id, name: alpha.name, since: '2026-10-15T00:00:00Z', detail: failed.type },
     { ...base, kind: 'setup_required', customer_id: gamma.id, name: gamma.name, since: '2026-10-01T00:00:00Z' },
@@ -174,15 +174,15 @@ function clientRows() {
   return rows
 }
 
-/** `approvals` are the drafts the caller may approve, for the attention list. `capabilities` narrows /v1/context to the signed-in account; without it the fixture context is served whole. */
-export function handleCommercial(req, res, url, /** @type {{ capabilities?: string[], approvals?: object[] }} */ { capabilities, approvals = [] } = {}) {
+/** `deals` are the deals that need the caller, for the attention list. `capabilities` narrows /v1/context to the signed-in account; without it the fixture context is served whole. */
+export function handleCommercial(req, res, url, /** @type {{ capabilities?: string[], deals?: object[] }} */ { capabilities, deals = [] } = {}) {
   const path = url.pathname
   if (req.method !== 'GET') return json(res, 501, { code: 'not_implemented', message: 'The stub control plane is read-only' }), true
   const send = body => (body === undefined ? notFound(res) : json(res, 200, body))
   let m
   if (path === '/v1/context') send(capabilities ? { ...fixtures.context, capabilities: fixtures.context.capabilities.filter(name => capabilities.includes(name)) } : fixtures.context)
   else if (path === '/v1/overview') send(fixtures.overview)
-  else if (path === '/v1/commercial/attention') send(attention(!capabilities || capabilities.includes('vendor.billing.manage'), url.searchParams.get('customer_id'), approvals))
+  else if (path === '/v1/commercial/attention') send(attention(!capabilities || capabilities.includes('vendor.billing.manage'), url.searchParams.get('customer_id'), deals))
   else if (path === '/v1/catalog') send({ items: fixtures.catalogVersions.items, total: fixtures.catalogVersions.items.length })
   else if (path === '/v1/audit') {
     const events = fixtures.audit.items.filter(auditMatches(url))

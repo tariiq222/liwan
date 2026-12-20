@@ -10,11 +10,11 @@ import { logText } from '../log-text.js'
 import { TOKEN_DELETE_FAILURE_CODES, TOKEN_DELETE_UNMATCHED_ACTION, TOKEN_DELETE_UNMATCHED_REASON, tokenDeleteProviderSql } from './payment-token-deletion.js'
 import { invoiceDueSql, invoiceHeldSql, invoiceOverdueSql } from './invoice-due.js'
 import { TOKEN_DELETE_KIND } from './payment-token.js'
+import { agreementsAboveUsage, agreementsEndSql, STALLED_HOURS } from './agreement-flow.js'
 import { draftsAwaitingApproval } from './agreements.js'
 import { waitsForRenewalSql } from './agreement-records.js'
 
 export const RENEWAL_WINDOW_DAYS = 7
-export const STALLED_HOURS = 24
 /** An agreement that ends is raised this many days before its end, and stays raised after it. */
 export const AGREEMENT_END_NOTICE_DAYS = 30
 /** Two normal trial-end scans without a state change. */
@@ -106,9 +106,15 @@ const subjectsSql = `WITH latest AS (
   SELECT c.id AS customer_id, c.name, c.tenant_id, s.renewal_failed_at, s.renewal_failure FROM subscriptions s JOIN customers c ON c.id=s.customer_id
   WHERE s.renewal_failure IS NOT NULL
 ), approvals AS (
-  -- A draft waits from the day it was written, or again from its last approval when an edit ended that.
-  SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, COALESCE((SELECT max(e.created_at) FROM audit_events e
-    WHERE e.customer_id=a.customer_id AND e.step='agreement.approved' AND e.subject=a.id::text), a.created_at) AS created_at FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.id=ANY($4::uuid[])
+  -- A draft that waits for the owner, since its terms were written.
+  SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, a.terms_at FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.id=ANY($4::uuid[]) AND NOT ${agreementsEndSql('a.customer_id')}
+), returned AS (
+  -- A draft the owner sent back, until sales edits, discards or issues it or the owner approves it.
+  SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, a.returned_at AS at FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.returned_at IS NOT NULL AND NOT ${agreementsEndSql('a.customer_id')}
+), above_usage AS (
+  -- A scheduled agreement the customer is above in the days before it starts. On the renewal day it starts, or is deferred.
+  SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, u.since AS at, u.detail FROM jsonb_to_recordset($6::jsonb) u(id uuid,detail text,since timestamptz)
+  JOIN agreements a ON a.id=u.id JOIN customers c ON c.id=a.customer_id
 ), deferred AS (
   -- A scheduled agreement that did not start on its renewal day, because the customer uses more than it allows or the workspace refused it: the old one renewed, and
   -- this one waits until it starts or is withdrawn. The detail is the limit, or the workspace's refusal when no limit is known.
@@ -116,7 +122,7 @@ const subjectsSql = `WITH latest AS (
     COALESCE((d.changes#>>'{limit_key,to}') || ' ' || (d.changes#>>'{limit_used,to}') || '/' || (d.changes#>>'{limit_agreed,to}'), d.metadata->>'refusal') AS detail
   FROM agreements a JOIN customers c ON c.id=a.customer_id JOIN LATERAL (SELECT e.created_at, e.changes, e.metadata FROM audit_events e
     WHERE e.customer_id=a.customer_id AND e.step='agreement.deferred' AND e.subject=a.id::text ORDER BY e.created_at DESC LIMIT 1) d ON true
-  WHERE ${waitsForRenewalSql('a')}
+  WHERE ${waitsForRenewalSql('a')} AND NOT ${agreementsEndSql('a.customer_id')}
 ), ending AS (
   -- An agreement near or past its end. Renewals go on at its amount, so sales agrees on the next one: until it is issued, or the subscription is set to end.
   SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, r.snapshot->>'term_end' AS detail, ((r.snapshot->>'term_end')::timestamp AT TIME ZONE '${BUSINESS_TIME_ZONE}') AS at
@@ -313,7 +319,9 @@ const subjectsSql = `WITH latest AS (
   UNION ALL SELECT 8,'renewal_soon', customer_id, tenant_id, NULL, NULL, name, ${iso(renewalInstant)}, NULL, ${renewalInstant} FROM renewing WHERE renewal_at >= ${businessToday}
 ), subjects AS (
   SELECT *, NULL::uuid AS agreement_id FROM others
-  UNION ALL SELECT 3,'agreement_approval', customer_id, tenant_id, NULL, NULL, name, ${iso('created_at')}, NULL, created_at, id FROM approvals
+  UNION ALL SELECT 3,'agreement_approval', customer_id, tenant_id, NULL, NULL, name, ${iso('terms_at')}, NULL, terms_at, id FROM approvals
+  UNION ALL SELECT 3,'agreement_returned', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, NULL, at, id FROM returned WHERE $5::boolean
+  UNION ALL SELECT 3,'agreement_above_usage', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at, id FROM above_usage
   UNION ALL SELECT 3,'agreement_deferred', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at, id FROM deferred
   UNION ALL SELECT 8,'agreement_ending', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at, id FROM ending WHERE $5::boolean
 )`
@@ -337,23 +345,24 @@ async function serviceDownItems(pool: Pick<Pool, 'query'>) {
   } catch (e) { console.error('service health unreadable: %s', logText(e)); return [] }
 }
 
-/** GET /v1/commercial/attention (vendor.read): a bounded, prioritized list of what needs the vendor today; `customer_id` limits it to one customer's items (the counts stay global). Overdue invoices, refunds, claimed transfers, transfers awaiting review, card payment review and saved-card refusals are billing detail: only `includeBilling` callers get them. Drafts that wait for approval go only to a caller who may approve them, and agreements that end only to one who may make a deal. */
+/** GET /v1/commercial/attention (vendor.read): a bounded, prioritized list of what needs the vendor today; `customer_id` limits it to one customer's items (the counts stay global). Overdue invoices, refunds, claimed transfers, transfers awaiting review, card payment review and saved-card refusals are billing detail: only `includeBilling` callers get them. Drafts that wait for approval go only to a caller who may approve them, and drafts sent back and agreements that end only to one who may make a deal. */
 export async function attention(pool: Pool, includeBilling: boolean, customerId: string | null = null, mayApprove = false, mayDeal = false) {
   const params = [STALLED_HOURS, RENEWAL_WINDOW_DAYS, includeBilling], drafts = mayApprove ? await draftsAwaitingApproval(pool) : []
+  const above = JSON.stringify(await agreementsAboveUsage(pool, new Date()))
   const [services, list, counts] = await Promise.all([
     customerId ? [] : serviceDownItems(pool),
-    pool.query(`${subjectsSql}, scoped AS (SELECT * FROM subjects WHERE $6::uuid IS NULL OR customer_id = $6::uuid)
+    pool.query(`${subjectsSql}, scoped AS (SELECT * FROM subjects WHERE $7::uuid IS NULL OR customer_id = $7::uuid)
       SELECT (SELECT count(*)::int FROM scoped) AS total,
         COALESCE((SELECT jsonb_agg(to_jsonb(p)-'rank'-'sort_at' ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id)
-          FROM (SELECT * FROM scoped ORDER BY rank,sort_at,customer_id,tenant_id LIMIT ${ATTENTION_LIMIT}) p),'[]'::jsonb) AS items`, [...params, drafts, mayDeal, customerId]),
+          FROM (SELECT * FROM scoped ORDER BY rank,sort_at,customer_id,tenant_id LIMIT ${ATTENTION_LIMIT}) p),'[]'::jsonb) AS items`, [...params, drafts, mayDeal, above, customerId]),
     pool.query(countsSql, params),
   ])
   return attentionSchema.parse({ items: [...services, ...list.rows[0].items].slice(0, ATTENTION_LIMIT), total: services.length + list.rows[0].total, counts: counts.rows[0] })
 }
 
 /** Every item `attention` would list without the cap (billing items included), most urgent first: the alert scan must see what the capped list hides. */
-export async function allAttentionItems(pool: Pick<Pool, 'query'>) {
+export async function allAttentionItems(pool: Pool) {
   const list = await pool.query(`${subjectsSql}
-    SELECT to_jsonb(p)-'rank'-'sort_at' AS item FROM subjects p ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id`, [STALLED_HOURS, RENEWAL_WINDOW_DAYS, true, await draftsAwaitingApproval(pool), true])
+    SELECT to_jsonb(p)-'rank'-'sort_at' AS item FROM subjects p ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id`, [STALLED_HOURS, RENEWAL_WINDOW_DAYS, true, await draftsAwaitingApproval(pool), true, JSON.stringify(await agreementsAboveUsage(pool, new Date()))])
   return [...await serviceDownItems(pool), ...list.rows.map(row => attentionItemSchema.parse(row.item))]
 }

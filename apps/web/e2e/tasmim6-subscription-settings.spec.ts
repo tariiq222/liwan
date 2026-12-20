@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => { await login(page) })
 
 test('subscription settings keep plan usage branches invoices and explicit auto renew consent', async ({ page }) => {
  await open(page,'/subscription'); await expectNoSecondH1(page)
- await expect(page.locator('[data-slot="record-section"]')).toHaveCount(8)
+ await expect(page.locator('[data-slot="record-section"]')).toHaveCount(7)
  await expect(page.getByTestId('usage-metric')).toHaveCount(2); await expect(page.getByTestId('usage-metric').filter({has:page.locator('[data-known="false"]')})).toHaveCount(0)
  await expect(page.locator('[data-testid="usage-metric"][data-known="false"]')).toHaveCount(1)
  await expect(page.getByTestId('branch-row')).toHaveCount(1); await expect(page.locator('a[href^="/subscription/invoices/inv-"]')).toHaveCount(2)

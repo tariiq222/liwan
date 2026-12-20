@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { claimBankTransfer } from '../commercial/bank-transfer.js'
+import { transaction } from '../db.js'
 import { appliedAgreement } from '../commercial/agreement-records.js'
 import { attention } from '../commercial/attention.js'
-import { sendBillingNotices } from '../commercial/billing-notices.js'
+import { queueScheduledBillingNotices, sendBillingNotices } from '../commercial/billing-notices.js'
 import { cancelNow } from '../commercial/cancellation.js'
 import { failFulfillment } from '../commercial/fulfillment.js'
 import { getSubscription } from '../commercial/subscriptions.js'
@@ -48,11 +49,19 @@ suite('agreements after the first day', () => {
   }
   /** The provider's refund worker credits what was given back. */
   const notes = async (orderId: string) => (await pool.query("SELECT a.amount_minor::int AS minor,a.status,i.status AS invoice FROM invoice_adjustments a JOIN invoices i ON i.id=a.invoice_id WHERE i.order_id=$1 AND a.kind='credit_note'", [orderId])).rows
+  /** Sends the due notices of the customers a test gave an address. Everyone else in the shared database is left out: one run takes fifty and reads a renewal for each. */
+  async function sendNotices() {
+    const sent: { to: string; text: string }[] = []
+    await queueScheduledBillingNotices(pool, new Date())
+    await pool.query(`UPDATE commercial_outbox SET status='done' WHERE kind='billing.notice' AND status='pending'
+      AND aggregate_id NOT IN (SELECT b.id::text FROM subscriptions b JOIN customers c ON c.id=b.customer_id WHERE c.admin_login=c.id||'@example.test')`)
+    await sendBillingNotices(pool, { now: new Date(), mail: { send: async (m: any) => { sent.push(m); return { accepted: true, provider_message_id: 'p' } } } as never })
+    return sent
+  }
   /** What the notices sent now tell this customer about an agreement that did not start. */
   async function mailed(customer: string) {
-    const sent: { to: string; text: string }[] = []
     await pool.query('UPDATE customers SET admin_login=$2 WHERE id=$1', [customer, `${customer}@example.test`])
-    await sendBillingNotices(pool, { now: new Date(), mail: { send: async (m: any) => { sent.push(m); return { accepted: true, provider_message_id: 'p' } } } as never })
+    const sent = await sendNotices()
     return sent.filter(m => m.to === `${customer}@example.test` && m.text.includes('Your new agreement has not started yet')).map(m => m.text)
   }
   /** Hands the order to the shared worker and lets the workspace fail it. */
@@ -98,11 +107,89 @@ suite('agreements after the first day', () => {
       expect((await s.sell(c.id, { recurring_minor: 50000, setup_fee_minor: 1000, starts: 'renewal' })).status).toBe(201)
       for (const { id } of [same, c]) await pool.query('UPDATE customers SET admin_login=$2 WHERE id=$1', [id, `${id}@example.test`])
       await s.day('2027-03-29')
-      const sent: { to: string; text: string }[] = []
-      await sendBillingNotices(pool, { now: new Date(), mail: { send: async (m: any) => { sent.push(m); return { accepted: true, provider_message_id: 'p' } } } as never })
+      const sent = await sendNotices()
       const textTo = (id: string) => sent.filter(m => m.to === `${id}@example.test` && m.text.includes('Your subscription renews on 2027-04-01')).map(m => m.text)
       expect(textTo(c.id)).toEqual([expect.stringContaining('Your new agreement starts that day, and the renewal invoice becomes 510.00 SAR.')])
       expect(textTo(same.id)).toEqual([expect.not.stringContaining('new agreement')])
+    })
+
+    it.each([['2027-03-25', 'in 7 days'], ['2027-03-29', 'in 3 days'], ['2027-03-31', 'in 1 day']])('names one amount on %s: the running one while the customer is above the new agreement, and charges no other', async (on, when) => {
+      await s.day('2027-03-01')
+      const sold = async (over = {}) => {
+        const c = await s.running({ recurring_minor: 80000, users: 5 })
+        await uses(c.tenant, 3)
+        const { body: draft } = await s.draft(c.id, { recurring_minor: 50000, users: 3, starts: 'renewal', ...over })
+        if (draft.needs_approval) await s.owner('POST', `/agreements/${draft.id}/approve`, { edit_revision: 1, digest: draft.digest, reason: 'Agreement tests' })
+        expect((await s.issue(draft)).status).toBe(201)
+        await seedPaymentMethod(pool, c.id, `token_${randomUUID()}`)
+        await pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=now(),revision=revision+1 WHERE customer_id=$1', [c.id])
+        await pool.query('UPDATE customers SET admin_login=$2 WHERE id=$1', [c.id, `${c.id}@example.test`])
+        return c
+      }
+      const above = await sold(), fits = await sold(), stale = await sold(), free = await sold({ recurring_minor: 0 })
+      await s.day(on)
+      await uses(above.tenant, 4); await uses(free.tenant, 4); await uses(fits.tenant, 3)
+      await pool.query("UPDATE usage_snapshots SET observed_at=$2,metrics=jsonb_set(metrics,'{users.limit}','4') WHERE tenant_id=$1", [stale.tenant, new Date(Date.now() - 25 * 3_600_000)])
+      const sent = await sendNotices()
+      const textTo = (id: string) => { const [mail, ...more] = sent.filter(m => m.to === `${id}@example.test` && m.text.includes('renews on')); expect(more).toEqual([]); return mail!.text }
+      const amounts = (text: string) => [...new Set(text.match(/\d+\.\d{2}/g))]
+      for (const c of [above, free]) {
+        const text = textTo(c.id)
+        expect(text).toContain(`Your subscription renews on 2027-04-01 (${when}).`)
+        expect(text).toContain('Your usage (users: 4) is above what your new agreement allows (3); if it stays so, the renewal invoice is 800.00 SAR, as in your current agreement. The new agreement starts that day once your usage fits it.')
+        expect(text).toContain('استخدامك (عدد المستخدمين: 4) أعلى مما يسمح به اتفاقك الجديد (3)، فإن بقي كذلك تكون فاتورة التجديد 800.00 ر.س. حسب اتفاقك الحالي.')
+        expect(text).toContain('800.00 SAR is charged automatically')
+        expect(amounts(text)).toEqual(['800.00'])
+      }
+      for (const c of [fits, stale]) {
+        expect(textTo(c.id)).toContain('Your new agreement starts that day, and the renewal invoice becomes 500.00 SAR.')
+        expect(textTo(c.id)).toContain('500.00 SAR is charged automatically')
+        expect(amounts(textTo(c.id))).toEqual(['500.00'])
+      }
+    })
+
+    it('waits one day for a usage sample, then renews at the running amount and says so', async () => {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000, users: 5 })
+      await uses(c.tenant, 3)
+      const lower = (await s.sell(c.id, { recurring_minor: 50000, users: 3, starts: 'renewal' })).body.agreement
+      for (const at of ['2027-04-01T00:05:00+03:00', '2027-04-01T23:59:00+03:00']) {
+        vi.setSystemTime(new Date(at))
+        await expect(s.renewed(c.id)).rejects.toMatchObject({ code: 'usage_unavailable' })
+      }
+      expect((await attention(pool, true, c.id)).items).toContainEqual(expect.objectContaining({ kind: 'renewal_failed', detail: 'usage_unavailable' }))
+      vi.setSystemTime(new Date('2027-04-02T00:05:00+03:00'))
+      const { orders } = await s.renewed(c.id)
+      expect(orders).toHaveLength(1)
+      expect(await s.amounts(orders[0].id)).toEqual([{ kind: 'base', minor: 80000 }])
+      expect(await s.row('SELECT period_start::text AS a,period_end::text AS b FROM renewals WHERE order_id=$1', orders[0].id)).toEqual({ a: '2027-04-01', b: '2027-05-01' })
+      expect([await s.statusOf(lower.id), await changes(c.id)]).toEqual(['issued', []])
+      expect((await attention(pool, true, c.id)).items).toContainEqual(expect.objectContaining({ kind: 'agreement_deferred', agreement_id: lower.id, detail: 'usage_unavailable' }))
+      expect(await raised(c.id)).not.toContain('renewal_failed')
+      expect(await mailed(c.id)).toEqual([expect.stringContaining('This renewal invoice is 800.00 SAR')])
+      await s.renewed(c.id)
+      expect((await s.stepsOf(c.id)).filter(step => step === 'agreement.deferred')).toHaveLength(1)
+      await s.pay(orders[0].id); await s.rollOver()
+      await s.day('2027-05-01'); await uses(c.tenant, 3)
+      await s.renewed(c.id)
+      expect(await changes(c.id)).toHaveLength(1)
+    })
+
+    it('counts that day from its first attempt without a sample, so days without a run bill nothing at the old amount', async () => {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000, users: 5 })
+      await uses(c.tenant, 3)
+      await s.sell(c.id, { recurring_minor: 50000, users: 3, starts: 'renewal' })
+      const awaited = async () => (await s.subscription(c.id)).usage_awaited_since?.toISOString() ?? null
+      const without = async (at: string) => { vi.setSystemTime(new Date(at)); await expect(s.renewed(c.id)).rejects.toMatchObject({ code: 'usage_unavailable' }) }
+      // Another failure came first and the worker was down on the renewal day: neither counts.
+      await pool.query("UPDATE subscriptions SET renewal_failure='earlier',renewal_failed_at='2027-03-20T00:00:00Z' WHERE customer_id=$1", [c.id])
+      await without('2027-04-03T09:00:00+03:00'); await without('2027-04-04T08:59:00+03:00')
+      expect(await awaited()).toBe('2027-04-03T06:00:00.000Z')
+      await uses(c.tenant, 3)
+      await s.renewed(c.id)
+      expect(await changes(c.id)).toHaveLength(1)
+      expect(await awaited()).toBeNull()
     })
 
     it('renews at the old amount while the customer uses more than was agreed, says so, and starts it at a renewal it fits', async () => {
@@ -332,6 +419,35 @@ suite('agreements after the first day', () => {
       const { orders } = await s.renewed(c.id)
       expect(orders).toHaveLength(1)
       expect(await s.amounts(orders[0].id)).toEqual([{ kind: 'base', minor: 50000 }])
+    })
+    it.each([['branch_add', true], ['branch_restore', true], ['branch_add', false], ['branch_restore', false]] as const)('whole: a paid %s closes by itself, its branch takes no place, and the renewal bills the agreement that runs (its own agreement: %s)', async (kind, own) => {
+      const c = await raisedDeal(), branch = randomUUID(), restored = kind === 'branch_restore'
+      const { id: subscription } = await s.subscription(c.id)
+      // As a branch order placed before agreements stands after the upgrade.
+      await transaction(pool, async client => {
+        await client.query('SET LOCAL session_replication_role=replica')
+        await client.query('UPDATE orders SET kind=$2 WHERE id=$1', [c.change.id, kind])
+        if (!own) {
+          await client.query('UPDATE subscription_revisions SET agreement_id=$2 WHERE id=(SELECT target_revision_id FROM orders WHERE id=$1)', [c.change.id, c.agreement.id])
+          await client.query("UPDATE agreements SET status='withdrawn' WHERE id=$1", [c.next.id])
+        }
+      })
+      await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id,order_id) VALUES($1,$2,$3,'North','extra','paid','pending',$4,$5)", [branch, subscription, c.tenant, restored ? 77 : null, c.change.id])
+      await back(c.change.id, c.total)
+      expect(await state(c.change.id)).toEqual({ payment_state: 'refunded', cancelled: true })
+      expect((await s.row('SELECT state FROM commercial_branches WHERE id=$1', branch)).state).toBe(restored ? 'archived' : 'failed')
+      expect((await s.subscription(c.id)).target_revision_id).toBeNull()
+      expect([await s.statusOf(c.agreement.id), await s.statusOf(c.next.id)]).toEqual(['active', 'withdrawn'])
+      await s.day('2027-04-01')
+      const { orders } = await s.renewed(c.id)
+      expect(await Promise.all(orders.map(o => s.amounts(o.id)))).toEqual([[{ kind: 'base', minor: 50000 }]])
+    })
+    it('whole: a branch order whose delivery failed is closed by recovery', async () => {
+      const c = await raisedDeal()
+      await pool.query("UPDATE orders SET kind='branch_add',payment_state='refunded',fulfillment_state='failed' WHERE id=$1", [c.change.id])
+      await recoverPaidFulfillment(pool, new Date(Date.now() + 3_600_000))
+      expect(await state(c.change.id)).toEqual({ payment_state: 'refunded', cancelled: true })
+      expect(await s.statusOf(c.next.id)).toBe('withdrawn')
     })
     it.each([['wrote nothing: the change closes and the renewal bills the agreement that runs', false], ['may have written: the change stays for a person', true]] as const)('whole, during a delivery that %s', async (_, wrote) => {
       const c = await raisedDeal()

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatBusinessDate, formatBusinessDateTime } from '@/utils/vendorTime'
+import { formatBusinessDate, formatBusinessDateTime, formatLastServiceDay } from '@/utils/vendorTime'
 import { deletionWithdrawable, isDeletionShown, isWorkspaceRetiring } from '@/utils/vendorDeletion'
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
@@ -254,7 +254,7 @@ async function withdrawDeletion() {
   } catch (cause) { deletionFailure.value = t(deletionErrorKey(cause)) } finally { deletionBusy.value = false }
 }
 const deletionMessage = computed(() => deletion.value && t(`vendor.customers.deletion.${deletion.value.state}`, {
-  requested: formatBusinessDate(deletion.value.requested_at), confirmed: formatBusinessDate(deletion.value.confirmed_at ?? ''), due: formatBusinessDate(deletion.value.due_at ?? ''),
+  requested: formatBusinessDate(deletion.value.requested_at), confirmed: formatBusinessDate(deletion.value.confirmed_at ?? ''), due: formatLastServiceDay(deletion.value.due_at),
   hold: formatBusinessDateTime(deletion.value.hold_until ?? ''), deleting: formatBusinessDateTime(deletion.value.deleting_at ?? ''), deleted: formatBusinessDate(deletion.value.deleted_at ?? ''),
 }))
 const deletionRenewal = computed(() => {
@@ -327,7 +327,7 @@ async function cancelPendingOrder() {
             <UAlert v-if="extra?.agreements.failed" color="error" variant="subtle" :title="t('vendor.agreements.loadFailed')"><template #actions><UButton color="neutral" variant="outline" :disabled="!hydrated" @click="() => refreshExtra()">{{ t('app.retry') }}</UButton></template></UAlert>
             <p v-else-if="extra?.agreements.unavailable" class="text-sm text-muted">{{ t('vendor.customers.sectionUnavailable') }}</p>
             <p v-else-if="!agreements.length" class="text-sm text-muted">{{ t('vendor.agreements.none') }}</p>
-            <VendorAgreementList v-else :agreements="agreements" />
+            <VendorAgreementList v-else :agreements="agreements" :now="now" />
           </SharedRecordSection>
           <SharedRecordSection :title="t('vendor.customers.sections.subscription')">
             <p v-if="!view" class="text-sm text-muted">{{ t('vendor.customers.noSubscription') }}</p>
@@ -372,7 +372,7 @@ async function cancelPendingOrder() {
               <UButton v-else color="neutral" variant="outline" size="sm" icon="i-lucide-play" :disabled="!hydrated" data-testid="resume-subscription" @click="suspensionAction = 'resume'">{{ t('vendor.customers.suspension.resume') }}</UButton>
             </div>
             <div v-if="view?.cancellation || canChangeRenewal" class="mt-4 space-y-3" data-testid="renewal-actions">
-              <UAlert v-if="view?.cancellation" color="warning" variant="subtle" icon="i-lucide-calendar-x" :title="t('vendor.customers.renewalCancel.endsNotice', { date: formatBusinessDate(view.cancellation.effective_on), by: t(`vendor.customers.renewalCancel.by.${view.cancellation.requested_by}`), requested: formatBusinessDate(view.cancellation.requested_at) })" />
+              <UAlert v-if="view?.cancellation" color="warning" variant="subtle" icon="i-lucide-calendar-x" :title="t('vendor.customers.renewalCancel.endsNotice', { date: formatLastServiceDay(view.cancellation.effective_on), by: t(`vendor.customers.renewalCancel.by.${view.cancellation.requested_by}`), requested: formatBusinessDate(view.cancellation.requested_at) })" />
               <UAlert v-if="renewalFailure" color="error" variant="subtle" role="alert" :title="renewalFailure" />
               <template v-if="canChangeRenewal">
                 <SharedInlineConfirm v-if="renewalAction" :title="t(`vendor.customers.renewalCancel.${renewalAction}Title`)" :description="t(`vendor.customers.renewalCancel.${renewalAction}Hint`)" :confirm-label="t(`vendor.customers.renewalCancel.${renewalAction}`)" :color="renewalAction === 'cancel' ? 'error' : 'primary'" :pending="renewalBusy" :disabled="!hydrated || renewalBusy || !validRenewalReason" @confirm="changeRenewal" @cancel="closeRenewal">

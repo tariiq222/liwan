@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { AGREEMENT_MAX_TRIAL_DAYS, riyadhDate, type AgreementTerms, type CatalogRelease, type GuidePriceList } from '@liwan/commercial-contracts'
+import { AGREEMENT_MAX_TRIAL_DAYS, approvalReason, riyadhDate, type AgreementTerms, type CatalogRelease, type GuidePriceList } from '@liwan/commercial-contracts'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { guideOf, type ChangeBase, type DealDraft, type DealFormField } from '@/utils/vendorAgreements'
-import { appName, parseCount, sar } from '@/utils/vendorCommercial'
+import { appName, sar } from '@/utils/vendorCommercial'
 import { sellableApps } from '@/utils/vendorEntitlement'
 import { formatBusinessDate } from '@/utils/vendorTime'
 /*
@@ -31,9 +31,8 @@ const appItems = computed(() => {
 const opening = computed(() => !props.change || props.change.in_trial)
 const guide = computed(() => (props.terms && props.guidePrices ? guideOf(props.terms, props.guidePrices.items) : null))
 const amount = (minor: number) => formatCommercialMoney(sar(minor), locale.value)
-const belowFloor = computed(() => (props.terms && guide.value?.floor_minor !== null && guide.value?.floor_minor !== undefined ? props.terms.recurring_minor < guide.value.floor_minor : false))
-// Judged on what is typed, so the seller reads it before the draft is saved.
-const aboveAiDefault = computed(() => props.guidePrices !== null && (parseCount(draft.value.ai_allowance_units) ?? 0) > props.guidePrices.ai_default_units)
+// The contract's own rule on what is typed, so the seller reads why the owner must approve before the draft is saved.
+const ownerReason = computed(() => (props.terms && props.guidePrices ? approvalReason(props.terms, props.guidePrices.items, props.guidePrices.ai_default_units) : null))
 const setupFeeHint = computed(() => t(`vendor.agreements.fields.${opening.value && draft.value.starts === 'now' ? 'setupFeeHint' : draft.value.starts === 'renewal' ? 'setupFeeHintRenewal' : 'setupFeeHintNow'}`))
 const unitItems = computed(() => (['month', 'year'] as const).map(value => ({ value, label: t(`vendor.agreements.unit.${value}`) })))
 const endItems = computed(() => (['months', 'date'] as const).map(value => ({ value, label: t(`vendor.agreements.endsBy.${value}`) })))
@@ -56,7 +55,7 @@ const today = riyadhDate(new Date())
         <SharedFormField name="extra_branches" :label="t('vendor.agreements.fields.branches')" required :help="t('vendor.agreements.fields.branchesHint')" :error="errors.extra_branches" :submitted="submitted"><UInput v-model="draft.extra_branches" inputmode="numeric" dir="ltr" class="w-full" :disabled="disabled" /></SharedFormField>
         <div class="grid content-start gap-1">
           <SharedFormField name="ai_allowance_units" :label="t('vendor.agreements.fields.ai')" :help="t('vendor.agreements.fields.aiHint')" :error="errors.ai_allowance_units" :submitted="submitted"><UInput v-model="draft.ai_allowance_units" inputmode="numeric" dir="ltr" class="w-full" :disabled="disabled" data-testid="deal-ai" /></SharedFormField>
-          <p v-if="guidePrices && aboveAiDefault" class="text-sm font-medium text-warning-800 dark:text-warning" role="status" data-testid="deal-above-ai-default">{{ t('vendor.agreements.aboveAiDefault', { units: guidePrices.ai_default_units }) }}</p>
+          <p v-if="guidePrices && ownerReason === 'ai_above_default'" class="text-sm font-medium text-warning-800 dark:text-warning" role="status" data-testid="deal-above-ai-default">{{ t('vendor.agreements.aboveAiDefault', { units: guidePrices.ai_default_units }) }}</p>
         </div>
       </div>
     </SharedFormSection>
@@ -72,7 +71,7 @@ const today = riyadhDate(new Date())
           <template v-if="guide && guide.guide_minor !== null && guide.floor_minor !== null">
             <div><dt class="text-muted">{{ t('vendor.agreements.guide') }}</dt><dd class="font-semibold tabular-nums"><bdi dir="ltr">{{ amount(guide.guide_minor) }}</bdi></dd></div>
             <div><dt class="text-muted">{{ t('vendor.agreements.floor') }}</dt><dd class="font-semibold tabular-nums"><bdi dir="ltr">{{ amount(guide.floor_minor) }}</bdi></dd></div>
-            <div v-if="belowFloor" class="font-medium text-warning-800 sm:col-span-2 dark:text-warning" data-testid="deal-below-floor">{{ t('vendor.agreements.belowFloor') }}</div>
+            <div v-if="ownerReason === 'below_floor'" class="font-medium text-warning-800 sm:col-span-2 dark:text-warning" data-testid="deal-below-floor">{{ t('vendor.agreements.belowFloor') }}</div>
           </template>
           <div v-else class="text-muted sm:col-span-2" data-testid="deal-no-guide">{{ t(guide ? 'vendor.agreements.guideMissing' : 'vendor.agreements.guidePending') }}</div>
         </dl>

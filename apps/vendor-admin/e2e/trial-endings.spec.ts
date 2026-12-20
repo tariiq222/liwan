@@ -36,6 +36,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   test.describe(`trial endings, ${viewport.width}px`, () => {
     test.use({ viewport })
     test.beforeEach(async ({ page }) => { await login(page) })
+    // The page reads its data again after an action: a handler still fetching that answer when the test ends is dropped with the page, and is no failure.
+    test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 
     test('extending a running trial shows the old and the new end before confirming, and sends the days and the reason', async ({ page }) => {
       await customerPage(page, { state: 'trialing', trial_ends_at: TRIAL_END, trial_reopenable: false })

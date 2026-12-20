@@ -24,7 +24,7 @@ const NOW = new Date('2027-01-10T08:00:00.000Z')
 async function html(sub: { state: string; trial_ends_at: string | null; first_invoice_void_on?: string | null; used_period_unpaid?: boolean }, invoices: typeof invoice[] | null, props: Partial<{ canPay: boolean; canRequest: boolean; canExport: boolean; underReview: boolean }> = {}) {
   const standing = subscriptionStanding({ sub, invoices, underReview: props.underReview ?? false, now: NOW })!
   const bindings = {
-    formatDate: (value: string) => `date:${value}`, contactIsPrimary, payPath, changeRequestTo, formatSubscriptionMoney, computed: Vue.computed,
+    riyadhDayText: (value: string) => `date:${value}`, contactIsPrimary, payPath, changeRequestTo, formatSubscriptionMoney, computed: Vue.computed,
     useI18n: () => ({ t: (key: string, named?: Record<string, unknown>) => (named ? `${key}|${named.voidOn ?? ''}|${named.amount ?? ''}` : key), locale: Vue.ref('en') }),
     _defineComponent: Vue.defineComponent,
   }

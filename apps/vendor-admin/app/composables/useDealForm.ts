@@ -29,7 +29,7 @@ export function useDealForm(input: { initial: DealDraft; release: () => CatalogR
   const summary = computed<ErrorSummaryItem[]>(() => (attempted.value ? Object.entries(errors.value).map(([field, message]) => ({ field, message })) : []))
   const dirty = computed(() => JSON.stringify(draft) !== saved.value)
   // An answer about a field is about the value it was sent with: it goes as soon as the deal is edited. A conflict stays until the newer version is loaded.
-  watch(draft, () => { if (refusal.value && !refusal.value.conflict) refusal.value = null })
+  watch(draft, () => { if (refusal.value && !refusal.value.movedOn) refusal.value = null })
   return {
     draft, attempted, refusal, refusalText, errors, summary, dirty,
     terms: computed(() => result.value.terms),

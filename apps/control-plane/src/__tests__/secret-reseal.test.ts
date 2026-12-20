@@ -270,7 +270,7 @@ else describe('sealed value keyring', () => {
       await Promise.allSettled([checking, writing])
       await checker.end()
     }
-  }, 10_000)
+  })
 
   it('waits for an in-flight deletion job writer and rejects retirement if that writer inserts an old box', async () => {
     const writer = await pool.connect()
@@ -332,7 +332,7 @@ else describe('sealed value keyring', () => {
       await Promise.allSettled([checking, writing])
       await checker.end()
     }
-  }, 10_000)
+  })
 
   it('refuses a box copied to another row, counts it as failed and leaves it as it is', async () => {
     await seedLegacy()

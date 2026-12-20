@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addCadence, changeDueMinor, changeStartRefusal, decreaseMustWaitForRenewal, endsTooEarly, firstInvoiceTotalMinor, GUIDE_INCLUDED_DEFAULTS, guideAndFloorMinor, increaseDueMinor, needsApproval, periodBounds, type AgreementTerms, type GuideBook } from '../index.js'
+import { addCadence, approvalReason, changeDueMinor, changeStartRefusal, decreaseMustWaitForRenewal, endsTooEarly, firstInvoiceTotalMinor, GUIDE_INCLUDED_DEFAULTS, guideAndFloorMinor, increaseDueMinor, needsApproval, periodBounds, type AgreementTerms, type GuideBook } from '../index.js'
 
 const terms: AgreementTerms = {
   catalog_release_id: '00000000-0000-4000-8000-000000000001', apps: ['projects', 'crm'], users: 3, storage_mb: 10240, extra_branches: 0, ai_allowance_units: null, trial_days: 0,
@@ -168,5 +168,7 @@ describe('guide price and floor', () => {
     expect(needsApproval(withTerms({ recurring_minor: 35000 }), book, 500)).toBe(false)
     expect(needsApproval(withTerms({ recurring_minor: 0 }), book, 500)).toBe(true)
     expect(needsApproval(withTerms({ recurring_minor: 99999999 }), [], 500)).toBe(true)
+    const why = (over: object, prices = book) => approvalReason(withTerms(over), prices, 500)
+    expect([why({}, []), why({ recurring_minor: 34999 }), why({ ai_allowance_units: 501 }), why({ recurring_minor: 35000 })]).toEqual(['no_guide_price', 'below_floor', 'ai_above_default', null])
   })
 })

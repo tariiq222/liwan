@@ -20,33 +20,84 @@ const CHANGE_REQUEST_OUTCOME = process.env.LIWAN_MOCK_CHANGE_REQUEST
 const filedRequests = new Map()
 // LIWAN_MOCK_BRANCH_ROOM=1 serves the branches of an agreement that still has a free place; unset, every place is used.
 const withBranchRoom = branches => (process.env.LIWAN_MOCK_BRANCH_ROOM === '1' ? { ...branches, places: branches.places_used + 1 } : branches)
-// What the customer sees of its agreement (GET /v1/customer/agreement): terms only, never a guide price, a floor, a seller or a draft.
+// What the customer sees of its agreement (GET /v1/customer/agreement): terms and the flow, never a guide price, a floor, a seller or a draft.
 // LIWAN_MOCK_AGREEMENT picks the state: unset -> the agreement in force alone; renewal -> a change that starts on the renewal day beside it;
-// first_deal -> an unpaid first deal with nothing in force (its first invoice is open, LIWAN_MOCK_REVIEW=1 puts a transfer under review);
-// change -> a change that starts after payment, beside the agreement in force, with its open order asking an amount;
-// first_deal_trial -> the same deal while its trial still runs, so no invoice is issued yet; none -> neither; unavailable -> the read fails (503).
+// above_usage and deferred -> that change while the customer uses more than it allows; first_deal -> an unpaid first deal with nothing in force
+// (LIWAN_MOCK_REVIEW=1 puts its transfer under review); preparing -> the same deal paid and being delivered; trial_start -> a first deal whose trial starts
+// without a payment, being delivered; refunded -> a first deal whose payment was returned undelivered; change_refunded -> the same of a change beside the
+// agreement in force; change -> a change that starts after
+// payment, with its open order asking an amount; trial -> an agreement in force while its trial runs; renewal_pay -> the agreement in force with an open
+// renewal invoice; active_review -> the same with a transfer under review; ending -> the subscription ends at its period end; none -> neither;
+// unavailable -> the read fails (503).
 const AGREEMENT_STATE = process.env.LIWAN_MOCK_AGREEMENT
+const DAY = 86_400_000
+const ago = days => new Date(Date.now() - days * DAY).toISOString()
+const RENEWAL_DAY = '2026-12-01'
+// A trial ends at an instant, and the contract names its day on the Riyadh calendar: the one day both the notice and the card show.
+const TRIAL_END = '2099-01-15T21:00:00.000Z'
+const riyadhDay = instant => new Date(Date.parse(instant) + 3 * 3_600_000).toISOString().slice(0, 10)
+// What the open invoice and its order total, in each state. The flow, the invoice page and the pay page all read this one figure; none works it out.
+const OPEN_MINOR = { first_deal: 250_000, preparing: 250_000, refunded: 250_000, renewal_pay: 150_000, active_review: 150_000, change: 4_000, change_refunded: 4_000 }[AGREEMENT_STATE] ?? 34_500
+const OPEN = { currency: 'SAR', exponent: 2, minor: OPEN_MINOR }
+const withOpenTotal = invoice => (invoice.id !== 'inv-1' || OPEN_MINOR === invoice.total.minor ? invoice : {
+  ...invoice, lines: [{ ...invoice.lines[0], quantity: 1, free_quantity: 0, unit_amount: OPEN, amount: OPEN }], subtotal: OPEN, tax: { ...OPEN, minor: 0 }, total: OPEN,
+})
+const payOrder = { ...fixtures.payOrder, due_now: OPEN }
+// One flow for each case the control plane answers a customer with (the contract's `customerAgreementFlowSchema`).
+const flow = over => ({ turn: 'none', since: ago(3), next: 'none', reason: null, on: null, amount: null, order_id: null, invoice_id: null, limit: null, ...over })
+// The open invoice of these states with its order: what Pay and the invoice link open.
+const ASKED = { amount: OPEN, order_id: payOrder.id, invoice_id: 'inv-1' }
+const USERS_LIMIT = { key: 'users.limit', used: 8, agreed: 5, observed_at: ago(0) }
+const FLOWS = {
+  active: flow({ on: RENEWAL_DAY }),
+  pay: flow({ turn: 'customer', next: 'pay', on: '2026-12-08', ...ASKED }),
+  under_review: flow({ turn: 'vendor', next: 'wait', reason: 'under_review', since: ago(1), ...ASKED }),
+  preparing: flow({ turn: 'vendor', next: 'wait', since: ago(0), ...ASKED }),
+  refunded: flow({ turn: 'vendor', next: 'wait', reason: 'refunded', since: ago(1), ...ASKED }),
+  scheduled: flow({ next: 'wait', on: RENEWAL_DAY }),
+  renewal_pay: flow({ turn: 'customer', next: 'pay', on: '2026-12-08', ...ASKED }),
+  active_review: flow({ turn: 'vendor', next: 'wait', reason: 'under_review', since: ago(1), ...ASKED }),
+  ending: flow({ reason: 'ending', on: '2026-12-31' }),
+  above_usage: flow({ turn: 'customer', next: 'fit_usage', reason: 'above_usage', on: RENEWAL_DAY, limit: USERS_LIMIT }),
+  deferred: flow({ turn: 'customer', next: 'fit_usage', reason: 'deferred', on: RENEWAL_DAY, limit: USERS_LIMIT, since: ago(1) }),
+}
 const agreementTerms = over => ({
   id: '00000000-0000-4000-8000-000000000050', version: 1, status: 'active', issued_at: '2026-10-01T08:00:00.000Z', apps: ['pmo', 'ai', 'hr'], users: 10, storage_mb: 20480, extra_branches: 1,
-  ai_allowance_units: null, trial_days: 0, cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now', ...over,
+  ai_allowance_units: null, trial_days: 0, cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now', flow: FLOWS.active, ...over,
 })
 const waiting = over => agreementTerms({ id: '00000000-0000-4000-8000-000000000051', version: 2, status: 'issued', ...over })
+const decrease = flowName => ({ active: agreementTerms(), pending: waiting({ starts: 'renewal', users: 5, recurring_minor: 120000, flow: FLOWS[flowName] }) })
+const firstDeal = flowName => ({ active: null, pending: waiting({ version: 1, setup_fee_minor: 100000, flow: FLOWS[flowName] }) })
 const agreementAnswer = () => ({
-  renewal: { active: agreementTerms(), pending: waiting({ starts: 'renewal', users: 15, recurring_minor: 210000 }) },
-  first_deal: { active: null, pending: waiting({ version: 1, setup_fee_minor: 100000 }) },
-  change: { active: agreementTerms(), pending: waiting({ recurring_minor: 180000 }) },
-  first_deal_trial: { active: null, pending: waiting({ version: 1, setup_fee_minor: 100000 }) },
+  renewal: decrease('scheduled'), above_usage: decrease('above_usage'), deferred: decrease('deferred'),
+  first_deal: firstDeal(process.env.LIWAN_MOCK_REVIEW === '1' ? 'under_review' : 'pay'), preparing: firstDeal('preparing'), refunded: firstDeal('refunded'),
+  trial_start: { active: null, pending: waiting({ version: 1, trial_days: 14, flow: flow({ turn: 'vendor', next: 'wait', since: ago(0), amount: { ...OPEN, minor: 0 }, order_id: payOrder.id }) }) },
+  change: { active: agreementTerms(), pending: waiting({ recurring_minor: 180000, flow: FLOWS.pay }) },
+  change_refunded: { active: agreementTerms(), pending: waiting({ recurring_minor: 180000, flow: FLOWS.refunded }) },
+  trial: { active: agreementTerms({ trial_days: 14, flow: flow({ on: riyadhDay(TRIAL_END) }) }), pending: null },
+  renewal_pay: { active: agreementTerms({ flow: FLOWS.renewal_pay }), pending: null },
+  active_review: { active: agreementTerms({ flow: FLOWS.active_review }), pending: null },
+  ending: { active: agreementTerms({ flow: FLOWS.ending }), pending: null },
   none: { active: null, pending: null },
 })[AGREEMENT_STATE] ?? { active: agreementTerms(), pending: null }
-// The first deal has no running subscription yet: the stub serves it as one awaiting its first payment.
+// A first deal has no running subscription yet: the stub serves it as one awaiting its first payment.
 const withAgreementState = subscription => {
   if (!subscription) return subscription
-  if (AGREEMENT_STATE === 'first_deal') return { ...subscription, state: 'pending', current_period: null, applied: null, target: null, renewal_at: null }
-  if (AGREEMENT_STATE === 'first_deal_trial') return { ...subscription, state: 'trialing', current_period: null, applied: null, target: null, renewal_at: null, trial_ends_at: '2099-01-15T21:00:00.000Z' }
-  if (AGREEMENT_STATE === 'change') return { ...subscription, pending_order: { ...fixtures.payOrder, customer_id: subscription.customer_id, subscription_id: subscription.id, kind: 'change', due_now: { currency: 'SAR', exponent: 2, minor: 4000 } } }
+  if (AGREEMENT_STATE === 'first_deal' || AGREEMENT_STATE === 'trial_start') return { ...subscription, state: 'pending', current_period: null, applied: null, target: null, renewal_at: null }
+  if (AGREEMENT_STATE === 'preparing') return { ...subscription, state: 'pending', current_period: null, applied: null, target: null, renewal_at: null, pending_order: { ...payOrder, customer_id: subscription.customer_id, subscription_id: subscription.id, payment_state: 'paid', fulfillment_state: 'queued' } }
+  if (AGREEMENT_STATE === 'refunded' || AGREEMENT_STATE === 'change_refunded') {
+    const pending_order = { ...payOrder, customer_id: subscription.customer_id, subscription_id: subscription.id, payment_state: 'refunded' }
+    return AGREEMENT_STATE === 'refunded' ? { ...subscription, state: 'pending', current_period: null, applied: null, target: null, renewal_at: null, pending_order: { ...pending_order, fulfillment_state: 'failed' } }
+      : { ...subscription, pending_order: { ...pending_order, kind: 'change', fulfillment_state: 'applying' } }
+  }
+  if (AGREEMENT_STATE === 'trial') return { ...subscription, state: 'trialing', trial_ends_at: TRIAL_END }
+  if (AGREEMENT_STATE === 'change') return { ...subscription, pending_order: { ...payOrder, customer_id: subscription.customer_id, subscription_id: subscription.id, kind: 'change' } }
   return subscription
 }
-const TRIAL_RUNNING = AGREEMENT_STATE === 'first_deal_trial'
+// The usage the warning speaks of: more users than the waiting agreement allows, and the same figure in the usage section.
+const withAgreementUsage = usage => (['above_usage', 'deferred'].includes(AGREEMENT_STATE) ? { ...usage, metrics: usage.metrics.map(metric => (metric.key === 'users' ? { ...metric, used: USERS_LIMIT.used } : metric)) } : usage)
+const NO_INVOICES = ['trial', 'preparing', 'trial_start', 'ending', 'refunded', 'change_refunded'].includes(AGREEMENT_STATE)
+
 // The AI top-up (GET and POST /v1/customer/ai-topups): LIWAN_MOCK_TOPUP picks the refusal of the POST. Unset places the order; the same key and body replay it (200), another body is a 409.
 //   not_offered -> 422 ai_topup_amount_not_offered, limit -> 422 ai_balance_limit_exceeded, pending -> 409 subscription_change_pending, revision -> 409 revision_conflict, suspended -> 409 subscription_suspended.
 const TOPUP_REFUSAL = { not_offered: [422, 'ai_topup_amount_not_offered'], limit: [422, 'ai_balance_limit_exceeded'], pending: [409, 'subscription_change_pending'], revision: [409, 'revision_conflict'], suspended: [409, 'subscription_suspended'] }[process.env.LIWAN_MOCK_TOPUP ?? '']
@@ -54,7 +105,7 @@ const topupCatalog = { currency: 'SAR', exponent: 2, amounts_minor: [5000, 10000
 const topupOrders = new Map()
 const topupByKey = new Map()
 // LIWAN_MOCK_REVIEW=1: a receipt the sales team recorded for the open invoice waits for finance, so the transfer details say `transfer_under_review`.
-const UNDER_REVIEW = process.env.LIWAN_MOCK_REVIEW === '1'
+const UNDER_REVIEW = process.env.LIWAN_MOCK_REVIEW === '1' || AGREEMENT_STATE === 'active_review'
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
 const notFound = res => json(res, 404, { code: 'not_found', message: 'Not found' })
 const byId = (collection, id) => collection.items.find(item => item.id === id)
@@ -64,24 +115,24 @@ function customer(res, path) {
   if (rest === 'subscription') return json(res, 200, withAgreementState(withSavedCard(fixtures.subscription)))
   if (rest === 'agreement') return AGREEMENT_STATE === 'unavailable' ? json(res, 503, { code: 'unavailable', message: 'The agreement could not be read' }) : json(res, 200, agreementAnswer())
   if (rest === 'ai-topups') return json(res, 200, topupCatalog)
-  if (rest === 'usage') return json(res, 200, fixtures.usage)
+  if (rest === 'usage') return json(res, 200, withAgreementUsage(fixtures.usage))
   if (rest === 'branches') return json(res, 200, withBranchRoom(fixtures.branches))
-  if (rest === 'invoices') return TRIAL_RUNNING ? json(res, 200, { items: [], total: 0 }) : json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })
+  if (rest === 'invoices') return NO_INVOICES ? json(res, 200, { items: [], total: 0 }) : json(res, 200, { items: fixtures.invoices.items.map(withOpenTotal), total: fixtures.invoices.total })
   const transfer = /^invoices\/([^/]+)\/bank-transfer$/.exec(rest)
   if (transfer) {
-    const open = byId(fixtures.invoices, decodeURIComponent(transfer[1]))
+    const open = byId({ items: fixtures.invoices.items.map(withOpenTotal) }, decodeURIComponent(transfer[1]))
     return open ? json(res, 200, { invoice_id: open.id, status: open.status, reference: open.number ?? open.id, amount_minor: open.total.minor, currency: open.total.currency, exponent: open.total.exponent,
       bank: { account_name: 'شركة ليوان', account_number: '1234567890', iban: 'SA4420000001234567891234', instructions_ar: 'اكتب رقم الفاتورة في خانة الملاحظات.', instructions_en: 'Write the invoice number in the notes.' },
       claim: null, transfer_under_review: UNDER_REVIEW && open.status === 'issued' }) : notFound(res)
   }
   const invoice = /^invoices\/(.+)$/.exec(rest)
-  if (invoice) return byId(fixtures.invoices, decodeURIComponent(invoice[1])) ? json(res, 200, byId(fixtures.invoices, decodeURIComponent(invoice[1]))) : notFound(res)
+  if (invoice) { const found = byId({ items: fixtures.invoices.items.map(withOpenTotal) }, decodeURIComponent(invoice[1])); return found ? json(res, 200, found) : notFound(res) }
   // The stub keeps one payable order for the pay page; any other order answers like one that is not the customer's.
   const order = /^orders\/([^/]+)$/.exec(rest)
   if (order) {
     const id = decodeURIComponent(order[1])
     if (topupOrders.has(id)) return json(res, 200, topupOrders.get(id))
-    return id === fixtures.payOrder.id ? json(res, 200, fixtures.payOrder) : notFound(res)
+    return id === payOrder.id ? json(res, 200, payOrder) : notFound(res)
   }
   return json(res, 501, { code: 'not_implemented', message: 'The stub control plane is read-only' })
 }

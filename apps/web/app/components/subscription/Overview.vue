@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { payPath } from '@/utils/cardPayment'
-import { changeDueNow, changeRequestTo, dayBefore, invoiceUnderReview, openSubscriptionInvoice, pendingAgreementPayment, subscriptionStateBadge } from '@/utils/subscription'
+import { changeRequestTo, customerFlowText, lastServiceDay, invoiceUnderReview, openSubscriptionInvoice, riyadhDayText, subscriptionStateBadge } from '@/utils/subscription'
 import { cancelBlockedBy, headerRequestButton, subscriptionStanding } from '@/utils/subscriptionStanding'
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
-import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { deletionErrorKey, formatSubscriptionMoney, orderOutcome, refusalCode, refusalKey } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t, locale } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest, readOnly, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
@@ -41,15 +39,14 @@ const stateBadge = computed(() => (display.value ? subscriptionStateBadge(displa
 const needsAction = computed(() => display.value === 'awaiting_payment' || display.value === 'failed')
 const agreement = computed(() => data.value?.agreement ?? null)
 // An AI balance is bought by the root company's manager while the subscription runs and its agreement holds the AI application.
-// The agreement waiting to start: where it stands on payment, and what a change asks now (only when its open order says so).
-const pendingPayment = computed(() => {
-  const pending = agreement.value?.pending, sub = data.value?.sub
-  return pending && sub ? pendingAgreementPayment({ agreement: pending, sub, invoice: openSubscriptionInvoice(data.value?.invoices?.items), underReview: data.value?.underReview ?? false }) : null
+// The agreement waiting to start is worded from its `flow`: the screen works out no stage, turn or next action itself, and a flow it does not know shows its title alone.
+const waiting = computed(() => agreement.value?.pending ?? null)
+const pendingTitle = computed(() => {
+  const text = waiting.value ? customerFlowText(waiting.value.flow) : null
+  return text === 'pay' && agreement.value?.active ? 'pay.changeTitle' : text ? `${text}.title` : 'unknownTitle'
 })
-const pendingDueNow = computed(() => (agreement.value?.active ? changeDueNow(data.value?.sub?.pending_order) : null))
-const pendingTitle = computed(() => (agreement.value?.pending?.starts === 'renewal' ? 'pendingRenewalTitle' : agreement.value?.active ? 'pendingChangeTitle' : 'pendingPaymentTitle'))
-const pendingHint = computed(() => (agreement.value?.pending?.starts === 'renewal' ? 'hintRenewal' : agreement.value?.active ? 'hintChangePayment' : 'hintFirstPayment'))
-const PAYMENT_TONE = { awaiting_payment: 'warning', under_review: 'info', trial_running: 'neutral' } as const
+// What the flow of a waiting agreement already explains is not shown a second time as an order in progress.
+const orderInProgress = computed(() => !waiting.value && Boolean(data.value?.sub?.pending_order || (data.value?.sub?.target && data.value.sub.target.id !== data.value.sub.applied?.id)))
 const canBuyAiBalance = computed(() => can('subscription.manage') && ['active', 'trialing'].includes(data.value?.sub?.state ?? '') && Boolean(agreement.value?.active?.apps.includes('ai')))
 // The one notice of where the subscription stands: the trial, the first invoice, a stop for non-payment, or the end.
 // Invoices that could not be read are not "no invoices": the reader may not read billing, or the read failed (and can be tried again).
@@ -112,26 +109,19 @@ async function setAutoRenew(enabled: boolean) {
       <UAlert v-if="readOnly" color="info" variant="subtle" :title="t('subscription.summary.accountReadOnly')" />
       <SubscriptionStandingNotice v-if="standing" :standing="standing" :can-pay="can('subscription.manage')" :can-request="canRequest" :can-export="canAccess('tenant.export') && rootCompany" :hydrated="hydrated" @retry="refresh()" />
       <SharedRecordSection
-        v-if="data.sub.pending_order || data.sub.target" :variant="needsAction ? 'action' : 'tinted'" data-testid="pending-change"
+        v-if="orderInProgress" :variant="needsAction ? 'action' : 'tinted'" data-testid="pending-change"
         :title="t('subscription.summary.pending')" :description="t('subscription.summary.pendingHint')"
       >
         <template v-if="data.sub.pending_order" #actions><UButton size="sm" :color="needsAction ? 'primary' : 'neutral'" :variant="needsAction ? 'solid' : 'outline'" :to="{ path: '/subscription/status', query: { order: data.sub.pending_order.id } }">{{ t('subscription.summary.viewStatus') }}</UButton></template>
       </SharedRecordSection>
       <SharedRecordSection v-if="data.failed.has('agreement') || agreement?.active || !agreement?.pending" variant="panel" :title="t('subscription.agreement.title')" :description="t('subscription.agreement.hint')" data-testid="agreement"><template #actions><SharedStatusBadge v-if="display && stateBadge" data-slot="subscription-state" :data-state="display" :tone="stateBadge.tone" :label="t(stateBadge.labelKey)" /></template>
         <UAlert v-if="data.failed.has('agreement')" color="warning" variant="subtle" role="status" :title="t('subscription.sectionError')" />
-        <SubscriptionAgreement v-else-if="agreement?.active" :agreement="agreement.active" :renewal-at="data.sub.renewal_at" />
+        <SubscriptionAgreementCard v-else-if="agreement?.active" :agreement="agreement.active" :trial="data.sub.state === 'trialing'" :can-pay="can('subscription.manage')" />
         <p v-else class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
       </SharedRecordSection>
       <!-- With nothing in force (an unpaid first deal) this is the one agreement card; beside an agreement in force it is the change that waits. -->
-      <SharedRecordSection v-if="agreement?.pending" :variant="agreement.active ? 'tinted' : 'panel'" :title="t(`subscription.agreement.${pendingTitle}`)" :description="t(`subscription.agreement.${pendingHint}`)" data-testid="pending-agreement">
-        <template v-if="!agreement.active && display && stateBadge && pendingPayment?.state === 'none'" #actions><SharedStatusBadge data-slot="subscription-state" :data-state="display" :tone="stateBadge.tone" :label="t(stateBadge.labelKey)" /></template>
-        <SubscriptionAgreement :agreement="agreement.pending" :renewal-at="data.sub.renewal_at" :first-deal="!agreement.active" :due-now="pendingDueNow" waiting />
-        <div v-if="pendingPayment && pendingPayment.state !== 'none'" class="mt-3 flex flex-wrap items-center gap-3" data-testid="pending-agreement-payment" :data-state="pendingPayment.state">
-          <SharedStatusBadge :tone="PAYMENT_TONE[pendingPayment.state]" variant="subtle" :label="t(`subscription.agreement.paymentState.${pendingPayment.state}`)" />
-          <p class="min-w-0 flex-1 basis-60 text-sm text-muted">{{ t(`subscription.agreement.paymentHint.${pendingPayment.state}`) }}</p>
-          <UButton v-if="pendingPayment.state === 'awaiting_payment' && can('subscription.manage')" :to="payPath(pendingPayment.orderId)" icon="i-lucide-credit-card" :disabled="!hydrated" data-testid="pending-agreement-pay">{{ t('subscription.agreement.pay') }}</UButton>
-          <UButton v-else-if="pendingPayment.state === 'under_review' && can('subscription.manage')" :to="`/subscription/invoices/${encodeURIComponent(pendingPayment.invoiceId)}`" color="neutral" variant="outline" data-testid="pending-agreement-invoice">{{ t('subscription.agreement.viewInvoice') }}</UButton>
-        </div>
+      <SharedRecordSection v-if="waiting" :variant="agreement?.active ? 'tinted' : 'panel'" :title="t(`subscription.agreement.flow.${pendingTitle}`)" data-testid="pending-agreement" :data-next="waiting.flow.next">
+        <SubscriptionAgreementCard :agreement="waiting" :first-deal="!agreement?.active" :can-pay="can('subscription.manage')" :status-order-id="data.sub.pending_order?.id ?? null" waiting />
       </SharedRecordSection>
       <SharedRecordSection v-if="canBuyAiBalance" variant="panel" :title="t('subscription.topup.title')" :description="t('subscription.topup.hint')" data-testid="ai-balance">
         <UButton to="/subscription/ai-balance" icon="i-lucide-sparkles" color="neutral" variant="outline" :disabled="!hydrated">{{ t('subscription.topup.buy') }}</UButton>
@@ -149,7 +139,7 @@ async function setAutoRenew(enabled: boolean) {
         <p v-else-if="!data.invoices.items.length" class="p-(--liwan-card-pad) text-sm text-muted">{{ t('subscription.invoices.empty') }}</p>
         <ul v-else class="divide-y divide-default"><li v-for="inv in data.invoices.items.slice(0, 3)" :key="inv.id" class="flex items-center justify-between gap-3 px-(--liwan-card-pad) py-3"><NuxtLink :to="`/subscription/invoices/${encodeURIComponent(inv.id)}`" class="font-medium hover:underline">{{ inv.number ?? inv.id }}</NuxtLink><span class="tabular-nums">{{ formatSubscriptionMoney(inv.total, locale) }}</span></li></ul>
       </SharedRecordSection>
-      <UAlert v-if="data.sub.cancellation" data-testid="cancelled-banner" color="warning" variant="subtle" icon="i-lucide-calendar-x" :title="t('subscription.cancel.endsTitle', { lastDay: formatDate(dayBefore(data.sub.cancellation.effective_on), 'Asia/Riyadh') })" :description="t('subscription.cancel.endsBody')" />
+      <UAlert v-if="data.sub.cancellation" data-testid="cancelled-banner" color="warning" variant="subtle" icon="i-lucide-calendar-x" :title="t('subscription.cancel.endsTitle', { lastDay: riyadhDayText(lastServiceDay(data.sub.cancellation.effective_on)) })" :description="t('subscription.cancel.endsBody')" />
       <SharedRecordSection v-if="cancelBlocker" variant="panel" :title="t('subscription.cancel.title')" data-testid="cancel-blocked">
         <UAlert color="warning" variant="subtle" icon="i-lucide-receipt" :title="t('subscription.cancel.refusals.used_period_unpaid')">
           <template #actions><UButton size="sm" color="neutral" variant="outline" :to="`/subscription/invoices/${encodeURIComponent(cancelBlocker.id)}`">{{ t('subscription.standing.actions.invoice') }}</UButton></template>

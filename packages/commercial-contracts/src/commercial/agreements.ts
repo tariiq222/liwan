@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { agreementActorSchema, agreementFlowSchema, customerAgreementFlowSchema } from './agreement-flow.js'
 import { AI_UNITS_MAX, MAX_MINOR } from './ai-topup.js'
 import { orderSchema } from './orders.js'
 import { cadenceSchema, INT4_MAX, listEnvelopeSchema, MAX_ENTITLEMENT_LIMIT, revisionIdSchema } from './schemas.js'
@@ -64,9 +65,6 @@ export type AgreementTerms = z.infer<typeof agreementTermsSchema>
 const asSold = z.number().int().min(0)
 const soldFields = { apps: z.array(appId), storage_mb: asSold, extra_branches: asSold, trial_days: asSold, recurring_minor: asSold }
 
-/** A seller or approver as the console shows them: the display name only, never an e-mail. */
-export const agreementActorSchema = z.strictObject({ id: z.number().int().positive(), display_name: z.string() })
-
 export const agreementSchema = z.strictObject({
   id: z.uuid(), customer_id: z.uuid(), version: z.number().int().positive(), origin: agreementOriginSchema, status: agreementStatusSchema,
   /** The revision an edit, issue, approval or withdrawal must quote; a stale one is refused with 409 `revision_conflict`. */
@@ -84,6 +82,7 @@ export const agreementSchema = z.strictObject({
   approval: z.strictObject({ by: agreementActorSchema, at: instant }).nullable(),
   /** Whether it is issued and its order, if it has one, lets it be withdrawn: nobody paid it, or the money went back undelivered. */
   withdrawable: z.boolean(),
+  flow: agreementFlowSchema,
   created_at: instant,
 }).refine(a => (a.origin === 'conversion') === (a.seller === null), { path: ['seller'], message: 'agreement_seller_mismatch' })
   .refine(a => a.origin === 'conversion' || agreementTermsSchema.safeParse(a.terms).success, { path: ['terms'], message: 'agreement_terms_invalid' })
@@ -104,24 +103,19 @@ export const agreementIssueRequestSchema = z.strictObject({ edit_revision: editR
 /** `order` is null when the agreement starts at renewal: its order is placed on the renewal day. */
 export const agreementIssueAnswerSchema = z.strictObject({ agreement: agreementSchema, order: orderSchema.nullable(), replay: z.boolean() })
 
+/** POST /agreements/{id}/discard: a draft sales gives up. It becomes `withdrawn`, the customer never sees it, and a new deal can be written. */
+export const agreementDiscardRequestSchema = z.strictObject({ edit_revision: editRevision })
+/** POST /agreements/{id}/return: the owner sends a draft that waits for approval back to sales. The next saved edit, or an approval, clears it. */
+export const agreementReturnRequestSchema = z.strictObject({ edit_revision: editRevision, digest: sha, reason })
 /** POST /agreements/{id}/withdraw: an issued agreement that is `withdrawable`. */
 export const agreementWithdrawRequestSchema = z.strictObject({ edit_revision: editRevision, reason })
 /** POST /agreements/{id}/approve: the owner approves the digest they were shown; a draft edited meanwhile has another digest and is refused. */
 export const agreementApproveRequestSchema = z.strictObject({ edit_revision: editRevision, digest: sha, reason })
 
-/** What the screens call an agreement. `awaiting_approval` is a draft that needs approval and has none; it is derived, never stored. */
-export const agreementDisplayStateSchema = z.enum(['draft', 'awaiting_approval', 'issued', 'scheduled', 'active', 'superseded', 'withdrawn', 'ended'])
-export type AgreementDisplayState = z.infer<typeof agreementDisplayStateSchema>
-export function agreementDisplayState(a: Pick<z.infer<typeof agreementSchema>, 'status' | 'needs_approval' | 'approval'> & { terms: Pick<AgreementTerms, 'starts'> }): AgreementDisplayState {
-  if (a.status === 'draft') return a.needs_approval && a.approval === null ? 'awaiting_approval' : 'draft'
-  if (a.status === 'issued') return a.terms.starts === 'renewal' ? 'scheduled' : 'issued'
-  return a.status
-}
-
 const { catalog_release_id: _release, ...customerTermsFields } = termsFields
 /** The tenant's view of its own agreement: what was agreed, nothing about how it was priced or who sold it. */
 export const customerAgreementSchema = z.strictObject({
-  id: z.uuid(), version: z.number().int().positive(), status: z.enum(['issued', 'active']), issued_at: instant, ...customerTermsFields, ...soldFields,
+  id: z.uuid(), version: z.number().int().positive(), status: z.enum(['issued', 'active']), issued_at: instant, flow: customerAgreementFlowSchema, ...customerTermsFields, ...soldFields,
 }).refine(oneEnd, { path: ['term_months'], message: ONE_END })
 /** GET /v1/customer/agreement: the agreement in force, and the issued one that has not taken effect yet (an unpaid first deal, or a change that waits for renewal). */
 export const customerAgreementAnswerSchema = z.strictObject({ active: customerAgreementSchema.nullable(), pending: customerAgreementSchema.nullable() })
@@ -147,7 +141,7 @@ export const guidePriceListSchema = z.strictObject({ ...listEnvelopeSchema(guide
 /** Every agreement route's own refusal, with its HTTP status; the codes of the usage and entitlement checks keep their names. Generic ones (`forbidden`, `step_up_required`, `not_found`, `invalid`) are listed for completeness. */
 export const AGREEMENT_REFUSALS = {
   forbidden: 403, step_up_required: 403, not_found: 404, invalid: 422,
-  revision_conflict: 409, approval_required: 409, agreement_open: 409, agreement_not_draft: 409, agreement_not_issued: 409, agreement_paid: 409,
+  revision_conflict: 409, approval_required: 409, approval_not_required: 409, agreement_open: 409, agreement_not_draft: 409, agreement_not_issued: 409, agreement_paid: 409,
   idempotency_conflict: 409, subscription_change_pending: 409, subscription_suspended: 409, subscription_cancelled: 409, subscription_cancelling: 409,
   tenant_retiring: 409, trial_ending: 409, usage_unavailable: 409, workspace_slug_unavailable: 409,
   change_starts_at_renewal: 422, admin_login_required: 422, downgrade_below_usage: 422, release_missing: 422, unknown_app: 422, app_not_sellable: 422,
@@ -164,6 +158,8 @@ export type AgreementEdit = z.infer<typeof agreementEditSchema>
 export type AgreementIssueRequest = z.infer<typeof agreementIssueRequestSchema>
 export type AgreementIssueAnswer = z.infer<typeof agreementIssueAnswerSchema>
 export type AgreementWithdrawRequest = z.infer<typeof agreementWithdrawRequestSchema>
+export type AgreementDiscardRequest = z.infer<typeof agreementDiscardRequestSchema>
+export type AgreementReturnRequest = z.infer<typeof agreementReturnRequestSchema>
 export type AgreementApproveRequest = z.infer<typeof agreementApproveRequestSchema>
 export type CustomerAgreement = z.infer<typeof customerAgreementSchema>
 export type CustomerAgreementAnswer = z.infer<typeof customerAgreementAnswerSchema>

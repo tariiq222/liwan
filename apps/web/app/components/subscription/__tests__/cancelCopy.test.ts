@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { dayBefore, refusalKey } from '../../../utils/subscription'
+import { lastServiceDay, refusalKey } from '../../../utils/subscription'
 
 const root = resolve(import.meta.dirname, '../../../..')
 const locale = (lang: 'ar' | 'en') => JSON.parse(readFileSync(resolve(root, `i18n/locales/${lang}/subscription.json`), 'utf8')).subscription
@@ -21,8 +21,8 @@ describe('cancellation refusal copy', () => {
     expect(keys(locale('ar').cancel).sort()).toEqual(keys(locale('en').cancel).sort())
   })
   it('names the last day the paid applications stay, the day before the drop', () => {
-    expect(dayBefore('2026-12-12')).toBe('2026-12-11')
-    expect(dayBefore('2027-01-01')).toBe('2026-12-31')
-    expect(dayBefore('2028-03-01')).toBe('2028-02-29')
+    expect(lastServiceDay('2026-12-12')).toBe('2026-12-11')
+    expect(lastServiceDay('2027-01-01')).toBe('2026-12-31')
+    expect(lastServiceDay('2028-03-01')).toBe('2028-02-29')
   })
 })

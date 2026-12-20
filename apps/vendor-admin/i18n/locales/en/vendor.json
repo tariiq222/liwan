@@ -189,9 +189,13 @@
         "trial_end_overdue": "The trial ended {duration} ago but its workspace has not become read-only yet. The attempts continue by themselves; open the subscription and check the delivery",
         "renewal_failed": "The renewal could not be generated ({operation}); other renewals are not affected",
         "agreement_approval": "A deal waits for your approval before it is issued",
+        "agreement_returned": "The owner sent the deal back to be revised {duration} ago",
+        "agreement_above_usage": "The scheduled agreement will not start at renewal unless usage falls. {limit}: the customer uses {used}, the agreement allows {agreed}",
+        "agreement_above_usage_unknown": "The scheduled agreement will not start at renewal unless the customer's usage falls",
         "agreement_deferred": "The scheduled agreement did not start at renewal, and the earlier amount continues. {limit}: the customer uses {used}, the agreement allows {agreed}",
         "agreement_deferred_unknown": "The scheduled agreement did not start at renewal because the customer uses more than it allows, and the earlier amount continues",
         "agreement_deferred_refused": "The workspace refused the scheduled agreement at renewal ({operation}), and the earlier amount continues",
+        "agreement_deferred_unreadable": "The customer's usage could not be read on the renewal day, so the scheduled agreement did not start and the earlier amount continues. It is tried again at the next renewal",
         "agreement_ending": "The agreement ends in {duration}. Renewals go on at the same amount until a new one is issued or the subscription is set to end",
         "agreement_ended": "The agreement ended {duration} ago. Renewals go on at the same amount until a new one is issued or the subscription is set to end",
         "suspension_undelivered": "The suspension has not reached the workspace. Delivery retries continue.",
@@ -232,6 +236,8 @@
         "trial_end_overdue": "Open the subscription",
         "renewal_failed": "Open the subscription",
         "agreement_approval": "Open the deal",
+        "agreement_returned": "Revise the deal",
+        "agreement_above_usage": "Open the agreement",
         "agreement_deferred": "Open the agreement",
         "agreement_ending": "Open the subscription",
         "suspension_undelivered": "Open the subscription",
@@ -882,6 +888,8 @@
         "agreement": {
           "created": "Deal written",
           "approved": "Deal approved",
+          "returned": "Deal sent back",
+          "discarded": "Draft deal discarded",
           "issued": "Agreement issued",
           "withdrawn": "Agreement withdrawn",
           "activated": "Agreement took effect",
@@ -1019,14 +1027,14 @@
       "not_found": "This record no longer exists.",
       "dependency_missing": "One of the chosen applications needs another one that is not chosen. Add it.",
       "app_conflict": "You chose two applications that do not work together. Remove one.",
-      "unknown_app": "One of the chosen applications is not in the release.",
+      "unknown_app": "One of the chosen applications is not in the release. Remove it from the deal.",
       "generic": "The request could not be completed.",
       "release_missing": "The applications release was not found. Reload the page.",
       "published_catalog_missing": "Pick a published, available applications release.",
       "currency_mismatch": "Currencies do not match; use SAR for every price.",
       "invalid_quantity": "Invalid quantity.",
       "users_limit_admin_required": "The chosen quantity must admit at least one administrator.",
-      "invalid_billing_period": "The paid period is over. The subscription has to renew first.",
+      "invalid_billing_period": "The paid period is over. Wait for the subscription to renew, then try again.",
       "invalid_order_transition": "Order transition not allowed.",
       "invalid_json": "Invalid request. Try again.",
       "payload_too_large": "The request is too large.",
@@ -1091,20 +1099,21 @@
       "transfer_claim_missing": "No transfer claim is recorded on this invoice. Reload the page.",
       "transfer_claimed": "The customer reported a transfer. Finance settles it first, then the agreement can be withdrawn.",
       "used_period_unpaid": "The customer owes an invoice for a period it already used, so the trial cannot be extended and the renewal cannot be cancelled. Collect the invoice or end the subscription now.",
-      "approval_required": "The deal needs the owner's approval before it is issued.",
-      "agreement_open": "This customer has another unfinished agreement. Finish or withdraw it first.",
-      "agreement_not_draft": "The deal is no longer a draft, so it cannot be edited. Reload the page.",
-      "agreement_not_issued": "This agreement is not issued, so it cannot be withdrawn.",
-      "agreement_paid": "The customer paid for this agreement, so it cannot be withdrawn.",
+      "approval_required": "The deal needs the owner's approval before it is issued. Issue it once the owner approves.",
+      "approval_not_required": "The deal no longer waits for the owner's approval. Load the newer version to see where it stands.",
+      "agreement_open": "This customer has another unfinished agreement. Finish it, discard its draft or withdraw it first.",
+      "agreement_not_draft": "The deal is no longer a draft, so it cannot be edited or discarded. Load the newer version to see where it stands.",
+      "agreement_not_issued": "This agreement is not issued, so it cannot be withdrawn. Load the newer version to see where it stands.",
+      "agreement_paid": "The customer paid for this agreement, so it cannot be withdrawn. Load the newer version; to change it, write a new agreement once it is in force.",
       "idempotency_conflict": "This request was already sent with different data. Reload the page, then try again.",
       "subscription_cancelling": "This customer's subscription ends at the renewal day. Resume the renewal before changing the agreement.",
       "trial_ending": "The trial has ended and its end has not been processed yet. Wait a few minutes, then try again.",
       "usage_unavailable": "There is no recent reading of the customer's usage, so the decrease cannot be checked. Try again in a few minutes.",
       "workspace_slug_unavailable": "This workspace address is taken. Choose another one.",
-      "change_starts_at_renewal": "This change reduces something the customer pays for, so it can only start at renewal.",
-      "agreement_end_too_early": "The end date is too early. It must leave one full payment cycle after billing starts.",
-      "downgrade_below_usage": "The customer uses more than this now.",
-      "app_not_sellable": "One of the chosen applications is not for sale.",
+      "change_starts_at_renewal": "This change reduces something the customer pays for, so it can only start at renewal. Choose “At renewal”.",
+      "agreement_end_too_early": "The end date is too early. Choose one that leaves a full payment cycle after billing starts.",
+      "downgrade_below_usage": "The customer uses more than this now. Raise it, or ask the customer to use less first.",
+      "app_not_sellable": "One of the chosen applications is not for sale. Remove it from the deal.",
       "workspace_slug_invalid": "Enter an address of 3 to 30 characters: English letters, digits, and hyphens between them.",
       "workspace_slug_reserved": "This address is reserved. Choose another one."
     },
@@ -1123,7 +1132,7 @@
       "beforeAgreements": "Before agreements",
       "baseAppsOnly": "Base applications only",
       "issuedAt": "Issued on",
-      "openExists": "This customer has an unfinished agreement. Finish or withdraw it before starting another.",
+      "openExists": "This customer has an unfinished agreement. Finish it, discard its draft or withdraw it before you start another.",
       "openExistsLink": "Open the agreement",
       "state": {
         "draft": "Draft",
@@ -1134,6 +1143,37 @@
         "superseded": "Replaced by a newer one",
         "withdrawn": "Withdrawn",
         "ended": "Ended"
+      },
+      "flow": {
+        "turn": {
+          "you": "Your turn",
+          "seller": "The seller's turn ({name})",
+          "owner": "The owner's turn",
+          "customer": "The customer's turn",
+          "finance": "Finance's turn"
+        },
+        "step": "{who}: {step} · for {duration}",
+        "approvedThen": "Approved by {name} · {turn}",
+        "issue": "issue the deal",
+        "revise": "revise the deal",
+        "approve": "approve the deal",
+        "pay": "pay the invoice due on {date}",
+        "payTrial": "pay the first invoice after the trial, due on {date}",
+        "payAgain": "pay again after the transfer was rejected, due on {date}",
+        "reviewTransfer": "review the bank transfer",
+        "repairDelivery": "fix the stalled workspace setup",
+        "repairRefunded": "check the workspace, the money went back after the deal began to apply",
+        "withdrawRefunded": "withdraw the deal, the money went back to the customer",
+        "withdrawRefused": "withdraw the agreement, the workspace refused it",
+        "fitUsage": "use less before the renewal on {date}",
+        "deliver": "Being applied to the workspace",
+        "trial": "Trial until {date}; the first invoice is issued before it ends",
+        "trialFree": "Trial until {date}",
+        "startsAtRenewal": "Starts at renewal on {date}",
+        "usageUnknown": "Starts at renewal on {date}. There is no recent reading of the customer's usage, so check it before that day",
+        "triedAgain": "Did not start at the last renewal; tried again on {date}",
+        "renews": "Renews {date}",
+        "ending": "Nothing to do: the customer's last day is {date}"
       },
       "sections": {
         "apps": "Applications",
@@ -1207,15 +1247,39 @@
         "admin_name": "Enter the administrator's name.",
         "admin_login": "Enter a valid e-mail for the administrator."
       },
-      "belowUsage": "The customer uses {used} now, so you cannot agree on less.",
+      "belowUsage": "The customer uses {used} now. Agree on at least that, or ask them to use less first.",
       "errorSummary": "Fix these fields first",
       "saveDraft": "Save draft",
       "saved": "The draft is saved.",
       "saveFirst": "Save your changes first to continue.",
       "approvedBy": "Approved by {name} on {date}",
-      "waitingBelowFloor": "The amount is under the lowest price. No invoice or trial can start before the owner approves.",
-      "waitingNoPrice": "Something in this deal has no guide price. No invoice or trial can start before the owner approves.",
-      "waitingAi": "The AI balance is above the usual one. No invoice or trial can start before the owner approves.",
+      "waiting": {
+        "below_floor": "The amount is under the lowest price. No invoice or trial can start before the owner approves.",
+        "no_guide_price": "Something in this deal has no guide price. No invoice or trial can start before the owner approves.",
+        "ai_above_default": "The AI balance is above the usual one. No invoice or trial can start before the owner approves."
+      },
+      "returned": {
+        "title": "{name} sent this back on {date}",
+        "hint": "Revise the deal and save it. It goes back to the owner if it still needs approval."
+      },
+      "scheduled": {
+        "aboveUsage": {
+          "title": "The customer uses more than this agreement allows",
+          "hint": "{limit}: {used} in use, {agreed} agreed. If that is still so on {date}, this agreement does not start and the subscription renews at the current amount. Ask the customer to use less, or withdraw the agreement and write one that fits."
+        },
+        "deferred": {
+          "title": "The agreement did not start on the renewal day",
+          "hint": "{limit}: {used} in use, {agreed} agreed, so the earlier amount continues. It is tried again on {date}. Ask the customer to use less, or withdraw the agreement and write one that fits."
+        },
+        "deferredUnknown": {
+          "title": "The agreement did not start on the renewal day",
+          "hint": "The customer uses more than this agreement allows, so the earlier amount continues. It is tried again on {date}. Ask the customer to use less, or withdraw the agreement and write one that fits."
+        },
+        "refused": {
+          "title": "The workspace refused this agreement",
+          "hint": "It did not start on the renewal day and the earlier amount continues. Withdraw it and write a new deal."
+        }
+      },
       "loadNewer": "Load the newer version",
       "newerLoaded": "The newer version is loaded. What you typed is still in the fields.",
       "newerLoadedHint": "Review the fields, then save. Saving puts your values in place of the stored ones.",
@@ -1247,6 +1311,13 @@
           "action": "Approve",
           "done": "The deal is approved."
         },
+        "sendBack": {
+          "title": "Send this deal back?",
+          "hint": "It goes back to the seller with your reason, which the customer never sees. Needs a passkey confirmation.",
+          "action": "Send back",
+          "done": "The deal was sent back to the seller.",
+          "reason": "What needs to change?"
+        },
         "issueInvoice": {
           "title": "Issue the invoice?",
           "hint": "The customer gets an invoice with the amounts above. The deal cannot be edited afterwards.",
@@ -1276,7 +1347,15 @@
           "hint": "Its unpaid invoice is cancelled and it never takes effect. You can write a new deal afterwards.",
           "action": "Withdraw the agreement",
           "done": "The agreement is withdrawn."
-        }
+        },
+        "discard": {
+          "title": "Discard this draft?",
+          "hint": "A discarded draft cannot be restored, and nothing of it reached the customer. It stays in the list of agreements, and you can write a new deal.",
+          "action": "Discard draft",
+          "done": "The draft is discarded."
+        },
+        "reviewTransfer": "Review the transfer",
+        "openWorkspace": "Open the workspace"
       }
     },
     "guidePrices": {
@@ -1499,7 +1578,7 @@
         }
       },
       "renewalCancel": {
-        "endsNotice": "Cancels on {date}, requested by {by} on {requested}.",
+        "endsNotice": "The last day of the subscription is {date}. The renewal was cancelled by {by} on {requested}.",
         "by": {
           "customer": "the customer",
           "vendor": "the vendor"
@@ -1542,7 +1621,7 @@
       },
       "deletion": {
         "requested": "Deletion requested on {requested}. Waiting for the customer to confirm with the emailed code.",
-        "confirmed": "Deletion confirmed on {confirmed}. The workspace, its files and its backups are due to be deleted on {due}.",
+        "confirmed": "Deletion confirmed on {confirmed}. The workspace, its files and its backups are due to be deleted after {due}.",
         "due": "The withdrawal window ended on {due}. The request is in its final hold until {hold} and the workspace still works.",
         "deleting": "Access to the workspace has been stopped since {deleting} and the deletion is being carried out.",
         "deleted": "The workspace was deleted on {deleted}.",
@@ -2386,6 +2465,8 @@
         "agreement": {
           "created": "Deal written",
           "approved": "Deal approved",
+          "returned": "Deal sent back",
+          "discarded": "Draft deal discarded",
           "issued": "Agreement issued",
           "withdrawn": "Agreement withdrawn",
           "activated": "Agreement took effect",

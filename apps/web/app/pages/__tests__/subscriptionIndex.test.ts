@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { subscriptionDisplayState, tenantDeletionSchema } from '@liwan/commercial-contracts'
+import { CUSTOMER_AGREEMENT_FLOWS as FLOWS, customerAgreementFlow } from '@liwan/commercial-contracts/testing'
 import * as subscriptionUtils from '../../utils/subscription'
 import { cancelBlockedBy, contactIsPrimary, headerRequestButton, subscriptionStanding } from '../../utils/subscriptionStanding'
 
@@ -30,7 +31,7 @@ const sub = (overrides: Record<string, unknown> = {}) => ({
 /** What `GET /agreement` answers for a customer: terms only, never a guide price, a floor, a seller or a draft. */
 const agreementTerms = (over: Record<string, unknown> = {}) => ({
   id: '00000000-0000-4000-8000-000000000050', version: 1, status: 'active', issued_at: '2026-10-01T08:00:00.000Z', apps: ['crm', 'ai', 'tasks'], users: 12, storage_mb: 20480, extra_branches: 2,
-  ai_allowance_units: null, trial_days: 0, cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now', ...over,
+  ai_allowance_units: null, trial_days: 0, cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now', flow: FLOWS.active, ...over,
 })
 const IN_FORCE = { active: agreementTerms(), pending: null }
 
@@ -44,7 +45,7 @@ async function mountPage(view: Record<string, unknown> | null, capabilities = ['
     payPath: (id: string) => `/subscription/pay/${id}`,
     _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, definePageMeta: () => {}, navigateTo: vi.fn(), useRoute: () => ({ query }),
-    useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('ar') }),
+    useI18n: () => ({ t: (key: string) => key, te: () => false, locale: Vue.ref('ar') }),
     useHydrated: () => Vue.ref(true), useAccess: () => ({ can: () => true }), useRefreshShellNotice: () => async () => {},
     useSubscriptionApi: () => api,
     useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.computed(() => true), canRequest: Vue.computed(() => capabilities.includes('subscription.manage')) }),
@@ -63,7 +64,7 @@ async function mountPage(view: Record<string, unknown> | null, capabilities = ['
     app.component(name, Vue.defineComponent({
       name, inheritAttrs: false,
       setup(_, { attrs, slots }) {
-        return () => Vue.h('div', { 'data-component': name, 'data-testid': attrs['data-testid'] as string | undefined, 'data-state': attrs['data-state'] as string | undefined, 'data-kind': (attrs.standing as { kind?: string } | undefined)?.kind, 'data-to': attrs.to as string | undefined },
+        return () => Vue.h('div', { 'data-component': name, 'data-testid': attrs['data-testid'] as string | undefined, 'data-state': attrs['data-state'] as string | undefined, 'data-kind': (attrs.standing as { kind?: string } | undefined)?.kind, 'data-to': attrs.to as string | undefined, 'data-next': attrs['data-next'] as string | undefined, 'data-turn': attrs['data-turn'] as string | undefined, 'data-first-deal': attrs['first-deal'] ? 'true' : undefined, 'data-flow-next': (attrs.agreement as { flow?: { next?: string } } | undefined)?.flow?.next, 'data-can-pay': attrs['can-pay'] === undefined ? undefined : String(attrs['can-pay']), 'data-status-order': attrs['status-order-id'] as string | undefined, 'data-trial': attrs.trial ? 'true' : undefined },
           [[attrs.title, attrs.description, attrs.label, attrs.value].filter(Boolean).join(' '), slots.default?.(), slots.actions?.()])
       },
     }))
@@ -200,7 +201,13 @@ describe('B8: past due, unreadable invoices and a scheduled deletion on a stoppe
 })
 
 describe('the agreement on the subscription page', () => {
-  const pending = (over: Record<string, unknown> = {}) => agreementTerms({ id: '00000000-0000-4000-8000-000000000051', version: 2, status: 'issued', ...over })
+  const pending = (flow: Record<string, unknown>, over: Record<string, unknown> = {}) => agreementTerms({ id: '00000000-0000-4000-8000-000000000051', version: 2, status: 'issued', flow, ...over })
+  const firstDeal = (flow: Record<string, unknown> = FLOWS.pay) => ({ active: null, pending: pending(flow) })
+  const change = (flow: Record<string, unknown>) => ({ active: agreementTerms(), pending: pending(flow) })
+  const open = (over: Record<string, unknown> = {}) => ({ id: 'inv-1', order_id: 'order-1', kind: 'initial', status: 'issued', total: { currency: 'SAR', exponent: 2, minor: 150000 }, period_start: '2026-12-01', due_at: '2026-12-10T08:00:00.000Z', ...over })
+  const awaiting = { id: 'order-1', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false, due_now: { currency: 'SAR', exponent: 2, minor: 4000 } }
+  const mount = (view: Record<string, unknown>, answer: Record<string, unknown>, capabilities = BILLING, invoices: Record<string, unknown>[] = [open()]) => mountPage(view, capabilities, {}, invoices, false, false, answer)
+  const flowOf = (html: string) => /data-testid="pending-agreement"[^>]*data-next="([a-z_]+)"|data-next="([a-z_]+)"[^>]*data-testid="pending-agreement"/.exec(html)?.slice(1).find(Boolean) ?? null
   it('shows the agreement in force and nothing pending when none waits', async () => {
     const { html, api } = await mountPage(sub())
     expect(api.agreement).toHaveBeenCalledOnce()
@@ -208,51 +215,43 @@ describe('the agreement on the subscription page', () => {
     expect(html).not.toContain('data-testid="pending-agreement"')
     expect(html).not.toContain('subscription.summary.none')
   })
-  it('shows an unpaid first deal as the pending agreement, with no agreement in force', async () => {
-    const { html } = await mountPage(sub({ state: 'pending' }), undefined, {}, [], false, false, { active: null, pending: pending({ setup_fee_minor: 50000 }) })
-    expect(html).toContain('data-testid="pending-agreement"'); expect(html).toContain('subscription.agreement.pendingPaymentTitle')
-    // One card, not an empty agreement card above the one that holds everything.
+  it('an unpaid first deal is one card worded by its flow, with no agreement card above it', async () => {
+    const { html } = await mount(sub({ state: 'pending', pending_order: awaiting }), firstDeal())
+    expect(html).toContain('data-testid="pending-agreement"'); expect(html).toContain('subscription.agreement.flow.pay.title')
     expect(html).not.toContain('data-testid="agreement"'); expect(html).not.toContain('subscription.summary.none')
-    expect(html).toContain('subscription.agreement.hintFirstPayment')
+    expect(html).toContain('data-first-deal="true"')
   })
-  it('names a change that waits for payment, and what it asks now only when its open order says so', async () => {
-    const order = { id: 'order-9', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false, due_now: { currency: 'SAR', exponent: 2, minor: 4000 } }
-    const asked = await mountPage(sub({ pending_order: order }), undefined, {}, [], false, false, { active: agreementTerms(), pending: pending({ recurring_minor: 180000 }) })
-    expect(asked.html).toContain('subscription.agreement.pendingChangeTitle'); expect(asked.html).toContain('subscription.agreement.hintChangePayment')
-    const free = await mountPage(sub({ pending_order: { ...order, due_now: { currency: 'SAR', exponent: 2, minor: 0 } } }), undefined, {}, [], false, false, { active: agreementTerms(), pending: pending({ recurring_minor: 180000 }) })
-    expect(free.html).toContain('subscription.agreement.pendingChangeTitle')
+  it('titles the waiting card by its flow, and a flow it does not know by the title alone', async () => {
+    const title = async (flow: Record<string, unknown>) => (await mount(sub(), firstDeal(flow))).html
+    for (const [name, key] of [['pay', 'pay'], ['under_review', 'review'], ['preparing', 'preparing'], ['refunded', 'refunded'], ['scheduled', 'scheduled'], ['above_usage', 'above_usage'], ['deferred', 'deferred'], ['ending', 'ending']] as const)
+      expect(await title(FLOWS[name]), name).toContain(`subscription.agreement.flow.${key}.title`)
+    const unknown = await title(customerAgreementFlow({ turn: 'none', next: 'none' }))
+    expect(unknown).toContain('subscription.agreement.flow.unknownTitle'); expect(unknown).not.toContain('subscription.agreement.flow.pay')
   })
-  it('shows a change that waits for the renewal day beside the one in force', async () => {
-    const { html } = await mountPage(sub(), undefined, {}, [], false, false, { active: agreementTerms(), pending: pending({ starts: 'renewal', recurring_minor: 120000 }) })
-    expect(html).toContain('subscription.agreement.pendingRenewalTitle'); expect(html).not.toContain('subscription.agreement.pendingPaymentTitle')
-    expect(html).toContain('subscription.agreement.hintRenewal'); expect(html).not.toContain('data-testid="pending-agreement-payment"')
-    expect(html).not.toContain('subscription.summary.none')
+  it('tells each agreement card who may pay and the order status to follow', async () => {
+    const page = await mount(sub({ state: 'pending', pending_order: awaiting }), firstDeal())
+    expect(page.html).toContain('data-can-pay="true"'); expect(page.html).toContain('data-status-order="order-1"')
+    expect((await mount(sub({ state: 'pending', pending_order: awaiting }), firstDeal(), ['subscription.read'], [])).html).toContain('data-can-pay="false"')
   })
-  describe('the action on the agreement waiting for its first payment', () => {
-    const firstDeal = { active: null, pending: pending() }
-    const open = (over: Record<string, unknown> = {}) => ({ id: 'inv-1', order_id: 'order-1', kind: 'initial', status: 'issued', total: { currency: 'SAR', exponent: 2, minor: 150000 }, period_start: '2026-12-01', due_at: '2026-12-10T08:00:00.000Z', ...over })
-    const awaiting = { id: 'order-1', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false }
-    const state = (html: string) => /data-testid="pending-agreement-payment"[^>]*data-state="([a-z_]+)"|data-state="([a-z_]+)"[^>]*data-testid="pending-agreement-payment"/.exec(html)?.slice(1).find(Boolean) ?? null
-    it('leads whoever may pay to the open order', async () => {
-      const page = await mountPage(sub({ state: 'pending', pending_order: awaiting }), BILLING, {}, [open()], false, false, firstDeal)
-      expect(state(page.html)).toBe('awaiting_payment'); expect(page.html).toContain('data-to="/subscription/pay/order-1"'); expect(page.html).toContain('subscription.agreement.pay')
-    })
-    it('leads to the open invoice order when the subscription carries no order of its own', async () => {
-      const page = await mountPage(sub({ state: 'pending' }), BILLING, {}, [open()], false, false, firstDeal)
-      expect(page.html).toContain('data-to="/subscription/pay/order-1"')
-    })
-    it('says the state to a reader but gives the button only to who may pay', async () => {
-      const page = await mountPage(sub({ state: 'pending', pending_order: awaiting }), ['subscription.read'], {}, [], false, false, firstDeal)
-      expect(state(page.html)).toBe('awaiting_payment'); expect(page.html).not.toContain('data-testid="pending-agreement-pay"'); expect(page.html).not.toContain('/subscription/pay/')
-    })
-    it('a transfer under review is shown as such, with the invoice and no payment', async () => {
-      const page = await mountPage(sub({ state: 'pending', pending_order: awaiting }), BILLING, {}, [open()], true, false, firstDeal)
-      expect(state(page.html)).toBe('under_review'); expect(page.html).toContain('data-to="/subscription/invoices/inv-1"'); expect(page.html).not.toContain('/subscription/pay/')
-    })
-    it('while the trial still runs nothing is issued, and there is nothing to pay', async () => {
-      const page = await mountPage(sub({ state: 'trialing', trial_ends_at: '2099-01-01T00:00:00.000Z' }), BILLING, {}, [], false, false, firstDeal)
-      expect(state(page.html)).toBe('trial_running'); expect(page.html).not.toContain('data-testid="pending-agreement-pay"')
-    })
+  it('an agreement in force carries its own card, with its flow, so an open renewal invoice is paid there', async () => {
+    const page = await mount(sub(), { active: agreementTerms({ flow: FLOWS.pay }), pending: null })
+    expect(page.html).toContain('data-testid="agreement"'); expect(page.html).toContain('data-flow-next="pay"')
+    expect(page.html).not.toContain('data-testid="pending-agreement"')
+  })
+  it('does not show an order in progress for a state its flow explains', async () => {
+    const order = { ...awaiting, kind: 'change' }
+    const inProgress = (html: string) => html.includes('data-testid="pending-change"')
+    // A waiting agreement explains its own order; the trial, a scheduled change and one above usage have nothing in progress.
+    for (const answer of [firstDeal(), change(FLOWS.pay), change(FLOWS.scheduled), change(FLOWS.above_usage)]) expect(inProgress((await mount(sub({ pending_order: order }), answer)).html)).toBe(false)
+    expect(inProgress((await mount(sub({ state: 'trialing', trial_ends_at: '2099-01-15T21:00:00.000Z', target: { id: 'r1' }, applied: { id: 'r1' } }), { active: agreementTerms({ flow: FLOWS.active }), pending: null })).html)).toBe(false)
+    // An order the flow does not explain still shows, and so does a target that is not what runs.
+    expect(inProgress((await mount(sub({ pending_order: order }), { active: agreementTerms(), pending: null })).html)).toBe(true)
+    expect(inProgress((await mount(sub({ target: { id: 'r2' }, applied: { id: 'r1' } }), { active: agreementTerms(), pending: null })).html)).toBe(true)
+  })
+  it('names the trial end as the date of the agreement in force', async () => {
+    const trial = await mount(sub({ state: 'trialing', trial_ends_at: '2099-01-15T21:00:00.000Z' }), { active: agreementTerms(), pending: null })
+    expect(trial.html).toContain('data-trial="true"')
+    expect((await mount(sub(), { active: agreementTerms(), pending: null })).html).not.toContain('data-trial')
   })
   it('says the section could not be read, never that there is no agreement, and keeps the rest of the page', async () => {
     const { html } = await mountPage(sub(), undefined, {}, [], false, false, 'fail')
@@ -266,7 +265,7 @@ describe('the agreement on the subscription page', () => {
     expect(offered((await mountPage(sub(), ['subscription.read'])).html)).toBe(false)
     for (const state of ['suspended', 'cancelled', 'past_due']) expect(offered((await mountPage(sub({ state }))).html), state).toBe(false)
     expect(offered((await mountPage(sub(), undefined, {}, [], false, false, { active: agreementTerms({ apps: ['crm'] }), pending: null })).html)).toBe(false)
-    expect(offered((await mountPage(sub(), undefined, {}, [], false, false, { active: null, pending: pending() })).html)).toBe(false)
+    expect(offered((await mountPage(sub(), undefined, {}, [], false, false, firstDeal())).html)).toBe(false)
     expect(offered((await mountPage(sub(), undefined, {}, [], false, false, 'fail')).html)).toBe(false)
   })
 })

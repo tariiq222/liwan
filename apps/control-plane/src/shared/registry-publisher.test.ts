@@ -61,7 +61,7 @@ it('keeps lock and pending barrier after a real publisher process crash', async 
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await exited
   }
-}, 10000)
+})
 it('releases live-process ownership after publication fails without removing the pending barrier', async () => {
   const path = join(await mkdtemp(join(tmpdir(), 'liwan-publish-failure-')), 'registry.json')
   await expect(withPublicationLock(path, async () => {

@@ -1,5 +1,6 @@
 import { fetchWithEvent, type H3Event } from 'h3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CUSTOMER_AGREEMENT_FLOWS } from '@liwan/commercial-contracts/testing'
 import { useSubscriptionApi } from '../useSubscription'
 
 // Plain vitest has no `@` alias: point the composable's alias imports at their real files.
@@ -169,7 +170,7 @@ describe('useSubscriptionApi', () => {
     const agreement = {
       id: '00000000-0000-4000-8000-000000000050', version: 2, status: 'active', issued_at: '2026-10-01T08:00:00.000Z',
       apps: ['pmo', 'hr'], users: 12, storage_mb: 20480, extra_branches: 2, ai_allowance_units: null, trial_days: 0,
-      cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now',
+      cadence: { unit: 'month', count: 1 }, term_months: 12, end_date: null, recurring_minor: 150000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now', flow: CUSTOMER_AGREEMENT_FLOWS.active,
     }
     const answer = { active: agreement, pending: null }
     const transport = vi.fn(async (_path: string, _init?: Headers): Promise<unknown> => answer)

@@ -10,7 +10,7 @@ import { PassThrough } from 'node:stream'
 import { Pool } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
-import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { seedPaymentMethod, url, seedRelease } from './commercial-helpers.js'
 import { attention } from '../commercial/attention.js'
 import { withdrawDeletion, requestDeletion, markDueDeletions } from '../commercial/tenant-deletion.js'
 import { runTenantDeletions, queueLastCalls, tenantDeletionMode, type TenantDeletionDeps } from '../commercial/tenant-deletion-run.js'
@@ -303,6 +303,10 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await pool.query("INSERT INTO public_contact_requests(id,name,email,message,lang) VALUES($1,'Other',$2,'Hi','en')", [leadIds[2], other.login])
     const receipts = await Promise.all([f, other].map(receiptOf))
     await recordStep(pool, { step: 'receipt.uploaded', actor: 'account:7', customer_id: f.customer, subject: randomUUID(), reason: 'recorded', changes: {}, metadata: { operator_reason: 'Paid by Ahmed', reference: 'kept' } })
+    // A draft the owner sent back with words about the customer.
+    const draft = randomUUID(), account = (await pool.query('INSERT INTO vendor_accounts(email,display_name) VALUES($1,$2) RETURNING id', [`${draft}@example.test`, 'Owner'])).rows[0].id
+    await pool.query(`INSERT INTO agreements(id,customer_id,version,origin,status,digest,seller_account_id,catalog_release_id,users,storage_mb,extra_branches,trial_days,cadence_unit,cadence_count,end_date,recurring_minor,setup_fee_minor,currency,exponent,starts,returned_by_account_id,returned_at,return_reason)
+      SELECT $1,$2,COALESCE((SELECT max(version) FROM agreements WHERE customer_id=$2),0)+1,'deal','draft',repeat('a',64),$3,$4,5,10240,0,0,'month',1,'2099-01-01',10000,0,'SAR',2,'now',$3,now(),'Ahmed asked for less'`, [draft, f.customer, account, await seedRelease(pool)])
     await run()
     expect((await req(f)).state).toBe('deleted')
     // The final mail is still queued: nothing is anonymised and the step defers.
@@ -314,7 +318,8 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(finalMail.to).toBe(f.login)
     for (const kept of ['الفواتير وسجلات الدفع', 'invoices and payment records', 'Meta', 'TikTok', 'free-trial record']) expect(finalMail.text).toContain(kept)
     await settle(); await run()
-    expect((await steps(f)).anonymise_contacts).toMatchObject({ state: 'done', evidence: { leads: 2 } })
+    expect((await steps(f)).anonymise_contacts).toMatchObject({ state: 'done', evidence: { leads: 2, returned_drafts: 1 } })
+    expect((await pool.query('SELECT return_reason FROM agreements WHERE id=$1', [draft])).rows).toEqual([{ return_reason: 'workspace_deleted' }])
     expect((await pool.query('SELECT id FROM public_contact_requests WHERE id=ANY($1::uuid[])', [leadIds])).rows).toEqual([{ id: leadIds[2] }])
     expect((await pool.query('SELECT admin_name,admin_login FROM customers WHERE id=$1', [f.customer])).rows[0]).toEqual({ admin_name: null, admin_login: null })
     // After `deleted` and the scrub no recipient or code is left in any outbox payload or audit metadata of this customer.

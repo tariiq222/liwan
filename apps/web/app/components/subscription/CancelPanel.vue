@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import type { SubscriptionCancellation } from '@liwan/commercial-contracts'
-import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { dayBefore } from '@/utils/subscription'
+import { lastServiceDay, riyadhDayText } from '@/utils/subscription'
 const props = defineProps<{ cancellation: SubscriptionCancellation | null; cancellable: boolean; renewalOn: string | null; canManage: boolean; pending?: boolean; hydrated?: boolean; error?: string }>()
 const emit = defineEmits<{ cancel: [reason: string | undefined]; resume: [] }>()
 const { t } = useI18n()
 const confirming = ref(false)
 const reason = ref('')
 const effectiveOn = computed(() => props.cancellation?.effective_on ?? props.renewalOn)
-const endDate = computed(() => formatDate(effectiveOn.value, 'Asia/Riyadh'))
-const lastDay = computed(() => (effectiveOn.value ? formatDate(dayBefore(effectiveOn.value), 'Asia/Riyadh') : ''))
+const endDate = computed(() => riyadhDayText(effectiveOn.value))
+const lastDay = computed(() => (effectiveOn.value ? riyadhDayText(lastServiceDay(effectiveOn.value)) : ''))
 const blocked = computed(() => props.pending || props.hydrated === false)
 function submitCancel() {
   if (blocked.value) return
@@ -22,7 +21,7 @@ watch(() => props.cancellation, (value) => {
 <template>
   <div class="space-y-3" data-slot="cancel-panel">
     <template v-if="cancellation">
-      <p class="text-sm text-muted">{{ t(`subscription.cancel.requestedBy.${cancellation.requested_by}`, { date: formatDate(cancellation.requested_at, 'Asia/Riyadh') }) }}</p>
+      <p class="text-sm text-muted">{{ t(`subscription.cancel.requestedBy.${cancellation.requested_by}`, { date: riyadhDayText(cancellation.requested_at) }) }}</p>
       <p v-if="!canManage" class="text-sm text-muted">{{ t('subscription.cancel.readOnly') }}</p>
       <UButton v-else :disabled="blocked" :loading="pending" @click="emit('resume')">{{ t('subscription.cancel.resume') }}</UButton>
     </template>

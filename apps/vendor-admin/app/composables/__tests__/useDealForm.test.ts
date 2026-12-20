@@ -40,7 +40,7 @@ it('keeps a conflict through edits, and what was typed when the newer version is
   f.draft.users = '8'
   f.refuse({ status: 409, data: { code: 'revision_conflict' } })
   f.draft.storage_gb = '30'; await nextTick()
-  expect(f.refusal.value?.conflict).toBe(true)
+  expect(f.refusal.value?.movedOn).toBe(true)
   const newer = draftFromTerms(dealTerms({ users: 6 }))
   f.rebase(newer, false)
   expect(f.refusal.value).toBeNull(); expect(f.draft.users).toBe('8'); expect(f.dirty.value).toBe(true)

@@ -26,6 +26,12 @@ export function riyadhDate(instant: string | Date): string {
   return new Date(t + 3 * 3_600_000).toISOString().slice(0, 10)
 }
 
+/** The last Riyadh day something still runs when it ends at this instant, or at the start of this day: an end at midnight leaves the day before. */
+export function lastServiceDay(end: string | Date): string {
+  const at = new Date(typeof end === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(end) ? `${end}T00:00:00+03:00` : end)
+  return riyadhDate(new Date(at.getTime() - 1))
+}
+
 export function daysBetween(from: string, to: string): number { return epochDay(to) - epochDay(from) }
 /** Activation day counted, renewal (period end) day not. */
 export function remainingDays(activation: string, periodEnd: string): number {

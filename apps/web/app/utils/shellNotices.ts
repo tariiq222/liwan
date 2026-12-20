@@ -1,4 +1,4 @@
-import { dayBefore, riyadhDay, trialDaysRemaining } from './subscription'
+import { lastServiceDay, riyadhDay, trialDaysRemaining } from './subscription'
 import { pageCoversBanner } from './subscriptionStanding'
 
 /**
@@ -83,17 +83,18 @@ export function noticeId(notice: Pick<ShellNotice, 'key' | 'level'>): string {
  * A confirmed deletion request shows until it is withdrawn: the dated warning during the window, the undismissable
  * final-hold warning once the window ended. `deleting` (access already stopped) and an unconfirmed request show nothing.
  */
+/** A deletion is named by the last day the workspace works, as its agreement card names it. */
 function deletionNotice(deletion: NoticeSubscription['deletion']): ShellNotice | null {
   if (deletion?.state === 'confirmed' && deletion.due_at) {
     return {
       key: 'workspace_deletion', level: 'scheduled', severity: 'warning', action: REVIEW_DELETION, dismissible: DAILY,
-      params: { date: riyadhDay(deletion.due_at) }, messageKey: 'subscription.notice.workspaceDeletion.scheduled',
+      params: { date: lastServiceDay(deletion.due_at) }, messageKey: 'subscription.notice.workspaceDeletion.scheduled',
     }
   }
   if (deletion?.state === 'due' && deletion.hold_until) {
     return {
       key: 'workspace_deletion', level: 'hold', severity: 'error', action: REVIEW_DELETION, dismissible: false,
-      params: { date: riyadhDay(deletion.hold_until) }, messageKey: 'subscription.notice.workspaceDeletion.hold',
+      params: { date: lastServiceDay(deletion.hold_until) }, messageKey: 'subscription.notice.workspaceDeletion.hold',
     }
   }
   return null
@@ -161,7 +162,7 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
       list.push({
         key: 'cancellation_scheduled', severity: 'info', action: RESUME, dismissible: DAILY,
         // The effective day is the renewal day: the last paid day is the one before it, as the subscription page says.
-        params: { date: dayBefore(sub.cancellation.effective_on) }, messageKey: 'subscription.notice.cancellationScheduled',
+        params: { date: lastServiceDay(sub.cancellation.effective_on) }, messageKey: 'subscription.notice.cancellationScheduled',
       })
     }
   }

@@ -5,6 +5,7 @@ import { chargeLineKindSchema } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
 import { listAudit } from '../audit-feed.js'
 import { listAgreements } from '../commercial/agreements.js'
+import { applyReceipt } from '../commercial/fulfillment.js'
 import { sendBillingNotices } from '../commercial/billing-notices.js'
 import { listInvoices } from '../commercial/invoices.js'
 import { processLog, recordStep } from '../commercial/process-log.js'
@@ -15,6 +16,8 @@ import { migrateThrough, monthly, seedRelease, url } from './commercial-helpers.
 
 const suite = url ? describe : describe.skip
 const START = '2026-12-01', END = '2027-01-01', TERM_END = '2027-12-01'
+/** The policy with VAT that schema 12 seeds and no plan uses. */
+const VAT_POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
 /** What a revision said of the plan it was sold from, and says no more. */
 const SOLD_FROM = ['plan_revision_id', 'policy_revision_id', 'bundle_revision_ids', 'terms_revision_id', 'pricing', 'sold_as']
 const DROPPED = ['commercial_plans', 'plan_revisions', 'commercial_bundles', 'bundle_revisions', 'revision_references', 'pricing_policy_revisions', 'customer_terms_revisions', 'commercial_quotes']
@@ -86,7 +89,7 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
     FROM agreements a JOIN subscription_revisions r ON r.agreement_id=a.id WHERE r.id=$1`, [revision])).rows[0]
   const money = async () => [
     (await pool.query('SELECT * FROM invoices ORDER BY id')).rows, (await pool.query('SELECT * FROM charges ORDER BY id')).rows, (await pool.query('SELECT * FROM orders ORDER BY id')).rows,
-    (await pool.query('SELECT * FROM renewals ORDER BY id')).rows, (await pool.query('SELECT * FROM subscriptions ORDER BY id')).rows,
+    (await pool.query('SELECT * FROM renewals ORDER BY id')).rows, (await pool.query("SELECT to_jsonb(s)-'usage_awaited_since' AS subscription FROM subscriptions s ORDER BY id")).rows,
     (await pool.query("SELECT id,snapshot->'entitlement' AS entitlement,snapshot-'recurring_minor'-$1::text[] AS rest FROM subscription_revisions ORDER BY id", [SOLD_FROM])).rows,
   ]
 
@@ -108,9 +111,9 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
   })
 
   /** Terms of one customer with the audit row the old server wrote beside them. */
-  async function oldTerms(a: Account, limits: Record<string, number>, { at = `${START}T00:00:00Z`, audited = true } = {}) {
+  async function oldTerms(a: Account, agreed: Record<string, unknown>, { at = `${START}T00:00:00Z`, audited = true } = {}) {
     const id = randomUUID()
-    await pool.query("INSERT INTO customer_terms_revisions(id,customer_id,payload,reason,created_by,created_at) VALUES($1,$2,$3,'Agreed by phone','account:1',$4)", [id, a.customer, JSON.stringify({ id, customer_id: a.customer, reason: 'Agreed by phone', limits }), at])
+    await pool.query("INSERT INTO customer_terms_revisions(id,customer_id,payload,reason,created_by,created_at) VALUES($1,$2,$3,'Agreed by phone','account:1',$4)", [id, a.customer, JSON.stringify({ id, customer_id: a.customer, reason: 'Agreed by phone', ...agreed }), at])
     if (audited) await pool.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'account:1','customer_terms.created',$2,'Agreed by phone',$3)", [randomUUID(), a.customer, JSON.stringify({ terms_revision_id: id })])
     return id
   }
@@ -136,7 +139,7 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
   it('drops every plan, add-on, term, quote and policy, and every invoice, its lines, the process log and the audit feed read as before', async () => {
     const accounts: Account[] = []
     for (const state of ['active', 'trialing', 'past_due', 'suspended', 'cancelled']) {
-      const a = await account(state), bundle = await oldBundle(a.customer), terms = await oldTerms(a, { 'projects.max_projects': 25 }), plan = await oldPlan(a.customer)
+      const a = await account(state), bundle = await oldBundle(a.customer), terms = await oldTerms(a, { limits: { 'projects.max_projects': 25 } }), plan = await oldPlan(a.customer)
       const revision = await revise(a, 1, 10000, { plan_revision_id: plan, bundle_revision_ids: [bundle], terms_revision_id: terms, limits: { 'projects.max_projects': 25 },
         pricing: { plan_revision_id: plan, bundle_revision_ids: [bundle], base_minor: 4000, bundle_minor: { [bundle]: 1000 }, paid_extra_branches: 2, branch_unit_minor: 1000, paid_users: 2, user_unit_minor: 500, paid_storage_gb: 20, storage_unit_minor: 100 } })
       const placed = await order(a, revision.id, { charge: revision.charge, due: 10000 }), invoice = await bill(a, placed, 10000)
@@ -164,13 +167,23 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
     expect((await pool.query("SELECT proname FROM pg_proc WHERE pronamespace='public'::regnamespace AND prosrc ~ 'plan_revision|bundle|quote|pricing_policy|customer_terms'")).rows).toEqual([])
   })
 
+  const price = (minor: number) => ({ cadence: monthly, amount: { currency: 'SAR', exponent: 2, minor } })
   it.each<[string, (a: Account & { revision: { id: string; charge: string } }) => Promise<string>]>([
     ['a price whose parts do not add up', async a => (await revise(a, 2, 10000, { pricing: { base_minor: 9000, bundle_minor: { x: 500 } } })).id],
     ['a quote with another digest than its charge', async a => { await oldQuote(a, a.revision.charge, 10000, 'e'.repeat(64)); return a.revision.charge }],
     ['a quote due another amount than its charge', async a => { await oldQuote(a, a.revision.charge, 9000, undefined, 10000); return a.revision.charge }],
     ['a quote that renews at another amount than its charge', async a => { await oldQuote(a, a.revision.charge, 10000, undefined, 9000); return a.revision.charge }],
     ['terms the audit log does not hold', a => oldTerms(a, {}, { audited: false })],
-    ['limits no subscription has', a => oldTerms(a, { 'projects.max_projects': 25 })],
+    ['limits no subscription has', a => oldTerms(a, { limits: { 'projects.max_projects': 25 } })],
+    ['a base price nobody was sold', a => oldTerms(a, { base_price: price(9000) })],
+    ['add-on prices nobody was sold', a => oldTerms(a, { bundle_prices: { [randomUUID()]: price(900) }, limits: {} })],
+    ['a branch price nobody was sold', a => oldTerms(a, { extra_branch_price: price(500) })],
+    ['terms a later sale replaced and that were agreed again', async a => {
+      const again = { base_price: price(9000) }, first = await oldTerms(a, again), second = await oldTerms(a, { base_price: price(8000) }, { at: `${START}T01:00:00Z` })
+      await apply(a, (await revise(a, 2, 9000, { terms_revision_id: first })).id); await apply(a, (await revise(a, 3, 8000, { terms_revision_id: second })).id)
+      return oldTerms(a, again, { at: `${START}T02:00:00Z` })
+    }],
+    ['a subscription sold with VAT', async a => { const taxed = await revise(a, 2, 10000, { policy_revision_id: VAT_POLICY }); await apply(a, taxed.id); return taxed.id }],
     ['a plan on sale to one customer who never bought it', a => oldPlan(a.customer)],
     ['an add-on on sale to one customer who never bought it', a => oldBundle(a.customer)],
   ])('stops and names %s, and changes nothing', async (_name, hold) => {
@@ -183,9 +196,21 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
 
   it('goes on once the limits nobody was sold are taken back', async () => {
     const a = await running('Taken back', 10000)
-    await oldTerms(a, { 'projects.max_projects': 25 }); await oldTerms(a, {}, { at: `${START}T01:00:00Z` })
+    await oldTerms(a, { limits: { 'projects.max_projects': 25 } }); await oldTerms(a, {}, { at: `${START}T01:00:00Z` })
     await migrate(pool)
     expect((await agreementOf(a.revision.id)).status).toBe('active')
+  })
+
+  it('goes on with terms that say what the subscription was sold with under another id, and with VAT only on what is over', async () => {
+    const a = await account('Same terms'), agreed = { base_price: price(9000), limits: { 'projects.max_projects': 25 } }
+    const revision = await revise(a, 1, 9000, { terms_revision_id: await oldTerms(a, agreed) })
+    await bill(a, await order(a, revision.id, { charge: revision.charge, due: 9000 }), 9000); await apply(a, revision.id)
+    await oldTerms(a, agreed, { at: `${START}T01:00:00Z` })
+    const old = await running('Was taxed', 10000, { policy_revision_id: VAT_POLICY })
+    await apply(old, (await revise(old, 2, 10000)).id)
+    await running('Over', 10000, { policy_revision_id: VAT_POLICY }, 'cancelled')
+    await migrate(pool)
+    expect((await agreementOf(revision.id)).minor).toBe(9000)
   })
 
   it('answers the guide of an agreement whose storage is not whole gigabytes, a started one counted whole', async () => {
@@ -244,6 +269,26 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
     expect((await pool.query('SELECT count(*)::int AS n FROM agreements WHERE customer_id=$1', [branched.customer])).rows[0].n).toBe(1)
   })
 
+  it.each(['branch_add', 'branch_restore'])('gives a paid %s that raised the amount and is still to be delivered an agreement of its own', async kind => {
+    const a = await running('Raised', 10000), renewal = await order(a, a.revision.id, { charge: await charge(a, 10000), due: 10000, kind: 'renewal' })
+    await pool.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status,order_id,invoice_id) VALUES($1,$2,$3,$4,'paid',$5,$6)", [randomUUID(), a.id, '2026-11-01', START, renewal, await bill(a, renewal, 10000)])
+    const grown = await revise(a, 2, 13000, { extra_branch_count: 4 })
+    const placed = await order(a, grown.id, { charge: grown.charge, due: 1500, kind, applied: false }); await target(a, grown.id)
+    await migrate(pool)
+    expect(await agreementOf(a.revision.id)).toMatchObject({ status: 'active', minor: 10000, extra_branches: 3 })
+    expect(await agreementOf(grown.id)).toMatchObject({ status: 'issued', minor: 13000, extra_branches: 4 })
+    expect((await pool.query("SELECT (snapshot->>'recurring_minor')::int AS next FROM subscription_revisions WHERE id=$1", [grown.id])).rows).toEqual([{ next: 13000 }])
+    // Its delivery applies it, which ends the one before.
+    const tenant = randomUUID()
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
+    await pool.query('UPDATE customers SET tenant_id=$2 WHERE id=$1', [a.customer, tenant])
+    await pool.query('UPDATE subscriptions SET tenant_id=$2,revision=revision+1 WHERE id=$1', [a.id, tenant])
+    await pool.query("UPDATE orders SET fulfillment_state='queued' WHERE id=$1", [placed])
+    await pool.query('INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$2::uuid::text)', [randomUUID(), placed])
+    await applyReceipt(pool, { order_id: placed, receipt: { order_id: placed, target_revision_id: grown.id, observed_entitlement_digest: 'b'.repeat(64), branch_bindings: [] } as never })
+    expect([(await agreementOf(a.revision.id)).status, (await agreementOf(grown.id)).status]).toEqual(['superseded', 'active'])
+  })
+
   it('freezes an agreement once issued, and forbids a revision without one', async () => {
     const a = await running('Frozen', 10000)
     await migrate(pool)
@@ -254,6 +299,22 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
     await expect(pool.query("INSERT INTO agreement_applications(agreement_id,app_id) VALUES($1,'finance')", [id])).rejects.toThrow('agreement_immutable')
     await expect(pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,9,'{}',$3)", [randomUUID(), a.id, a.revision.charge])).rejects.toMatchObject({ code: '23502', column: 'agreement_id' })
     expect((await pool.query('SELECT 1 FROM guide_prices')).rowCount).toBe(0)
+  })
+
+  it('lets a draft be sent back or given up, and only a draft', async () => {
+    const a = await running('Draft', 10000)
+    await migrate(pool)
+    const { id: issued, catalog_release_id } = await agreementOf(a.revision.id), draft = randomUUID(), other = await account('Other')
+    const seller = (await pool.query("INSERT INTO vendor_accounts(email,display_name) VALUES('owner@example.test','Owner') RETURNING id")).rows[0].id
+    await pool.query(`INSERT INTO agreements(id,customer_id,version,origin,status,digest,seller_account_id,catalog_release_id,users,storage_mb,extra_branches,trial_days,cadence_unit,cadence_count,end_date,recurring_minor,setup_fee_minor,currency,exponent,starts)
+      VALUES($1,$2,1,'deal','draft',$3,$4,$5,5,10240,0,0,'month',1,$6,10000,0,'SAR',2,'now')`, [draft, other.customer, 'a'.repeat(64), seller, catalog_release_id, TERM_END])
+    const back = "returned_by_account_id=$2,returned_at=now(),return_reason='Too low'"
+    await expect(pool.query(`UPDATE agreements SET ${back} WHERE id=$1`, [issued, seller])).rejects.toThrow('agreement_immutable')
+    await expect(pool.query("UPDATE agreements SET return_reason='Too low' WHERE id=$1", [draft])).rejects.toMatchObject({ code: '23514' })
+    await pool.query(`UPDATE agreements SET ${back} WHERE id=$1`, [draft, seller])
+    await expect(pool.query("UPDATE agreements SET status='withdrawn' WHERE id=$1", [draft])).rejects.toMatchObject({ code: '23514' })
+    await pool.query("UPDATE agreements SET status='withdrawn',returned_by_account_id=NULL,returned_at=NULL,return_reason=NULL WHERE id=$1", [draft])
+    await expect(pool.query("UPDATE agreements SET status='issued',issued_at=now(),issue_key=$2 WHERE id=$1", [draft, randomUUID()])).rejects.toThrow('agreement_immutable')
   })
 
   it.each([

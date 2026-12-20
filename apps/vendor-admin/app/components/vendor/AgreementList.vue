@@ -5,7 +5,7 @@ import { agreementBadge, agreementPath } from '@/utils/vendorAgreements'
 import { sar } from '@/utils/vendorCommercial'
 import { formatBusinessDate } from '@/utils/vendorTime'
 // One row per agreement of one customer, in the order given.
-defineProps<{ agreements: Agreement[] }>()
+defineProps<{ agreements: Agreement[]; now: Date }>()
 const { t, locale } = useI18n(); const route = useRoute()
 </script>
 <template>
@@ -15,9 +15,12 @@ const { t, locale } = useI18n(); const route = useRoute()
         <NuxtLink :to="{ path: agreementPath(a.customer_id, a.id), query: { returnTo: route.fullPath } }" class="font-medium hover:underline">{{ t('vendor.agreements.number', { version: a.version }) }}</NuxtLink>
         <p class="text-xs text-muted"><bdi dir="ltr" class="tabular-nums">{{ formatBusinessDate(a.created_at) }}</bdi> · {{ a.seller?.display_name ?? t('vendor.agreements.beforeAgreements') }}</p>
       </div>
-      <div class="flex flex-wrap items-center gap-3">
-        <span class="text-sm"><bdi dir="ltr" class="font-semibold tabular-nums">{{ formatCommercialMoney(sar(a.terms.recurring_minor), locale) }}</bdi> · {{ cadenceLabel(a.terms.cadence, t) }}</span>
-        <SharedStatusBadge :tone="agreementBadge(a).tone" :label="t(agreementBadge(a).labelKey)" />
+      <div class="grid gap-1 sm:justify-items-end">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="text-sm"><bdi dir="ltr" class="font-semibold tabular-nums">{{ formatCommercialMoney(sar(a.terms.recurring_minor), locale) }}</bdi> · {{ cadenceLabel(a.terms.cadence, t) }}</span>
+          <SharedStatusBadge :tone="agreementBadge(a).tone" :label="t(agreementBadge(a).labelKey)" />
+        </div>
+        <VendorAgreementTurn :agreement="a" :now="now" />
       </div>
     </li>
   </ul>

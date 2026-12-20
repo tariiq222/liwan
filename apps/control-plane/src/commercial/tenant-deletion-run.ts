@@ -688,7 +688,7 @@ async function finish(ctx: Ctx): Promise<Outcome> {
 /**
  * S14: once the final mail has really been delivered (a mail closed as stale, failed or never sent does not count; after FINAL_MAIL_DAYS or when it can no longer be
  * sent the contacts go anyway, with an alert) the administrator's name and login are removed, every pending mail of the customer is closed, and recipients, codes,
- * addresses and error texts are scrubbed from the closed outbox rows and audit records, and the receipt files go (their digests stay). What stays is listed in the runbook.
+ * addresses and error texts are scrubbed from the closed outbox rows and audit records, the reason a draft was sent back goes, and the receipt files go (their digests stay). What stays is listed in the runbook.
  */
 async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
   return withTx(ctx, async (client, row, tenantId) => {
@@ -700,6 +700,7 @@ async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
     const evidence = {
       closed: (await client.query(`UPDATE commercial_outbox SET status='failed',processed_at=now(),payload=payload || '{"error":"workspace_deleted"}'::jsonb WHERE status='pending' AND kind <> $3 AND kind <> $4
         AND (aggregate_id=ANY($1::text[]) OR payload->>'customer_id'=$2)`, [ids, row.customer_id, TENANT_DELETION_NOTICE_KIND, TOKEN_DELETE_KIND])).rowCount,
+      returned_drafts: (await client.query(`UPDATE agreements SET return_reason='workspace_deleted' WHERE customer_id=$1 AND returned_at IS NOT NULL`, [row.customer_id])).rowCount,
       leads: await deleteLeadsOfCustomer(client, row.customer_id),
       customers: (await client.query('UPDATE customers SET admin_name=NULL,admin_login=NULL,admin_mobile=NULL WHERE id=$1', [row.customer_id])).rowCount,
       onboardings: (await client.query('UPDATE shared_onboardings SET admin_name=NULL,admin_login=NULL,admin_mobile=NULL WHERE control_tenant_id=$1', [tenantId])).rowCount,

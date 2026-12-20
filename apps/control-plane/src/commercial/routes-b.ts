@@ -9,7 +9,7 @@ import { transaction } from '../db.js'
 import { getSubscription } from './subscriptions.js'
 import { cancelOrder, cancelOrderBodySchema } from './orders.js'
 import { createCustomer, listCustomers, customerView, parseCustomerCreate } from './customers.js'
-import { approveAgreement, createDraft, editDraft, getAgreement, issueAgreement, listAgreements, withdrawIssued } from './agreements.js'
+import { approveAgreement, createDraft, discardDraft, editDraft, getAgreement, issueAgreement, listAgreements, returnAgreement, withdrawIssued } from './agreements.js'
 import { listGuidePrices, putGuidePrices } from './guide-prices.js'
 import { attention } from './attention.js'
 import { listClients } from './clients.js'
@@ -43,7 +43,7 @@ import { billingSettings, billingSettingsInputSchema, setBillingSettings } from 
 import { refundTopup, topupRefundBodySchema } from './ai-topup.js'
 import { aiBillingSettings } from './ai-ledger.js'
 import { setAiBillingSettings } from './ai-billing-settings.js'
-import { agreementApproveRequestSchema, agreementDraftSchema, agreementEditSchema, agreementIssueRequestSchema, agreementListQuerySchema, agreementWithdrawRequestSchema, aiBillingSettingsInputSchema, guidePricePutSchema, dismissTransferClaimRequestSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
+import { agreementApproveRequestSchema, agreementDiscardRequestSchema, agreementDraftSchema, agreementEditSchema, agreementIssueRequestSchema, agreementListQuerySchema, agreementReturnRequestSchema, agreementWithdrawRequestSchema, aiBillingSettingsInputSchema, guidePricePutSchema, dismissTransferClaimRequestSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
 
 /** The one route whose body is a file: http.ts reads it as bytes under the receipt limit. */
 export const RECEIPT_UPLOAD_PATH = /^\/v1\/commercial\/invoices\/([^/]+)\/receipts$/
@@ -95,19 +95,21 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
       return {status:201,data:await createDraft(pool,body,{account:input.actor,principal})}
     }
   }
-  const agreement=/^\/agreements\/([^/]+)(?:\/(issue|withdraw|approve))?$/.exec(path)
+  const agreement=/^\/agreements\/([^/]+)(?:\/(issue|withdraw|approve|return|discard))?$/.exec(path)
   if(agreement){
-    const id=agreement[1]!,step=agreement[2]
-    need(input,step==='approve'?'vendor.deals.approve':'vendor.subscriptions.manage')
-    if(step==='approve'&&!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
+    const id=agreement[1]!,step=agreement[2],owners=step==='approve'||step==='return'
+    need(input,owners?'vendor.deals.approve':'vendor.subscriptions.manage')
+    if(owners&&!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
     const owner=z.uuid().safeParse(id).success?(await pool.query('SELECT c.tenant_id FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.id=$1',[id])).rows[0]:undefined
     if(!owner)throw new CommercialHttpError('not_found',404)
     if(m==='GET'&&!step)return {status:200,data:await getAgreement(pool,id)}
     if(m==='POST'&&step==='approve')return {status:200,data:await approveAgreement(pool,id,parseBody(input.raw,agreementApproveRequestSchema),{account:input.actor,principal})}
+    if(m==='POST'&&step==='return')return {status:200,data:await returnAgreement(pool,id,parseBody(input.raw,agreementReturnRequestSchema),{account:input.actor,principal})}
     if(m==='POST'&&step==='withdraw')return {status:200,data:await withdrawIssued(pool,id,parseBody(input.raw,agreementWithdrawRequestSchema),principal,runtime?.adapter??undefined)}
-    const writes=(m==='PATCH'&&!step)||(m==='POST'&&step==='issue')
+    const writes=(m==='PATCH'&&!step)||(m==='POST'&&(step==='issue'||step==='discard'))
     if(writes&&!owner.tenant_id)need(input,'vendor.tenants.manage')
     if(m==='PATCH'&&!step)return {status:200,data:await editDraft(pool,id,parseBody(input.raw,agreementEditSchema))}
+    if(m==='POST'&&step==='discard')return {status:200,data:await discardDraft(pool,id,parseBody(input.raw,agreementDiscardRequestSchema),principal)}
     if(m==='POST'&&step==='issue'){const answer=await issueAgreement(pool,id,parseBody(input.raw,agreementIssueRequestSchema),principal);return {status:answer.replay?200:201,data:answer}}
     throw new CommercialHttpError('not_found',404)
   }

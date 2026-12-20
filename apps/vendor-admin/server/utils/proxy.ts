@@ -21,7 +21,7 @@ const RECEIPT_TYPES: readonly string[] = RECEIPT_MEDIA_TYPES
 /** What a customer was sold: the agreements and their steps, and the guide prices sales reads beside them. */
 const AGREEMENTS = /^\/v1\/commercial\/agreements$/
 const AGREEMENT = new RegExp(`^/v1/commercial/agreements/${SEGMENT}$`)
-const AGREEMENT_ACTION = new RegExp(`^/v1/commercial/agreements/${SEGMENT}/(issue|approve|withdraw)$`)
+const AGREEMENT_ACTION = new RegExp(`^/v1/commercial/agreements/${SEGMENT}/(issue|approve|return|discard|withdraw)$`)
 const GUIDE_PRICES = /^\/v1\/commercial\/guide-prices$/
 const ALLOWED = [
   new RegExp(`^/v1/(audit|context|operations|overview|targets|tenants|shared/tenants)(/${SEGMENT})*$`),

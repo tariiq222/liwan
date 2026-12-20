@@ -14,7 +14,7 @@ import { enqueueBillingNotice } from './billing-notices.js'
 import { markTopupRefunded, queueAiPush, recordPaidTopup } from './ai-ledger.js'
 import { isTopupOrder } from './topup-order.js'
 import { recordFulfillmentFailure } from './settlements.js'
-import { AI_BALANCE_LIMIT_EXCEEDED, closeReturned, releaseReturnedChange, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
+import { AI_BALANCE_LIMIT_EXCEEDED, closeReturned, isSubscriptionChange, releaseReturnedChange, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import type { ReturnOrigin } from './return-origin.js'
 import { startFirstPaidPeriod } from './first-period.js'
 import { endDunning, onRenewalPaid } from './renewals.js'
@@ -156,7 +156,7 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     // What was not delivered buys nothing, so the next renewal run bills the period, at the amount of the agreement in force. A first deal stays for sales to withdraw.
     if (order.fulfillment_state !== 'applied' && !order.cancelled) {
       if (order.kind === 'renewal') await closeReturned(client, order)
-      else if (order.kind === 'change') await releaseReturnedChange(client, order)
+      else if (isSubscriptionChange(order)) await releaseReturnedChange(client, order)
     }
   }
   return 'accepted'

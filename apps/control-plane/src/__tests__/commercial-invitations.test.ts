@@ -243,7 +243,7 @@ d('admin invitations', () => {
     release()
     expect((await first).status).toBe(200)
     expect(set).toHaveLength(0)
-  }, 20000)
+  })
   const check = async (token: unknown) => (await invitationHttp(pool, { method: 'POST', pathname: '/v1/invitations/check', raw: JSON.stringify({ token }), issuer: 'i', actor: 1, capabilities: [] }))!
   it('check answers usable only for a live invitation and one identical shape otherwise, with no side effects', async () => {
     await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') }); const token = tokenOf()

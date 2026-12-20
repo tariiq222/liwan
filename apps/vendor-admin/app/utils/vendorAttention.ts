@@ -1,6 +1,6 @@
-import type { AttentionItem, AttentionKind } from '@liwan/commercial-contracts'
+import type { AgreementLimit, AttentionItem, AttentionKind } from '@liwan/commercial-contracts'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
-import { agreementPath, LIMIT_FIELD } from './vendorAgreements'
+import { agreementPath } from './vendorAgreements'
 import { clientTab, CUSTOMER_TABS, type ClientTab } from './vendorClients'
 
 /** One count of the overview status strip; `to` opens the list it counts. */
@@ -13,7 +13,7 @@ const DAY_MS = 86_400_000
 const PROVIDER_PAYMENT_REJECTED_ACTION = 'payment.form_payment_rejected'
 const customerTab = (item: AttentionItem, tab: string): AttentionLink | null =>
   item.customer_id ? { path: `/customers/${item.customer_id}`, query: { tab } } : null
-/** The agreement an item is about: the draft that waits, or the scheduled one that did not start. */
+/** The agreement an item is about: the draft that waits, the one sent back, or the scheduled one the customer is above. */
 const agreementPlace = (item: AttentionItem): AttentionLink | null =>
   item.customer_id && item.agreement_id ? { path: agreementPath(item.customer_id, item.agreement_id), query: { returnTo: '/overview' } } : customerTab(item, 'subscription')
 
@@ -30,7 +30,7 @@ const businessDay = (instant: number) => Math.floor((instant + BUSINESS_UTC_OFFS
 export const daysUntil = (since: string, now: Date) => Math.max(0, businessDay(Date.parse(since)) - businessDay(now.getTime()))
 
 /** Calendar days since a renewal date passed (0 on the day itself). */
-export const daysSinceRenewal = (since: string, now: Date) => Math.max(0, businessDay(now.getTime()) - businessDay(Date.parse(since)))
+export const daysSince = (since: string, now: Date) => Math.max(0, businessDay(now.getTime()) - businessDay(Date.parse(since)))
 
 /** The precise page each kind of item is resolved on. */
 export function attentionPresentation(item: AttentionItem): AttentionPresentation {
@@ -54,6 +54,10 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       return { to: customerTab(item, 'subscription'), tone: 'destructive', icon: 'i-lucide-credit-card', actionKey: action(item.kind) }
     case 'agreement_approval':
       return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-handshake', actionKey: action(item.kind) }
+    case 'agreement_returned':
+      return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-undo-2', actionKey: action(item.kind) }
+    case 'agreement_above_usage':
+      return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-gauge', actionKey: action(item.kind) }
     case 'agreement_deferred':
       return { to: agreementPlace(item), tone: 'warning', icon: 'i-lucide-calendar-x', actionKey: action(item.kind) }
     case 'agreement_ending':
@@ -109,23 +113,25 @@ export function attentionTab(item: AttentionItem): ClientTab | null {
   if (!to) return null
   if (to.path.startsWith('/invoices/')) return 'invoices'
   if (to.path.startsWith('/operations/')) return 'operations'
-  if (item.kind === 'agreement_approval') return 'subscription'
+  if (to.path.includes('/agreements/')) return 'subscription'
   return clientTab(to.query?.tab, CUSTOMER_TABS)
 }
 
+/** The usage could not be read on the renewal day nor the day after it. */
+const USAGE_UNREADABLE = 'usage_unavailable'
 /** The refusal of a workspace that is above a limit it does not name. */
 const ABOVE_LIMIT = 'downgrade_below_usage'
-/** The limit a scheduled agreement no longer fits, read from its `<limit key> <used>/<agreed>`; null when it reads otherwise. */
-export type DeferredLimit = { key: string; field: string | null; used: number; agreed: number }
-function deferredLimit(detail: string | null): DeferredLimit | null {
+/** The limit a customer exceeds of a scheduled agreement, read from its `<limit key> <used>/<agreed>`; null when it reads otherwise. */
+export type ExceededLimit = Pick<AgreementLimit, 'key' | 'used' | 'agreed'>
+function exceededLimit(detail: string | null): ExceededLimit | null {
   const match = /^(\S+) (\d+)\/(\d+)$/.exec(detail ?? '')
-  return match ? { key: match[1]!, field: LIMIT_FIELD[match[1]!] ?? null, used: Number(match[2]), agreed: Number(match[3]) } : null
+  return match ? { key: match[1]!, used: Number(match[2]), agreed: Number(match[3]) } : null
 }
 
 const FAILED_FULFILLMENT = ['failed', 'needs_intervention']
 
 /** The sentence key and its day count for one item; the page translates it. */
-export function attentionMessage(item: AttentionItem, now: Date): { key: string, days: number | null, operation: string | null, limit?: DeferredLimit } {
+export function attentionMessage(item: AttentionItem, now: Date): { key: string, days: number | null, operation: string | null, limit?: ExceededLimit } {
   switch (item.kind) {
     case 'past_due': return { key: 'past_due', days: Math.max(0, daysBetween(item.since, now)), operation: null }
     case 'refund_rejected': return { key: 'refund_rejected', days: null, operation: item.detail }
@@ -136,9 +142,15 @@ export function attentionMessage(item: AttentionItem, now: Date): { key: string,
     case 'transfer_review_pending': return { key: 'transfer_review_pending', days: null, operation: item.detail }
     case 'billing_blocked': return { key: 'billing_blocked', days: Math.max(0, daysBetween(item.since, now)), operation: null }
     case 'agreement_approval': return { key: 'agreement_approval', days: null, operation: null }
+    case 'agreement_returned': return { key: 'agreement_returned', days: daysSince(item.since, now), operation: null }
+    case 'agreement_above_usage': {
+      const limit = exceededLimit(item.detail)
+      return { key: limit ? 'agreement_above_usage' : 'agreement_above_usage_unknown', days: null, operation: null, ...(limit ? { limit } : {}) }
+    }
     case 'agreement_deferred': {
-      const limit = deferredLimit(item.detail)
+      const limit = exceededLimit(item.detail)
       if (limit) return { key: 'agreement_deferred', days: null, operation: null, limit }
+      if (item.detail === USAGE_UNREADABLE) return { key: 'agreement_deferred_unreadable', days: null, operation: null }
       return item.detail === null || item.detail === ABOVE_LIMIT ? { key: 'agreement_deferred_unknown', days: null, operation: null } : { key: 'agreement_deferred_refused', days: null, operation: item.detail }
     }
     case 'agreement_ending': {
@@ -164,7 +176,7 @@ export function attentionMessage(item: AttentionItem, now: Date): { key: string,
     case 'tenant_deletion_stuck': return { key: 'tenant_deletion_stuck', days: null, operation: item.detail }
     case 'form_payment_review': return { key: 'form_payment_review', days: null, operation: item.detail }
     case 'service_down': return { key: item.detail === 'unavailable' ? 'service_unavailable' : 'service_stale', days: null, operation: null }
-    case 'renewal_missed': return { key: 'renewal_missed', days: daysSinceRenewal(item.since, now), operation: null }
+    case 'renewal_missed': return { key: 'renewal_missed', days: daysSince(item.since, now), operation: null }
     case 'renewal_soon': return { key: 'renewal_soon', days: daysUntil(item.since, now), operation: null }
   }
 }

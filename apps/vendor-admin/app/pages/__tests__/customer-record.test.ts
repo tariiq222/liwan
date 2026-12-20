@@ -12,7 +12,7 @@ import { entitledSelections } from '../../utils/vendorEntitlement'
 import { customerDisplayBadge, operationStatusBadge } from '../../utils/vendorBadges'
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
-import { formatBusinessDate, formatBusinessDateTime } from '../../utils/vendorTime'
+import { formatBusinessDate, formatBusinessDateTime, formatLastServiceDay } from '../../utils/vendorTime'
 import { dealAgreement } from '../../__tests__/dealFixtures'
 import { mountPage } from '../../__tests__/pageHarness'
 
@@ -21,17 +21,18 @@ afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 
 const customer = { id: 'c1', name: 'Acme', tenant_id: 't1', subscription: null }
 
-async function customerPage(path: string, query: Record<string, string> = {}, options: { grants?: string[], subscription?: unknown, agreements?: Agreement[] } = {}) {
+async function customerPage(path: string, query: Record<string, string> = {}, options: { grants?: string[], subscription?: unknown, agreements?: Agreement[], deletion?: object } = {}) {
   const route = reactive({ path, query, params: { id: 'c1' }, fullPath: path })
   const api = {
     customer: vi.fn(async () => ({ ...customer, subscription: options.subscription ?? null })), subscription: vi.fn(async () => null), branches: vi.fn(async () => null), usage: vi.fn(async () => null),
-    listInvoices: vi.fn(async () => ({ items: [], total: 0 })), attention: vi.fn(async (_customerId: string): Promise<{ items: ReturnType<typeof attentionItem>[], total: number, counts: object }> => ({ items: [], total: 0, counts: {} })), tenantDeletionRun: vi.fn(async () => ({ run: null })),
+    listInvoices: vi.fn(async () => ({ items: [], total: 0 })), attention: vi.fn(async (_customerId: string): Promise<{ items: ReturnType<typeof attentionItem>[], total: number, counts: object }> => ({ items: [], total: 0, counts: {} })), tenantDeletionRun: vi.fn(async () => ({ run: options.deletion ? { request: options.deletion } : null })),
   }
   const catalog = { releases: vi.fn(async () => []) }
   const deals = { listAll: vi.fn(async () => options.agreements ?? []) }
   const tenantId = ref('')
   const page = await mountPage('customers/[id].vue', {
-    ...subscriptions, ...ownerOnly, ...commercial, ...deletion, ...clients, ...agreementUtils, attentionTab, entitledSelections, customerDisplayBadge, operationStatusBadge, invoiceStatusBadge, formatCommercialMoney, formatBusinessDate, formatBusinessDateTime,
+    ...subscriptions, ...ownerOnly, ...commercial, ...deletion, ...clients, ...agreementUtils, attentionTab, entitledSelections, customerDisplayBadge, operationStatusBadge, invoiceStatusBadge, formatCommercialMoney, formatBusinessDate, formatBusinessDateTime, formatLastServiceDay,
+    useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => (params?.date || params?.due ? `${key} ${params.date ?? params.due}` : key), locale: ref('en') }),
     createError: (e: unknown) => e, useCopyLink: () => ({}),
     useVendorTenant: (id: { value: string }) => { tenantId.value = id.value; return { data: ref(null), error: ref(null), pending: ref(false), refresh: vi.fn() } },
     useTenantRecentOperations: () => ({ data: ref([]), error: ref(null), refresh: vi.fn() }),
@@ -44,6 +45,20 @@ async function customerPage(path: string, query: Record<string, string> = {}, op
 }
 const ownSubscription = { id: 's1', current_period: null, applied: null, target: null, pending_order: null, revision: 1, auto_renew: { enabled: false, consent_at: null, payment_method: null } }
 function attentionItem(kind: string) { return { kind, customer_id: 'c1', tenant_id: 't1', operation_id: null, invoice_id: null, agreement_id: null, name: 'Acme', since: '2026-11-01T00:00:00Z', detail: null } }
+
+it('names the last day of service of a cancelled renewal and of a deletion, as the agreement does', async () => {
+  const titles = async (options: Parameters<typeof customerPage>[2]) => {
+    const { page } = await customerPage('/customers/c1', { tab: 'subscription' }, options)
+    return (await page.rendered()).captured.map(node => String(node.props.title ?? '').replace(/[\u2066-\u2069]/g, ''))
+  }
+  const subscription = { ...ownSubscription, state: 'active', renewal_at: '2027-04-01', cancellation: { effective_on: '2027-04-01', requested_by: 'customer', requested_at: '2027-03-10T08:00:00Z' } }
+  expect(await titles({ subscription })).toContain('vendor.customers.renewalCancel.endsNotice 31/03/2027')
+  // An end at midnight leaves the day before; one later in the day is that day.
+  for (const due_at of ['2027-05-10T21:00:00Z', '2027-05-10T09:00:00Z']) {
+    const deletion = { state: 'confirmed', requested_at: '2027-03-10T08:00:00Z', confirmed_at: '2027-03-10T08:05:00Z', due_at, hold_until: null, deleting_at: null, deleted_at: null, renewal_outcome: null }
+    expect(await titles({ subscription: ownSubscription, deletion }), due_at).toContain('vendor.customers.deletion.confirmed 10/05/2027')
+  }
+})
 
 it('guards the renewal and card reasons of the customer page', async () => {
   const { page } = await customerPage('/customers/c1')

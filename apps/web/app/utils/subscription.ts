@@ -1,4 +1,5 @@
-import { AGREEMENT_STORAGE_UNIT_MB, changeRequestBodySchema, daysBetween, riyadhDate, type BranchSummary, type ChangeRequestBody, type ChangeRequestTopic, type CustomerAgreement, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { AGREEMENT_STORAGE_UNIT_MB, changeRequestBodySchema, daysBetween, riyadhDate, type BranchSummary, type ChangeRequestBody, type ChangeRequestTopic, type AgreementLimit, type CustomerAgreement, type CustomerAgreementFlow, type Money, type Order, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { statusBadgeEntry, type StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 
@@ -52,10 +53,8 @@ export function usageFigure(metric: UsageMetric, freshness: UsageSnapshot['fresh
   return { value: known ? metric.used : null, limit: metric.limit, known, stale: known && freshness === 'stale' }
 }
 
-/** The calendar day before an ISO date (`YYYY-MM-DD`): the last day a cancelled subscription's paid applications stay available. */
-export function dayBefore(iso: string): string {
-  return new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
-}
+/** The last day before an end, from the contract that names it for the agreement too. */
+export { lastServiceDay } from '@liwan/commercial-contracts'
 
 /** The refusal code `createError({statusCode,data})` produces on the client: the body is nested one level. */
 export function refusalCode(cause: unknown): string | null {
@@ -375,33 +374,31 @@ export function agreementTerm(agreement: Pick<CustomerAgreement, 'term_months' |
   return agreement.term_months !== null ? { months: agreement.term_months } : { until: agreement.end_date! }
 }
 
-/** When an agreement waiting to start takes effect: on the renewal day, or once its first invoice (or the increase it carries) is paid. */
-export const pendingStart = (agreement: Pick<CustomerAgreement, 'starts'>): 'renewal' | 'payment' => (agreement.starts === 'renewal' ? 'renewal' : 'payment')
-
-/**
- * Where an agreement waiting to start stands on payment, with the state the rest of the journey uses: its order awaits payment, a recorded
- * transfer waits for finance, or nothing is issued yet because the trial still runs. A change that starts on the renewal day has nothing to pay before it.
- */
-export type PendingPayment =
-  | { state: 'awaiting_payment'; orderId: string }
-  | { state: 'under_review'; invoiceId: string }
-  | { state: 'trial_running' }
-  | { state: 'none' }
-export function pendingAgreementPayment(input: {
-  agreement: Pick<CustomerAgreement, 'starts'>
-  sub: { state: string; trial_ends_at: string | null; pending_order: Pick<Order, 'id' | 'payment_state' | 'fulfillment_state'> | null }
-  invoice: { id: string; order_id: string | null } | null
-  underReview: boolean
-}): PendingPayment {
-  if (pendingStart(input.agreement) === 'renewal') return { state: 'none' }
-  const order = input.sub.pending_order && orderOutcome(input.sub.pending_order) === 'awaiting_payment' ? input.sub.pending_order : null
-  if (input.invoice && input.underReview) return { state: 'under_review', invoiceId: input.invoice.id }
-  const orderId = order?.id ?? input.invoice?.order_id ?? null
-  if (orderId) return { state: 'awaiting_payment', orderId }
-  return input.sub.state === 'trialing' && input.sub.trial_ends_at ? { state: 'trial_running' } : { state: 'none' }
+/** The sentence a customer's agreement flow gets; null for a flow this build does not know, which then shows its title alone. */
+export type CustomerFlowText = 'pay' | 'review' | 'preparing' | 'refunded' | 'scheduled' | 'above_usage' | 'deferred' | 'ending'
+export function customerFlowText(flow: CustomerAgreementFlow): CustomerFlowText | null {
+  if (flow.reason === 'ending' || flow.reason === 'above_usage' || flow.reason === 'deferred' || flow.reason === 'refunded') return flow.reason
+  if (flow.reason === 'under_review') return 'review'
+  if (flow.next === 'pay') return 'pay'
+  if (flow.next === 'wait') return flow.on ? 'scheduled' : 'preparing'
+  return null
 }
 
-/** What a change waiting for payment asks now, only when its open order says so: the order's own amount, never a figure worked out here. */
-export function changeDueNow(order: Pick<Order, 'payment_state' | 'fulfillment_state' | 'due_now'> | null | undefined): Money | null {
-  return order && orderOutcome(order) === 'awaiting_payment' && order.due_now.minor > 0 ? order.due_now : null
+/** A limit key of the entitlement, with the counts a customer reads: users, gigabytes of storage (held in megabytes) or extra branches; anything else by its usage label. */
+export function limitFigures(limit: Pick<AgreementLimit, 'key' | 'used' | 'agreed'>): { kind: 'users' | 'storage' | 'branches' | 'other'; used: number; agreed: number } {
+  const MB_PER_GB = AGREEMENT_STORAGE_UNIT_MB
+  if (limit.key === 'users.limit') return { kind: 'users', used: limit.used, agreed: limit.agreed }
+  if (limit.key === 'branches.extra_limit') return { kind: 'branches', used: limit.used, agreed: limit.agreed }
+  if (limit.key === 'storage.limit_mb') return { kind: 'storage', used: Math.round(limit.used / MB_PER_GB * 10) / 10, agreed: Math.round(limit.agreed / MB_PER_GB * 10) / 10 }
+  return { kind: 'other', used: limit.used, agreed: limit.agreed }
+}
+
+/** How many whole Riyadh days a turn has lasted: 0 is today. The words ("for 3 days") are the locale's, with the language's own plural forms. */
+export function daysSince(since: string, now: Date = new Date()): number {
+  return Math.max(0, daysBetween(riyadhDate(since), riyadhDate(now)))
+}
+
+/** The one way a day or an instant is shown anywhere in the subscription screens: on the Riyadh calendar, so every place names the same day for the same end. */
+export function riyadhDayText(value: string | null | undefined): string {
+  return value ? formatDate(value, 'Asia/Riyadh') : ''
 }

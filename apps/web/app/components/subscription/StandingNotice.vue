@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { payPath } from '@/utils/cardPayment'
-import { changeRequestTo, formatSubscriptionMoney } from '@/utils/subscription'
+import { changeRequestTo, formatSubscriptionMoney, riyadhDayText } from '@/utils/subscription'
 import { contactIsPrimary, type Standing } from '@/utils/subscriptionStanding'
 const props = defineProps<{ standing: Standing; canPay: boolean; canRequest: boolean; canExport: boolean; hydrated?: boolean }>()
 const emit = defineEmits<{ retry: [] }>()
 const { t, locale } = useI18n()
-const day = (value: string | null) => (value ? formatDate(value, 'Asia/Riyadh') : '')
+const day = riyadhDayText
 const params = computed(() => ({
   end: day(props.standing.end), due: day(props.standing.due), voidOn: day(props.standing.voidOn),
   amount: props.standing.amount ? formatSubscriptionMoney(props.standing.amount, locale.value) : '',

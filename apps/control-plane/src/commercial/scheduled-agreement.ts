@@ -14,7 +14,11 @@ import { assertDowngradeFitsUsage } from './usage.js'
 
 const BILLING: Principal = { actor_id: 'system:billing', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: [] }
 
-const DOWNGRADE_REFUSED = 'downgrade_below_usage'
+/** Why a deferred agreement did not start, when it is the customer's use. Any other code is the workspace's own refusal. */
+export const DOWNGRADE_REFUSED = 'downgrade_below_usage'
+export const USAGE_UNAVAILABLE = 'usage_unavailable'
+/** How long a renewal waits for a usage sample from its first attempt that found none, before it goes on without the new agreement. */
+export const USAGE_SAMPLE_WAIT_HOURS = 24
 const KEY_PREFIX = 'scheduled:'
 /** One try per renewal day: a change the workspace refused is not placed again for that day, and is at the next one. */
 const keyOf = (agreementId: string, on: string) => `${KEY_PREFIX}${agreementId}:${on}`
@@ -31,7 +35,7 @@ type Start = { outcome: 'none' | 'wait' } | { outcome: 'placed'; order: ReturnTy
 
 /**
  * Starts the agreement that waits for the renewal day `on`, with a change that asks for nothing. One the customer has outgrown is answered `unfit`: the
- * running agreement renews at its own amount and this one goes on waiting (`deferScheduled`). One the workspace itself refuses ends the same way
+ * running agreement renews at its own amount and this one goes on waiting (`deferScheduled`), and so does one whose workspace sent no usage sample for a day. One the workspace itself refuses ends the same way
  * (`releaseScheduled`). That rule is here alone. The caller holds the customer and the subscription, which has no other change on its way.
  */
 export async function startScheduled(client: PoolClient, subscription: Record<string, any>, { on, now }: { on: string; now: Date }): Promise<Start> {
@@ -54,11 +58,15 @@ export async function startScheduled(client: PoolClient, subscription: Record<st
     return { outcome: 'placed', order }
   } catch (error) {
     const limit = exceededLimit(error, entitlement.features)
-    if (!limit) throw error
+    if (!limit && !waitedForSample(error, subscription.usage_awaited_since, now)) throw error
     await client.query('ROLLBACK TO SAVEPOINT scheduled_agreement')
-    return { outcome: 'unfit', agreement, on, code: DOWNGRADE_REFUSED, limit }
+    return { outcome: 'unfit', agreement, on, code: limit ? DOWNGRADE_REFUSED : USAGE_UNAVAILABLE, limit }
   }
 }
+
+/** Whether the start failed for want of a usage sample, and earlier attempts of this renewal already waited for one long enough. */
+const waitedForSample = (error: unknown, since: Date | null, now: Date): boolean => error instanceof CommercialHttpError && error.code === USAGE_UNAVAILABLE
+  && since !== null && now.getTime() >= since.getTime() + USAGE_SAMPLE_WAIT_HOURS * 3_600_000
 
 /** The limit a `downgrade_below_usage` refusal names, or null when the error is another one. */
 function exceededLimit(error: unknown, agreed: Record<string, unknown>): DeferredNotice['limit'] {
@@ -98,5 +106,5 @@ export async function releaseScheduled(client: PoolClient, subscription: Record<
     if (!(error instanceof CommercialHttpError)) throw error
     limit = exceededLimit(error, agreed)
   }
-  await deferScheduled(client, subscription.id, { agreement, on: order.idempotency_key.slice(keyOf(agreement.id, '').length), code, limit }, await nextRenewalTotal(client, subscription))
+  await deferScheduled(client, subscription.id, { agreement, on: order.idempotency_key.slice(keyOf(agreement.id, '').length), code, limit }, await nextRenewalTotal(client, subscription.id))
 }

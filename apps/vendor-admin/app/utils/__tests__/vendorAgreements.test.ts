@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { AGREEMENT_REFUSAL_CODES, type SubscriptionView } from '@liwan/commercial-contracts'
+import { AGREEMENT_FLOWS, agreementFlow } from '@liwan/commercial-contracts/testing'
 import { dealAgreement, dealRelease, dealTerms, guidePrice } from '../../__tests__/dealFixtures'
-import { activeAgreement, agreementBadge, agreementPath, changeDraft, dealFigures, dealRefusal, draftFromTerms, draftTerms, emptyDealDraft, guideOf, openAgreement, type ChangeBase } from '../vendorAgreements'
+import { activeAgreement, agreementBadge, agreementPath, changeDraft, dealFigures, dealRefusal, draftFromTerms, draftTerms, emptyDealDraft, guideOf, issuedFigures, openAgreement, type ChangeBase } from '../vendorAgreements'
 
 const typed = (over: Partial<ReturnType<typeof emptyDealDraft>> = {}) => ({ ...emptyDealDraft(), apps: ['crm'], recurring: '500', ...over })
 const changeBase = (over: Partial<ChangeBase> = {}): ChangeBase => ({ terms: dealTerms(), in_trial: false, trial_ends_on: null, renewal_at: '2027-01-01', ...over })
@@ -9,14 +10,8 @@ const NOW = new Date('2026-12-20T08:00:00Z')
 const subscription = (over: Record<string, unknown> = {}) => ({ state: 'active', renewal_at: '2027-01-01', trial_ends_at: null, applied: { period_start: '2026-11-01', period_end: '2026-12-01' }, current_period: { start: '2026-12-01', end: '2027-01-01' }, ...over }) as unknown as SubscriptionView
 
 describe('an agreement in the lists', () => {
-  it('has a badge for each state the contract derives', () => {
-    const badge = (over: Parameters<typeof dealAgreement>[0]) => agreementBadge(dealAgreement(over)).labelKey.split('.').at(-1)
-    expect(badge({})).toBe('draft')
-    expect(badge({ needs_approval: true })).toBe('awaiting_approval')
-    expect(badge({ needs_approval: true, approval: { by: { id: 1, display_name: 'Owner' }, at: '2026-12-19T08:00:00.000Z' } })).toBe('draft')
-    expect(badge({ status: 'issued' })).toBe('issued')
-    expect(badge({ status: 'issued', terms: dealTerms({ starts: 'renewal' }) })).toBe('scheduled')
-    for (const status of ['active', 'superseded', 'withdrawn', 'ended'] as const) expect(badge({ status })).toBe(status)
+  it('wears the stage the control plane answers with, whatever its status', () => {
+    for (const flow of Object.values(AGREEMENT_FLOWS)) expect(agreementBadge(dealAgreement({ flow })).labelKey).toBe(`vendor.agreements.state.${flow.stage}`)
   })
   it('finds the one in progress and the one in force', () => {
     const list = [dealAgreement({ status: 'withdrawn' }), dealAgreement({ status: 'active', version: 2 }), dealAgreement({ status: 'issued', version: 3 })]
@@ -98,6 +93,17 @@ describe('the figures shown before confirming', () => {
   it('a change inside a trial bills nothing now and its first invoice on the last day', () => {
     expect(dealFigures(dealTerms({ users: 9 }), dealTerms(), subscription({ state: 'trialing', trial_ends_at: '2026-12-27T21:00:00.000Z' }), NOW)).toEqual({ kind: 'trial_change', first_invoice_minor: 70000, due_now_minor: 0, due_on: '2026-12-28', starts_on: '2026-12-20' })
   })
+  it('an issued agreement asks what its order or invoice stored, whatever the day makes of its terms', () => {
+    const amount = { currency: 'SAR', exponent: 2, minor: 31000 }, pay = agreementFlow({ stage: 'issued', turn: 'customer', next: 'pay', on: '2026-12-17', amount })
+    const increase = dealFigures(dealTerms({ recurring_minor: 81000, setup_fee_minor: 0 }), dealTerms(), subscription(), NOW)
+    expect(increase.due_now_minor).toBe(12000)
+    expect(issuedFigures(increase, pay)).toEqual({ kind: 'increase', first_invoice_minor: null, due_now_minor: 31000, due_on: '2026-12-17', starts_on: null })
+    expect(issuedFigures(increase, agreementFlow({ stage: 'issued', turn: 'finance', next: 'review_transfer', reason: 'transfer_under_review', amount }))).toMatchObject({ due_now_minor: 31000, due_on: null })
+    expect(issuedFigures(dealFigures(dealTerms(), null, null, NOW), pay)).toMatchObject({ kind: 'first', first_invoice_minor: 31000, due_now_minor: 31000, due_on: '2026-12-17' })
+    const renewal = dealFigures(dealTerms({ starts: 'renewal' }), dealTerms(), subscription(), NOW)
+    expect(issuedFigures(renewal, AGREEMENT_FLOWS.scheduled)).toEqual(renewal)
+    expect(issuedFigures(renewal, pay)).toMatchObject({ first_invoice_minor: 31000, due_now_minor: 31000, due_on: '2026-12-17', starts_on: '2027-01-01' })
+  })
 })
 
 describe('the guide price of a deal', () => {
@@ -126,5 +132,8 @@ describe('a refusal of the control plane', () => {
     expect(refused('downgrade_below_usage', { field: 'users.limit', detail: { used: '12' } })).toMatchObject({ field: 'users', key: 'vendor.agreements.belowUsage', params: { used: '12' } })
     expect(refused('downgrade_below_usage', { field: 'storage.limit_mb' })).toMatchObject({ field: 'storage_mb', key: 'vendor.commercialErrors.downgrade_below_usage' })
   })
-  it('marks a stale revision, which offers the newer version', () => { expect(refused('revision_conflict').conflict).toBe(true); expect(refused('approval_required').conflict).toBe(false) })
+  it('marks an agreement that moved on, which offers the newer version', () => {
+    for (const code of ['revision_conflict', 'approval_not_required', 'agreement_not_draft', 'agreement_not_issued', 'agreement_paid']) expect(refused(code).movedOn, code).toBe(true)
+    expect(refused('approval_required').movedOn).toBe(false)
+  })
 })

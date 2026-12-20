@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addCadence, daysBetween, periodBounds, remainingDays, prorateMinor, riyadhDate, CommercialError } from '../commercial/index.js'
+import { addCadence, daysBetween, periodBounds, remainingDays, prorateMinor, riyadhDate, lastServiceDay, CommercialError } from '../commercial/index.js'
 
 describe('commercial calendar and pricing math', () => {
   it('prorates half-up with exact rational math', () => {
@@ -37,6 +37,10 @@ describe('commercial calendar and pricing math', () => {
     expect(addCadence('2028-02-29', { unit: 'year', count: 1 }, 4)).toBe('2032-02-29')
     expect(() => periodBounds('2028-03-01', m, '2028-02-01')).toThrow('invalid_billing_period')
     expect(() => addCadence('2028-13-40', m, 1)).toThrow('invalid_billing_period')
+  })
+  it('names the last day of service: the day before an end at midnight or a day it ends on, and the same day for an end later in it', () => {
+    for (const end of ['2027-05-10T21:00:00Z', '2027-05-11', new Date('2027-05-11T00:00:00+03:00'), '2027-05-10T09:00:00Z']) expect(lastServiceDay(end)).toBe('2027-05-10')
+    expect(lastServiceDay('2027-01-01')).toBe('2026-12-31'); expect(lastServiceDay('2028-03-01')).toBe('2028-02-29')
   })
   it('maps instants to the Asia/Riyadh calendar day', () => {
     expect(riyadhDate('2027-10-16T21:00:00Z')).toBe('2027-10-17')

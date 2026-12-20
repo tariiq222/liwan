@@ -503,7 +503,7 @@ describe('vendor API proxy', () => {
   it('binds each agreement route and the guide prices to their own methods', async () => {
     const calls = stubUpstream(() => json(200, {}))
     const as = async (method: string, path: string) => (await send(proxy, `/api/vendor/v1${path}`, { method, ...(method === 'GET' ? {} : { body: { a: 1 } }), headers: cookieHeader() })).status
-    const routes = { '/commercial/agreements': ['GET', 'POST'], '/commercial/agreements/a-1': ['PATCH'], '/commercial/agreements/a-1/issue': ['POST'], '/commercial/agreements/a-1/withdraw': ['POST'], '/commercial/agreements/a-1/approve': ['POST'], '/commercial/guide-prices': ['GET', 'PUT'] }
+    const routes = { '/commercial/agreements': ['GET', 'POST'], '/commercial/agreements/a-1': ['PATCH'], '/commercial/agreements/a-1/issue': ['POST'], '/commercial/agreements/a-1/withdraw': ['POST'], '/commercial/agreements/a-1/approve': ['POST'], '/commercial/agreements/a-1/return': ['POST'], '/commercial/agreements/a-1/discard': ['POST'], '/commercial/guide-prices': ['GET', 'PUT'] }
     for (const [path, methods] of Object.entries(routes)) for (const method of ['GET', 'POST', 'PATCH', 'PUT']) expect(await as(method, path), `${method} ${path}`).toBe(methods.includes(method) ? 200 : 405)
     expect(calls).toHaveLength(Object.values(routes).flat().length)
   })

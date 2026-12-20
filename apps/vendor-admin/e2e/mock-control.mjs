@@ -13,7 +13,7 @@ import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { createJiti } from 'jiti'
 import { aiProviderRoutes, seedAiSetting } from './ai-provider-mock.mjs'
-import { approvalItems, handleDeals, seedDeals } from './agreements-mock.mjs'
+import { dealItems, handleDeals, placeDeal, seedDeals } from './agreements-mock.mjs'
 import { handleCommercial } from './commercial-mock-routes.mjs'
 import { handleLeads, seedLeads } from './leads-mock.mjs'
 import { ADMIN_PASSWORD, INSTALLATION_ID, MOCK_PORT, OWNER_EMAIL, SERVICE_KEY, SUPPORT_EMAIL, TOTP_CODE } from './mock-settings.mjs'
@@ -301,6 +301,11 @@ export function createMockControl() {
       Object.assign(found, { terms: { ...found.terms, ...body.terms }, approval: null, edit_revision: found.edit_revision + 1 })
       json(res, 204)
     },
+    // A deal stands where the test puts it: money, delivery and usage move it in ways the console cannot cause.
+    'POST /__mock/agreement-flow': ({ body }, res) => {
+      if (!placeDeal(state.deals, body.id, body.flow)) return json(res, 404, { code: 'not_found' })
+      json(res, 204)
+    },
     'POST /__mock/issue-lose-answer': (_ctx, res) => { state.deals.loseIssueAnswer = true; json(res, 204) },
     'GET /__mock/issue-keys': (_ctx, res) => json(res, 200, { keys: state.deals.issueKeys }),
     'GET /__mock/stats': (_ctx, res) => json(res, 200, { ...stats, sessions: sessions.size }),
@@ -345,7 +350,7 @@ export function createMockControl() {
       const can = capability => capabilities.includes(capability)
       if (handleLeads(req, res, url, body, state, can('vendor.leads.manage'), json)) return
       if (handleDeals(req, res, url, body, state.deals, { account, can, steppedUp: () => steppedUp(session) }, json)) return
-      return void handleCommercial(req, res, url, { capabilities, approvals: can('vendor.deals.approve') ? approvalItems(state.deals) : [] })
+      return void handleCommercial(req, res, url, { capabilities, deals: dealItems(state.deals, can) })
     }
     if (!handler) return json(res, 404, { code: 'not_found' })
     return handler({ req, body, ip: String(req.headers['x-liwan-client-ip'] ?? 'unknown') }, res)

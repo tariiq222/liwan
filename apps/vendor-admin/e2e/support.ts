@@ -1,4 +1,5 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test'
+import type { AgreementFlow } from '@liwan/commercial-contracts'
 import { ADMIN_PASSWORD, MOCK_PORT, TOTP_CODE } from './mock-settings.mjs'
 
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`
@@ -15,6 +16,7 @@ export const makeAiDeliveryPending = () => mock('/__mock/ai-pending')
 export const requireStepUp = () => mock('/__mock/config', 'POST', { stepUpRequired: true })
 export const emptyGuidePrices = () => mock('/__mock/guide-prices-empty')
 export const touchAgreement = (id: string, terms: object) => mock('/__mock/agreement-touched', 'POST', { id, terms })
+export const moveDeal = (id: string, flow: AgreementFlow) => mock('/__mock/agreement-flow', 'POST', { id, flow })
 export const loseIssueAnswer = () => mock('/__mock/issue-lose-answer')
 export const issueKeys = () => mock<{ keys: string[] }>('/__mock/issue-keys', 'GET').then(value => value!.keys)
 export const mintInvitation = (roles?: string[]) => mock<{ token: string, email: string }>('/__mock/invitations', 'POST', { roles }).then(value => value!)

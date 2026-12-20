@@ -9,12 +9,22 @@ const FRESH_MS = 15 * 60 * 1000
 export const USAGE_MAX_AGE_MS = FRESH_MS
 /** How long a tenant's older usage samples are kept. Every reader takes the latest sample only, and that one is never deleted. */
 export const USAGE_SNAPSHOT_RETENTION_DAYS = 30
+/** A warning ahead of time may rest on an older sample than a decision: one up to this old still tells where the customer stands. */
+export const USAGE_PREVIEW_HOURS = 24
 
 /** Gate booleans of a limit key come from the stored observation (Odoo's limit_gates), the same source as the
  * Odoo effect. An app is closed when it has gates and every one is false; an absent gate key is not false. */
 function closed(gates: string[], features: Features): boolean {
   return gates.length > 0 && gates.every(gate => features[gate] === false)
 }
+
+type Sample = { observed_at: Date; metrics: Record<string, number | null> | null; freshness: string; limit_gates: Record<string, string[]> | null }
+type FitInput = { tenant_id: string | null; subscription_id: string; previous: Features; target: Features; now?: Date; branchArchiveIds?: string[]; ownedKeys?: readonly string[]; keepBranchLimit?: boolean }
+/** Whether use fits a target: it does, it is above the first limit named, or the sample cannot tell for `key`. */
+export type UsageFit = { fit: 'within' } | { fit: 'above'; key: string; used: number; agreed: number; observed_at: Date } | { fit: 'unknown'; key: string }
+
+const latestSample = async (client: Pick<PoolClient, 'query'>, tenantId: string | null, lock = ''): Promise<Sample | undefined> => tenantId === null ? undefined
+  : (await client.query(`SELECT observed_at,metrics,freshness,limit_gates FROM usage_snapshots WHERE tenant_id=$1 ORDER BY observed_at DESC,id DESC LIMIT 1 ${lock}`, [tenantId])).rows[0]
 
 /** Both the issue of an agreement and the start of a scheduled one check against the applied entitlement. Same rule as Python's
  * check_downgrade: a numeric target limit is CHECKED when lowered (absent/null previous = unlimited) or when its
@@ -24,14 +34,10 @@ function closed(gates: string[], features: Features): boolean {
  * subscription owns, so a new closed key of an application it does not own is not a downgrade.
  * Metrics are keyed by limit key, in the limit's own unit (Odoo's _liwan_count_usage).
  * The branch limit is the exception, as in Python: it is ALWAYS checked against the active plus pending extra
- * branches (never skipped by gates, lowered or not) and needs no usage sample; only `keepBranchLimit` leaves an unchanged limit alone. */
-export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>, input: {
-  tenant_id: string | null; subscription_id: string; previous: Features; target: Features
-  branchArchiveIds?: string[]; now?: Date; ownedKeys?: readonly string[]; keepBranchLimit?: boolean
-}) {
-  if (input.tenant_id) await client.query('SELECT id FROM tenants WHERE id=$1 FOR SHARE', [input.tenant_id])
-  const row = input.tenant_id ? (await client.query('SELECT observed_at,metrics,freshness,limit_gates FROM usage_snapshots WHERE tenant_id=$1 ORDER BY observed_at DESC,id DESC LIMIT 1 FOR SHARE', [input.tenant_id])).rows[0] : null
-  const stored: Record<string, string[]> = row?.limit_gates ?? {}
+ * branches (never skipped by gates, lowered or not) and needs no usage sample; only `keepBranchLimit` leaves an unchanged limit alone.
+ * `usable` says whether the sample may be trusted for the purpose. */
+async function usageFit(client: Pick<PoolClient, 'query'>, input: FitInput, sample: Sample | undefined, usable: boolean): Promise<UsageFit> {
+  const stored: Record<string, string[]> = sample?.limit_gates ?? {}
   const inScope = (key: string) => !input.ownedKeys || input.ownedKeys.includes(key)
   // A dropped numeric key is the same lowering as an explicit zero: the release no longer grants any of it.
   const targetOf = (key: string): Features[string] | undefined => key in input.target ? input.target[key]
@@ -59,17 +65,31 @@ export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>
     const count = (await client.query(`SELECT count(*)::int AS n FROM commercial_branches
       WHERE subscription_id=$1 AND kind='extra' AND state IN ('active','pending') AND NOT read_only AND NOT (id=ANY($2::uuid[]))`,
     [input.subscription_id, input.branchArchiveIds ?? []])).rows[0].n
-    if (count > branchLimit) throw new CommercialHttpError('downgrade_below_usage', 422, BRANCH_LIMIT, { used: String(count) })
+    if (count > branchLimit) return { fit: 'above', key: BRANCH_LIMIT, used: count, agreed: branchLimit, observed_at: input.now ?? new Date() }
   }
-  if (!lowering.length) return
-  const now = input.now ?? new Date()
   for (const key of lowering) {
-    const used = row?.metrics?.[key]
-    if (!row || row.freshness !== 'fresh' || now.getTime() - new Date(row.observed_at).getTime() > FRESH_MS
-      || typeof used !== 'number' || !Number.isFinite(used) || used < 0 || !Array.isArray(stored[key]))
-      throw new CommercialHttpError('usage_unavailable', 409, key)
-    if (used > (targetOf(key) as number)) throw new CommercialHttpError('downgrade_below_usage', 422, key, { used: String(used) })
+    const used = sample?.metrics?.[key], agreed = targetOf(key) as number
+    if (!sample || !usable || typeof used !== 'number' || !Number.isFinite(used) || used < 0 || !Array.isArray(stored[key])) return { fit: 'unknown', key }
+    if (used > agreed) return { fit: 'above', key, used, agreed, observed_at: sample.observed_at }
   }
+  return { fit: 'within' }
+}
+
+const ageOf = (sample: Sample, now: Date) => now.getTime() - new Date(sample.observed_at).getTime()
+
+/** The gate before anything is sold or delivered: it holds the tenant and its sample, and only a fresh one counts. */
+export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>, input: FitInput) {
+  if (input.tenant_id) await client.query('SELECT id FROM tenants WHERE id=$1 FOR SHARE', [input.tenant_id])
+  const sample = await latestSample(client, input.tenant_id, 'FOR SHARE')
+  const result = await usageFit(client, input, sample, sample?.freshness === 'fresh' && ageOf(sample, input.now ?? new Date()) <= FRESH_MS)
+  if (result.fit === 'unknown') throw new CommercialHttpError('usage_unavailable', 409, result.key)
+  if (result.fit === 'above') throw new CommercialHttpError('downgrade_below_usage', 422, result.key, { used: String(result.used) })
+}
+
+/** The same rule asked ahead of time, for a warning only: it locks nothing and decides nothing. */
+export async function previewUsageFit(client: Pick<PoolClient, 'query'>, input: FitInput & { now: Date }): Promise<UsageFit> {
+  const sample = await latestSample(client, input.tenant_id)
+  return usageFit(client, input, sample, !!sample && sample.freshness !== 'unavailable' && ageOf(sample, input.now) <= USAGE_PREVIEW_HOURS * 3_600_000)
 }
 
 const UNITS: Record<string, UsageMetric['unit']> = {

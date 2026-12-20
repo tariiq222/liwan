@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { canonicalPayRedirect, CARD_CONSENT_KEY, type CardFormSession, clearPaymentStarted, markPaymentStarted, payRefusal, paymentWasStarted } from '@/utils/cardPayment'
-import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { formatSubscriptionMoney, invoiceUnderReview, isFirstInvoice, orderOutcome, payKindKey, refusalCode } from '@/utils/subscription'
+import { formatSubscriptionMoney, invoiceUnderReview, isFirstInvoice, orderOutcome, payKindKey, refusalCode, riyadhDayText } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
@@ -115,7 +114,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
         <SharedRecordSection variant="panel" :title="t('subscription.pay.order')">
           <SharedPropertiesPanel data-testid="pay-order">
             <SharedPropertyRow :label="t('subscription.pay.what')" :value="t(payKindKey(order.kind, firstInvoice))" />
-            <SharedPropertyRow v-if="invoice?.period_start && invoice.period_end" :label="t('subscription.pay.period')" :value="t('subscription.pay.periodRange', { start: formatDate(invoice.period_start, 'Asia/Riyadh'), end: formatDate(invoice.period_end, 'Asia/Riyadh') })" data-testid="pay-period" />
+            <SharedPropertyRow v-if="invoice?.period_start && invoice.period_end" :label="t('subscription.pay.period')" :value="t('subscription.pay.periodRange', { start: riyadhDayText(invoice.period_start), end: riyadhDayText(invoice.period_end) })" data-testid="pay-period" />
             <SharedPropertyRow v-if="invoice?.number" :label="t('subscription.pay.invoice')"><NuxtLink :to="`/subscription/invoices/${encodeURIComponent(invoice.id)}`" class="hover:underline"><bdi dir="ltr">{{ invoice.number }}</bdi></NuxtLink></SharedPropertyRow>
             <SharedPropertyRow :label="t('subscription.pay.amount')"><bdi dir="ltr" class="font-semibold tabular-nums" data-testid="pay-amount">{{ formatSubscriptionMoney(invoice?.total ?? order.due_now, locale) }}</bdi></SharedPropertyRow>
           </SharedPropertiesPanel>
@@ -131,7 +130,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
         <UAlert v-else-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="pay-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" />
 
         <template v-else>
-          <UAlert v-if="trialPaidEarly" color="info" variant="subtle" role="status" data-testid="pay-trial-early" :title="t('subscription.pay.firstPaidStarts', { date: formatDate(loaded?.subscription?.trial_ends_at, 'Asia/Riyadh') })" />
+          <UAlert v-if="trialPaidEarly" color="info" variant="subtle" role="status" data-testid="pay-trial-early" :title="t('subscription.pay.firstPaidStarts', { date: riyadhDayText(loaded?.subscription?.trial_ends_at) })" />
           <UAlert v-if="lastAttemptOpened && phase === 'choose'" color="warning" variant="subtle" role="status" data-testid="pay-not-completed" :title="t('subscription.status.notCompleted.title')" :description="t('subscription.status.notCompleted.description')" />
           <UAlert v-if="forbidden" color="error" variant="subtle" role="alert" :title="t('subscription.pay.forbidden')" />
           <UAlert v-if="refusedRootOnly" color="warning" variant="subtle" role="alert" data-testid="pay-root-company-refused" :title="t('subscription.change.rootCompanyRequired')" />

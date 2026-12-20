@@ -12,21 +12,27 @@ export type AgreementRecord = {
   id: string; customer_id: string; version: number; origin: 'deal' | 'conversion'; status: AgreementStatus; edit_revision: number; digest: string
   seller: { id: number; display_name: string } | null; approver: { id: number; display_name: string } | null
   approved_at: Date | null; approved_digest: string | null; issued_at: Date | null; issue_key: string | null; created_at: Date
+  /** When a draft's terms were written. An edit of one that already waits for the owner goes on with the same wait. */
+  terms_at: Date
+  /** Who sent the draft back to sales, when and why. */
+  returned: { by: { id: number; display_name: string }; at: Date; reason: string } | null
   /** The order an issued agreement waits on; null while it waits for the renewal day, and once it was delivered. */
   order: { id: string; payment_state: string; fulfillment_state: string; subscription_id: string } | null
   terms: AgreementTerms
 }
 
 const account = (alias: string) => `CASE WHEN ${alias}.id IS NOT NULL THEN jsonb_build_object('id',${alias}.id,'display_name',${alias}.display_name) END`
-const RECORD_SQL = `SELECT a.*,a.end_date::text AS end_on,${account('seller')} AS seller,${account('approver')} AS approver,
+const RECORD_SQL = `SELECT a.*,a.end_date::text AS end_on,${account('seller')} AS seller,${account('approver')} AS approver,${account('returner')} AS returner,
     ARRAY(SELECT app_id FROM agreement_applications p WHERE p.agreement_id=a.id ORDER BY app_id) AS apps,
     CASE WHEN a.status='issued' THEN (SELECT jsonb_build_object('id',o.id,'payment_state',o.payment_state,'fulfillment_state',o.fulfillment_state,'subscription_id',o.subscription_id)
       FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE r.agreement_id=a.id AND NOT o.cancelled ORDER BY o.created_at DESC LIMIT 1) END AS live_order
-  FROM agreements a LEFT JOIN vendor_accounts seller ON seller.id=a.seller_account_id LEFT JOIN vendor_accounts approver ON approver.id=a.approver_account_id`
+  FROM agreements a LEFT JOIN vendor_accounts seller ON seller.id=a.seller_account_id LEFT JOIN vendor_accounts approver ON approver.id=a.approver_account_id
+    LEFT JOIN vendor_accounts returner ON returner.id=a.returned_by_account_id`
 
 const recordOf = (row: Record<string, any>): AgreementRecord => ({
   id: row.id, customer_id: row.customer_id, version: row.version, origin: row.origin, status: row.status, edit_revision: row.edit_revision, digest: row.digest,
   seller: row.seller, approver: row.approver, approved_at: row.approved_at, approved_digest: row.approved_digest, issued_at: row.issued_at, issue_key: row.issue_key, created_at: row.created_at, order: row.live_order,
+  terms_at: row.terms_at, returned: row.returned_at && { by: row.returner, at: row.returned_at, reason: row.return_reason },
   terms: {
     catalog_release_id: row.catalog_release_id, apps: row.apps, users: row.users, storage_mb: row.storage_mb, extra_branches: row.extra_branches,
     ai_allowance_units: row.ai_allowance_units === null ? null : Number(row.ai_allowance_units), trial_days: row.trial_days,
@@ -123,10 +129,13 @@ export async function insertDraft(client: Q, { customer_id, seller, terms }: { c
   return id
 }
 
-/** Replaces the terms of a draft. Whatever was approved were the old ones, so the approval goes. */
-export async function replaceTerms(client: Q, id: string, terms: AgreementTerms): Promise<void> {
-  await client.query(`UPDATE agreements SET edit_revision=edit_revision+1,approver_account_id=NULL,approved_at=NULL,approved_digest=NULL,digest=$2,
-    (${TERM_COLUMNS})=ROW($3::uuid,$4::int,$5::int,$6::int,$7::bigint,$8::int,$9::text,$10::int,$11::int,$12::date,$13::bigint,$14::bigint,$15::text,$16::int,$17::text) WHERE id=$1`, [id, digestOf(terms), ...termValues(terms)])
+/** The columns a draft sent back to sales has. They go with the next edit, the approval, the issue and the discard. */
+export const NOT_RETURNED = 'returned_by_account_id=NULL,returned_at=NULL,return_reason=NULL'
+
+/** Replaces the terms of a draft. Whatever was approved or sent back were the old ones, so that goes. `waiting` keeps the wait for the owner that is already running. */
+export async function replaceTerms(client: Q, id: string, terms: AgreementTerms, waiting: boolean): Promise<void> {
+  await client.query(`UPDATE agreements SET edit_revision=edit_revision+1,approver_account_id=NULL,approved_at=NULL,approved_digest=NULL,${NOT_RETURNED},digest=$2,terms_at=CASE WHEN $18 THEN terms_at ELSE now() END,
+    (${TERM_COLUMNS})=ROW($3::uuid,$4::int,$5::int,$6::int,$7::bigint,$8::int,$9::text,$10::int,$11::int,$12::date,$13::bigint,$14::bigint,$15::text,$16::int,$17::text) WHERE id=$1`, [id, digestOf(terms), ...termValues(terms), waiting])
   await client.query('DELETE FROM agreement_applications WHERE agreement_id=$1', [id])
   await storeApplications(client, id, terms.apps)
 }

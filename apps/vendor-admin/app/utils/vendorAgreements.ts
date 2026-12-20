@@ -1,6 +1,6 @@
 import {
-  AGREEMENT_MAX_TRIAL_DAYS, AGREEMENT_STORAGE_UNIT_MB, agreementDisplayState, agreementTermsSchema, changeDueMinor, changeStartRefusal, endsTooEarly, firstInvoiceTotalMinor, GUIDE_INCLUDED_DEFAULTS, guideAndFloorMinor, riyadhDate,
-  type Agreement, type AgreementDisplayState, type AgreementTerms, type CatalogRelease, type GuideBook, type SubscriptionView,
+  AGREEMENT_MAX_TRIAL_DAYS, AGREEMENT_STORAGE_UNIT_MB, agreementTermsSchema, changeDueMinor, changeStartRefusal, endsTooEarly, firstInvoiceTotalMinor, GUIDE_INCLUDED_DEFAULTS, guideAndFloorMinor, riyadhDate,
+  type Agreement, type AgreementFlow, type AgreementStage, type AgreementTerms, type CatalogRelease, type GuideBook, type SubscriptionView,
 } from '@liwan/commercial-contracts'
 import type { StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 import { commercialErrorKey, commercialFailure, CURRENCY, dependencyHints, EXPONENT, minorToInput, parseCount, parseVendorMoneyInput } from './vendorCommercial'
@@ -11,11 +11,8 @@ export const newAgreementPath = (customerId: string): string => `/customers/${en
 
 const STATE_TONE = {
   draft: 'neutral', awaiting_approval: 'warning', issued: 'info', scheduled: 'info', active: 'success', superseded: 'neutral', withdrawn: 'neutral', ended: 'neutral',
-} as const satisfies Record<AgreementDisplayState, StatusBadgeEntry['tone']>
-export function agreementBadge(agreement: Agreement): StatusBadgeEntry {
-  const state = agreementDisplayState(agreement)
-  return { tone: STATE_TONE[state], labelKey: `vendor.agreements.state.${state}` }
-}
+} as const satisfies Record<AgreementStage, StatusBadgeEntry['tone']>
+export const agreementBadge = ({ flow }: Agreement): StatusBadgeEntry => ({ tone: STATE_TONE[flow.stage], labelKey: `vendor.agreements.state.${flow.stage}` })
 /** The agreement a customer has in progress: a draft or an issued one nobody has paid. The control plane allows one at a time (`agreement_open`). */
 export const openAgreement = (agreements: readonly Agreement[]): Agreement | undefined => agreements.find(a => a.status === 'draft' || a.status === 'issued')
 export const activeAgreement = (agreements: readonly Agreement[]): Agreement | undefined => agreements.find(a => a.status === 'active')
@@ -115,6 +112,18 @@ export function dealFigures(terms: AgreementTerms, from: AgreementTerms | null, 
   return { kind: 'increase', first_invoice_minor: null, due_now_minor: due, due_on: null, starts_on: due === 0 ? riyadhDate(now) : null }
 }
 
+/**
+ * The figures of an issued agreement. What it asks now is the stored amount of its order or invoice, and its day the one of that invoice: working either out again
+ * would drift from what the customer holds. Until an order asks for something nothing is due, and the invoice still to come is the agreed one.
+ */
+export function issuedFigures(planned: DealFigures, { next, on, amount }: Pick<AgreementFlow, 'next' | 'on' | 'amount'>): DealFigures {
+  if (!amount?.minor) return { ...planned, due_now_minor: 0 }
+  return {
+    kind: planned.kind, first_invoice_minor: planned.kind === 'increase' ? null : amount.minor, due_now_minor: amount.minor,
+    due_on: next === 'pay' ? on : null, starts_on: planned.kind === 'renewal' ? planned.starts_on : null,
+  }
+}
+
 /** The guide price and the floor of these terms, null where a price is missing. The table is in one currency; one in another than the deal's prices nothing here. */
 export function guideOf(terms: AgreementTerms, book: GuideBook): ReturnType<typeof guideAndFloorMinor> {
   return book.some(row => row.currency !== terms.currency || row.exponent !== terms.exponent) ? { guide_minor: null, floor_minor: null } : guideAndFloorMinor(terms, book)
@@ -130,8 +139,10 @@ export const LIMIT_FIELD: Record<string, DealField> = { 'users.limit': 'users', 
 const CUSTOMER_FIELDS = ['name', 'admin_name', 'admin_login', 'slug'] as const
 export type DealFormField = DealField | (typeof CUSTOMER_FIELDS)[number]
 
+/** Refusals that say the agreement moved on since it was read: the way on is to load it as it stands. */
+const MOVED_ON = new Set(['revision_conflict', 'approval_not_required', 'agreement_not_draft', 'agreement_not_issued', 'agreement_paid'])
 /** A refused request as the form shows it: the words, and the field they belong to when there is one. */
-export type DealRefusal = { key: string; params: Record<string, string>; field?: DealFormField; conflict: boolean }
+export type DealRefusal = { key: string; params: Record<string, string>; field?: DealFormField; movedOn: boolean }
 export function dealRefusal(cause: unknown): DealRefusal {
   const failure = commercialFailure(cause)
   const named = failure.field?.replace(/^terms\./, '').split(/[.[]/, 1)[0] ?? ''
@@ -140,6 +151,6 @@ export function dealRefusal(cause: unknown): DealRefusal {
   const invalidTerm = failure.code === 'invalid' && field && isDealField(field)
   return {
     key: used !== undefined ? 'vendor.agreements.belowUsage' : invalidTerm ? `vendor.agreements.invalid.${field}` : commercialErrorKey(cause),
-    params: used !== undefined ? { used } : {}, ...(field ? { field } : {}), conflict: failure.code === 'revision_conflict',
+    params: used !== undefined ? { used } : {}, ...(field ? { field } : {}), movedOn: MOVED_ON.has(failure.code),
   }
 }

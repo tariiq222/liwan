@@ -26,7 +26,7 @@ export async function useDealContext(customerId: Ref<string>, page: () => string
     const [list, releases, guidePrices] = await Promise.all([
       agreements.listAll({ customer_id: customerId.value }), commercial.releases(), agreements.guidePrices().catch(() => null),
     ])
-    return { customer, subscription: customer.subscription, agreements: list, releases, guidePrices }
+    return { customer, subscription: customer.subscription, agreements: list, releases, guidePrices, loadedAt: new Date() }
   })
   const base = computed<ChangeBase | null>(() => {
     const active = activeAgreement(state.data.value?.agreements ?? [])

@@ -7,7 +7,7 @@ import { renewalChargeOf } from './renewal-charge.js'
 import { dateOnly } from './date-only.js'
 import { issueInvoiceFromCharge } from './invoices.js'
 import { clearUnpaidChange, orderView } from './orders.js'
-import { deferScheduled, isScheduledStart, startScheduled } from './scheduled-agreement.js'
+import { deferScheduled, isScheduledStart, startScheduled, USAGE_UNAVAILABLE } from './scheduled-agreement.js'
 import { firstPeriodOwesSql } from './agreement-records.js'
 import { CommercialHttpError } from './http-error.js'
 import { digestOf } from './digest.js'
@@ -131,7 +131,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
     WHERE ${renewalDueSql('s')} AND ($3::uuid IS NULL OR s.id=$3)
     AND s.cancel_requested_at IS NULL AND NOT ${deletionClockRunningSql('s.customer_id')}) c ORDER BY c.id`, [today, now, subscription_id ?? null])).rows
   // A subscription that is no longer a candidate (suspended, cancelled, changed, or already renewed) has nothing left to fail.
-  await pool.query(`UPDATE subscriptions SET renewal_failure=NULL,renewal_failed_at=NULL WHERE renewal_failure IS NOT NULL
+  await pool.query(`UPDATE subscriptions SET renewal_failure=NULL,renewal_failed_at=NULL,usage_awaited_since=NULL WHERE (renewal_failure IS NOT NULL OR usage_awaited_since IS NOT NULL)
     AND ($2::uuid IS NULL OR id=$2) AND (NOT (id = ANY($1::uuid[])) OR id = ANY($3::uuid[]))`,
   [candidates.map(c => c.id), subscription_id ?? null, candidates.filter(c => c.has_renewal).map(c => c.id)])
   let unusableOrigins = 0
@@ -173,6 +173,8 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
       }
       const scheduled = in_trial ? null : await startScheduled(client, sub, { on: date(sub.renewal_at), now })
       if (scheduled?.outcome === 'wait') return null
+      // The wait for a usage sample is over: one came, or a day passed without.
+      await client.query('UPDATE subscriptions SET usage_awaited_since=NULL WHERE id=$1 AND usage_awaited_since IS NOT NULL', [sub.id])
       if (scheduled?.outcome === 'placed') return { order: scheduled.order, invoice: null }
       const renewal = in_trial ? await buildFirstRenewalOn(client, sub, now) : await buildRenewalOn(client, sub, { now, start: date(sub.renewal_at) })
       if (!renewal) return null
@@ -196,7 +198,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
       }
     }
     } catch (error) {
-      await recordRenewalFailure(pool, candidate.id, error)
+      await recordRenewalFailure(pool, candidate.id, error, now)
       failures.push(error)
     }
   }
@@ -217,10 +219,11 @@ async function assertStartMoves(client: PoolClient, sub: Record<string, any>) {
 }
 
 /** Explicit log and a durable mark the vendor attention list shows (`renewal_failed`) until a renewal is generated for the subscription. */
-async function recordRenewalFailure(pool: Pool, subscriptionId: string, error: unknown) {
+async function recordRenewalFailure(pool: Pool, subscriptionId: string, error: unknown, now: Date) {
   const code = String((error as { code?: string })?.code ?? (error instanceof Error ? error.message : 'renewal_failed')).slice(0, 200)
   console.error(JSON.stringify({ event: 'commercial_renewal_failed', subscription_id: subscriptionId, error: code }))
-  await pool.query('UPDATE subscriptions SET renewal_failure=$2,renewal_failed_at=COALESCE(renewal_failed_at,now()) WHERE id=$1', [subscriptionId, code])
+  await pool.query(`UPDATE subscriptions SET renewal_failure=$2,renewal_failed_at=COALESCE(renewal_failed_at,now()),
+    usage_awaited_since=CASE WHEN $3 THEN COALESCE(usage_awaited_since,$4) ELSE usage_awaited_since END WHERE id=$1`, [subscriptionId, code, code === USAGE_UNAVAILABLE, now])
 }
 
 export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Date } = {}) {
@@ -263,7 +266,7 @@ export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Dat
         return next
       })
       if (state) results.push({ subscription_id: id, state })
-    } catch (error) { await recordRenewalFailure(pool, id, error) }
+    } catch (error) { await recordRenewalFailure(pool, id, error, now) }
   }
   return results
 }

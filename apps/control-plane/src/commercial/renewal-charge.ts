@@ -17,7 +17,7 @@ export async function renewalChargeOf(client: PoolClient, sub: Record<string, an
 }
 
 /** What the next renewal of the applied agreement will ask for, before it is billed. */
-export async function nextRenewalTotal(client: PoolClient, sub: Record<string, any>): Promise<{ minor: number; currency: string; exponent: number }> {
-  const { id, terms } = (await appliedAgreement(client, sub.id))!
+export async function nextRenewalTotal(client: Pick<PoolClient, 'query'>, subscriptionId: string): Promise<{ minor: number; currency: string; exponent: number }> {
+  const { id, terms } = (await appliedAgreement(client, subscriptionId))!
   return { minor: await setupFeeBilled(client, id) ? terms.recurring_minor : firstInvoiceTotalMinor(terms), currency: terms.currency, exponent: terms.exponent }
 }

@@ -59,18 +59,19 @@ const EVENTS = {
 export type AlertEvent = keyof typeof EVENTS
 
 /**
- * Attention kinds with no alert of their own here: `past_due` is the overdue-invoice alert, `renewal_soon` needs nothing from the owner,
+ * Attention kinds with no alert of their own here: `past_due` is the overdue-invoice alert, `renewal_soon` needs nothing from the owner, `agreement_returned` is the owner's own answer,
  * `service_down` is alerted only by the host timer (deploy/control-plane/service_health_alert.py), which still works when the mail adapter
  * or the worker is down, and `alert_failed` is an alert the channels could not carry, so it waits in the attention list instead.
  */
 const ATTENTION_ALERT_EVENT: Partial<Record<AttentionKind, AlertEvent>> = { bank_transfer_claimed: 'bank_transfer_claimed', refund_rejected: 'refund_rejected', refund_not_sent: 'refund_not_sent', refund_unrecorded: 'refund_unrecorded', tenant_deletion_due: 'deletion_due', tenant_deletion_stuck: 'deletion_stuck' }
-const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'service_down', 'alert_failed']
-const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'service_down' | 'alert_failed'>, string> = {
+const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'agreement_returned', 'service_down', 'alert_failed']
+const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'agreement_returned' | 'service_down' | 'alert_failed'>, string> = {
   transfer_review_pending: 'تحويل سجّلته المبيعات ينتظر مراجعة المالية',
   refund_partial: 'أعاد مزود الدفع جزءًا من دفعة، والطلب ما زال مدفوعًا',
   billing_blocked: 'الفوترة موقوفة لهذا العميل',
   renewal_failed: 'فشل تجديد الاشتراك',
   agreement_approval: 'اتفاق ينتظر موافقتك',
+  agreement_above_usage: 'عميل استخدامه أعلى من اتفاقه القادم، وإن بقي كذلك يتجدد بالمبلغ الحالي',
   agreement_deferred: 'اتفاق مجدول لم يبدأ عند التجديد واستمر المبلغ السابق',
   agreement_ending: 'اتفاق عميل قارب نهايته أو تجاوزها',
   trial_end_overdue: 'تجربة انتهت ولم تُغلق',
