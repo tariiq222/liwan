@@ -846,11 +846,12 @@ def main(stdin=None, stdout=None) -> int:
         runner = ComposeRunner(request['config'])
 
         def terminate(_signum, _frame):
-            # Block and ignore subsequent termination signals (both effect_gate and systemd signal the group)
-            # so clone rollback and template-build cleanup always finish without being interrupted mid-flight.
+            # Block while switching every termination signal to SIG_IGN, then unblock immediately so subsequent
+            # signals (effect_gate + systemd) are dropped right away instead of queuing while blocked on Linux.
             signal.pthread_sigmask(signal.SIG_BLOCK, TERMINATION_SIGNALS)
             for sig in TERMINATION_SIGNALS:
                 signal.signal(sig, signal.SIG_IGN)
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
             runner.cancel()
             raise DemoEffectError('authority_lost')
 
@@ -862,9 +863,10 @@ def main(stdin=None, stdout=None) -> int:
         # Never disclose input, stdout, secrets, paths, or raw exception text.
         payload, status = {'error_code': classify_error(error)}, 1
     finally:
+        # Unblock before restoring handlers: Linux queues blocked signals under SIG_IGN, so SIG_DFL first delivers them.
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
         for signum, previous in previous_handlers.items():
             signal.signal(signum, previous)
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
     print(json.dumps(payload, separators=(',', ':')), file=out, flush=True)
     return status
 

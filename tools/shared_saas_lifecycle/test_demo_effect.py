@@ -848,6 +848,8 @@ class MainProtocolTests(unittest.TestCase):
             cfg = _config(Path(os.path.realpath(raw)))
             req = {'action': 'clone', 'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': FUTURE_EXPIRY, 'config': cfg}
             events = []
+            previous_handlers = {sig: signal.getsignal(sig) for sig in effect.TERMINATION_SIGNALS}
+            previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
 
             def fake_execute(_request, runner):
                 with patch.object(runner, 'cancel', side_effect=lambda: events.append('cancel')):
@@ -855,9 +857,11 @@ class MainProtocolTests(unittest.TestCase):
                         os.kill(os.getpid(), signal.SIGTERM)
                     except DemoEffectError as exc:
                         events.append(f'caught:{exc}')
-                        # A second SIGTERM mid-rollback (systemd + effect_gate) must be ignored so cleanup completes.
+                        # A second SIGTERM mid-rollback (systemd + effect_gate) must be ignored immediately, not queued.
                         self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
+                        self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, ()))
                         os.kill(os.getpid(), signal.SIGTERM)
+                        self.assertEqual(signal.sigpending() & set(effect.TERMINATION_SIGNALS), set())
                         events.append('rollback_finished')
                         raise
 
@@ -867,6 +871,71 @@ class MainProtocolTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(json.loads(out.getvalue()), {'error_code': 'authority_lost'})
             self.assertEqual(events, ['cancel', 'caught:authority_lost', 'rollback_finished'])
+            self.assertEqual(signal.sigpending() & set(effect.TERMINATION_SIGNALS), set())
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handlers[signal.SIGTERM])
+            self.assertEqual({sig: signal.getsignal(sig) for sig in effect.TERMINATION_SIGNALS}, previous_handlers)
+            self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, ()), previous_mask)
+
+    def test_main_unblocks_termination_signals_before_restoring_handlers(self):
+        with tempfile.TemporaryDirectory() as raw:
+            cfg = _config(Path(os.path.realpath(raw)))
+            req = {'action': 'clone', 'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': FUTURE_EXPIRY, 'config': cfg}
+            previous_handlers = {sig: signal.getsignal(sig) for sig in effect.TERMINATION_SIGNALS}
+            previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+            real_sigmask = signal.pthread_sigmask
+            real_signal = signal.signal
+            trace = []
+
+            def record_sigmask(how, mask):
+                active = {sig: signal.getsignal(sig) for sig in effect.TERMINATION_SIGNALS} if how == signal.SIG_SETMASK else None
+                trace.append(('mask', how, frozenset(mask), active))
+                return real_sigmask(how, mask)
+
+            def record_signal(signum, handler):
+                trace.append(('signal', signum, handler))
+                return real_signal(signum, handler)
+
+            def fake_execute(_request, runner):
+                with patch.object(runner, 'cancel', side_effect=lambda: trace.append('cancel')):
+                    try:
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    except DemoEffectError:
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        trace.append('rollback_finished')
+                        raise
+
+            out = io.StringIO()
+            with (
+                patch.object(effect.signal, 'pthread_sigmask', side_effect=record_sigmask),
+                patch.object(effect.signal, 'signal', side_effect=record_signal),
+                patch.object(effect, 'execute', side_effect=fake_execute),
+            ):
+                code = effect.main(io.StringIO(json.dumps(req) + '\n'), out)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(out.getvalue()), {'error_code': 'authority_lost'})
+            self.assertEqual(signal.sigpending() & set(effect.TERMINATION_SIGNALS), set())
+
+            all_ignored = {sig: signal.SIG_IGN for sig in effect.TERMINATION_SIGNALS}
+            install_end = 1 + len(effect.TERMINATION_SIGNALS)
+            terminate_calls = trace[install_end:trace.index('cancel')]
+            self.assertEqual(
+                terminate_calls,
+                [
+                    ('mask', signal.SIG_BLOCK, frozenset(effect.TERMINATION_SIGNALS), None),
+                    *[('signal', sig, signal.SIG_IGN) for sig in effect.TERMINATION_SIGNALS],
+                    ('mask', signal.SIG_SETMASK, frozenset(previous_mask), all_ignored),
+                ],
+            )
+
+            finally_calls = trace[trace.index('rollback_finished') + 1:]
+            self.assertEqual(
+                finally_calls,
+                [
+                    ('mask', signal.SIG_SETMASK, frozenset(previous_mask), all_ignored),
+                    *[('signal', sig, previous_handlers[sig]) for sig in effect.TERMINATION_SIGNALS],
+                ],
+            )
 
 
 if __name__ == '__main__':
