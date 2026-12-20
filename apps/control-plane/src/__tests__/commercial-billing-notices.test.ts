@@ -378,21 +378,6 @@ suite('live PostgreSQL billing notices', () => {
         } finally { delete process.env.LIWAN_INVOICE_DUE_DAYS }
       }
     })
-    it('names the amount of a subscription whose stored quote predates metered users and storage', async () => {
-      const s = await subscription('2026-10-05')
-      const old = randomUUID()
-      await pool.query(`INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) SELECT $2,q.customer_id,q.payload - 'requested_users' - 'requested_storage_mb',q.digest,q.expires_at
-        FROM commercial_quotes q JOIN orders o ON o.quote_id=q.id WHERE o.subscription_id=$1`, [s.id, old])
-      const revision = randomUUID()
-      await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) SELECT $2,s.id,r.revision+1,jsonb_set(r.snapshot,'{quote_id}',to_jsonb($3::text)),$3::uuid
-        FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.id=$1`, [s.id, revision, old])
-      await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [s.id, revision])
-      await seedPaymentMethod(pool, s.customer, `token_secret_${randomUUID()}`)
-      await pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=$2,revision=revision+1 WHERE id=$1', [s.id, now])
-      const { sent, mail } = mailbox()
-      expect(await sendBillingNotices(pool, { now, mail, returnOrigin, chargeTarget: target })).toBe(1)
-      expect(sent[0].text).toContain('100.00 SAR')
-    })
     it('a card the provider cannot charge any more: one notice, no contradictory retry date', async () => {
       const f = await declined()
       f.adapter.scriptTokenCharge(f.token, { outcome: 'token_unusable' })

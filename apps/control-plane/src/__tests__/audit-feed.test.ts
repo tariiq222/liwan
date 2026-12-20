@@ -7,6 +7,7 @@ import { removeAuditEvents } from './helpers/audit-events.js'
 import { createApp } from '../http.js'
 import { listAudit } from '../audit-feed.js'
 import { migrate } from '../db.js'
+import { seedCharge } from './commercial-helpers.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url) {
@@ -69,8 +70,8 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
     const rec = randomUUID(), order = randomUUID(), jobId = randomUUID()
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$2,$2,$2,false,1)', [tenant, `t${rec.slice(0, 8)}`])
     const revision = randomUUID()
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, '{}', randomUUID()])
-    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',0,'SAR',2)", [order, customer, subscription, randomUUID(), revision, randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, '{}', await seedCharge(pool, subscription)])
+    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',0,'SAR',2)", [order, customer, subscription, await seedCharge(pool, subscription), revision, randomUUID()])
     await pool.query("INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at) VALUES($1,$2,$3,$4,'initial','paid','SAR',2,100,15,115,'2026-01-01','2026-02-01',now())", [invoice, customer, subscription, order])
     await pool.query("INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,created_by,origin,cause) VALUES($1,$2,$3,'credit_note','fixture',115,'SAR',2,'test','vendor','vendor_refund')", [note, invoice, customer])
     await pool.query("INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by) VALUES($1,$2,'t','d','f','{}',$3,$3,'/a','verified','test')", [backup, tenant, 'a'.repeat(64)])
@@ -90,8 +91,8 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
   it('names invoices, adjustments, subscriptions and shared jobs and says which customer and invoice they belong to', async () => {
     const [invoice, note, jobId, order, revision, rec] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()]
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$2,$2,$2,false,1)', [tenant, `t${rec.slice(0, 8)}`])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,2,$3,$4)', [revision, subscription, '{}', randomUUID()])
-    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',0,'SAR',2)", [order, customer, subscription, randomUUID(), revision, randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,2,$3,$4)', [revision, subscription, '{}', await seedCharge(pool, subscription)])
+    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',0,'SAR',2)", [order, customer, subscription, await seedCharge(pool, subscription), revision, randomUUID()])
     await pool.query("INSERT INTO invoices(id,number,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at) VALUES($1,'INV-2026-0042',$2,$3,$4,'initial','paid','SAR',2,100,15,115,'2026-01-01','2026-02-01',now())", [invoice, customer, subscription, order])
     await pool.query("INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,created_by,origin,cause) VALUES($1,$2,$3,'credit_note','fixture',115,'SAR',2,'test','vendor','vendor_refund')", [note, invoice, customer])
     await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1::uuid,$2,$1::text,$3,$4,'t',7,'r')", [jobId, tenant, { operation: 'backup' }, 'a'.repeat(64)])

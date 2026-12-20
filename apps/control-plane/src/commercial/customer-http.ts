@@ -4,7 +4,7 @@ import { claimServiceNonce, type SignedNonce } from '../service-nonces.js'
 import { isIP } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
-import { changeRequestBodySchema, quoteRequestSchema, acceptQuoteRequestSchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
+import { aiTopupRequestSchema, branchChangeRequestSchema, changeRequestBodySchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
@@ -13,16 +13,12 @@ import { assertNoCustomerIdentity, parseCustomerPrincipal, requireCapability } f
 import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
 import { getSubscription } from './subscriptions.js'
-import { buildQuote, createQuoteForCustomer } from './quotes.js'
 import { replacesHeldSql } from './invoice-due.js'
 import { cancelOrder, cancelOrderBodySchema, customerMayCancel, customerOrderStatusView } from './orders.js'
-import { acceptQuote } from './quote-orders.js'
+import { orderBranchChange, orderTopup } from './covered-orders.js'
 import { listInvoices, getCustomerInvoice } from './invoices.js'
-import { planWire } from './plans.js'
-import { bundleWire } from './bundles.js'
-import { getRelease, latestPublishedRelease } from './catalog-releases.js'
 import { bankTransferInstructions, claimBankTransfer } from './bank-transfer.js'
-import { assertCoveredBranchChange, assertWithinPlaces, liveBranchesAfter, listBranches, requestedExtraBranches } from './branches.js'
+import { listBranches } from './branches.js'
 import { cancelAtPeriodEnd, resumeCancelled } from './cancellation.js'
 import { confirmDeletion, requestDeletion, withdrawDeletion } from './tenant-deletion.js'
 import { assertCustomerNotRetiring, tenantDeletionOf } from './tenant-deletion-read.js'
@@ -43,38 +39,6 @@ export function needPayment(runtime?: PaymentRuntime): {adapter:PaymentAdapter;r
 }
 
 export type CustomerInput = { method: string; path: string; raw: string; headers: IncomingHttpHeaders }
-export async function customerCatalog(pool: Pool, customerId: string) {
-  const plans = (await pool.query("SELECT * FROM plan_revisions WHERE status='published' AND available AND (audience_customer_id IS NULL OR audience_customer_id=$1) ORDER BY name,id", [customerId])).rows
-  const bundles = (await pool.query("SELECT * FROM bundle_revisions WHERE status='published' AND available AND (audience_customer_id IS NULL OR audience_customer_id=$1) ORDER BY name,id", [customerId])).rows
-  // The catalog shows the release its sellable bundles were built on; with none, the newest release.
-  const release = bundles[0] ? await getRelease(pool, bundles[0].catalog_release_id) : await latestPublishedRelease(pool)
-  return { plans: plans.map(r=>planWire(r)), bundles: bundles.map(r=>bundleWire(r)), release, ai_topup: await aiTopupCatalog(pool) }
-}
-const branchInput = z.strictObject({ add: z.array(z.strictObject({name:z.string().trim().min(1).max(200)})).default([]), archive: z.array(z.uuid()).default([]), restore: z.array(z.uuid()).default([]) })
-/**
- * `coveredOnly` is the customer's: it fills, frees and refills the places its agreement gives and nothing else. The quote keeps the purchased number
- * and the terms of the applied configuration, so it has no price; going over the places is refused.
- */
-export async function createBranchQuote(pool: Pool, customerId: string, raw: string, options: { coveredOnly?: boolean } = {}) {
-  const input = parseBody(raw,branchInput)
-  if ([input.add, input.archive, input.restore].filter(list => list.length).length > 1) throw new CommercialHttpError('mixed_branch_change_unsupported',422)
-  const view = await getSubscription(pool,customerId)
-  if (!view.applied) throw new CommercialHttpError('subscription_required',409)
-  const current = view.applied
-  const count = await requestedExtraBranches(pool,{subscription_id:view.id,add:input.add.length,archive:input.archive,restore:input.restore})
-  const bought = { users: Number(current.entitlement.features['users.limit']), storage_mb: Number(current.entitlement.features['storage.limit_mb']) }
-  // The customer's change never moves the purchased number: the quote is the applied configuration, priced with the applied terms, so it owes nothing.
-  // The rows a reservation will check, counted the way it counts them: the live branches once this change is done.
-  const live = await liveBranchesAfter(pool,{subscription_id:view.id,add:input.add.length,archive:input.archive,restore:input.restore})
-  // Only an add or a restore can pass the places; archiving down is always allowed, even for a tenant that is over them.
-  if (options.coveredOnly && (input.add.length || input.restore.length)) assertWithinPlaces(current,live)
-  const quoteInput = {customer_id:customerId,branchArchiveIds:input.archive,...(options.coveredOnly?{pinTerms:true as const,keepBranchLimit:true as const}:{}),request:{kind:'change' as const,plan_revision_id:current.plan_revision_id,bundle_revision_ids:current.bundle_revision_ids,terms_revision_id:current.terms_revision_id,cadence:current.cadence,requested_extra_branches:options.coveredOnly?current.extra_branch_count:count,requested_users:bought.users,requested_storage_mb:bought.storage_mb,expected_subscription_revision:view.revision}}
-  // Refused before anything is stored: a quote that owes anything is not the customer's to place.
-  if (options.coveredOnly) assertCoveredBranchChange(current,{extra_branches:current.extra_branch_count,due_now_minor:(await buildQuote(pool,quoteInput)).due_now.minor})
-  const quote = await createQuoteForCustomer(pool,quoteInput)
-  await pool.query('INSERT INTO branch_quote_requests(quote_id,subscription_id,adds,archive,restore,quoted_paid) VALUES($1,$2,$3,$4,$5,$6)',[quote.id,view.id,JSON.stringify(input.add),JSON.stringify(input.archive),JSON.stringify(input.restore),Math.max(0,live-current.included_extra_branches)])
-  return quote
-}
 /** A shared web signs the registry tenant id; the enabled binding maps it to the control tenant. */
 async function customerForTenant(client: PoolClient, tenant: string) {
   const tenantId=await controlTenantForSigned(client,tenant)
@@ -165,14 +129,13 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     await withdrawDeletion(pool,{...who,customer_id:customerId,by:'customer',reason:body.reason||null})
     return {status:200,data:{deletion:await tenantDeletionOf(pool,customerId)}}
   }
-  if (m==='GET' && path==='/catalog') {requireCapability(principal,'subscription.read');return {status:200,data:await customerCatalog(pool,customerId)}}
-  // The tenant only buys an AI balance top-up here, on its applied configuration; any other change is asked of sales through `/change-request`.
-  if (m==='POST' && path==='/quotes') {requireCapability(principal,'subscription.manage');return {status:201,data:await createQuoteForCustomer(pool,{customer_id:customerId,request:{...parseBody(input.raw,quoteRequestSchema),effective_date:undefined},topupOnly:true,pinTerms:true})}}
+  // The tenant only buys an AI balance here, on its applied configuration; any other change is asked of sales through `/change-request`.
+  if (m==='GET' && path==='/ai-topups') {requireCapability(principal,'subscription.manage');return {status:200,data:await aiTopupCatalog(pool)}}
+  if (m==='POST' && path==='/ai-topups') {requireCapability(principal,'subscription.manage');const result=await orderTopup(pool,principal,parseBody(input.raw,aiTopupRequestSchema));return {status:result.replay?200:201,data:result}}
   if (m==='POST' && path==='/change-request') {
     requireCapability(principal,'subscription.manage')
     return storeChangeRequest(pool,{customerId,actor:principal.actor_id,body:parseBody(input.raw,changeRequestBodySchema)})
   }
-  if (m==='POST' && path==='/orders') {requireCapability(principal,'subscription.manage');const result=await acceptQuote(pool,parseBody(input.raw,acceptQuoteRequestSchema),principal);return {status:result.replay?200:201,data:result}}
   const orderRead=/^\/orders\/([^/]+)$/.exec(path)
   if(m==='GET'&&orderRead){
     requireCapability(principal,'subscription.read')
@@ -194,7 +157,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
   if(m==='POST'&&cancel){
     requireCapability(principal,'subscription.manage')
     // Owner decision 2026-10-29: a customer cancels only its own unpaid first order here, or an unpaid top-up, which nobody owes. Cancelling the subscription itself is `/subscription/cancel` (owner decision 2026-11-13).
-    const own=z.uuid().safeParse(cancel[1]).success?(await pool.query('SELECT kind,target_revision_id,expected_applied_revision_id FROM orders WHERE id=$1 AND customer_id=$2',[cancel[1],customerId])).rows[0]:undefined
+    const own=z.uuid().safeParse(cancel[1]).success?(await pool.query('SELECT kind FROM orders WHERE id=$1 AND customer_id=$2',[cancel[1],customerId])).rows[0]:undefined
     if(!own)throw new CommercialHttpError('not_found',404)
     if(!customerMayCancel(own))throw new CommercialHttpError('order_not_cancellable',409)
     const body=parseBody(input.raw,cancelOrderBodySchema)
@@ -218,7 +181,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     return {status:200,data:await claimBankTransfer(pool,{invoice_id:transferClaim[1]!,customer_id:customerId,body:parseBody(input.raw,z.unknown())})}
   }
   if(m==='GET'&&path==='/branches'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);return {status:200,data:await listBranches(pool,view.id)}}
-  if(m==='POST'&&path==='/branch-quotes'){requireCapability(principal,'branches.manage');return {status:201,data:await createBranchQuote(pool,customerId,input.raw,{coveredOnly:true})}}
+  if(m==='POST'&&path==='/branches'){requireCapability(principal,'branches.manage');const result=await orderBranchChange(pool,principal,parseBody(input.raw,branchChangeRequestSchema));return {status:result.replay?200:201,data:result}}
   if(m==='GET'&&path==='/usage'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);const features=view.applied?.entitlement.features??{};const limits=Object.fromEntries(Object.entries(features).filter(([,v])=>v===null||typeof v==='number')) as Record<string,number|null>;return {status:200,data:await getUsage(pool,{tenant_id:principal.tenant_id!,limits})}}
   if(m==='GET'&&path==='/payment-methods'){requireCapability(principal,'billing.read');const items=await listPaymentMethods(pool,customerId);return {status:200,data:{items,total:items.length}}}
   const removal=/^\/payment-methods\/([^/]+)\/remove$/.exec(path)

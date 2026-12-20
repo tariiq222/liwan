@@ -1,20 +1,14 @@
-import type { Cadence } from '@liwan/commercial-contracts'
+import type { AppliedConfiguration, Cadence } from '@liwan/commercial-contracts'
 
 export const DAY_MS = 86_400_000
 /** The business runs on BUSINESS_TIME_ZONE, Riyadh (invoice numbering uses it too); it has no daylight saving, so a fixed offset is exact. */
 const RIYADH_OFFSET_MS = 3 * 3_600_000
 
-/** The price lines a subscription revision was sold with (`pricing` of the revision snapshot). */
-export interface PricingBaseline {
-  base_minor: number, bundle_minor: Record<string, number>, paid_extra_branches: number, branch_unit_minor: number
-  paid_users: number, user_unit_minor: number, paid_storage_gb: number, storage_unit_minor: number
-}
-
 /** One applied order: from `applied_at` on, its revision is what the subscription is billed for. */
 export interface AppliedOrder {
   subscription_id: string, applied_at: number, plan_id: string, plan_name: string
   mrr_minor: number, branch_mrr_minor: number, cycle_minor: number, arr_minor: number
-  /** The revision owes something each period (`owesAtRenewal`); a free-plan subscription is a customer but not a paying one. */
+  /** The revision costs something each period; a free-plan subscription is a customer but not a paying one. */
   paying: boolean
 }
 
@@ -29,17 +23,13 @@ export const notOnlyAiTopupSql = (invoiceId: string) => `(NOT EXISTS (SELECT 1 F
 
 export const monthsOf = (cadence: Cadence): number => (cadence.unit === 'year' ? 12 * cadence.count : cadence.count)
 
-/** Recurring revenue of one revision, before tax and before any discount line (discounts are not part of the stored baseline). */
-export function recurringOf(pricing: PricingBaseline, cadence: Cadence) {
+/** Recurring revenue of one revision, before tax: what one cycle costs, and the part of it that extra branches are. */
+export function recurringOf({ recurring_minor, extra_branches_minor }: Pick<AppliedConfiguration, 'recurring_minor' | 'extra_branches_minor'>, cadence: Cadence) {
   const months = monthsOf(cadence)
-  const branchCycle = pricing.paid_extra_branches * pricing.branch_unit_minor
-  // The same lines the renewal invoice bills (`owesAtRenewal`): base, bundles, extra branches, paid users and paid storage.
-  const cycle = pricing.base_minor + Object.values(pricing.bundle_minor).reduce((sum, minor) => sum + minor, 0) + branchCycle
-    + pricing.paid_users * pricing.user_unit_minor + pricing.paid_storage_gb * pricing.storage_unit_minor
   return {
-    cycle_minor: Math.round(cycle), mrr_minor: Math.round(cycle / months), branch_mrr_minor: Math.round(branchCycle / months),
+    cycle_minor: recurring_minor, mrr_minor: Math.round(recurring_minor / months), branch_mrr_minor: Math.round(extra_branches_minor / months),
     // Kept exact (not 12 x the rounded MRR); the sum is rounded once when it is shown.
-    arr_minor: (cycle * 12) / months,
+    arr_minor: (recurring_minor * 12) / months,
   }
 }
 

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, monthly, money } from './commercial-helpers.js'
+import { url, monthly, money, seedCharge } from './commercial-helpers.js'
 import { migrate } from '../db.js'
 import { routesB } from '../commercial/routes-b.js'
 import { invitationVendorHttp } from '../commercial/invitation-http.js'
@@ -50,7 +50,6 @@ suite('vendor routes refuse a workspace that is being deleted', () => {
     ['start trial', 'POST', `/customers/${f.customer}/trial`, { kind: 'new', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 }],
     ['custom terms', 'POST', '/customer-terms', { customer_id: f.customer, reason, base_price: { cadence: monthly, amount: money(100) } }],
     ['customer quote', 'POST', '/customer-quotes', { customer_id: f.customer, kind: 'new', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 }],
-    ['branch quote', 'POST', '/branch-quotes', { customer_id: f.customer }],
     ['invitation', 'POST', `/customers/${f.customer}/invitations`, {}],
   ] as const
   it.each(routes({ customer: '', subscription: '' }).map(r => r[0]))('%s answers 409 tenant_retiring for a deleting workspace', async name => {
@@ -62,10 +61,10 @@ suite('vendor routes refuse a workspace that is being deleted', () => {
     const f = await fixture(null)
     const quote = randomUUID(), revision = randomUUID()
     await pool.query('INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,now()+interval \'1 hour\')', [quote, f.customer, '{}', 'd'.repeat(64)])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, f.subscription, '{}', randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, f.subscription, '{}', await seedCharge(pool, f.subscription)])
     // The order exists before the deletion starts; nothing may create or pay one afterwards.
-    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',now(),$6,$7,100,'SAR',2)",
-      [f.order, f.customer, f.subscription, quote, revision, randomUUID(), 'e'.repeat(64)])
+    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',now(),$6,$7,100,'SAR',2)",
+      [f.order, f.customer, f.subscription, await seedCharge(pool, f.subscription, quote), revision, randomUUID(), 'e'.repeat(64)])
     await deletion(f.customer, 'deleting')
     expect(await call('POST', '/orders', { quote_id: quote, expected_subscription_revision: 0, idempotency_key: randomUUID() })).toEqual({ status: 409, code: 'tenant_retiring' })
     expect(await call('POST', `/orders/${f.order}/payment-attempts`, {})).toEqual({ status: 409, code: 'tenant_retiring' })

@@ -58,6 +58,12 @@ export const aiTopupCatalogSchema = z.strictObject({
 })
 export type AiTopupCatalog = z.infer<typeof aiTopupCatalogSchema>
 
+/** A tenant's order for one of the offered amounts. The customer comes from the signed session; the units and the rate are never the caller's. */
+export const aiTopupRequestSchema = z.strictObject({
+  amount_minor: amountMinor, expected_subscription_revision: z.number().int().min(0), idempotency_key: z.uuid(),
+})
+export type AiTopupRequest = z.infer<typeof aiTopupRequestSchema>
+
 /**
  * SAR minor units to AI cost units: `round_down(minor / 100 / rate * 100000)`, exact (bigint, no float).
  * With the rate `n / 10^s` this is `floor(minor * 1000 * 10^s / n)`.

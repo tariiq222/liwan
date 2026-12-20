@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { migrate } from '../db.js'
-import { listBranches, requestedExtraBranches, reserveBranchesForOrder, archiveBranches, activateBranches, restoreBranchesForOrder } from '../commercial/branches.js'
+import { listBranches, assertBranchesChangeable, liveBranchesAfter, reserveBranchesForOrder, archiveBranches, activateBranches, restoreBranchesForOrder } from '../commercial/branches.js'
 import { getUsage, recordUsage } from '../commercial/usage.js'
-import { setup, client, monthly, money } from './commercial-helpers.js'
+import { setup, client, monthly, money, seedCharge } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
 import { customerHttp } from '../commercial/customer-http.js'
@@ -24,8 +24,8 @@ suite('commercial branches & usage (B4)', () => {
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [t, `inv-${t}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [cust, 'C', t, 'Manager', 'branches@example.test'])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [s, cust, t])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)',
-      [rev, s, JSON.stringify({ included_extra_branches: free, entitlement: { features: { 'branches.extra_limit': 8 } } }), randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)',
+      [rev, s, JSON.stringify({ included_extra_branches: free, entitlement: { features: { 'branches.extra_limit': 8 } } }), await seedCharge(pool, s)])
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2, revision=1 WHERE id=$1', [s, rev])
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state) VALUES($1,$2,$3,'HQ','hq','included','active')", [randomUUID(), s, t])
     return { s, t }
@@ -47,16 +47,16 @@ suite('commercial branches & usage (B4)', () => {
 
   it('HQ is listed first and not counted; 3 extras with 1 free → 1 free + 2 paid', async () => {
     const { s, t } = await newSub(1); order = randomUUID()
-    const created = await tx(c => reserveBranchesForOrder(c, { order_id: order, subscription_id: s, tenant_id: t, adds: [{ name: 'a' }, { name: 'b' }, { name: 'c' }], quoted_paid: 2, operation_id: 'op1' }))
+    const created = await tx(c => reserveBranchesForOrder(c, { order_id: order, subscription_id: s, tenant_id: t, adds: [{ name: 'a' }, { name: 'b' }, { name: 'c' }], places: 3, operation_id: 'op1' }))
     expect(created.map(b => b.billing)).toEqual(['free_extra', 'paid', 'paid'])
     const sum = await listBranches(pool, s)
     expect(sum).toMatchObject({ total: 4, hq: 1, free_extra_used: 1, free_extra_allowed: 1, paid: 2, limit: 8 })
     expect(sum.items[0].kind).toBe('hq')
-    expect(await requestedExtraBranches(pool, { subscription_id: s, add: 2, archive: [created[0].id] })).toBe(4)
-    await expect(requestedExtraBranches(pool, { subscription_id: s, add: 0, archive: [sum.items[0].id] })).rejects.toMatchObject({ code: 'branch_not_found' })
+    expect(await liveBranchesAfter(pool, { subscription_id: s, add: 2, archive: [created[0].id], restore: [] })).toBe(4)
+    await expect(assertBranchesChangeable(pool, { subscription_id: s, archive: [sum.items[0].id], restore: [] })).rejects.toMatchObject({ code: 'branch_not_found' })
   })
 
-  it('quote, reservation and restore count the same billed population: a read-only branch is not billed', async () => {
+  it('order, reservation and restore count the same billed population: a read-only branch is not billed', async () => {
     const { s, t } = await newSub(0)
     const extra = (name: string, state: string, readOnly: boolean, company: number | null) => pool.query(
       "INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id,read_only,archived_at) VALUES($1,$2,$3,$4,'extra','paid',$5,$6,$7,$8)",
@@ -66,45 +66,45 @@ suite('commercial branches & usage (B4)', () => {
     await extra('gone', 'archived', false, 13)
     const summary = await listBranches(pool, s)
     expect(summary.paid).toBe(1)
-    // One billed branch plus the one added: the quote prices two, and the reservation validates against the same two.
-    expect(await requestedExtraBranches(pool, { subscription_id: s, add: 1, archive: [], restore: [] })).toBe(2)
-    const created = await tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'new' }], quoted_paid: 2, operation_id: 'op-ro' }))
+    // One billed branch plus the one added: the order counts two, and the reservation checks the same two against the places.
+    expect(await liveBranchesAfter(pool, { subscription_id: s, add: 1, archive: [], restore: [] })).toBe(2)
+    const created = await tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'new' }], places: 2, operation_id: 'op-ro' }))
     expect(created.map(b => b.billing)).toEqual(['paid'])
     const gone = (await listBranches(pool, s)).items.find(b => b.name === 'gone')!
-    expect(await requestedExtraBranches(pool, { subscription_id: s, add: 0, archive: [], restore: [gone.id] })).toBe(3)
-    const restored = await tx(c => restoreBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, ids: [gone.id], quoted_paid: 3, operation_id: 'op-ro-restore' }))
+    expect(await liveBranchesAfter(pool, { subscription_id: s, add: 0, archive: [], restore: [gone.id] })).toBe(3)
+    const restored = await tx(c => restoreBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, ids: [gone.id], places: 3, operation_id: 'op-ro-restore' }))
     expect(restored).toHaveLength(1)
     // Archiving the read-only branch frees no billed slot.
     const over = (await listBranches(pool, s)).items.find(b => b.name === 'over the limit')!
-    expect(await requestedExtraBranches(pool, { subscription_id: s, add: 0, archive: [over.id] })).toBe(3)
+    expect(await liveBranchesAfter(pool, { subscription_id: s, add: 0, archive: [over.id], restore: [] })).toBe(3)
   })
 
-  it('quoted_paid mismatch → 409 requote_required and no rows; duplicate name → branch_name_taken', async () => {
+  it('over the places → 403 self_change_disabled and no rows; duplicate name → branch_name_taken', async () => {
     const { s, t } = await newSub(1)
-    await expect(tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'x' }, { name: 'y' }], quoted_paid: 0, operation_id: 'o' })))
-      .rejects.toMatchObject({ code: 'requote_required', status: 409 })
+    await expect(tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'x' }, { name: 'y' }], places: 1, operation_id: 'o' })))
+      .rejects.toMatchObject({ code: 'self_change_disabled', status: 403 })
     expect((await listBranches(pool, s)).total).toBe(1)
-    await tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'dup' }], quoted_paid: 0, operation_id: 'o' }))
-    await expect(tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'DUP' }], quoted_paid: 1, operation_id: 'o' })))
+    await tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'dup' }], places: 2, operation_id: 'o' }))
+    await expect(tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'DUP' }], places: 2, operation_id: 'o' })))
       .rejects.toMatchObject({ code: 'branch_name_taken', status: 409 })
   })
 
-  it('real concurrency: one free slot, two reservations with quoted_paid=0 → exactly one wins', async () => {
+  it('real concurrency: one place, two reservations → exactly one wins', async () => {
     const { s, t } = await newSub(1)
     const run = (name: string) => tx(async c => {
       await c.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [s])
-      return reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name }], quoted_paid: 0, operation_id: 'o' })
+      return reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name }], places: 1, operation_id: 'o' })
     })
     const res = await Promise.allSettled([run('p'), run('q')])
     expect(res.filter(r => r.status === 'fulfilled')).toHaveLength(1)
     const rej = res.find(r => r.status === 'rejected') as PromiseRejectedResult
-    expect(rej.reason).toMatchObject({ code: 'requote_required', status: 409 })
+    expect(rej.reason).toMatchObject({ code: 'self_change_disabled', status: 403 })
     expect((await listBranches(pool, s)).free_extra_used).toBe(1)
   })
 
   it('archive keeps the row; activate binds the odoo company', async () => {
     const { s, t } = await newSub(1); const o = randomUUID()
-    const [b1, b2] = await tx(c => reserveBranchesForOrder(c, { order_id: o, subscription_id: s, tenant_id: t, adds: [{ name: 'k' }, { name: 'l' }], quoted_paid: 1, operation_id: 'o' }))
+    const [b1, b2] = await tx(c => reserveBranchesForOrder(c, { order_id: o, subscription_id: s, tenant_id: t, adds: [{ name: 'k' }, { name: 'l' }], places: 2, operation_id: 'o' }))
     const act = await tx(c => activateBranches(c, { order_id: o, bindings: [{ branch_id: b1.id, odoo_company_id: 5 }] }))
     expect(act[0]).toMatchObject({ state: 'active', odoo_company_id: 5 })
     await tx(c => archiveBranches(c, { subscription_id: s, ids: [b2.id] }))
@@ -118,32 +118,32 @@ suite('commercial branches & usage (B4)', () => {
   describe('restore', () => {
     async function archived() {
       const { s, t } = await newSub(1); const o = randomUUID()
-      const [b1, b2] = await tx(c => reserveBranchesForOrder(c, { order_id: o, subscription_id: s, tenant_id: t, adds: [{ name: 'k' }, { name: 'l' }], quoted_paid: 1, operation_id: 'o' }))
+      const [b1, b2] = await tx(c => reserveBranchesForOrder(c, { order_id: o, subscription_id: s, tenant_id: t, adds: [{ name: 'k' }, { name: 'l' }], places: 2, operation_id: 'o' }))
       await tx(c => activateBranches(c, { order_id: o, bindings: [{ branch_id: b1.id, odoo_company_id: 5 }, { branch_id: b2.id, odoo_company_id: 6 }] }))
       await tx(c => archiveBranches(c, { subscription_id: s, ids: [b2.id] }))
       return { s, t, b1, b2 }
     }
-    it('counts a restored branch against capacity again, keeps its Odoo company, and binds it on the receipt', async () => {
+    it('counts a restored branch against the places again, keeps its Odoo company, and binds it on the receipt', async () => {
       const { s, b2 } = await archived()
-      expect(await requestedExtraBranches(pool, { subscription_id: s, add: 0, archive: [], restore: [b2.id] })).toBe(2)
+      expect(await liveBranchesAfter(pool, { subscription_id: s, add: 0, archive: [], restore: [b2.id] })).toBe(2)
       const o = randomUUID()
-      const [restored] = await tx(c => restoreBranchesForOrder(c, { order_id: o, subscription_id: s, ids: [b2.id], quoted_paid: 1, operation_id: o }))
+      const [restored] = await tx(c => restoreBranchesForOrder(c, { order_id: o, subscription_id: s, ids: [b2.id], places: 2, operation_id: o }))
       expect(restored).toMatchObject({ state: 'pending', odoo_company_id: 6, archived_at: null, order_id: o, billing: 'paid' })
       const [active] = await tx(c => activateBranches(c, { order_id: o, bindings: [{ branch_id: b2.id, odoo_company_id: 6 }] }))
       expect(active).toMatchObject({ state: 'active', odoo_company_id: 6 })
     })
     it('refuses a branch that is not archived, an unknown one, and a name a newer branch took', async () => {
       const { s, t, b1, b2 } = await archived()
-      await expect(requestedExtraBranches(pool, { subscription_id: s, add: 0, archive: [], restore: [b1.id] })).rejects.toMatchObject({ status: 409, code: 'branch_not_archived' })
-      await expect(requestedExtraBranches(pool, { subscription_id: s, add: 0, archive: [], restore: [randomUUID()] })).rejects.toMatchObject({ status: 404, code: 'branch_not_found' })
-      await tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'L' }], quoted_paid: 1, operation_id: 'n' }))
-      await expect(requestedExtraBranches(pool, { subscription_id: s, add: 0, archive: [], restore: [b2.id] })).rejects.toMatchObject({ status: 409, code: 'branch_name_taken' })
-      // The database also refuses it if the name is taken between the quote and the order.
-      await expect(tx(c => restoreBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, ids: [b2.id], quoted_paid: 2, operation_id: 'r' }))).rejects.toMatchObject({ code: 'branch_name_taken' })
+      await expect(assertBranchesChangeable(pool, { subscription_id: s, archive: [], restore: [b1.id] })).rejects.toMatchObject({ status: 409, code: 'branch_not_archived' })
+      await expect(assertBranchesChangeable(pool, { subscription_id: s, archive: [], restore: [randomUUID()] })).rejects.toMatchObject({ status: 404, code: 'branch_not_found' })
+      await tx(c => reserveBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, tenant_id: t, adds: [{ name: 'L' }], places: 2, operation_id: 'n' }))
+      await expect(assertBranchesChangeable(pool, { subscription_id: s, archive: [], restore: [b2.id] })).rejects.toMatchObject({ status: 409, code: 'branch_name_taken' })
+      // The database also refuses it if the name is taken after the check.
+      await expect(tx(c => restoreBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, ids: [b2.id], places: 3, operation_id: 'r' }))).rejects.toMatchObject({ code: 'branch_name_taken' })
     })
-    it('answers requote_required when the paid count moved since the quote, and rolls back', async () => {
+    it('refuses a restore over the places, and rolls back', async () => {
       const { s, b2 } = await archived()
-      await expect(tx(c => restoreBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, ids: [b2.id], quoted_paid: 0, operation_id: 'r' }))).rejects.toMatchObject({ status: 409, code: 'requote_required' })
+      await expect(tx(c => restoreBranchesForOrder(c, { order_id: randomUUID(), subscription_id: s, ids: [b2.id], places: 1, operation_id: 'r' }))).rejects.toMatchObject({ status: 403, code: 'self_change_disabled' })
       expect((await listBranches(pool, s)).items.find(b => b.id === b2.id)).toMatchObject({ state: 'archived' })
     })
   })
@@ -184,8 +184,8 @@ suite('commercial branches & usage (B4)', () => {
     const header=Buffer.from(JSON.stringify({actor_id:'7',kind:'customer',tenant_id:t,capabilities:['subscription.manage']})).toString('base64')
     const config={installationId:'branch-vendor',key:'vendor-test-key-'.repeat(4),customerCommercialIssuer:'branch-customer',customerCommercialServiceKey:'customer-test-key-'.repeat(4),inventoryPath:'',repositoryRoot:'',python:'python3',stateDir:''}
     const signed=signServiceRequest({method:'POST',path,body:`liwan-principal:${header}\n${raw}`,actor:7,issuer:config.customerCommercialIssuer,key:config.customerCommercialServiceKey})
-    // The tenant never prices its own change: this route quotes only an AI balance top-up on the applied configuration (sales-led deals).
-    await expect(customerHttp(pool,config,{method:'POST',path,raw,headers:{...signed,'x-liwan-principal':header}})).rejects.toMatchObject({code:'self_change_disabled',status:403})
+    // The tenant never prices its own change: there is no quote route for it (sales-led deals).
+    await expect(customerHttp(pool,config,{method:'POST',path,raw,headers:{...signed,'x-liwan-principal':header}})).rejects.toMatchObject({code:'not_found',status:404})
   })
 
   it('usage: unavailable has null metrics (never 0); fresh vs stale by age', async () => {

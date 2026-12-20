@@ -38,8 +38,8 @@ export const subscriptionViewJoinsSql = `
 export function subscriptionView(row: Record<string, any>) {
   const revision = (r: Record<string, any> | null) => {
     if (!r) return null
-    const { pricing: _pricing, branch_archive_ids: _archives, branch_restore_ids: _restores, ...snapshot } = r.snapshot
-    return subscriptionRevisionSchema.parse({ ...snapshot, id: r.id, subscription_id: r.subscription_id, revision: r.revision, quote_id: r.quote_id, created_at: iso(r.created_at) })
+    // The snapshot also keeps what only this service reads, such as prices and limits.
+    return subscriptionRevisionSchema.strip().parse({ ...r.snapshot, id: r.id, subscription_id: r.subscription_id, revision: r.revision, charge_id: r.charge_id, created_at: iso(r.created_at) })
   }
   const pending = row.pending_order
   const deletion = row.deletion_row
@@ -54,7 +54,7 @@ export function subscriptionView(row: Record<string, any>) {
     deletion: tenantDeletionView(deletion && { ...deletion, requested_at: asDate(deletion.requested_at), code_expires_at: asDate(deletion.code_expires_at),
       confirmed_at: asDate(deletion.confirmed_at), due_at: asDate(deletion.due_at), hold_until: asDate(deletion.hold_until) }),
     cancellable: !row.cancel_requested_at && cancelRefusalFromFacts(row, {
-      change_pending: row.change_pending, paid_renewal: row.paid_renewal, used_period_unpaid: row.used_period_unpaid, pricing: row.applied_row?.snapshot.pricing,
+      change_pending: row.change_pending, paid_renewal: row.paid_renewal, used_period_unpaid: row.used_period_unpaid, recurring_minor: row.applied_row?.snapshot.recurring_minor,
     }) === null,
     cancellation: row.cancel_requested_at ? { requested_at: iso(row.cancel_requested_at), requested_by: row.cancel_requested_by, effective_on: row.renewal_on } : null,
     trial_ends_at: iso(row.trial_ends_at), grace_ends_at: iso(row.grace_ends_at),

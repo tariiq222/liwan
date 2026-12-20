@@ -1,41 +1,39 @@
 <script setup lang="ts">
 import type { Branch } from '@liwan/commercial-contracts'
-import { branchRefusalKey, branchRoom, changeRequestTo, refusalCode, safeIdemAction } from '@/utils/subscription'
+import { branchChangeAction, branchRefusalKey, branchRoom, changeRequestTo, refusalCode } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 // The places the agreement gives for extra branches are the root company's manager's own to fill, free and refill, with no price and no payment;
 // more places are asked of the sales team. The control plane refuses going over them (403 `self_change_disabled`).
 const canManage = computed(() => can('branches.manage') && can('subscription.manage'))
-const { data, error, pending, refresh } = await useAsyncData('subscription:branches', () => api.branches(), { immediate: allowed.value })
+const { data, error, pending, refresh } = await useAsyncData('subscription:branches', async () => ({ subscription: await api.subscription(), branches: await api.branches() }), { immediate: allowed.value })
 definePageMeta({ middleware: 'customer-commercial' })
 
-const room = computed(() => (data.value ? branchRoom(data.value) : 0))
+const room = computed(() => (data.value ? branchRoom(data.value.branches) : 0))
 const requestTo = changeRequestTo({ topic: 'branches' })
 
 type BranchChange = { kind: 'archive' | 'restore'; branch: Branch }
 const changing = ref<BranchChange | null>(null); const busy = ref(false); const failed = ref<string | null>(null)
-const REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'self_change_disabled']
 const failureMessage = computed(() => t(branchRefusalKey(failed.value)))
-const needsSales = computed(() => failed.value === 'self_change_disabled' || failed.value === 'branch_limit_exceeded')
-function failureKey(cause: unknown): string {
-  const code = refusalCode(cause)
-  return code && (REFUSALS.includes(code) || code === 'root_company_required' || code === 'trial_ending' || code === 'subscription_change_pending') ? code : 'failed'
-}
+const needsSales = computed(() => failed.value === 'self_change_disabled')
 function close() { busy.value = false; changing.value = null; failed.value = null }
-// One step for the customer: quote the change and place it. The quote is free by the control plane's rule, so nothing is shown or paid.
+// One step for the customer: the change is placed at once. It is free by the control plane's rule, so nothing is shown or paid.
 async function apply() {
   const change = changing.value
-  if (!hydrated.value || !canManage.value || busy.value || !change) return
+  if (!hydrated.value || !canManage.value || busy.value || !change || !data.value) return
   busy.value = true; failed.value = null
+  const action = branchChangeAction(change.kind, change.branch.id, data.value.subscription.revision)
   try {
     const sub = await api.subscription()
-    const quote = await api.branchQuote({ subscription_id: sub.id, expected_subscription_revision: sub.revision, add: [], archive: change.kind === 'archive' ? [change.branch.id] : [], restore: change.kind === 'restore' ? [change.branch.id] : [] })
-    const action = safeIdemAction(`branch-${change.kind}`, sub.id, sub.revision, change.branch.id)
-    const { order } = await api.accept(action, { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision })
+    const { order } = await api.changeBranches(action, { expected_subscription_revision: sub.revision, [change.kind]: [change.branch.id] })
     api.done(action)
     await navigateTo({ path: '/subscription/status', query: { order: order.id } })
-  } catch (cause) { failed.value = failureKey(cause) } finally { busy.value = false }
+  } catch (cause) {
+    failed.value = refusalCode(cause) ?? 'failed'
+    // The same key met a different body: the next try starts a new change.
+    if (failed.value === 'idempotency_conflict') api.done(action)
+  } finally { busy.value = false }
 }
 </script>
 <template>
@@ -49,7 +47,7 @@ async function apply() {
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
       <p v-if="!canRequest" class="text-sm text-muted" data-testid="branches-ask">{{ t(rootCompany ? 'subscription.request.askManager' : 'subscription.change.rootCompanyRequired') }}</p>
-      <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data" :actions="canManage && hydrated && !busy" @archive="changing = { kind: 'archive', branch: $event }; failed = null" @restore="changing = { kind: 'restore', branch: $event }; failed = null" /></SharedRecordSection></SharedPageState>
+      <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data.branches" :actions="canManage && hydrated && !busy" @archive="changing = { kind: 'archive', branch: $event }; failed = null" @restore="changing = { kind: 'restore', branch: $event }; failed = null" /></SharedRecordSection></SharedPageState>
       <SharedInlineConfirm v-if="changing" :title="t(`subscription.branches.${changing.kind}.title`, { name: changing.branch.name })" :description="t(`subscription.branches.${changing.kind}.description`)" :confirm-label="t(`subscription.branches.${changing.kind}.action`)" :color="changing.kind === 'archive' ? 'error' : 'primary'" :pending="busy" @confirm="apply" @cancel="close">
         <div v-if="failed" class="mt-3 flex flex-wrap items-center gap-2">
           <p class="text-sm text-error" role="alert">{{ failureMessage }}</p>

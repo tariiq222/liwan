@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
-import { url } from './commercial-helpers.js'
+import { url, seedCharge } from './commercial-helpers.js'
 import { migrate } from '../db.js'
 import { routesB } from '../commercial/routes-b.js'
 import { getSubscription } from '../commercial/subscriptions.js'
@@ -110,10 +110,10 @@ suite('vendor customer listing and cancellation HTTP boundary', () => {
       await pool.query('INSERT INTO customers(id,name,commercial_setup_required) VALUES($1,$2,$3)', [customer, label, setupRequired])
       await pool.query('INSERT INTO subscriptions(id,customer_id,state) VALUES($1,$2,$3)', [sub, customer, state])
       const snapshot = { customer_id: customer, tenant_id: customer, plan_revision_id: randomUUID(), bundle_revision_ids: [], terms_revision_id: null, policy_revision_id: randomUUID(), cadence: { unit: 'month', count: 1 }, term_start: '2026-01-01', term_end: '2027-01-01', period_start: '2026-01-01', period_end: '2026-02-01', included_extra_branches: 0, extra_branch_count: 0, entitlement: { catalog_release_id: randomUUID(), modules: [], features: {}, compiler_version: 'test', digest: 'a'.repeat(64) } }
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, sub, snapshot, quote])
+      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, snapshot, await seedCharge(pool, sub, quote)])
       if (applied) await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=1 WHERE id=$1', [sub, revision])
-      if (payment) await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,cancelled,idempotency_key,request_digest,due_now_minor,currency,exponent)
-        VALUES($1,$2,$3,'change',$4,$5,$6,$7,$8,$9,'states',100,'SAR',2)`, [randomUUID(), customer, sub, quote, revision, payment, fulfillment, cancelled, randomUUID()])
+      if (payment) await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,cancelled,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        VALUES($1,$2,$3,'change',$4,$5,$6,$7,$8,$9,'states',100,'SAR',2)`, [randomUUID(), customer, sub, await seedCharge(pool, sub, quote), revision, payment, fulfillment, cancelled, randomUUID()])
       const view = await getSubscription(pool, customer)
       expect(setupRequired ? 'setup_required' : subscriptionDisplayState(view)).toBe(expected)
       const filtered = await call('GET', `/customers?q=${label}&state=${expected}`)
@@ -125,10 +125,10 @@ suite('vendor customer listing and cancellation HTTP boundary', () => {
     await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, prefix + ' Order'])
     await pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [subscription, customer])
     // Not a deployed tenant: only a reserved target, read by the cancellation code.
-    await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,'{}',$3)", [revision, subscription, quote])
+    await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,'{}',$3)", [revision, subscription, await seedCharge(pool, subscription, quote)])
     await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=1 WHERE id=$1', [subscription, revision])
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'new',$4,$5,$6,'not_started',$7,'admin-test',100,'SAR',2)`, [id, customer, subscription, quote, revision, state, randomUUID()])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'new',$4,$5,$6,'not_started',$7,'admin-test',100,'SAR',2)`, [id, customer, subscription, await seedCharge(pool, subscription, quote), revision, state, randomUUID()])
     return { id, customer, subscription }
   }
   it('cancels an unpaid order through the admin route and releases its target with audit', async () => {

@@ -1,13 +1,16 @@
-import { changeRequestReceiptSchema, formPaymentSessionSchema, paymentAttemptRequestSchema, type ChangeRequestBody, type TenantDeletion, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot, type BankTransferInstructions } from '@liwan/commercial-contracts'
+import { aiTopupCatalogSchema, changeRequestReceiptSchema, formPaymentSessionSchema, paymentAttemptRequestSchema, type AiTopupRequest, type ChangeRequestBody, type TenantDeletion, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type SubscriptionView, type UsageSnapshot, type BankTransferInstructions } from '@liwan/commercial-contracts'
 import { canRequestChange, isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, sanitizeBody } from '@/utils/subscription'
 
 export type SubscriptionList<T> = { items: T[]; total: number }
-export type CustomerCatalog = { plans: Array<Record<string, any>>; bundles: Array<Record<string, any>>; release?: Record<string, any> | null }
 /** Read-only order status; the control plane answers 404 for an order that is not this customer's. */
 export type CustomerOrderStatus = Pick<Order, 'id' | 'kind' | 'payment_state' | 'fulfillment_state' | 'due_now' | 'created_at'> & { cancelled: boolean; customer_cancellable: boolean }
-export type CustomerOrderResult = { order: NonNullable<SubscriptionView['pending_order']> }
+/** What the order routes answer: 201 for a new order, 200 with `replay: true` when the same key and body come again. */
+export type CustomerOrderResult = { order: Order; replay: boolean }
+/** What the customer decides, with exactly one of the three lists filled; the key is kept per action until the call succeeds. */
+export type BranchChangeBody = { expected_subscription_revision: number; add?: Array<{ name: string }>; archive?: string[]; restore?: string[] }
+export type AiTopupBody = Omit<AiTopupRequest, 'idempotency_key'>
 
 const CSRF_COOKIE = '__Host-liwan_csrf'
 /** The live value of the double-submit cookie, or null on the server and while the browser holds none. */
@@ -54,7 +57,6 @@ export function useSubscriptionApi() {
   const store = (): Storage | null => (import.meta.client ? window.sessionStorage : null)
   return {
     subscription: () => request<SubscriptionView>('subscription'),
-    catalog: () => request<CustomerCatalog>('catalog'),
     usage: () => request<UsageSnapshot>('usage'),
     invoices: () => request<SubscriptionList<Invoice>>('invoices'),
     invoice: (id: string) => request<CustomerInvoice>(`invoices/${encodeURIComponent(id)}`),
@@ -66,11 +68,14 @@ export function useSubscriptionApi() {
     branches: () => request<BranchSummary>('branches'),
     /** Asks the sales team for a change; the request lands in the vendor's leads and never changes or prices the subscription. */
     requestChange: async (body: ChangeRequestBody) => changeRequestReceiptSchema.parse(await request<unknown>('change-request', { method: 'POST', body })),
-    /** Quotes a change of the branches the configuration covers; the control plane refuses (403 `self_change_disabled`) anything that changes what is paid. */
-    branchQuote: (body: unknown) => request<Quote>('branch-quotes', { method: 'POST', body }),
-    /** Accepting reuses the stored key for `action` until `done()` so refresh/retry cannot create a second order. */
-    accept: (action: string, body: { quote_id: string; expected_subscription_revision: number }) =>
-      request<CustomerOrderResult>('orders', { method: 'POST', body: { ...body, idempotency_key: idempotencyKey(store(), action) } }),
+    /** Adds, archives or restores branches inside the places the agreement gives, at once and free; the control plane refuses a place beyond them (403 `self_change_disabled`). Reuses the stored key for `action` until `done()`. */
+    changeBranches: (action: string, body: BranchChangeBody) =>
+      request<CustomerOrderResult>('branches', { method: 'POST', body: { ...body, idempotency_key: idempotencyKey(store(), action) } }),
+    /** The amounts an AI top-up may be ordered for; the page shows one of them before anything is ordered. */
+    aiTopupCatalog: async () => aiTopupCatalogSchema.parse(await request<unknown>('ai-topups')),
+    /** Orders an AI top-up and places its invoice at once, with no tax: the amount is the one shown and confirmed. Reuses the stored key for `action` until `done()`. */
+    orderAiTopup: (action: string, body: AiTopupBody) =>
+      request<CustomerOrderResult>('ai-topups', { method: 'POST', body: { ...body, idempotency_key: idempotencyKey(store(), action) } }),
     cancelOrder: (orderId: string, reason: string) =>
       request<unknown>(`orders/${encodeURIComponent(orderId)}/cancel`, { method: 'POST', body: { reason: reason.trim() } }),
     /** Opens one card form session for an unpaid order. The body is only the documented request; no card data ever passes through here. */

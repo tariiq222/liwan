@@ -1954,7 +1954,8 @@
           "renewal": "Renewal",
           "branch_add": "Branch added",
           "branch_archive": "Branch archived",
-          "branch_restore": "Branch restored"
+          "branch_restore": "Branch restored",
+          "ai_topup": "AI balance top-up"
         },
         "due": "Due now",
         "created": "Ordered on"

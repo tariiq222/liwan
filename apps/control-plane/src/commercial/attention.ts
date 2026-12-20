@@ -2,7 +2,6 @@ import type { Pool } from 'pg'
 // Renewal dates are calendar dates of the business, so "today" and the renewal instant are read in its zone, never the session's.
 import { ATTENTION_LIMIT, attentionItemSchema, attentionSchema, BUSINESS_TIME_ZONE } from '@liwan/commercial-contracts'
 import { creditedMinorSql } from './refund-credit.js'
-import { owesAtRenewalSql } from './quote-sources.js'
 import { tenantStatusSql } from './suspension.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 import { downComponents } from '../service-health.js'
@@ -20,8 +19,8 @@ const TRIAL_END_OVERDUE_MINUTES = 10
 const businessToday = `(now() AT TIME ZONE '${BUSINESS_TIME_ZONE}')::date`
 const renewalInstant = `(renewal_at::timestamp AT TIME ZONE '${BUSINESS_TIME_ZONE}')`
 // Due soon or already missed: a renewal date that passed without renewing stays here until it is dealt with.
-// A renewal that owes nothing is never due.
-const renewalSkipped = `NOT ${owesAtRenewalSql(`(SELECT r.snapshot->'pricing' FROM subscription_revisions r WHERE r.id=s.applied_revision_id)`)}`
+// A renewal that costs nothing is never due; a subscription with nothing applied yet skips none.
+const renewalSkipped = `COALESCE((SELECT (r.snapshot->>'recurring_minor')::bigint=0 FROM subscription_revisions r WHERE r.id=s.applied_revision_id),false)`
 const renewalDue = `state IN ('active','trialing') AND renewal_at <= ${businessToday} + $2::int AND NOT renewal_skipped`
 
 const iso = (column: string) => `to_char(${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')`

@@ -49,7 +49,7 @@ test('a paid order in automatic recovery polls for its updated status', async ({
   const { subscription } = JSON.parse(readFileSync(new URL('./commercial-fixtures.json', import.meta.url), 'utf8')) as { subscription: SubscriptionView }
   const paidOrder = orderSchema.parse({
     id: 'order-recovering', customer_id: subscription.customer_id, subscription_id: subscription.id,
-    kind: 'change', quote_id: 'quote-recovering', target_revision_id: subscription.applied?.id,
+    kind: 'change', charge_id: 'charge-recovering', target_revision_id: subscription.applied?.id,
     expected_applied_revision_id: subscription.applied?.id ?? null,
     payment_state: 'paid', fulfillment_state: 'needs_intervention',
     effective_at: null, idempotency_key: 'recovery-fixture', request_digest: 'recovery-fixture',

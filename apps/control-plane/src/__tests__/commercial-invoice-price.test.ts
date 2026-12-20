@@ -97,7 +97,7 @@ suite('renewal invoices the latest published add-on price', () => {
     expect(await linesOf(sub.invoice.id)).not.toEqual(expect.arrayContaining([expect.objectContaining({ key: `price_change:${bundle.bundle_id}` })]))
     const before = (await pool.query("SELECT snapshot->'pricing' AS pricing FROM subscription_revisions WHERE id=(SELECT applied_revision_id FROM subscriptions WHERE id=$1)", [sub.id])).rows[0].pricing
     await renew()
-    const renewal = (await pool.query(`SELECT i.id,i.total_minor,o.quote_id,o.target_revision_id AS order_target,s.applied_revision_id,s.target_revision_id AS subscription_target
+    const renewal = (await pool.query(`SELECT i.id,i.total_minor,o.charge_id,o.target_revision_id AS order_target,s.applied_revision_id,s.target_revision_id AS subscription_target
       FROM renewals r JOIN invoices i ON i.id=r.invoice_id JOIN orders o ON o.id=r.order_id JOIN subscriptions s ON s.id=r.subscription_id
       WHERE r.subscription_id=$1`, [sub.id])).rows[0]
     expect(renewal.total_minor).toBe('18000')
@@ -106,7 +106,7 @@ suite('renewal invoices the latest published add-on price', () => {
     const renewalLines = await linesOf(renewal.id)
     expect(renewalLines.filter(l => l.key === `price_change:${bundle.bundle_id}`)).toEqual([{ key: `price_change:${bundle.bundle_id}`, kind: 'adjustment', amount_minor: '0' }])
     expect(renewalLines.find(l => l.kind === 'bundle')!.amount_minor).toBe('8000')
-    const quote = (await pool.query('SELECT payload FROM commercial_quotes WHERE id=$1', [renewal.quote_id])).rows[0].payload
+    const quote = (await pool.query('SELECT payload FROM commercial_quotes WHERE id=$1', [renewal.charge_id])).rows[0].payload
     expect(pricingBaseline(quote, { extra_branches: 0, users: 1, storage_mb: 0 }).bundle_minor[bundle.id]).toBe(8000)
     expect((await notices(sub.id)).rows).toHaveLength(1)
     expect((await notices(sub.id)).rows[0].payload.price_change).toMatchObject({ previous: { minor: 5000 }, next: { minor: 8000 } })

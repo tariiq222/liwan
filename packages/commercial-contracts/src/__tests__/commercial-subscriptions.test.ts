@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { branchBillingCounts, branchQuoteRequestSchema, principalSchema, renewalKey, subscriptionDisplayState, subscriptionViewSchema, usageSnapshotSchema, type Order, type SubscriptionView } from '../commercial/index.js'
+import { branchBillingCounts, branchChangeRequestSchema, principalSchema, renewalKey, subscriptionDisplayState, subscriptionViewSchema, usageSnapshotSchema, type Order, type SubscriptionView } from '../commercial/index.js'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
-const order = (p: Order['payment_state'], f: Order['fulfillment_state']): Order => ({ id: 'o', customer_id: 'c', subscription_id: 's', kind: 'new', quote_id: 'q', target_revision_id: id(1),
+const order = (p: Order['payment_state'], f: Order['fulfillment_state']): Order => ({ id: 'o', customer_id: 'c', subscription_id: 's', kind: 'new', charge_id: 'q', target_revision_id: id(1),
   expected_applied_revision_id: null, payment_state: p, fulfillment_state: f, effective_at: null, idempotency_key: 'k', request_digest: 'd', due_now: sar(1), created_at: 'x' })
 const rev = { id: id(1), subscription_id: 's', revision: 1, customer_id: 'c', tenant_id: 't', plan_revision_id: id(2), bundle_revision_ids: [], terms_revision_id: null, policy_revision_id: id(3),
   cadence: { unit: 'month', count: 1 }, term_start: '2026-10-01', term_end: '2027-09-30', period_start: '2026-10-01', period_end: '2026-10-31', included_extra_branches: 1, extra_branch_count: 0,
-  entitlement: { catalog_release_id: id(4), modules: [], features: {}, compiler_version: 'x', digest: 'a'.repeat(64) }, quote_id: 'q', created_at: 'x' }
+  entitlement: { catalog_release_id: id(4), modules: [], features: {}, compiler_version: 'x', digest: 'a'.repeat(64) }, charge_id: 'q', created_at: 'x' }
 const view = (o: Partial<SubscriptionView> = {}): SubscriptionView => ({ id: 's', customer_id: 'c', tenant_id: null, state: 'pending', applied: null, target: null, pending_order: null, order_cancelled: false, revision: 0,
   renewal_at: null, auto_renew: { enabled: false, consent_at: null, payment_method: null }, trial_ends_at: null, grace_ends_at: null, ...o })
 
@@ -53,9 +53,12 @@ describe('branchBillingCounts', () => {
     expect(branchBillingCounts([b('hq', 'active'), b('extra', 'active'), b('extra', 'active'), b('extra', 'pending'), b('extra', 'archived'), b('extra', 'failed')], 1)).toEqual({ hq: 1, extra_active: 3, free_used: 1, paid: 2 })
     expect(branchBillingCounts([b('hq', 'active')], 2)).toEqual({ hq: 1, extra_active: 0, free_used: 0, paid: 0 })
   })
-  it('quote request needs a change', () => {
-    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [], archive: [] }).success).toBe(false)
-    expect(branchQuoteRequestSchema.safeParse({ subscription_id: 's', expected_subscription_revision: 1, add: [{ name: 'جدة' }], archive: [] }).success).toBe(true)
+  it('a branch change needs something to change and names neither the customer nor the subscription', () => {
+    const request = { expected_subscription_revision: 1, idempotency_key: id(2) }
+    expect(branchChangeRequestSchema.safeParse(request).success).toBe(false)
+    expect(branchChangeRequestSchema.parse({ ...request, add: [{ name: ' جدة ' }] })).toEqual({ ...request, add: [{ name: 'جدة' }], archive: [], restore: [] })
+    expect(branchChangeRequestSchema.safeParse({ ...request, add: [{ name: 'جدة' }], subscription_id: 's' }).success).toBe(false)
+    expect(branchChangeRequestSchema.safeParse({ ...request, idempotency_key: 'k', archive: [id(3)] }).success).toBe(false)
   })
 })
 describe('usage + principal', () => {

@@ -18,7 +18,7 @@ const rowsSql = `WITH client_rows AS (
     WHEN s.state='pending' AND s.applied_revision_id IS NULL THEN 'awaiting_payment'
       WHEN s.state='pending' OR s.applied_revision_id IS NULL THEN 'activating'
       ELSE 'active' END AS subscription_state,
-    p.name AS plan_name, pp.name AS pending_plan_name, to_char(s.renewal_at,'YYYY-MM-DD') AS renewal_at,
+    r.snapshot#>>'{sold_as,name}' AS plan_name, tr.snapshot#>>'{sold_as,name}' AS pending_plan_name, to_char(s.renewal_at,'YYYY-MM-DD') AS renewal_at,
     c.commercial_setup_required AS setup_required, c.admin_login,
     (c.commercial_setup_required OR s.id IS NULL) AS needs_setup,
     t.status AS tenant_status, t.commercial_mode, t.hosting_model
@@ -31,9 +31,7 @@ const rowsSql = `WITH client_rows AS (
     ORDER BY created_at DESC,id DESC LIMIT 1
   ) o ON true
   LEFT JOIN subscription_revisions r ON r.id=s.applied_revision_id
-  LEFT JOIN plan_revisions p ON p.id::text=r.snapshot->>'plan_revision_id'
   LEFT JOIN subscription_revisions tr ON tr.id=o.target_revision_id
-  LEFT JOIN plan_revisions pp ON pp.id::text=tr.snapshot->>'plan_revision_id'
   UNION ALL
   SELECT NULL::uuid, t.id, t.name, t.created_at, t.id,
     NULL, NULL, NULL, NULL, false, NULL, false, t.status, t.commercial_mode, t.hosting_model

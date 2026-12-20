@@ -4,7 +4,7 @@ import { Pool } from 'pg'
 import { attentionSchema } from '@liwan/commercial-contracts'
 import { routesB } from '../commercial/routes-b.js'
 import { migrate } from '../db.js'
-import { url } from './commercial-helpers.js'
+import { url, seedCharge } from './commercial-helpers.js'
 
 const BILLING = ['vendor.read', 'vendor.billing.manage'] as any[]
 const suite = url ? describe : describe.skip
@@ -22,7 +22,7 @@ suite('vendor attention list on PostgreSQL', () => {
   /** A paid invoice with its paying attempt, and a refund row the worker closed as failed. */
   async function refundFixture(customerId: string, s: { sub: string, rev: string }, row: { error?: string, refunded?: unknown, omitAttempt?: boolean } = {}) {
     const orderId = randomUUID(), attempt = randomUUID(), invoice = randomUUID()
-    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',11500,'SAR',2)", [orderId, customerId, s.sub, randomUUID(), s.rev, randomUUID()])
+    await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'d',11500,'SAR',2)", [orderId, customerId, s.sub, await seedCharge(pool, s.sub), s.rev, randomUUID()])
     await pool.query("INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at) VALUES($1,$2,$3,$4,'initial','paid','SAR',2,10000,1500,11500,'2026-01-01','2026-02-01',now())", [invoice, customerId, s.sub, orderId])
     await pool.query("INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,kind) VALUES($1,$2,$3,'moyasar','live',$4,11500,'SAR',2,'succeeded','hosted_invoice')", [attempt, orderId, invoice, `moy-${attempt}`])
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'payment.intervention',$2,$3,$4,'failed',now() - interval '1 day')",
@@ -42,12 +42,12 @@ suite('vendor attention list on PostgreSQL', () => {
   async function subscription(customerId: string, state: string, renewal: string | null, tenantId: string | null = null) {
     const sub = randomUUID(), rev = randomUUID()
     await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id,state,renewal_at) VALUES($1,$2,$3,$4,$5)', [sub, customerId, tenantId, state, renewal])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [rev, sub, '{}', randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [rev, sub, '{}', await seedCharge(pool, sub)])
     return { sub, rev }
   }
-  const order = (customerId: string, s: { sub: string, rev: string }, fulfillment: string, ageHours: number) => pool.query(
-    "INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at) VALUES($1,$2,$3,'new',$4,$5,'paid',$6,$7,'d',0,'SAR',2,now() - make_interval(hours => $8::int))",
-    [randomUUID(), customerId, s.sub, randomUUID(), s.rev, fulfillment, randomUUID(), ageHours])
+  const order = async (customerId: string, s: { sub: string, rev: string }, fulfillment: string, ageHours: number) => pool.query(
+    "INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at) VALUES($1,$2,$3,'new',$4,$5,'paid',$6,$7,'d',0,'SAR',2,now() - make_interval(hours => $8::int))",
+    [randomUUID(), customerId, s.sub, await seedCharge(pool, s.sub), s.rev, fulfillment, randomUUID(), ageHours])
   const invitation = (customerId: string, tenantId: string, status: string, ageHours: number, revoked = false, login = 'admin@example.test') => pool.query(
     "INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,revoked_at,delivery_status,created_at) VALUES($1,$2,$3,$4,$5,now() + interval '3 days',CASE WHEN $8::boolean THEN now() END,$6,now() - make_interval(hours => $7::int))",
     [randomUUID(), customerId, tenantId, login, randomUUID(), status, ageHours, revoked])
@@ -309,7 +309,7 @@ suite('vendor attention list on PostgreSQL', () => {
       const customer = randomUUID(), orderId = randomUUID()
       await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, `${tag} card-review`])
       const s = await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10))
-      await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'d',11500,'SAR',2)", [orderId, customer, s.sub, randomUUID(), s.rev, randomUUID()])
+      await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'d',11500,'SAR',2)", [orderId, customer, s.sub, await seedCharge(pool, s.sub), s.rev, randomUUID()])
       const audit = (action: string, subject: string, metadata: object) => pool.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'system',$2,$3,'fixture',$4)", [randomUUID(), action, subject, JSON.stringify(metadata)])
       await audit('payment.form_attempt_needs_review', orderId, { attempt_id: randomUUID() })
       await audit('payment.saved_card_charge_refused', orderId, { code: 'invalid_request' })

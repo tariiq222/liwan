@@ -77,7 +77,7 @@ watch(outcome, readPaymentStarted)
 const canCancel = computed(() => outcome.value === 'awaiting_payment' && !underReview.value && loaded.value?.read?.customer_cancellable === true && can('subscription.manage'))
 const cancelOpen = ref(false); const cancelReason = ref(''); const cancelAttempted = ref(false); const cancelBusy = ref(false); const cancelError = ref<string | undefined>()
 // A first order and an unpaid AI top-up are the two orders a customer may cancel; each says what its own cancellation does.
-const cancelWording = computed(() => (order.value?.kind === 'new' ? 'cancel' : 'cancelTopup'))
+const cancelWording = computed(() => (order.value?.kind === 'ai_topup' ? 'cancelTopup' : 'cancel'))
 const validReason = computed(() => cancelReason.value.trim().length >= 3 && cancelReason.value.trim().length <= 1000)
 const cancelReasonError = computed(() => (cancelAttempted.value && !validReason.value ? t('subscription.status.cancel.reasonTooShort') : undefined))
 async function cancelFirstOrder() {

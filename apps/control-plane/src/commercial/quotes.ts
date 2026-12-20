@@ -6,8 +6,7 @@ import type { PoolClient } from 'pg'
 import { transaction } from '../db.js'
 import { CommercialHttpError, toIssue } from './lifecycle.js'
 import { bundleRevision, loadRelease } from './bundles.js'
-import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingOf, sameIds } from './quote-sources.js'
-import { loadCustomerTerms } from './customer-terms.js'
+import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources } from './quote-sources.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { planIssues, planRevision } from './plans.js'
 import { assertPolicyIssuable, getPolicy } from './policies.js'
@@ -87,14 +86,10 @@ export async function getQuote(pool: Pool, id: string): Promise<Quote> {
 }
 export { planIssues }
 
-/** `pinTerms` is the customer's: a change prices with the terms of the applied configuration, none included, never the newest saved ones. */
 /** `previewTerms`: undefined prices the newest saved terms and may be stored; a revision or null (no terms) prices exactly that. */
-type QuoteInput = { customer_id: string; request: unknown; previewTerms?: CustomerTermsRevision | null; branchArchiveIds?: string[]; topupOnly?: true; pinTerms?: true; keepBranchLimit?: true }
-/** The tenant never changes or prices its own subscription (sales-led deals): its one quote is the applied configuration plus an AI balance top-up. */
-const selfChangeDisabled = () => new CommercialHttpError('self_change_disabled', 403)
+type QuoteInput = { customer_id: string; request: unknown; previewTerms?: CustomerTermsRevision | null }
 async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Date, persist: boolean): Promise<Quote> {
   const input = quoteRequestSchema.parse(value.request)
-  if (value.topupOnly && (input.ai_topup_minor === undefined || input.kind !== 'change')) throw selfChangeDisabled()
   const customer = await client.query('SELECT * FROM customers WHERE id=$1', [value.customer_id])
   if (!customer.rowCount) throw bad('not_found', 'customer_id', 404)
   const s = (await client.query('SELECT * FROM subscriptions WHERE customer_id=$1 FOR SHARE', [value.customer_id])).rows[0]
@@ -117,20 +112,18 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
     applied = (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [s.applied_revision_id])).rows[0]?.snapshot
     if (!applied) throw bad('subscription_required', 'kind', 409)
     if (JSON.stringify(applied.cadence) !== JSON.stringify(input.cadence)) throw bad('cadence_change_unsupported', 'cadence')
-    if (value.topupOnly && (input.plan_revision_id !== applied.plan_revision_id || !sameIds(input.bundle_revision_ids, applied.bundle_revision_ids) || input.terms_revision_id || input.requested_extra_branches !== applied.extra_branch_count)) throw selfChangeDisabled()
     period = await currentPeriodOn(client, s, applied)
     // The period is bought but has not started (the first one, paid before the trial ends): an increase is charged for all of it.
     if (period.start > effective) effective = period.start
     if (s.state === 'trialing' && s.trial_ends_at && new Date(s.trial_ends_at).getTime() <= now.getTime())
       throw bad('trial_ending', 'subscription_id', 409)
     if (s.manual_suspension) throw bad('subscription_suspended', 'subscription_id', 409)
-    current = await pricingOf(client, applied)
+    current = applied.pricing
   }
   // A change keeps quoting against the revisions the subscription already applied after they are
   // withdrawn from new sales; every other revision, and every revision of a new sale, must be sellable.
   const sources = await loadQuoteSources(client, value.customer_id, input, input.kind === 'change' ? applied : null)
   assertPolicyIssuable(sources.policy)
-  if (value.pinTerms && applied) sources.terms = applied.terms_revision_id ? await loadCustomerTerms(client, value.customer_id, applied.terms_revision_id) : null
   if (value.previewTerms !== undefined) {
     if (value.previewTerms && value.previewTerms.customer_id !== value.customer_id) throw bad('not_found', 'customer_id', 404)
     sources.terms = value.previewTerms
@@ -141,12 +134,9 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
     quantities: { users: input.requested_users, storage_mb: input.requested_storage_mb },
     // The tenant is delivered its places, never the plan's ceiling (the ceiling is only what sales may sell).
     extraBranches: Math.max(input.requested_extra_branches, sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches) }))
-  // Users and storage are numeric limits of the entitlement (extra branches were compared above by count, so their limit, which an older snapshot holds as the plan ceiling, is left out): a request for any other number than the one running is a self change.
-  // Only limits both snapshots carry are compared, so a catalog release published since does not turn a plain top-up away.
-  if (value.topupOnly && Object.entries<unknown>(applied.entitlement?.features ?? {}).some(([key, limit]) => key !== 'branches.extra_limit' && (limit === null || typeof limit === 'number') && key in entitlement.features && entitlement.features[key] !== limit)) throw selfChangeDisabled()
   if (input.kind === 'change') await assertDowngradeFitsUsage(client, {
     tenant_id: customer.rows[0].tenant_id, subscription_id: s.id,
-    previous: applied.entitlement?.features ?? {}, target: entitlement.features, branchArchiveIds: value.branchArchiveIds, now, keepBranchLimit: value.keepBranchLimit === true,
+    previous: applied.entitlement?.features ?? {}, target: entitlement.features, now,
   })
   try {
     const quote = computeQuote({ ...sources, kind: input.kind, cadence: input.cadence, requested_extra_branches: input.requested_extra_branches,

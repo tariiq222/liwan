@@ -3,7 +3,7 @@ import { renderMail } from '../commercial/mail-layout.js'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import { url, setup } from './commercial-helpers.js'
+import { url, setup, seedCharge } from './commercial-helpers.js'
 import { redateAuditEvents, removeAuditEvents } from './helpers/audit-events.js'
 import { createApp } from '../http.js'
 import { createCommercialScheduler } from '../commercial/scheduler.js'
@@ -46,7 +46,7 @@ d('find my workspace', () => {
     await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id) VALUES($1,$2,$3)', [sub, customer, tenant])
     if (o.applied !== false) {
       const revision = randomUUID()
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', randomUUID()])
+      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', await seedCharge(pool, sub)])
       await pool.query('UPDATE subscriptions SET applied_revision_id=$1, revision=revision+1 WHERE id=$2', [revision, sub])
     }
     if (o.subscription) await pool.query(`UPDATE subscriptions SET state=$2, revision=revision+1 WHERE id=$1`, [sub, o.subscription])

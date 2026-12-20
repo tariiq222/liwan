@@ -9,7 +9,7 @@ import { attention } from '../commercial/attention.js'
 import { claimBankTransfer, confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { sendBillingNotices } from '../commercial/billing-notices.js'
 import { sendCancellationNotices } from '../commercial/cancellation-notices.js'
-import { createBranchQuote, customerHttp, type PaymentRuntime } from '../commercial/customer-http.js'
+import { customerHttp, type PaymentRuntime } from '../commercial/customer-http.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { cancelAtPeriodEnd, cancelNow, processCancellations } from '../commercial/cancellation.js'
 import { cancelOrder } from '../commercial/orders.js'
@@ -927,10 +927,9 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       expect((await pool.query('SELECT state FROM shared_jobs WHERE control_tenant_id=$1', [t.tenant])).rows).toEqual([{ state: 'queued' }])
     })
     it('a branch bought in a trial is free until its end and in full in the first invoice', async () => {
-      const t = await trial(4), s = await getSubscription(pool, t.customer)
-      const quote = await createBranchQuote(pool, t.customer, JSON.stringify({ add: [{ name: 'Jeddah' }] }))
+      const t = await trial(4)
+      const { quote } = await change(t, { requested_extra_branches: 1 })
       expect(quote.due_now.minor).toBe(0)
-      await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: s.revision, idempotency_key: randomUUID() }, vendor)
       await deliver(t.sub); await issue()
       expect((await first(t.sub)).subtotal_minor).toBe(String(BASE + APP + BRANCH))
     })

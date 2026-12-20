@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { routesB } from '../commercial/routes-b.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
-import { client, ALL, money, monthly, setup, url } from './commercial-helpers.js'
+import { client, ALL, money, monthly, setup, url, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 suite('unified vendor client list on PostgreSQL', () => {
@@ -39,7 +39,7 @@ suite('unified vendor client list on PostgreSQL', () => {
     const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason: 'clients list fixture' })
     const revision = (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'clients list fixture' })).body.id
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state,renewal_at) VALUES($1,$2,$3,'active','2026-12-01')", [subscription, ids.activeCustomer, ids.activeTenant])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [randomUUID(), subscription, JSON.stringify({ plan_revision_id: revision }), randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [randomUUID(), subscription, JSON.stringify({ plan_revision_id: revision, sold_as: { id: created.body.plan_id, name: `${tag} plan` } }), await seedCharge(pool, subscription)])
     await pool.query('UPDATE subscriptions SET revision=revision+1, applied_revision_id=(SELECT id FROM subscription_revisions WHERE subscription_id=$1) WHERE id=$1', [subscription])
     await pool.query("INSERT INTO subscriptions(id,customer_id,state) VALUES($1,$2,'pending')", [pendingSubscription, ids.pendingCustomer])
     await pool.query('UPDATE customers SET admin_login=$2 WHERE id=$1', [ids.activeCustomer, `Admin.${tag}@Example.test`])

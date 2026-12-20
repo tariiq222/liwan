@@ -430,11 +430,11 @@ test('HTTP recovery clears rejected cookies and preserves a newly issued session
   assert.equal(calls.length, before)
 })
 test('the web CSRF header passes to the Nuxt hop only; other x-liwan headers stay forbidden', () => {
-  const web = requestPlan(req(0, { 'x-liwan-csrf': 'c'.repeat(48) }, '/api/commercial/v1/branch-quotes'), registry, token, codec)
+  const web = requestPlan(req(0, { 'x-liwan-csrf': 'c'.repeat(48) }, '/api/commercial/v1/branches'), registry, token, codec)
   assert.equal(web.odoo, false); assert.equal(web.headers['x-liwan-csrf'], 'c'.repeat(48))
   const odoo = requestPlan(req(0, { 'x-liwan-csrf': 'c'.repeat(48), 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }), registry, token, codec)
   assert.equal(odoo.odoo, true); assert.equal(odoo.headers['x-liwan-csrf'], undefined)
-  for (const header of ['x-liwan-principal', 'x-liwan-tenant-revision', 'x-liwan-csrf-other']) assert.throws(() => requestPlan(req(0, { [header]: 'forged' }, '/api/commercial/v1/branch-quotes'), registry, token, codec))
+  for (const header of ['x-liwan-principal', 'x-liwan-tenant-revision', 'x-liwan-csrf-other']) assert.throws(() => requestPlan(req(0, { [header]: 'forged' }, '/api/commercial/v1/branches'), registry, token, codec))
 })
 test('the UI language header passes only on the trusted hop with ar or en and reaches Odoo', () => {
   const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }

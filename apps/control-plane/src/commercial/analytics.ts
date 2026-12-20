@@ -4,9 +4,8 @@ import {
 } from '@liwan/commercial-contracts'
 import {
   bookAt, bookInHistory, DAY_MS, inForceAt, monthEnds, movementIn, notOnlyAiTopupSql, periodBounds, previousPeriod, ratio, recurringOf, riyadhDay, settleTrials, toTimelines,
-  type AppliedOrder, type BookAt, type Departed, type Period, type PricingBaseline, type Timelines,
+  type AppliedOrder, type BookAt, type Departed, type Period, type Timelines,
 } from './analytics-model.js'
-import { owesAtRenewal } from './quote-sources.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { creditedMinorSql } from './refund-credit.js'
 import { neverPaidTrialSql } from './first-period.js'
@@ -48,13 +47,13 @@ async function liveSubscriptions(db: Ask): Promise<Live[]> {
 async function loadBook(db: Ask): Promise<Book> {
   const rows = (await db.query(
     `SELECT o.subscription_id, ${BOOK_STATE_SQL} AS state, s.left_service_at, CASE WHEN s.trial_ends_at IS NOT NULL THEN GREATEST(s.trial_ends_at, (SELECT min(pr.period_start)::timestamp AT TIME ZONE $1 FROM renewals pr WHERE pr.subscription_id = s.id AND pr.status = 'paid')) END AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
-            r.snapshot->'pricing' AS pricing, r.snapshot->'cadence' AS cadence, p.plan_id, p.name AS plan_name
+            r.snapshot->'recurring_minor' AS recurring_minor, r.snapshot->'extra_branches_minor' AS extra_branches_minor, r.snapshot->'cadence' AS cadence,
+            r.snapshot#>>'{sold_as,id}' AS plan_id, r.snapshot#>>'{sold_as,name}' AS plan_name
        FROM orders o
        JOIN subscriptions s ON s.id = o.subscription_id
        JOIN subscription_revisions r ON r.id = o.target_revision_id
-       JOIN plan_revisions p ON p.id = (r.snapshot->>'plan_revision_id')::uuid
        LEFT JOIN fulfillment_effects fe ON fe.order_id = o.id
-      WHERE o.fulfillment_state = 'applied' AND NOT o.cancelled AND r.snapshot->'pricing' IS NOT NULL
+      WHERE o.fulfillment_state = 'applied' AND NOT o.cancelled
         -- A trial that ended without a paid period never billed.
         AND NOT (s.state IN ('suspended', 'cancelled') AND ${neverPaidTrialSql('s')})
         -- A refunded first payment bought nothing: what was applied before the refund ended the subscription is not revenue.
@@ -68,7 +67,7 @@ async function loadBook(db: Ask): Promise<Book> {
   const kept = rows.filter(row => row.currency === currency)
   const orders = kept.map((row): AppliedOrder => ({
     subscription_id: row.subscription_id, applied_at: new Date(row.applied_at).getTime(), plan_id: row.plan_id, plan_name: row.plan_name,
-    ...recurringOf(row.pricing as PricingBaseline, row.cadence as Cadence), paying: owesAtRenewal(row.pricing),
+    ...recurringOf(row, row.cadence as Cadence), paying: row.recurring_minor > 0,
   }))
   const trialEnds = new Map<string, number>(kept.filter(row => row.trial_ends_at).map(row => [row.subscription_id, new Date(row.trial_ends_at).getTime()]))
   const departed: Departed = new Map(kept.filter(row => DEPARTED_STATES.includes(row.state)).map(row => [row.subscription_id, row.left_service_at ? new Date(row.left_service_at).getTime() : null]))

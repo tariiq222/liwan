@@ -1,7 +1,6 @@
 import type { PoolClient } from 'pg'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
 import { usedPeriodUnpaidSql, USED_PERIOD_UNPAID } from './invoice-due.js'
-import { owesAtRenewal } from './quote-sources.js'
 import { topupOrderSql } from './topup-order.js'
 
 const paidRenewalSql = (subscriptionId: string) => `SELECT 1 FROM renewals r JOIN orders o ON o.id=r.order_id
@@ -44,7 +43,7 @@ export async function deliveryInFlight(client: Pick<PoolClient, 'query'>, subscr
   return change.rowCount ? 'subscription_change_pending' : null
 }
 
-type CancellationFacts = { change_pending: boolean; paid_renewal: boolean; used_period_unpaid: boolean; pricing: Parameters<typeof owesAtRenewal>[0] }
+type CancellationFacts = { change_pending: boolean; paid_renewal: boolean; used_period_unpaid: boolean; recurring_minor: number }
 
 /**
  * Why a subscription cannot be cancelled at the period end now, as the error code the routes answer, or null when it can.
@@ -60,11 +59,11 @@ export function cancelRefusalFromFacts(sub: Record<string, any>, facts: Cancella
   if (sub.target_revision_id || facts.change_pending) return 'subscription_change_pending'
   if (facts.paid_renewal) return 'renewal_in_progress'
   if (facts.used_period_unpaid) return USED_PERIOD_UNPAID
-  return owesAtRenewal(facts.pricing) ? null : 'nothing_to_cancel'
+  return facts.recurring_minor > 0 ? null : 'nothing_to_cancel'
 }
 
 export async function cancelRefusal(client: Pick<PoolClient, 'query'>, sub: Record<string, any>): Promise<string | null> {
-  const { rows: [facts] } = await client.query<CancellationFacts>(`SELECT ${cancellationBlockersSql('s.id')}, applied.snapshot->'pricing' AS pricing
+  const { rows: [facts] } = await client.query<CancellationFacts>(`SELECT ${cancellationBlockersSql('s.id')}, applied.snapshot->'recurring_minor' AS recurring_minor
     FROM (SELECT $1::uuid AS id) s LEFT JOIN subscription_revisions applied ON applied.id=$2`, [sub.id, sub.applied_revision_id])
   return cancelRefusalFromFacts(sub, facts)
 }

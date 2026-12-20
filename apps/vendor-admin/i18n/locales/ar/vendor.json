@@ -1954,7 +1954,8 @@
           "renewal": "تجديد",
           "branch_add": "إضافة فرع",
           "branch_archive": "أرشفة فرع",
-          "branch_restore": "استرجاع فرع"
+          "branch_restore": "استرجاع فرع",
+          "ai_topup": "شراء رصيد الذكاء الاصطناعي"
         },
         "due": "المبلغ المستحق الآن",
         "created": "تاريخ الطلب"

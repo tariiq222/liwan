@@ -121,23 +121,23 @@ describe('customer commercial BFF', () => {
     expect(raw).toHaveBeenCalledOnce()
   })
   it('keeps the control-plane refusal code on a 409', async () => {
-    const raw = setup({ url: 'https://acme.example/api/commercial/v1/orders', method: 'POST', body: '{}' })
+    const raw = setup({ url: 'https://acme.example/api/commercial/v1/branches', method: 'POST', body: '{}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'tenant_upgrade_required' } })
   })
   it('rejects forged tenant/customer/capability fields in query and body with 400', async () => {
     const raw = setup({ url: 'https://acme.example/api/commercial/v1/usage?tenant_id=other' })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400, data: { code: 'forbidden_field' } })
-    setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/quotes', body: JSON.stringify({ kind: 'new', nested: { customer_id: 'x' } }) })
+    setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branches', body: JSON.stringify({ add: [{ name: 'x' }], nested: { customer_id: 'x' } }) })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400 })
-    setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/quotes', body: JSON.stringify({ capabilities: ['subscription.manage'] }) })
+    setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/ai-topups', body: JSON.stringify({ capabilities: ['subscription.manage'] }) })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400 })
     expect(raw).not.toHaveBeenCalled()
     expect(() => assertNoForgedFields({ a: [{ Tenant_ID: 1 }] })).toThrow()
   })
   it('requires CSRF header = cookie, JSON, and same origin for mutations', async () => {
     const body = JSON.stringify({ kind: 'new' })
-    const url = 'https://acme.example/api/commercial/v1/quotes'
+    const url = 'https://acme.example/api/commercial/v1/ai-topups'
     setup({ method: 'POST', url, body, headers: { 'x-liwan-csrf': 'z'.repeat(40) } })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'csrf_failed' } })
     setup({ method: 'POST', url, body, headers: { origin: 'https://evil.example' } })
@@ -152,7 +152,7 @@ describe('customer commercial BFF', () => {
     expect(csrfMatches(CSRF, CSRF)).toBe(true); expect(csrfMatches('short', 'short')).toBe(false)
   })
   it('enforces capabilities per route before calling upstream', async () => {
-    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders', body: '{"quote_id":"q"}', caps: ['access.users.read'] })
+    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/ai-topups', body: '{"amount_minor":5000}', caps: ['access.users.read'] })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403 })
     setup({ url: 'https://acme.example/api/commercial/v1/invoices', caps: ['access.users.read'] })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403 })
@@ -189,11 +189,16 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfers')).toBeNull()
     // 'invoices/bank-transfer' is indistinguishable from an invoice id named bank-transfer, and answers 404 upstream.
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfer/x')).toBeNull()
-    // A customer quotes a branch change its configuration covers; the control plane refuses any other (403 self_change_disabled).
-    expect(customerRoute('POST', 'branch-quotes')).toEqual({ upstream: '/v1/customer/branch-quotes', needs: 'branches.manage' })
-    expect(customerRoute('GET', 'branch-quotes')).toBeNull()
+    // A customer changes the branches its agreement covers; the control plane refuses a place beyond it (403 self_change_disabled).
+    expect(customerRoute('POST', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: 'branches.manage' })
+    expect(customerRoute('GET', 'branches')).toEqual({ upstream: '/v1/customer/branches', needs: 'subscription.read' })
+    // The AI top-up is read and ordered by whoever manages the subscription; its order is then paid or cancelled through the order routes.
+    expect(customerRoute('GET', 'ai-topups')).toEqual({ upstream: '/v1/customer/ai-topups', needs: 'subscription.manage' })
+    expect(customerRoute('POST', 'ai-topups')).toEqual({ upstream: '/v1/customer/ai-topups', needs: 'subscription.manage' })
+    // The quote flow is gone: no catalog, no quote, no order placed from a quote, no branch quote.
+    for (const [method, rest] of [['GET', 'catalog'], ['POST', 'quotes'], ['POST', 'orders'], ['POST', 'branch-quotes']] as const) expect(customerRoute(method, rest), `${method} ${rest}`).toBeNull()
     // Only the request for a change is open to a read-only account.
-    for (const [method, rest] of [['POST', 'orders'], ['POST', 'quotes'], ['POST', 'subscription/cancel'], ['POST', 'auto-renew'], ['POST', 'deletion/request']] as const) expect(customerRoute(method, rest)?.readOnlyOk, `${method} ${rest}`).toBeUndefined()
+    for (const [method, rest] of [['POST', 'branches'], ['POST', 'ai-topups'], ['POST', 'orders/o-1/cancel'], ['POST', 'subscription/cancel'], ['POST', 'auto-renew'], ['POST', 'deletion/request']] as const) expect(customerRoute(method, rest)?.readOnlyOk, `${method} ${rest}`).toBeUndefined()
     expect(customerRoute('GET', '../vendor/plans')).toBeNull()
     expect(customerRoute('GET', 'invoices/a/../b')).toBeNull()
     expect(customerRoute('DELETE', 'subscription')).toBeNull()
@@ -580,18 +585,18 @@ describe('root company only: workspace deletion and subscription writes', () => 
     expect(deletion).toHaveBeenCalledOnce()
   })
 
-  it('still lets a branch session quote its own branch changes, which buys nothing', async () => {
-    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[]}' })
+  it('still lets a branch session change its own branches, which buys nothing', async () => {
+    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branches', body: '{"add":[{"name":"x"}]}' })
     vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw).toHaveBeenCalledOnce()
   })
 
-  it('keeps the refusal of a branch change that would alter what is paid, and refuses a read-only account the quote', async () => {
-    const refused = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[{"name":"x"}]}' })
+  it('keeps the refusal of a branch change beyond the agreement, and refuses a read-only account the change', async () => {
+    const refused = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branches', body: '{"add":[{"name":"x"}]}' })
     refused.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: 'self_change_disabled', message: 'x' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'self_change_disabled' } })
-    const readOnly = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[]}' })
+    const readOnly = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branches', body: '{"add":[{"name":"x"}]}' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...branch(ADMIN), read_only: true })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
     expect(readOnly).not.toHaveBeenCalled()
@@ -678,7 +683,7 @@ describe('the tenant change request', () => {
   })
 
   it('keeps every other write refused to a read-only account', async () => {
-    for (const rest of ['orders', 'quotes', 'subscription/cancel', 'auto-renew']) {
+    for (const rest of ['branches', 'ai-topups', 'orders/o-1/cancel', 'subscription/cancel', 'auto-renew']) {
       const raw = setup({ method: 'POST', url: `https://acme.example/api/commercial/v1/${rest}`, body: '{}' })
       vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
       await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })

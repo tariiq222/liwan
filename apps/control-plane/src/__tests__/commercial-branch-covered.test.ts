@@ -2,19 +2,20 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import type { Principal } from '@liwan/commercial-contracts'
+import { addCadence, type Principal } from '@liwan/commercial-contracts'
 import { setup, client, money, monthly, url } from './commercial-helpers.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { createCustomerTerms } from '../commercial/customer-terms.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
-import { createBranchQuote, customerHttp } from '../commercial/customer-http.js'
+import { customerHttp } from '../commercial/customer-http.js'
 import { listBranches } from '../commercial/branches.js'
+import { orderBranchChange } from '../commercial/covered-orders.js'
 
 // The agreement gives a number of places for extra branches (the included or the purchased number, the larger). The tenant fills, frees and refills them
 // alone; adding, archiving and restoring never change the applied configuration, the purchased number, the terms or any price. Going over the places
-// is the only refusal (403 self_change_disabled), at the quote and again when the quote is accepted.
+// is the only refusal (403 self_change_disabled), checked again when the order reserves its rows.
 const suite = url ? describe : describe.skip
 suite('a customer fills the branch places of its agreement', () => {
   const pool = new Pool({ connectionString: url, max: 8 })
@@ -64,10 +65,12 @@ suite('a customer fills the branch places of its agreement', () => {
     const signed = signServiceRequest({ method: 'POST', path, body: `liwan-principal:${header}\n${raw}`, actor: 7, issuer: 'covered-customer', key: 'customer-test-key-'.repeat(4) })
     return await customerHttp(pool, config, { method: 'POST', path, raw, headers: { ...signed, 'x-liwan-principal': header, 'content-type': 'application/json' } as never }) as { status: number; data: any }
   }
-  const quoteFor = (s: Scenario, body: unknown) => route(s, '/v1/customer/branch-quotes', body)
-  const place = (s: Scenario, quote: any) => acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }, s.principal)
+  const revisionOf = async (s: Scenario): Promise<number> => (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].revision
+  /** The tenant's own order: one call places it, on the revision it read. `over` replaces that revision or the key. */
+  const place = async (s: Scenario, body: object, over: object = {}) => (await route(s, '/v1/customer/branches', { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), ...body, ...over })).data.order
   const refused = (promise: Promise<unknown>) => expect(promise).rejects.toMatchObject({ status: 403, code: 'self_change_disabled' })
-  const quoteCount = async (s: Scenario) => Number((await pool.query("SELECT count(*)::int AS n FROM commercial_quotes WHERE payload->>'customer_id'=$1", [s.customer])).rows[0].n)
+  const chargeCount = async (s: Scenario) => Number((await pool.query('SELECT count(*)::int AS n FROM charges WHERE customer_id=$1', [s.customer])).rows[0].n)
+  const chargeOf = async (order: { id: string }) => (await pool.query('SELECT c.payload FROM orders o JOIN charges c ON c.id=o.charge_id WHERE o.id=$1', [order.id])).rows[0].payload
   /** What fulfilment does once an order is paid or needs no payment: the revision is applied and the branches it names are active or archived. */
   async function settle(s: Scenario, orderId: string, archived: string[] = []) {
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [orderId])
@@ -75,7 +78,7 @@ suite('a customer fills the branch places of its agreement', () => {
     await pool.query("UPDATE commercial_branches SET state='active',archived_at=NULL,odoo_company_id=COALESCE(odoo_company_id,100000+floor(random()*800000)::int) WHERE order_id=$1 AND state='pending'", [orderId])
     if (archived.length) await pool.query("UPDATE commercial_branches SET state='archived',archived_at=now() WHERE id=ANY($1::uuid[])", [archived])
   }
-  const addOne = async (s: Scenario, name: string) => { const order = (await place(s, (await quoteFor(s, { add: [{ name }] })).data)).order; await settle(s, order.id); return order }
+  const addOne = async (s: Scenario, name: string) => { const order = await place(s, { add: [{ name }] }); await settle(s, order.id); return order }
   /** Sales sells `n` extra branches on the running subscription, and the change is applied. Nothing is created. */
   async function sell(s: Scenario, n: number) {
     const revision = (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].revision
@@ -90,24 +93,24 @@ suite('a customer fills the branch places of its agreement', () => {
   it('adds a branch to a free place: no money due, the purchased number and the price stay as applied', async () => {
     const s = await scenario(1)
     const before = await appliedSnapshot(s)
-    const quote = (await quoteFor(s, { add: [{ name: 'Jeddah' }] })).data
-    expect(quote.due_now.minor).toBe(0)
-    expect(quote.requested_extra_branches).toBe(before.extra_branch_count)
-    const { order } = await place(s, quote)
+    const order = await place(s, { add: [{ name: 'Jeddah' }] })
+    expect(await chargeOf(order)).toMatchObject({ lines: [], total_minor: 0, recurring_total_minor: before.recurring_minor })
     expect(order).toMatchObject({ kind: 'branch_add', payment_state: 'not_required' })
     await settle(s, order.id)
     const after = await appliedSnapshot(s)
     expect(after.extra_branch_count).toBe(before.extra_branch_count)
     expect(after.pricing).toEqual(before.pricing)
+    expect(after.recurring_minor).toBe(before.recurring_minor)
+    expect((await pool.query('SELECT 1 FROM invoices WHERE order_id=$1', [order.id])).rowCount).toBe(0)
     expect((await branchesOf(s)).map(b => b.name)).toContain('Jeddah')
   })
 
-  it('refuses an add over the places, at the quote, and stores no quote', async () => {
+  it('refuses an add over the places, and stores no charge', async () => {
     const roomForOne = await scenario(1), full = await scenario(2)
-    const before = [await quoteCount(roomForOne), await quoteCount(full)]
-    await refused(quoteFor(roomForOne, { add: [{ name: 'One' }, { name: 'Two' }] }))
-    await refused(quoteFor(full, { add: [{ name: 'One' }] }))
-    expect([await quoteCount(roomForOne), await quoteCount(full)]).toEqual(before)
+    const before = [await chargeCount(roomForOne), await chargeCount(full)]
+    await refused(place(roomForOne, { add: [{ name: 'One' }, { name: 'Two' }] }))
+    await refused(place(full, { add: [{ name: 'One' }] }))
+    expect([await chargeCount(roomForOne), await chargeCount(full)]).toEqual(before)
   })
 
   it('fills five sold places that had no branch, refuses the sixth, frees one and refills it, then renews at the same price', async () => {
@@ -117,11 +120,10 @@ suite('a customer fills the branch places of its agreement', () => {
     expect((await listBranches(pool, s.subscription))).toMatchObject({ places: 5, places_used: 0 })
     for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) await addOne(s, name)
     expect((await listBranches(pool, s.subscription))).toMatchObject({ places: 5, places_used: 5 })
-    await refused(quoteFor(s, { add: [{ name: 'Six' }] }))
+    await refused(place(s, { add: [{ name: 'Six' }] }))
     const [first] = await branchesOf(s)
-    const archive = (await quoteFor(s, { archive: [first!.id] })).data
-    expect(archive.due_now.minor).toBe(0)
-    const archived = (await place(s, archive)).order
+    const archived = await place(s, { archive: [first!.id] })
+    expect(archived.due_now.minor).toBe(0)
     await settle(s, archived.id, [first!.id])
     expect((await listBranches(pool, s.subscription))).toMatchObject({ places: 5, places_used: 4 })
     await addOne(s, 'Six')
@@ -133,16 +135,6 @@ suite('a customer fills the branch places of its agreement', () => {
     void renewed
     const invoice = (await pool.query("SELECT i.total_minor FROM invoices i JOIN orders o ON o.id=i.order_id WHERE o.subscription_id=$1 AND o.kind='renewal'", [s.subscription])).rows[0]
     expect(Number(invoice.total_minor)).toBe(sold.next_renewal.minor)
-  })
-
-  it('keeps the purchased number when sales adds a branch to places that were sold and hold none yet', async () => {
-    const s = await scenario(0)
-    await sell(s, 5)
-    const quote = await createBranchQuote(pool, s.customer, JSON.stringify({ add: [{ name: 'By sales' }] }))
-    expect(quote.requested_extra_branches).toBe(5)
-    expect(quote.due_now.minor).toBe(0)
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }, vendor)
-    expect(order.kind).toBe('branch_add')
   })
 
   it('delivers the places, not the plan ceiling, as the branch limit: at the sale, after a change, after a covered order and at renewal', async () => {
@@ -175,159 +167,167 @@ suite('a customer fills the branch places of its agreement', () => {
     const s = await scenario(2)
     for (const [i, name] of ['Slipped in', 'Slipped in too'].entries()) await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id) VALUES($1,$2,$3,$4,'extra','paid','active',$5)", [randomUUID(), s.subscription, s.tenant, name, 990 + i])
     // Four live branches for two places: each archive is allowed even while it leaves the tenant over, and an add is not.
-    await refused(quoteFor(s, { add: [{ name: 'More' }] }))
+    await refused(place(s, { add: [{ name: 'More' }] }))
     const [first, second] = await branchesOf(s)
-    const archive = (await quoteFor(s, { archive: [first!.id] })).data
+    const archive = await place(s, { archive: [first!.id] })
     expect(archive.due_now.minor).toBe(0)
-    await settle(s, (await place(s, archive)).order.id, [first!.id])
-    await settle(s, (await place(s, (await quoteFor(s, { archive: [second!.id] })).data)).order.id, [second!.id])
+    await settle(s, archive.id, [first!.id])
+    await settle(s, (await place(s, { archive: [second!.id] })).id, [second!.id])
     // Back at the places: a restore would pass them again.
-    await refused(quoteFor(s, { restore: [first!.id] }))
-  })
-
-  it('keeps the purchased number when sales archives, restores or adds, however many branches exist', async () => {
-    const s = await scenario(0)
-    await sell(s, 5)
-    await addOne(s, 'One'); await addOne(s, 'Two')
-    const [first] = await branchesOf(s)
-    const archive = await createBranchQuote(pool, s.customer, JSON.stringify({ archive: [first!.id] }))
-    expect(archive.requested_extra_branches).toBe(5)
-    expect(archive.due_now.minor).toBe(0)
-    const order = (await acceptQuote(pool, { quote_id: archive.id, expected_subscription_revision: archive.expected_subscription_revision, idempotency_key: randomUUID() }, vendor)).order
-    await settle(s, order.id, [first!.id])
-    expect((await appliedSnapshot(s)).extra_branch_count).toBe(5)
-    const restore = await createBranchQuote(pool, s.customer, JSON.stringify({ restore: [first!.id] }))
-    expect(restore.requested_extra_branches).toBe(5)
-    const add = await createBranchQuote(pool, s.customer, JSON.stringify({ add: [{ name: 'Three' }] }))
-    expect(add.requested_extra_branches).toBe(5)
+    await refused(place(s, { restore: [first!.id] }))
   })
 
   it('frees a place by archiving any branch and refills it by restoring, with nothing to pay', async () => {
     const s = await scenario(3)
     const [first] = await branchesOf(s)
-    const archive = (await quoteFor(s, { archive: [first!.id] })).data
-    const order = (await place(s, archive)).order
+    const order = await place(s, { archive: [first!.id] })
     expect(order).toMatchObject({ kind: 'branch_archive', payment_state: 'not_required' })
     await settle(s, order.id, [first!.id])
-    const restore = (await quoteFor(s, { restore: [first!.id] })).data
-    expect(restore.due_now.minor).toBe(0)
-    expect((await place(s, restore)).order).toMatchObject({ kind: 'branch_restore', payment_state: 'not_required' })
+    expect(await place(s, { restore: [first!.id] })).toMatchObject({ kind: 'branch_restore', payment_state: 'not_required', due_now: { minor: 0 } })
   })
 
   it('refuses a restore when every place is taken again', async () => {
     const s = await scenario(2)
     const [first] = await branchesOf(s)
-    await settle(s, (await place(s, (await quoteFor(s, { archive: [first!.id] })).data)).order.id, [first!.id])
+    await settle(s, (await place(s, { archive: [first!.id] })).id, [first!.id])
     await addOne(s, 'Took the place')
-    await refused(quoteFor(s, { restore: [first!.id] }))
+    await refused(place(s, { restore: [first!.id] }))
   })
 
   it('leaves a branch of another tenant out of reach', async () => {
     const mine = await scenario(2), other = await scenario(2)
     const [theirs] = await branchesOf(other)
-    await expect(quoteFor(mine, { archive: [theirs!.id] })).rejects.toMatchObject({ status: 404, code: 'branch_not_found' })
-    await expect(quoteFor(mine, { restore: [theirs!.id] })).rejects.toMatchObject({ status: 404, code: 'branch_not_found' })
+    await expect(place(mine, { archive: [theirs!.id] })).rejects.toMatchObject({ status: 404, code: 'branch_not_found' })
+    await expect(place(mine, { restore: [theirs!.id] })).rejects.toMatchObject({ status: 404, code: 'branch_not_found' })
   })
 
-  it('refuses an add quote that went stale because sales changed the subscription after it', async () => {
-    const s = await scenario(1)
-    const stale = (await quoteFor(s, { add: [{ name: 'Stale' }] })).data
-    const salesQuote = await createBranchQuote(pool, s.customer, JSON.stringify({ add: [{ name: 'By sales' }, { name: 'By sales 2' }] }))
-    await acceptQuote(pool, { quote_id: salesQuote.id, expected_subscription_revision: salesQuote.expected_subscription_revision, idempotency_key: randomUUID() }, vendor)
-    await expect(place(s, stale)).rejects.toMatchObject({ status: 409 })
-  })
-
-  it('refuses an archive quote and a restore quote that went stale before they are placed', async () => {
+  it('refuses a change read before sales changed the subscription, or before another change of its own', async () => {
     const s = await scenario(2)
     const [first, second] = await branchesOf(s)
-    const archive = (await quoteFor(s, { archive: [first!.id] })).data
-    // Another change is placed first: the revision moves, so the quote cannot be placed.
-    const other = (await place(s, (await quoteFor(s, { archive: [second!.id] })).data)).order
-    await settle(s, other.id, [second!.id])
-    await expect(place(s, archive)).rejects.toMatchObject({ status: 409 })
-    // A restore quoted while a place is free is stale once that place is taken.
-    const restore = (await quoteFor(s, { restore: [second!.id] })).data
-    await addOne(s, 'Took it')
-    await expect(place(s, restore)).rejects.toMatchObject({ status: 409 })
-    // The same, with the revision unchanged: the places are rechecked under the lock when the order reserves its rows.
-    const lastPlace = await scenario(1)
-    const adds = (await quoteFor(lastPlace, { add: [{ name: 'A' }] })).data
-    await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id) VALUES($1,$2,$3,'Slipped in','extra','free_extra','active',999)", [randomUUID(), lastPlace.subscription, lastPlace.tenant])
-    await refused(place(lastPlace, adds))
+    const read = await revisionOf(s)
+    await settle(s, (await place(s, { archive: [second!.id] })).id, [second!.id])
+    await expect(place(s, { archive: [first!.id] }, { expected_subscription_revision: read })).rejects.toMatchObject({ status: 409, code: 'revision_conflict' })
+    await expect(place(s, { restore: [second!.id] }, { expected_subscription_revision: read })).rejects.toMatchObject({ status: 409, code: 'revision_conflict' })
+    const beforeSale = await revisionOf(s)
+    await sell(s, 5)
+    await expect(place(s, { add: [{ name: 'Stale' }] }, { expected_subscription_revision: beforeSale })).rejects.toMatchObject({ status: 409, code: 'revision_conflict' })
   })
 
-  it('refuses at acceptance a paid branch quote that sales made, whoever asks to place it', async () => {
+  it('answers a repeated call with the same order, and refuses its key for another change', async () => {
     const s = await scenario(1)
-    const paid = await createBranchQuote(pool, s.customer, JSON.stringify({ add: [{ name: 'One' }, { name: 'Two' }] }))
-    expect(paid.due_now.minor).toBeGreaterThan(0)
-    await refused(place(s, paid))
-    expect((await pool.query("SELECT count(*)::int AS n FROM orders WHERE subscription_id=$1 AND kind='branch_add'", [s.subscription])).rows[0].n).toBe(0)
-    // The same quote placed by sales is not refused.
-    expect((await acceptQuote(pool, { quote_id: paid.id, expected_subscription_revision: paid.expected_subscription_revision, idempotency_key: randomUUID() }, vendor)).order.kind).toBe('branch_add')
+    const body = { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), add: [{ name: 'Once' }] }
+    const placed = await route(s, '/v1/customer/branches', body)
+    expect(placed).toMatchObject({ status: 201, data: { replay: false } })
+    expect(await route(s, '/v1/customer/branches', body)).toMatchObject({ status: 200, data: { replay: true, order: { id: placed.data.order.id } } })
+    await expect(route(s, '/v1/customer/branches', { ...body, add: [{ name: 'Twice' }] })).rejects.toMatchObject({ status: 409, code: 'idempotency_conflict' })
+    // While the first waits for its delivery, another change waits too.
+    await expect(place(s, { archive: [(await branchesOf(s))[0]!.id] })).rejects.toMatchObject({ status: 409, code: 'subscription_change_pending' })
+    expect((await branchesOf(s)).filter(b => b.name === 'Once')).toHaveLength(1)
+  })
+
+  it('answers a call resent on a newer revision with the first order, even when it took the last place', async () => {
+    const s = await scenario(1)
+    const call = async (body: object) => { const sent = { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), ...body }; return { sent, answer: await route(s, '/v1/customer/branches', sent) } }
+    const resent = async ({ sent, answer }: Awaited<ReturnType<typeof call>>) => {
+      const revision = await revisionOf(s)
+      expect(revision).toBeGreaterThan(sent.expected_subscription_revision)
+      expect(await route(s, '/v1/customer/branches', { ...sent, expected_subscription_revision: revision })).toMatchObject({ status: 200, data: { replay: true, order: { id: answer.data.order.id } } })
+    }
+    const added = await call({ add: [{ name: 'Last place' }] })
+    await resent(added)
+    await settle(s, added.answer.data.order.id)
+    await resent(added)
+    const [first] = await branchesOf(s)
+    const archived = await call({ archive: [first!.id] })
+    await resent(archived)
+    await settle(s, archived.answer.data.order.id, [first!.id])
+    const restored = await call({ restore: [first!.id] })
+    await resent(restored)
+    expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE customer_id=$1', [s.customer])).rows[0].n).toBe(4)
+  })
+
+  it('refuses a change once the paid period is over, and stores no charge', async () => {
+    const s = await scenario(1), before = await chargeCount(s)
+    const { period_end: end } = await appliedSnapshot(s), [first] = await branchesOf(s)
+    const change = async (body: object, day: string) => orderBranchChange(pool, s.principal, { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), ...body }, new Date(`${day}T09:00:00Z`))
+    const after = addCadence(end, monthly, 1)
+    for (const body of [{ add: [{ name: 'Late' }] }, { archive: [first!.id] }]) await expect(change(body, after)).rejects.toMatchObject({ status: 422, code: 'invalid_billing_period' })
+    expect(await chargeCount(s)).toBe(before)
+    expect((await change({ archive: [first!.id] }, end)).order.kind).toBe('branch_archive')
+  })
+
+  it.each([['manual_suspension=true', 'subscription_suspended'], ["state='suspended'", 'subscription_suspended'], ["state='cancelled'", 'subscription_cancelled'], ["cancel_requested_at=now(),cancel_requested_by='customer'", 'subscription_cancelling']])('answers with the state of the account (%s) before its period that is over', async (state, code) => {
+    const s = await scenario(1), { period_end: end } = await appliedSnapshot(s)
+    await pool.query(`UPDATE subscriptions SET ${state},revision=revision+1 WHERE id=$1`, [s.subscription])
+    await expect(orderBranchChange(pool, s.principal, { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), add: [{ name: 'Late' }] }, new Date(`${addCadence(end, monthly, 1)}T09:00:00Z`))).rejects.toMatchObject({ status: 409, code })
   })
 
   it('lets two concurrent adds for the last place pass only once', async () => {
     const s = await scenario(1)
-    const [a, b] = await Promise.all([quoteFor(s, { add: [{ name: 'A' }] }), quoteFor(s, { add: [{ name: 'B' }] })])
-    const results = await Promise.allSettled([place(s, a.data), place(s, b.data)])
+    const results = await Promise.allSettled([place(s, { add: [{ name: 'A' }] }), place(s, { add: [{ name: 'B' }] })])
     expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
     const lost = results.find(r => r.status === 'rejected') as PromiseRejectedResult
-    expect(lost.reason).toMatchObject({ status: 409 })
+    // The places are counted again under the lock, before the revision is compared.
+    expect(lost.reason).toMatchObject({ status: 403, code: 'self_change_disabled' })
     expect((await branchesOf(s)).filter(x => ['A', 'B'].includes(x.name))).toHaveLength(1)
+  })
+
+  it('takes the customer from the signed session, never from the body, and has no quote or order route', async () => {
+    const s = await scenario(1), other = await scenario(1)
+    const body = { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), add: [{ name: 'X' }] }
+    for (const named of [{ customer_id: other.customer }, { tenant_id: other.tenant }, { subscription_id: other.subscription }]) await expect(route(s, '/v1/customer/branches', { ...body, ...named })).rejects.toMatchObject({ code: expect.any(String) })
+    expect(await branchesOf(other)).toHaveLength(1)
+    for (const path of ['quotes', 'orders', 'branch-quotes']) await expect(route(s, `/v1/customer/${path}`, {}, ['subscription.manage', 'branches.manage'])).rejects.toMatchObject({ status: 404 })
   })
 
   it('still needs the branches capability, and has no route to start a trial', async () => {
     const s = await scenario(1)
-    await expect(route(s, '/v1/customer/branch-quotes', { add: [{ name: 'X' }] }, ['subscription.manage'])).rejects.toMatchObject({ status: 403 })
+    await expect(route(s, '/v1/customer/branches', { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), add: [{ name: 'X' }] }, ['subscription.manage'])).rejects.toMatchObject({ status: 403 })
     await expect(route(s, '/v1/customer/trial', { kind: 'new', plan_revision_id: plan.id }, ['subscription.manage'])).rejects.toMatchObject({ status: 404 })
   })
 
-  describe('the terms of the applied configuration', () => {
+  describe('what is applied', () => {
     const base = (price: number) => ({ reason: 'Saved terms', base_price: { cadence: monthly, amount: money(price) } })
-    const topup = (s: Scenario) => ({ kind: 'change' as const, plan_revision_id: plan.id, bundle_revision_ids: [] as string[], cadence: monthly, requested_extra_branches: 1, requested_users: 1, requested_storage_mb: 0, ai_topup_minor: 2500 })
-    const topupQuote = async (s: Scenario) => {
-      await pool.query("UPDATE ai_billing_settings SET topup_amounts_minor='{2500,5000}',topup_minimum_minor=2500,usd_rate=3.75")
-      const revision = (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].revision
-      return createQuoteForCustomer(pool, { customer_id: s.customer, topupOnly: true, pinTerms: true, request: { ...topup(s), expected_subscription_revision: revision } })
+    const topup = async (s: Scenario) => (await route(s, '/v1/customer/ai-topups', { amount_minor: 2500, expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID() }, ['subscription.manage'])).data.order
+    /** A branch and a top-up each renew at what is applied, and the branch keeps the terms it was sold on. */
+    async function keepsApplied(s: Scenario, terms: string | null) {
+      const recurring = s.firstQuote.next_renewal.minor
+      expect((await chargeOf(await topup(s))).recurring_total_minor).toBe(recurring)
+      await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE subscription_id=$1 AND kind='ai_topup'", [s.subscription])
+      const branch = await place(s, { add: [{ name: 'Pinned' }] })
+      expect(await chargeOf(branch)).toMatchObject({ total_minor: 0, recurring_total_minor: recurring })
+      await settle(s, branch.id)
+      expect(await appliedSnapshot(s)).toMatchObject({ terms_revision_id: terms, recurring_minor: recurring })
     }
-    it.each([['cheaper', 5000], ['dearer', 20000]])('keeps price, renewal and terms as applied when %s terms were saved and never placed (no terms applied)', async (_name, price) => {
+    it.each([['cheaper', 5000], ['dearer', 20000]])('keeps price, renewal and terms when %s terms were saved and never placed (no terms applied)', async (_name, price) => {
       const s = await scenario(1)
       await createCustomerTerms(pool, { ...base(price), customer_id: s.customer }, pricer)
-      const branch = (await quoteFor(s, { add: [{ name: 'Pinned' }] })).data
-      expect(branch.terms_revision_id).toBeNull()
-      expect(branch.due_now.minor).toBe(0)
-      expect(branch.next_renewal.minor).toBe(s.firstQuote.next_renewal.minor)
-      const top = await topupQuote(s)
-      expect(top.terms_revision_id).toBeNull()
-      expect(top.next_renewal.minor).toBe(s.firstQuote.next_renewal.minor)
+      await keepsApplied(s, null)
     })
-    it('lets a plain top-up through on a snapshot that still holds the plan ceiling as its branch limit, and still refuses a changed count', async () => {
-      const s = await scenario(1)
-      // An older snapshot delivered the plan's ceiling (8) where the places (2) are delivered now: the recompiled limit differs, the count does not.
-      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER subscription_revisions_guard')
-      try {
-        await pool.query(`UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{entitlement,features,branches.extra_limit}','8') WHERE id=(SELECT applied_revision_id FROM subscriptions WHERE id=$1)`, [s.subscription])
-      } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER subscription_revisions_guard') }
-      expect((await appliedSnapshot(s)).entitlement.features['branches.extra_limit']).toBe(8)
-      expect((await topupQuote(s)).lines.some(line => line.kind === 'ai_topup')).toBe(true)
-      await refused(createQuoteForCustomer(pool, { customer_id: s.customer, topupOnly: true, pinTerms: true, request: { ...topup(s), requested_extra_branches: 2, expected_subscription_revision: (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].revision } }))
-    })
-    it('keeps the terms applied when newer ones were saved, and refuses a quote that carries other terms at acceptance', async () => {
+    it('keeps the terms applied when newer ones were saved', async () => {
       const s = await scenario(1, base(8000))
       const applied = (await appliedSnapshot(s)).terms_revision_id
       expect(applied).toBeTruthy()
       await createCustomerTerms(pool, { ...base(3000), customer_id: s.customer }, pricer)
-      const branch = (await quoteFor(s, { add: [{ name: 'Pinned' }] })).data
-      expect(branch.terms_revision_id).toBe(applied)
-      expect(branch.next_renewal.minor).toBe(s.firstQuote.next_renewal.minor)
-      expect((await topupQuote(s)).terms_revision_id).toBe(applied)
-      // A top-up quote that names the newer terms (sales can; the customer cannot) is not the customer's to place.
-      const newer = await createCustomerTerms(pool, { ...base(2000), customer_id: s.customer }, pricer)
-      await pool.query("UPDATE ai_billing_settings SET topup_amounts_minor='{2500,5000}',topup_minimum_minor=2500,usd_rate=3.75")
-      const revision = (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].revision
-      const foreign = await createQuoteForCustomer(pool, { customer_id: s.customer, request: { ...topup(s), terms_revision_id: newer.id, expected_subscription_revision: revision } })
-      expect(foreign.terms_revision_id).toBe(newer.id)
-      await refused(place(s, foreign))
+      await keepsApplied(s, applied)
+    })
+    it('delivers the places over a snapshot that still holds the plan ceiling as its branch limit, and lets its top-up through', async () => {
+      const s = await scenario(1)
+      // An older snapshot delivered the plan's ceiling (8) where the places (2) are delivered now.
+      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER subscription_revisions_guard')
+      try {
+        await pool.query(`UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{entitlement,features,branches.extra_limit}','8') WHERE id=(SELECT applied_revision_id FROM subscriptions WHERE id=$1)`, [s.subscription])
+      } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER subscription_revisions_guard') }
+      const sold = (await appliedSnapshot(s)).entitlement
+      expect(sold.features['branches.extra_limit']).toBe(8)
+      const order = await topup(s)
+      expect(order).toMatchObject({ kind: 'ai_topup', payment_state: 'awaiting_payment' })
+      await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [order.id])
+      await addOne(s, 'One')
+      const delivered = (await appliedSnapshot(s)).entitlement
+      expect(delivered.features).toEqual({ ...sold.features, 'branches.extra_limit': 2 })
+      // The same entitlement a sale of these places compiles.
+      expect(delivered.digest).toBe(s.firstQuote.entitlement_digest)
     })
   })
 })

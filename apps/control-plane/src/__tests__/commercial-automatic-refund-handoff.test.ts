@@ -8,7 +8,7 @@ import { attention } from '../commercial/attention.js'
 import { getVendorInvoice } from '../commercial/invoices.js'
 import { PaymentError } from '../commercial/payment-adapter.js'
 import { processRefundOutbox, recordFulfillmentFailure, refundCreditNote } from '../commercial/settlements.js'
-import { setup, url } from './commercial-helpers.js'
+import { setup, url, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 suite('automatic refund that cannot finish is handed to the operator on PostgreSQL', () => {
@@ -23,10 +23,10 @@ suite('automatic refund that cannot finish is handed to the operator on PostgreS
     return transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Handoff test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', randomUUID()])
-      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,cancelled,automatic_refund,
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', await seedCharge(c, sub)])
+      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,cancelled,automatic_refund,
         idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'change',$4,$5,'refund_pending','not_started',true,true,$6,'fixture',11500,'SAR',2)`,
-      [order, customer, sub, randomUUID(), revision, randomUUID()])
+      [order, customer, sub, await seedCharge(c, sub), revision, randomUUID()])
       await c.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
         VALUES($1,$2,$3,$4,'change',$5,'SAR',2,10000,1500,11500,'2026-01-01','2026-02-01',now())`, [invoice, customer, sub, order, options.undelivered || options.vendorNote ? 'paid' : 'void'])
       await c.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,succeeded_at,kind)

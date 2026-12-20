@@ -1,31 +1,34 @@
 <script setup lang="ts">
-import { branchRefusalKey, changeRequestTo, refusalCode, safeIdemAction, branchRoom } from '@/utils/subscription'
+import { branchChangeAction, branchRefusalKey, changeRequestTo, refusalCode, branchRoom } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('branches.manage'))
-// Adding a branch to a free place of the agreement is one step: the quote owes nothing and is placed at once. The root company's manager places it
+// Adding a branch to a free place of the agreement is one step: it owes nothing and is placed at once. The root company's manager places it
 // (owner decision 2026-11-29); what would change what is paid is asked of the sales team instead.
 const canAdd = computed(() => allowed.value && can('subscription.manage'))
 const { data: sub, error, pending, refresh } = await useAsyncData('subscription:branch-new', async () => ({ subscription: await api.subscription(), branches: await api.branches() }), { immediate: allowed.value })
 const room = computed(() => (sub.value ? branchRoom(sub.value.branches) : 0))
 const names = ref<string[]>(['']); const busy = ref(false); const failure = ref<unknown>(null); const placed = ref(false)
 const failureCode = computed(() => refusalCode(failure.value))
-const needsSales = computed(() => failureCode.value === 'self_change_disabled' || failureCode.value === 'branch_limit_exceeded')
+const needsSales = computed(() => failureCode.value === 'self_change_disabled')
 const dirty = computed(() => !placed.value && names.value.some(n => n.trim()))
 const clean = computed(() => names.value.map(n => n.trim()).filter(Boolean))
 const failureMessage = computed(() => t(needsSales.value ? 'subscription.branches.refusals.self_change_disabled' : branchRefusalKey(failureCode.value)))
 async function create() {
-  const current = sub.value
-  if (!hydrated.value || !canAdd.value || busy.value || !clean.value.length || clean.value.length > room.value || !current) return
+  if (!hydrated.value || !canAdd.value || busy.value || !clean.value.length || clean.value.length > room.value || !sub.value) return
   busy.value = true; failure.value = null
+  const action = branchChangeAction('add', clean.value.join('|'), sub.value.subscription.revision)
   try {
-    const quote = await api.branchQuote({ subscription_id: current.subscription.id, expected_subscription_revision: current.subscription.revision, add: clean.value.map(name => ({ name })), archive: [] })
-    const action = safeIdemAction('branch', current.subscription.id, current.subscription.revision, clean.value.join('|'))
-    const { order } = await api.accept(action, { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision })
+    const { revision } = await api.subscription()
+    const { order } = await api.changeBranches(action, { expected_subscription_revision: revision, add: clean.value.map(name => ({ name })) })
     placed.value = true
     api.done(action)
     await navigateTo({ path: '/subscription/status', query: { order: order.id } })
-  } catch (cause) { failure.value = cause } finally { busy.value = false }
+  } catch (cause) {
+    failure.value = cause
+    // The same key met a different body: the next try starts a new change.
+    if (refusalCode(cause) === 'idempotency_conflict') api.done(action)
+  } finally { busy.value = false }
 }
 definePageMeta({ middleware: 'customer-commercial' })
 </script>

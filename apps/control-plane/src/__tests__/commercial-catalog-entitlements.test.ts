@@ -235,7 +235,7 @@ suite('catalog entitlement follow', () => {
     expect(logged.some(line => line.includes('commercial_entitlement_recompile_fallback'))).toBe(true)
     expect(renewal!.order.target_revision_id).toBe(applied.applied_revision_id)
     expect(renewal!.order.due_now.minor).toBe(bought.quote.next_renewal.minor)
-    const quote = (await pool.query('SELECT payload FROM commercial_quotes WHERE id=$1', [renewal!.order.quote_id])).rows[0].payload
+    const quote = (await pool.query('SELECT payload FROM commercial_quotes WHERE id=$1', [renewal!.order.charge_id])).rows[0].payload
     expect(quote.entitlement_digest).toBe(applied.snapshot.entitlement.digest)
     expect((await appliedOf(bought.id)).snapshot.entitlement.digest).toBe(applied.snapshot.entitlement.digest)
     expect(await incompatibilities()).toBe(recorded + 1)

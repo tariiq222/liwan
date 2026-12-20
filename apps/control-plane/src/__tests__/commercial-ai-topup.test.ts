@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { riyadhDate, type Principal } from '@liwan/commercial-contracts'
+import { addCadence, riyadhDate, type Principal } from '@liwan/commercial-contracts'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
@@ -11,7 +11,8 @@ import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { applyReceipt, failFulfillment, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { generateRenewals } from '../commercial/renewals.js'
-import { customerCatalog } from '../commercial/customer-http.js'
+import { aiTopupCatalog } from '../commercial/ai-billing-settings.js'
+import { orderTopup } from '../commercial/covered-orders.js'
 import { deliveredEntitlement, grantedUnits, markTopupRefunded, processAiPushes } from '../commercial/ai-ledger.js'
 import { processRefundOutbox, requestInvoiceRefund } from '../commercial/settlements.js'
 import { extendTrial } from '../commercial/trial.js'
@@ -156,7 +157,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     await pay(id, first.id); await apply(first.id)
     const sub = (await pool.query('SELECT id,revision FROM subscriptions WHERE customer_id=$1', [id])).rows[0]
     const second = (await order(id, { ...newRequest(free, 5000), kind: 'change', subscription_id: sub.id, expected_subscription_revision: sub.revision })).order
-    expect(second.kind).toBe('change')
+    expect(second.kind).toBe('ai_topup')
     await pay(id, second.id)
     expect(await grantedUnits(pool, id)).toBe(666_666 + 1_333_333)
     const job = await apply(second.id)
@@ -168,32 +169,79 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     expect(redelivered.digest).toBe(applied.entitlement.digest)
   })
 
-  describe('the tenant route (topupOnly): the applied configuration plus a top-up, nothing else', () => {
+  describe('the tenant route: an amount the vendor offers, on the applied configuration, and nothing else', () => {
     async function subscribed(plan = paid) {
       const id = await customer()
       const o = (await order(id, newRequest(plan))).order
       await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [o.id])
       await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [o.id])
       await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at='2099-01-01',revision=revision+1 WHERE customer_id=$1", [id])
-      const sub = (await pool.query('SELECT id,revision FROM subscriptions WHERE customer_id=$1', [id])).rows[0]
-      const change = (over: Record<string, unknown> = {}) => ({ ...newRequest(plan, 5000), kind: 'change' as const, subscription_id: sub.id, expected_subscription_revision: sub.revision, ...over })
-      return { id, change }
+      const sub = (await pool.query('SELECT * FROM subscriptions WHERE customer_id=$1', [id])).rows[0]
+      const principal = { actor_id: '9', kind: 'customer', customer_id: id, tenant_id: sub.tenant_id, capabilities: ['subscription.manage'] } as unknown as Principal
+      const topup = (over: object = {}, now?: Date) => orderTopup(pool, principal, { amount_minor: 5000, expected_subscription_revision: sub.revision, idempotency_key: randomUUID(), ...over }, now)
+      return { id, sub, topup }
     }
-    const tenantQuote = (customer_id: string, request: unknown) => createQuoteForCustomer(pool, { customer_id, request, topupOnly: true })
-    it('quotes a top-up on the configuration the subscription already runs', async () => {
-      const { id, change } = await subscribed()
-      const quote = await tenantQuote(id, change())
-      expect(quote.lines.filter(l => l.kind === 'ai_topup')).toHaveLength(1)
-      expect(quote.due_now.minor).toBe(5000)
+    it('places one order and its invoice for the balance alone, and leaves the subscription as it was', async () => {
+      const { id, sub, topup } = await subscribed()
+      const key = randomUUID()
+      const { order: o, replay } = await topup({ idempotency_key: key })
+      expect(replay).toBe(false)
+      expect(o).toMatchObject({ kind: 'ai_topup', payment_state: 'awaiting_payment', due_now: money(5000), target_revision_id: sub.applied_revision_id })
+      expect((await pool.query('SELECT l.kind,l.description,l.amount_minor FROM invoices i JOIN invoice_lines l ON l.invoice_id=i.id WHERE i.order_id=$1', [o.id])).rows).toEqual([{ kind: 'ai_topup', description: 'AI balance top-up', amount_minor: '5000' }])
+      expect((await pool.query('SELECT * FROM subscriptions WHERE id=$1', [sub.id])).rows[0]).toEqual(sub)
+      expect(await topup({ idempotency_key: key })).toMatchObject({ replay: true, order: { id: o.id } })
+      await pay(id, o.id)
+      expect(await grantedUnits(pool, id)).toBe(1_333_333)
+    })
+    it('answers a call resent on a newer revision with the first order, and refuses its key for another amount', async () => {
+      const { id, sub, topup } = await subscribed()
+      const key = randomUUID(), { order: o } = await topup({ idempotency_key: key })
+      await pool.query("UPDATE subscriptions SET renewal_at='2099-02-01',revision=revision+1 WHERE id=$1", [sub.id])
+      expect(await topup({ idempotency_key: key, expected_subscription_revision: sub.revision + 1 })).toMatchObject({ replay: true, order: { id: o.id } })
+      await expect(topup({ idempotency_key: key, amount_minor: 2500 })).rejects.toMatchObject({ status: 409, code: 'idempotency_conflict' })
+      expect((await pool.query("SELECT count(*)::int AS n FROM orders WHERE customer_id=$1 AND kind='ai_topup'", [id])).rows[0].n).toBe(1)
+    })
+    it('is refused once the paid period is over, before any charge, order or invoice', async () => {
+      const { id, sub, topup } = await subscribed()
+      const stored = async () => (await pool.query(`SELECT (SELECT count(*)::int FROM charges WHERE customer_id=$1) AS charges,(SELECT count(*)::int FROM orders WHERE customer_id=$1) AS orders,
+        (SELECT count(*)::int FROM invoices WHERE customer_id=$1) AS invoices`, [id])).rows[0]
+      const before = await stored()
+      const { period_end: end } = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [sub.applied_revision_id])).rows[0].snapshot
+      const at = (day: string) => new Date(`${day}T09:00:00Z`)
+      await expect(topup({}, at(addCadence(end, monthly, 1)))).rejects.toMatchObject({ status: 422, code: 'invalid_billing_period' })
+      expect(await stored()).toEqual(before)
+      expect((await topup({}, at(end))).order.kind).toBe('ai_topup')
+    })
+    it.each([['manual_suspension=true', 'subscription_suspended'], ["state='suspended'", 'subscription_suspended'], ["state='cancelled'", 'subscription_cancelled'], ["cancel_requested_at=now(),cancel_requested_by='customer'", 'subscription_cancelling']])('answers with the state of the account (%s) before its period that is over', async (state, code) => {
+      const { sub, topup } = await subscribed()
+      const { period_end: end } = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [sub.applied_revision_id])).rows[0].snapshot
+      await pool.query(`UPDATE subscriptions SET ${state},revision=revision+1 WHERE id=$1`, [sub.id])
+      await expect(topup({ expected_subscription_revision: sub.revision + 1 }, new Date(`${addCadence(end, monthly, 1)}T09:00:00Z`))).rejects.toMatchObject({ status: 409, code })
+    })
+    it('names the line and its period as a vendor top-up does', async () => {
+      const lineOf = async (order_id: string) => (await pool.query('SELECT l.key,l.kind,l.timing,l.description,l.quantity,l.unit_minor,l.amount_minor,l.period_start,l.period_end FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id WHERE i.order_id=$1', [order_id])).rows
+      const own = await subscribed(), sold = await subscribed()
+      const { order: mine } = await own.topup()
+      const { order: theirs } = await order(sold.id, { ...newRequest(paid, 5000), kind: 'change', subscription_id: sold.sub.id, expected_subscription_revision: sold.sub.revision })
+      expect(theirs.kind).toBe('ai_topup')
+      expect(await lineOf(mine.id)).toEqual((await lineOf(theirs.id)).filter((line: any) => line.kind === 'ai_topup'))
     })
     it.each([
-      ['no top-up', { ai_topup_minor: undefined }], ['more users', { requested_users: 4 }], ['fewer users', { requested_users: 2 }], ['more storage', { requested_storage_mb: 30720 }],
-      ['a branch', { requested_extra_branches: 1 }], ['another plan', { plan: 'free' }], ['a new subscription', { kind: 'new' }],
-    ])('refuses %s with 403 self_change_disabled', async (_name, over) => {
-      const { id, change } = await subscribed()
-      const { plan, ...fields } = over as Record<string, unknown>
-      await expect(tenantQuote(id, change({ ...fields, ...(plan ? { plan_revision_id: free.id } : {}) }))).rejects.toMatchObject({ code: 'self_change_disabled', status: 403 })
-      expect((await pool.query('SELECT count(*)::int AS n FROM commercial_quotes WHERE customer_id=$1', [id])).rows[0].n).toBe(1)
+      ['an amount nobody offers', { amount_minor: 3000 }, { status: 422, code: 'ai_topup_amount_not_offered' }],
+      ['a revision that moved', { expected_subscription_revision: 0 }, { status: 409, code: 'revision_conflict' }],
+    ])('refuses %s and stores nothing', async (_name, over, refusal) => {
+      const { id, topup } = await subscribed()
+      await expect(topup(over)).rejects.toMatchObject(refusal)
+      expect((await pool.query('SELECT count(*)::int AS n FROM charges WHERE customer_id=$1', [id])).rows[0].n).toBe(1)
+    })
+    it.each([['users', { requested_users: 4 }], ['a plan', { plan_revision_id: randomUUID() }], ['a customer', { customer_id: randomUUID() }]])('takes no %s in the body', async (_name, over) => {
+      const { topup } = await subscribed()
+      await expect(topup(over)).rejects.toMatchObject({ name: 'ZodError' })
+    })
+    it('refuses a customer with nothing applied', async () => {
+      const id = await customer()
+      const principal = { actor_id: '9', kind: 'customer', customer_id: id, tenant_id: null, capabilities: ['subscription.manage'] } as unknown as Principal
+      await expect(orderTopup(pool, principal, { amount_minor: 5000, expected_subscription_revision: 0, idempotency_key: randomUUID() })).rejects.toMatchObject({ status: 409, code: 'subscription_required' })
     })
   })
 
@@ -497,7 +545,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     expect(stale.job_id).toBeTruthy()
   })
 
-  describe('vendor settings and the customer catalog', () => {
+  describe('vendor settings and the customer offer', () => {
     const settings = (method: string, body?: unknown, c = caps) => routesB(pool, { method, pathname: '/v1/commercial/ai-billing-settings', raw: body === undefined ? '' : JSON.stringify(body), issuer: 't', actor: 7, capabilities: c, stepUpFresh: true },
       new URL('http://localhost/v1/commercial/ai-billing-settings'))
     it('reads, updates with an audit row, and rejects invalid merges', async () => {
@@ -511,9 +559,8 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       await expect(settings('PATCH', { usd_rate: '3.7' })).rejects.toMatchObject({ code: 'invalid' })
       await expect(settings('PATCH', { usd_rate: '3.7', reason: 'No grant' }, ['vendor.read'] as any)).rejects.toMatchObject({ code: 'forbidden', status: 403 })
     })
-    it('the customer catalog carries the offer, the minimum and the rate', async () => {
-      const id = await customer()
-      expect((await customerCatalog(pool, id)).ai_topup).toEqual({ currency: 'SAR', exponent: 2, amounts_minor: [2500, 5000, 10000, 25000, 50000], minimum_minor: 2500, usd_rate: '3.750000' })
+    it('the customer offer carries the amounts, the minimum and the rate', async () => {
+      expect(await aiTopupCatalog(pool)).toEqual({ currency: 'SAR', exponent: 2, amounts_minor: [2500, 5000, 10000, 25000, 50000], minimum_minor: 2500, usd_rate: '3.750000' })
     })
   })
 

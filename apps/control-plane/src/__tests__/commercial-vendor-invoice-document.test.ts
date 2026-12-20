@@ -7,7 +7,7 @@ import { getCustomerInvoice, issueInvoiceFromCharge } from '../commercial/invoic
 import { chargeOfQuote } from '../commercial/stored-charge.js'
 import { setBillingSettings } from '../commercial/billing-settings.js'
 import { routesB } from '../commercial/routes-b.js'
-import { url } from './commercial-helpers.js'
+import { url, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const m = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
@@ -23,9 +23,9 @@ suite('GET /invoices/:id/document: the vendor reads what the customer prints', (
     const customer = randomUUID(), sub = randomUUID(), order = randomUUID(), quote = randomUUID(), rid = randomUUID()
     await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, name])
     await pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-    await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,'{}',$3)", [rid, sub, quote])
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'d',10000,'SAR',2)`, [order, customer, sub, quote, rid, randomUUID()])
+    await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,'{}',$3)", [rid, sub, await seedCharge(pool, sub, quote)])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'d',10000,'SAR',2)`, [order, customer, sub, await seedCharge(pool, sub, quote), rid, randomUUID()])
     const quoted: any = { effective_date: '2026-01-01', next_renewal_at: '2026-02-01', due_now: m(10000), next_renewal: m(10000),
       lines: [{ key: 'base', kind: 'base', timing: 'now', description: 'Base', quantity: 1, amount: m(10000), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: rid }] }
     const client = await pool.connect()

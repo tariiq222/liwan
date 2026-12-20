@@ -7,7 +7,7 @@ import { onRenewalPaid } from '../commercial/renewals.js'
 import { resumeSubscription, suspendSubscription, syncTenantStatus } from '../commercial/suspension.js'
 import { attention } from '../commercial/attention.js'
 import { sharedRuntimeBusy } from '../commercial/scheduler.js'
-import { setup, url } from './commercial-helpers.js'
+import { setup, url, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 suite('subscription suspension reaches the tenant', () => {
@@ -138,9 +138,9 @@ suite('subscription suspension reaches the tenant', () => {
       const s = await subscription('past_due')
       await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
       const order = randomUUID(), revision = randomUUID(), quote = randomUUID()
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, s.id, '{}', quote])
-      await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-        VALUES($1,$2,$3,'renewal',$4,$5,'paid','queued',$6,'fixture',100,'SAR',2)`, [order, s.customer, s.id, quote, revision, randomUUID()])
+      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, s.id, '{}', await seedCharge(pool, s.id, quote)])
+      await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        VALUES($1,$2,$3,'renewal',$4,$5,'paid','queued',$6,'fixture',100,'SAR',2)`, [order, s.customer, s.id, await seedCharge(pool, s.id, quote), revision, randomUUID()])
       await pool.query("INSERT INTO renewals(id,subscription_id,order_id,period_start,period_end) VALUES($1,$2,$3,'2026-10-01','2026-11-01')", [randomUUID(), s.id, order])
       const client = await pool.connect()
       try { await onRenewalPaid(client, order) } finally { client.release() }
@@ -187,9 +187,9 @@ suite('subscription suspension reaches the tenant', () => {
       expect(await syncTenantStatus(pool, { runner })).toEqual({ pushed: [s.id], failed: [] })
       expect(runner).toHaveBeenLastCalledWith({ tenant_id: s.tenantId, status: 'suspended', suspension_reason: 'non_payment' })
       const order = randomUUID(), revision = randomUUID(), quote = randomUUID()
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, s.id, '{}', quote])
-      await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-        VALUES($1,$2,$3,'renewal',$4,$5,'paid','queued',$6,'fixture',100,'SAR',2)`, [order, s.customer, s.id, quote, revision, randomUUID()])
+      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, s.id, '{}', await seedCharge(pool, s.id, quote)])
+      await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        VALUES($1,$2,$3,'renewal',$4,$5,'paid','queued',$6,'fixture',100,'SAR',2)`, [order, s.customer, s.id, await seedCharge(pool, s.id, quote), revision, randomUUID()])
       await pool.query("INSERT INTO renewals(id,subscription_id,order_id,period_start,period_end) VALUES($1,$2,$3,'2026-10-01','2026-11-01')", [randomUUID(), s.id, order])
       const client = await pool.connect()
       try { await onRenewalPaid(client, order) } finally { client.release() }

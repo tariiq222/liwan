@@ -140,4 +140,29 @@ describe('useSubscriptionApi', () => {
     expect(transport).toHaveBeenCalledTimes(1)
     expect(bootstrap).not.toHaveBeenCalled()
   })
+  it('changes the branches and orders an AI top-up on the direct routes, each with its own key and the write token', async () => {
+    const order = { id: 'order-1' }
+    const transport = vi.fn(async (_path: string, _init: Headers & { method?: string; body?: Record<string, unknown> }) => ({ order, replay: false }) as unknown)
+    browserCookies('__Host-liwan_csrf=csrf-token')
+    vi.stubGlobal('useRequestFetch', () => transport)
+    const api = useSubscriptionApi()
+    expect(await api.changeBranches('branch-archive:k', { expected_subscription_revision: 4, archive: ['b-1'] })).toEqual({ order, replay: false })
+    expect(await api.orderAiTopup('ai-topup:k', { amount_minor: 5000, expected_subscription_revision: 4 })).toEqual({ order, replay: false })
+    const [[branchPath, branchInit], [topupPath, topupInit]] = transport.mock.calls as [[string, any], [string, any]]
+    expect([branchPath, branchInit.method, branchInit.headers]).toEqual(['/api/commercial/v1/branches', 'POST', { 'x-liwan-csrf': 'csrf-token' }])
+    expect(branchInit.body).toEqual({ expected_subscription_revision: 4, archive: ['b-1'], idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    expect([topupPath, topupInit.method]).toEqual(['/api/commercial/v1/ai-topups', 'POST'])
+    expect(topupInit.body).toEqual({ amount_minor: 5000, expected_subscription_revision: 4, idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    // No quote, catalog or accept call is left on the client.
+    expect(api).not.toHaveProperty('branchQuote'); expect(api).not.toHaveProperty('accept'); expect(api).not.toHaveProperty('catalog')
+  })
+  it('reads the offered top-up amounts and accepts only the contract answer', async () => {
+    const catalog = { currency: 'SAR', exponent: 2, amounts_minor: [5000, 10000], minimum_minor: 5000, usd_rate: '3.75' }
+    const transport = vi.fn(async (_path: string, _init?: Headers): Promise<unknown> => catalog)
+    vi.stubGlobal('useRequestFetch', () => transport)
+    expect(await useSubscriptionApi().aiTopupCatalog()).toEqual(catalog)
+    expect(transport.mock.calls[0]![0]).toBe('/api/commercial/v1/ai-topups')
+    transport.mockResolvedValueOnce({ ...catalog, price_per_unit: 1 })
+    await expect(useSubscriptionApi().aiTopupCatalog()).rejects.toThrow()
+  })
 })

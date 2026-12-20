@@ -4,7 +4,6 @@ import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
 import { billingSettings } from './billing-settings.js'
-import { owesAtRenewal } from './quote-sources.js'
 import { storedRecurring } from './stored-charge.js'
 import { collectsFirstPeriodSql } from './first-period.js'
 import { CARD_EXPIRY_NOTICE_DAYS, RENEWAL_NOTICE_DAYS, SUSPENSION_NOTICE_DAYS, chargeDueOn } from './notice-timings.js'
@@ -50,12 +49,12 @@ const reached = (thresholds: readonly number[], daysLeft: number) => thresholds.
 export async function queueScheduledBillingNotices(pool: Pool, now: Date): Promise<number> {
   const today = riyadhDate(now)
   let queued = 0
-  const upcoming = (await pool.query(`SELECT s.id,s.renewal_at::text AS renewal_on,sr.snapshot->'pricing' AS pricing,sr.snapshot->'cadence' AS cadence
+  const upcoming = (await pool.query(`SELECT s.id,s.renewal_at::text AS renewal_on,sr.snapshot->'recurring_minor' AS recurring_minor,sr.snapshot->'cadence' AS cadence
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
     WHERE s.state='active' AND NOT s.manual_suspension AND s.renewal_at IS NOT NULL AND s.renewal_at <= $1::date + $2::int
     AND s.cancel_requested_at IS NULL ORDER BY s.id`, [today, Math.max(...RENEWAL_NOTICE_DAYS)])).rows
   for (const row of upcoming) {
-    if (!owesAtRenewal(row.pricing)) continue
+    if (!(row.recurring_minor > 0)) continue
     const daysLeft = daysBetween(today, row.renewal_on)
     if (daysLeft < 1) continue
     const cadenceDays = daysBetween(row.renewal_on, addCadence(row.renewal_on, row.cadence as Cadence, 1))
@@ -238,12 +237,12 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
 const graceHeldSql = (subscriptionId: string) => `(SELECT COALESCE(bool_and(${invoiceHeldSql('gi.id')}),false) FROM invoices gi WHERE gi.subscription_id=${subscriptionId} AND gi.status='issued' AND ${invoiceDueSql('gi')} < now() AND NOT ${topupInvoiceSql('gi.id')})`
 
 type Context = { customer_id: string; customer_name: string; invoice: { number: string | null; period_start: string; period_end: string; subtotal_minor: string; tax_minor: string; total_minor: string; currency: string; exponent: number } | null; admin_login: string | null; state: string; manual_suspension: boolean; renewal_on: string | null; grace_ends_at: Date | null
-  pricing: any; auto_suspend: boolean; auto_renew_allowed: boolean; held: boolean; topup: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null; invoice_stops_at: Date | null; transfer_rejected: boolean
+  recurring_minor: number | null; auto_suspend: boolean; auto_renew_allowed: boolean; held: boolean; topup: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null; invoice_stops_at: Date | null; transfer_rejected: boolean
   saved_attempts: number; auto_renew: boolean; charges_invoice: boolean; renewal_amount: Money | null
   card_id: string | null; card_provider: string | null; card_mode: string | null; card_brand: string | null; card_last_four: string | null; card_exp_month: number | null; card_exp_year: number | null }
 
 async function contextOf(pool: Pool, payload: Payload): Promise<Context | undefined> {
-  const row = (await pool.query(`SELECT c.id AS customer_id,c.name AS customer_name,c.admin_login,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,sr.snapshot->'pricing' AS pricing,
+  const row = (await pool.query(`SELECT c.id AS customer_id,c.name AS customer_name,c.admin_login,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,sr.snapshot->'recurring_minor' AS recurring_minor,
       b.auto_suspend,b.auto_renew_allowed,CASE WHEN $2::uuid IS NULL THEN ${graceHeldSql('s.id')} ELSE ${invoiceHeldSql('$2::uuid')} END AS held,
       ${topupInvoiceSql('$2::uuid')} AS topup,(SELECT i.status FROM invoices i WHERE i.id=$2::uuid) AS invoice_status,(SELECT i.created_at FROM invoices i WHERE i.id=$2::uuid) AS invoice_issued_at,
       (SELECT ${invoiceDueSql('i')} FROM invoices i WHERE i.id=$2::uuid) AS invoice_due_at,
@@ -252,7 +251,7 @@ async function contextOf(pool: Pool, payload: Payload): Promise<Context | undefi
         'tax_minor',i.tax_minor,'total_minor',i.total_minor,'currency',i.currency,'exponent',i.exponent) FROM invoices i WHERE i.id=$2::uuid) AS invoice,
       (SELECT count(*)::int FROM payment_attempts a JOIN invoices i ON i.order_id=a.order_id WHERE i.id=$2::uuid AND a.kind='saved_card') AS saved_attempts,s.auto_renew_enabled AS auto_renew,
       EXISTS (SELECT 1 FROM renewals r WHERE r.invoice_id=$2::uuid AND NOT ${collectsFirstPeriodSql('r.order_id')}) AS charges_invoice,
-      sr.snapshot->>'quote_id' AS charge_id,
+      sr.charge_id,
       m.id AS card_id,m.provider AS card_provider,m.mode AS card_mode,m.brand AS card_brand,m.last_four AS card_last_four,m.exp_month AS card_exp_month,m.exp_year AS card_exp_year
     FROM subscriptions s JOIN customers c ON c.id=s.customer_id LEFT JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
     LEFT JOIN payment_methods m ON m.customer_id=s.customer_id AND m.is_default AND m.status='active' CROSS JOIN billing_settings b WHERE s.id=$1`, [payload.subscription_id, payload.invoice_id ?? null])).rows[0]
@@ -313,7 +312,7 @@ function stillTrue(payload: Payload, ctx: Context, today: string): boolean {
     case 'overdue': return ctx.state === 'past_due' && !ctx.held && !ctx.manual_suspension && ctx.invoice_status === 'issued'
     case 'suspension_warning': return ctx.state === 'past_due' && !ctx.held && !ctx.manual_suspension && ctx.auto_suspend && !!ctx.grace_ends_at
       && riyadhDate(ctx.grace_ends_at) === payload.grace_ends_on && daysBetween(today, payload.grace_ends_on!) >= 1
-    case 'renewal_upcoming': return ctx.state === 'active' && !ctx.manual_suspension && owesAtRenewal(ctx.pricing)
+    case 'renewal_upcoming': return ctx.state === 'active' && !ctx.manual_suspension && (ctx.recurring_minor ?? 0) > 0
       && ctx.renewal_on === payload.renewal_on && daysBetween(today, payload.renewal_on!) >= 1
     case 'price_changed': return ctx.state !== 'cancelled' && ctx.invoice_status !== 'void'
   }

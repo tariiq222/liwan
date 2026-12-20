@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, client, money, monthly } from './commercial-helpers.js'
+import { seedCharge, url, client, money, monthly } from './commercial-helpers.js'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { migrate } from '../db.js'
@@ -653,8 +653,8 @@ suite('the 14-day refund window (W7)', () => {
   it('a top-up paid before the subscription never takes its first payment, in either reading of the rule', async () => {
     const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false, 'bank_transfer')
     const order = randomUUID(), invoice = randomUUID(), attempt = randomUUID()
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      SELECT $1,customer_id,subscription_id,'change',gen_random_uuid(),target_revision_id,'paid','applied',now(),$2,'d',5000,currency,exponent FROM orders WHERE id=$3`, [order, `k-${order}`, paid.order.id])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      SELECT $1,customer_id,subscription_id,'ai_topup',$4,target_revision_id,'paid','applied',now(),$2,'d',5000,currency,exponent FROM orders WHERE id=$3`, [order, `k-${order}`, paid.order.id, await seedCharge(pool, paid.order.subscription_id)])
     await pool.query(`INSERT INTO invoices(id,number,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end)
       SELECT $1,'INV-TOPUP',customer_id,subscription_id,$2,'change','issued',currency,exponent,5000,0,5000,current_date,current_date+30 FROM invoices WHERE id=$3`, [invoice, order, paid.invoice.id])
     await pool.query(`INSERT INTO invoice_lines(id,invoice_id,position,key,kind,timing,description,quantity,unit_minor,amount_minor,currency,exponent,period_start,period_end,source_revision_id)
@@ -681,9 +681,9 @@ suite('the 14-day refund window (W7)', () => {
     // refundable — the owner's rule is first payment only.
     const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false)
     const laterOrder = randomUUID()
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      SELECT $1,customer_id,subscription_id,'renewal',gen_random_uuid(),target_revision_id,'paid','applied',now()+interval '30 days',$2,'d',$3,currency,exponent FROM orders WHERE id=(SELECT order_id FROM invoices WHERE id=$4)`,
-      [laterOrder, `k-${laterOrder}`, paid.invoice.total_minor, paid.invoice.id])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      SELECT $1,customer_id,subscription_id,'renewal',$5,target_revision_id,'paid','applied',now()+interval '30 days',$2,'d',$3,currency,exponent FROM orders WHERE id=(SELECT order_id FROM invoices WHERE id=$4)`,
+      [laterOrder, `k-${laterOrder}`, paid.invoice.total_minor, paid.invoice.id, await seedCharge(pool, paid.order.subscription_id)])
     const laterInvoice = randomUUID()
     await pool.query(`INSERT INTO invoices(id,number,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,paid_at,issued_at)
       SELECT $1,'INV-R',customer_id,subscription_id,$2,'renewal','paid',currency,exponent,subtotal_minor,0,total_minor,current_date,current_date+30,now(),now() FROM invoices WHERE id=$3`,

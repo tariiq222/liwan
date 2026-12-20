@@ -150,9 +150,9 @@ export type TopupRecord = 'none' | 'recorded' | 'over_cap'
  * rate the charge showed. The customer row is locked so two payments cannot both pass the cap check. An order that
  * would take the lifetime total over the cap is not recorded: the caller sends it down the failed-fulfilment path.
  */
-export async function recordPaidTopup(client: PoolClient, order: { id: string; customer_id: string; quote_id: string }): Promise<TopupRecord> {
-  const charge = await storedCharge(client, order.quote_id), line = charge?.lines.find(l => l.kind === 'ai_topup')
-  if (!charge || !line?.ai_topup) return 'none'
+export async function recordPaidTopup(client: PoolClient, order: { id: string; customer_id: string; charge_id: string }): Promise<TopupRecord> {
+  const charge = await storedCharge(client, order.charge_id), line = charge.lines.find(l => l.kind === 'ai_topup')
+  if (!line?.ai_topup) return 'none'
   await client.query('SELECT id FROM customers WHERE id=$1 FOR UPDATE', [order.customer_id])
   if ((await client.query('SELECT 1 FROM ai_topups WHERE order_id=$1', [order.id])).rowCount) return 'recorded'
   if (await grantedUnits(client, order.customer_id) + line.ai_topup.units > AI_UNITS_MAX) return 'over_cap'

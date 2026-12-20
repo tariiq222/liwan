@@ -197,13 +197,39 @@ export function transferClaimState(claim: BankTransferClaimLike | null | undefin
   return { stage: 'awaiting' as const, since: day(claim.claimed_at), valueDate: day(`${claim.value_date}T12:00:00+03:00`), reference: claim.sender_reference }
 }
 
-const BRANCH_REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'self_change_disabled']
+const DIRECT_REFUSALS: Record<string, string> = {
+  revision_conflict: 'subscription.change.revisionConflict', idempotency_conflict: 'subscription.change.idempotencyConflict',
+  subscription_required: 'subscription.change.subscriptionRequired', tenant_required: 'subscription.change.tenantRequired', tenant_retiring: 'subscription.change.tenantRetiring',
+  invalid_billing_period: 'subscription.change.periodEnded',
+}
+/** The sentence for a refusal every direct change (branches, an AI top-up) can meet: a stale read, a repeated key, the state of the account; else the shared ones. */
+function directRefusalKey(code: unknown): string | null {
+  return (typeof code === 'string' ? DIRECT_REFUSALS[code] : undefined) ?? refusalKey(code)
+}
+const BRANCH_REFUSALS = ['branch_name_taken', 'branch_not_archived', 'branch_not_found', 'self_change_disabled', 'mixed_branch_change_unsupported']
+/**
+ * One key per distinct branch change, kept until its call succeeds: sending it again after a lost answer replays the first order,
+ * and another name or another branch gets a new key (the same key with another body is refused). `revision` is the subscription's as the page
+ * loaded it: every order moves it, so the same change decided again on a later page is a new one.
+ */
+export function branchChangeAction(kind: 'add' | 'archive' | 'restore', content: string, revision: number): string {
+  return safeIdemAction(`branch-${kind}`, '', revision, content)
+}
 /** The sentence for a refused branch change. An open change is the customer's to wait out, not to finish or cancel, so it has its own words. */
 export function branchRefusalKey(code: unknown): string {
   if (code === 'subscription_change_pending') return 'subscription.branches.refusals.subscription_change_pending'
-  const shared = refusalKey(code)
+  const shared = directRefusalKey(code)
   if (shared) return shared
   return typeof code === 'string' && BRANCH_REFUSALS.includes(code) ? `subscription.branches.refusals.${code}` : 'subscription.branches.refusals.failed'
+}
+
+/** One key per distinct AI top-up amount, kept until its call succeeds; another amount gets a new key. */
+export const aiTopupAction = (amountMinor: number): string => safeIdemAction('ai-topup', '', 0, String(amountMinor))
+/** The sentence for a refused AI top-up: the amount it may be ordered for, or the state of the account. */
+export function aiTopupRefusalKey(code: unknown): string {
+  const shared = directRefusalKey(code)
+  if (shared) return shared
+  return code === 'ai_topup_amount_not_offered' || code === 'ai_balance_limit_exceeded' || code === 'currency_mismatch' ? `subscription.topup.refusals.${code}` : 'subscription.topup.refusals.failed'
 }
 
 /**

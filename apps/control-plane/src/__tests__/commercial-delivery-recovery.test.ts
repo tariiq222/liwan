@@ -6,7 +6,7 @@ import { recoverPaidFulfillment, scheduleFulfillmentRecovery } from '../commerci
 import { refundCreditNote } from '../commercial/settlements.js'
 import { transaction } from '../db.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
-import { setup, url } from './commercial-helpers.js'
+import { setup, url, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const cutoff = '2026-11-19T09:00:00.000Z'
@@ -28,7 +28,7 @@ suite('recovery of a delivery in or after a trial, on the binding it was made fo
     await pool.query("INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)", [tenant, tenantId, host, database])
     await pool.query("INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,'Trial recovery',$2,'Manager',$3)", [customer, tenant, customer + '@example.test'])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state,trial_ends_at) VALUES($1,$2,$3,'trialing',$4)", [subscription, customer, tenant, cutoff])
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [applied, subscription, { entitlement: policy('a'.repeat(64)) }, randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [applied, subscription, { entitlement: policy('a'.repeat(64)) }, await seedCharge(pool, subscription)])
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [subscription, applied])
     return { tenant, customer, subscription, applied, binding: { tenantId, database, filestore: database, registryRevision: 1 }, host }
   }
@@ -39,11 +39,11 @@ suite('recovery of a delivery in or after a trial, on the binding it was made fo
   }) {
     const orderId = randomUUID(), target = randomUUID(), operation = randomUUID(), quote = randomUUID()
     const entitlement = policy(options.digit.repeat(64))
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)', [target, f.subscription, options.revision, { entitlement }, quote])
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,$3,$4,$5)', [target, f.subscription, options.revision, { entitlement }, await seedCharge(pool, f.subscription, quote)])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,expected_applied_revision_id,
       payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at,
       fulfillment_retries,fulfillment_failure_code) VALUES($1,$2,$3,'change',$4,$5,$6,$7,$8,$9,'fixture',$10,'SAR',2,$11,3,$12)`,
-    [orderId, f.customer, f.subscription, quote, target, f.applied, options.paid ? 'paid' : 'not_required',
+    [orderId, f.customer, f.subscription, await seedCharge(pool, f.subscription, quote), target, f.applied, options.paid ? 'paid' : 'not_required',
       options.journal ? 'needs_intervention' : 'queued', `${options.prefix}:${f.subscription}:${options.revision}`,
       options.paid ? 100 : 0, beforeCutoff, options.journal === 'prewrite' ? 'tenant_binding_mismatch' : 'observed_mismatch'])
     const job: SharedReconfigureJob = {

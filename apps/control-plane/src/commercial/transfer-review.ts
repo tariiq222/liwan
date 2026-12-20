@@ -207,10 +207,10 @@ async function replacementDueAt(client: PoolClient, { order, invoice, now }: Loc
 
 /** The same purchase again, unpaid: same charge, same target, a new order and a new invoice. A renewal's period moves to it. */
 async function issueReplacement(client: PoolClient, { order, dueAt }: { order: Record<string, any>; dueAt: Date }) {
-  const charge = (await storedCharge(client, order.quote_id))!
-  const next = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,payment_state,fulfillment_state,
+  const charge = await storedCharge(client, order.charge_id)
+  const next = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,expected_applied_revision_id,payment_state,fulfillment_state,
       effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent,replaces_order_id)
-    SELECT $2,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,'awaiting_payment','not_started',
+    SELECT $2,customer_id,subscription_id,kind,charge_id,target_revision_id,expected_applied_revision_id,'awaiting_payment','not_started',
       effective_at,$3,request_digest,due_now_minor,currency,exponent,id FROM orders WHERE id=$1 RETURNING id,customer_id,subscription_id,kind`,
   [order.id, randomUUID(), `transfer-replacement:${order.id}`])).rows[0]
   const invoice = (await issueInvoiceFromCharge(client, { order: next, charge, dueAt }))!

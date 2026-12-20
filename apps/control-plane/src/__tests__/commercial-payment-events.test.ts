@@ -9,6 +9,7 @@ import { recordFulfillmentFailure, processRefundOutbox } from '../commercial/set
 import { cancelOrder } from '../commercial/orders.js'
 import { routesB } from '../commercial/routes-b.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
+import { seedCharge } from './commercial-helpers.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url && new URL(url).pathname !== '/liwan_control_scratch_payfinal') throw new Error('payment tests require own scratch DB')
@@ -23,9 +24,9 @@ suite('simulated payment settlement on live PostgreSQL', () => {
     await transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)',[customer_id,'Payment test','Manager','payments@example.test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)',[sub,customer_id])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)',[revision,sub,'{}',randomUUID()])
-      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-        VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`,[order_id,customer_id,sub,randomUUID(),revision,randomUUID()])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)',[revision,sub,'{}',await seedCharge(c, sub)])
+      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`,[order_id,customer_id,sub,await seedCharge(c, sub),revision,randomUUID()])
       await c.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
         VALUES($1,$2,$3,$4,'initial','SAR',2,10000,1500,11500,'2026-01-01','2026-02-01',now())`,[invoice,customer_id,sub,order_id])
     })

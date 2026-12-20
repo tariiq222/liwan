@@ -5,7 +5,7 @@ import { subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { customerView, listCustomers } from '../commercial/customers.js'
 import { cancelledFirstOrderSql, latestUnresolvedOrderSql } from '../commercial/subscriptions.js'
 import { migrate } from '../db.js'
-import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { seedPaymentMethod, url, seedCharge } from './commercial-helpers.js'
 
 function listUrl(query: Record<string, string>) {
   return new URL(`/v1/commercial/customers?${new URLSearchParams(query)}`, 'http://example.test')
@@ -56,19 +56,20 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
       entitlement: { catalog_release_id: randomUUID(), modules: [], features: {}, compiler_version: 'fixture', digest: 'a'.repeat(64) },
       pricing: { paid_extra_branches: 0, paid_users: 0, paid_storage_gb: 0, bundle_minor: {}, base_minor: opts.free ? 0 : 500,
         branch_unit_minor: 0, user_unit_minor: 0, storage_unit_minor: 0 },
+      recurring_minor: opts.free ? 0 : 500,
     }
-    await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id,created_at)
-      VALUES($1,$2,1,$3,$4,$5),($6,$2,2,$3,$7,$5)`, [applied, id, snapshot, randomUUID(), at, target, randomUUID()])
+    await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,created_at)
+      VALUES($1,$2,1,$3,$4,$5),($6,$2,2,$3,$7,$5)`, [applied, id, snapshot, await seedCharge(pool, id), at, target, await seedCharge(pool, id)])
     // The revision guard accepts a changed row only with the revision raised.
     if (!opts.unapplied || opts.appliedWhilePending) await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [id, applied])
     return { id, customerId, applied, target }
   }
   async function order(sub: Awaited<ReturnType<typeof subscription>>, opts: { kind?: 'new' | 'renewal'; state?: 'paid' | 'awaiting_payment'; applied?: boolean; cancelled?: boolean } = {}) {
     const id = randomUUID()
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,cancelled,
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,cancelled,
       effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$1::uuid::text,'fixture',500,'SAR',2,$10)`,
-    [id, sub.customerId, sub.id, opts.kind ?? 'new', randomUUID(), opts.applied ? sub.applied : sub.target, opts.state ?? 'paid',
+    [id, sub.customerId, sub.id, opts.kind ?? 'new', await seedCharge(pool, sub.id), opts.applied ? sub.applied : sub.target, opts.state ?? 'paid',
       opts.applied ? 'applied' : 'queued', opts.cancelled ?? false, at])
     return id
   }

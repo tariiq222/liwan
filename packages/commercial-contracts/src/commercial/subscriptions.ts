@@ -15,7 +15,7 @@ export const subscriptionRevisionSchema = z.strictObject({
   terms_revision_id: revisionIdSchema.nullable(), policy_revision_id: revisionIdSchema,
   cadence: cadenceSchema, term_start: isoDate, term_end: isoDate, period_start: isoDate, period_end: isoDate,
   included_extra_branches: z.number().int().min(0), extra_branch_count: z.number().int().min(0),
-  entitlement: entitlementSnapshotSchema, quote_id: z.string().min(1), created_at: z.string(),
+  entitlement: entitlementSnapshotSchema, charge_id: z.string().min(1), created_at: z.string(),
 })
 /** A cancellation at the period end: renewals stop, the paid period stays, and the subscription ends (read-only, with export) on `effective_on` (its renewal date). */
 export const subscriptionCancellationSchema = z.strictObject({

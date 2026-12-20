@@ -36,12 +36,12 @@ const noteSkip = (client: PoolClient, subscriptionId: string, invoiceId: string,
  */
 async function replacementHeld(client: PoolClient, order: Row): Promise<boolean> {
   if (!order.replaces_order_id) return false
-  // A replacement keeps the quote of the order it replaced, so the quote names the whole chain.
-  return (await client.query(`SELECT ${collectsFirstPeriodSql('$1::uuid')} OR EXISTS (SELECT 1 FROM orders o WHERE o.quote_id=$2 AND o.id<>$1 AND (
+  // A replacement keeps the charge of the order it replaced, so the charge names the whole chain.
+  return (await client.query(`SELECT ${collectsFirstPeriodSql('$1::uuid')} OR EXISTS (SELECT 1 FROM orders o WHERE o.charge_id=$2 AND o.id<>$1 AND (
       EXISTS (SELECT 1 FROM payment_attempts a WHERE a.order_id=o.id AND a.kind<>'bank_transfer' AND (a.status='succeeded' OR a.status = ANY($3::text[])
         OR ((a.kind='hosted_invoice' OR (a.kind='form' AND a.provider_ref IS NULL)) AND a.declined_payment_ref IS NULL AND a.updated_at > now() - make_interval(hours => $4))))
       OR EXISTS (SELECT 1 FROM audit_events e WHERE e.action='payment.saved_card_charge_refused' AND e.subject=o.id::text AND e.metadata->>'code'=$5))) AS held`,
-  [order.id, order.quote_id, LIVE_ATTEMPT_STATUSES, FORM_PAYMENT_HOLD_HOURS, DUPLICATE_REFUSAL_CODE])).rows[0].held
+  [order.id, order.charge_id, LIVE_ATTEMPT_STATUSES, FORM_PAYMENT_HOLD_HOURS, DUPLICATE_REFUSAL_CODE])).rows[0].held
 }
 
 /**

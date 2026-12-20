@@ -62,11 +62,8 @@ export function assertNoForgedFields(value: unknown, depth = 0): void {
 type Route = { method: 'GET' | 'POST'; pattern: RegExp }
 const ROUTES: Route[] = [
   { method: 'GET', pattern: /^subscription$/ },
-  { method: 'GET', pattern: /^catalog$/ },
-  { method: 'POST', pattern: /^quotes$/ },
   // The tenant asks the sales team for a change; it never changes or prices its own subscription.
   { method: 'POST', pattern: /^change-request$/ },
-  { method: 'POST', pattern: /^orders$/ },
   { method: 'GET', pattern: /^orders\/[A-Za-z0-9_-]{1,128}$/ },
   { method: 'POST', pattern: /^orders\/[A-Za-z0-9_-]{1,128}\/payment-attempts$/ },
   { method: 'POST', pattern: /^orders\/[A-Za-z0-9_-]{1,128}\/cancel$/ },
@@ -77,8 +74,11 @@ const ROUTES: Route[] = [
   // "I made the transfer": records a claim only; the vendor confirms the transfer by hand.
   { method: 'POST', pattern: /^invoices\/[A-Za-z0-9_-]{1,128}\/bank-transfer-claim$/ },
   { method: 'GET', pattern: /^branches$/ },
-  // The branches the configuration already covers: the control plane refuses anything that would change what is paid (403 self_change_disabled).
-  { method: 'POST', pattern: /^branch-quotes$/ },
+  // The branches the agreement already covers: add, archive or restore at once and free; the control plane refuses a place beyond it (403 self_change_disabled).
+  { method: 'POST', pattern: /^branches$/ },
+  // An AI top-up: the offered amounts, and the order for one of them (its invoice is placed with it).
+  { method: 'GET', pattern: /^ai-topups$/ },
+  { method: 'POST', pattern: /^ai-topups$/ },
   { method: 'GET', pattern: /^usage$/ },
   { method: 'POST', pattern: /^auto-renew$/ },
   // The customer's saved cards: a masked list, and removal (the control plane deletes the token at the provider first).
@@ -92,9 +92,10 @@ const ROUTES: Route[] = [
 /** Capability each route needs; the control plane repeats this check, and the root-company rule below lives only here. */
 const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
   [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
-  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
+  [/^orders|^ai-topups$|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
   [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
-  [/^branch-quotes$/, 'POST', 'branches.manage'],
+  [/^branches$/, 'POST', 'branches.manage'],
+  [/^ai-topups$/, 'GET', 'subscription.manage'],
   [/^invoices|^payment-methods$/, 'GET', 'billing.read'],
   [/./, 'GET', 'subscription.read'],
 ]

@@ -11,7 +11,7 @@ import { processTokenDeletions } from '../commercial/payment-token-deletion.js'
 import { loadMigrations, lockSchemaMigrations, migrate } from '../db.js'
 import { paymentTokenKeyring } from '../config.js'
 import { resealAll } from '../reseal.js'
-import { url } from './commercial-helpers.js'
+import { seedQuotedSale, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const SRC = new URL('../migrations/', import.meta.url)
@@ -36,9 +36,10 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
   let sealedBefore: Awaited<ReturnType<typeof outbox>>
   let strippedBefore: Awaited<ReturnType<typeof outbox>>
 
-  const order = (client: { query: (sql: string, values: unknown[]) => Promise<unknown> }, id: string, state: string) => client.query(
+  const sale = (client: Pick<Pool, 'query'>) => seedQuotedSale(client, { customer: ids.customer, subscription: ids.subscription, total: 11500 })
+  const order = async (client: Pick<Pool, 'query'>, id: string, state: string) => client.query(
     `INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-     VALUES($1,$2,$3,'new',$4,$5,$6,'not_started',$7,'fixture',11500,'SAR',2)`, [id, ids.customer, ids.subscription, randomUUID(), ids.revision, state, randomUUID()])
+     VALUES($1,$2,$3,'new',$4,$5,$6,'not_started',$7,'fixture',11500,'SAR',2)`, [id, ids.customer, ids.subscription, (await sale(client)).quote, ids.revision, state, randomUUID()])
   const card = (client: { query: (sql: string, values: unknown[]) => Promise<unknown> }, id: string, token: string | null, status: string, isDefault: boolean) => client.query(
     `INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,brand,last_four,exp_month,exp_year,status,is_default,consent_at,consent_text_version,created_by,removed_at,removed_by)
      VALUES($1,$2,'moyasar','live',$3,'visa','4242',12,2030,$4,$5,now(),'v1','test',CASE WHEN $4='removed' THEN now() END,CASE WHEN $4='removed' THEN 'system' END)`, [id, ids.customer, token, status, isDefault])
@@ -58,7 +59,8 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
       }
       await client.query('INSERT INTO customers(id,name) VALUES($1,$2)', [ids.customer, 'Migration customer'])
       await client.query('INSERT INTO subscriptions(id,customer_id,auto_renew_enabled,auto_renew_consent_at) VALUES($1,$2,true,now())', [ids.subscription, ids.customer])
-      await client.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,'{}',$3)", [ids.revision, ids.subscription, randomUUID()])
+      const { quote, snapshot } = await sale(client)
+      await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [ids.revision, ids.subscription, JSON.stringify(snapshot), quote])
       await order(client, ids.declined, 'failed')
       await client.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
         VALUES($1,$2,$3,$4,'initial','issued','SAR',2,10000,1500,11500,'2026-01-01','2026-02-01',now())`, [ids.olderInvoice, ids.customer, ids.subscription, ids.declined])

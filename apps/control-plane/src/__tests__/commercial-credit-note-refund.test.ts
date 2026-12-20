@@ -10,7 +10,7 @@ import { applyConfirmedEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { PaymentError } from '../commercial/payment-adapter.js'
 import { attention } from '../commercial/attention.js'
-import { setup, url } from './commercial-helpers.js'
+import { setup, url, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 suite('operator refund of a pending credit note on PostgreSQL', () => {
@@ -25,9 +25,9 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     return transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Refund test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', randomUUID()])
-      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-        VALUES($1,$2,$3,'new',$4,$5,'paid',$7,$6,'fixture',11500,'SAR',2)`, [order, customer, sub, randomUUID(), revision, randomUUID(), fulfillment])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, sub, '{}', await seedCharge(c, sub)])
+      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        VALUES($1,$2,$3,'new',$4,$5,'paid',$7,$6,'fixture',11500,'SAR',2)`, [order, customer, sub, await seedCharge(c, sub), revision, randomUUID(), fulfillment])
       await c.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
         VALUES($1,$2,$3,$4,'initial','paid','SAR',2,10000,1500,11500,'2026-01-01','2026-02-01',now())`, [invoice, customer, sub, order])
       // A paid order was paid: its successful attempt is what makes the payment refundable (W7).
@@ -263,11 +263,11 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await transaction(pool, async c => {
       await c.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Refund lock test'])
       await c.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
-      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)',
-        [revision, sub, JSON.stringify({ period_start: '2026-01-01', period_end: '2026-02-01' }), randomUUID()])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)',
+        [revision, sub, JSON.stringify({ period_start: '2026-01-01', period_end: '2026-02-01' }), await seedCharge(c, sub)])
       await c.query('UPDATE subscriptions SET applied_revision_id=$2,state=$3,renewal_at=$4,revision=revision+1 WHERE id=$1', [sub, revision, options.state ?? 'active', '2026-02-01'])
-      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-        VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'fixture',$7,'SAR',2)`, [order, customer, sub, randomUUID(), revision, randomUUID(), total])
+      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        VALUES($1,$2,$3,'new',$4,$5,'paid','applied',$6,'fixture',$7,'SAR',2)`, [order, customer, sub, await seedCharge(c, sub), revision, randomUUID(), total])
       await c.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at,paid_at)
         VALUES($1,$2,$3,$4,'initial','paid','SAR',2,$5,$6,$7,'2026-01-01','2026-02-01',now(),now())`,
       [invoice, customer, sub, order, total - (lines.find(([kind]) => kind === 'tax')?.[1] ?? 0), lines.find(([kind]) => kind === 'tax')?.[1] ?? 0, total])
@@ -293,8 +293,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
   /** Finance is still deciding a transfer recorded for the next period: ending the subscription, and so recording its refund, is refused with `transfer_review_pending`. */
   async function blockRecording(f: { customer: string; sub: string; revision: string }) {
     const order = randomUUID(), invoice = randomUUID(), receipt = randomUUID()
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`, [order, f.customer, f.sub, randomUUID(), f.revision, randomUUID()])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`, [order, f.customer, f.sub, await seedCharge(pool, f.sub), f.revision, randomUUID()])
     await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
       VALUES($1,$2,$3,$4,'renewal','issued','SAR',2,10000,1500,11500,'2026-02-01','2026-03-01',now())`, [invoice, f.customer, f.sub, order])
     await pool.query("INSERT INTO payment_receipts(id,customer_id,invoice_id,content,media_type,size_bytes,sha256,uploaded_by) VALUES($1,$2,$3,'x','application/pdf',1,$4,'vendor:8')", [receipt, f.customer, invoice, 'a'.repeat(64)])
@@ -347,8 +347,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     // A second payment on the same subscription is not the first: its refund stays with manual review.
     const f = await deliveredFirstPayment()
     const second = randomUUID(), secondOrder = randomUUID(), secondAttempt = randomUUID()
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'change',$4,$5,'paid','applied',$6,'fixture',5000,'SAR',2)`, [secondOrder, f.customer, f.sub, randomUUID(), f.revision, randomUUID()])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'change',$4,$5,'paid','applied',$6,'fixture',5000,'SAR',2)`, [secondOrder, f.customer, f.sub, await seedCharge(pool, f.sub), f.revision, randomUUID()])
     await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at,paid_at)
       VALUES($1,$2,$3,$4,'change','paid','SAR',2,5000,0,5000,'2026-01-10','2026-02-01',now(),now())`, [second, f.customer, f.sub, secondOrder])
     await pool.query(`INSERT INTO invoice_lines(id,invoice_id,position,key,kind,timing,description,quantity,unit_minor,amount_minor,currency,exponent,period_start,period_end,source_revision_id)
@@ -371,8 +371,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
   it('voids the unpaid renewal of the paid configuration when the refund is recorded', async () => {
     const f = await deliveredFirstPayment({ state: 'past_due', provider: 'bank_transfer' })
     const renewalOrder = randomUUID(), renewalInvoice = randomUUID()
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`, [renewalOrder, f.customer, f.sub, randomUUID(), f.revision, randomUUID()])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`, [renewalOrder, f.customer, f.sub, await seedCharge(pool, f.sub), f.revision, randomUUID()])
     await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
       VALUES($1,$2,$3,$4,'renewal','issued','SAR',2,10000,1500,11500,'2026-02-01','2026-03-01',now())`, [renewalInvoice, f.customer, f.sub, renewalOrder])
     await pool.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,invoice_id,order_id) VALUES($1,$2,'2026-02-01','2026-03-01',$3,$4)", [randomUUID(), f.sub, renewalInvoice, renewalOrder])
@@ -525,8 +525,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
   it('still refuses a payment that is not the customer\'s first, and queues nothing for it', async () => {
     const f = await simulatorPaid()
     const second = randomUUID(), secondOrder = randomUUID(), secondAttempt = randomUUID()
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'change',$4,$5,'paid','applied',$6,'fixture',5000,'SAR',2)`, [secondOrder, f.customer, f.sub, randomUUID(), f.revision, randomUUID()])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'change',$4,$5,'paid','applied',$6,'fixture',5000,'SAR',2)`, [secondOrder, f.customer, f.sub, await seedCharge(pool, f.sub), f.revision, randomUUID()])
     await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at,paid_at)
       VALUES($1,$2,$3,$4,'change','paid','SAR',2,5000,0,5000,'2026-01-10','2026-02-01',now(),now())`, [second, f.customer, f.sub, secondOrder])
     await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,succeeded_at,kind)

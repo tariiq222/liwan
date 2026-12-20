@@ -89,7 +89,7 @@ describe('the order status page while a recorded transfer waits for finance', ()
 
 describe('B8: the control plane says which unpaid orders a customer may cancel', () => {
   it('offers the cancel for an unpaid top-up it allows, not by the order kind', async () => {
-    const topup = { ...unpaid, kind: 'change', customer_cancellable: true }
+    const topup = { ...unpaid, kind: 'ai_topup', customer_cancellable: true }
     expect((await html({ order: topup })).page).toContain('subscription.status.cancel.action')
     expect((await html({ order: { ...unpaid, customer_cancellable: false } })).page).not.toContain('subscription.status.cancel.action')
   })
@@ -102,7 +102,7 @@ describe('B8: the control plane says which unpaid orders a customer may cancel',
 
 describe('B8: cancelling an unpaid top-up is worded as a top-up, not as a first order', () => {
   it('names the balance order, and keeps the first-order wording for a first order', async () => {
-    const topup = (await html({ order: { ...unpaid, kind: 'change' }, cancelOpen: true })).page
+    const topup = (await html({ order: { ...unpaid, kind: 'ai_topup' }, cancelOpen: true })).page
     expect(topup).toContain('subscription.status.cancelTopup.title'); expect(topup).toContain('subscription.status.cancelTopup.description')
     expect(topup).not.toContain('subscription.status.cancel.description')
     const first = (await html({ cancelOpen: true })).page

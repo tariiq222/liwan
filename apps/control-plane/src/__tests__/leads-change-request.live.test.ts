@@ -218,15 +218,10 @@ else describe('tenant change request', () => {
     expect(r.status).toBe(201)
   })
 
-  describe('POST /v1/customer/quotes', () => {
-    it('refuses every request that is not an AI balance top-up, whatever it asks for', async () => {
-      const { tenant } = await tenantCustomer()
-      const base = { kind: 'change', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: { unit: 'month', count: 1 }, requested_extra_branches: 3, requested_users: 50, requested_storage_mb: 0 }
-      for (const body of [base, { ...base, kind: 'new' }, { ...base, kind: 'new', ai_topup_minor: 2500 }]) {
-        const r = await asTenant(tenant, body, { path: '/v1/customer/quotes' })
-        expect(r.status, JSON.stringify(body)).toBe(403); expect(r.body.code).toBe('self_change_disabled')
-      }
-    })
+  it('is the only way to ask for another configuration: the customer has no quote and no order route', async () => {
+    const { tenant } = await tenantCustomer()
+    const body = { kind: 'change', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: { unit: 'month', count: 1 }, requested_extra_branches: 3, requested_users: 50, requested_storage_mb: 0 }
+    for (const path of ['/v1/customer/quotes', '/v1/customer/orders', '/v1/customer/branch-quotes']) expect((await asTenant(tenant, body, { path })).status, path).toBe(404)
   })
 
   describe('linking a website lead to a customer', () => {

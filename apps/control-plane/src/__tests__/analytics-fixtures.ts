@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
+import { seedCharge } from './commercial-helpers.js'
+import { recurringOfPricing } from '../commercial/quote-sources.js'
 
 export interface Step {
   /** ISO instant the order was applied (or created, for an order that never applied). */
@@ -60,14 +62,15 @@ export async function seedCustomer(pool: Pool, input: Customer): Promise<Seeded>
       plan_revision_id: step.plan_revision_id,
       cadence: step.cadence ?? { unit: 'month', count: 1 },
       entitlement: { features: input.features ?? {} },
-      pricing: { base_minor: step.base_minor, bundle_minor: step.bundle_minor ?? {}, paid_extra_branches: step.paid_extra_branches ?? 0, branch_unit_minor: step.branch_unit_minor ?? 0, paid_users: step.paid_users ?? 0, user_unit_minor: step.user_unit_minor ?? 0, paid_storage_gb: step.paid_storage_gb ?? 0, storage_unit_minor: step.storage_unit_minor ?? 0 },
+      ...recurringOfPricing({ plan_revision_id: step.plan_revision_id, bundle_revision_ids: [], base_minor: step.base_minor, bundle_minor: step.bundle_minor ?? {}, paid_extra_branches: step.paid_extra_branches ?? 0, branch_unit_minor: step.branch_unit_minor ?? 0, paid_users: step.paid_users ?? 0, user_unit_minor: step.user_unit_minor ?? 0, paid_storage_gb: step.paid_storage_gb ?? 0, storage_unit_minor: step.storage_unit_minor ?? 0 }),
+      sold_as: (await pool.query('SELECT plan_id AS id,name FROM plan_revisions WHERE id=$1', [step.plan_revision_id])).rows[0],
     }
-    const quote = randomUUID(), order = randomUUID()
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id,created_at) VALUES($1,$2,$3,$4,$5,$6)', [revisions[index], subscription_id, index + 1, JSON.stringify(snapshot), quote, step.at])
+    const charge = await seedCharge(pool, subscription_id), order = randomUUID()
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,created_at) VALUES($1,$2,$3,$4,$5,$6)', [revisions[index], subscription_id, index + 1, JSON.stringify(snapshot), charge, step.at])
     await pool.query(
-      `INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at)
+      `INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent,created_at)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'digest',$10,$11,2,$12)`,
-      [order, customer_id, subscription_id, step.kind ?? (index === 0 ? 'new' : 'change'), quote, revisions[index], step.payment_state ?? 'paid', state, randomUUID(), step.base_minor, currency, step.at])
+      [order, customer_id, subscription_id, step.kind ?? (index === 0 ? 'new' : 'change'), charge, revisions[index], step.payment_state ?? 'paid', state, randomUUID(), step.base_minor, currency, step.at])
     if (state === 'applied') await pool.query(`INSERT INTO fulfillment_effects(id,order_id,operation_id,applied_at) VALUES($1,$2,$3,$4)`, [randomUUID(), order, order, step.at])
     const invoice_id = step.paid_at ? await seedInvoice(pool, { customer_id, subscription_id, order_id: order, status: 'paid', total_minor: step.base_minor, issued_at: `${step.paid_at.slice(0, 10)}T00:00:00Z`, due_at: step.paid_at, paid_at: step.paid_at, currency }) : null
     orders.push({ id: order, invoice_id })

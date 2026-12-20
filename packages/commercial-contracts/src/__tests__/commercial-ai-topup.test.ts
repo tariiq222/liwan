@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { catalogApplicationsFromSolution } from '../commercial/catalog.js'
 import { compilePlanEntitlements } from '../commercial/plan-entitlements.js'
 import { computeQuote } from '../commercial/quotes.js'
-import { AI_ALLOWANCE_MONTHLY_KEY, AI_ALLOWANCE_TRIAL_KEY, AI_BALANCE_GRANTED_KEY, AI_UNITS_MAX, aiBillingSettingsInputSchema, aiBillingSettingsSchema, aiEntitlementFeatures, sarMinorToAiUnits } from '../commercial/ai-topup.js'
+import { AI_ALLOWANCE_MONTHLY_KEY, AI_ALLOWANCE_TRIAL_KEY, AI_BALANCE_GRANTED_KEY, AI_UNITS_MAX, aiBillingSettingsInputSchema, aiBillingSettingsSchema, aiEntitlementFeatures, aiTopupRequestSchema, sarMinorToAiUnits } from '../commercial/ai-topup.js'
 import { quoteRequestSchema, quoteSchema } from '../commercial/schemas.js'
 import type { CatalogRelease, PlanRevision } from '../commercial/types.js'
 import { base, err, M, plan, sar } from './fixtures.js'
@@ -78,6 +78,12 @@ describe('AI top-up quote line', () => {
     expect(quoteRequestSchema.safeParse({ ...req, ai_topup_minor: 2500 }).success).toBe(true)
     expect(quoteRequestSchema.safeParse({ ...req, ai_topup_minor: 0 }).success).toBe(false)
     expect(quoteRequestSchema.safeParse({ ...req, ai_topup_minor: 25.5 }).success).toBe(false)
+  })
+  it('a tenant orders an amount and never sets the units or the rate', () => {
+    const order = { amount_minor: 2500, expected_subscription_revision: 3, idempotency_key: '00000000-0000-4000-8000-000000000007' }
+    expect(aiTopupRequestSchema.parse(order)).toEqual(order)
+    for (const change of [{ amount_minor: 0 }, { amount_minor: 25.5 }, { units: 5 }, { usd_rate: '3.75' }, { idempotency_key: 'k' }])
+      expect(aiTopupRequestSchema.safeParse({ ...order, ...change }).success).toBe(false)
   })
 })
 

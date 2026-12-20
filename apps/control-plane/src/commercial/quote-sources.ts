@@ -80,44 +80,20 @@ export function pricingBaseline(quote: Quote, included: { extra_branches: number
     storage_unit_minor: storage && storage.quantity ? storage.amount.minor / storage.quantity : 0 }
 }
 
-/** Reconstruct the same pricing baseline for revisions written before it was stored in the snapshot. */
-export async function pricingOf(client: Pick<PoolClient, 'query'>, snapshot: Record<string, any>) {
-  if (snapshot.pricing) return snapshot.pricing as ReturnType<typeof pricingBaseline>
-  const quote = (await client.query('SELECT payload FROM commercial_quotes WHERE id=$1', [snapshot.quote_id])).rows[0]?.payload
-  const plan = (await client.query('SELECT included_users,included_storage_mb FROM plan_revisions WHERE id=$1', [snapshot.plan_revision_id])).rows[0]
-  if (!quote || !plan) throw bad('baseline_missing', 'subscription_id', 409)
-  return pricingBaseline(quote, { extra_branches: snapshot.included_extra_branches, users: plan.included_users, storage_mb: plan.included_storage_mb })
-}
+export type PricingBaseline = ReturnType<typeof pricingBaseline>
 
-type Pricing = {
-  paid_extra_branches: number; paid_users: number; paid_storage_gb: number; base_minor: number
-  bundle_minor: Record<string, number>; branch_unit_minor: number; user_unit_minor: number; storage_unit_minor: number
+/** What one cycle of a baseline costs, and the part of it that extra branches are. */
+export function recurringOfPricing(pricing: PricingBaseline): { recurring_minor: number; extra_branches_minor: number } {
+  const extra_branches_minor = pricing.paid_extra_branches * pricing.branch_unit_minor
+  return { extra_branches_minor, recurring_minor: pricing.base_minor + Object.values(pricing.bundle_minor).reduce((sum, minor) => sum + minor, 0) + extra_branches_minor
+    + pricing.paid_users * pricing.user_unit_minor + pricing.paid_storage_gb * pricing.storage_unit_minor }
 }
-
-/**
- * Whether a subscription's applied pricing owes anything at renewal. The pricing baseline is the single record of
- * what a subscription costs per period, so a renewal that owes nothing (a free plan) needs no
- * invoice, no payment attempt, no return origin and no dunning. A snapshot without a baseline is treated as owing.
- */
-export function owesAtRenewal(pricing: Pricing | undefined | null): boolean {
-  if (!pricing) return true
-  const bundles = Object.values(pricing.bundle_minor).reduce((sum, minor) => sum + minor, 0)
-  return pricing.base_minor + bundles + pricing.paid_extra_branches * pricing.branch_unit_minor
-    + pricing.paid_users * pricing.user_unit_minor + pricing.paid_storage_gb * pricing.storage_unit_minor > 0
-}
-
-/** `owesAtRenewal` as SQL over a pricing jsonb expression, for lists that cannot call the function. */
-export const owesAtRenewalSql = (pricing: string) => `(${pricing} IS NULL OR (
-  COALESCE((SELECT sum(value::numeric) FROM jsonb_each_text(${pricing}->'bundle_minor')), 0) + COALESCE((${pricing}->>'base_minor')::numeric, 0)
-  + COALESCE((${pricing}->>'paid_extra_branches')::numeric * (${pricing}->>'branch_unit_minor')::numeric, 0)
-  + COALESCE((${pricing}->>'paid_users')::numeric * (${pricing}->>'user_unit_minor')::numeric, 0)
-  + COALESCE((${pricing}->>'paid_storage_gb')::numeric * (${pricing}->>'storage_unit_minor')::numeric, 0)) > 0)`
 
 /** Whether two lists name the same records, in any order. */
 export const sameIds = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((id, i) => id === [...b].sort()[i])
 
 /** The quantities a configuration was bought with: the plan's included amounts plus what its pricing baseline bills. The trial checkout and the price shown for after the trial both start from these. */
-export function purchasedQuantities(plan: { included_users: number; included_storage_mb: number }, snapshot: Record<string, any>, pricing: Pick<Pricing, 'paid_users' | 'paid_storage_gb' | 'paid_extra_branches'>) {
+export function purchasedQuantities(plan: { included_users: number; included_storage_mb: number }, snapshot: Record<string, any>, pricing: Pick<PricingBaseline, 'paid_users' | 'paid_storage_gb' | 'paid_extra_branches'>) {
   return { users: plan.included_users + pricing.paid_users, storage_mb: plan.included_storage_mb + pricing.paid_storage_gb * 1024,
     extra_branches: Number(snapshot.included_extra_branches) + pricing.paid_extra_branches }
 }

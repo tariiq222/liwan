@@ -2,8 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
-import { migrate } from '../db.js'
-import { url } from './commercial-helpers.js'
+import { migrateThrough, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const SRC = new URL('../migrations/', import.meta.url)
@@ -43,7 +42,8 @@ suite('schema_059 carries a database that ran schema_001..058', () => {
       await client.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,kind)
         VALUES($1,$2,$3,'moyasar','live','pay_form',11500,'SAR',2,'failed','form')`, [ids.form, ids.order, ids.invoice])
     } finally { client.release() }
-    await migrate(pool)
+    // The last schema whose orders name a quote: these rows name none that exists.
+    await migrateThrough(pool, 99)
   })
   afterAll(async () => {
     await pool?.end()

@@ -4,7 +4,7 @@ import { Pool } from 'pg'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { migrate } from '../db.js'
 import { createApp } from '../http.js'
-import { url } from './commercial-helpers.js'
+import { url, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 suite('signed customer commercial HTTP boundary on PostgreSQL', () => {
@@ -63,7 +63,7 @@ suite('signed customer commercial HTTP boundary on PostgreSQL', () => {
   it('rejects an otherwise valid signature from the wrong issuer',async()=>{expect((await call('/v1/customer/invoices',{issuer:'wrong-issuer'})).status).toBe(401)})
   it('binds the principal header into the signature',async()=>{expect((await call('/v1/customer/invoices',{tamperPrincipal:true})).status).toBe(401)})
   it.each(['customer_id','tenant_id'])('rejects nested caller-controlled %s',async field=>{
-    const response=await call('/v1/customer/quotes',{body:{nested:[{[field]:randomUUID()}]},capabilities:['subscription.manage']})
+    const response=await call('/v1/customer/branches',{body:{nested:[{[field]:randomUUID()}]},capabilities:['subscription.manage']})
     expect(response.status).toBe(400);expect(await response.json()).toMatchObject({code:'forbidden_field',field})
   })
   it('requires the endpoint capability',async()=>{expect((await call('/v1/customer/invoices',{capabilities:[]})).status).toBe(403)})
@@ -82,9 +82,9 @@ suite('signed customer commercial HTTP boundary on PostgreSQL', () => {
   let revisionNumber = 0
   async function awaitingOrder() {
     const order=randomUUID(), revision=randomUUID(), invoice=randomUUID()
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)',[revision,ownSubscription,++revisionNumber,'{}',randomUUID()])
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`,[order,ownCustomer,ownSubscription,randomUUID(),revision,randomUUID()])
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,$3,$4,$5)',[revision,ownSubscription,++revisionNumber,'{}',await seedCharge(pool, ownSubscription)])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'fixture',11500,'SAR',2)`,[order,ownCustomer,ownSubscription,await seedCharge(pool, ownSubscription),revision,randomUUID()])
     await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)
       VALUES($1,$2,$3,$4,'initial','SAR',2,10000,1500,11500,'2026-01-01','2026-02-01',now())`,[invoice,ownCustomer,ownSubscription,order])
     return order

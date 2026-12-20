@@ -204,11 +204,11 @@ suite('commercial B1 atomic orders', () => {
     await applyDunning(pool, {now:new Date(Date.now()+3*86400000)})
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1', [replacement.order.subscription_id])).rows[0].state).toBe('active')
   })
-  it('rejects expired quotes and quotes from another customer', async () => {
+  it('rejects expired quotes and a customer who accepts one', async () => {
     const id=await customer()
     const q=await createQuoteForCustomer(pool,{customer_id:id,request:request()},new Date(Date.now()-60*60*1000))
     await expect(acceptQuote(pool,accept(q),vendor)).rejects.toMatchObject({status:422,code:'quote_expired'})
-    await expect(acceptQuote(pool,accept(q),{...vendor,kind:'customer',customer_id:await customer(),capabilities:['subscription.manage']})).rejects.toMatchObject({status:404})
+    await expect(acceptQuote(pool,accept(q),{...vendor,kind:'customer',customer_id:id,capabilities:['subscription.manage']})).rejects.toMatchObject({status:403})
   })
   it('draft terms produce an ephemeral preview that cannot be accepted', async () => {
     const id=await customer(), pathname='/v1/commercial/customer-quotes'
@@ -265,7 +265,7 @@ describe('order cancellation provider uncertainty', () => {
   function fixture(attempt: Record<string, unknown> | Record<string, unknown>[], state: Record<string, unknown> = {}) {
     // `log` is the ordered story of one cancellation: commits, writes and provider calls.
     const writes: string[] = [], providerCalls: string[] = [], log: string[] = []
-    const order = { id:'order', customer_id:'customer', subscription_id:'subscription', kind:'new', quote_id:'quote',
+    const order = { id:'order', customer_id:'customer', subscription_id:'subscription', kind:'new', charge_id:'charge',
       target_revision_id:'11111111-1111-4111-8111-111111111111', expected_applied_revision_id:null, payment_state:'awaiting_payment', fulfillment_state:'not_started',
       cancelled:false, effective_at:null, idempotency_key:'key', request_digest:'digest', due_now_minor:100, currency:'SAR', exponent:2, created_at:'2026-10-04T00:00:00Z', ...state }
     const rows = (Array.isArray(attempt) ? attempt : [attempt])

@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { addCadence, riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { owesAtRenewal } from './quote-sources.js'
 import { renewalChargeOf, type PriceChange } from './renewal-charge.js'
 import { dateOnly } from './date-only.js'
 import { issueInvoiceFromCharge } from './invoices.js'
@@ -89,7 +88,7 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
     VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`, [renewalId,sub.id,start,end])
   if (!inserted.rowCount) return null
   const { charge, price_changes } = await renewalChargeOf(client, sub, snapshot, { now, start, end, livePrice: !firstDueAt })
-  const row = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,
+  const row = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,expected_applied_revision_id,
     payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
     VALUES($1,$2,$3,'renewal',$4,$5,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
   [randomUUID(),sub.customer_id,sub.id,charge.id,sub.applied_revision_id,charge.total_minor ? 'awaiting_payment':'not_required',
@@ -128,9 +127,9 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
 }) {
   const today = riyadhDate(now)
   // `has_renewal`: the period already has its renewal (an unpaid invoice may be waiting); nothing is left to generate for it.
-  // `owes`: the applied pricing owes something at renewal. A renewal that owes nothing needs no return origin and is never billing-blocked.
+  // `owes`: the applied configuration costs something each cycle. A renewal that owes nothing needs no return origin and is never billing-blocked.
   const candidates = (await pool.query(`SELECT c.* FROM (SELECT s.id,s.customer_id,${inTrialSql('s')} AS in_trial,EXISTS (SELECT 1 FROM renewals r WHERE r.subscription_id=s.id
-      AND (${inTrialSql('s')} OR r.period_start=s.renewal_at) AND r.kind='renewal' AND r.status<>'superseded') AS has_renewal,sr.snapshot->'pricing' AS pricing
+      AND (${inTrialSql('s')} OR r.period_start=s.renewal_at) AND r.kind='renewal' AND r.status<>'superseded') AS has_renewal,sr.snapshot->'recurring_minor' AS recurring_minor
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
     WHERE ${renewalDueSql('s')} AND ($3::uuid IS NULL OR s.id=$3)
     AND s.cancel_requested_at IS NULL AND NOT ${deletionClockRunningSql('s.customer_id')}) c ORDER BY c.id`, [today, now, subscription_id ?? null])).rows
@@ -144,7 +143,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
   for (const candidate of candidates) {
     // One subscription that cannot renew is recorded (log + vendor attention) and never stops the ones after it.
     try {
-    const owes = owesAtRenewal(candidate.pricing)
+    const owes = candidate.recurring_minor > 0
     if (owes) try { await returnOrigin(candidate.customer_id) }
     catch (error) {
       if ((error as { code?: string }).code !== 'return_url_forbidden') throw error
@@ -231,7 +230,7 @@ export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Dat
           FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE i.subscription_id=$1 AND ${invoiceOverdueSql('i', '$2')} ORDER BY transfer_rejected DESC,due_at,i.id LIMIT 1`, [id, now])).rows[0]
         if (!oldest) return
         // The applied snapshot can still price a free plan after a catalog rise. An issued invoice is what is owed.
-        if (!owesAtRenewal(row.snapshot.pricing) && Number(oldest.total_minor) === 0) return
+        if (!(row.snapshot.recurring_minor > 0) && Number(oldest.total_minor) === 0) return
         const grace = oldest.stops_at
         // Nor does another unpaid invoice make the account read-only before that date.
         const held = (await client.query(`SELECT 1 FROM invoices i WHERE i.subscription_id=$1 AND i.status='issued' AND ${invoiceDueSql('i')}>=$2 AND ${transferRejectedSql('i.id')} AND NOT ${topupInvoiceSql('i.id')} LIMIT 1`, [id, now])).rowCount

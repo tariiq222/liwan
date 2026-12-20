@@ -4,7 +4,6 @@ import { invoiceHeldSql } from './invoice-due.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, enqueueOutbox, failOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
-import { owesAtRenewal } from './quote-sources.js'
 import { TRIAL_NOTICE_DAYS } from './notice-timings.js'
 import { daysText, formatMoney } from './billing-notices.js'
 import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
@@ -19,10 +18,9 @@ import { logText } from '../log-text.js'
  */
 export async function sendTrialNotices(pool: Pool, input: { now: Date; mail: MailAdapter; returnOrigin?: ReturnOrigin; signal?: AbortSignal }): Promise<number> {
   if (input.signal?.aborted) return 0
-  const rows = (await pool.query(`SELECT s.id,s.customer_id,s.trial_ends_at,p.trial_days,sr.snapshot->'pricing' AS pricing,c.admin_login,c.name AS customer_name,
+  const rows = (await pool.query(`SELECT s.id,s.customer_id,s.trial_ends_at,sr.snapshot->'trial_days' AS trial_days,sr.snapshot->'recurring_minor' AS recurring_minor,c.admin_login,c.name AS customer_name,
       i.number,i.total_minor,i.currency,i.exponent
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
-    JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
     JOIN customers c ON c.id=s.customer_id
     LEFT JOIN LATERAL (SELECT fi.* FROM invoices fi JOIN renewals r ON r.invoice_id=fi.id
       WHERE fi.subscription_id=s.id AND fi.status='issued' AND r.status<>'superseded' ORDER BY r.period_start LIMIT 1) i ON true
@@ -67,7 +65,7 @@ async function noticesOf(pool: Pool, row: Record<string, any>, input: { now: Dat
   if (daysLeft < 0) return 0
   // The tightest threshold of TRIAL_NOTICE_DAYS already reached, so a scheduler that missed days sends one notice. The end day and the
   // threshold are the dedupe key: a late run sends each notice once, and an extended trial is reminded of its new end.
-  const threshold = TRIAL_NOTICE_DAYS.filter(days => days < Number(row.trial_days) && daysLeft <= days).sort((a, b) => a - b)[0]
+  const threshold = TRIAL_NOTICE_DAYS.filter(days => days < row.trial_days && daysLeft <= days).sort((a, b) => a - b)[0]
   if (threshold === undefined || input.signal?.aborted) return 0
   const dedupe = `trial-notice:${row.id}:${trialEnds}:${threshold}`
   const inserted = await enqueueOutbox(pool, { kind: 'trial.notice', aggregate_id: row.id, dedupe_key: dedupe,
@@ -94,7 +92,7 @@ async function noticesOf(pool: Pool, row: Record<string, any>, input: { now: Dat
       await releaseOutbox(pool, existing.id, leaseUntil)
       return 0
     }
-    const content = trialEndingContent({ trialEnds, daysLeft, owes: owesAtRenewal(row.pricing), origin, name: row.customer_name,
+    const content = trialEndingContent({ trialEnds, daysLeft, owes: row.recurring_minor > 0, origin, name: row.customer_name,
       invoice: row.total_minor === null ? null : { number: row.number, total: { minor: Number(row.total_minor), currency: row.currency, exponent: row.exponent } } })
     deliveryStarted = true
     await sendMail(input.mail, { to: row.admin_login, message_id: `trial-${row.id}-${dedupe}@liwan`, content })

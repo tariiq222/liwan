@@ -30,8 +30,7 @@ async function startTrialAtDelivery(client: PoolClient, order: Record<string, an
   const current = order.trial_ends_at ? new Date(order.trial_ends_at) : null
   const firstTrial = order.kind === 'new' && order.payment_state === 'not_required' && !order.applied_revision_id && order.subscription_state === 'trialing'
   if (!current || !firstTrial || now.getTime() - new Date(order.created_at).getTime() < WORKSPACE_DELAY_MS) return
-  const days = Number((await client.query('SELECT trial_days FROM plan_revisions WHERE id=$1', [order.snapshot.plan_revision_id])).rows[0]?.trial_days ?? 0)
-  const restarted = new Date(trialEndsAt(days, now))
+  const restarted = new Date(trialEndsAt(order.snapshot.trial_days, now))
   if (restarted <= current) return
   await client.query('UPDATE subscriptions SET trial_ends_at=$2,revision=revision+1 WHERE id=$1', [order.subscription_id, restarted])
 }

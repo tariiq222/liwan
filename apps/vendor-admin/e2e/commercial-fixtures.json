@@ -136,7 +136,7 @@
               "compiler_version": "commercial-compiler/2",
               "digest": "1111111111111111111111111111111111111111111111111111111111111111"
             },
-            "quote_id": "quote-sub-alpha",
+            "charge_id": "charge-sub-alpha",
             "created_at": "2026-10-01T08:00:00.000Z"
           },
           "target": {
@@ -175,7 +175,7 @@
               "compiler_version": "commercial-compiler/2",
               "digest": "1111111111111111111111111111111111111111111111111111111111111111"
             },
-            "quote_id": "quote-sub-alpha",
+            "charge_id": "charge-sub-alpha",
             "created_at": "2026-10-01T08:00:00.000Z"
           },
           "pending_order": null,
@@ -238,7 +238,7 @@
               "compiler_version": "commercial-compiler/2",
               "digest": "2222222222222222222222222222222222222222222222222222222222222222"
             },
-            "quote_id": "quote-sub-beta",
+            "charge_id": "charge-sub-beta",
             "created_at": "2026-10-01T08:00:00.000Z"
           },
           "pending_order": {
@@ -246,7 +246,7 @@
             "customer_id": "cust-beta",
             "subscription_id": "sub-beta",
             "kind": "new",
-            "quote_id": "quote-sub-beta",
+            "charge_id": "charge-sub-beta",
             "target_revision_id": "00000000-0000-4000-8000-000000000031",
             "expected_applied_revision_id": null,
             "payment_state": "awaiting_payment",
@@ -1704,7 +1704,7 @@
           "compiler_version": "commercial-compiler/2",
           "digest": "1111111111111111111111111111111111111111111111111111111111111111"
         },
-        "quote_id": "quote-sub-alpha",
+        "charge_id": "charge-sub-alpha",
         "created_at": "2026-10-01T08:00:00.000Z"
       },
       "target": {
@@ -1743,7 +1743,7 @@
           "compiler_version": "commercial-compiler/2",
           "digest": "1111111111111111111111111111111111111111111111111111111111111111"
         },
-        "quote_id": "quote-sub-alpha",
+        "charge_id": "charge-sub-alpha",
         "created_at": "2026-10-01T08:00:00.000Z"
       },
       "pending_order": null,
@@ -1800,7 +1800,7 @@
           "compiler_version": "commercial-compiler/2",
           "digest": "2222222222222222222222222222222222222222222222222222222222222222"
         },
-        "quote_id": "quote-sub-beta",
+        "charge_id": "charge-sub-beta",
         "created_at": "2026-10-01T08:00:00.000Z"
       },
       "pending_order": {
@@ -1808,7 +1808,7 @@
         "customer_id": "cust-beta",
         "subscription_id": "sub-beta",
         "kind": "new",
-        "quote_id": "quote-sub-beta",
+        "charge_id": "charge-sub-beta",
         "target_revision_id": "00000000-0000-4000-8000-000000000031",
         "expected_applied_revision_id": null,
         "payment_state": "awaiting_payment",

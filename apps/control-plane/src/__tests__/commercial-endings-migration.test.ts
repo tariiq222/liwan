@@ -8,7 +8,7 @@ import { generateRenewals } from '../commercial/renewals.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { expireTrials } from '../commercial/trial-expiry.js'
 import { syncTenantStatus } from '../commercial/suspension.js'
-import { url } from './commercial-helpers.js'
+import { seedQuotedSale, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 
@@ -95,9 +95,8 @@ suite('schema 098: one way to stop an account', () => {
     const dropping = await seed("cancel_requested_at=now(),cancel_requested_by='customer'", active)
     const trialEnd = await seed('grace_ends_at=NULL,trial_ended_at=now()', active)
     const settled = await seed('grace_ends_at=now()', active)
-    const lock = async (s: { id: string }, cause: string, state: string) => {
-      const revision = randomUUID()
-      await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,'{}',$3)", [revision, s.id, randomUUID()])
+    const lock = async (s: { id: string; customer: string }, cause: string, state: string) => {
+      const { id: revision } = await applied(s)
       await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,state) VALUES($1,$2,'2026-10-01',now(),now(),$3,$4)`, [s.id, revision, cause, state])
     }
     await lock(dropping, 'cancelled', 'pending'); await lock(trialEnd, 'trial_end', 'pending'); await lock(settled, 'refund', 'done')
@@ -115,21 +114,21 @@ suite('schema 098: one way to stop an account', () => {
     for (const s of [cancelled, dropping]) expect(pushes).toContainEqual({ tenant_id: s.tenant, status: 'suspended', suspension_reason: 'non_payment' })
   })
   /** An applied revision on the seeded 14-day plan, as a delivered order leaves it. */
-  async function applied(s: { id: string }, revision = 1) {
-    const id = randomUUID(), plan = (await pool.query("SELECT id FROM plan_revisions WHERE status='published' AND available AND trial_days=14 LIMIT 1")).rows[0].id
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)', [id, s.id, revision, JSON.stringify({ plan_revision_id: plan, entitlement: { modules: ['liwan_core'], features: { 'users.limit': 3 }, digest: 'b'.repeat(64), compiler_version: 1 } }), randomUUID()])
-    return id
+  async function applied(s: { id: string; customer: string }, revision = 1) {
+    const id = randomUUID(), { quote, snapshot } = await seedQuotedSale(pool, { customer: s.customer, subscription: s.id, total: 11500 })
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)', [id, s.id, revision, JSON.stringify(snapshot), quote])
+    return { id, quote }
   }
-  async function deliver(s: { id: string }) {
-    const id = await applied(s)
+  async function deliver(s: { id: string; customer: string }) {
+    const { id } = await applied(s)
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [s.id, id])
     return id
   }
   /** An order targeting a new revision; `line` also issues its unpaid invoice with one line of that kind. */
   async function placed(s: { id: string; customer: string }, o: { payment: string; fulfillment: string; key: string; line?: string }) {
-    const id = randomUUID(), target = await applied(s, 2), invoice = randomUUID()
+    const id = randomUUID(), { id: target, quote } = await applied(s, 2), invoice = randomUUID()
     await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'change',$4,$5,$6,$7,$8,'d',11500,'SAR',2)`, [id, s.customer, s.id, randomUUID(), target, o.payment, o.fulfillment, `${o.key}:${id}`])
+      VALUES($1,$2,$3,'change',$4,$5,$6,$7,$8,'d',11500,'SAR',2)`, [id, s.customer, s.id, quote, target, o.payment, o.fulfillment, `${o.key}:${id}`])
     await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [s.id, target])
     if (!o.line) return { id, target, invoice: null }
     await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at)

@@ -8,7 +8,6 @@ import { lockCustomerOf } from './form-payments.js'
 import { invoiceDueSql, invoiceHeldSql } from './invoice-due.js'
 import { recordSubscriptionState } from './process-log.js'
 import { clearUnpaidChange } from './orders.js'
-import { owesAtRenewal } from './quote-sources.js'
 import { buildFirstRenewalOn } from './renewals.js'
 import { endSubscriptionOn } from './subscription-end.js'
 import { deletionClockRunningSql, tenantRetiringSql } from './tenant-deletion-read.js'
@@ -64,8 +63,8 @@ async function stopUnpaid(client: PoolClient, sub: Record<string, any>, invoice_
  * with nothing to pay: the trial runs on and the vendor sees it.
  */
 async function endWithoutInvoice(client: PoolClient, sub: Record<string, any>, now: Date): Promise<boolean> {
-  const { pricing, deleting } = (await client.query(`SELECT snapshot->'pricing' AS pricing,${deletionClockRunningSql('$2')} AS deleting FROM subscription_revisions WHERE id=$1`, [sub.applied_revision_id, sub.customer_id])).rows[0]
-  if (owesAtRenewal(pricing)) {
+  const { recurring_minor, deleting } = (await client.query(`SELECT snapshot->'recurring_minor' AS recurring_minor,${deletionClockRunningSql('$2')} AS deleting FROM subscription_revisions WHERE id=$1`, [sub.applied_revision_id, sub.customer_id])).rows[0]
+  if (recurring_minor > 0) {
     if (deleting) await stopUnpaid(client, sub)
     return deleting
   }

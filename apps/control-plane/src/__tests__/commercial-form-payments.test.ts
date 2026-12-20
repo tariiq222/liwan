@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { CURRENT_CONSENT_TEXT_VERSION, paymentAttemptRequestSchema, riyadhDate, type FormPaymentSession, type PaymentAttemptRequest } from '@liwan/commercial-contracts'
-import { client, money, monthly, seedPaymentMethod, setBillingRules, setup, url } from './commercial-helpers.js'
+import { seedCharge, client, money, monthly, seedPaymentMethod, setBillingRules, setup, url } from './commercial-helpers.js'
 import { redateAuditEvents, removeAuditEvents } from './helpers/audit-events.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
@@ -645,7 +645,7 @@ suite('card form payments on PostgreSQL', () => {
     async function secondOrder(f: F) {
       const id = randomUUID(), invoice = randomUUID()
       await pool.query(`INSERT INTO orders SELECT (jsonb_populate_record(null::orders, to_jsonb(o) || $2::jsonb)).* FROM orders o WHERE o.id=$1`,
-        [f.order_id, JSON.stringify({ id, quote_id: randomUUID(), idempotency_key: randomUUID(), paid_attempt_id: null, payment_state: 'awaiting_payment', fulfillment_state: 'not_started' })])
+        [f.order_id, JSON.stringify({ id, charge_id: await seedCharge(pool, f.subscription), idempotency_key: randomUUID(), paid_attempt_id: null, payment_state: 'awaiting_payment', fulfillment_state: 'not_started' })])
       await pool.query(`INSERT INTO invoices SELECT (jsonb_populate_record(null::invoices, to_jsonb(i) || $2::jsonb)).* FROM invoices i WHERE i.id=$1`,
         [f.invoice, JSON.stringify({ id: invoice, order_id: id, number: `INV-${randomUUID()}` })])
       return { ...f, order_id: id, invoice, input: { ...f.input, order_id: id } } as F

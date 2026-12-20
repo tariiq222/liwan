@@ -8,7 +8,7 @@ const receipt: EffectReceipt = { order_id: 'o1', tenant_id: 't1', target_revisio
 
 describe('order schema', () => {
   it('parses an order and strict-rejects extras', () => {
-    const o = { id: 'o1', customer_id: 'c', subscription_id: 's', kind: 'new', quote_id: 'q', target_revision_id: id(1), expected_applied_revision_id: null,
+    const o = { id: 'o1', customer_id: 'c', subscription_id: 's', kind: 'new', charge_id: 'q', target_revision_id: id(1), expected_applied_revision_id: null,
       payment_state: 'awaiting_payment', fulfillment_state: 'not_started', effective_at: null, idempotency_key: 'k', request_digest: 'd', due_now: sar(100), created_at: 'x' }
     expect(orderSchema.parse(o)).toEqual(o)
     expect(() => orderSchema.parse({ ...o, extra: 1 })).toThrow()

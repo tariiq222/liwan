@@ -49,7 +49,7 @@
         "compiler_version": "commercial-compiler/2",
         "digest": "1111111111111111111111111111111111111111111111111111111111111111"
       },
-      "quote_id": "quote-sub-alpha",
+      "charge_id": "charge-sub-alpha",
       "created_at": "2026-10-01T08:00:00.000Z"
     },
     "target": {
@@ -88,7 +88,7 @@
         "compiler_version": "commercial-compiler/2",
         "digest": "1111111111111111111111111111111111111111111111111111111111111111"
       },
-      "quote_id": "quote-sub-alpha",
+      "charge_id": "charge-sub-alpha",
       "created_at": "2026-10-01T08:00:00.000Z"
     },
     "pending_order": null,
@@ -276,181 +276,6 @@
         "reason": "not_collected"
       }
     ]
-  },
-  "catalog": {
-    "plans": [
-      {
-        "id": "00000000-0000-4000-8000-000000000010",
-        "version": 2,
-        "edit_revision": 1,
-        "name": "باقة النمو",
-        "status": "published",
-        "available": true,
-        "audience": {
-          "kind": "public"
-        },
-        "prices": [
-          {
-            "cadence": {
-              "unit": "month",
-              "count": 1
-            },
-            "amount": {
-              "currency": "SAR",
-              "exponent": 2,
-              "minor": 29900
-            }
-          },
-          {
-            "cadence": {
-              "unit": "year",
-              "count": 1
-            },
-            "amount": {
-              "currency": "SAR",
-              "exponent": 2,
-              "minor": 299000
-            }
-          }
-        ],
-        "plan_id": "plan-growth",
-        "term_months": 12,
-        "platform_limits": {
-          "users.limit": 10,
-          "storage.limit_mb": 10240
-        },
-        "included_bundle_revision_ids": [
-          "00000000-0000-4000-8000-000000000020"
-        ],
-        "optional_bundle_revision_ids": [
-          "00000000-0000-4000-8000-000000000021"
-        ],
-        "included_extra_branches": 1,
-        "extra_branch_prices": [
-          {
-            "cadence": {
-              "unit": "month",
-              "count": 1
-            },
-            "amount": {
-              "currency": "SAR",
-              "exponent": 2,
-              "minor": 5000
-            }
-          }
-        ],
-        "extra_branches_limit": 5,
-        "policy_revision_id": "00000000-0000-4000-8000-000000000101",
-        "currency": "SAR",
-        "trial_days": 14,
-        "content_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "validated_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "customer_count": 1,
-        "created_at": "2026-10-01T08:00:00.000Z",
-        "published_at": "2026-10-01T08:00:00.000Z",
-        "issues": []
-      }
-    ],
-    "bundles": [
-      {
-        "id": "00000000-0000-4000-8000-000000000020",
-        "version": 1,
-        "edit_revision": 1,
-        "name": "الحزمة الأساسية",
-        "status": "published",
-        "available": true,
-        "audience": {
-          "kind": "public"
-        },
-        "prices": [
-          {
-            "cadence": {
-              "unit": "month",
-              "count": 1
-            },
-            "amount": {
-              "currency": "SAR",
-              "exponent": 2,
-              "minor": 5000
-            }
-          }
-        ],
-        "bundle_id": "bundle-core",
-        "description": "الحزمة الأساسية",
-        "catalog_release_id": "00000000-0000-4000-8000-000000000100",
-        "selections": [
-          {
-            "app_id": "pmo",
-            "feature_keys": [
-              "pmo.enabled"
-            ]
-          }
-        ],
-        "domain_limits": {},
-        "content_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "validated_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "customer_count": 1,
-        "created_at": "2026-10-01T08:00:00.000Z",
-        "published_at": "2026-10-01T08:00:00.000Z",
-        "issues": []
-      }
-    ],
-    "release": {
-      "id": "00000000-0000-4000-8000-000000000100",
-      "version": "2026.10",
-      "source_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "artifact_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "base_modules": [
-        "liwan_core"
-      ],
-      "applications": [
-        {
-          "id": "pmo",
-          "name_ar": "المشاريع",
-          "name_en": "Projects",
-          "modules": [
-            "liwan_pmo"
-          ],
-          "requires_apps": [],
-          "conflicts_with_apps": [],
-          "selectable": true,
-          "features": [
-            {
-              "key": "pmo.enabled",
-              "kind": "boolean",
-              "selectable": true,
-              "requires": [],
-              "enforcement_refs": [
-                "pmo.routes"
-              ]
-            }
-          ]
-        },
-        {
-          "id": "hr",
-          "name_ar": "الموارد البشرية",
-          "name_en": "HR",
-          "modules": [
-            "liwan_hr"
-          ],
-          "requires_apps": [],
-          "conflicts_with_apps": [],
-          "selectable": true,
-          "features": [
-            {
-              "key": "hr.enabled",
-              "kind": "boolean",
-              "selectable": true,
-              "requires": [],
-              "enforcement_refs": [
-                "hr.routes"
-              ]
-            }
-          ]
-        }
-      ],
-      "created_at": "2026-10-01T08:00:00.000Z"
-    }
   },
   "payOrder": {
     "id": "order-pay-1",

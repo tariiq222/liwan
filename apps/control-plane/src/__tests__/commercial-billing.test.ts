@@ -5,6 +5,7 @@ import { migrate } from '../db.js'
 import { issueInvoiceFromCharge, getInvoice, listInvoices } from '../commercial/invoices.js'
 import { chargeOfQuote } from '../commercial/stored-charge.js'
 import { enqueueOutbox, claimOutbox, completeOutbox } from '../commercial/outbox.js'
+import { seedCharge } from './commercial-helpers.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url) { const p = new URL(url); if (!['127.0.0.1', 'localhost', '::1'].includes(p.hostname) || !/^liwan_control_scratch_[a-z0-9]+$/.test(p.pathname.slice(1))) throw Error('scratch control DB required') }
@@ -18,9 +19,9 @@ suite('commercial billing invoices + outbox', () => {
     await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Cust'])
     await pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [sub, customer])
     const rid = randomUUID()
-    await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,'{}',$3)", [rid, sub, quote])
-    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-      VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'d',115000,'SAR',2)`, [order, customer, sub, quote, rid, randomUUID()])
+    await pool.query("INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,'{}',$3)", [rid, sub, await seedCharge(pool, sub, quote)])
+    await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
+      VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'d',115000,'SAR',2)`, [order, customer, sub, await seedCharge(pool, sub, quote), rid, randomUUID()])
     return { order: { id: order, customer_id: customer, subscription_id: sub, kind: 'new' }, rid }
   }
   const mkQuote = (rid: string, dueNow = 115000, tax = 15000): any => ({

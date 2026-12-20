@@ -4,7 +4,6 @@ import { Pool } from 'pg'
 import { sealEntitlement } from '@liwan/commercial-contracts/server'
 import { client, money, monthly, publishPlan, setup, url } from './commercial-helpers.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
-import { createBranchQuote } from '../commercial/customer-http.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { generateRenewals } from '../commercial/renewals.js'
@@ -94,14 +93,18 @@ suite('what an order charges and delivers', () => {
     return c
   }
   async function facts(order: string) {
-    const o = await row('SELECT o.*,r.snapshot,s.state AS subscription_state,s.target_revision_id AS in_flight FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1', order)
+    const o = await row('SELECT o.*,r.snapshot,r.charge_id AS revision_charge,s.state AS subscription_state,s.target_revision_id AS in_flight FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1', order)
     const i = await row('SELECT i.*,i.period_start::text AS starts,i.period_end::text AS ends,(i.due_at-i.created_at)::text AS after_issue FROM invoices i WHERE i.order_id=$1', order)
     // The database dates an invoice by its own clock: a due date counted from the issue is pinned as that count, and one the code worked out as the date.
     if (i) i.due = /^\d+ days?$/.test(i.after_issue) ? `${i.after_issue} after it is issued` : i.due_at
     const lines = i ? (await pool.query('SELECT l.*,l.period_start::text AS starts,l.period_end::text AS ends FROM invoice_lines l WHERE l.invoice_id=$1 ORDER BY l.position', [i.id])).rows : []
-    const { entitlement, customer_id: _customer, tenant_id: _tenant, quote_id, ...snapshot } = o.snapshot
+    const { entitlement, customer_id: _customer, tenant_id: _tenant, apps: _apps, limits: _limits, users, storage_mb, currency, exponent, recurring_minor, extra_branches_minor, trial_days: _trial, sold_as: _sold, ...snapshot } = o.snapshot
+    // What it runs and costs stands beside what it was sold from, and says the same.
+    const p = snapshot.pricing
+    expect({ users, storage_mb, currency, exponent, extra_branches_minor }).toEqual({ users: entitlement.features['users.limit'], storage_mb: entitlement.features['storage.limit_mb'], currency: 'SAR', exponent: 2, extra_branches_minor: p.paid_extra_branches * p.branch_unit_minor })
+    expect(recurring_minor).toBe(p.base_minor + Object.values<number>(p.bundle_minor).reduce((sum, minor) => sum + minor, 0) + extra_branches_minor + p.paid_users * p.user_unit_minor + p.paid_storage_gb * p.storage_unit_minor)
     expect(entitlement.digest).toBe(sealEntitlement(entitlement).digest)
-    if (o.kind !== 'renewal' && o.target_revision_id !== o.expected_applied_revision_id) expect(quote_id).toBe(o.quote_id)
+    if (o.kind !== 'renewal' && o.target_revision_id !== o.expected_applied_revision_id) expect(o.revision_charge).toBe(o.charge_id)
     return named({
       order: { kind: o.kind, payment: o.payment_state, fulfillment: o.fulfillment_state, effective_at: o.effective_at, due: `${o.due_now_minor} ${o.currency}/${o.exponent}`, applied_before: Boolean(o.expected_applied_revision_id), targets_applied: o.target_revision_id === o.expected_applied_revision_id, in_flight: o.in_flight === o.target_revision_id },
       invoice: i ? { kind: i.kind, status: i.status, subtotal: Number(i.subtotal_minor), tax: Number(i.tax_minor), total: Number(i.total_minor), period: `${i.starts} ${i.ends}`, due: i.due, currency: `${i.currency}/${i.exponent}` } : null,
@@ -420,7 +423,7 @@ suite('what an order charges and delivers', () => {
           "effective_at": "2031-10-16T21:00:00.000Z",
           "fulfillment": "not_started",
           "in_flight": false,
-          "kind": "change",
+          "kind": "ai_topup",
           "payment": "awaiting_payment",
           "targets_applied": true,
         },
@@ -473,10 +476,10 @@ suite('what an order charges and delivers', () => {
     `)
   })
 
-  it('a branch added by the vendor', async () => {
+  it('a branch place added by the vendor', async () => {
     const c = await running()
     vi.setSystemTime(CHANGE); await observed(c)
-    const order = await place(await createBranchQuote(pool, c.id, JSON.stringify({ add: [{ name: 'Fourth' }] })))
+    const order = await ordered(c, asked({ kind: 'change', requested_extra_branches: 4 }))
     expect(await facts(order)).toMatchInlineSnapshot(`
       {
         "capacity": {
@@ -520,12 +523,11 @@ suite('what an order charges and delivers', () => {
           "effective_at": "2031-10-16T21:00:00.000Z",
           "fulfillment": "not_started",
           "in_flight": true,
-          "kind": "branch_add",
+          "kind": "change",
           "payment": "awaiting_payment",
           "targets_applied": false,
         },
         "snapshot": {
-          "branch_archive_ids": [],
           "bundle_revision_ids": [
             "BUNDLE",
           ],
@@ -560,15 +562,6 @@ suite('what an order charges and delivers', () => {
           "terms_revision_id": null,
         },
       }
-    `)
-    expect((await pool.query('SELECT name,kind,state FROM commercial_branches WHERE order_id=$1', [order])).rows).toMatchInlineSnapshot(`
-      [
-        {
-          "kind": "extra",
-          "name": "Fourth",
-          "state": "pending",
-        },
-      ]
     `)
   })
 

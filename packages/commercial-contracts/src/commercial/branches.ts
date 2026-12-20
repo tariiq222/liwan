@@ -16,16 +16,20 @@ export const branchSummarySchema = z.strictObject({
   /** The places the agreement gives for extra branches (the included or the purchased number, the larger) and how many are in use. The tenant fills them alone. */
   places: z.number().int().min(0), places_used: z.number().int().min(0),
 })
-export const branchQuoteRequestSchema = z.strictObject({
-  subscription_id: z.string().min(1), expected_subscription_revision: z.number().int().min(0),
-  add: z.array(z.strictObject({ name: z.string().trim().min(1).max(200) })).max(100),
-  archive: z.array(z.uuid()).max(100),
+/**
+ * The tenant's own change of its branches inside the places it has: names to add, or branches to archive, or archived ones to restore. It never
+ * costs anything. The customer and the subscription come from the signed session.
+ */
+export const branchChangeRequestSchema = z.strictObject({
+  expected_subscription_revision: z.number().int().min(0), idempotency_key: z.uuid(),
+  add: z.array(z.strictObject({ name: z.string().trim().min(1).max(200) })).max(100).default([]),
+  archive: z.array(z.uuid()).max(100).default([]),
   restore: z.array(z.uuid()).max(100).default([]),
 }).refine(r => r.add.length + r.archive.length + r.restore.length > 0, { path: ['add'], message: 'Nothing requested' })
 
 export type Branch = z.infer<typeof branchSchema>
 export type BranchSummary = z.infer<typeof branchSummarySchema>
-export type BranchQuoteRequest = z.infer<typeof branchQuoteRequestSchema>
+export type BranchChangeRequest = z.infer<typeof branchChangeRequestSchema>
 
 export type BranchCounts = { hq: 1; extra_active: number; free_used: number; paid: number }
 /**

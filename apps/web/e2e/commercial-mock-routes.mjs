@@ -29,7 +29,6 @@ const byId = (collection, id) => collection.items.find(item => item.id === id)
 function customer(res, path) {
   const rest = path.replace('/v1/customer/', '')
   if (rest === 'subscription') return json(res, 200, withSavedCard(fixtures.subscription))
-  if (rest === 'catalog') return json(res, 200, fixtures.catalog)
   if (rest === 'usage') return json(res, 200, fixtures.usage)
   if (rest === 'branches') return json(res, 200, withBranchRoom(fixtures.branches))
   if (rest === 'invoices') return json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })

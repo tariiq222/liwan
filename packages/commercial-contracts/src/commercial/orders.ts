@@ -5,11 +5,11 @@ import { CommercialError } from './types.js'
 /** `reversed`: the transfer that paid the order was rejected by finance. No money arrived, so nothing is ever refunded; a replacement order collects it. */
 export const paymentStateSchema = z.enum(['not_required', 'awaiting_payment', 'paid', 'refund_pending', 'refunded', 'reversed'])
 export const fulfillmentStateSchema = z.enum(['not_started', 'queued', 'applying', 'applied', 'failed', 'needs_intervention'])
-export const orderKindSchema = z.enum(['new', 'change', 'renewal', 'branch_add', 'branch_archive', 'branch_restore'])
+export const orderKindSchema = z.enum(['new', 'change', 'renewal', 'branch_add', 'branch_archive', 'branch_restore', 'ai_topup'])
 
 export const orderSchema = z.strictObject({
   id: z.string().min(1), customer_id: z.string().min(1), subscription_id: z.string().min(1),
-  kind: orderKindSchema, quote_id: z.string().min(1),
+  kind: orderKindSchema, charge_id: z.string().min(1),
   target_revision_id: revisionIdSchema, expected_applied_revision_id: revisionIdSchema.nullable(),
   payment_state: paymentStateSchema, fulfillment_state: fulfillmentStateSchema,
   effective_at: z.string().nullable(), idempotency_key: z.string().min(1), request_digest: z.string().min(1),

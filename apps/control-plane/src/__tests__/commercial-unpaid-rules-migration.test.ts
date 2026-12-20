@@ -32,6 +32,8 @@ suite('schema 099: one setting for unpaid accounts', () => {
     await migrateThrough(pool, 98)
     await pool.query('TRUNCATE plan_revisions CASCADE')
   }
+  /** And no further: the subscriptions below hold only the plan they run. */
+  const migrateTo099 = () => migrateThrough(pool, 99)
   async function customer() {
     const id = randomUUID(), tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [tenant, `t-${tenant}`])
@@ -69,7 +71,7 @@ suite('schema 099: one setting for unpaid accounts', () => {
     await subscriptionOn(await revision(newest, { published: '2026-11-01', available: true }))
     await revision({ grace_days: 30 }, { published: '2026-12-01', only: (await customer()).id })
     await revision({ grace_days: 40 })
-    await migrate(pool)
+    await migrateTo099()
     expect(await settings()).toEqual([newest])
     expect(await columns('plan_revisions')).toBe(0)
   })
@@ -77,7 +79,7 @@ suite('schema 099: one setting for unpaid accounts', () => {
   it('keeps the seeded values when no public plan was ever published', async () => {
     await stateAt098()
     await revision({ grace_days: 40 })
-    await migrate(pool)
+    await migrateTo099()
     expect(await settings()).toEqual([SEED])
   })
 
@@ -88,7 +90,7 @@ suite('schema 099: one setting for unpaid accounts', () => {
     await stateAt098()
     await revision({}, { published: '2026-11-01', available: true })
     await differing()
-    await expect(migrate(pool)).rejects.toThrow('schema_099 stopped')
+    await expect(migrateTo099()).rejects.toThrow('schema_099 stopped')
     expect([await columns('plan_revisions'), await columns('billing_settings')]).toEqual([3, 0])
   })
 
@@ -96,7 +98,7 @@ suite('schema 099: one setting for unpaid accounts', () => {
     await stateAt098()
     await subscriptionOn(await revision({ grace_days: 12 }, { published: '2026-10-01', available: true }))
     await revision({ grace_days: 3 }, { published: '2026-11-01' })
-    await migrate(pool)
+    await migrateTo099()
     expect(await settings()).toEqual([{ ...SEED, grace_days: 12 }])
   })
 
@@ -104,13 +106,13 @@ suite('schema 099: one setting for unpaid accounts', () => {
     await stateAt098()
     const followed = await revision({ grace_days: 12 }, { published: '2026-11-01', available: true })
     const differing = await revision({ grace_days: 3 }, { published: '2026-10-01', available: true })
-    const refusal = await migrate(pool).then(() => '', (error: Error) => error.message)
+    const refusal = await migrateTo099().then(() => '', (error: Error) => error.message)
     expect(refusal).toContain(`follow plan revision ${followed} (grace_days 12, auto_suspend t, auto_renew_allowed t)`)
     expect(refusal).toContain('section 4.5 of docs/operations/saas-commercial-runbook.md')
     expect(refusal).toContain(`differ: ${differing} (grace_days 3, auto_suspend t, auto_renew_allowed t)`)
     // Doing what it says lets the migration through.
     await pool.query('UPDATE plan_revisions SET available=false,edit_revision=edit_revision+1 WHERE id=$1', [differing])
-    await migrate(pool)
+    await migrateTo099()
     expect(await settings()).toEqual([{ ...SEED, grace_days: 12 }])
   })
 
@@ -118,7 +120,7 @@ suite('schema 099: one setting for unpaid accounts', () => {
     await stateAt098()
     await revision({}, { published: '2026-11-01', available: true })
     await subscriptionOn(await revision({ grace_days: 0 }, { published: '2026-10-01' }), 'cancelled')
-    await migrate(pool)
+    await migrateTo099()
     expect(await settings()).toEqual([SEED])
   })
 })

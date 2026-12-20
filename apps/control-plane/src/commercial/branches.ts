@@ -11,14 +11,15 @@ type Db = Pool | PoolClient
  */
 export const branchPlaces = (applied: { extra_branch_count: number; included_extra_branches: number }): number => Math.max(applied.included_extra_branches, applied.extra_branch_count)
 
-/** A customer places only a change that leaves the configuration as applied: the same purchased number and nothing to pay (403 `self_change_disabled`). */
-export function assertCoveredBranchChange(applied: { extra_branch_count: number }, requested: { extra_branches: number; due_now_minor?: number }): void {
-  if (requested.extra_branches !== applied.extra_branch_count || (requested.due_now_minor ?? 0) !== 0) throw new CommercialHttpError('self_change_disabled', 403)
+/** The branch limit a tenant is delivered: its places, unless the limit it already runs with is lower. An older configuration holds a sales ceiling there. */
+export function deliveredPlaces(applied: { extra_branch_count: number; included_extra_branches: number; entitlement: { features: Record<string, unknown> } }): number {
+  const limit = applied.entitlement.features['branches.extra_limit'], places = branchPlaces(applied)
+  return typeof limit === 'number' ? Math.min(limit, places) : places
 }
 
 /** Going over the places is the only thing the tenant is refused (403 `self_change_disabled`): more places are sales' to sell. */
-export function assertWithinPlaces(applied: { extra_branch_count: number; included_extra_branches: number }, live: number): void {
-  if (live > branchPlaces(applied)) throw new CommercialHttpError('self_change_disabled', 403)
+export function assertWithinPlaces(places: number, live: number): void {
+  if (live > places) throw new CommercialHttpError('self_change_disabled', 403)
 }
 
 const toBranch = (r: any): Branch => ({
@@ -47,7 +48,7 @@ async function subscriptionBranches(db: Db, subscription_id: string): Promise<an
 
 /**
  * The branches a subscription is billed for: a read-only branch (kept above the limit by a restore) is not billed and holds no
- * capacity. The quote, the reservation and the restore all count this one population, so a quote can never disagree with its order.
+ * capacity. The order, the reservation and the restore all count this one population, so they can never disagree.
  */
 const billedBranches = (rows: any[]): any[] => rows.filter(row => !row.read_only)
 const billedExtras = (rows: any[]): any[] => billedBranches(rows).filter(b => b.kind === 'extra' && (b.state === 'active' || b.state === 'pending'))
@@ -63,16 +64,10 @@ export async function listBranches(pool: Db, subscription_id: string): Promise<B
   }
 }
 
-/** Active or pending extra branches: the real set, whatever the subscription is billed for. */
-export async function extraBranchCount(db: Db, subscription_id: string): Promise<number> {
-  return (await db.query("SELECT count(*)::int AS n FROM commercial_branches WHERE subscription_id=$1 AND kind='extra' AND state IN ('active','pending')", [subscription_id])).rows[0].n
-}
-
-export async function requestedExtraBranches(pool: Db, input: { subscription_id: string; add: number; archive: string[]; restore?: string[] }): Promise<number> {
-  const sub = (await pool.query('SELECT r.snapshot FROM subscriptions s LEFT JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.id=$1', [input.subscription_id])).rows[0]
-  const rows = await subscriptionBranches(pool, input.subscription_id)
-  const restoring = [...new Set(input.restore ?? [])]
-  for (const id of restoring) {
+/** Refuses to archive or restore a branch that is not an extra branch of the subscription, is not in the state for it, or whose name is taken. */
+export async function assertBranchesChangeable(db: Db, input: { subscription_id: string; archive: string[]; restore: string[] }): Promise<void> {
+  const rows = await subscriptionBranches(db, input.subscription_id)
+  for (const id of new Set(input.restore)) {
     const b = rows.find(x => x.id === id)
     if (!b || b.kind !== 'extra') throw new CommercialHttpError('branch_not_found', 404, 'restore')
     if (b.state !== 'archived' || b.odoo_company_id === null) throw new CommercialHttpError('branch_not_archived', 409, 'restore')
@@ -83,14 +78,6 @@ export async function requestedExtraBranches(pool: Db, input: { subscription_id:
     const b = rows.find(x => x.id === id)
     if (!b || b.kind !== 'extra') throw new CommercialHttpError('branch_not_found', 404, 'archive')
   }
-  const billedNow = billedExtras(rows)
-  const archiving = billedNow.filter(b => new Set(input.archive).has(b.id)).length
-  const activations = input.add + restoring.length
-  // The number a quote asks for starts from what is purchased (the places of the applied configuration), whatever branches exist: adding, restoring
-  // and archiving never lower it, in a trial or not. Only the number set on the change page does, and `assertDowngradeFitsUsage` refuses one
-  // below the live branches.
-  const places = sub?.snapshot ? branchPlaces({ included_extra_branches: Number(sub.snapshot.included_extra_branches ?? 0), extra_branch_count: Number(sub.snapshot.extra_branch_count ?? 0) }) : 0
-  return Math.max(places, billedNow.length - archiving + activations)
 }
 
 /** The live extra branches (active or pending, not read-only) once a customer's add, archive and restore are done. */
@@ -101,9 +88,9 @@ export async function liveBranchesAfter(db: Db, input: { subscription_id: string
 }
 
 export async function reserveBranchesForOrder(client: PoolClient, input: {
-  order_id: string; subscription_id: string; tenant_id: string | null; adds: { name: string }[]; quoted_paid: number; operation_id: string
-  /** A customer's order: the live extra branches may not pass these places, however the rows fall under the lock. */
-  places?: number
+  order_id: string; subscription_id: string; tenant_id: string | null; adds: { name: string }[]; operation_id: string
+  /** The live extra branches may not pass these places, however the rows fall under the lock. */
+  places: number
 }): Promise<Branch[]> {
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [input.subscription_id])
   const { free } = await allowances(client, input.subscription_id)
@@ -124,9 +111,7 @@ export async function reserveBranchesForOrder(client: PoolClient, input: {
       throw e
     }
   }
-  const afterRows = billedBranches(await subscriptionBranches(client, input.subscription_id))
-  if (input.places !== undefined && billedExtras(afterRows).length > input.places) throw new CommercialHttpError('self_change_disabled', 403)
-  if (branchBillingCounts(afterRows, free).paid !== input.quoted_paid) throw new CommercialHttpError('requote_required', 409)
+  assertWithinPlaces(input.places, billedExtras(await subscriptionBranches(client, input.subscription_id)).length)
   return created
 }
 
@@ -141,9 +126,9 @@ export async function archiveBranches(client: PoolClient, input: { subscription_
 
 /**
  * Reserves archived branches for a restore order: they go back to pending (their Odoo company is kept) and count
- * against capacity again, priced like added branches. The paid count must equal the quote's, else the quote is stale.
+ * against the places again.
  */
-export async function restoreBranchesForOrder(client: PoolClient, input: { order_id: string; subscription_id: string; ids: string[]; quoted_paid: number; operation_id: string; places?: number }): Promise<Branch[]> {
+export async function restoreBranchesForOrder(client: PoolClient, input: { order_id: string; subscription_id: string; ids: string[]; places: number; operation_id: string }): Promise<Branch[]> {
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [input.subscription_id])
   const { free } = await allowances(client, input.subscription_id)
   let used = branchBillingCounts(billedBranches(await subscriptionBranches(client, input.subscription_id)), free).free_used
@@ -163,9 +148,7 @@ export async function restoreBranchesForOrder(client: PoolClient, input: { order
       throw e
     }
   }
-  const afterRows = billedBranches(await subscriptionBranches(client, input.subscription_id))
-  if (input.places !== undefined && billedExtras(afterRows).length > input.places) throw new CommercialHttpError('self_change_disabled', 403)
-  if (branchBillingCounts(afterRows, free).paid !== input.quoted_paid) throw new CommercialHttpError('requote_required', 409)
+  assertWithinPlaces(input.places, billedExtras(await subscriptionBranches(client, input.subscription_id)).length)
   return restored
 }
 

@@ -19,7 +19,7 @@ import { listVendorInvoices, getVendorInvoice, getCustomerInvoice, recordInvoice
 import { analyticsFromQuery } from './analytics.js'
 import { listBranches } from './branches.js'
 import { getUsage } from './usage.js'
-import { createBranchQuote, needPayment, type PaymentRuntime } from './customer-http.js'
+import { needPayment, type PaymentRuntime } from './customer-http.js'
 import { extendTrial, startTrial } from './trial.js'
 import { resumeSubscription, suspendSubscription } from './suspension.js'
 import { cancelAtPeriodEnd, cancelNow, resumeCancelled } from './cancellation.js'
@@ -229,12 +229,6 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
       return {status:200,data:{...quote,preview:true}}
     }
     return {status:201,data:await createQuoteForCustomer(pool,{customer_id,request})}
-  }
-  if(m==='POST'&&path==='/branch-quotes'){
-    need(input,'vendor.subscriptions.manage')
-    const body=parseBody(input.raw,z.strictObject({customer_id:z.uuid(),add:z.array(z.strictObject({name:z.string()})).default([]),archive:z.array(z.uuid()).default([]),restore:z.array(z.uuid()).default([])}));const {customer_id,...request}=body
-    await assertCustomerNotRetiring(pool,customer_id)
-    return {status:201,data:await createBranchQuote(pool,customer_id,JSON.stringify(request))}
   }
   if(m==='POST'&&path==='/orders'){
     need(input,'vendor.subscriptions.manage')

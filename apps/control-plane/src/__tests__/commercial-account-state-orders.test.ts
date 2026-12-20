@@ -5,7 +5,7 @@ import { riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuote } from '../commercial/quote-orders.js'
-import { createBranchQuote } from '../commercial/customer-http.js'
+import { orderBranchChange } from '../commercial/covered-orders.js'
 import { applyReceipt, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { generateRenewals, onRenewalPaid } from '../commercial/renewals.js'
 import { enqueueOutbox } from '../commercial/outbox.js'
@@ -70,6 +70,13 @@ suite('orders against the state of the account', () => {
     requested_extra_branches: 1, requested_users: users, requested_storage_mb: 0 } })
   const accept = async (s: { id: string }, quote: { id: string }) => acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: (await sub(s.id)).revision, idempotency_key: randomUUID() }, vendor)
 
+  /** The tenant adds a branch inside its places. */
+  const addBranch = async (s: { id: string; customer: string }) => {
+    const { revision, tenant_id } = await sub(s.id)
+    return orderBranchChange(pool, { actor_id: '8', kind: 'customer', customer_id: s.customer, tenant_id, capabilities: ['branches.manage'] },
+      { expected_subscription_revision: revision, idempotency_key: randomUUID(), add: [{ name: 'Second' }] })
+  }
+
   it('prices and accepts a change for the period the first ordinary renewal paid for', async () => {
     const s = await paying(35)
     const boundary = (await sub(s.id)).renewal_on as string
@@ -96,16 +103,14 @@ suite('orders against the state of the account', () => {
   it.each(['suspended', 'cancelled'])('accepts no order of a %s account, whoever places it', async state => {
     const s = await paying(1)
     await move(s.id, state)
-    const quotes = [await change(s), await createBranchQuote(pool, s.customer, JSON.stringify({ add: [{ name: 'Second' }], archive: [] }))]
-    for (const quote of quotes) await expect(accept(s, quote)).rejects.toMatchObject({ status: 409, code: `subscription_${state}` })
+    for (const place of [async () => accept(s, await change(s)), () => addBranch(s)]) await expect(place()).rejects.toMatchObject({ status: 409, code: `subscription_${state}` })
     expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE subscription_id=$1', [s.id])).rows[0].n).toBe(1)
   })
 
   it.each(['trialing', 'past_due', 'suspended', 'cancelled'])('delivering a covered branch to a %s account leaves its state alone', async state => {
     const s = await paying(1)
-    const quote = await createBranchQuote(pool, s.customer, JSON.stringify({ add: [{ name: 'Second' }], archive: [] }))
-    expect(quote.due_now.minor).toBe(0)
-    const { order } = await accept(s, quote)
+    const { order } = await addBranch(s)
+    expect(order.due_now.minor).toBe(0)
     await move(s.id, state)
     await deliver(order.id)
     expect(await sub(s.id)).toMatchObject({ state, applied_revision_id: order.target_revision_id, target_revision_id: null })

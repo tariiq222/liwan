@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, setup, client, money, monthly } from './commercial-helpers.js'
+import { url, setup, client, money, monthly, seedCharge } from './commercial-helpers.js'
 import { createQuoteForCustomer, getQuote } from '../commercial/quotes.js'
 import { pricingBaseline } from '../commercial/quote-sources.js'
 import { recordUsage } from '../commercial/usage.js'
@@ -67,10 +67,10 @@ describe.skipIf(!url)('commercial server change quote proration', () => {
     await pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [subscription, customer])
     // Seed only the applied revision: no payment, physical fulfillment or clock
     // change is needed to test the server's subscription-baseline quote path.
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, {
-      cadence: monthly, period_start: '2026-10-01', period_end: '2026-11-01', quote_id: quote.id,
+    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, {
+      cadence: monthly, period_start: '2026-10-01', period_end: '2026-11-01',
       included_extra_branches: 0, pricing: pricingBaseline(quote, { extra_branches: 0, users: 3, storage_mb: 0 }),
-    }, quote.id])
+    }, await seedCharge(pool, subscription, quote.id)])
     await pool.query("UPDATE subscriptions SET applied_revision_id=$2,state='active',renewal_at='2026-11-01',revision=revision+1 WHERE id=$1", [subscription, revision])
     return { customer, subscription, revision }
   }

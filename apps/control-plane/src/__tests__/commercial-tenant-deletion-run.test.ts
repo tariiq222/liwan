@@ -534,7 +534,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       try {
         await c.query('SET session_replication_role = replica')
         const order = randomUUID()
-        await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
+        await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
           VALUES($1,$2,$3,'renewal',$3,$3,'paid','applied','SAR',2,100,$4,$5)`, [order, f.customer, randomUUID(), 'c'.repeat(64), randomUUID()])
         await c.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,amount_minor,currency,exponent,kind,status${extra ? ',succeeded_at' : ''}) VALUES($1,$2,$3,'simulator','simulator',100,'SAR',2,'hosted_invoice',$4${extra ? ',now()' : ''})`, [randomUUID(), order, randomUUID(), status])
         return order
@@ -830,7 +830,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     try {
       await c.query('SET session_replication_role = replica')
       const order = randomUUID()
-      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
+      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
         VALUES($1,$2,$3,'renewal',$3,$3,'paid','applied','SAR',2,100,$4,$5)`, [order, f.customer, randomUUID(), 'c'.repeat(64), randomUUID()])
       await c.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,amount_minor,currency,exponent,kind,status${status === 'succeeded' ? ',succeeded_at' : ''}) VALUES($1,$2,$3,'simulator','simulator',100,'SAR',2,'hosted_invoice',$4${status === 'succeeded' ? ',now()' : ''})`, [randomUUID(), order, randomUUID(), status])
     } finally { await c.query('SET session_replication_role = DEFAULT'); c.release() }
@@ -971,7 +971,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     effects.holdAtCommit()
     await run()
     expect((await req(f)).state).toBe('deleting')
-    const order = () => pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
+    const order = () => pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
       VALUES($1,$2,$3,'new',$3,$3,'awaiting_payment','not_started','SAR',2,100,$4,$5)`, [randomUUID(), f.customer, randomUUID(), 'c'.repeat(64), randomUUID()])
     await expect(order()).rejects.toThrow('tenant_retiring')
     await expect(seedPaymentMethod(pool, f.customer, 't', { is_default: false })).rejects.toThrow('tenant_retiring')
@@ -981,7 +981,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     try {
       await c.query('SET session_replication_role = replica')
       const o = randomUUID()
-      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
+      await c.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
         VALUES($1,$2,$3,'renewal',$3,$3,'awaiting_payment','not_started','SAR',2,100,$4,$5)`, [o, f.customer, randomUUID(), 'c'.repeat(64), randomUUID()])
       await c.query('SET session_replication_role = DEFAULT')
       await expect(pool.query("INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,amount_minor,currency,exponent,kind) VALUES($1,$2,$3,'simulator','simulator',100,'SAR',2,'hosted_invoice')", [randomUUID(), o, randomUUID()])).rejects.toThrow('tenant_retiring')

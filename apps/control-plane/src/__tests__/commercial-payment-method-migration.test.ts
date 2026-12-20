@@ -4,8 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { paymentTokenKeyring } from '../config.js'
 import { sealPaymentToken } from '../commercial/payment-token.js'
-import { migrate } from '../db.js'
-import { url } from './commercial-helpers.js'
+import { migrateThrough, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const SRC = new URL('../migrations/', import.meta.url)
@@ -43,7 +42,8 @@ suite('schema_058 carries a database that ran schema_001..057', () => {
       await client.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,token_charge)
         VALUES($1,$3,$4,'moyasar','live','pay_direct',11500,'SAR',2,'failed',true),($2,$3,$4,'moyasar','live','inv_hosted',11500,'SAR',2,'succeeded',false)`, [ids.direct, ids.hosted, ids.order, ids.invoice])
     } finally { client.release() }
-    await migrate(pool)
+    // The last schema whose orders name a quote: these rows name none that exists.
+    await migrateThrough(pool, 99)
   })
   afterAll(async () => {
     await pool?.end()
