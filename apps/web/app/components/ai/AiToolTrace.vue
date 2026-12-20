@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const props = defineProps<{
-  summary: string
+  /** The tool's catalog description; null when the tool is no longer in the caller's catalog: the trace then says so, and a stalled read can still be retried (a plain read needs no consent and the server refuses an unknown tool). */
+  summary: string | null
   state: 'running' | 'ok' | 'denied' | 'failed' | 'stalled'
   disabled?: boolean
 }>()
@@ -14,7 +15,7 @@ const textKey = computed(() => ({ denied: 'ai.tool.denied', failed: 'ai.tool.fai
 <template>
   <div :data-state="props.state" class="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="ai-tool-trace">
     <UIcon :name="icon" aria-hidden="true" class="size-3.5 shrink-0" :class="props.state === 'running' ? 'motion-safe:animate-spin' : ''" />
-    <span class="min-w-0 break-words">{{ t(textKey, { summary: props.summary }) }}</span>
+    <span class="min-w-0 break-words">{{ props.summary === null ? t('ai.tool.unavailable') : t(textKey, { summary: props.summary }) }}</span>
     <UButton v-if="props.state === 'stalled'" type="button" size="xs" color="neutral" variant="outline" :disabled="props.disabled" :label="t('ai.tool.retry')" data-testid="ai-tool-retry" @click="emit('retry')" />
   </div>
 </template>

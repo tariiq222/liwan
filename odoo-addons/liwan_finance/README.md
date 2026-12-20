@@ -72,6 +72,8 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /audit-events` (`action`, `date_from`, `date_to`) | `finance.audit.read` |
 | `GET /partners` (`q`, `kind=customer\|vendor`, `archived=true\|false`), `GET /partners/<id>` | `finance.partners.read` |
 | `POST /partners` (201), `PATCH /partners/<id>`, `POST /partners/<id>/archive`, `/unarchive` | `finance.partners.manage` |
+| `GET /invoices/summary`, `GET /entries/summary`, `GET /budgets/summary`, `GET /assets/summary` (all tile counts for the list filters, independently of the selected state and page) | matching read (`finance.invoices.read`, `finance.entries.read`, `finance.budgets.read` with the `budgets` section, `finance.assets.read` with the `assets` section) |
+| `GET /branch-strictness`, `PATCH /branch-strictness` (`{enabled}`) | `finance.setup.read`; `PATCH` `finance.setup.manage` in the governing company |
 
 Every route also requires the `finance.enabled` feature (writes check it as a write). There is
 no partner delete: archive instead. Capability dependencies: `partners.manage` needs
@@ -1509,6 +1511,14 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   under `exempt_paid`) lives in `liwan_sales_finance`. Partner limit reads require `finance.partners.read` +
   `finance.setup.read` in the exact working company; edits require both manage grants here plus `finance.setup.manage`
   in the immediate parent and target only active shared or exact-company commercial parties.
+- **Hold at delivery (block mode only).** `prepare_deliver_credit_check` judges a confirmed order before its goods leave:
+  it is held when the customer's exposure without this order is above the limit (equality passes; compared in the company
+  currency's precision). Left out are what the order still has to invoice, when it is billed to this customer, and what
+  its posted invoices and their credit notes still owe at their booked company amounts, in the root company and its
+  branches; an invoice of several orders is shared by the signed totals of their lines. Uncollected cheques stay counted,
+  those that settled this order's invoices included. Confirmation and delivery take one set of locks (settings row of the
+  order's company, commercial customer, order, lines) and touch the credit fence when they pass, so two admissions of one
+  company never share a snapshot: the second is 409 `conflict` while the first runs, and is retried after it.
 - **Open cheques stay in the exposure.** A received customer cheque lowers the receivable at once, so a post-dated one
   would free credit the bank may never pay. With the company choice `credit_open_cheques` = `count` (default; `ignore`
   restores the stock figure; same card, rights, parent-copy on a new branch, presets and audit as `credit_limit_mode`, and

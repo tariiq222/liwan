@@ -101,10 +101,18 @@
         "description": "The description is not valid",
         "image": "The system did not accept this image. Make sure it really is a JPEG or PNG",
         "taxes": "The system did not accept this tax",
-        "productInUse": "Inventory tracking cannot be turned off and the product type cannot change: the product holds stock or has open moves."
+        "productInUse": "Inventory tracking cannot be turned off and the product type cannot change: the product holds stock or has open moves.",
+        "policyInUse": "The invoicing policy cannot change: the product is on confirmed order lines that are partly invoiced. Finish invoicing them or cancel them first.",
+        "invoice_policy": "The invoicing policy is not valid"
       },
       "trackInventory": "Track inventory",
-      "trackInventoryHint": "Turn on to have the system keep this product's balance and enforce the inventory settings on it."
+      "trackInventoryHint": "Turn on to have the system keep this product's balance and enforce the inventory settings on it.",
+      "invoicePolicy": "Goods invoicing",
+      "invoicePolicyHint": "Which quantity this product is invoiced on in new orders. Orders already confirmed do not change.",
+      "invoicePolicies": {
+        "ordered": "On the quantity ordered",
+        "delivered": "On the quantity delivered"
+      }
     },
     "settings": {
       "readOnlyTitle": "Settings are view only",

@@ -88,7 +88,7 @@ export default defineEventHandler(async (event) => {
     // The session switched to another company after this request pinned the run's one: Odoo read nothing, and nothing was
     // claimed, so the run is not resumed; the read stays pending for the user to retry in the run's company.
     if (!executed.ok && executed.error.code === CONTEXT_CHANGED) throw createError({ statusCode: 409, data: executed.error })
-    toolResultEvent = { event: 'tool_result', data: JSON.stringify({ call_id: pending.call_id, tool: pending.tool, kind: 'read', ok: executed.ok, summary_ar: pending.tool, summary_en: pending.tool }) }
+    toolResultEvent = { event: 'tool_result', data: JSON.stringify({ call_id: pending.call_id, tool: pending.tool, kind: 'read', ok: executed.ok }) }
     result = executed
   } else if (body.decision === 'rejected') {
     result = { ok: false, decision: 'rejected' }

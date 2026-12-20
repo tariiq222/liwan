@@ -62,6 +62,17 @@ PROBE_AGENT = {
     'sensitive_fields': ['secret_note'],
 }
 
+# The preview methods of the probe write and draft tools, installed on the registry for the length of one test.
+PROBE_PREVIEWS = {
+    '_liwan_probe_preview_rename': lambda model, tool_input: {
+        'ar': f"سأعيد تسمية الشيء رقم {tool_input['thing_id']} إلى «{tool_input['name']}»",
+        'en': f"I will rename thing #{tool_input['thing_id']} to \"{tool_input['name']}\"",
+    },
+    '_liwan_probe_preview_draft': lambda model, tool_input: {
+        'ar': f"مسودة شيء باسم «{tool_input['name']}»", 'en': f"Thing draft named \"{tool_input['name']}\"",
+    },
+}
+
 PROBE_TOOLS = (
     {
         'name': 'probe.list_things',
@@ -97,6 +108,7 @@ PROBE_TOOLS = (
         'description_ar': 'يعيد تسمية شيء',
         'description_en': 'Rename a thing',
         'result_summary': ['id', 'name'],
+        'preview': '_liwan_probe_preview_rename',
     },
     {
         'name': 'probe.draft_thing',
@@ -115,6 +127,7 @@ PROBE_TOOLS = (
         },
         'description_ar': 'يجهّز مسودة شيء',
         'description_en': 'Draft a thing',
+        'preview': '_liwan_probe_preview_draft',
     },
 )
 
@@ -238,6 +251,8 @@ class AiProbe:
         self.branch_settings_managers = self.env['res.users']
         registry = type(self.env['liwan.ai.tool.registry'])
         self.patch(registry, '_liwan_ai_tool_definitions', lambda model: tools)
+        for name, method in PROBE_PREVIEWS.items():
+            self.startPatcher(patch.object(registry, name, method, create=True))
         access = type(self.env['liwan.access.service'])
         original = access._liwan_has_capability
 

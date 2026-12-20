@@ -1,5 +1,7 @@
 # PMO phase 6: formal closure
 
+> Status (2026-12-19): not implemented as of this date — no `project_closure.py`, no `packages/contracts` closure contract and no closure page exist on `main`; only the legacy free-text field `liwan_closure` on the project remains. Not dropped by any recorded decision; the body below is the original plan.
+
 Part of the [PMO PMI gaps master plan](2026-10-15-pmo-pmi-gaps-master.md). Owner decision 2026-10-29 (issue #24): phase 6 is in Launch 1. Branch `codex/pmo-closure`. Depends on phase 2 (gates, merged).
 
 ## Goal

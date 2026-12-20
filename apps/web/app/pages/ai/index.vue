@@ -18,7 +18,7 @@ import { isBlockingLimit, useAiRun } from '@/composables/useAiRun'
 import { useAttention } from '@/composables/useAttention'
 import { useAiConversation } from '@/composables/useAiConversation'
 import { aiRunKeys, useAiRuns } from '@/composables/useAiRuns'
-import { latestPendingIndex } from '@/utils/aiThread'
+import { itemSummary, latestPendingIndex } from '@/utils/aiThread'
 import { AI_HELP_STARTER_KEYS, AI_STARTER_KEYS, followUpKeys } from '@/utils/aiSuggestions'
 import { parseAiContext } from '@/utils/aiContext'
 import { forgetCreatedId, parseCreatedId, prepareDraftHandoff, readCreatedId, rememberCreatedId } from '@/utils/aiDraft'
@@ -101,7 +101,7 @@ watch(items, async (now, before) => {
     onThreadScroll()
   }
 })
-const summary = (item: { summaryAr: string; summaryEn: string }) => (locale.value === 'en' ? item.summaryEn : item.summaryAr)
+const summary = (item: { summaryAr: string | null; summaryEn: string | null }) => itemSummary(item, locale.value)
 
 // The route loader owns opening runs; ending the shared conversation or changing identity
 // must also clear this page's local transcript, including a load not yet published as a run id.
@@ -303,7 +303,7 @@ watch(status, (now, before) => {
                   </AiMessage>
                   <AiHandoffLine v-else-if="item.kind === 'agent'" :name="locale === 'en' ? item.nameEn : item.nameAr" />
                   <AiToolTrace v-else-if="item.kind === 'tool'" :summary="summary(item)" :state="item.state" :disabled="!hydrated || streaming" @retry="decide(item.callId, 'approved')" />
-                  <AiConfirmCard v-else-if="item.kind === 'confirm'" :summary="summary(item)" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || item.busy" :busy="item.busy" :note="item.busy ? t('ai.confirm.executing') : undefined" @approve="decide(item.callId, 'approved')" @reject="decide(item.callId, 'rejected')" />
+                  <AiConfirmCard v-else-if="item.kind === 'confirm'" :summary="summary(item)" :read="item.toolKind === 'read'" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || item.busy" :busy="item.busy" :note="item.busy ? t('ai.confirm.executing') : undefined" @approve="decide(item.callId, 'approved')" @reject="decide(item.callId, 'rejected')" />
                   <AiDraftCard v-else :summary="summary(item)" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || decidingDraftId === item.callId" :busy="decidingDraftId === item.callId" @open="openDraft(item)" @discard="discardDraft(item.callId)" />
                 </template>
               </div>

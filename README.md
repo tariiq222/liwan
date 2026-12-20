@@ -31,23 +31,54 @@ Remote integration into `main` uses a protected GitHub pull request. The [integr
 
 The following is a partial overview of implemented surfaces, not a complete release inventory or evidence of readiness:
 
-- Project tasks at `/tasks` and personal tasks at `/my-tasks`, including their
+- Project tasks at `/tasks` and personal tasks in «أعمالي» at `/work` (the
+  legacy `/my-tasks` path redirects to `/work?view=tasks`, while the record
+  routes `/my-tasks/{id}`, `/new` and `/{id}/edit` stay), including their
   separate task spaces, board/table views, timelines, comments, and updates.
 - Projects at `/projects`, including project tasks, stages, milestones, status
   updates, followers, archive actions, tags, and project settings.
 - Meetings at `/meetings` (including calendar, recurring series and minutes),
-  conversations at `/chat`, and documents at `/documents`.
+  conversations at `/chat`, documents at `/documents`, notifications at
+  `/notifications`, global search at `/search`, and the cross-application
+  «أعمالي» workspace at `/work`.
 - Finance at `/finance` (sales and purchase records, payments, partners,
-  accounting, bank statements, budgets, assets and reports). Individual gaps and
-  verification status are tracked in the finance documentation.
+  accounting, bank statements, budgets, assets, cheques and reports). Individual
+  gaps and verification status are tracked in the finance documentation.
 - Operations at `/operations` (requests, pending approvals and monitoring), and
   the AI workspace at `/ai`.
 - HR at `/hr`, including the employee directory, leave, recruitment, shifts,
-  onboarding/offboarding, assets and payroll; department documents are linked to
-  the separate document library. Payroll belongs to `liwan_hr`, uses dedicated
-  capabilities and retains the [open payroll release gates](docs/WORKSPACE.md#الرواتب-السعودية-بوابات-الإطلاق-المفتوحة).
+  onboarding/offboarding, assets, expenses and custody, and payroll; department
+  documents are linked to the separate document library. Payroll belongs to
+  `liwan_hr`, uses dedicated capabilities and retains the [open payroll release gates](docs/WORKSPACE.md#الرواتب-السعودية-بوابات-الإطلاق-المفتوحة).
   HR routes live under `/api/v1/hr/*` and use employee ids. The PMO assignee
   picker at `/api/v1/people` remains a user-id resource.
+- Sales at `/sales` (staff quotations and orders, customer acceptance and
+  signing, share links, billing, delivery out of stock when paired with
+  Inventory, reports and tenant settings), CRM at `/crm`
+  (opportunities, calls, imports, dashboard and settings), Support Desk at
+  `/helpdesk` (tickets, teams, stages, categories, SLA, reports and employee
+  requests), Customer Messages at `/inbox` (WhatsApp and TikTok conversations,
+  catalog, orders, campaigns, flows and reports), and Appointments at
+  `/appointments` with the public booking page at `/book/<id>`.
+- Purchasing at `/purchase` (purchase orders, approval flow, receiving, order
+  PDF, and settings with sector presets under `/settings/apps/purchase`),
+  shipped inside the Finance tier with no separate price of its own.
+- Online payments through each tenant's own gateway account under
+  `/settings/apps/payments` and `/pay/`; external provider connections at
+  `/settings/integrations`.
+- Telephony at `/calls` (call log, routing, agents, queues, reports, report
+  schedules and telephony settings under `/settings/apps/telephony`, including
+  lines, extensions, business hours, IVR and recordings).
+- Inventory at `/inventory` (stock on hand, moves, transfers/pickings,
+  adjustments, scraps, warehouses, locations, and settings under
+  `/settings/apps/inventory` with negative-stock policy and sector presets).
+  When paired with Finance (`liwan_inventory_finance`), it adds valuation and
+  cost-method settings and periodic stock closing at `/inventory/valuation`.
+  When paired with Sales (`liwan_inventory_sales`), confirmed sales orders can
+  be delivered out of stock according to Sales delivery settings.
+- Customers at `/customers` and products at `/products`: shared services with
+  their own lists and settings used by other applications (customer identity,
+  sharing, privacy; product definition, pricing and taxes).
 - Access administration at `/settings/team/users`, roles and audit with capability
   checks. Company branding colour is for documents and reports and does not
   change the fixed UI palette; company name/logo edits require
@@ -60,21 +91,26 @@ The following is a partial overview of implemented surfaces, not a complete rele
   DESIGN.md (module rail + contextual sidebar).
 
 Task detail routes are `/tasks/{id}` and `/projects/{id}/tasks/{taskId}`.
+Personal-task record routes remain `/my-tasks/{id}`, `/my-tasks/new` and
+`/my-tasks/{id}/edit`.
 Presentation follows DESIGN.md. Returning from a nested task preserves query
 filters; DESIGN.md owns scroll restoration.
 
 [WORKSPACE.md](docs/WORKSPACE.md) is the workspace map. Dated reports are
-historical evidence, not UI policy.
+historical evidence, not UI policy. Check live unmerged branches and active
+lanes with `git branch --no-merged origin/main` and `npm run wt -- status`.
 
 ## Local development
 
-The canonical checkout is `/Users/tariq/code/liwan`. A
-temporary worktree may be used for a bounded task. Always point the Odoo
-addons path at that chosen LiwanOS worktree; `/Users/tariq/code/odoo` is the
-read-only Odoo 19 upstream source checkout. Authorized commands may use an
-explicitly isolated scratch database; do not operate on arbitrary databases.
+The canonical checkout is `/Users/tariq/code/liwan` (on `main`, for the owner).
+Development happens in lanes under `.worktrees/`, taken with
+`npm run wt -- take <branch> --holder <roles> --orchestrator <id>`; create no
+other worktree (see [parallel-work.md](docs/parallel-work.md)). Always point the
+Odoo addons path at the selected lane; `/Users/tariq/code/odoo` is the read-only
+Odoo 19 upstream source checkout. Authorized commands may use an explicitly
+isolated scratch database; do not operate on arbitrary databases.
 
-Run the two services with isolated values for each worktree:
+Run the two services with isolated values for each lane:
 
 ```sh
 # Odoo, from the read-only upstream checkout
@@ -125,18 +161,16 @@ No production deployment or DNS cutover is implied by this repository.
 - `packages/contracts` contains the Zod wire contracts. Shared contracts live
   under `src/common`; PMO contracts under `src/pmo`; HR contracts under
   `src/hr`.
-- `odoo-addons/liwan_core` depends on `base` only and owns the access service,
-  the system capabilities and branding defaults; each application owns its own
-  capabilities, groups and roles;
-  `liwan_api` owns shared API plumbing; the shared services `liwan_notify` (the
-  notification bell) and `liwan_directory` (the user-id people picker) know no
-  application; `liwan_tasks` owns personal tasks without a project, while
-  `liwan_pmo` owns projects and project-linked task workflows, with
-  `liwan_tasks_pmo` bridging personal-task creation when both are installed;
-  `liwan_meetings` owns meetings, series and minutes, and `liwan_meetings_pmo` links them to projects and tasks;
-  `liwan_finance`, `liwan_documents`, `liwan_operations` and `liwan_hr` own
-  their corresponding application APIs and capabilities; `liwan_hr` also
-  connects the document library to HR department and own-employee contexts.
+- `odoo-addons/` holds the foundation (`liwan_core`, `liwan_platform`,
+  `liwan_api`), shared services (including `liwan_notify`, `liwan_directory`,
+  `liwan_customers`, `liwan_products`, `liwan_ai`, `liwan_payments` and
+  `liwan_integrations_sa`), applications (PMO, tasks, meetings, HR, finance,
+  CRM, sales, Support Desk, Customer Messages,
+  appointments, telephony, inventory and purchasing, with Documents and Operations as the base apps)
+  and the bridge addons. The authoritative per-addon ownership, ranks and
+  bridge contracts are in
+  [repository-layout](docs/agents/repository-layout.md) and
+  `tools/arch_layers.json`.
 - `deploy` contains per-customer provisioning and reverse-proxy templates.
 
 The detailed one-writer ownership and isolation workflow is in

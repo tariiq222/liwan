@@ -6,7 +6,7 @@ import { budgetStatus, financeSummaryMode, formatNullableAmount, formatUtilizati
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 
 const props = defineProps<{ projectId: number; summary: FinanceSummary }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const unknown = computed(() => t('projects.finance.unknown'))
 const currency = computed(() => props.summary.currency)
@@ -34,7 +34,7 @@ const show = computed(() => mode.value !== 'empty' || props.summary.charter_esti
         <UButton color="neutral" variant="outline" :to="charterTo" :label="t('projects.refresh.finance.viewCharter')" />
       </template>
       <div class="space-y-1">
-        <p class="text-2xl font-semibold tracking-tight text-highlighted tabular-nums"><bdi dir="ltr">{{ formatNullableAmount(summary.actual, currency, unknown) }}</bdi></p>
+        <p class="text-2xl font-semibold tracking-tight text-highlighted tabular-nums"><bdi dir="ltr">{{ formatNullableAmount(summary.actual, currency, unknown, locale) }}</bdi></p>
         <p class="text-xs text-muted">{{ t('projects.finance.budgetUnknown') }} · {{ actualCount }}</p>
         <FinanceActualSource v-if="external" :summary="summary" />
       </div>
@@ -45,7 +45,7 @@ const show = computed(() => mode.value !== 'empty' || props.summary.charter_esti
         density="compact"
         icon="i-lucide-wallet"
         :label="t('projects.finance.planned')"
-        :value="formatNullableAmount(summary.planned, currency, unknown)"
+        :value="formatNullableAmount(summary.planned, currency, unknown, locale)"
         value-dir="ltr"
         :hint="t('projects.finance.budgetCount', { count: summary.budget_count }, summary.budget_count)"
       />
@@ -53,7 +53,7 @@ const show = computed(() => mode.value !== 'empty' || props.summary.charter_esti
         density="compact"
         icon="i-lucide-receipt"
         :label="t('projects.finance.actual')"
-        :value="formatNullableAmount(summary.actual, currency, unknown)"
+        :value="formatNullableAmount(summary.actual, currency, unknown, locale)"
         value-dir="ltr"
         :hint="actualCount"
       >
@@ -72,7 +72,7 @@ const show = computed(() => mode.value !== 'empty' || props.summary.charter_esti
         icon="i-lucide-scale"
         :tone="remainingTone"
         :label="t('projects.finance.remaining')"
-        :value="formatNullableAmount(summary.remaining, currency, unknown)"
+        :value="formatNullableAmount(summary.remaining, currency, unknown, locale)"
         value-dir="ltr"
       />
     </section>
@@ -84,7 +84,7 @@ const show = computed(() => mode.value !== 'empty' || props.summary.charter_esti
         <UButton color="neutral" variant="outline" :to="charterTo" :label="t('projects.refresh.finance.viewCharter')" />
       </template>
       <div class="space-y-1">
-        <p class="text-sm font-semibold tabular-nums text-highlighted"><bdi dir="ltr">{{ formatNullableAmount(summary.charter_estimate, currency, unknown) }}</bdi></p>
+        <p class="text-sm font-semibold tabular-nums text-highlighted"><bdi dir="ltr">{{ formatNullableAmount(summary.charter_estimate, currency, unknown, locale) }}</bdi></p>
         <p class="text-xs text-muted">{{ t('projects.finance.charterHint') }}</p>
       </div>
     </SharedRecordSection>

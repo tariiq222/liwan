@@ -18,6 +18,7 @@ import {
   financeSubmitToken,
   financeWriteAllowed,
   formatChangeCost,
+  formatMoney,
   formatNullableAmount,
   formatNullablePercent,
   formatUtilization,
@@ -246,15 +247,24 @@ describe('finance write permission and form persistence', () => {
 
 describe('unknown versus zero formatting', () => {
   it('shows a dash for a change cost the server withheld and a zero for a real zero', () => {
-    expect(formatChangeCost(null, SAR)).toBe('—')
-    expect(formatChangeCost(0, SAR)).toBe('0.00 ر.س')
-    expect(formatChangeCost(12, null)).toBe('12')
+    expect(formatChangeCost(null, SAR, 'ar')).toBe('—')
+    expect(formatChangeCost(0, SAR, 'ar')).toBe('0.00 ر.س')
+    expect(formatChangeCost(12, null, 'ar')).toBe('12')
+  })
+  it('formats money with thousands separators, the currency decimals, a typographic minus and the locale label', () => {
+    const usd = { id: 2, name: 'USD', symbol: '$', decimal_places: 2 }
+    expect(formatMoney(120000, SAR, 'ar')).toBe('120,000.00 ر.س')
+    expect(formatMoney(120000, SAR, 'en')).toBe('120,000.00 SAR')
+    expect(formatMoney(-18000.5, SAR, 'ar')).toBe('\u221218,000.50 ر.س')
+    expect(formatMoney(-0, SAR, 'ar')).toBe('0.00 ر.س')
+    expect(formatMoney(1234.5, usd, 'ar')).toBe('1,234.50 $')
+    expect(formatMoney(1500, { ...usd, decimal_places: 0 }, 'en')).toBe('1,500 $')
   })
   it('labels a null amount as unknown and keeps an explicit zero as a zero amount', () => {
-    expect(formatNullableAmount(null, SAR, 'unknown')).toBe('unknown')
-    expect(formatNullableAmount(0, SAR, 'unknown')).toBe('0.00 ر.س')
-    expect(formatNullableAmount(null, SAR, 'unknown')).not.toBe(formatNullableAmount(0, SAR, 'unknown'))
-    expect(formatNullableAmount(250.5, SAR, 'unknown')).toBe('250.50 ر.س')
+    expect(formatNullableAmount(null, SAR, 'unknown', 'ar')).toBe('unknown')
+    expect(formatNullableAmount(0, SAR, 'unknown', 'ar')).toBe('0.00 ر.س')
+    expect(formatNullableAmount(null, SAR, 'unknown', 'ar')).not.toBe(formatNullableAmount(0, SAR, 'unknown', 'ar'))
+    expect(formatNullableAmount(250.5, SAR, 'unknown', 'ar')).toBe('250.50 ر.س')
   })
 
   it('labels null utilization and counts as unknown, distinct from zero', () => {

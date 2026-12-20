@@ -1,5 +1,7 @@
 # Frontend performance Implementation Plan
 
+> Status (2026-12-19): key items verified as implemented on `main` (shared Vue Query plugin, `useMe` reusing the identity already in the `me` payload during SSR and hydration (`apps/web/app/composables/useMe.ts`), per-app composables). The checklist below was left unticked and records the original task breakdown, not current state.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox syntax for tracking.
 
 **Goal:** implement the full audited frontend/BFF improvements and protected merge.

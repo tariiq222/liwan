@@ -1,5 +1,5 @@
 # المشاريع ومهام المشاريع
-pages: projects project task
+pages: projects project
 
 ## إنشاء مشروع جديد
 page: /projects/new

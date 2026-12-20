@@ -66,6 +66,7 @@ class LiwanSalesSettings(models.Model):
         choices = {
             'services': {'invoice_down_payment': 'allow', 'invoice_actor': 'owner'},
             'trading': {'invoice_down_payment': 'refuse', 'invoice_actor': 'any_biller'},
+            'import_distribution': {'invoice_down_payment': 'refuse', 'invoice_actor': 'any_biller'},
             'contracting': {'invoice_down_payment': 'allow', 'invoice_actor': 'any_biller'},
         }
         return {**presets, **{sector: {**presets.get(sector, {}), **values} for sector, values in choices.items()}}

@@ -1,5 +1,5 @@
 # المالية
-pages: finance finance-invoice finance-bill finance-entry
+pages: finance
 
 ## إنشاء فاتورة مبيعات
 page: /finance/sales/invoices/new

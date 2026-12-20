@@ -47,7 +47,7 @@ const height = computed(() => CHART_HEIGHT[props.size])
 </script>
 
 <template>
-  <UCard as="section" data-template="chart-panel" :data-span="props.span" :data-size="props.size" class="min-w-0 overflow-hidden" :aria-labelledby="titleId" :aria-busy="props.loading || undefined">
+  <UCard as="section" data-template="chart-panel" :data-span="props.span" :data-size="props.size" class="min-w-0 overflow-clip" :ui="{ header: 'bg-muted' }" :aria-labelledby="titleId" :aria-busy="props.loading || undefined">
     <template #header>
       <div class="flex w-full flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
@@ -63,7 +63,7 @@ const height = computed(() => CHART_HEIGHT[props.size])
       <SaduLoader />
     </div>
     <p v-else-if="props.empty" class="flex items-center justify-center text-center text-sm text-muted" :style="{ minHeight: height }">{{ emptyLine }}</p>
-    <div v-else ref="chartHost" class="min-w-0" :style="{ minHeight: props.defer ? height : undefined }">
+    <div v-else ref="chartHost" class="min-w-0" :style="{ minHeight: !activated ? height : undefined }">
       <slot v-if="activated" :height="height" />
     </div>
   </UCard>

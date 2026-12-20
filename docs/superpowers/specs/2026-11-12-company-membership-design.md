@@ -1,5 +1,7 @@
 # Company membership design
 
+> Status note, 2026-12-19: merged on `main`; the branch `api-working-company-switch` no longer exists (verified against the `origin` branches on 2026-12-19). The branch pointer below is historical.
+
 Status: the owner approved the decisions in section 2 on 2026-11-12, the last two after they came out of reading the code. It is built on the branch `api-working-company-switch`; the plan records what was verified and what was not.
 
 [2026-11-12-working-company-switch-design.md](2026-11-12-working-company-switch-design.md) lets a session work in any company the user is a member of. This file adds the missing half: how a user becomes a member of a second company. Without it the switch has nobody to serve. The branch policy ([2026-10-22-branch-access-policy-design.md](2026-10-22-branch-access-policy-design.md)) keeps deciding what a member may do; this design creates and removes memberships and grants nothing else.

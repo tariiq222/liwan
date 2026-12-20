@@ -1,5 +1,5 @@
 # إدارة العملاء (الفرص)
-pages: crm opportunity
+pages: crm
 
 ## إضافة فرصة جديدة
 page: /crm/opportunities/new

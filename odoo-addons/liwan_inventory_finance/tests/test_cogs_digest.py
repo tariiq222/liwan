@@ -34,7 +34,7 @@ class TestCogsDigest(InventoryFinanceCase):
     def setUp(self):
         super().setUp()
         self.set_valuation('real_time', 'average')
-        deliveries = patch.object(type(self.env['liwan.inventory.settings']), '_liwan_delivery_pickings_enabled', lambda _self: True)
+        deliveries = patch.object(type(self.env['liwan.inventory.settings']), '_liwan_delivery_pickings_enabled', lambda _self, _company: True)
         deliveries.start()
         self.addCleanup(deliveries.stop)
 

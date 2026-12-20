@@ -1,5 +1,7 @@
 # AI phase 4b: settings registry and setup agent — implementation plan
 
+> Status (2026-12-19): implemented on `main` — the settings registry and setup agent are `setting_registry.py` and `setup_agent.py` in `odoo-addons/liwan_ai`. The body below is the original plan.
+
 **Goal:** a free setup assistant that reads the settings of the tenant's enabled applications, proposes changes with
 their current value, new value and impact, and applies one only after a user who may change it approves.
 

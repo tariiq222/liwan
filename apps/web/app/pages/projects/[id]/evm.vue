@@ -3,21 +3,21 @@ import { ApiError } from '@/composables/useApi'
 import { useProjectEvm } from '@/composables/useProjectEvm'
 import { useProjectMissing } from '@/composables/useProjects'
 import DashboardChart from '@/components/shared/data/DashboardChart.client.vue'
-import { evmLineChart } from '@/components/pmo/projects/evm/evm'
 import { formatMoney } from '@/utils/projectFinance'
+import { evmLineChart } from '@/components/pmo/projects/evm/evm'
 import EvmIndices from '@/components/pmo/projects/evm/EvmIndices.vue'
 import ProjectNotFoundState from '@/components/pmo/projects/ProjectNotFoundState.vue'
 import { formatLiwanDate } from '@liwan/ui/app/composables/calendarDate'
 
 // Earned value as of today against the latest baseline. Everything is computed on the server; this page only presents it.
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const id = computed(() => Number(route.params.id))
 const evm = useProjectEvm(id)
 const notFound = useProjectMissing(id)
 const noBaseline = computed(() => evm.error.value instanceof ApiError && evm.error.value.code === 'no_baseline')
 const data = computed(() => evm.data.value)
-const money = (value: number) => data.value?.currency ? formatMoney(value, data.value.currency) : String(value)
+const money = (value: number) => data.value?.currency ? formatMoney(value, data.value.currency, locale.value) : String(value)
 const chart = computed(() => data.value ? evmLineChart(data.value, { pv: t('projects.evm.series.pv'), ev: t('projects.evm.series.ev'), ac: t('projects.evm.series.ac') }, money) : null)
 // The figure's accessible name carries what the plot shows: the day and the three values.
 const chartLabel = computed(() => data.value && data.value.pv !== null && data.value.ev !== null

@@ -13,7 +13,7 @@ import { formatMoney } from '@/utils/projectFinance'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const id = computed(() => Number(route.params.id))
 const isListRoute = computed(() => (route.path.replace(/\/+$/, '') || '/') === `/projects/${route.params.id}/baselines`)
@@ -44,7 +44,7 @@ const columns = computed(() => [
 const items = computed(() => list.data.value?.items ?? [])
 const total = computed(() => list.data.value?.total ?? 0)
 const dates = (item: { planned_start: string | null; planned_end: string | null }) => item.planned_start || item.planned_end ? `${item.planned_start ?? '—'} → ${item.planned_end ?? '—'}` : '—'
-const money = (item: { budget_total: number | null; currency: Parameters<typeof formatMoney>[1] | null }) => item.budget_total === null ? '—' : item.currency ? formatMoney(item.budget_total, item.currency) : String(item.budget_total)
+const money = (item: { budget_total: number | null; currency: Parameters<typeof formatMoney>[1] | null }) => item.budget_total === null ? '—' : item.currency ? formatMoney(item.budget_total, item.currency, locale.value) : String(item.budget_total)
 const empty = computed(() => Boolean(list.data.value) && !items.value.length && !offset.value)
 </script>
 

@@ -20,7 +20,7 @@ type Story = StoryObj<typeof meta>
 
 export const FinanceComparison: Story = {
   name: 'المخطط مقابل الفعلي',
-  parameters: storyContext('apps/web/app/components/pmo/projects/dashboard/ProjectDashboardCharts.vue:126', 'بطاقة المالية عريضة داخل شبكة لوحة المشاريع؛ الاستخدام الآخر داخل `DashboardChartPanel` له قصصه.'),
+  parameters: storyContext('apps/web/app/components/pmo/projects/dashboard/ProjectDashboardCharts.vue:132', 'بطاقة المالية عريضة داخل شبكة لوحة المشاريع؛ الاستخدام الآخر داخل `DashboardChartPanel` له قصصه.'),
   render: () => ({
     components: { DashboardChart, PageContainer },
     setup() {
@@ -35,7 +35,8 @@ const day = (iso: string) => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_
 const plannedCurve: DashboardChartModel = {
   kind: 'line',
   series: { key: 'pv', label: 'المخططة' },
-  seriesDisplay: '60000.00 ر.س',
+  seriesDisplay: '60,000.00 ر.س',
+  formatValue: value => `${value.toLocaleString('en-US', { minimumFractionDigits: 2 })} ر.س`,
   data: [['2026-03-01', 0], ['2026-03-08', 12000], ['2026-03-15', 60000], ['2026-03-22', 96000], ['2026-03-29', 114000], ['2026-03-30', 120000]].map(([date, y]) => ({ x: day(date as string), y: y as number })),
   markers: [
     { key: 'ev', label: 'المكتسبة', display: '42000.00 ر.س', x: day('2026-03-15'), y: 42000, tone: 'success' },

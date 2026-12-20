@@ -27,6 +27,16 @@ describe('sales preset preview', () => {
     expect(salesPresetChanges(PRESET, { ...SETTINGS, ...PRESET.values })).toEqual([])
   })
 
+  it('lists the delivery settings of a tenant with inventory, and skips them for one without', () => {
+    const withDelivery = { ...PRESET, key: 'import_distribution' as const, values: { ...PRESET.values, delivery_mode: 'picking' as const, goods_invoice_policy_default: 'delivered' as const } }
+    const held = { ...SETTINGS, delivery_mode: 'none' as const, goods_invoice_policy_default: 'ordered' as const }
+    expect(salesPresetChanges(withDelivery, held).filter(change => change.key.startsWith('deli') || change.key.startsWith('goods')).map(({ key, from, to }) => [key, from, to])).toEqual([
+      ['delivery_mode', 'none', 'picking'], ['goods_invoice_policy_default', 'ordered', 'delivered'],
+    ])
+    expect(salesPresetPatch(withDelivery, held)).toMatchObject({ delivery_mode: 'picking', goods_invoice_policy_default: 'delivered', revision: 4 })
+    expect(salesPresetChanges(withDelivery, { ...held, delivery_mode: 'picking', goods_invoice_policy_default: 'delivered' }).map(change => change.key)).not.toContain('delivery_mode')
+  })
+
   it('writes only the changed values with the revision the page read, never the default terms', () => {
     const patch = salesPresetPatch(PRESET, SETTINGS)
     expect(patch).toEqual({ visibility: 'all', discount_limit_percent: 3, customer_answer: 'accept_and_sign', answered_resend: 'refuse', signature_methods: 'draw', revision: 4 })
@@ -36,7 +46,7 @@ describe('sales preset preview', () => {
   it('names every setting a preset can hold', () => {
     const keys = new Set(Object.keys(SALES_PRESET_LABEL_KEYS))
     for (const key of Object.keys(PRESET.values)) expect(keys.has(key)).toBe(true)
-    expect(keys.size).toBe(13)
+    expect(keys.size).toBe(15)
   })
 
   it('puts a value in words: an option label, a unit, a limit and a switch', () => {
@@ -46,6 +56,8 @@ describe('sales preset preview', () => {
     expect(salesPresetValueLabel('payment_to_confirm', 'full', t)).toBe('sales.settings.payment.full')
     expect(salesPresetValueLabel('opportunity_win_amount', 'untaxed', t)).toBe('sales.settings.opportunity.untaxed')
     expect(salesPresetValueLabel('invoice_actor', 'any_biller', t)).toBe('sales.settings.invoicing.any_biller')
+    expect(salesPresetValueLabel('delivery_mode', 'picking', t)).toBe('sales.settings.delivery.picking')
+    expect(salesPresetValueLabel('goods_invoice_policy_default', 'delivered', t)).toBe('sales.settings.delivery.policy.delivered')
     expect(salesPresetValueLabel('discount_limit_percent', 0, t)).toBe('sales.settings.presets.noLimit')
     expect(salesPresetValueLabel('discount_limit_percent', 5, t)).toBe('5%')
     expect(salesPresetValueLabel('prepayment_percent', 50, t)).toBe('50%')

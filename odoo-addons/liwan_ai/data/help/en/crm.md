@@ -1,5 +1,5 @@
 # CRM (opportunities)
-pages: crm opportunity
+pages: crm
 
 ## Add a new opportunity
 page: /crm/opportunities/new

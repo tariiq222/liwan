@@ -14,7 +14,7 @@ vi.mock('../AssetAnalyticEditor.vue', () => ({ default: { render: () => h('div',
 
 beforeEach(() => {
   for (const [key, value] of Object.entries({ computed, reactive, ref, shallowRef, watch })) vi.stubGlobal(key, value)
-  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key, locale: ref('en') }))
   vi.stubGlobal('useHydrated', () => ref(true))
   vi.stubGlobal('useAccess', () => ({ can: () => true }))
   vi.stubGlobal('useTenantSections', () => ref({ 'finance.analytic': false }))

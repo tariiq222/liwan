@@ -1,5 +1,7 @@
 # AI phase 5: knowledge retrieval (RAG) implementation plan
 
+> Status (2026-12-19): implemented on `main` — the knowledge index and retrieval are the `knowledge_*` models in `odoo-addons/liwan_ai` and the indexer in the AI service. The removed deployment paths this plan names are historical.
+
 **Goal:** an agent answers from the company's real records: Odoo feeds an index of declared sources, the AI service
 searches it, and Odoo returns record text only for records the asking user can read.
 

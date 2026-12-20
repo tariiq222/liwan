@@ -6,7 +6,7 @@ import { formatLiwanDate } from '@liwan/ui/app/composables/calendarDate'
 import { formatMoney } from '@/utils/projectFinance'
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const projectId = computed(() => Number(route.params.id))
 const number = computed(() => Number(route.params.number))
 const item = useProjectBaseline(projectId, number)
@@ -59,7 +59,7 @@ const dates = (start: string | null, end: string | null) => start || end ? `${st
         </SharedPropertyRow>
         <SharedPropertyRow :label="t('projects.baselines.fields.plannedDates')"><span dir="ltr" class="tabular-nums">{{ dates(item.data.value.planned_start, item.data.value.planned_end) }}</span></SharedPropertyRow>
         <SharedPropertyRow v-if="item.data.value.budget_total !== null" :label="t('projects.baselines.fields.budget')">
-          <span dir="ltr" class="tabular-nums">{{ item.data.value.currency ? formatMoney(item.data.value.budget_total, item.data.value.currency) : item.data.value.budget_total }}</span>
+          <span dir="ltr" class="tabular-nums">{{ item.data.value.currency ? formatMoney(item.data.value.budget_total, item.data.value.currency, locale) : item.data.value.budget_total }}</span>
         </SharedPropertyRow>
         <SharedPropertyRow :label="t('projects.baselines.fields.tasks')" :value="String(item.data.value.task_count)" />
         <SharedPropertyRow v-if="item.data.value.hidden_count" :label="t('projects.baselines.fields.hidden')" :value="String(item.data.value.hidden_count)" />

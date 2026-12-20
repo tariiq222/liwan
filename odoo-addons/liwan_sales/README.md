@@ -170,6 +170,12 @@ used. With `customer_answer` `none` the mail still carries the link and the page
 `GET /api/v1/sales/orders/{id}/pdf` (`sales.read`, within the visibility) is the stock report
 `sale.action_report_saleorder`; a missing wkhtmltopdf is 503 `pdf_unavailable`.
 
+`POST /api/v1/sales/orders/{id}/share-link` (`sales.quotations.manage`, own document) returns `{path}`: the customer's
+public quotation path `/quote/<id>?access_token=<token>` ready to copy, without mailing. A draft is moved to `sent` with
+the same state and refusal rules as `/send` (404 unreadable, 403 `forbidden`, 403 `transition_forbidden` when cancelled,
+422 `quotation_expired`, 422 `invalid` on `lines` without a product line); a sent or confirmed order keeps its state,
+answer and snapshot, and no e-mail is queued.
+
 An expired quotation (stock `is_expired`: a validity date before today, state `draft` or `sent`) cannot be sent,
 accepted or confirmed. Staff extend it: reopen, change the validity date, send again.
 
@@ -325,7 +331,8 @@ ordinary `PATCH /api/v1/sales/settings` with those values and the revision the c
 rule, the validation and the 409 are the settings write's; the page lists what would change first.
 
 The catalog is one constant, `models/sales_presets.py`, with a comment per option naming the workflow behind it:
-`services` (consulting, agencies), `trading` (shops, wholesale) and `contracting` (contracting and project work). It names no
+`services` (consulting, agencies), `trading` (shops, wholesale), `contracting` (contracting and project work) and
+`import_distribution` (bulk import and distribution, which sells as `trading` does). It names no
 customer and no customer type (R6), and never holds the default terms. A bridge adds the choices it owns through
 `liwan.sales.settings._liwan_preset_extras` (`{preset: {key: value}}`), as it adds settings through `_liwan_wire_extras`:
 payments set `payment_to_confirm`, CRM `opportunity_win` and `opportunity_win_amount`, finance `invoice_down_payment` and

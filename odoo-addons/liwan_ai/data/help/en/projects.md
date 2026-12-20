@@ -1,5 +1,5 @@
 # Projects and project tasks
-pages: projects project task
+pages: projects project
 
 ## Create a new project
 page: /projects/new

@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal, NamedTuple
 
+from odoo import fields
 from odoo.exceptions import MissingError
 
 from .approval_control import lock
@@ -90,12 +91,12 @@ def validate_credit_limit_amount(value, field, currency):
 def _scoped_elevated(record):
     """Single documented R7 elevation for credit-limit evaluation on an already-authorized singleton."""
     record.ensure_one()
-    company = record if record._name == 'res.company' else record.company_id
     clean_ctx = {}
     if isinstance(record.env.context.get('tz'), str):
         clean_ctx['tz'] = record.env.context['tz']
     # Documented R7 site: project local credit setting and CE group-protected res.partner credit fields.
     elevated = record.sudo()
+    company = elevated if elevated._name == 'res.company' else elevated.company_id
     return elevated.with_env(elevated.env(context=clean_ctx)).with_company(company)
 
 
@@ -118,11 +119,68 @@ def _check_foreign_rate(checked_order, *, require_rate_row):
         raise LiwanAccessRule(code, checked_order.env._('No exchange rate is available.'), status=422)
 
 
+def _unbilled_amount(order):
+    """The company-currency amount ``order`` adds to its customer's ``credit_to_invoice`` (zero when no line is left to invoice)."""
+    company = order.company_id
+    if not any(line.untaxed_amount_to_invoice > 0 for line in order.order_line):
+        return 0.0
+    return order.currency_id._convert(order.amount_to_invoice, company.currency_id, company, fields.Date.context_today(order))
+
+
+def _order_share(order, move):
+    """The signed part of ``move`` (an invoice or a credit note) that bills ``order``, 1.0 when it bills no other order.
+
+    A credit note without sale lines of its own takes the share of the invoice it reverses.
+    """
+    source = move if move.invoice_line_ids.sale_line_ids else move.reversed_entry_id
+    lines = source.invoice_line_ids
+    if lines.sale_line_ids.order_id == order:
+        return 1.0
+    if source.currency_id.is_zero(source.amount_total):
+        return 0.0
+    own = lines.filtered(lambda line: order in line.sale_line_ids.order_id)
+    return sum(own.mapped('price_total')) / source.amount_total
+
+
+def _invoiced_residual(order, partner):
+    """What the posted invoices of ``order`` and their credit notes add to ``partner``'s ``credit``.
+
+    The open items are those stock's ``credit`` sums: the company tree, at their booked company amounts.
+    """
+    company = order.company_id
+    moves = order.invoice_ids | order.invoice_ids.reversal_move_ids
+    items = order.env['account.move.line'].search([
+        ('move_id', 'in', moves.ids),
+        ('parent_state', '=', 'posted'),
+        ('company_id', 'child_of', company.root_id.id),
+        ('partner_id', '=', partner.id),
+        ('account_id.account_type', '=', 'asset_receivable'),
+        ('reconciled', '=', False),
+    ])
+    return sum(
+        company.currency_id.round(sum(lines.mapped('amount_residual')) * _order_share(order, move))
+        for move, lines in items.grouped('move_id').items()
+    )
+
+
+def _exposure_without_order(order, partner):
+    """Whether ``partner``'s exposure, leaving out what the confirmed ``order`` itself still owes, is above the limit."""
+    order.invalidate_recordset(['amount_to_invoice', 'invoice_ids'])
+    own = _invoiced_residual(order, partner)
+    if order.partner_invoice_id.commercial_partner_id == partner:
+        own += _unbilled_amount(order)
+    # Stock compares raw floats. Every figure is rounded already, so half a unit of the currency only absorbs float noise.
+    noise = order.company_id.currency_id.rounding / 2
+    return bool(order.env['account.move']._build_credit_warning_message(order, current_amount=0.0, exclude_amount=own + noise))
+
+
 def _evaluate_checked(checked, *, operation) -> Literal['allow', 'warn', 'block']:
     company = checked.company_id
     row = checked.env['liwan.finance.settings']._liwan_row(company)
     mode = credit_limit_mode_for(company, row)
     if mode == 'off':
+        return 'allow'
+    if operation == 'deliver' and (mode != 'block' or checked.state != 'sale'):
         return 'allow'
     if operation == 'confirm':
         _check_foreign_rate(checked, require_rate_row=(mode == 'block'))
@@ -131,6 +189,8 @@ def _evaluate_checked(checked, *, operation) -> Literal['allow', 'warn', 'block'
     if not partner:
         return 'allow'
     partner.invalidate_recordset(['credit', 'credit_to_invoice', 'credit_limit', 'use_partner_credit_limit'])
+    if operation == 'deliver':
+        return 'block' if _exposure_without_order(checked, partner) else 'allow'
     checked.invalidate_recordset(['partner_credit_warning'])
     if operation == 'confirm':
         checked.invalidate_recordset(['amount_total', 'currency_rate'])
@@ -143,11 +203,15 @@ def _evaluate_checked(checked, *, operation) -> Literal['allow', 'warn', 'block'
     return 'warn'
 
 
-def credit_verdict(document, *, operation: Literal['confirm', 'post']) -> Literal['allow', 'warn', 'block']:
-    """The only credit-limit decision. Returns ``'allow'``, ``'warn'`` or ``'block'`` and leaks nothing else."""
-    if operation not in ('confirm', 'post'):
+def credit_verdict(document, *, operation: Literal['confirm', 'post', 'deliver']) -> Literal['allow', 'warn', 'block']:
+    """The only credit-limit decision. Returns ``'allow'``, ``'warn'`` or ``'block'`` and leaks nothing else.
+
+    ``deliver`` judges a confirmed order before its delivery leaves: ``block`` only in block mode, when the customer's
+    exposure leaving out this order's own debt, billed or not, is already above the limit; ``allow`` otherwise.
+    """
+    if operation not in ('confirm', 'post', 'deliver'):
         raise ValueError(f'Unsupported credit check operation: {operation!r}')
-    expected_model = 'sale.order' if operation == 'confirm' else 'account.move'
+    expected_model = 'account.move' if operation == 'post' else 'sale.order'
     if document._name != expected_model:
         raise ValueError(f'Operation {operation!r} requires {expected_model}, got {document._name}')
     document.ensure_one()
@@ -174,6 +238,24 @@ def _touch_credit_fence(row):
     row.flush_recordset(['approval_fence'])
 
 
+def _serialize_credit_check(checked, row):
+    """Lock the settings row, commercial party, order and lines of a block-mode admission; return the mode re-read after."""
+    company = checked.company_id
+    checked.env.flush_all()
+    lock(row)
+    company.invalidate_recordset(['account_use_credit_limit'])
+    row.invalidate_recordset(['credit_limit_block'])
+    partner = checked.partner_id.commercial_partner_id
+    lock(partner)
+    lock(checked)
+    checked.invalidate_recordset()
+    lines = checked.order_line
+    lock(lines)
+    lines.invalidate_recordset()
+    partner.invalidate_recordset(['credit', 'credit_to_invoice', 'credit_limit', 'use_partner_credit_limit'])
+    return credit_limit_mode_for(company, row)
+
+
 def prepare_confirm_credit_check(order):
     """Serialize block-mode SO confirmation on local settings, partner and order, then call ``credit_verdict``.
 
@@ -190,26 +272,30 @@ def prepare_confirm_credit_check(order):
     if mode == 'off':
         return 'allow', None
     if mode == 'block':
-        # Serialize concurrent block-mode admissions: local settings row, commercial party, SO, lines.
-        checked.env.flush_all()
-        lock(row)
-        company.invalidate_recordset(['account_use_credit_limit'])
-        row.invalidate_recordset(['credit_limit_block'])
-        partner = checked.partner_id.commercial_partner_id
-        lock(partner)
-        lock(checked)
-        checked.invalidate_recordset()
-        lines = checked.order_line
-        lock(lines)
-        lines.invalidate_recordset()
-        partner.invalidate_recordset(['credit', 'credit_to_invoice', 'credit_limit', 'use_partner_credit_limit'])
-        mode = credit_limit_mode_for(company, row)
+        mode = _serialize_credit_check(checked, row)
         if mode == 'off' or checked.state not in ('draft', 'sent'):
             return 'allow', None
     verdict = credit_verdict(order, operation='confirm')
     if mode == 'block' and verdict == 'allow' and row:
         return verdict, lambda: _touch_credit_fence(row)
     return verdict, None
+
+
+def prepare_deliver_credit_check(order):
+    """Serialize the block-mode delivery of a confirmed order like its confirmation, then return ``credit_verdict``.
+
+    An allowed delivery bumps the local transactional fence at once: the goods leave later in the same transaction.
+    """
+    checked = _scoped_elevated(order)
+    row = checked.env['liwan.finance.settings']._liwan_row(checked.company_id)
+    if credit_limit_mode_for(checked.company_id, row) != 'block' or checked.state != 'sale':
+        return 'allow'
+    if _serialize_credit_check(checked, row) != 'block' or checked.state != 'sale':
+        return 'allow'
+    verdict = credit_verdict(order, operation='deliver')
+    if verdict == 'allow':
+        _touch_credit_fence(row)
+    return verdict
 
 
 @contextmanager

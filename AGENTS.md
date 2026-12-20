@@ -280,8 +280,9 @@ another application) needs the owner's approval, recorded by the owner as an
 - The flow from a task branch to staging and production (keywords «انشر»,
   «انشر على الاستيج», «انشر على الإنتاج»; GitHub is the only source, CI and build system) is in
   [integration-rules.md](docs/agents/integration-rules.md#from-task-branch-to-each-environment-owner-decision-2026-11-21).
-- The `ci` workflow runs on PRs, on pushes to `main` and in a full manual dispatch; the last two run all thirteen
-  stages. Release tags, the full-run requirement and the live-protection checks are in
+- The `ci` workflow runs on PRs, on merge-queue entries (`merge_group`), on pushes to `main` and in a manual
+  dispatch (`full: true` runs all thirteen stages; the default selects the affected stages, while the push to
+  `main` runs all thirteen). Release tags, the full-run requirement and the live-protection checks are in
   [integration-rules.md](docs/agents/integration-rules.md); check scope is in
   [testing.md](docs/testing.md#ci-workflow).
 - Only task branches and tags are pushed; `main` changes only through a merged PR.

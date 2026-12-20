@@ -1,5 +1,7 @@
 # Company membership implementation plan
 
+> Status (2026-12-19): implemented on `main`. The `liwan_access_hr` addon this plan names was later consolidated; the employee account grant now lives in `liwan_hr`. Those path references are historical.
+
 > Built on the branch `api-working-company-switch`, after the working company switch it depends on: the switch has nobody to serve without it, so the two land in one pull request. The change is authorization, so it takes the full path: an implementer per layer, a tester, and a reviewer separate from both. Built on that branch on 2026-11-12; the boxes below record what was done and what was not.
 
 ## Goal
@@ -24,7 +26,7 @@ Read on the branch on 2026-11-12. Each is rechecked by the task that uses it.
 - A branch is created empty (`odoo-addons/liwan_platform/models/entitlement_service.py:334`).
 - The generic payload check refuses a `company_id` outside the request's companies; a route that checks the company itself is marked with `chooses_company` (`odoo-addons/liwan_api/controllers/common.py`).
 - `liwan_notify` already owns the platform bell kind `access_changed` and hooks `liwan.access.service` for it (`odoo-addons/liwan_notify/models/user_access_notification.py:60`).
-- The employee account grant and the employee link are in `odoo-addons/liwan_access_hr/models/access_service.py:192` and `_liwan_link_employee` below it.
+- The employee account grant and the employee link are in `odoo-addons/liwan_hr/models/employee_account_service.py` (`_liwan_link_employee` and the employee account service beside it; the path moved from the former `liwan_access_hr` addon).
 - The fixture for two sibling branches and a user homed in one is `WorkingCompanyCase` in `odoo-addons/liwan_api/tests/common.py`.
 - Web: `apps/web/app/composables/useAdminUsers.ts`, `useEmployeeAccounts.ts`, `useBranchAccess.ts`; contracts in `packages/contracts/src/access/access.ts`.
 

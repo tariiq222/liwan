@@ -1,5 +1,5 @@
 # Support Desk
-pages: helpdesk ticket
+pages: helpdesk
 
 ## Open a ticket for a customer
 page: /helpdesk/new

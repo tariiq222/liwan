@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { AiThreadItem } from '@/composables/useAiRun'
-import { latestPendingIndex } from '../aiThread'
+import { itemSummary, latestPendingIndex } from '../aiThread'
 
 const summary = { summaryAr: 'أ', summaryEn: 'a' }
-const confirm = (state: 'pending' | 'approved' | 'rejected'): AiThreadItem => ({ kind: 'confirm', callId: 'c', tool: 't', input: {}, ...summary, state })
+const confirm = (state: 'pending' | 'approved' | 'rejected'): AiThreadItem => ({ kind: 'confirm', callId: 'c', tool: 't', toolKind: 'write_light', input: {}, ...summary, state })
 const draft = (state: 'pending' | 'approved' | 'rejected'): AiThreadItem => ({ kind: 'draft', callId: 'd', tool: 't', payload: {}, ...summary, state })
 
 describe('latestPendingIndex', () => {
@@ -19,5 +19,17 @@ describe('latestPendingIndex', () => {
 
   it('skips resolved cards after a pending one', () => {
     expect(latestPendingIndex([confirm('pending'), draft('approved')])).toBe(0)
+  })
+})
+
+describe('itemSummary', () => {
+  it('reads the sentence of the interface language', () => {
+    expect(itemSummary(summary, 'ar')).toBe('أ')
+    expect(itemSummary(summary, 'en')).toBe('a')
+  })
+
+  it('stays null when Odoo could not describe the call, never a tool name', () => {
+    expect(itemSummary({ summaryAr: null, summaryEn: null }, 'ar')).toBeNull()
+    expect(itemSummary({ summaryAr: null, summaryEn: null }, 'en')).toBeNull()
   })
 })

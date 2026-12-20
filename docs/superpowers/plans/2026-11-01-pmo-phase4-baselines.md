@@ -1,5 +1,7 @@
 # PMO phase 4: schedule and cost baselines
 
+> Status (2026-12-19): implemented on `main` — baselines are in `odoo-addons/liwan_pmo/models/project_baseline.py` and `project_phase_baseline.py`. The body below is the original plan.
+
 Part of the [PMO PMI gaps master plan](2026-10-15-pmo-pmi-gaps-master.md). Owner decision 2026-10-29 (issue #24): phase 4 is in Launch 1, before phase 5.
 Branch `codex/pmo-baselines`. Depends on phase 2 (gates) and phase 3 ([change control](2026-11-01-pmo-phase3-change-control.md), merged), both on `main`.
 

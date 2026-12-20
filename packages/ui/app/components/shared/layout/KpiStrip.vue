@@ -35,6 +35,7 @@ const skeletons = computed(() => props.skeletonCount ?? (props.tiles.length || 4
         :label="tile.label"
         :value="tile.value"
         :hint="tile.hint"
+        :hint-tone="tile.hintTone"
         :progress="tile.progress"
         :to="tile.to"
         :active="tile.active"
