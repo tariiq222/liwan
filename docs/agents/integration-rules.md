@@ -318,7 +318,9 @@ Publishing a `release/19.0.X.Y.Z` tag requires explicit owner authorization. Und
 approved release plan (2026-12-20), use the latest `.github/workflows/ci.yml` **push to main** for the exact
 commit. Require a single completed, successful attempt with `scope`, all thirteen stage
 groups, every expected matrix entry, all four `contract-fixtures-record` shards, the
-`contract-fixtures` comparison and `ci-result`. Only `main-alert` is outside this decision.
+`contract-fixtures` comparison and `ci-result`. The gate permits `main-alert`
+to be absent from the job list. It still requires GitHub to report overall success,
+so a workflow failure caused solely by `main-alert` also blocks release.
 
 Check the evidence before creating the tag. The publisher repeats the check before
 building. Wait for an active run and refuse missing, duplicate, skipped, cancelled,
