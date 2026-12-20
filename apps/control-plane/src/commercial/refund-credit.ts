@@ -6,7 +6,7 @@
  */
 
 /** Why a credit note exists: the typed fact `invoice_adjustments.cause` stores. The free-text `reason` only explains it to a person. */
-export const CREDIT_NOTE_CAUSES = ['vendor_refund', 'duplicate_payment', 'provider_refund', 'payment_after_cancellation', 'automatic_refund', 'fulfillment_failure'] as const
+export const CREDIT_NOTE_CAUSES = ['vendor_refund', 'duplicate_payment', 'provider_refund', 'payment_after_cancellation', 'automatic_refund', 'fulfillment_failure', 'transfer_rejected'] as const
 export type CreditNoteCause = typeof CREDIT_NOTE_CAUSES[number]
 
 /** A scalar subquery: the minor-unit total credited on the invoice the `invoiceId` SQL expression names. */

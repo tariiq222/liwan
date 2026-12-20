@@ -1,4 +1,7 @@
-import { InventoryNegativeStockDetailsSchema, InventoryNegativeStockExistsDetailsSchema, type InventoryNegativeStockDetails } from '@liwan/contracts'
+import {
+  InventoryNegativeStockDetailsSchema, InventoryNegativeStockExistsDetailsSchema, InventoryStockAccountsMissingDetailsSchema, InventoryValuationInUseDetailsSchema,
+  type InventoryNegativeStockDetails, type InventoryStockAccount, type InventoryValuationInUseDetails,
+} from '@liwan/contracts'
 
 interface Refusal { status?: number; code?: string; field?: string; details?: unknown }
 
@@ -26,6 +29,23 @@ export function negativeStockHidden(error: unknown): number {
   const parsed = InventoryNegativeStockExistsDetailsSchema.safeParse(failure.details)
   return parsed.success ? parsed.data.hidden : 0
 }
+
+/** What keeps a valuation switch from being made (stock held, valued moves in an open period, books not closed); null for any other refusal. */
+export function valuationInUse(error: unknown): InventoryValuationInUseDetails | null {
+  const failure = error as Refusal | null
+  if (failure?.status !== 422 || failure.code !== 'valuation_in_use') return null
+  const parsed = InventoryValuationInUseDetailsSchema.safeParse(failure.details)
+  return parsed.success ? parsed.data : null
+}
+
+/** The stock accounts a real-time valuation still lacks, from a `stock_accounts_missing` refusal; empty for any other refusal. */
+export function stockAccountsMissing(error: unknown): InventoryStockAccount[] {
+  const failure = error as Refusal | null
+  if (failure?.status !== 422 || failure.code !== 'stock_accounts_missing') return []
+  const parsed = InventoryStockAccountsMissingDetailsSchema.safeParse(failure.details)
+  return parsed.success ? parsed.data.missing : []
+}
+
 const fromAfter = (details: InventoryNegativeStockDetails): NegativeStockItem[] =>
   details.items.map(item => ({ product: item.product.name, location: item.location.name, quantity: item.quantity_after }))
 
@@ -36,6 +56,10 @@ const CODE_KEYS: Record<string, string> = {
   product_in_use: 'productInUse',
   location_in_use: 'locationInUse',
   not_storable: 'notStorable',
+  valuation_in_use: 'valuationInUse',
+  stock_accounts_missing: 'stockAccountsMissing',
+  nothing_to_close: 'nothingToClose',
+  period_locked: 'periodLocked',
 }
 
 /** The locale key of a refusal the inventory screens explain in their own words; null for one the generic message covers. */
@@ -45,6 +69,8 @@ export function inventoryErrorKey(error: unknown): string | null {
   if (failure?.status === 403 && failure.code === 'feature_not_included') return 'inventory.errors.featureNotIncluded'
   if (failure?.status === 403) return 'inventory.errors.forbidden'
   if (failure?.status === 404) return 'inventory.errors.notFound'
+  // The preview a closing was made from has changed: it is read again before posting.
+  if (failure?.status === 409 && failure.code === 'closing_changed') return 'inventory.errors.closingChanged'
   // An outdated count (stock moved while it was being counted) or a settings revision that is stale.
   if (failure?.status === 409) return 'inventory.errors.conflict'
   return null

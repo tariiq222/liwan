@@ -66,6 +66,8 @@ export function refusalKey(code: unknown): string | null {
   if (code === 'downgrade_below_usage') return 'subscription.change.downgradeBelowUsage'
   if (code === 'value_date_in_future' || code === 'value_date_before_invoice' || code === 'invalid_value_date' || code === 'invalid_sender_reference' || code === 'invoice_not_payable')
     return `subscription.bankTransfer.claim.${code}`
+  // A receipt the sales team recorded waits for finance: nothing else can be done with the invoice meanwhile.
+  if (code === 'transfer_review_pending') return 'subscription.bankTransfer.review.pending'
   if (code === 'trial_ending' || code === 'lock_pending') return `subscription.trialEnd.details.${code}`
   if (code === 'subscription_cancelling' || code === 'nothing_to_cancel' || code === 'subscription_past_due' || code === 'subscription_suspended' || code === 'subscription_change_pending'
     || code === 'cancel_trial_unsupported' || code === 'cancel_already_effective') return `subscription.cancel.refusals.${code}`
@@ -313,12 +315,14 @@ export function usageMetricLabel(metric: Pick<UsageMetric, 'key' | 'unit'>, t: (
   return humanizeId(metric.key)
 }
 
-export type OrderOutcome = 'applied' | 'cancelled' | 'awaiting_payment' | 'processing' | 'recovering' | 'activation_failed' | 'refund'
+export type OrderOutcome = 'applied' | 'cancelled' | 'awaiting_payment' | 'processing' | 'recovering' | 'activation_failed' | 'refund' | 'reversed'
 
 /** What the customer should see for an order, whether it is still open or already closed. */
 export function orderOutcome(order: Pick<Order, 'payment_state' | 'fulfillment_state'> & { cancelled?: boolean }): OrderOutcome {
   // A refund can follow activation and leaves fulfillment_state as it was, so the payment outcome wins.
   if (order.payment_state === 'refund_pending' || order.payment_state === 'refunded') return 'refund'
+  // Finance did not confirm the transfer that paid this order: no money is owed back, and a replacement invoice collects it.
+  if (order.payment_state === 'reversed') return 'reversed'
   if (order.fulfillment_state === 'applied') return 'applied'
   if (order.fulfillment_state === 'failed' || order.fulfillment_state === 'needs_intervention') {
     return order.payment_state === 'paid' && !order.cancelled ? 'recovering' : 'activation_failed'
@@ -336,6 +340,20 @@ export function trialDaysRemaining(endsAt: string | null | undefined, now: Date 
 /** The invoice page asks for bank-transfer instructions only for a permitted reader of an invoice that is still `issued`. */
 export function invoiceWantsTransfer(allowed: boolean, invoice: { status: string } | null | undefined): boolean {
   return allowed && invoice?.status === 'issued'
+}
+
+/**
+ * Whether a receipt the sales team recorded for this invoice waits for finance. The transfer details are optional on the pages that ask
+ * (no bank account is a normal answer), so a failed read only means "not known": the page then behaves as it did before.
+ */
+export async function invoiceUnderReview(read: (invoiceId: string) => Promise<{ transfer_under_review?: boolean }>, invoiceId: string): Promise<boolean> {
+  try { return (await read(invoiceId)).transfer_under_review === true } catch { return false }
+}
+
+/** The day an unpaid invoice falls due, on the Riyadh calendar, as the control plane states it (a rejected transfer moves it); empty for any other invoice. */
+export function invoiceDueOn(invoice: { status: string; due_at: string | null } | null | undefined, locale: string): string {
+  if (invoice?.status !== 'issued' || !invoice.due_at) return ''
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'Asia/Riyadh' }).format(new Date(invoice.due_at))
 }
 
 /** Today's calendar day in Riyadh, the latest date a transfer can carry. */
@@ -366,7 +384,8 @@ export interface BankTransferInstructionsLike {
   amount_minor: number
   currency: string
   exponent: number
-  bank: { account_name: string; account_number: string; iban: string; instructions_ar: string; instructions_en: string }
+  /** Null only while a receipt waits for review and the vendor has no account configured. */
+  bank: { account_name: string; account_number: string; iban: string; instructions_ar: string; instructions_en: string } | null
 }
 export type BankTransferOutcome<T extends BankTransferInstructionsLike> =
   | { kind: 'not_requested' }

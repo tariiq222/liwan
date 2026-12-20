@@ -13,4 +13,7 @@ export const inventoryKeys = {
   location: (id: number) => ['inventory', 'locations', 'record', id] as const,
   settings: (companyId: number | undefined) => ['inventory', 'settings', { companyId }] as const,
   presets: (companyId: number | undefined) => ['inventory', 'presets', { companyId }] as const,
+  valuation: (companyId: number | undefined) => ['inventory', 'valuation', 'state', { companyId }] as const,
+  closingPreview: (companyId: number | undefined, date: string) => ['inventory', 'valuation', 'preview', { companyId, date }] as const,
+  valuationAll: ['inventory', 'valuation'] as const,
 }

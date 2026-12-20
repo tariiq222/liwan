@@ -38,7 +38,7 @@ export async function vendorSession(pool: Pool, issuer: string, roles: readonly 
     const { session } = await createSession(client, accountId, new Date(), options.stepUp ?? true)
     return {
       accountId, session,
-      headers: (method: string, path: string, body = '', nonce?: string): Record<string, string> => ({
+      headers: (method: string, path: string, body: string | Uint8Array = '', nonce?: string): Record<string, string> => ({
         ...signServiceRequest({ method, path, body, actor: accountId, issuer, key, nonce }),
         'x-liwan-session': session,
       }),

@@ -970,7 +970,7 @@ class OperatorCase(unittest.TestCase):
                                   'appointments', 'sales', 'helpdesk', 'telephony', 'inventory'))
         self.assertNotIn('messaging', tiers)
         # The parser derives the choices from the same v5 composition it validates.
-        self.assertEqual(len(check_cp2_scratch._catalog_policy('telephony', 'control_plane')['modules']), 21)
+        self.assertEqual(len(check_cp2_scratch._catalog_policy('telephony', 'control_plane')['modules']), 22)
 
     def test_scratch_cli_refuses_a_tier_the_current_catalog_does_not_have(self):
         argv = ['--evidence-dir', str(self.root / 'evidence'), '--db-prefix', 'liwan_scratch_cp2_unit',

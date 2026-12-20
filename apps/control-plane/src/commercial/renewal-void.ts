@@ -6,23 +6,11 @@ import { CommercialHttpError } from './lifecycle.js'
 import { insertCancellationLock, voidUnpaidRenewals } from './free-base-lock.js'
 import { recordCancellationRequest } from './cancellation.js'
 import { pendingChangeRefusal } from './cancellation-rules.js'
+import { endDunning } from './renewals.js'
 import { getVendorInvoice, type VendorInvoiceView } from './invoices.js'
-import { loadVoidSubject, voidRefusal, type VoidSubject } from './invoice-void-rules.js'
+import { loadVoidSubject, voidRefusal } from './invoice-void-rules.js'
 
 export type VoidRenewalInput = { invoice_id: string; actor: string; reason: string; outcome: VoidRenewalOutcome; now?: Date }
-
-/**
- * Brings a subscription that dunning moved to `past_due` or `suspended` back to `active` once the voided invoice was the last overdue one.
- * A suspension the vendor ordered stays. The state change is a plain revisioned update: the triggers clear the time it left service and
- * queue the workspace resume, which the status sync delivers exactly as it does for `resumeSubscription`. Returns the state afterwards.
- */
-async function endDunning(client: PoolClient, subscription: VoidSubject['subscription'], now: Date): Promise<string> {
-  if (!['past_due', 'suspended'].includes(subscription.state) || subscription.manual_suspension) return subscription.state
-  const stillOverdue = await client.query("SELECT 1 FROM invoices WHERE subscription_id=$1 AND status='issued' AND due_at < $2 LIMIT 1", [subscription.id, now])
-  if (stillOverdue.rowCount) return subscription.state
-  await client.query("UPDATE subscriptions SET state='active',grace_ends_at=NULL,revision=revision+1 WHERE id=$1", [subscription.id])
-  return 'active'
-}
 
 /**
  * Voids one unpaid renewal invoice for the vendor. In one transaction, with the subscription locked before the order, the invoice and the
@@ -53,7 +41,7 @@ export async function voidRenewalInvoice(pool: Pool, input: VoidRenewalInput): P
     const voided = await voidUnpaidRenewals(client, subscription.id, renewal!.start as string)
     // Exactly this invoice's order: anything else would void a renewal nobody asked about.
     if (voided.length !== 1 || voided[0] !== order!.id) throw new CommercialHttpError('invoice_not_voidable', 409)
-    const state = await endDunning(client, subscription, now)
+    const state = await endDunning(client, subscription, { actor: input.actor, invoice_id: input.invoice_id, now })
     if (input.outcome === 'end') {
       if (!subscription.cancel_requested_at) await recordCancellationRequest(client, subscription, { by: 'vendor', actor: input.actor, reason: input.reason, now, notify: false })
       await insertCancellationLock(client, subscription as { id: string; applied_revision_id: string }, renewal!.start as string, now)

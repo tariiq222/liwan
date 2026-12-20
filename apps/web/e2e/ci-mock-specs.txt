@@ -142,9 +142,11 @@ tasmim6-my-tasks-record.spec.ts
 customers.spec.ts
 sales.spec.ts
 inventory.spec.ts
+inventory-valuation.spec.ts
 sales-quote-mocked.spec.ts
 sales-crm.spec.ts
 sales-finance.spec.ts
 sales-reports.spec.ts
 sales-templates.spec.ts
 finance-bank-rules-mocked.spec.ts
+purchase-settings-mocked.spec.ts

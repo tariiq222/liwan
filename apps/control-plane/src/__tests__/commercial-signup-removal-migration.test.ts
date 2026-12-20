@@ -7,7 +7,7 @@ import { url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 
-suite('schema 095: public sign-up removal', () => {
+suite('schema 096: public sign-up removal', () => {
   const dbName = `liwan_control_scratch_signupgone${randomUUID().replace(/-/g, '').slice(0, 8)}`
   const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
   let pool: Pool
@@ -26,10 +26,10 @@ suite('schema 095: public sign-up removal', () => {
   })
   beforeEach(async () => { await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public') })
 
-  /** The database as release 94 left it: everything migrated, then the two sign-up tables and the handoff state put back, so 095 runs on that shape. */
-  async function stateBefore095() {
+  /** The database as schema 95 left it: everything migrated, then the two sign-up tables and the handoff state put back, so 096 runs on that shape. */
+  async function stateBefore096() {
     await migrate(pool)
-    await pool.query('DELETE FROM schema_migrations WHERE version=95')
+    await pool.query('DELETE FROM schema_migrations WHERE version=96')
     await pool.query(`CREATE TABLE public_signups(id uuid PRIMARY KEY, email text NOT NULL, setup_draft jsonb);
       CREATE TABLE public_signup_deliveries(channel text NOT NULL, destination_key text NOT NULL, source_key text NOT NULL, issued_at timestamptz NOT NULL);
       ALTER TABLE admin_invitations DROP CONSTRAINT admin_invitations_delivery_status_check;
@@ -45,7 +45,7 @@ suite('schema 095: public sign-up removal', () => {
   const tableExists = async (name: string) => (await pool.query('SELECT to_regclass($1) IS NOT NULL AS present', [name])).rows[0].present as boolean
 
   it('drops the sign-up challenge and delivery tables, keeps the trial claim, turns handoff links into sent ones and releases held workspace slugs', async () => {
-    await stateBefore095()
+    await stateBefore096()
     const tenant = randomUUID(), customer = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [tenant, `t-${tenant}`])
     await pool.query("INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,'Co',$2,'a@acme.test')", [customer, tenant])
@@ -58,7 +58,7 @@ suite('schema 095: public sign-up removal', () => {
 
     await migrate(pool)
 
-    expect((await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version).toBe(95)
+    expect((await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version).toBe(96)
     expect(await tableExists('public_signups')).toBe(false)
     expect(await tableExists('public_signup_deliveries')).toBe(false)
     expect((await pool.query('SELECT customer_id,email,mobile,requires_first_login FROM public_signup_trials')).rows).toEqual([
@@ -73,7 +73,7 @@ suite('schema 095: public sign-up removal', () => {
   })
 
   it('deletes the stored owner alerts of the sign-up event in every state and leaves the other alerts', async () => {
-    await stateBefore095()
+    await stateBefore096()
     await signupAlert('signup:held', 'done', { held: true })
     await signupAlert('signup:pending', 'pending')
     await signupAlert('signup:failed', 'failed', { error: 'smtp down' })
@@ -88,7 +88,7 @@ suite('schema 095: public sign-up removal', () => {
   })
 
   it('queues the bank-transfer alert and renders no empty message after the migration over sign-up alerts', async () => {
-    await stateBefore095()
+    await stateBefore096()
     await signupAlert('signup:held', 'done', { held: true })
     await signupAlert('signup:pending', 'pending')
     await signupAlert('signup:failed', 'failed', { error: 'smtp down' })
@@ -115,7 +115,7 @@ suite('schema 095: public sign-up removal', () => {
   })
 
   it('applies on a database that never held a sign-up row', async () => {
-    await stateBefore095()
+    await stateBefore096()
     await migrate(pool)
     expect(await tableExists('public_signups')).toBe(false)
     expect(await tableExists('public_signup_trials')).toBe(true)

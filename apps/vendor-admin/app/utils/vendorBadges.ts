@@ -29,3 +29,7 @@ export const paymentAttemptBadge = (status: string): StatusBadgeEntry => statusB
 const ADJUSTMENT: Record<string, StatusTone> = { pending: 'warning', applied: 'info', refunded: 'success', void: 'neutral' }
 const ADJUSTMENT_MAP = entries(ADJUSTMENT, value => `vendor.invoices.adjustmentStatus.${value}`)
 export const adjustmentStatusBadge = (status: string): StatusBadgeEntry => statusBadgeEntry(ADJUSTMENT_MAP, status)
+
+const TRANSFER_REVIEW: Record<string, StatusTone> = { pending: 'warning', approved: 'success', rejected: 'destructive' }
+const TRANSFER_REVIEW_MAP = entries(TRANSFER_REVIEW, value => `vendor.invoices.transferReview.state.${value}`)
+export const transferReviewBadge = (state: string): StatusBadgeEntry => statusBadgeEntry(TRANSFER_REVIEW_MAP, state)

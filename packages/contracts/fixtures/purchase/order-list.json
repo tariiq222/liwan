@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "amount_total": 50.0,
+      "amount_untaxed": 50.0,
+      "billing_status": "none",
+      "currency": {
+        "id": 3,
+        "name": "SAR",
+        "symbol": "SR"
+      },
+      "expected_date": "2026-12-19",
+      "id": 1,
+      "number": "P00058",
+      "order_date": "2026-01-01T00:00:00Z",
+      "receipt_status": "pending",
+      "state": "confirmed",
+      "vendor": {
+        "id": 2,
+        "name": "Order vendor"
+      },
+      "vendor_reference": null
+    },
+    {
+      "amount_total": 50.0,
+      "amount_untaxed": 50.0,
+      "billing_status": "none",
+      "currency": {
+        "id": 3,
+        "name": "SAR",
+        "symbol": "SR"
+      },
+      "expected_date": "2026-12-19",
+      "id": 4,
+      "number": "P00057",
+      "order_date": "2026-01-01T00:00:00Z",
+      "receipt_status": "none",
+      "state": "draft",
+      "vendor": {
+        "id": 2,
+        "name": "Order vendor"
+      },
+      "vendor_reference": "FIND-ME"
+    }
+  ],
+  "total": 2
+}

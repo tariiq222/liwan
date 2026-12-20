@@ -13,7 +13,9 @@ import { STEP_UP_CAPABILITIES } from '../admin-auth/roles.js'
 import { createPlan, getPlan, listPlans, mutatePlan } from './plans.js'
 
 type Act = 'edit' | 'delete' | 'validate' | 'publish' | 'withdraw' | 'restore' | 'revisions'
-export type CommercialInput = { method: string; pathname: string; search?: string; raw: string; issuer: string; actor: number; capabilities: VendorCapability[]; stepUpFresh?: boolean; clientAddress?: string }
+export type CommercialInput = { method: string; pathname: string; search?: string; raw: string; issuer: string; actor: number; capabilities: VendorCapability[]; stepUpFresh?: boolean; clientAddress?: string
+  /** The bytes and declared type of a receipt upload, the one request whose body is a file; `raw` is empty then. */
+  upload?: { content: Buffer; media_type: string | undefined } }
 type Extra = (pool: Pool, input: CommercialInput, url: URL) => Promise<{ status: number; data: unknown } | null>
 const extras: Extra[] = []
 /** Later stages (plans, policies, quotes) register route handlers here. */

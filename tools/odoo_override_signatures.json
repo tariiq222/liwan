@@ -686,6 +686,15 @@
           "body_sha256": "92d9d7459bae78e3"
         },
         {
+          "module": "purchase_stock",
+          "file": "addons/purchase_stock/models/account_invoice.py",
+          "line": 113,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "7e05506c9a90d12c"
+        },
+        {
           "module": "sale",
           "file": "addons/sale/models/account_move.py",
           "line": 120,
@@ -906,6 +915,15 @@
           "decorators": [],
           "params": "self, soft ~ True",
           "body_sha256": "92d9d7459bae78e3"
+        },
+        {
+          "module": "purchase_stock",
+          "file": "addons/purchase_stock/models/account_invoice.py",
+          "line": 113,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "7e05506c9a90d12c"
         },
         {
           "module": "sale",
@@ -1373,6 +1391,15 @@
           "body_sha256": "55130e77cb21e034"
         },
         {
+          "module": "sale_purchase",
+          "file": "addons/sale_purchase/models/sale_order.py",
+          "line": 20,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "1a5e7bf2ffbe664b"
+        },
+        {
           "module": "sale_stock",
           "file": "addons/sale_stock/models/sale_order.py",
           "line": 213,
@@ -1399,6 +1426,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "c8afb9156fe0bca6"
+        },
+        {
+          "module": "sale_purchase",
+          "file": "addons/sale_purchase/models/sale_order.py",
+          "line": 26,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "1269f156a5b9abb4"
         },
         {
           "module": "sale_stock",
@@ -1474,6 +1510,34 @@
           "decorators": [],
           "params": "self, cancel_backorder ~ False",
           "body_sha256": "5a33ed1675895e0e"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_inventory_finance",
+      "file": "odoo-addons/liwan_inventory_finance/models/res_company.py",
+      "line": 20,
+      "class": "ResCompany",
+      "model": "res.company",
+      "method": "_get_company_root_delegated_field_names",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/company.py",
+          "line": 311,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "c06d880fa2b84d63"
+        },
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_company.py",
+          "line": 111,
+          "class": "ResCompany",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "9e79e0420f291475"
         }
       ]
     },

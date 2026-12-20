@@ -68,7 +68,8 @@
           "provider_refund": "Payment returned by the payment provider",
           "payment_after_cancellation": "Refund of a payment received after cancellation",
           "automatic_refund": "Payment returned, order not delivered",
-          "fulfillment_failure": "Refund, the subscription could not be activated"
+          "fulfillment_failure": "Refund, the subscription could not be activated",
+          "transfer_rejected": "Cancellation of a payment whose arrival was not confirmed"
         },
         "noteStatuses": {
           "pending": "Refund pending",

@@ -1,0 +1,31 @@
+{
+  "blockers": [
+    "period_locked"
+  ],
+  "date": "2026-12-19",
+  "digest": "c4777fbb7a06590c31202bdf8b96222045c4dd3bc46cc1ecff1a6175535056e6",
+  "lines": [
+    {
+      "account": {
+        "code": "131100",
+        "id": 1,
+        "name": "Inventory - Raw Materials"
+      },
+      "credit": 0.0,
+      "debit": 100.0
+    },
+    {
+      "account": {
+        "code": "400001",
+        "id": 2,
+        "name": "Cost of Goods Sold in Trading"
+      },
+      "credit": 100.0,
+      "debit": 0.0
+    }
+  ],
+  "totals": {
+    "credit": 100.0,
+    "debit": 100.0
+  }
+}

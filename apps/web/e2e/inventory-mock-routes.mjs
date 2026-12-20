@@ -7,11 +7,19 @@
 //    answers 422 `negative_stock` with `details.items`;
 //  - a count replaces the balance of each product in the location; scrapping past the balance follows the same block rule;
 //  - the settings carry a revision (a stale one answers 409 `conflict`); turning `block` on while a negative balance exists
-//    answers 422 `negative_stock_exists`; the cookie `mock_caps=reader` (the shared one) drops every `.manage` capability, so the settings read `can_manage: false`.
-import { capabilitiesForRequest } from './mock-capabilities.mjs'
+//    answers 422 `negative_stock_exists`; the cookie `mock_caps=reader` (the shared one) drops every `.manage` capability, so the settings read `can_manage: false`;
+//  - the valuation of liwan_inventory_finance (the cookie `mock_feature_off=finance.enabled` takes it away): `valuation` and `cost_method` ride on
+//    the settings, switching either while stock is held or valued moves sit in an open period answers 422 `valuation_in_use` until a
+//    closing is posted; `real_time` answers 422 `stock_accounts_missing` while the cookie `mock_stock_accounts=missing` is set; the
+//    closing preview is the gap between the stock value and what the closings booked, the post repeats its digest (409 `closing_changed`
+//    when stock moved) and a posted closing leaves no gap. Days up to 2026-10-31 are locked.
+import { createHash } from 'node:crypto'
+import { capabilitiesForRequest, featuresOffForRequest } from './mock-capabilities.mjs'
 import { findMockProduct } from './products-mock-routes.mjs'
 
 export const INVENTORY_CAPABILITIES = ['inventory.stock.read', 'inventory.stock.manage', 'inventory.settings.manage']
+// The finance rights the valuation routes ask for on top of the inventory ones (the shared mock already grants them).
+const VALUATION_CAPABILITIES = ['finance.closing.read', 'finance.closing.manage', 'finance.setup.manage']
 
 const RESET_PATH = '/api/v1/__mock/reset-inventory'
 const BASE = '/api/v1/inventory'
@@ -37,19 +45,67 @@ let pickings = []
 let moves = []
 let adjustments = []
 let scraps = []
-let settings = { negative_stock: 'block', revision: 1 }
+let settings = { negative_stock: 'block', revision: 1, valuation: 'periodic', cost_method: 'standard' }
+let closings = []
 let nextId = 100
 const next = () => nextId++
 
 const PRESETS = [
-  { key: 'services', values: { negative_stock: 'block' } }, { key: 'trading', values: { negative_stock: 'block' } },
-  { key: 'contracting', values: { negative_stock: 'allow' } }, { key: 'import_distribution', values: { negative_stock: 'block' } },
+  { key: 'services', values: { negative_stock: 'block', valuation: 'periodic', cost_method: 'standard' } },
+  { key: 'trading', values: { negative_stock: 'block', valuation: 'real_time', cost_method: 'average' } },
+  { key: 'contracting', values: { negative_stock: 'allow', valuation: 'periodic', cost_method: 'standard' } },
+  { key: 'import_distribution', values: { negative_stock: 'block', valuation: 'real_time', cost_method: 'fifo' } },
 ]
+const VALUATION_KEYS = ['valuation', 'cost_method']
+const LOCKED_THROUGH = '2026-10-31'
+const UNIT_COST = { 201: 12.5, 202: 40, 203: 75 }
+const VALUATION_ACCOUNT = { id: 41, code: '131100', name: 'تقييم المخزون' }
+const VARIATION_ACCOUNT = { id: 42, code: '131200', name: 'فروقات المخزون' }
+const MISSING_ACCOUNTS = ['stock_journal', 'stock_variation_account']
+const round2 = value => Math.round(value * 100) / 100
+const dayOf = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const refusal = (status, code, message, extra = {}) => ({ status, body: { code, message, ...extra } })
 const productRef = id => { const product = findMockProduct(id); return product ? ref(product.id, product.name) : ref(id, `منتج ${id}`) }
 const locationRef = id => { const location = locations.find(item => item.id === id); return location ? ref(location.id, location.name) : ref(id, `موقع ${id}`) }
 const quant = (productId, locationId) => quants.get(`${productId}|${locationId}`) ?? { quantity: 0, reserved: 0 }
 const setQuant = (productId, locationId, change) => quants.set(`${productId}|${locationId}`, { ...quant(productId, locationId), ...change })
+
+// What stock is worth now, what the posted closings booked, and the entry that would close the difference.
+const stockValue = () => round2([...quants.entries()].reduce((sum, [key, value]) => {
+  const [productId, locationId] = key.split('|').map(Number)
+  return locationId <= 3 && value.quantity > 0 ? sum + value.quantity * (UNIT_COST[productId] ?? 0) : sum
+}, 0))
+const bookedValue = () => round2(closings.reduce((sum, closing) => sum + closing.amount, 0))
+const closingLines = () => {
+  const gap = round2(stockValue() - bookedValue())
+  if (Math.abs(gap) < 0.005) return []
+  const amount = Math.abs(gap)
+  return gap > 0
+    ? [{ account: VALUATION_ACCOUNT, debit: amount, credit: 0 }, { account: VARIATION_ACCOUNT, debit: 0, credit: amount }]
+    : [{ account: VARIATION_ACCOUNT, debit: amount, credit: 0 }, { account: VALUATION_ACCOUNT, debit: 0, credit: amount }]
+}
+const totalsOf = lines => ({ debit: round2(lines.reduce((sum, line) => sum + line.debit, 0)), credit: round2(lines.reduce((sum, line) => sum + line.credit, 0)) })
+const digestOf = (date, lines) => createHash('sha256').update(JSON.stringify({ date, lines })).digest('hex')
+const lastClosingDate = () => closings.reduce((latest, closing) => (!latest || closing.date > latest ? closing.date : latest), null)
+const stockOnHand = () => [...quants.entries()].filter(([key, value]) => Number(key.split('|')[1]) <= 3 && value.quantity !== 0).length
+const openPeriodMoves = () => moves.filter(move => move.state === 'done' && move.date.slice(0, 10) > LOCKED_THROUGH).length
+
+function closingPreview(date, accountsReady) {
+  const lines = closingLines()
+  const blockers = []
+  if (date <= LOCKED_THROUGH) blockers.push('period_locked')
+  if (!accountsReady) blockers.push('stock_accounts_missing')
+  if (lastClosingDate() && date < lastClosingDate()) blockers.push('date_before_last_closing')
+  if (date > dayOf(new Date())) blockers.push('date_in_future')
+  if (!lines.length) blockers.push('nothing_to_close')
+  return { date, lines, totals: totalsOf(lines), digest: digestOf(date, lines), blockers }
+}
+// Switching is refused with stock held or valued moves in an open period unless the books are closed (no gap).
+function valuationInUse() {
+  const booksClosed = closingLines().length === 0
+  if (!(stockOnHand() || openPeriodMoves()) || booksClosed) return null
+  return refusal(422, 'valuation_in_use', 'valuation in use', { field: 'valuation', details: { stock_on_hand: stockOnHand(), open_period_moves: openPeriodMoves(), unclosed_companies: 1, next_step: 'stock_closing' } })
+}
 
 function seed() {
   const stamp = new Date('2026-12-14T09:00:00Z').toISOString()
@@ -124,14 +180,22 @@ function validatePicking(picking, body) {
 
 export async function handleInventory(req, res, path, url, { json, readBody }) {
   if (path === RESET_PATH && req.method === 'POST') {
-    locations = freshLocations(); quants = freshQuants(); adjustments = []; scraps = []
-    settings = { negative_stock: 'block', revision: 1 }; nextId = 100; seed()
+    locations = freshLocations(); quants = freshQuants(); adjustments = []; scraps = []; closings = []
+    settings = { negative_stock: 'block', revision: 1, valuation: 'periodic', cost_method: 'standard' }; nextId = 100; seed()
     json(res, 200, {})
     return true
   }
   if (!path.startsWith(`${BASE}/`) && path !== BASE) return false
-  const caps = capabilitiesForRequest(req.headers.cookie, INVENTORY_CAPABILITIES)
+  const caps = capabilitiesForRequest(req.headers.cookie, [...INVENTORY_CAPABILITIES, ...VALUATION_CAPABILITIES])
   const manage = caps.includes('inventory.stock.manage')
+  const withFinance = !featuresOffForRequest(req.headers.cookie).includes('finance.enabled')
+  const accountsReady = !/(?:^|;\s*)mock_stock_accounts=missing(?:;|$)/.test(req.headers.cookie ?? '')
+  const canManageValuation = caps.includes('inventory.settings.manage') && caps.includes('finance.setup.manage')
+  // The valuation keys of liwan_inventory_finance ride on the settings only while the tenant has Finance.
+  const settingsBody = () => ({
+    negative_stock: settings.negative_stock, revision: settings.revision, can_manage: caps.includes('inventory.settings.manage'),
+    ...(withFinance ? { valuation: settings.valuation, cost_method: settings.cost_method, can_manage_valuation: canManageValuation } : {}),
+  })
   const send = result => json(res, result.status, result.body)
   const need = capability => { if (caps.includes(capability)) return true; json(res, 403, { code: 'forbidden', message: 'forbidden' }); return false }
   let body = {}
@@ -226,15 +290,65 @@ export async function handleInventory(req, res, path, url, { json, readBody }) {
     }
     json(res, 200, location)
   } else if (sub === '/settings' && req.method === 'GET') {
-    json(res, 200, { ...settings, can_manage: caps.includes('inventory.settings.manage') })
+    json(res, 200, settingsBody())
   } else if (sub === '/settings' && req.method === 'PATCH') {
     if (!need('inventory.settings.manage')) return true
     if (body.revision !== settings.revision) return send(refusal(409, 'conflict', 'stale revision')), true
     if (body.negative_stock === 'block' && settings.negative_stock === 'allow' && negativeItems().length) return send(refusal(422, 'negative_stock_exists', 'negative stock exists', { details: { items: negativeItems(), hidden: 0 } })), true
-    settings = { negative_stock: body.negative_stock ?? settings.negative_stock, revision: settings.revision + 1 }
-    json(res, 200, { ...settings, can_manage: true })
+    const asked = VALUATION_KEYS.filter(key => body[key] !== undefined)
+    if (asked.length && (!withFinance || !canManageValuation)) return json(res, 403, { code: withFinance ? 'forbidden' : 'feature_not_included', message: 'forbidden' }), true
+    const invalid = asked.find(key => !(key === 'valuation' ? ['periodic', 'real_time'] : ['standard', 'average', 'fifo']).includes(body[key]))
+    if (invalid) return send(refusal(422, 'invalid', 'invalid choice', { field: invalid })), true
+    if (asked.some(key => body[key] !== settings[key])) {
+      const inUse = valuationInUse()
+      if (inUse) return send(inUse), true
+      if (body.valuation === 'real_time' && settings.valuation !== 'real_time' && !accountsReady) return send(refusal(422, 'stock_accounts_missing', 'stock accounts missing', { field: 'valuation', details: { missing: MISSING_ACCOUNTS } })), true
+    }
+    settings = {
+      negative_stock: body.negative_stock ?? settings.negative_stock, valuation: body.valuation ?? settings.valuation,
+      cost_method: body.cost_method ?? settings.cost_method, revision: settings.revision + 1,
+    }
+    json(res, 200, settingsBody())
   } else if (sub === '/settings/presets' && req.method === 'GET') {
-    if (need('inventory.settings.manage')) json(res, 200, { items: PRESETS.map(preset => ({ ...preset, matches: preset.values.negative_stock === settings.negative_stock })), total: PRESETS.length })
+    if (need('inventory.settings.manage')) {
+      const keys = withFinance ? ['negative_stock', ...VALUATION_KEYS] : ['negative_stock']
+      const items = PRESETS.map(preset => {
+        const values = Object.fromEntries(keys.map(key => [key, preset.values[key]]))
+        return { key: preset.key, values, matches: keys.every(key => values[key] === settings[key]) }
+      })
+      json(res, 200, { items, total: items.length })
+    }
+  } else if (sub === '/valuation' && req.method === 'GET') {
+    if (!withFinance) return json(res, 403, { code: 'feature_not_included', message: 'finance is not included' }), true
+    if (!need('finance.closing.read')) return true
+    const today = dayOf(new Date())
+    const preview = closingPreview(today, accountsReady)
+    const due = preview.lines.length > 0
+    json(res, 200, {
+      valuation: settings.valuation, cost_method: settings.cost_method,
+      readiness: { ready: accountsReady, missing: accountsReady ? [] : MISSING_ACCOUNTS }, deliveries_enabled: false,
+      in_use: { stock_on_hand: stockOnHand(), open_period_moves: openPeriodMoves() },
+      closing: { last_date: lastClosingDate(), due, lines: preview.lines.length, total_debit: preview.totals.debit },
+      can_close: manage && caps.includes('finance.closing.manage'),
+    })
+  } else if (sub === '/valuation/closing-preview' && req.method === 'GET') {
+    if (!withFinance) return json(res, 403, { code: 'feature_not_included', message: 'finance is not included' }), true
+    if (!need('finance.closing.read')) return true
+    json(res, 200, closingPreview(url.searchParams.get('date') ?? dayOf(new Date()), accountsReady))
+  } else if (sub === '/valuation/closing' && req.method === 'POST') {
+    if (!withFinance) return json(res, 403, { code: 'feature_not_included', message: 'finance is not included' }), true
+    if (!need('inventory.stock.manage') || !need('finance.closing.manage')) return true
+    const date = body.date ?? dayOf(new Date())
+    const preview = closingPreview(date, accountsReady)
+    if (preview.blockers.includes('nothing_to_close')) return send(refusal(422, 'nothing_to_close', 'nothing to close')), true
+    if (body.digest !== preview.digest) return send(refusal(409, 'closing_changed', 'the preview changed')), true
+    const blocker = preview.blockers[0]
+    if (blocker === 'period_locked') return send(refusal(422, 'period_locked', 'period locked', { field: 'date' })), true
+    if (blocker === 'stock_accounts_missing') return send(refusal(422, 'stock_accounts_missing', 'stock accounts missing', { details: { missing: MISSING_ACCOUNTS } })), true
+    if (blocker) return send(refusal(422, 'invalid', blocker, { field: 'date' })), true
+    const id = next()
+    closings.push({ id, date, amount: round2(stockValue() - bookedValue()) })
+    json(res, 200, { entry: { id, name: `STJ/2026/${String(closings.length).padStart(5, '0')}`, date }, lines: preview.lines, totals: preview.totals })
   } else {
     return false
   }

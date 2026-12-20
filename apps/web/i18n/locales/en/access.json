@@ -268,7 +268,8 @@
         "settings": "Settings",
         "tasks": "Personal tasks",
         "telephony": "Telephony",
-        "tenant": "Tenant data"
+        "tenant": "Tenant data",
+        "purchase": "Purchasing"
       },
       "descriptions": {
         "employee": "Basic access for signing in and using the platform.",
@@ -300,7 +301,10 @@
         "meetings_organizer": "Creates and views meetings and recurring meeting series.",
         "sales_agent": "Prepares and manages quotations and confirms sales orders.",
         "sales_manager": "Manages quotations and orders, approves discounts, and oversees sales reports and settings.",
-        "telephony_manager": "Manages telephony settings, views the company call log and listens to recordings."
+        "telephony_manager": "Manages telephony settings, views the company call log and listens to recordings.",
+        "purchase_buyer": "Prepares and manages purchase orders and confirms them.",
+        "purchase_receiver": "Receives goods and services on confirmed purchase orders.",
+        "purchase_manager": "Manages purchasing, approves orders, receives goods and sets purchasing settings."
       },
       "clone": "Clone",
       "rowActions": "Actions for role {name}",

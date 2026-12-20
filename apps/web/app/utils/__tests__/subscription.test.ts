@@ -43,6 +43,9 @@ describe('order outcome on the payment return page', () => {
     expect(orderOutcome({ payment_state: 'paid', fulfillment_state: 'queued' })).toBe('processing')
     expect(orderOutcome({ payment_state: 'paid', fulfillment_state: 'applying' })).toBe('processing')
     expect(orderOutcome({ payment_state: 'not_required', fulfillment_state: 'queued' })).toBe('processing')
+    // A transfer finance rejected: the order stays activated, but the customer is told to pay the replacement invoice, never that it is refunded.
+    expect(orderOutcome({ payment_state: 'reversed', fulfillment_state: 'applied' })).toBe('reversed')
+    expect(orderOutcome({ payment_state: 'reversed', fulfillment_state: 'queued' })).toBe('reversed')
     expect(orderOutcome({ payment_state: 'paid', fulfillment_state: 'failed' })).toBe('recovering')
     expect(orderOutcome({ payment_state: 'paid', fulfillment_state: 'needs_intervention' })).toBe('recovering')
     expect(orderOutcome({ payment_state: 'not_required', fulfillment_state: 'needs_intervention' })).toBe('activation_failed')
