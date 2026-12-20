@@ -459,6 +459,58 @@
         }
       }
     },
+    "backupStatus": {
+      "title": "Backup status",
+      "source": "Source",
+      "control": "Control plane database",
+      "scheduled": "Scheduled backups",
+      "manual": "Manual backups",
+      "drill": "Latest restore drill",
+      "checkedAt": "Status checked at",
+      "reportTime": "Last report",
+      "captureTime": "Latest complete snapshot",
+      "noCaptureTime": "Latest snapshot time unknown",
+      "ageMinutes": "Snapshot age in minutes {minutes}",
+      "refresh": "Refresh status",
+      "empty": "There are no backup sources to show.",
+      "manualLocal": "Local manual copy",
+      "noManual": "No manual copy recorded",
+      "noDrill": "No restore drill result available",
+      "drillVerified": "Drill passed",
+      "drillFailed": "Drill failed",
+      "drillCapture": "Tested snapshot taken at",
+      "drillDuration": "Duration in seconds {seconds}",
+      "unknownDuration": "Drill duration unknown",
+      "state": {
+        "unknown": "Status unknown",
+        "uncovered": "Coverage incomplete"
+      },
+      "outcome": {
+        "captured": "Capture complete",
+        "failed": "Capture failed",
+        "held": "Capture held",
+        "unknown": "Capture outcome unknown"
+      },
+      "storage": {
+        "offsite": "Off-site storage",
+        "local": "Local storage"
+      },
+      "daily": {
+        "ok": "Daily backup complete",
+        "owed": "Daily backup due",
+        "failed": "Daily backup failed",
+        "unknown": "Daily backup status unknown"
+      },
+      "prune": {
+        "failed": "Cleanup failed",
+        "unknown": "Cleanup status unknown"
+      },
+      "rpo": {
+        "breached": "Backup gap exceeded one hour",
+        "within": "Backup gap within one hour",
+        "unknown": "Backup gap measurement unavailable"
+      }
+    },
     "backups": {
       "title": "Backups",
       "hint": "Verified backups of this workspace. A restore makes a separate copy and never touches the live workspace.",
