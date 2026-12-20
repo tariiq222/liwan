@@ -188,8 +188,8 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
         sources.policy = policyWire(policy)
         const pricing = await pricingOf(client, snapshot)
         const { extra_branches: extraBranches, ...quantities } = purchasedQuantities(sources.plan, snapshot, pricing)
-        // A normal entitlement stores the plan ceiling, not the purchased count. Overwriting it (null → 0) is not a catalog change.
-        const entitlement = await recompiledEntitlementOn(client, sources, quantities, snapshot.trial_end ? extraBranches : undefined, snapshot.entitlement, subject, { onIncompatible: 'throw' })
+        // The entitlement delivers the purchased places as the branch limit, never the plan ceiling, so a recompile keeps that number.
+        const entitlement = await recompiledEntitlementOn(client, sources, quantities, extraBranches, snapshot.entitlement, subject, { onIncompatible: 'throw' })
         // A compiler-version or release-id change alone is not a delivery: it would open a zero-due order and block cancel and renewal.
         if (!entitlementFeaturesChanged(snapshot.entitlement.features, entitlement.features)) return false
         // A lowered or removed limit below current use is refused here, naming the count, instead of a delivery that would block the tenant.

@@ -47,9 +47,12 @@ suite('restoring an archived branch is a priced order, end to end', () => {
     await pool.query("UPDATE commercial_branches SET odoo_company_id=12 WHERE subscription_id=$1 AND name='Branch 2'", [order.subscription_id])
     // A paid branch change is placed by sales now (a customer places only what its configuration covers), for this one customer.
     const principal = { actor_id: '7', kind: 'vendor', customer_id: customer, tenant_id: tenant, capabilities: ['vendor.subscriptions.manage'] } as unknown as Principal
-    // Archive 'Branch 2' the real way (a branch_archive order, no money due), so the applied snapshot counts one extra branch.
+    // Sales archives 'Branch 2' and sets the purchased number to one on the change page (a branch_archive order, no money due): archiving alone never
+    // lowers the purchased number, so the quote names the lower number itself. The applied snapshot then counts one extra branch.
     const toArchive = (await listBranches(pool, order.subscription_id)).items.find(b => b.name === 'Branch 2')!
-    const archiveQuote = (await branchQuote({ customer }, { archive: [toArchive.id] })).data
+    const revision = (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0].revision
+    const archiveQuote = await createQuoteForCustomer(pool, { customer_id: customer, branchArchiveIds: [toArchive.id], request: { kind: 'change', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 1, requested_users: 1, requested_storage_mb: 0, expected_subscription_revision: revision } })
+    await pool.query('INSERT INTO branch_quote_requests(quote_id,subscription_id,adds,archive,restore,quoted_paid) VALUES($1,$2,$3,$4,$5,0)', [archiveQuote.id, order.subscription_id, '[]', JSON.stringify([toArchive.id]), '[]'])
     const archiveOrder = (await acceptQuote(pool, { quote_id: archiveQuote.id, expected_subscription_revision: archiveQuote.expected_subscription_revision, idempotency_key: randomUUID() }, principal)).order
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [archiveOrder.id])
     await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE id=$1", [order.subscription_id])

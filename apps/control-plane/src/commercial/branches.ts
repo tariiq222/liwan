@@ -89,16 +89,12 @@ export async function requestedExtraBranches(pool: Db, input: { subscription_id:
   }
   const billedNow = billedExtras(rows)
   const archiving = billedNow.filter(b => new Set(input.archive).has(b.id)).length
-  const current = billedNow.length
-  const pricing = sub?.snapshot?.pricing
-  const billed = pricing ? Number(sub.snapshot.included_extra_branches ?? 0) + Number(pricing.paid_extra_branches ?? 0) : current
   const activations = input.add + restoring.length
-  if (!sub?.snapshot?.trial_end) {
-    const projected = current - archiving + activations
-    // Branches added or restored never lower what is purchased: sold places that hold no branch yet stay sold (`billed`). Only an archive by sales does.
-    return activations ? Math.max(projected, billed) : Math.min(projected, billed)
-  }
-  return activations ? Math.min(current, billed) + activations : Math.min(current - archiving, billed)
+  // The number a quote asks for starts from what is purchased (the places of the applied configuration), whatever branches exist: adding, restoring
+  // and archiving never lower it, after a trial or not. Only the number set on the change page does, and `assertDowngradeFitsUsage` refuses one
+  // below the live branches.
+  const places = sub?.snapshot ? branchPlaces({ included_extra_branches: Number(sub.snapshot.included_extra_branches ?? 0), extra_branch_count: Number(sub.snapshot.extra_branch_count ?? 0) }) : 0
+  return Math.max(places, billedNow.length - archiving + activations)
 }
 
 /** The live extra branches (active or pending, not read-only) once a customer's add, archive and restore are done. */

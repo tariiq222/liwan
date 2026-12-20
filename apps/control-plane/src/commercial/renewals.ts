@@ -97,7 +97,9 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
   // target revision: cancel and void treat that as a paid change in flight. A trial checkout still advances, as before.
   const recomputed = await recompiledEntitlementOn(client, sources, quantities, extraBranches, snapshot.entitlement, `subscription ${sub.id}`)
   const entitlement = trialCheckout ? recomputed : snapshot.entitlement
-  const entitlementMoved = trialCheckout && entitlement.digest !== snapshot.entitlement?.digest
+  // A trial checkout always opens a revision of its own, even when the purchased entitlement equals the trial's: the checkout is payable only while the
+  // subscription's target is the order's, and the host applies the whole purchased policy again. (It used to differ by the branch limit, the plan ceiling.)
+  const entitlementMoved = trialCheckout
   const quote = computeQuote({ ...sources,kind:'new',cadence:snapshot.cadence,catalog_prices:catalogPrices,billed_bundle_minor:billed,
     requested_extra_branches: extraBranches, requested_users: quantities.users, requested_storage_mb: quantities.storage_mb,
     paid_through: paidThrough,

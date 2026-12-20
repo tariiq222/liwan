@@ -68,8 +68,9 @@ export async function createBranchQuote(pool: Pool, customerId: string, raw: str
   // The customer's change never moves the purchased number: the quote is the applied configuration, priced with the applied terms, so it owes nothing.
   // The rows a reservation will check, counted the way it counts them: the live branches once this change is done.
   const live = await liveBranchesAfter(pool,{subscription_id:view.id,add:input.add.length,archive:input.archive,restore:input.restore})
-  if (options.coveredOnly) assertWithinPlaces(current,live)
-  const quoteInput = {customer_id:customerId,branchArchiveIds:input.archive,...(options.coveredOnly?{pinTerms:true as const}:{}),request:{kind:'change' as const,plan_revision_id:current.plan_revision_id,bundle_revision_ids:current.bundle_revision_ids,terms_revision_id:current.terms_revision_id,cadence:current.cadence,requested_extra_branches:options.coveredOnly?current.extra_branch_count:count,requested_users:bought.users,requested_storage_mb:bought.storage_mb,expected_subscription_revision:view.revision}}
+  // Only an add or a restore can pass the places; archiving down is always allowed, even for a tenant that is over them.
+  if (options.coveredOnly && (input.add.length || input.restore.length)) assertWithinPlaces(current,live)
+  const quoteInput = {customer_id:customerId,branchArchiveIds:input.archive,...(options.coveredOnly?{pinTerms:true as const,keepBranchLimit:true as const}:{}),request:{kind:'change' as const,plan_revision_id:current.plan_revision_id,bundle_revision_ids:current.bundle_revision_ids,terms_revision_id:current.terms_revision_id,cadence:current.cadence,requested_extra_branches:options.coveredOnly?current.extra_branch_count:count,requested_users:bought.users,requested_storage_mb:bought.storage_mb,expected_subscription_revision:view.revision}}
   // Refused before anything is stored: a quote that owes anything is not the customer's to place.
   if (options.coveredOnly) assertCoveredBranchChange(current,{extra_branches:current.extra_branch_count,due_now_minor:(await buildQuote(pool,quoteInput)).due_now.minor})
   const quote = await createQuoteForCustomer(pool,quoteInput)

@@ -145,6 +145,63 @@ suite('a customer fills the branch places of its agreement', () => {
     expect(order.kind).toBe('branch_add')
   })
 
+  it('delivers the places, not the plan ceiling, as the branch limit: at the sale, after a change, after a covered order and at renewal', async () => {
+    const limitOf = async (s: Scenario) => (await appliedSnapshot(s)).entitlement.features['branches.extra_limit']
+    const s = await scenario(1)
+    // Two are included and the plan sells up to eight: the tenant gets two, never eight.
+    expect(await limitOf(s)).toBe(2)
+    await sell(s, 5)
+    expect(await limitOf(s)).toBe(5)
+    await addOne(s, 'One')
+    expect(await limitOf(s)).toBe(5)
+    await generateRenewals(pool, { now: new Date('2026-12-01T09:00:00Z'), returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: s.subscription })
+    const renewal = (await pool.query("SELECT r.snapshot FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.subscription_id=$1 AND o.kind='renewal'", [s.subscription])).rows[0]
+    expect(renewal.snapshot.entitlement.features['branches.extra_limit']).toBe(5)
+  })
+
+  it('refuses sales lowering the purchased number below the live branches, naming the number to free first', async () => {
+    const s = await scenario(0)
+    await sell(s, 5)
+    for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) await addOne(s, name)
+    const revision = (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].revision
+    const lower = (requested: number) => createQuoteForCustomer(pool, { customer_id: s.customer, request: { kind: 'change', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: requested, requested_users: 1, requested_storage_mb: 0, expected_subscription_revision: revision } })
+    await expect(lower(1)).rejects.toMatchObject({ status: 422, code: 'downgrade_below_usage', field: 'branches.extra_limit', detail: { used: '5' } })
+    // Down to the included places, with five live, is the same refusal; down to exactly what is live is allowed.
+    await expect(lower(2)).rejects.toMatchObject({ code: 'downgrade_below_usage', detail: { used: '5' } })
+    expect((await lower(5)).requested_extra_branches).toBe(5)
+  })
+
+  it('lets a tenant that is over its places archive down, and still refuses it an add or a restore', async () => {
+    const s = await scenario(2)
+    for (const [i, name] of ['Slipped in', 'Slipped in too'].entries()) await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id) VALUES($1,$2,$3,$4,'extra','paid','active',$5)", [randomUUID(), s.subscription, s.tenant, name, 990 + i])
+    // Four live branches for two places: each archive is allowed even while it leaves the tenant over, and an add is not.
+    await refused(quoteFor(s, { add: [{ name: 'More' }] }))
+    const [first, second] = await branchesOf(s)
+    const archive = (await quoteFor(s, { archive: [first!.id] })).data
+    expect(archive.due_now.minor).toBe(0)
+    await settle(s, (await place(s, archive)).order.id, [first!.id])
+    await settle(s, (await place(s, (await quoteFor(s, { archive: [second!.id] })).data)).order.id, [second!.id])
+    // Back at the places: a restore would pass them again.
+    await refused(quoteFor(s, { restore: [first!.id] }))
+  })
+
+  it('keeps the purchased number when sales archives, restores or adds, however many branches exist', async () => {
+    const s = await scenario(0)
+    await sell(s, 5)
+    await addOne(s, 'One'); await addOne(s, 'Two')
+    const [first] = await branchesOf(s)
+    const archive = await createBranchQuote(pool, s.customer, JSON.stringify({ archive: [first!.id] }))
+    expect(archive.requested_extra_branches).toBe(5)
+    expect(archive.due_now.minor).toBe(0)
+    const order = (await acceptQuote(pool, { quote_id: archive.id, expected_subscription_revision: archive.expected_subscription_revision, idempotency_key: randomUUID() }, vendor)).order
+    await settle(s, order.id, [first!.id])
+    expect((await appliedSnapshot(s)).extra_branch_count).toBe(5)
+    const restore = await createBranchQuote(pool, s.customer, JSON.stringify({ restore: [first!.id] }))
+    expect(restore.requested_extra_branches).toBe(5)
+    const add = await createBranchQuote(pool, s.customer, JSON.stringify({ add: [{ name: 'Three' }] }))
+    expect(add.requested_extra_branches).toBe(5)
+  })
+
   it('frees a place by archiving any branch and refills it by restoring, with nothing to pay', async () => {
     const s = await scenario(3)
     const [first] = await branchesOf(s)

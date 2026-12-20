@@ -90,7 +90,7 @@ export { planIssues }
 
 /** `pinTerms` is the customer's: a change prices with the terms of the applied configuration, none included, never the newest saved ones. */
 /** `previewTerms`: undefined prices the newest saved terms and may be stored; a revision or null (no terms) prices exactly that. */
-type QuoteInput = { customer_id: string; request: unknown; previewTerms?: CustomerTermsRevision | null; branchArchiveIds?: string[]; topupOnly?: true; pinTerms?: true }
+type QuoteInput = { customer_id: string; request: unknown; previewTerms?: CustomerTermsRevision | null; branchArchiveIds?: string[]; topupOnly?: true; pinTerms?: true; keepBranchLimit?: true }
 /** The tenant never changes or prices its own subscription (sales-led deals): its one quote is the applied configuration plus an AI balance top-up. */
 const selfChangeDisabled = () => new CommercialHttpError('self_change_disabled', 403)
 async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Date, persist: boolean): Promise<Quote> {
@@ -145,13 +145,14 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
   const ai_topup = input.ai_topup_minor === undefined ? null : await resolveTopupAmount(client, value.customer_id, input.ai_topup_minor, sources.plan)
   const entitlement = compileOrRefuse(() => compilePurchasedEntitlement({ ...sources,
     quantities: { users: input.requested_users, storage_mb: input.requested_storage_mb },
-    extraBranches: applied?.trial_end ? Math.max(input.requested_extra_branches, sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches) : undefined }))
+    // The tenant is delivered its places, never the plan's ceiling (the ceiling is only what sales may sell).
+    extraBranches: Math.max(input.requested_extra_branches, sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches) }))
   // Users and storage are numeric limits of the entitlement (extra branches were compared above): a request for any other number than the one running is a self change.
   // Only limits both snapshots carry are compared, so a catalog release published since does not turn a plain top-up away.
   if (value.topupOnly && Object.entries<unknown>(applied.entitlement?.features ?? {}).some(([key, limit]) => (limit === null || typeof limit === 'number') && key in entitlement.features && entitlement.features[key] !== limit)) throw selfChangeDisabled()
   if (input.kind === 'change') await assertDowngradeFitsUsage(client, {
     tenant_id: customer.rows[0].tenant_id, subscription_id: s.id,
-    previous: applied.entitlement?.features ?? {}, target: entitlement.features, branchArchiveIds: value.branchArchiveIds, now,
+    previous: applied.entitlement?.features ?? {}, target: entitlement.features, branchArchiveIds: value.branchArchiveIds, now, keepBranchLimit: value.keepBranchLimit === true,
   })
   try {
     const quote = computeQuote({ ...sources, kind: input.kind, cadence: input.cadence, requested_extra_branches: input.requested_extra_branches,
