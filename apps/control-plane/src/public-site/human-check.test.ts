@@ -42,7 +42,7 @@ describe('turnstileVerifier', () => {
 })
 
 describe('human-check configuration', () => {
-  const keys = { LIWAN_SIGNUP_TURNSTILE_SITE_KEY: '0x4AAAAAAAfixture', LIWAN_SIGNUP_TURNSTILE_SECRET_KEY: 'secret-fixture' }
+  const keys = { LIWAN_PUBLIC_TURNSTILE_SITE_KEY: '0x4AAAAAAAfixture', LIWAN_PUBLIC_TURNSTILE_SECRET_KEY: 'secret-fixture' }
   it('reads the site key and builds a verifier', () => {
     const settings = humanCheckFromEnv(keys)
     expect(settings.siteKey).toBe('0x4AAAAAAAfixture')
@@ -50,9 +50,9 @@ describe('human-check configuration', () => {
   })
 
   it('refuses a missing or malformed key, which leaves the human check off', () => {
-    const bad = [{}, { LIWAN_SIGNUP_TURNSTILE_SITE_KEY: keys.LIWAN_SIGNUP_TURNSTILE_SITE_KEY },
-      { LIWAN_SIGNUP_TURNSTILE_SECRET_KEY: keys.LIWAN_SIGNUP_TURNSTILE_SECRET_KEY },
-      { ...keys, LIWAN_SIGNUP_TURNSTILE_SITE_KEY: 'bad key!' }, { ...keys, LIWAN_SIGNUP_TURNSTILE_SECRET_KEY: ' ' }]
-    for (const env of bad) expect(() => humanCheckFromEnv(env), JSON.stringify(env)).toThrow('human_check_configuration_invalid')
+    const bad = [{}, { LIWAN_PUBLIC_TURNSTILE_SITE_KEY: keys.LIWAN_PUBLIC_TURNSTILE_SITE_KEY },
+      { LIWAN_PUBLIC_TURNSTILE_SECRET_KEY: keys.LIWAN_PUBLIC_TURNSTILE_SECRET_KEY },
+      { ...keys, LIWAN_PUBLIC_TURNSTILE_SITE_KEY: 'bad key!' }, { ...keys, LIWAN_PUBLIC_TURNSTILE_SECRET_KEY: ' ' }]
+    for (const env of bad) expect(() => humanCheckFromEnv(env), JSON.stringify(env)).toThrow('human_check_configuration_invalid: set LIWAN_PUBLIC_TURNSTILE_SITE_KEY and LIWAN_PUBLIC_TURNSTILE_SECRET_KEY')
   })
 })

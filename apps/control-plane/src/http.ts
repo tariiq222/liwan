@@ -412,7 +412,8 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
   }
   // The Turnstile check serves the contact form and "find my workspace"; a missing or invalid key leaves it undefined and both fail closed.
   let humanCheckSettings: HumanCheckSettings | undefined
-  try { humanCheckSettings = humanCheckFromEnv(process.env) } catch { console.error('[control-plane] human check configuration invalid') }
+  // The contact form and the human check stay closed (503) until the keys are set; the log names the settings to set.
+  try { humanCheckSettings = humanCheckFromEnv(process.env) } catch (error) { console.error('[control-plane] %s', (error as Error).message) }
   const humanCheck = deps?.humanCheck ?? humanCheckSettings?.verify
   const workspaceLookup = workspaceLookupHandler(pool, { service: bffService, humanCheck, overLimit, bucket: clientAddressBucket })
   const publicSite = publicSiteHandler(pool, { service: bffService, humanCheck, widget: humanCheckSettings, notifyEmail: config.contactNotifyEmail, overLimit, bucket: clientAddressBucket })

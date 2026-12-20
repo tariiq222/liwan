@@ -25,8 +25,8 @@ async function withApp(run: (origin: string) => Promise<void>) {
 afterAll(() => { vi.unstubAllEnvs() })
 
 it('opens the contact form with the Turnstile keys', async () => {
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', 'site-key-12345678')
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', 'site-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
   await withApp(async origin => {
     const answer = await contact(origin)
     expect(answer.status).toBe(422)
@@ -34,9 +34,24 @@ it('opens the contact form with the Turnstile keys', async () => {
   })
 })
 it('fails closed with 503 when the Turnstile keys are missing', async () => {
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', '')
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', '')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', '')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', '')
   await withApp(async origin => { expect((await contact(origin)).status).toBe(503) })
+})
+
+it('keeps a host that sets only the retired sign-up names closed, and says at start which settings to set', async () => {
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', '')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', '')
+  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', 'site-key-12345678')
+  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await withApp(async origin => { expect((await contact(origin)).status).toBe(503) })
+    const lines = logged.mock.calls.map(call => call.map(String).join(' ')).join('\n')
+    expect(lines).toContain('LIWAN_PUBLIC_TURNSTILE_SITE_KEY and LIWAN_PUBLIC_TURNSTILE_SECRET_KEY')
+    // The values never reach the log.
+    expect(lines).not.toContain('secret-key-12345678')
+  } finally { logged.mockRestore() }
 })
 
 const post = (origin: string, path: string, headers: Record<string, string> = {}, raw = '{}') => fetch(origin + path, { method: 'POST', body: raw, headers: { 'content-type': 'application/json', ...headers } })
@@ -44,8 +59,8 @@ const signedAnonymous = (path: string, body: string, headers: Record<string, str
   ...signServiceRequest({ method: 'POST', path, body, actor: 'anonymous', anonymous: true, ...service }) })
 
 it('leaves every retired sign-up and public pricing route unknown, even signed: it answers as a path that never existed', async () => {
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', 'site-key-12345678')
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', 'site-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
   const retired = ['terms', 'offer', 'check-slug', 'check-email', 'start', 'resend', 'verify', 'complete', 'status', 'setup-draft'].map(action => `/v1/customer/signup/${action}`)
   await withApp(async origin => {
     // No public handler claims the path, so it falls through to the vendor routes, which refuse a caller without a vendor session.
@@ -59,16 +74,16 @@ it('leaves every retired sign-up and public pricing route unknown, even signed: 
   })
 })
 it('serves the human-check widget settings to a signed request and fails closed without the keys', async () => {
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', 'site-key-12345678')
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', 'site-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
   await withApp(async origin => {
     const answer = await post(origin, PUBLIC_HUMAN_CHECK_PATH, signedAnonymous(PUBLIC_HUMAN_CHECK_PATH, 'liwan-public-human-check:\n{}'))
     expect(answer.status).toBe(200)
     expect(await answer.json()).toEqual({ site_key: 'site-key-12345678', script_url: 'https://challenges.cloudflare.com/turnstile/v0/api.js' })
     expect((await post(origin, PUBLIC_HUMAN_CHECK_PATH)).status).toBe(403)
   })
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', '')
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', '')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', '')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', '')
   await withApp(async origin => {
     expect((await post(origin, PUBLIC_HUMAN_CHECK_PATH, signedAnonymous(PUBLIC_HUMAN_CHECK_PATH, 'liwan-public-human-check:\n{}'))).status).toBe(503)
   })
@@ -77,13 +92,13 @@ it('keeps the workspace lookup open with the human check alone, and closed witho
   const raw = JSON.stringify({ email: 'owner@acme.com.sa', human_token: 'tok' })
   const lookup = (origin: string) => post(origin, FIND_WORKSPACE_PATH, { 'x-liwan-client-ip': address,
     ...signServiceRequest({ method: 'POST', path: FIND_WORKSPACE_PATH, body: `liwan-find-workspace:${address}\n${raw}`, actor: 'anonymous', anonymous: true, ...service }) }, raw)
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', 'site-key-12345678')
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', 'site-key-12345678')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', 'secret-key-12345678')
   const server = createApp(pool, config, { humanCheck: async () => false })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const bound = server.address(); if (!bound || typeof bound === 'string') throw Error('missing address')
   try { expect((await lookup(`http://127.0.0.1:${bound.port}`)).status).toBe(422) } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SITE_KEY', '')
-  vi.stubEnv('LIWAN_SIGNUP_TURNSTILE_SECRET_KEY', '')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SITE_KEY', '')
+  vi.stubEnv('LIWAN_PUBLIC_TURNSTILE_SECRET_KEY', '')
   await withApp(async origin => { expect((await lookup(origin)).status).toBe(503) })
 })

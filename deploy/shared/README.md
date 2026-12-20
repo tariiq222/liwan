@@ -630,7 +630,7 @@ While the pool's maintenance marker exists, the webhook host and the console hos
 edge, after those refusals and before the rate limits.
 
 Create a Cloudflare Turnstile widget (managed mode, hostname of the app domain) and set
-`LIWAN_SIGNUP_TURNSTILE_SITE_KEY` and `LIWAN_SIGNUP_TURNSTILE_SECRET_KEY` on the control API; the contact form and the
+`LIWAN_PUBLIC_TURNSTILE_SITE_KEY` and `LIWAN_PUBLIC_TURNSTILE_SECRET_KEY` on the control API; the contact form and the
 workspace lookup fail closed without both (the widget settings answer 503, so the page shows its unavailable message and
 sends nothing). The control API verifies the token against Cloudflare with the secret and the visitor's address; if Cloudflare
 cannot be reached it refuses the request. The guard's CSP for `/find-workspace` alone allows `https://challenges.cloudflare.com`
