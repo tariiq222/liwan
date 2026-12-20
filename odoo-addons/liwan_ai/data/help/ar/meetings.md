@@ -1,5 +1,5 @@
 # الاجتماعات
-pages: meetings meeting
+pages: meetings
 
 ## إنشاء اجتماع جديد
 page: /meetings/new

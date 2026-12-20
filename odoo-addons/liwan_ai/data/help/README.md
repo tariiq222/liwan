@@ -23,8 +23,9 @@ page: </route that does the task>
 2. ...
 ```
 
-- `pages:` holds the rail module id (`projects`, `hr`, ...) and the record kind where one exists (`project`). The assistant
-  passes the page the user asks from, and those sections rank first.
+- `pages:` holds the context tokens the assistant can receive: a rail module id (`projects`, `tasks`, `hr`, ...), or the
+  record kind `project` (the context arrives as `project:<id>` and the agent searches with the bare kind). No other record
+  kind is ever sent, so tokens like `employee` or `finance-invoice` never match anything and belong in no `pages:` line.
 - `page:` is one real route of `apps/web/app/pages`. The assistant shows it as the link of the section.
 - Steps are numbered, short, and use the labels of `apps/web/i18n/locales/ar` exactly (in guillemets). A step that is not
   certain is left out rather than guessed. Do not describe a feature the product does not have.

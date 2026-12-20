@@ -1,5 +1,5 @@
 # المستندات
-pages: documents document
+pages: documents
 
 ## إنشاء مستند جديد
 page: /documents/new
