@@ -2,6 +2,7 @@
 import type { ProjectEvm } from '@liwan/contracts'
 import type { DashboardLineChart } from '@/utils/projectChartData'
 import type { StateTone } from '@/composables/taskState'
+import { currencyLabel, isSarCurrency } from '../../../../utils/formatCurrency'
 
 export type IndexTone = 'neutral' | 'success' | 'warning' | 'danger'
 export type EvmIndexKind = 'spi' | 'cpi'
@@ -30,8 +31,8 @@ export function formatIndex(value: number | null, unknown: string, locale = 'en'
 /** An EVM monetary amount with thousands separators and typographic minus (`−`) for negative variances. */
 export function formatEvmMoney(
   value: number,
-  currency: { name?: string; symbol: string; decimal_places: number } | null | undefined,
-  locale?: string,
+  currency: { name: string; symbol: string; decimal_places: number } | null | undefined,
+  locale: string,
 ): string {
   const places = Math.max(currency?.decimal_places ?? 2, 0)
   const formatted = new Intl.NumberFormat('en-US', {
@@ -39,8 +40,7 @@ export function formatEvmMoney(
     maximumFractionDigits: places,
   }).format(Math.abs(value))
   const signed = value < 0 ? `\u2212${formatted}` : formatted
-  const isSar = currency?.name?.trim().toUpperCase() === 'SAR' || currency?.symbol === 'ر.س' || currency?.symbol === 'ر.س.'
-  const unit = isSar ? (locale?.startsWith('en') ? 'SAR' : 'ر.س') : currency?.symbol
+  const unit = currency && isSarCurrency(currency.name) ? currencyLabel(currency.name, locale) : currency?.symbol
   return unit ? `${signed} ${unit}` : signed
 }
 

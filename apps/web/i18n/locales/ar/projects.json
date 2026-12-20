@@ -9,8 +9,8 @@
       "active": "المشاريع الجارية",
       "attention": "تحتاج متابعة",
       "done": "المشاريع المنجزة",
-      "percentOfTotal": "{percent}% من الإجمالي",
-      "percentDone": "{percent}% منجزة"
+      "percentOfTotal": "{percent}٪ من الإجمالي",
+      "percentDone": "{percent}٪ منجزة"
     },
     "empty": "لا مشاريع بعد",
     "emptyHint": "أنشئ مشروعًا لتجميع المهام والمعالم والتحديثات في مكان واحد.",
@@ -869,8 +869,8 @@
       "kpi": {
         "projects": "إجمالي المشاريع",
         "attention": "تحتاج متابعة",
-        "percentOfTotal": "{percent}% من المشاريع",
-        "percentDone": "{percent}% مكتملة",
+        "percentOfTotal": "{percent}٪ من المشاريع",
+        "percentDone": "{percent}٪ مكتملة",
         "taskProgress": "نسبة المهام المنجزة",
         "budgeted": "مشاريع لها ميزانية"
       },

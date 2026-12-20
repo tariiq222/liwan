@@ -3,18 +3,20 @@ import type { InboxCostReport } from '@liwan/contracts'
 import InboxChartPanel from './InboxChartPanel.vue'
 import {
   costByCategoryChart, dailyCostChart, hasCostCategories, hasCostSeries, hasVolumeByType, volumeByTypeChart,
-} from '@/composables/inbox/inboxReportCharts'
+} from '../../../composables/inbox/inboxReportCharts'
+import { currencyLabel } from '../../../utils/formatCurrency'
 
 // The three charts of the cost page: daily cost, cost by pricing category and volume by pricing type (Meta's figures).
 const props = defineProps<{ report: InboxCostReport }>()
 const { t, locale } = useI18n()
 
 const currencyCode = computed(() => props.report.currency?.trim() || null)
-const dailyTitle = computed(() => currencyCode.value
-  ? `${t('inbox.reports.costs.charts.daily.title')} (${currencyCode.value})`
+const currencyUnit = computed(() => (currencyCode.value ? currencyLabel(currencyCode.value, locale.value) : null))
+const dailyTitle = computed(() => currencyUnit.value
+  ? `${t('inbox.reports.costs.charts.daily.title')} (${currencyUnit.value})`
   : t('inbox.reports.costs.charts.daily.title'))
-const dailySeries = computed(() => currencyCode.value
-  ? `${t('inbox.reports.costs.charts.daily.series')} (${currencyCode.value})`
+const dailySeries = computed(() => currencyUnit.value
+  ? `${t('inbox.reports.costs.charts.daily.series')} (${currencyUnit.value})`
   : t('inbox.reports.costs.charts.daily.series'))
 const daily = computed(() => dailyCostChart(props.report.series, dailySeries.value))
 const category = computed(() => costByCategoryChart(

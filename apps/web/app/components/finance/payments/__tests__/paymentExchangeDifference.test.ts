@@ -9,7 +9,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 async function render(exchange_difference: number, currency?: string) {
   vi.stubGlobal('computed', Vue.computed)
-  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key, locale: Vue.ref('en') }))
   return renderToString(Vue.createSSRApp({ render: () => Vue.h(PaymentExchangeDifference, { payment: { id: 7, exchange_difference }, currency }) }))
 }
 

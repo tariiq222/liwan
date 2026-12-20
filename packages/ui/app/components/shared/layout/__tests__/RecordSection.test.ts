@@ -45,12 +45,11 @@ describe('SharedRecordSection variants', () => {
     expect(html).not.toContain('border-b')
   })
 
-  it('action has a calm 1.5px primary-tinted border and tint without a thick asymmetric edge', async () => {
+  it('action has the primary tint, the primary hairline and the inline-start accent', async () => {
     const html = await render({ variant: 'action' }, true)
-    expect(html).toContain('bg-primary/[0.03]')
-    expect(html).toContain('border-[1.5px]')
-    expect(html).toContain('border-primary/40')
-    expect(html).not.toContain('border-s-4')
+    expect(html).toContain('bg-primary/5')
+    expect(html).toContain('border-primary/30')
+    expect(html).toContain('border-s-4 border-s-primary')
     expect(html.indexOf('Add')).toBeLessThan(html.indexOf('BODY'))
   })
 

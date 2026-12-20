@@ -2,7 +2,7 @@
 import type { ProjectReportRow } from '@liwan/contracts'
 import DashboardChart from '@/components/shared/data/DashboardChart.client.vue'
 import DashboardChartPanel from './DashboardChartPanel.vue'
-import { currencyLabel } from '@/utils/formatCurrency'
+import { currencyLabel, isSarCurrency } from '@/utils/formatCurrency'
 import {
   projectDashboardCurrencies,
   projectDashboardHasTaskData,
@@ -26,7 +26,7 @@ const hydrated = useHydrated()
 const selectedCurrencyId = ref<number | null>(null)
 
 function formatChartCurrency(currency: { name: string; symbol: string }): string {
-  if (currency.name.trim().toUpperCase() === 'SAR') return currencyLabel(currency.name, locale.value)
+  if (isSarCurrency(currency.name)) return currencyLabel(currency.name, locale.value)
   return currency.symbol && currency.symbol !== currency.name ? `${currency.name} (${currency.symbol})` : currency.name
 }
 

@@ -14,7 +14,6 @@ const TONE_CHIP = {
 const HINT_TONE = {
   muted: 'text-muted',
   success: 'text-status-success-foreground',
-  warning: 'text-status-warning-foreground',
   danger: 'text-status-danger-foreground',
 } as const
 const PROGRESS_TONE = { neutral: 'primary', warning: 'warning', danger: 'danger', success: 'success' } as const

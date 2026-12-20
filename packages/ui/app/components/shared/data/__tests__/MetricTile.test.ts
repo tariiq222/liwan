@@ -135,7 +135,5 @@ describe('SharedMetricTile', () => {
     expect(good).toContain('text-status-success-foreground')
     const bad = await render({ density: 'compact', hint: '-8%', hintTone: 'danger' })
     expect(bad).toContain('text-status-danger-foreground')
-    const warn = await render({ hint: 'Watch', hintTone: 'warning' })
-    expect(warn).toContain('text-status-warning-foreground')
   })
 })

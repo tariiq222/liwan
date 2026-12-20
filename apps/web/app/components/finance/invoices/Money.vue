@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { currencyLabel } from '../../../utils/formatCurrency'
 import { formatAmount } from './formatAmount'
 

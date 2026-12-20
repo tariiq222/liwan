@@ -509,6 +509,35 @@ describe('DashboardChart donut center label and EVM line RTL', () => {
     const template = parse(readFileSync(filename, 'utf8'), { filename }).descriptor.template!.content
     expect(template).toContain('rounded-none rotate-45')
   })
+
+  it('keeps 3 and 4 same-day markers evenly spaced within 0.45 day so rounding recovers the true date', () => {
+    const baseData = [{ x: 20000, y: 10 }, { x: 20020, y: 100 }]
+    for (const count of [3, 4]) {
+      const markers = Array.from({ length: count }, (_, index) => ({
+        key: `m${index}`,
+        label: `M${index}`,
+        display: String(index * 10),
+        x: 20010,
+        y: (index + 1) * 10,
+        tone: 'success',
+      }))
+      const lineChart = { kind: 'line', series: { key: 'pv', label: 'PV' }, seriesDisplay: '100', data: baseData, markers }
+      const rows = evalProduction<Array<{ x: number }>>(
+        ['lineRows'],
+        'const isRtl = { value: false }; const line = { value: lineChart }',
+        'lineRows.value',
+        { lineChart },
+      )
+      const markerXs = rows.slice(baseData.length).map(row => row.x)
+      expect(markerXs).toHaveLength(count)
+      for (const x of markerXs) {
+        expect(Math.abs(x - 20010)).toBeLessThanOrEqual(0.45 + 1e-9)
+        expect(Math.round(Math.abs(x))).toBe(20010)
+      }
+      expect(markerXs[0]!).toBeCloseTo(20009.55)
+      expect(markerXs.at(-1)!).toBeCloseTo(20010.45)
+    }
+  })
 })
 
 describe('ChartContainer and ChartTooltipContent hygiene', () => {

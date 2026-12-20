@@ -1,7 +1,7 @@
 /** The colour of a KPI tile's icon chip (the danger tone also colours the figure). */
 export type KpiTone = 'neutral' | 'warning' | 'danger' | 'success'
 /** The semantic colour of a KPI tile's hint line. */
-export type KpiHintTone = 'muted' | 'success' | 'warning' | 'danger'
+export type KpiHintTone = 'muted' | 'success' | 'danger'
 
 /**
  * One tile of a `SharedKpiStrip`. `value` is formatted by the caller (a number is shown as given, `null` shows "—");

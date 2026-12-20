@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { InboxCostCategoryRow, InboxReportBreakdownRow, InboxReportMetrics } from '@liwan/contracts'
 import { InboxReportMetricsSchema } from '@liwan/contracts'
 import {
-  answeredChart, changeHintTone, changeOf, changeTone, costByCategoryChart, costTiles, csatChart, dailyCostChart, firstResponseChart, formatAmount, formatDuration, formatRatio,
+  answeredChart, changeOf, changeTone, costByCategoryChart, costTiles, csatChart, dailyCostChart, firstResponseChart, formatAmount, formatDuration, formatRatio,
   hasCostCategories, hasCsat, hasFirstResponses, overviewTiles, resolvedByChart, shareOf, volumeByTypeChart, volumeChart,
 } from '../inboxReportCharts'
 
@@ -32,6 +32,9 @@ describe('formatters', () => {
     expect(formatRatio(null, 'en')).toBe('—')
     expect(formatAmount(12.5, 'USD', 'en')).toBe('$12.50')
     expect(formatAmount(43.35, 'USD', 'ar')).toBe('\u2066$43.35\u2069')
+    expect(formatAmount(43.35, 'SAR', 'ar')).toBe('43.35 ر.س')
+    expect(formatAmount(43.35, 'SAR', 'en')).toBe('43.35 SAR')
+    expect(formatAmount(-43.35, 'SAR', 'ar')).toBe('\u200e-43.35 ر.س')
     expect(formatAmount(12.5, null, 'en')).toBe('12.5')
     expect(formatAmount(null, 'USD', 'en')).toBe('—')
     expect(shareOf(1, 4)).toBe(0.25)
@@ -58,10 +61,10 @@ describe('change against the previous period', () => {
     expect(changeTone(changeOf(10.5, 10), true)).toBeUndefined()
     expect(changeTone(changeOf(10, 10), true)).toBeUndefined()
     expect(changeTone(null, true)).toBeUndefined()
-    expect(changeHintTone(changeOf(10.5, 10), true)).toBe('success')
-    expect(changeHintTone(changeOf(10.5, 10), false)).toBe('danger')
-    expect(changeHintTone(changeOf(9.5, 10), false)).toBe('success')
-    expect(changeHintTone(changeOf(10, 10), true)).toBeUndefined()
+    expect(changeTone(changeOf(10.5, 10), true, 0)).toBe('success')
+    expect(changeTone(changeOf(10.5, 10), false, 0)).toBe('danger')
+    expect(changeTone(changeOf(9.5, 10), false, 0)).toBe('success')
+    expect(changeTone(changeOf(10, 10), true, 0)).toBeUndefined()
   })
 })
 

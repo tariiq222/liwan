@@ -232,9 +232,8 @@ const lineRows = computed<LineRow[]>(() => {
       let offset = 0
       if (group.length > 1) {
         const slot = group.indexOf(index)
-        const halfSpan = (group.length - 1) / 2
-        const maxOffset = Math.min(0.4, 0.45 / halfSpan)
-        offset = (slot - halfSpan) * (maxOffset * 2)
+        const step = Math.min(0.8, 0.9 / (group.length - 1))
+        offset = (slot - (group.length - 1) / 2) * step
       }
       return { x: (marker.x + offset) * sign, [marker.key]: marker.y }
     }),
@@ -303,7 +302,7 @@ const numberFormatter = computed(() => new Intl.NumberFormat(locale.value))
 const decimalFormatter = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }))
 const formatNumber = (value: number) => numberFormatter.value.format(value)
 const percentFormatter = computed(() => new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }))
-const formatPercent = (value: number) => percentFormatter.value.format(value / 100).replace(/٪/g, '%')
+const formatPercent = (value: number) => percentFormatter.value.format(value / 100)
 const effectiveBarContainerWidth = computed(() =>
   barPlotWidth.value > 0 ? barPlotWidth.value : (isNarrowViewport.value ? 320 : 600),
 )

@@ -51,9 +51,8 @@ function recordCall(id: number, draft: CrmCallDraft) {
     failed: error => { failure.value = crmErrorMessage(error, t, { sale: draft.package_id !== undefined }) },
   })
 }
-const currency = computed(() => (locale.value?.startsWith('ar') ? 'ر.س' : 'SAR'))
-const agentTiles = computed(() => (dashboard.data.value ? agentKpiTiles(dashboard.data.value.agent, t, currency.value) : []))
-const managerTiles = computed(() => (dashboard.data.value?.manager ? managerKpiTiles(dashboard.data.value.manager, t, currency.value) : []))
+const agentTiles = computed(() => (dashboard.data.value ? agentKpiTiles(dashboard.data.value.agent, t) : []))
+const managerTiles = computed(() => (dashboard.data.value?.manager ? managerKpiTiles(dashboard.data.value.manager, t) : []))
 </script>
 
 <template>

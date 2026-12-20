@@ -27,11 +27,14 @@ describe('earned value presentation', () => {
 
   it('formats EVM money with thousands separators and a proper minus sign', () => {
     const sar = { name: 'SAR', symbol: 'ر.س', decimal_places: 2 }
+    const usd = { name: 'USD', symbol: '$', decimal_places: 2 }
     expect(formatEvmMoney(120000, sar, 'ar')).toBe('120,000.00 ر.س')
     expect(formatEvmMoney(120000, sar, 'en')).toBe('120,000.00 SAR')
-    expect(formatEvmMoney(-18000, sar)).toBe('−18,000.00 ر.س')
-    expect(formatEvmMoney(-0, sar)).toBe('0.00 ر.س')
-    expect(formatEvmMoney(42000, null)).toBe('42,000.00')
+    expect(formatEvmMoney(-18000, sar, 'ar')).toBe('−18,000.00 ر.س')
+    expect(formatEvmMoney(-0, sar, 'ar')).toBe('0.00 ر.س')
+    expect(formatEvmMoney(120000, usd, 'ar')).toBe('120,000.00 $')
+    expect(formatEvmMoney(120000, usd, 'en')).toBe('120,000.00 $')
+    expect(formatEvmMoney(42000, null, 'en')).toBe('42,000.00')
   })
 
   it('builds a line chart with today\'s earned value and actual cost as markers, clamped into the plotted span', () => {

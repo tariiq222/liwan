@@ -20,7 +20,7 @@ type Story = StoryObj<typeof meta>
 
 export const FinanceComparison: Story = {
   name: 'المخطط مقابل الفعلي',
-  parameters: storyContext('apps/web/app/components/pmo/projects/dashboard/ProjectDashboardCharts.vue:126', 'بطاقة المالية عريضة داخل شبكة لوحة المشاريع؛ الاستخدام الآخر داخل `DashboardChartPanel` له قصصه.'),
+  parameters: storyContext('apps/web/app/components/pmo/projects/dashboard/ProjectDashboardCharts.vue:132', 'بطاقة المالية عريضة داخل شبكة لوحة المشاريع؛ الاستخدام الآخر داخل `DashboardChartPanel` له قصصه.'),
   render: () => ({
     components: { DashboardChart, PageContainer },
     setup() {
@@ -45,7 +45,7 @@ const plannedCurve: DashboardChartModel = {
 
 export const LineWithMarkers: Story = {
   name: 'خط مع نقاط (القيمة المخططة والمكتسبة)',
-  parameters: storyContext('apps/web/app/pages/projects/[id]/evm.vue:48', 'منحنى القيمة المخططة من خط الأساس على محور زمني، مع نقطتين لليوم هما القيمة المكتسبة والتكلفة الفعلية. صندوق الرسم LTR دائمًا والمفتاح تحته يتبع اتجاه الصفحة.'),
+  parameters: storyContext('apps/web/app/pages/projects/[id]/evm.vue:47', 'منحنى القيمة المخططة من خط الأساس على محور زمني، مع نقطتين لليوم هما القيمة المكتسبة والتكلفة الفعلية. صندوق الرسم LTR دائمًا والمفتاح تحته يتبع اتجاه الصفحة.'),
   render: () => ({
     components: { DashboardChart, PageContainer },
     template: `<main class="liwan-shell-main"><PageContainer><UCard class="min-w-0 overflow-hidden"><DashboardChart :chart="chart" accessible-label="مخطط القيمة المخططة" height="300px" /></UCard></PageContainer></main>`,

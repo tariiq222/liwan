@@ -33,19 +33,10 @@ const isIndex = (key: string) => key === 'tcpi'
         <SharedStatusBadge v-if="value !== null" class="mt-1 w-fit" size="sm" :tone="indexBadgeTone(value)" :label="t(indexBandKey(key, value)!)" />
       </SharedMetricTile>
     </div>
-    <SharedRecordSection variant="panel" data-testid="evm-figures">
-      <dl class="grid grid-cols-1 gap-x-8 divide-y divide-default lg:grid-cols-2 lg:divide-y-0">
-        <div
-          v-for="[key, value] in rows"
-          :key="key"
-          class="flex items-baseline justify-between gap-4 py-2.5 text-sm lg:border-b lg:border-default lg:[&:nth-last-child(-n+2)]:border-b-0"
-        >
-          <dt class="min-w-0 text-muted">{{ t(`projects.evm.figures.${key}`) }}</dt>
-          <dd class="shrink-0 font-medium text-highlighted">
-            <span dir="ltr" class="tabular-nums" :data-testid="`evm-${key}`">{{ isIndex(key) ? formatIndex(value, unknown, locale) : money(value) }}</span>
-          </dd>
-        </div>
-      </dl>
-    </SharedRecordSection>
+    <SharedPropertiesPanel data-testid="evm-figures">
+      <SharedPropertyRow v-for="[key, value] in rows" :key="key" :label="t(`projects.evm.figures.${key}`)">
+        <span dir="ltr" class="tabular-nums" :data-testid="`evm-${key}`">{{ isIndex(key) ? formatIndex(value, unknown, locale) : money(value) }}</span>
+      </SharedPropertyRow>
+    </SharedPropertiesPanel>
   </div>
 </template>

@@ -8,7 +8,7 @@
  *   panel   the card: a panel title (text-sm) in a header row with a hairline below, a padded body
  *   list    a card whose body has no padding and divides its rows, for a list or a table inside the card
  *   tinted  secondary information: a soft elevated fill, no ring
- *   action  the one call to action of a page (a decision, a pending approval): calm primary tint and 1.5px primary-tinted hairline
+ *   action  the one call to action of a page (a decision, a pending approval): primary tint, primary hairline and an inline-start accent
  * Every title carries the tiny Sadu diamond (`liwan-sadu-diamond-mark`).
  * `title` is optional on the card variants (a card with no heading draws no header row).
  */
@@ -17,7 +17,7 @@ const CARD: Record<Exclude<Variant, 'flat'>, string> = {
   panel: 'liwan-card',
   list: 'liwan-card',
   tinted: 'bg-elevated/40',
-  action: 'border-[1.5px] border-primary/40 bg-primary/[0.03]',
+  action: 'border-[1.5px] border-primary/30 border-s-4 border-s-primary bg-primary/5',
 }
 const props = withDefaults(defineProps<{ title?: string; description?: string; id?: string; variant?: Variant }>(), { variant: 'flat' })
 const generated = useId()

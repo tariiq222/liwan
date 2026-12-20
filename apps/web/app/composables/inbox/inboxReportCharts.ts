@@ -4,6 +4,7 @@ import type {
 } from '@liwan/contracts'
 import type { KpiHintTone, KpiTile, KpiTone } from '@liwan/ui/app/utils/kpiTile'
 import type { ReportBarChart as DashboardBarChart, ReportBarDatum as DashboardBarDatum, ReportDatum as ChartDatum, ReportDonutChart as DashboardDonutChart } from './inboxChartTypes'
+import { formatCurrency, isSarCurrency } from '../../utils/formatCurrency'
 
 // Pure mappers from the report wire shapes to the existing DashboardChart kinds (donut and bar) and the KPI strip. They
 // stay direction-free: the chart itself mirrors itself for right-to-left. Nothing here reads the route or the clock.
@@ -36,6 +37,7 @@ export function formatRatio(ratio: number | null, locale?: string): string {
 /** A Meta amount: in the billing currency when known, else as a plain number. Meta reports no cost on some accounts (null). */
 export function formatAmount(value: number | null, currency: string | null, locale?: string): string {
   if (value === null) return DASH
+  if (currency && isSarCurrency(currency)) return formatCurrency(value, currency, locale ?? 'en')
   const text = new Intl.NumberFormat('en-US', currency ? { style: 'currency', currency } : { maximumFractionDigits: 2 }).format(value)
   // Keep symbol-before-digits currency strings (e.g. `$43.35`) isolated LTR in Arabic so bidi never flips `$` or `US$`.
   return locale?.startsWith('ar') ? `\u2066${text}\u2069` : text
@@ -60,16 +62,10 @@ export function changeOf(current: number | null, previous: number | null): Chang
 
 const CLEAR_CHANGE = 0.1
 
-/** A tone only when the metric moved clearly (10% or more) the good or the bad way. */
-export function changeTone(change: Change | null, higherIsBetter: boolean): KpiTone | undefined {
+/** Semantic tone for a period change: `'success'` when favorable, `'danger'` when unfavorable, or undefined below `minRatio`. */
+export function changeTone(change: Change | null, higherIsBetter: boolean, minRatio = CLEAR_CHANGE): Extract<KpiTone & KpiHintTone, 'success' | 'danger'> | undefined {
   if (!change || change.direction === 'flat') return undefined
-  if (change.ratio !== null && change.ratio < CLEAR_CHANGE) return undefined
-  return (change.direction === 'up') === higherIsBetter ? 'success' : 'danger'
-}
-
-/** Semantic colour for a directional delta hint: `'success'` when favorable, `'danger'` when unfavorable. */
-export function changeHintTone(change: Change | null, higherIsBetter: boolean): KpiHintTone | undefined {
-  if (!change || change.direction === 'flat') return undefined
+  if (minRatio > 0 && change.ratio !== null && change.ratio < minRatio) return undefined
   return (change.direction === 'up') === higherIsBetter ? 'success' : 'danger'
 }
 
@@ -94,7 +90,7 @@ export function overviewTiles(totals: InboxReportMetrics, previous: InboxReportM
   const units = durationUnits(t)
   const hintProps = (current: number | null, before: number | null, higherIsBetter?: boolean) => {
     const change = changeOf(current, before)
-    const hintTone = higherIsBetter === undefined ? undefined : changeHintTone(change, higherIsBetter)
+    const hintTone = higherIsBetter === undefined ? undefined : changeTone(change, higherIsBetter, 0)
     return { hint: changeHint(change, t, locale), ...(hintTone ? { hintTone } : {}) }
   }
   const tone = (current: number | null, before: number | null, higherIsBetter: boolean) => changeTone(changeOf(current, before), higherIsBetter)

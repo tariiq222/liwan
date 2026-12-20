@@ -21,7 +21,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 async function render(overrides: { proposal?: FinanceBankRuleProposal; foreign?: boolean; deciding?: 'confirm' | 'reject' | null } = {}) {
   vi.stubGlobal('computed', computed)
-  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key, locale: ref('en') }))
   const page = {
     line: { foreign_currency: overrides.foreign ? 'USD' : null },
     statement: { currency: 'SAR' },
