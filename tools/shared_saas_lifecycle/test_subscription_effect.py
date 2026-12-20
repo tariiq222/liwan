@@ -8,7 +8,7 @@ import signal
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -741,8 +741,8 @@ class RestoreRuntimeTests(unittest.TestCase):
                 se.ComposeRunner(request)
 
 
-class TrialEndEffectTests(Base):
-    def execute_apply(self, request, *, current=PREV, digest='c' * 64, pending=None):
+class SettlementEffectTests(Base):
+    def execute_apply(self, request, *, current=PREV, digest='c' * 64, trial_ends_at=None):
         """Execute the generated Odoo code against an isolated protocol double, including write ordering."""
         events = []
         clock = datetime(2026, 1, 2)
@@ -752,10 +752,6 @@ class TrialEndEffectTests(Base):
             commercial_digest = digest
             commercial_valid_until_revision = 0
             features = {'users.limit': 10, 'pmo.enabled': False, 'ai.balance.granted': 1}
-            trial_ends_at = None
-            post_trial_features = pending or {}
-            post_trial_modules = []
-            post_trial_digest = None
 
             def _liwan_lock(self):
                 return self
@@ -772,20 +768,13 @@ class TrialEndEffectTests(Base):
                 events.append(('roles', tuple(service._liwan_entitled_admin_roles()), tuple(before)))
                 return True
 
-            def _liwan_apply_post_trial(self):
-                if self.trial_ends_at and self.trial_ends_at <= clock:
-                    self.features = dict(self.post_trial_features)
-                    self.commercial_digest = self.post_trial_digest
-                    self.trial_ends_at = False
-                    events.append('materialized')
-                    service._liwan_settle_excess()
-
             def _liwan_apply_branches(self, *_args):
-                if self.trial_ends_at and self.trial_ends_at <= clock:
-                    raise RuntimeError('unsettled_due_branch_quota')
+                if self.trial_ends_at:
+                    raise RuntimeError('held_trial_end')
                 events.append('branches')
 
         profile = Profile()
+        profile.trial_ends_at = trial_ends_at
         service = SimpleNamespace(
             _liwan_entitled_admin_roles=lambda: ['pmo'] if profile.features.get('pmo.enabled') else [],
             _liwan_close_unlisted_features=lambda values: dict(values),
@@ -812,19 +801,11 @@ class TrialEndEffectTests(Base):
             exec(se._APPLY_BODY, namespace)
         return namespace['result'], profile, events
 
-    def request(self, **over):
-        return make_request(**{
-            'trial_ends_at': (datetime.now(timezone.utc) + timedelta(days=365)).strftime('%Y-%m-%dT%H:%M:%SZ'),
-            'post_trial_features': {'users.limit': 3, 'storage.limit_mb': 20, 'branches.extra_limit': 0},
-            'post_trial_modules': ['liwan_core', 'liwan_platform', 'liwan_api'],
-            'post_trial_digest': 'd' * 64, **over,
-        })
-
     def test_system_settle_accepts_excess_platform_capacity(self):
         request = make_request(excess_settle=True)
         seen = observation(excess_supported=True, features=LOWERABLE,
                            usage={'users.limit': 30, 'storage.limit_mb': 300, 'branches.extra_limit': 3},
-                           branches=[dict(OptionalTrialEndKeysTest.BRANCH, branch_id=str(i)) for i in range(3)])
+                           branches=[dict(OptionalKeysTest.BRANCH, branch_id=str(i)) for i in range(3)])
         se.check_downgrade(request, seen)
 
     def test_system_settle_requires_observed_capability(self):
@@ -841,84 +822,53 @@ class TrialEndEffectTests(Base):
     def test_customer_downgrade_counts_only_full_branches(self):
         request = make_request()
         request['entitlement']['features']['branches.extra_limit'] = 0
-        se.check_downgrade(request, observation(branches=[dict(OptionalTrialEndKeysTest.BRANCH, read_only=True)]))
+        se.check_downgrade(request, observation(branches=[dict(OptionalKeysTest.BRANCH, read_only=True)]))
         with self.assertRaisesRegex(EffectError, 'downgrade_below_usage'):
-            se.check_downgrade(request, observation(branches=[OptionalTrialEndKeysTest.BRANCH]))
+            se.check_downgrade(request, observation(branches=[OptionalKeysTest.BRANCH]))
 
     def test_reapplying_a_retained_read_only_branch_takes_no_seat(self):
         request = make_request()
         request['entitlement']['features']['branches.extra_limit'] = 0
         request['branches']['apply'] = [{'branch_id': B1, 'name': 'Branch'}]
-        se.check_downgrade(request, observation(branches=[dict(OptionalTrialEndKeysTest.BRANCH, read_only=True)]))
+        se.check_downgrade(request, observation(branches=[dict(OptionalKeysTest.BRANCH, read_only=True)]))
         with self.assertRaisesRegex(EffectError, 'downgrade_below_usage'):
-            se.check_downgrade(request, observation(branches=[OptionalTrialEndKeysTest.BRANCH]))
+            se.check_downgrade(request, observation(branches=[OptionalKeysTest.BRANCH]))
         with self.assertRaisesRegex(EffectError, 'downgrade_below_usage'):
             se.check_downgrade(request, observation(branches=[]))
 
-    def test_apply_payload_carries_expiry_and_settlement(self):
-        request = self.request(excess_settle=True)
-        values = _script_values(se.build_apply_script(request))
-        for key in ('trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest', 'excess_settle'):
-            self.assertEqual(values.get(key), request[key], key)
+    def test_apply_payload_carries_the_clearing_and_the_settlement(self):
+        values = _script_values(se.build_apply_script(make_request(trial_ends_at=None, excess_settle=True)))
+        self.assertIsNone(values['trial_ends_at'])
+        self.assertIs(values['excess_settle'], True)
 
-    def test_applied_revision_does_not_skip_a_changed_trial_policy(self):
-        request = self.request()
-        seen = applied_state(request, post_trial_supported=True, trial_ends_at='2026-11-30T00:00:00Z',
-                             post_trial_features=request['post_trial_features'], post_trial_modules=request['post_trial_modules'],
-                             post_trial_digest=request['post_trial_digest'])
-        self.assertFalse(se.verify(request, seen))
-        seen['trial_ends_at'] = request['trial_ends_at']
-        self.assertTrue(se.verify(request, seen))
-        seen['post_trial_digest'] = 'e' * 64
-        self.assertFalse(se.verify(request, seen))
+    def test_a_held_trial_end_is_cleared_even_on_the_applied_revision(self):
+        request = make_request(trial_ends_at=None)
+        held = applied_state(request, trial_ends_at='2025-12-01T00:00:00Z')
+        self.assertFalse(se.verify(request, held))
+        runner = FakeRunner(held, apply_state=applied_state(request, trial_ends_at=None))
+        self.effect(runner).reconfigure(request)
+        self.assertEqual(runner.applies, 1)
+        self.assertTrue(se.verify(make_request(), held))
 
-    def test_trial_policy_accepts_only_closed_unlisted_feature_defaults(self):
-        request = self.request()
-        seen = applied_state(request, post_trial_supported=True, trial_ends_at=request['trial_ends_at'],
-                             post_trial_features={**request['post_trial_features'], 'ai.messages.monthly': 0, 'crm.enabled': False},
-                             post_trial_modules=request['post_trial_modules'], post_trial_digest=request['post_trial_digest'])
-        self.assertTrue(se.verify(request, seen, now='2026-11-01T00:00:00Z'))
-        for key, value in [('crm.enabled', True), ('ai.messages.monthly', 1), ('users.limit', True)]:
-            with self.subTest(key=key):
-                invalid = {**seen, 'post_trial_features': {**seen['post_trial_features'], key: value}}
-                self.assertFalse(se.verify(request, invalid, now='2026-11-01T00:00:00Z'))
-
-    def test_trial_policy_requires_supported_tenant_before_mutation(self):
-        request = self.request()
-        runner = FakeRunner(observation(), apply_state=applied_state(request))
-        with self.assertRaisesRegex(EffectError, 'tenant_upgrade_required'):
-            self.effect(runner).reconfigure(request)
-        self.assertEqual(runner.applies, 0)
-        self.assertEqual(runner.installed, [])
+    def test_generated_apply_clears_a_held_trial_end_before_branch_binding(self):
+        request = make_request(trial_ends_at=None, branches={'apply': [{'branch_id': B1, 'name': 'Paid branch'}], 'archive': []})
+        for current, digest in ((PREV, 'c' * 64), (TARGET, DIGEST)):
+            with self.subTest(current=current):
+                result, profile, events = self.execute_apply(request, current=current, digest=digest, trial_ends_at=datetime(2025, 12, 1))
+                self.assertEqual(result, {'applied': True})
+                self.assertIs(profile.trial_ends_at, False)
+                self.assertLess(events.index('write'), events.index('branches'))
+                self.assertLess(events.index('branches'), events.index('commit'))
 
     def test_receipt_reports_capabilities_and_read_only_branches(self):
         request = make_request()
-        seen = applied_state(request, post_trial_supported=True, excess_supported=True,
+        seen = applied_state(request, trial_ends_at=None, excess_supported=True,
                              excess={'users.limit': 2, 'branches.extra_limit': 1})
-        seen['branches'] = [dict(OptionalTrialEndKeysTest.BRANCH, read_only=True)]
+        seen['branches'] = [dict(OptionalKeysTest.BRANCH, read_only=True)]
         receipt = self.effect(FakeRunner(seen)).reconfigure(request)
-        self.assertIs(receipt.get('post_trial_supported'), True)
         self.assertIs(receipt.get('excess_supported'), True)
         self.assertEqual(receipt.get('excess'), seen['excess'])
         self.assertEqual(receipt.get('branch_read_only'), [{'branch_id': B1, 'read_only': True}])
-
-    def test_late_apply_verifies_only_exact_post_trial_target(self):
-        request = self.request(trial_ends_at='2026-01-01T00:00:00Z')
-        seen = applied_state(request, post_trial_supported=True, excess_supported=True,
-                             excess={'users.limit': 0, 'branches.extra_limit': 0})
-        seen.update(commercial_digest=request['post_trial_digest'], features=request['post_trial_features'], trial_ends_at=None)
-        self.assertTrue(se.verify(request, seen, now='2026-01-02T00:00:00Z'))
-        seen['commercial_digest'] = 'e' * 64
-        self.assertFalse(se.verify(request, seen, now='2026-01-02T00:00:00Z'))
-        seen['commercial_digest'] = request['post_trial_digest']
-        self.assertFalse(se.verify(request, seen, now='2025-12-31T00:00:00Z'))
-
-    def test_equivalent_trial_instants_do_not_reapply(self):
-        request = self.request(trial_ends_at='2026-12-01T03:00:00+03:00')
-        seen = applied_state(request, post_trial_supported=True, trial_ends_at='2026-12-01T00:00:00Z',
-                             post_trial_features=request['post_trial_features'], post_trial_modules=request['post_trial_modules'],
-                             post_trial_digest=request['post_trial_digest'])
-        self.assertTrue(se.verify(request, seen, now='2026-11-01T00:00:00Z'))
 
     def test_matching_revision_without_settlement_is_not_a_receipt(self):
         request = make_request(excess_settle=True)
@@ -929,16 +879,6 @@ class TrialEndEffectTests(Base):
         self.assertTrue(se.verify(request, seen))
         seen['modules'].remove('liwan_pmo')
         self.assertFalse(se.verify(request, seen))
-
-    def test_expired_fallback_still_requires_materialization(self):
-        request = self.request(trial_ends_at='2026-01-01T00:00:00Z')
-        seen = applied_state(request, post_trial_supported=True, excess_supported=True,
-                             excess={'users.limit': 0, 'branches.extra_limit': 0})
-        seen.update(commercial_digest=request['post_trial_digest'], features=request['post_trial_features'],
-                    trial_ends_at=request['trial_ends_at'])
-        self.assertFalse(se.verify(request, seen, now='2026-01-02T00:00:00Z'))
-        seen['trial_ends_at'] = None
-        self.assertTrue(se.verify(request, seen, now='2026-01-02T00:00:00Z'))
 
     def test_null_trial_clear_is_noop_on_an_older_tenant(self):
         request = make_request(trial_ends_at=None)
@@ -955,46 +895,13 @@ class TrialEndEffectTests(Base):
         self.assertIn(('roles', ('pmo',), ()), events)
         self.assertLess(events.index('write'), events.index(('roles', ('pmo',), ())))
 
-    def test_generated_late_apply_settles_before_paid_branch_binding(self):
-        request = self.request(trial_ends_at='2026-01-01T00:00:00Z', excess_settle=True,
-                               branches={'apply': [{'branch_id': B1, 'name': 'Paid branch'}], 'archive': []})
-        result, profile, events = self.execute_apply(request)
-        self.assertEqual(result, {'applied': True})
-        self.assertEqual(profile.features, request['post_trial_features'])
-        self.assertLess(events.index('materialized'), events.index('branches'))
-        self.assertLess(events.index('settled'), events.index('branches'))
-        self.assertLess(events.index('branches'), events.index('commit'))
-
-    def test_generated_ai_delivery_updates_pending_policy_without_reopening_apps(self):
+    def test_generated_ai_delivery_changes_only_the_ledger_keys(self):
         request = make_request(previous_revision_id=TARGET, ai_push=True)
-        request['entitlement']['features']['ai.balance.granted'] = 8
-        pending = {'pmo.enabled': False, 'ai.balance.granted': 1}
-        result, profile, _events = self.execute_apply(request, current=TARGET, digest=DIGEST, pending=pending)
-        self.assertEqual(result, {'applied': True})
-        self.assertEqual(profile.features['ai.balance.granted'], 8)
-        self.assertEqual(profile.post_trial_features, {'pmo.enabled': False, 'ai.balance.granted': 8})
-
-    def test_ai_delivery_on_materialized_policy_preserves_locked_apps(self):
-        request = make_request(previous_revision_id=TARGET, ai_push=True, ai_expected_post_trial_digest='d' * 64)
         request['entitlement']['features'].update({'ai.balance.granted': 8, 'pmo.enabled': True})
-        result, profile, events = self.execute_apply(request, current=TARGET, digest='d' * 64)
+        result, profile, _events = self.execute_apply(request, current=TARGET, digest=DIGEST)
         self.assertEqual(result, {'applied': True})
-        self.assertFalse(profile.features['pmo.enabled'])
-        self.assertEqual(profile.commercial_digest, 'd' * 64)
         self.assertEqual(profile.features['ai.balance.granted'], 8)
-        self.assertIn('commit', events)
-
-    def test_late_apply_checks_the_effective_application_limit_before_install(self):
-        request = self.request(trial_ends_at='2025-12-31T00:00:00Z')
-        request['post_trial_features'].update({'pmo.enabled': True, 'projects.max_projects': 1})
-        seen = observation(post_trial_supported=True, excess_supported=True,
-                           features={'pmo.enabled': True, 'projects.max_projects': 5, 'users.limit': 10})
-        seen['usage']['projects.max_projects'] = 2
-        runner = FakeRunner(seen)
-        with self.assertRaisesRegex(EffectError, 'downgrade_below_usage'):
-            self.effect(runner).reconfigure(request)
-        self.assertEqual(runner.applies, 0)
-        self.assertEqual(runner.installed, [])
+        self.assertFalse(profile.features['pmo.enabled'])
 
     def test_empty_or_non_integer_ai_ledger_is_refused(self):
         for values in ({}, {'ai.balance.granted': True}):
@@ -1002,14 +909,6 @@ class TrialEndEffectTests(Base):
             request['entitlement']['features'] = values
             with self.subTest(values=values), self.assertRaisesRegex(EffectError, 'input_invalid'):
                 se.validate_reconfigure(request)
-
-    def test_new_trial_policy_must_be_complete_before_module_install(self):
-        request = make_request(trial_ends_at='2026-12-01T00:00:00Z')
-        runner = FakeRunner(observation(post_trial_supported=True, excess_supported=True))
-        with self.assertRaisesRegex(EffectError, 'input_invalid'):
-            self.effect(runner).reconfigure(request)
-        self.assertEqual(runner.applies, 0)
-        self.assertEqual(runner.installed, [])
 
     def test_unsettled_storage_cannot_be_acknowledged_even_when_full_seats_fit(self):
         request = make_request(excess_settle=True)
@@ -1044,10 +943,10 @@ class TrialEndEffectTests(Base):
 
     def test_recovery_accepts_any_exact_authorized_unacknowledged_ancestor(self):
         request = self.recovery_request()
-        after = applied_state(request, post_trial_supported=True, excess_supported=True,
+        after = applied_state(request, trial_ends_at=None, excess_supported=True,
                               excess={'users.limit': 0, 'branches.extra_limit': 0})
         before = observation(commercial_revision_id=OTHER, commercial_digest='e' * 64,
-                             post_trial_supported=True, excess_supported=True)
+                             trial_ends_at=None, excess_supported=True)
         runner = FakeRunner(before, apply_state=after)
         self.assertEqual(self.effect(runner).reconfigure(request)['target_revision_id'], TARGET)
         self.assertEqual(runner.applies, 1)
@@ -1069,7 +968,7 @@ class TrialEndEffectTests(Base):
     def test_recovery_never_accepts_an_unrelated_revision_or_wrong_digest(self):
         for revision, digest in ((B2, 'e' * 64), (OTHER, 'f' * 64)):
             runner = FakeRunner(observation(commercial_revision_id=revision, commercial_digest=digest,
-                                           post_trial_supported=True, excess_supported=True))
+                                           trial_ends_at=None, excess_supported=True))
             with self.subTest(revision=revision, digest=digest), self.assertRaisesRegex(EffectError, 'stale_target'):
                 self.effect(runner).reconfigure(self.recovery_request())
             self.assertEqual(runner.applies, 0)
@@ -1084,35 +983,20 @@ class TrialEndEffectTests(Base):
 
     def test_recovery_lineage_is_only_accepted_for_system_settlement(self):
         for over in ({'excess_settle': False}, {'trial_ends_at': '2026-12-01T00:00:00Z'},
-                     {'ai_push': True}, {'restore': {}}, {'post_trial_features': {}},
+                     {'ai_push': True}, {'restore': {}},
                      {'recoverable_predecessors': [{'revision_id': OTHER, 'digest': 'bad'}]},
                      {'recoverable_predecessors': [{'revision_id': TARGET, 'digest': DIGEST}]}):
             with self.subTest(over=over), self.assertRaises(EffectError):
                 se.validate_reconfigure({**self.recovery_request(), **over})
 
 
-class OptionalTrialEndKeysTest(unittest.TestCase):
+class OptionalKeysTest(unittest.TestCase):
     """New optional keys are type-checked when present and ignored otherwise."""
 
-    VALID_REQUEST = {
-        'excess_settle': True, 'trial_ends_at': '2026-12-01T00:00:00Z',
-        'post_trial_features': {'users.limit': 3, 'pmo.enabled': False},
-        'post_trial_modules': ['liwan_core'], 'post_trial_digest': 'd' * 64,
-    }
+    VALID_REQUEST = {'excess_settle': True, 'trial_ends_at': None}
     INVALID_REQUEST = (
-        ('excess_settle', 'yes', 'input_invalid'), ('excess_settle', None, 'input_invalid'),
-        ('excess_settle', 1, 'input_invalid'),
-        ('trial_ends_at', 1700000000, 'input_invalid'), ('trial_ends_at', 'garbage', 'input_invalid'),
-        ('trial_ends_at', '2026-12-01', 'input_invalid'), ('trial_ends_at', '2026-12-01T00:00:00', 'input_invalid'),
-        ('post_trial_features', [], 'features_invalid'), ('post_trial_features', None, 'features_invalid'),
-        ('post_trial_features', {'Bad Key': True}, 'features_invalid'),
-        ('post_trial_modules', 'liwan_core', 'modules_invalid'), ('post_trial_modules', None, 'modules_invalid'),
-        ('post_trial_modules', ['liwan_core', 'liwan_core'], 'modules_invalid'),
-        ('post_trial_modules', ['liwan_core', 7], 'modules_invalid'),
-        ('post_trial_modules', ['Not-An-Addon'], 'modules_invalid'),
-        ('post_trial_modules', ['liwan_x'] * 2, 'modules_invalid'),
-        ('post_trial_modules', ['liwan_m%d' % i for i in range(257)], 'modules_invalid'),
-        ('post_trial_digest', 'xyz', 'entitlement_invalid'), ('post_trial_digest', None, 'entitlement_invalid'),
+        ('excess_settle', 'yes'), ('excess_settle', None), ('excess_settle', 1),
+        ('trial_ends_at', 1700000000), ('trial_ends_at', ''), ('trial_ends_at', '2026-12-01T00:00:00Z'),
     )
     BRANCH = {'branch_id': B1, 'state': 'active', 'odoo_company_id': 2, 'active': True, 'parent_is_root': True}
 
@@ -1120,23 +1004,12 @@ class OptionalTrialEndKeysTest(unittest.TestCase):
         for key, value in self.VALID_REQUEST.items():
             with self.subTest(key=key):
                 se.validate_reconfigure(make_request(**{key: value}))
-        se.validate_reconfigure(make_request(trial_ends_at=None))
         se.validate_reconfigure(make_request(**self.VALID_REQUEST))
 
-    def test_request_rejects_each_wrong_type_with_its_code(self):
-        for key, value, code in self.INVALID_REQUEST:
-            with self.subTest(key=key, value=value), self.assertRaisesRegex(EffectError, code):
+    def test_request_rejects_each_wrong_value(self):
+        for key, value in self.INVALID_REQUEST:
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(EffectError, 'input_invalid'):
                 se.validate_reconfigure(make_request(**{key: value}))
-
-    def test_post_trial_modules_is_shape_only(self):
-        for modules in ([], ['liwan_not_on_this_host'], ['customer_acme_x', 'liwan_core']):
-            with self.subTest(modules=modules):
-                se.validate_reconfigure(make_request(post_trial_modules=modules))
-
-    def test_trial_ends_at_needs_an_explicit_timezone(self):
-        for text in ('2026-12-01T00:00:00Z', '2026-12-01T00:00:00+03:00', '2026-12-01T00:00:00.500000+00:00'):
-            with self.subTest(text=text):
-                se.validate_reconfigure(make_request(trial_ends_at=text))
 
     def test_request_without_keys_is_unchanged(self):
         request = make_request()
@@ -1152,21 +1025,24 @@ class OptionalTrialEndKeysTest(unittest.TestCase):
         self.assertNotEqual(se.build_apply_script(plain), se.build_apply_script(extended))
         matching = observation(commercial_revision_id=TARGET, commercial_digest=DIGEST,
                                features=plain['entitlement']['features'], modules=plain['entitlement']['modules'],
-                               excess_supported=True, excess_settled=True, excess={'users.limit': 0, 'branches.extra_limit': 0})
+                               excess_supported=True, excess_settled=False, excess={'users.limit': 0, 'branches.extra_limit': 0},
+                               trial_ends_at='2026-12-01T00:00:00Z')
         self.assertTrue(se.verify(plain, matching))
         self.assertFalse(se.verify(extended, matching))
-        matching.update({key: value for key, value in self.VALID_REQUEST.items() if key != 'excess_settle'})
-        self.assertTrue(se.verify(extended, matching, now='2026-11-01T00:00:00Z'))
+        matching['excess_settled'] = True
+        self.assertFalse(se.verify(extended, matching))
+        matching['trial_ends_at'] = None
+        self.assertTrue(se.verify(extended, matching))
 
     def test_observation_accepts_each_valid_key(self):
-        for over in ({'post_trial_supported': True}, {'excess_supported': False},
+        for over in ({'trial_ends_at': None}, {'trial_ends_at': '2026-12-01T00:00:00Z'}, {'excess_supported': False},
                      {'excess': {'users.limit': 0, 'storage.limit_mb': 1000000000}}, {'excess': {}},
                      {'branches': [dict(self.BRANCH, read_only=True)]}):
             with self.subTest(over=sorted(over)):
                 se.validate_observation(observation(**over))
 
     def test_observation_rejects_each_wrong_type(self):
-        for over in ({'post_trial_supported': 1}, {'excess_supported': None},
+        for over in ({'trial_ends_at': '2026-12-01'}, {'trial_ends_at': 1}, {'post_trial_supported': True}, {'excess_supported': None},
                      {'excess': []}, {'excess': {'users.limit': -1}}, {'excess': {'users.limit': True}},
                      {'excess': {'users.limit': 1000000001}},
                      {'excess': {'k%d' % i: 0 for i in range(257)}},

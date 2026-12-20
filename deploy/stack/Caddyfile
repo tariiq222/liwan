@@ -1,7 +1,7 @@
 # Shared opt-in; requires deploy/proxy/Dockerfile with pinned caddy-ratelimit.
 # Only this proxy publishes ports (compose binds them from LIWAN_EDGE_BIND and the two port variables).
 #
-# Real client address. `{client_ip}` keys every rate-limit zone and feeds the signup and invitation headers below.
+# Real client address. `{client_ip}` keys every rate-limit zone and feeds the invitation, payment-return and contact headers below.
 # By default no proxy is trusted, so it is the socket peer and no header can change it. When an outer edge terminates
 # TLS in front of this proxy (the Openship edge on the staging host), `LIWAN_TRUSTED_PROXIES` names that edge as seen
 # from inside the container (the `edge` network gateway, see deploy/stack/compose.yml) and the client is read
@@ -77,17 +77,14 @@
 	@privateToken header X-Liwan-Proxy-Token *
 	@privateRevision header X-Liwan-Tenant-Revision *
 	@forgedClientAddress header X-Liwan-Client-Ip *
-	@forgedSignupClient header X-Liwan-Signup-Client *
 	respond @privateToken 403
 	respond @privateRevision 403
 	respond @forgedClientAddress 403
-	respond @forgedSignupClient 403
 }
 
 # The edge every guarded host gets: tenant hosts and restore hosts alike, so a restored copy is throttled,
 # checked and forwarded exactly like a tenant and gains no route of its own (the guard decides the rest).
 (guarded_site) {
-	@signup path /api/commercial/signup/*
 	@invitationCheck path /api/invitations/check
 	@invitationAccept path /api/invitations/accept
 	@paymentReturn path /api/commercial/payment-callback
@@ -201,16 +198,7 @@
 				window 1m
 				ipv6_prefix 64
 			}
-			zone liwan_signup {
-				match {
-					path /api/commercial/signup/*
-				}
-				key {client_ip}
-				events 30
-				window 1m
-				ipv6_prefix 64
-			}
-			# The marketing site's pricing read and contact form (the control plane budgets each visitor again).
+			# The marketing site's contact form, and the widget settings the find-workspace page reads on the common host (the control plane budgets each contact visitor again; the widget settings share one global budget there).
 			zone liwan_public_site {
 				match {
 					path /api/commercial/public/*
@@ -251,7 +239,6 @@
 		request_header @workspaceLookup X-Liwan-Client-Ip {client_ip}
 		request_header @publicContact X-Liwan-Client-Ip {client_ip}
 		request_header @tenantDeletion X-Liwan-Client-Ip {client_ip}
-		request_header @signup X-Liwan-Signup-Client {client_ip}
 		reverse_proxy guard:8080 {
 			header_up -X-Forwarded-For
 			header_up -X-Forwarded-Host

@@ -19,7 +19,7 @@ import { getSubscription } from '../commercial/subscriptions.js'
 import { sendVendorAlerts } from '../commercial/vendor-alerts.js'
 import { confirmDeletion, expireDeletionCodes, markDueDeletions, requestDeletion, withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { generateRenewals } from '../commercial/renewals.js'
-import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
+import { processCancellations } from '../commercial/cancellation.js'
 import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from '../commercial/notice-timings.js'
 
@@ -72,7 +72,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
   async function tenantFor(name: string) {
     const customer = randomUUID(), tenant = randomUUID()
     const slug = `t${tenant.replaceAll('-', '')}`
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,post_trial_supported,excess_supported) VALUES($1,$2,'saas','shared_managed',$3,true,true,true)", [tenant, name, slug])
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','shared_managed',$3,true)", [tenant, name, slug])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, name, tenant, 'Manager', `${customer}@example.test`])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, `liwan_scratch_${slug.slice(1)}`])
     const principal = { actor_id: '7', kind: 'customer', customer_id: customer, tenant_id: tenant, capabilities: ['subscription.manage'] } as unknown as Principal
@@ -267,8 +267,8 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     await confirmed(early)
     expect(await row(early.customer)).toMatchObject({ renewal_outcome: 'already_cancelled' })
 
-    // The free base has no subscription to cancel.
-    const free = await tenantFor('Free base customer')
+    // A customer without a subscription has nothing to cancel.
+    const free = await tenantFor('No subscription customer')
     await confirmed(free)
     expect(await row(free.customer)).toMatchObject({ state: 'confirmed', renewal_outcome: 'not_cancellable', renewal_refusal: 'no_subscription' })
   })
@@ -297,16 +297,25 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     await withdrawDeletion(pool, { ...who, customer_id: lifted.customer, by: 'customer', reason: null })
     await generate(await renewalDay(lifted))
     expect(await renewalsOf(lifted)).toBe(1)
-    // A cancel that was recorded drops the tenant to the free base through the existing cancelled lock at the renewal date.
+    // A cancel that was recorded ends the subscription at the renewal date.
     const stopped = await paidCustomer()
     await confirmed(stopped)
     const stoppedDay = await renewalDay(stopped)
     expect(await generate(stoppedDay)).toHaveLength(0)
-    await processFreeBaseLocks(pool, { now: new Date(`${stoppedDay}T09:00:00Z`), adapter, subscription_id: stopped.subscription })
-    expect((await pool.query('SELECT cause FROM free_base_locks WHERE subscription_id=$1', [stopped.subscription])).rows[0]).toMatchObject({ cause: 'cancelled' })
+    await processCancellations(pool, { now: new Date(`${stoppedDay}T09:00:00Z`), subscription_id: stopped.subscription })
+    expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1', [stopped.subscription])).rows[0]).toEqual({ state: 'cancelled' })
+
+    // A subscription that already ended bills nothing, and the mail says so instead of calling it a paid one.
+    const ended = await paidCustomer()
+    await pool.query("UPDATE subscriptions SET state='cancelled',revision=revision+1 WHERE id=$1", [ended.subscription])
+    await confirmed(ended)
+    expect(await row(ended.customer)).toMatchObject({ renewal_outcome: 'not_cancellable', renewal_refusal: 'subscription_cancelled' })
 
     // The customer's notice and the owner's alert both say the renewal was not stopped and why, in words.
     await send()
+    const endedMail = mailsTo(ended).find(m => m.subject.includes('جدولنا'))!
+    expect(endedMail.text).toContain('اشتراكك منتهٍ، فلا شيء يتجدد')
+    expect(endedMail.text).toContain('Your subscription has ended, so nothing renews.')
     const confirmedMail = mailsTo(blocked).find(m => m.subject.includes('جدولنا'))!
     expect(confirmedMail.text).toContain('لم نوقف تجديد اشتراكك المدفوع لأن عليك فاتورة متأخرة')
     expect(confirmedMail.text).toContain('did not stop your paid subscription from renewing because an invoice is overdue')
@@ -568,7 +577,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     // `deleting` set directly: this suite does not run the runner. The plan columns satisfy the table's checks.
     await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
       VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), a.customer, 'a'.repeat(64)])
-    const creations: [string, string, unknown][] = [['POST', '/v1/customer/quotes', {}], ['POST', '/v1/customer/orders', {}], ['POST', '/v1/customer/preview', {}], ['POST', '/v1/customer/trial', {}],
+    const creations: [string, string, unknown][] = [['POST', '/v1/customer/quotes', {}], ['POST', '/v1/customer/change-request', {}], ['POST', '/v1/customer/orders', {}],
       ['POST', '/v1/customer/trial/convert', {}], ['POST', '/v1/customer/trial/retry', {}], ['POST', '/v1/customer/branch-quotes', {}], ['POST', '/v1/customer/auto-renew', { enabled: true }],
       ['POST', '/v1/customer/subscription/resume', {}], ['POST', '/v1/customer/subscription/cancel', {}], ['POST', `/v1/customer/orders/${randomUUID()}/payment`, {}],
       ['POST', `/v1/customer/orders/${randomUUID()}/transfer-claim`, {}], ['PUT', '/v1/customer/anything', {}], ['DELETE', '/v1/customer/anything', {}]]

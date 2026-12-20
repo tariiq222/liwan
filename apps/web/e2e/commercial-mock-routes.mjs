@@ -1,6 +1,6 @@
 // Part of the Plan 6e mock stack. A stub control plane for the customer BFF: /api/commercial/v1/<p> is
 // forwarded to /v1/customer/<p>. Read-only fixtures; state-changing requests answer 501, except opening a card form session
-// for the one payable order (below), so the pay page can be opened.
+// for the one payable order (below), so the pay page can be opened, and filing a change request.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -14,6 +14,12 @@ const withSavedCard = subscription => (subscription && process.env.LIWAN_MOCK_SA
 //   in_progress -> 409 payment_in_progress, unavailable -> 409 card_form_unavailable, expired -> a session that already ended,
 //   not_allowed -> 409 auto_renew_not_allowed when the customer asked to save the card.
 const PAY_OUTCOME = process.env.LIWAN_MOCK_PAY
+// The change request (POST /v1/customer/change-request): LIWAN_MOCK_CHANGE_REQUEST picks the answer. Unset files the request; too_many -> 429
+// too_many_requests, no_admin -> 409 admin_login_required. The same key with the same body replays (200), with another body it is a 409.
+const CHANGE_REQUEST_OUTCOME = process.env.LIWAN_MOCK_CHANGE_REQUEST
+const filedRequests = new Map()
+// LIWAN_MOCK_BRANCH_ROOM=1 serves the branches of an agreement that still has a free place; unset, every place is used.
+const withBranchRoom = branches => (process.env.LIWAN_MOCK_BRANCH_ROOM === '1' ? { ...branches, places: branches.places_used + 1 } : branches)
 // LIWAN_MOCK_REVIEW=1: a receipt the sales team recorded for the open invoice waits for finance, so the transfer details say `transfer_under_review`.
 const UNDER_REVIEW = process.env.LIWAN_MOCK_REVIEW === '1'
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
@@ -25,7 +31,7 @@ function customer(res, path) {
   if (rest === 'subscription') return json(res, 200, withSavedCard(fixtures.subscription))
   if (rest === 'catalog') return json(res, 200, fixtures.catalog)
   if (rest === 'usage') return json(res, 200, fixtures.usage)
-  if (rest === 'branches') return json(res, 200, fixtures.branches)
+  if (rest === 'branches') return json(res, 200, withBranchRoom(fixtures.branches))
   if (rest === 'invoices') return json(res, 200, { items: fixtures.invoices.items, total: fixtures.invoices.total })
   const transfer = /^invoices\/([^/]+)\/bank-transfer$/.exec(rest)
   if (transfer) {
@@ -49,6 +55,21 @@ function openFormSession(res, saveCard) {
   return json(res, 201, PAY_OUTCOME === 'expired' ? { ...fixtures.payFormSession, expires_at: '2020-01-01T00:00:00.000Z' } : fixtures.payFormSession)
 }
 
+function fileChangeRequest(res, raw) {
+  let body
+  try { body = JSON.parse(raw || '{}') } catch { return json(res, 422, { code: 'invalid', message: 'Invalid JSON' }) }
+  if (typeof body.idempotency_key !== 'string' || !Array.isArray(body.topics) || !body.topics.length || typeof body.message !== 'string' || !body.message.trim()) return json(res, 422, { code: 'invalid', message: 'Invalid request' })
+  if (CHANGE_REQUEST_OUTCOME === 'too_many') return json(res, 429, { code: 'too_many_requests', message: 'Too many open requests' })
+  if (CHANGE_REQUEST_OUTCOME === 'no_admin') return json(res, 409, { code: 'admin_login_required', message: 'The customer has no administrator login' })
+  const { idempotency_key: key, ...content } = body
+  const digest = JSON.stringify(content)
+  const filed = filedRequests.get(key)
+  if (filed) return filed.digest === digest ? json(res, 200, filed.receipt) : json(res, 409, { code: 'idempotency_conflict', message: 'The key was used with another body' })
+  const receipt = { id: `00000000-0000-4000-8000-${String(filedRequests.size + 1).padStart(12, '0')}`, status: 'new', created_at: new Date().toISOString() }
+  filedRequests.set(key, { digest, receipt })
+  return json(res, 201, receipt)
+}
+
 /** Answers a customer commercial request and returns true; any other path is not this stub's and returns false. */
 export function handleCommercial(req, res, url) {
   if (!url.pathname.startsWith('/v1/customer/')) return false
@@ -57,6 +78,12 @@ export function handleCommercial(req, res, url) {
     let raw = ''
     req.on('data', chunk => { raw += chunk })
     req.on('end', () => { try { openFormSession(res, JSON.parse(raw || '{}').save_card === true) } catch { json(res, 422, { code: 'invalid', message: 'Invalid JSON' }) } })
+    return true
+  }
+  if (req.method === 'POST' && url.pathname === '/v1/customer/change-request') {
+    let raw = ''
+    req.on('data', chunk => { raw += chunk })
+    req.on('end', () => fileChangeRequest(res, raw))
     return true
   }
   if (req.method !== 'GET') return json(res, 501, { code: 'not_implemented', message: 'read-only' }), true

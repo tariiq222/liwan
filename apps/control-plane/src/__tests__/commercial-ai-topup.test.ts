@@ -12,9 +12,9 @@ import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { applyReceipt, failFulfillment, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { customerCatalog } from '../commercial/customer-http.js'
-import { deliveredEntitlement, grantedUnits, markTopupRefunded } from '../commercial/ai-ledger.js'
+import { deliveredEntitlement, grantedUnits, markTopupRefunded, processAiPushes } from '../commercial/ai-ledger.js'
 import { processRefundOutbox, requestInvoiceRefund } from '../commercial/settlements.js'
-import { extendTrial, pushCommercialExpiry } from '../commercial/trial.js'
+import { extendTrial } from '../commercial/trial.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { recordSalesTransfer } from '../commercial/transfer-review.js'
 import { transaction } from '../db.js'
@@ -87,6 +87,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     const res = await routesB(pool, { method: 'POST', pathname: `/v1/commercial/payment-simulator/${attempt.id}/settle`, raw: JSON.stringify({ outcome: 'succeeded' }), issuer: 't', actor: 1, capabilities: caps, stepUpFresh: true },
       new URL('http://localhost/v1/commercial'), runtime)
     expect(res).toMatchObject({ data: { outcome: 'accepted' } })
+    await processAiPushes(pool)
     return attempt
   }
   const jobs = async (customer_id: string) => (await pool.query(`SELECT j.payload FROM shared_jobs j JOIN customers c ON c.tenant_id=j.control_tenant_id WHERE c.id=$1 AND j.payload->>'operation'='reconfigure' ORDER BY j.created_at`, [customer_id])).rows.map((r: any) => r.payload)
@@ -167,6 +168,35 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     expect(redelivered.digest).toBe(applied.entitlement.digest)
   })
 
+  describe('the tenant route (topupOnly): the applied configuration plus a top-up, nothing else', () => {
+    async function subscribed(plan = paid) {
+      const id = await customer()
+      const o = (await order(id, newRequest(plan))).order
+      await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [o.id])
+      await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [o.id])
+      await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at='2099-01-01',revision=revision+1 WHERE customer_id=$1", [id])
+      const sub = (await pool.query('SELECT id,revision FROM subscriptions WHERE customer_id=$1', [id])).rows[0]
+      const change = (over: Record<string, unknown> = {}) => ({ ...newRequest(plan, 5000), kind: 'change' as const, subscription_id: sub.id, expected_subscription_revision: sub.revision, ...over })
+      return { id, change }
+    }
+    const tenantQuote = (customer_id: string, request: unknown) => createQuoteForCustomer(pool, { customer_id, request, topupOnly: true })
+    it('quotes a top-up on the configuration the subscription already runs', async () => {
+      const { id, change } = await subscribed()
+      const quote = await tenantQuote(id, change())
+      expect(quote.lines.filter(l => l.kind === 'ai_topup')).toHaveLength(1)
+      expect(quote.due_now.minor).toBe(5000)
+    })
+    it.each([
+      ['no top-up', { ai_topup_minor: undefined }], ['more users', { requested_users: 4 }], ['fewer users', { requested_users: 2 }], ['more storage', { requested_storage_mb: 30720 }],
+      ['a branch', { requested_extra_branches: 1 }], ['another plan', { plan: 'free' }], ['a new subscription', { kind: 'new' }],
+    ])('refuses %s with 403 self_change_disabled', async (_name, over) => {
+      const { id, change } = await subscribed()
+      const { plan, ...fields } = over as Record<string, unknown>
+      await expect(tenantQuote(id, change({ ...fields, ...(plan ? { plan_revision_id: free.id } : {}) }))).rejects.toMatchObject({ code: 'self_change_disabled', status: 403 })
+      expect((await pool.query('SELECT count(*)::int AS n FROM commercial_quotes WHERE customer_id=$1', [id])).rows[0].n).toBe(1)
+    })
+  })
+
   it('a renewal never charges the top-up again', async () => {
     const id = await customer()
     const o = (await order(id, newRequest(paid, 2500))).order
@@ -180,7 +210,8 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
   })
 
   describe('refund', () => {
-    const refund = (order_id: string, body: unknown) => routesB(pool, { method: 'POST', pathname: `/v1/commercial/ai-topups/${order_id}/refund`, raw: JSON.stringify(body), issuer: 't', actor: 7, capabilities: caps, stepUpFresh: true },
+    const refund = async (order_id: string, body: unknown) => { const result = await asked(order_id, body); await processAiPushes(pool); return result }
+    const asked = (order_id: string, body: unknown) => routesB(pool, { method: 'POST', pathname: `/v1/commercial/ai-topups/${order_id}/refund`, raw: JSON.stringify(body), issuer: 't', actor: 7, capabilities: caps, stepUpFresh: true },
       new URL(`http://localhost/v1/commercial/ai-topups/${order_id}/refund`), runtime)
     async function paidTopup(plan = free, amount = 2500, applied = false) {
       const id = await customer()
@@ -203,17 +234,25 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       expect((await jobs(id))).toHaveLength(2)
       await expect(refund(o.id, { reason: 'Again', units_used: 0 })).rejects.toMatchObject({ code: 'refund_already_requested' })
     })
-    it('the generic invoice refund lowers the ledger too, and a second refund of either kind is refused', async () => {
+    it('a top-up alone is not the first payment of the subscription, so only the top-up refund gives it back', async () => {
       const { id, o } = await paidTopup(free, 2500, true)
       const invoice = (await pool.query('SELECT id FROM invoices WHERE order_id=$1', [o.id])).rows[0]
+      await expect(requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Generic refund', units_used: 0 })).rejects.toMatchObject({ code: 'refund_not_first_payment', status: 409 })
+      expect(await grantedUnits(pool, id)).toBe(666_666)
+      expect((await refund(o.id, { reason: 'Top-up refund', units_used: 0 }))!.data).toMatchObject({ granted_units: 0 })
+    })
+    it('the generic invoice refund lowers the ledger too, and a second refund of either kind is refused', async () => {
+      const { id, o } = await paidTopup(paid, 2500, true)
+      const invoice = (await pool.query('SELECT id FROM invoices WHERE order_id=$1', [o.id])).rows[0]
       await requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Generic refund', units_used: 0 })
+      await processAiPushes(pool)
       expect(await grantedUnits(pool, id)).toBe(0)
       expect(await lastJobGranted(id)).toBe(0)
       await expect(refund(o.id, { reason: 'Second way', units_used: 0 })).rejects.toMatchObject({ code: 'refund_already_requested' })
       await expect(requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Generic again', units_used: 0 })).rejects.toMatchObject({ code: 'refund_already_requested' })
     })
     it('the generic invoice refund refuses a top-up that was used or whose use was not stated, and leaves no note behind', async () => {
-      const { id, o } = await paidTopup(free, 2500, true)
+      const { id, o } = await paidTopup(paid, 2500, true)
       const invoice = (await pool.query('SELECT id FROM invoices WHERE order_id=$1', [o.id])).rows[0]
       await expect(requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Used some', units_used: 5 })).rejects.toMatchObject({ code: 'ai_topup_used', status: 409 })
       await expect(requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'No units' })).rejects.toMatchObject({ code: 'units_used_required', status: 422 })
@@ -221,7 +260,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       expect(await grantedUnits(pool, id)).toBe(666_666)
     })
     it('the generic invoice refund route takes the used units and refuses a used top-up', async () => {
-      const { o } = await paidTopup(free, 2500, true)
+      const { o } = await paidTopup(paid, 2500, true)
       const invoice = (await pool.query('SELECT id FROM invoices WHERE order_id=$1', [o.id])).rows[0]
       const call = (body: unknown) => routesB(pool, { method: 'POST', pathname: `/v1/commercial/invoices/${invoice.id}/refund-request`, raw: JSON.stringify(body), issuer: 't', actor: 7, capabilities: caps, stepUpFresh: true },
         new URL(`http://localhost/v1/commercial/invoices/${invoice.id}/refund-request`), runtime)
@@ -239,6 +278,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       const ref = (await pool.query('SELECT provider_ref FROM payment_attempts WHERE order_id=$1', [o.id])).rows[0].provider_ref
       await adapter.refund(ref.replace('sim_inv_', 'sim_pay_'))
       await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(ref), headers: {}, adapter })
+      await processAiPushes(pool)
       expect(await grantedUnits(pool, id)).toBe(0)
       expect(await lastJobGranted(id)).toBe(0)
     })
@@ -390,19 +430,32 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     expect((await pool.query("SELECT a.status FROM invoice_adjustments a JOIN invoices i ON i.id=a.invoice_id WHERE i.order_id=$1", [o.id])).rows).toEqual([{ status: 'refunded' }])
   })
 
+  it('a top-up on a running configuration that passed the cap is released and refunded, and the configuration is untouched', async () => {
+    const id = await customer(), other = await customer('other@example.test')
+    const o = (await order(id, newRequest(free, 2500))).order, filler = (await order(other, newRequest(free, 2500))).order
+    await pay(id, o.id); await apply(o.id)
+    const before = (await pool.query('SELECT id,revision,state,applied_revision_id,target_revision_id FROM subscriptions WHERE customer_id=$1', [id])).rows[0]
+    const second = (await order(id, { ...newRequest(free, 5000), kind: 'change', subscription_id: before.id, expected_subscription_revision: before.revision })).order
+    expect(second.target_revision_id).toBe(before.applied_revision_id)
+    await pool.query("INSERT INTO ai_topups(id,customer_id,order_id,amount_minor,currency,usd_rate,units) VALUES($1,$2,$3,2500,'SAR',3.75,999000000)", [randomUUID(), id, filler.id])
+    await pay(id, second.id)
+    await recoverPaidFulfillment(pool, new Date(Date.now() + 60_000))
+    expect((await pool.query('SELECT payment_state,fulfillment_state,cancelled FROM orders WHERE id=$1', [second.id])).rows[0]).toEqual({ payment_state: 'refund_pending', fulfillment_state: 'failed', cancelled: true })
+    expect((await pool.query('SELECT 1 FROM ai_topups WHERE order_id=$1', [second.id])).rowCount).toBe(0)
+    expect((await pool.query('SELECT id,revision,state,applied_revision_id,target_revision_id FROM subscriptions WHERE customer_id=$1', [id])).rows[0]).toEqual(before)
+  })
+
   it('trial extension, a repeated expiry push and a resumed subscription still deliver the granted total', async () => {
     const id = await customer()
     const o = (await order(id, newRequest(free, 2500))).order
     await pay(id, o.id); await apply(o.id)
     const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [id])).rows[0].id
-    await transaction(pool, c => pushCommercialExpiry(c, sub, '2027-01-01'))
-    let last = (await jobs(id)).at(-1)
-    expect(last.authority.commercial_valid_until).toBe('2027-01-01')
+    const last = (await jobs(id)).at(-1)
     expect(last.authority.entitlement.features).toMatchObject({ 'ai.balance.granted': 666_666, 'ai.allowance.trial': 133_333 })
+    const sent = (await jobs(id)).length
     await pool.query("UPDATE subscriptions SET state='trialing',trial_ends_at=now()+interval '3 days',revision=revision+1 WHERE id=$1", [sub])
     await extendTrial(pool, { subscription_id: sub, days: 5, reason: 'Extend after top-up', actor: 'vendor:7' })
-    last = (await jobs(id)).at(-1)
-    expect(last.authority.entitlement.features['ai.balance.granted']).toBe(666_666)
+    expect(await jobs(id)).toHaveLength(sent)
   })
 
   it('a changed trial allowance reaches an existing tenant without any order', async () => {
@@ -486,6 +539,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       const ref = (await pool.query('SELECT provider_ref FROM payment_attempts WHERE order_id=$1', [order_id])).rows[0].provider_ref
       await adapter.refund(ref.replace('sim_inv_', 'sim_pay_'))
       await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(ref), headers: {}, adapter })
+      await processAiPushes(pool)
     }
     async function appliedTopup() {
       const id = await customer()
@@ -630,7 +684,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     it('a refund of a paid top-up that is still queued reaches a tenant that already received its units', async () => {
       const { id } = await appliedTopup()
       const sub = (await pool.query('SELECT id,revision FROM subscriptions WHERE customer_id=$1', [id])).rows[0]
-      const second = (await order(id, { ...newRequest(free, 5000), kind: 'change', subscription_id: sub.id, expected_subscription_revision: sub.revision })).order
+      const second = (await order(id, { ...newRequest(free, 5000), requested_users: 4, kind: 'change', subscription_id: sub.id, expected_subscription_revision: sub.revision })).order
       await pay(id, second.id)
       await processFulfillmentOutbox(pool, { limit: 1000 })
       expect((await pool.query('SELECT fulfillment_state FROM orders WHERE id=$1', [second.id])).rows[0].fulfillment_state).toBe('queued')
@@ -671,7 +725,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       const sweep = async (held: Record<string, Record<string, number>>, log: (m: string) => void = () => {}) =>
         collectUsage(pool, { runner: async ({ database }) => held[database] ? observation(database, held[database]!) : null, log })
       const aiPushes = async (id: string) => (await pool.query(`SELECT j.id FROM shared_jobs j JOIN customers c ON c.tenant_id=j.control_tenant_id WHERE c.id=$1 AND j.state='queued' AND j.payload->'authority'->>'ai_push'='true' ORDER BY j.created_at,j.id`, [id])).rows.map((r: any) => r.id as string)
-      const refundTopup = (order_id: string) => transaction(pool, c => markTopupRefunded(c, order_id, 'system', 'test refund'))
+      const refundTopup = async (order_id: string) => { await transaction(pool, c => markTopupRefunded(c, order_id, 'system', 'test refund')); await processAiPushes(pool) }
       const live = { 'ai.balance.granted': 666_666, 'ai.allowance.trial': 133_333, 'ai.allowance.monthly': 0 }
 
       it('a push that failed because the tenant was unreachable is re-queued by the next collector run, and then delivers', async () => {
@@ -701,11 +755,14 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
         expect(delivered.at(-1)).toMatchObject({ ai_push: true, features: { 'ai.balance.granted': 666_666 } })
       })
 
-      it('a refund for a customer whose subscription is cancelled but whose tenant is still usable is corrected by the sweep', async () => {
+      it('a refund for a customer whose subscription is cancelled waits: a stopped tenant is not observed, and is corrected once it is usable again', async () => {
         const { id, o } = await appliedTopup()
         await pool.query("UPDATE subscriptions SET state='cancelled',revision=revision+1 WHERE customer_id=$1", [id])
         await refundTopup(o.id)
         await pool.query("UPDATE shared_jobs SET state='failed' WHERE id = ANY($1::uuid[])", [await aiPushes(id)])
+        await sweep({ [await databaseOf(id)]: live })
+        expect(await aiPushes(id)).toEqual([])
+        await pool.query("UPDATE subscriptions SET state='active',revision=revision+1 WHERE customer_id=$1", [id])
         await sweep({ [await databaseOf(id)]: live })
         const [push] = await aiPushes(id)
         expect(push).toBeTruthy()
@@ -742,7 +799,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
         expect(await aiPushes(id)).toHaveLength(0)
       })
 
-      it('a refund committing while a push is being claimed is seen by that claim', async () => {
+      it('a refund committing while a push is being claimed reaches the tenant, by that claim or the push after it', async () => {
         const { id, o } = await appliedTopup()
         await patchSettings({ trial_allowance_minor: 1000 })
         const [push] = await aiPushes(id)
@@ -755,10 +812,12 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
           await client.query('COMMIT')
           await claim
         } finally { client.release() }
+        await processAiPushes(pool)
+        for (const next of await aiPushes(id)) await runSubscriptionReconfigure(pool, next, runner)
         expect(delivered.at(-1)).toMatchObject({ order_id: o.id, features: { 'ai.balance.granted': 0 } })
       })
 
-      it('a refund committing while a delivery completes is converged by its completion check', async () => {
+      it('a refund committing while a delivery completes is delivered by one push after it', async () => {
         const { id, o } = await appliedTopup()
         await patchSettings({ trial_allowance_minor: 1000 })
         const [push] = await aiPushes(id)
@@ -772,6 +831,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
           }
           await runSubscriptionReconfigure(pool, push!, during as never)
         } finally { await new Promise(resolve => setTimeout(resolve, 400)); client.release() }
+        await processAiPushes(pool)
         const next = await aiPushes(id)
         expect(next).toHaveLength(1)
         await runSubscriptionReconfigure(pool, next[0]!, runner)

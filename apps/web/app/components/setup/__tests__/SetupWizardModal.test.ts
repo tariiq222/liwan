@@ -355,420 +355,77 @@ describe('SetupCompanyStep error and permission resilience', () => {
   })
 })
 
-describe('SetupAppsStep & SetupCapacityStep commercial modes, applied subscription & live pricing', () => {
-  const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
-  const livePlan = {
-    id: 'plan-1',
-    name: 'Growth',
-    trial_days: 14,
-    included_users: 5,
-    included_storage_mb: 20 * 1024,
-    storage_step_mb: 10 * 1024,
-    storage_step_threshold_mb: 100 * 1024,
-    storage_large_step_mb: 100 * 1024,
-    included_extra_branches: 0,
-    prices: [
-      { cadence: { unit: 'month' as const, count: 1 }, amount: sar(0) },
-      { cadence: { unit: 'year' as const, count: 1 }, amount: sar(0) },
-    ],
-    user_prices: [
-      { cadence: { unit: 'month' as const, count: 1 }, amount: sar(2900) },
-      { cadence: { unit: 'year' as const, count: 1 }, amount: sar(29000) },
-    ],
-    storage_prices: [
-      { cadence: { unit: 'month' as const, count: 1 }, amount: sar(500) },
-      { cadence: { unit: 'year' as const, count: 1 }, amount: sar(5000) },
-    ],
-    extra_branch_prices: [
-      { cadence: { unit: 'month' as const, count: 1 }, amount: sar(9900) },
-      { cadence: { unit: 'year' as const, count: 1 }, amount: sar(99000) },
-    ],
-  }
-  const liveBundle = {
-    id: 'bundle-crm',
-    name: 'إدارة العملاء',
-    prices: [
-      { cadence: { unit: 'month' as const, count: 1 }, amount: sar(14900) },
-      { cadence: { unit: 'year' as const, count: 1 }, amount: sar(149000) },
-    ],
-  }
-  const capacityMessages: Record<string, string> = {
-    'setup.steps.capacity.title': 'السعة والموارد',
-    'setup.steps.capacity.purpose': 'حدّد السعة',
-    'setup.steps.capacity.holder': 'مسؤول الاشتراك',
+describe('SetupAppsStep & SetupCapacityStep: arranged with the sales team, never priced', () => {
+  const messages: Record<string, string> = {
+    'setup.steps.apps.title': 'التطبيقات', 'setup.steps.apps.purpose': 'ثبّت تطبيقاتك',
+    'setup.apps.includedTitle': 'تطبيقات مساحة العمل', 'setup.apps.pinHint': 'ثبّت ما تحتاجه', 'setup.apps.noActiveApps': 'لا تطبيقات',
+    'setup.apps.lockedTitle': 'تطبيقات خارج اشتراكك', 'setup.apps.lockedBody': 'تُرتَّب مع فريق المبيعات.', 'setup.apps.request': 'اطلب تفعيل تطبيق', 'setup.apps.ask': 'اطلب من مسؤول الاشتراك.',
+    'nav.crm': 'إدارة العملاء',
+    'setup.steps.capacity.title': 'السعة والموارد', 'setup.steps.capacity.purpose': 'تُتفق مع المبيعات', 'setup.steps.capacity.holder': 'مسؤول الاشتراك',
     'setup.notes.permissionHolder': 'يكملها {holder}',
-    'setup.capacity.nonSaasTitle': 'السعة تُدار محليًا',
-    'setup.capacity.nonSaasDescription': 'دون باقات سحابية.',
-    'setup.capacity.existingSubTitle': 'اشتراكك مفعّل حاليًا',
-    'setup.capacity.existingSubDescription': 'يمكنك تعديل الاشتراك.',
-    'setup.capacity.openBilling': 'تعديل الاشتراك',
-    'setup.pricing.trialBadge': 'تجربة مجانية {days} يومًا',
-    'setup.pricing.monthly': 'شهري',
-    'setup.pricing.yearly': 'سنوي',
-    'setup.pricing.perMonth': '/ شهريًا',
-    'setup.pricing.perYear': '/ سنويًا',
-    'subscription.sectionError': 'تعذّر التحميل',
-    'subscription.change.empty': 'لا توجد باقات',
-    'subscription.change.users': 'المستخدمون',
-    'subscription.change.included': 'مضمَّن {count}',
-    'subscription.change.usersCapNote': 'حد 100',
-    'subscription.change.storage': 'التخزين',
-    'subscription.change.gib': 'جيجابايت',
-    'subscription.change.storageIncluded': 'مضمَّن',
-    'subscription.change.perStorageNone': 'ضمن المشمول',
-    'subscription.change.branches': 'الفروع الإضافية',
-    'subscription.change.includedBranches': 'لا فروع | فرع واحد | فرعان | {count} فروع | {count} فرعًا | {count} فرع',
-    'subscription.change.cadence': 'دورة الفوترة',
-    'setup.capacity.perExtraUserMonth': '/ مستخدم شهريًا',
-    'setup.capacity.perExtraUserYear': '/ مستخدم سنويًا',
-    'setup.capacity.storageIncludedHint': 'مضمَّن: {gb} {unit}',
-    'setup.capacity.perExtraBranchMonth': '/ فرع شهريًا',
-    'setup.capacity.perExtraBranchYear': '/ فرع سنويًا',
-    'setup.capacity.summaryTitle': 'ملخص التطبيقات والسعة',
-    'setup.capacity.editApps': 'تعديل التطبيقات',
-    'setup.capacity.noSelectedApps': 'لا تطبيقات مختارة',
-    'setup.capacity.dueToday': 'المستحق اليوم',
-    'setup.capacity.freeDuringTrial': 'مجانًا طوال فترة التجربة ({days} يومًا)',
-    'setup.capacity.afterTrial': 'بعد التجربة',
-    'setup.capacity.estimatedTotal': 'الإجمالي التقديري',
-    'setup.capacity.startTrial': 'ابدأ التجربة المجانية ({days} يومًا)',
-    'setup.actions.skip': 'تخطَّ',
-    'setup.actions.continue': 'حفظ والمتابعة',
+    'setup.capacity.nonSaasTitle': 'السعة تُدار محليًا', 'setup.capacity.nonSaasDescription': 'دون باقات سحابية.',
+    'setup.capacity.salesBody': 'المستخدمون والتخزين والفروع تُتفق مع فريق المبيعات.', 'setup.capacity.request': 'اطلب تعديل السعة',
+    'setup.actions.skip': 'تخطَّ', 'setup.actions.continue': 'حفظ والمتابعة',
   }
-
-  const SarStub = Vue.defineComponent({
-    props: { minor: { type: Number, required: true }, period: { type: String, default: '' } },
-    setup: props => () => Vue.h('span', { 'data-sar-minor': props.minor }, `${props.minor}${props.period ? ` ${props.period}` : ''}`),
+  const me = (caps: string[], mode = 'saas') => ({ id: 1, company: { id: 1 }, capabilities: caps, is_root_company: true, commercial: { mode } })
+  const MANAGER = ['settings.branding.manage']
+  const render = (file: string, caps: string[], mode: string, locked: Array<{ appId: string; labelKey: string }> = []) => renderShared(file, {}, {}, {
+    messages,
+    stubs: { ...DEFAULT_STUBS, UButton, SharedSubCard, SharedStatusBadge },
+    globals: { useHydrated: () => Vue.ref(true), useMe: () => ({ me: Vue.ref(me(caps, mode)) }) },
+    modules: {
+      '@/composables/useAppCards': { useAppCards: () => ({ cards: Vue.ref([]) }) },
+      '@/composables/useRailPins': { useRailPins: () => ({ pins: Vue.ref([]), toggle: vi.fn() }) },
+      '@/composables/setup/useSetupWizard': { isSetupSaas: (value: string | null | undefined) => value !== 'non_saas' },
+      '@/utils/customerCapabilities': { canRequestChange: (identity: { capabilities: string[] }) => identity.capabilities.includes('settings.branding.manage') },
+      '@/utils/lockedApplication': { lockedApplications: () => locked },
+      '@/utils/subscription': subscriptionUtils,
+    },
   })
 
-  it('hides commercial add-ons in non_saas on SetupAppsStep (R8)', async () => {
-    const html = await renderShared(appsFile, {}, {}, {
-      messages: {
-        'setup.steps.apps.title': 'التطبيقات',
-        'setup.steps.apps.purpose': 'ثبّت تطبيقاتك',
-        'setup.apps.includedTitle': 'تطبيقات مساحة العمل',
-        'setup.apps.pinHint': 'ثبّت ما تحتاجه',
-        'setup.apps.noActiveApps': 'لا تطبيقات',
-        'setup.actions.skip': 'تخطَّ',
-        'setup.actions.continue': 'حفظ والمتابعة',
-      },
-      stubs: { ...DEFAULT_STUBS, UButton, UCheckbox, SharedStatusBadge, SharedErrorState },
-      globals: { useHydrated: () => Vue.ref(true) },
-      modules: {
-        '@/composables/useAppCards': { useAppCards: () => ({ cards: Vue.ref([]) }) },
-        '@/composables/useRailPins': { useRailPins: () => ({ pins: Vue.ref([]), toggle: vi.fn() }) },
-        '@/composables/useAvailableAddons': { useAvailableAddons: () => ({ addons: Vue.ref([]), loading: Vue.ref(false), failed: Vue.ref(false), refetch: vi.fn() }) },
-        '@/composables/setup/useSetupWizard': {
-          useSetupCatalog: () => ({
-            isSaas: Vue.ref(false),
-            canRead: Vue.ref(false),
-            canManage: Vue.ref(false),
-            catalog: Vue.ref(null),
-            trialDays: Vue.ref(0),
-            hasAppliedSubscription: Vue.ref(false),
-            loading: Vue.ref(false),
-            failed: Vue.ref(false),
-            refetch: vi.fn(),
-          }),
-          useSetupWizard: () => ({ selectedBundleIds: Vue.ref([]), trialStarted: Vue.ref(false), toggleBundle: vi.fn() }),
-          findCadencePrice: () => null,
-        },
-        '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
-      },
-    })
-    expect(html).not.toContain('setup-apps-addons')
-  })
-
-  it('renders /subscription/change?add=<bundleId> links instead of dead checkboxes when a subscription is already applied', async () => {
-    const html = await renderShared(appsFile, {}, {}, {
-      messages: {
-        'setup.steps.apps.title': 'التطبيقات',
-        'setup.steps.apps.purpose': 'ثبّت تطبيقاتك',
-        'setup.apps.includedTitle': 'تطبيقات مساحة العمل',
-        'setup.apps.pinHint': 'ثبّت ما تحتاجه',
-        'setup.apps.noActiveApps': 'لا تطبيقات',
-        'setup.apps.addonsTitle': 'التطبيقات الإضافية المتاحة',
-        'setup.apps.addonsSubtitle': 'اختر التطبيقات',
-        'setup.pricing.perMonth': '/ شهريًا',
-        'setup.pricing.perYear': '/ سنويًا',
-        'launcher.available.addShort': 'إضافة',
-        'launcher.available.addAction': 'إضافة تطبيق',
-        'setup.actions.skip': 'تخطَّ',
-        'setup.actions.continue': 'حفظ والمتابعة',
-      },
-      stubs: { ...DEFAULT_STUBS, UButton, UCheckbox, SharedStatusBadge, SharedErrorState },
-      globals: { useHydrated: () => Vue.ref(true) },
-      modules: {
-        '@/composables/useAppCards': { useAppCards: () => ({ cards: Vue.ref([]) }) },
-        '@/composables/useRailPins': { useRailPins: () => ({ pins: Vue.ref([]), toggle: vi.fn() }) },
-        '@/composables/useAvailableAddons': {
-          useAvailableAddons: () => ({
-            addons: Vue.ref([{
-              bundleId: 'bundle-crm',
-              appId: 'crm',
-              icon: 'i-lucide-briefcase',
-              labelKey: null,
-              descriptionKey: null,
-              nameAr: 'إدارة العملاء',
-              nameEn: 'CRM',
-              fallbackDescription: '',
-              primaryPrice: liveBundle.prices[0]!,
-              secondaryPrice: liveBundle.prices[1]!,
-            }]),
-            loading: Vue.ref(false),
-            failed: Vue.ref(false),
-            refetch: vi.fn(),
-          }),
-        },
-        '@/composables/setup/useSetupWizard': {
-          useSetupCatalog: () => ({
-            isSaas: Vue.ref(true),
-            canRead: Vue.ref(true),
-            canManage: Vue.ref(true),
-            catalog: Vue.ref({ plans: [livePlan], bundles: [liveBundle] }),
-            trialDays: Vue.ref(14),
-            hasAppliedSubscription: Vue.ref(true),
-            loading: Vue.ref(false),
-            failed: Vue.ref(false),
-            refetch: vi.fn(),
-          }),
-          useSetupWizard: () => ({ selectedBundleIds: Vue.ref([]), trialStarted: Vue.ref(false), toggleBundle: vi.fn() }),
-          findCadencePrice: (prices: Array<{ cadence: { unit: string; count: number }; amount: unknown }> | undefined, unit: string) => (
-            prices?.find(p => p.cadence.unit === unit && p.cadence.count === 1) ?? null
-          ),
-        },
-        '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
-      },
-    })
-    expect(html).toContain('data-testid="setup-apps-upgrade-list"')
-    expect(html).not.toContain('data-testid="setup-apps-trial-selector"')
-    expect(html).not.toContain('type="checkbox"')
-    expect(html).toContain('href="/subscription/change?add=bundle-crm"')
-    expect(html).toContain('data-sar-minor="14900"')
-    expect(html).toContain('data-sar-minor="149000"')
-  })
-
-  it('renders non-SaaS calm informational card on SetupCapacityStep with zero pricing (R8)', async () => {
-    const html = await renderShared(capacityFile, {}, {}, {
-      messages: capacityMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedSegmentedControl, SharedErrorState },
-      globals: { useHydrated: () => Vue.ref(true) },
-      modules: {
-        '@tanstack/vue-query': { useQueryClient: () => ({ invalidateQueries: vi.fn() }) },
-        '@/utils/subscription': subscriptionUtils,
-        '@/composables/useSubscription': { useSubscriptionApi: () => ({ startTrial: vi.fn() }) },
-        '@/composables/setup/useSetupWizard': {
-          useSetupCatalog: () => ({
-            isSaas: Vue.ref(false),
-            canRead: Vue.ref(false),
-            canManage: Vue.ref(false),
-            catalog: Vue.ref(null),
-            subscription: Vue.ref(null),
-            plan: Vue.ref(null),
-            hasAppliedSubscription: Vue.ref(false),
-            trialDays: Vue.ref(0),
-            loading: Vue.ref(false),
-            failed: Vue.ref(false),
-            refetch: vi.fn(),
-          }),
-          useSetupWizard: () => ({
-            selectedBundleIds: Vue.ref([]),
-            requestedUsers: Vue.ref(null),
-            requestedStorageMb: Vue.ref(null),
-            requestedExtraBranches: Vue.ref(null),
-            billingCadence: Vue.ref<'month' | 'year'>('month'),
-            trialStarted: Vue.ref(false),
-          }),
-          findCadencePrice: () => null,
-        },
-        '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
-      },
-    })
-    expect(html).toContain('data-testid="setup-capacity-non-saas"')
-    expect(html).toContain('data-testid="setup-capacity-skip"')
-    expect(html).not.toContain('setup-capacity-summary')
-  })
-
-  it('keeps Skip available on SetupCapacityStep when catalog fails (503) or returns zero plans', async () => {
-    for (const failed of [true, false]) {
-      const html = await renderShared(capacityFile, {}, {}, {
-        messages: capacityMessages,
-        stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedSegmentedControl, SharedErrorState },
-        globals: { useHydrated: () => Vue.ref(true) },
-        modules: {
-          '@tanstack/vue-query': { useQueryClient: () => ({ invalidateQueries: vi.fn() }) },
-          '@/utils/subscription': subscriptionUtils,
-          '@/composables/useSubscription': { useSubscriptionApi: () => ({ startTrial: vi.fn() }) },
-          '@/composables/setup/useSetupWizard': {
-            useSetupCatalog: () => ({
-              isSaas: Vue.ref(true),
-              canRead: Vue.ref(true),
-              canManage: Vue.ref(true),
-              catalog: Vue.ref(failed ? null : { plans: [], bundles: [] }),
-              subscription: Vue.ref(null),
-              plan: Vue.ref(null),
-              hasAppliedSubscription: Vue.ref(false),
-              trialDays: Vue.ref(0),
-              loading: Vue.ref(false),
-              failed: Vue.ref(failed),
-              refetch: vi.fn(),
-            }),
-            useSetupWizard: () => ({
-              selectedBundleIds: Vue.ref([]),
-              requestedUsers: Vue.ref(null),
-              requestedStorageMb: Vue.ref(null),
-              requestedExtraBranches: Vue.ref(null),
-              billingCadence: Vue.ref<'month' | 'year'>('month'),
-              trialStarted: Vue.ref(false),
-            }),
-            findCadencePrice: () => null,
-          },
-          '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
-        },
-      })
-      expect(html).toContain('data-testid="setup-capacity-skip"')
-      expect(html).toContain(failed ? 'data-testid="setup-capacity-error"' : 'data-testid="setup-capacity-empty"')
-    }
-  })
-
-  it('includes applied bundle_revision_ids in totals when a subscription is already applied', async () => {
-    const html = await renderShared(capacityFile, {}, {}, {
-      messages: capacityMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedSegmentedControl, SharedErrorState },
-      globals: { useHydrated: () => Vue.ref(true) },
-      modules: {
-        '@tanstack/vue-query': { useQueryClient: () => ({ invalidateQueries: vi.fn() }) },
-        '@/utils/subscription': subscriptionUtils,
-        '@/composables/useSubscription': { useSubscriptionApi: () => ({ startTrial: vi.fn() }) },
-        '@/composables/setup/useSetupWizard': {
-          useSetupCatalog: () => ({
-            isSaas: Vue.ref(true),
-            canRead: Vue.ref(true),
-            canManage: Vue.ref(true),
-            catalog: Vue.ref({ plans: [livePlan], bundles: [liveBundle] }),
-            subscription: Vue.ref({
-              id: 'sub-1',
-              revision: 2,
-              state: 'trialing',
-              applied: {
-                plan_revision_id: 'plan-1',
-                bundle_revision_ids: ['bundle-crm'],
-                extra_branch_count: 0,
-                entitlement: { features: { 'users.limit': 5, 'storage.limit_mb': 20 * 1024 } },
-              },
-            }),
-            plan: Vue.ref(livePlan),
-            hasAppliedSubscription: Vue.ref(true),
-            trialDays: Vue.ref(14),
-            loading: Vue.ref(false),
-            failed: Vue.ref(false),
-            refetch: vi.fn(),
-          }),
-          useSetupWizard: () => ({
-            selectedBundleIds: Vue.ref([]),
-            requestedUsers: Vue.ref(null),
-            requestedStorageMb: Vue.ref(null),
-            requestedExtraBranches: Vue.ref(null),
-            billingCadence: Vue.ref<'month' | 'year'>('month'),
-            trialStarted: Vue.ref(false),
-          }),
-          findCadencePrice: (prices: Array<{ cadence: { unit: string; count: number }; amount: unknown }> | undefined, unit: string) => (
-            prices?.find(p => p.cadence.unit === unit && p.cadence.count === 1) ?? null
-          ),
-        },
-        '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
-      },
-    })
-    expect(html).toContain('data-testid="setup-capacity-bundles"')
+  it('lists the locked applications on the apps step with a request link for a manager, and no price', async () => {
+    const html = await render(appsFile, MANAGER, 'saas', [{ appId: 'crm', labelKey: 'nav.crm' }])
+    expect(html).toContain('data-testid="setup-apps-locked"')
     expect(html).toContain('إدارة العملاء')
-    expect(html).toContain('data-sar-minor="14900"')
-    expect(html).toContain('data-sar-minor="149000"')
-    expect(html).not.toContain('data-testid="setup-capacity-start-trial"')
+    expect(html).toContain('href="/subscription/requests/new?topic=apps"')
+    expect(html).not.toMatch(/ر\.س|SAR|setup-addon-prices|subscription\/change/)
   })
 
-  it('submits exact startTrial payload, honors busy guard, and filters cadences to fullyPriced only', async () => {
-    const startTrial = vi.fn().mockResolvedValue({ order: { id: 'ord-1' } })
-    const refreshNuxtData = vi.fn().mockResolvedValue(undefined)
-    const invalidateQueries = vi.fn().mockResolvedValue(undefined)
-    const trialStarted = Vue.ref(false)
-    const busyProp = Vue.ref(true)
-    const monthOnlyPlan = {
-      ...livePlan,
-      // Omit yearly user_prices so only monthly is fullyPriced.
-      user_prices: [{ cadence: { unit: 'month' as const, count: 1 }, amount: sar(2900) }],
-    }
+  it('tells a reader who may not manage the subscription who to ask, with no request link', async () => {
+    const html = await render(appsFile, [], 'saas', [{ appId: 'crm', labelKey: 'nav.crm' }])
+    expect(html).toContain('data-testid="setup-apps-ask"')
+    expect(html).not.toContain('setup-apps-request')
+    expect(html).not.toContain('/subscription/requests')
+  })
 
-    const comp = loadShared(capacityFile, {
-      messages: capacityMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedSegmentedControl, SharedErrorState },
-      globals: { useHydrated: () => Vue.ref(true), refreshNuxtData },
-      modules: {
-        '@tanstack/vue-query': { useQueryClient: () => ({ invalidateQueries }) },
-        '@/utils/subscription': subscriptionUtils,
-        '@/composables/useSubscription': { useSubscriptionApi: () => ({ startTrial }) },
-        '@/composables/setup/useSetupWizard': {
-          useSetupCatalog: () => ({
-            isSaas: Vue.ref(true),
-            canRead: Vue.ref(true),
-            canManage: Vue.ref(true),
-            catalog: Vue.ref({ plans: [monthOnlyPlan], bundles: [liveBundle] }),
-            subscription: Vue.ref(null),
-            plan: Vue.ref(monthOnlyPlan),
-            hasAppliedSubscription: Vue.ref(false),
-            trialDays: Vue.ref(14),
-            loading: Vue.ref(false),
-            failed: Vue.ref(false),
-            refetch: vi.fn(),
-          }),
-          useSetupWizard: () => ({
-            selectedBundleIds: Vue.ref(['bundle-crm']),
-            requestedUsers: Vue.ref(6),
-            requestedStorageMb: Vue.ref(30 * 1024),
-            requestedExtraBranches: Vue.ref(1),
-            billingCadence: Vue.ref<'month' | 'year'>('year'),
-            trialStarted,
-          }),
-          findCadencePrice: (prices: Array<{ cadence: { unit: string; count: number }; amount: unknown }> | undefined, unit: string) => (
-            prices?.find(p => p.cadence.unit === unit && p.cadence.count === 1) ?? null
-          ),
-        },
-        '@/components/setup/SetupSarAmount.vue': { __esModule: true, default: SarStub },
-      },
-    })
+  it('hides the locked applications in non_saas (R8) and keeps skip and continue', async () => {
+    const html = await render(appsFile, MANAGER, 'non_saas', [{ appId: 'crm', labelKey: 'nav.crm' }])
+    expect(html).not.toContain('setup-apps-locked')
+    expect(html).toContain('data-testid="setup-apps-skip"')
+    expect(html).toContain('data-testid="setup-apps-done"')
+  })
 
-    const doneSpy = vi.fn()
-    const wrapper = Vue.defineComponent({
-      setup: () => () => Vue.h(comp, { busy: busyProp.value, onDone: doneSpy }),
-    })
-    const mounted = mountInteractive(wrapper, {}, { ...DEFAULT_STUBS, UButton, UInputNumber, USelect, SharedSubCard, SharedStatusBadge, SharedSegmentedControl, SharedErrorState })
-    await Vue.nextTick()
-    try {
-      const startBtn = mounted.byTestId('setup-capacity-start-trial')!
-      // While busy=true, clicking Start Trial is blocked.
-      expect(startBtn.props.disabled).toBe(true)
-      ;(startBtn.props.onClick as () => void)()
-      expect(startTrial).not.toHaveBeenCalled()
+  it('shows the capacity step as a request to the sales team, with no quantity input or price', async () => {
+    const html = await render(capacityFile, MANAGER, 'saas')
+    expect(html).toContain('data-testid="setup-capacity-sales"')
+    expect(html).toContain('href="/subscription/requests/new?topic=users"')
+    expect(html).not.toMatch(/setup-capacity-(users|storage|branches|summary|start-trial)|ر\.س|SAR/)
+    expect(html).toContain('data-testid="setup-capacity-skip"')
+    expect(html).toContain('data-testid="setup-capacity-done"')
+  })
 
-      // When idle, billingCadence snapped from incomplete 'year' to fullyPriced 'month' and submits exact payload.
-      busyProp.value = false
-      await Vue.nextTick()
-      expect(startBtn.props.disabled).toBeFalsy()
-      await (startBtn.props.onClick as () => Promise<void>)()
-      expect(startTrial).toHaveBeenCalledWith({
-        kind: 'new',
-        plan_revision_id: 'plan-1',
-        bundle_revision_ids: ['bundle-crm'],
-        cadence: { unit: 'month', count: 1 },
-        requested_extra_branches: 1,
-        requested_users: 6,
-        requested_storage_mb: 30 * 1024,
-        expected_subscription_revision: 0,
-      })
-      expect(trialStarted.value).toBe(true)
-      expect(doneSpy).toHaveBeenCalledTimes(1)
-    } finally {
-      mounted.unmount()
-    }
+  it('tells a reader who may not manage the subscription who to ask on the capacity step', async () => {
+    const html = await render(capacityFile, [], 'saas')
+    expect(html).toContain('data-testid="setup-capacity-ask"')
+    expect(html).toContain('يكملها مسؤول الاشتراك')
+    expect(html).not.toContain('setup-capacity-request')
+  })
+
+  it('renders the non-SaaS calm card with no request (R8)', async () => {
+    const html = await render(capacityFile, MANAGER, 'non_saas')
+    expect(html).toContain('data-testid="setup-capacity-non-saas"')
+    expect(html).not.toContain('setup-capacity-sales')
+    expect(html).toContain('data-testid="setup-capacity-skip"')
   })
 })
 

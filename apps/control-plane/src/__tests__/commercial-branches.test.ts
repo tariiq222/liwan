@@ -184,8 +184,8 @@ suite('commercial branches & usage (B4)', () => {
     const header=Buffer.from(JSON.stringify({actor_id:'7',kind:'customer',tenant_id:t,capabilities:['subscription.manage']})).toString('base64')
     const config={installationId:'branch-vendor',key:'vendor-test-key-'.repeat(4),customerCommercialIssuer:'branch-customer',customerCommercialServiceKey:'customer-test-key-'.repeat(4),inventoryPath:'',repositoryRoot:'',python:'python3',stateDir:''}
     const signed=signServiceRequest({method:'POST',path,body:`liwan-principal:${header}\n${raw}`,actor:7,issuer:config.customerCommercialIssuer,key:config.customerCommercialServiceKey})
-    const result=await customerHttp(pool,config,{method:'POST',path,raw,headers:{...signed,'x-liwan-principal':header}})
-    expect(result).toMatchObject({status:201,data:{effective_date:riyadhDate(new Date())}})
+    // The tenant never prices its own change: this route quotes only an AI balance top-up on the applied configuration (sales-led deals).
+    await expect(customerHttp(pool,config,{method:'POST',path,raw,headers:{...signed,'x-liwan-principal':header}})).rejects.toMatchObject({code:'self_change_disabled',status:403})
   })
 
   it('usage: unavailable has null metrics (never 0); fresh vs stale by age', async () => {

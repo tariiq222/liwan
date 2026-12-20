@@ -18,8 +18,8 @@ export const AUDIT_ACTIONS = [
   'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated',
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'catalog.imported', 'catalog.publish', 'catalog.sync_failed', 'catalog.validate', 'catalog_release.created', 'catalog_release.entitlement_incompatible',
-  'customer.admin_login_changed', 'customer_terms.created', 'free_base_lock.failed', 'invitation.reissued',
-  'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported', 'lead.updated', 'order.accepted', 'order.cancelled',
+  'customer.admin_login_changed', 'customer_terms.created', 'invitation.reissued',
+  'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported', 'lead.change_requested', 'lead.customer_linked', 'lead.updated', 'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
   'payment.form_attempt_closed', 'payment.form_attempt_needs_review', 'payment.form_declined', 'payment.form_hint_rejected', 'payment.form_payment_refunded', 'payment.form_payment_rejected',
   'payment.form_payment_searched', 'payment.form_rejection_suppressed', 'payment.form_search_rejected', 'payment.form_settled', 'payment.intervention', 'payment.refund_duplicate_closed', 'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected',
@@ -31,14 +31,14 @@ export const AUDIT_ACTIONS = [
   'shared_job.queued', 'shared_job.recovery_completed', 'shared_job.recovery_observed', 'shared_job.recovery_requested', 'shared_job.replayed',
   'shared_odoo_backup.verified', 'shared_odoo_restore.approved', 'shared_odoo_restore.publication_requested', 'shared_odoo_restore.route_published',
   'shared_onboarding.reserved', 'shared_restore.completed',
-  'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.refund_lock_armed', 'subscription.resumed', 'subscription.suspended',
+  'subscription.cancel_requested', 'subscription.cancel_withdrawn', 'subscription.cancellation_effective', 'subscription.resumed', 'subscription.suspended', 'subscription.ended',
   'tenant.operations.disabled', 'tenant.operations.enabled', 'tenant.registered',
   'tenant_deletion.armed', 'tenant_deletion.card_not_deleted', 'tenant_deletion.code_invalidated', 'tenant_deletion.code_sent', 'tenant_deletion.committed', 'tenant_deletion.confirmed', 'tenant_deletion.deleted',
   'tenant_deletion.deleting', 'tenant_deletion.disarmed', 'tenant_deletion.due', 'tenant_deletion.hold_extended', 'tenant_deletion.hold_rearmed', 'tenant_deletion.hold_rearmed_after_restore', 'tenant_deletion.marker_stamped',
   'tenant_deletion.plan_refrozen', 'tenant_deletion.requested', 'tenant_deletion.returned_to_hold_after_restore', 'tenant_deletion.stuck', 'tenant_deletion.withdrawn',
   'tenant_storage.requested',
-  'transfer.approved', 'transfer.recorded', 'transfer.rejected',
-  'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.enrolled', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
+  'transfer.approved', 'transfer.claim_dismissed', 'transfer.recorded', 'transfer.rejected',
+  'trial.extended', 'trial.reopened', 'trial.started',
   'workspace.lookup.mailed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -88,17 +88,17 @@ export type AuditList = z.infer<typeof auditListSchema>
  * its whitelisted changes; every other audit row stays out of the log.
  */
 export const PROCESS_STEPS = [
-  'receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'payment.bank_transfer_received', 'invoice.replaced',
-  'invoice.voided', 'subscription.suspended', 'subscription.resumed',
+  'receipt.uploaded', 'transfer.recorded', 'transfer.approved', 'transfer.rejected', 'transfer.claim_dismissed', 'payment.bank_transfer_received', 'invoice.replaced',
+  'invoice.voided', 'subscription.suspended', 'subscription.resumed', 'subscription.ended', 'trial.extended', 'trial.reopened',
 ] as const satisfies readonly AuditAction[]
 export const processStepSchema = z.enum(PROCESS_STEPS)
 export type ProcessStep = z.infer<typeof processStepSchema>
-/** Why a step happened: a code, never text a person typed. `vendor_decision` is an operator's own suspension, resume or cancellation, `customer_decision` the customer's cancellation, `free_base` the drop to the free base. */
-export const processReasonSchema = z.enum(['recorded', 'confirmed', 'payment_overdue', 'payment_received', 'vendor_decision', 'customer_decision', 'invoice_voided', 'free_base', ...transferRejectionReasonSchema.options])
+/** Why a step happened: a code, never text a person typed. `vendor_decision` is an operator's own suspension, resume, cancellation or trial time, `customer_decision` the customer's cancellation. */
+export const processReasonSchema = z.enum(['recorded', 'confirmed', 'payment_overdue', 'payment_received', 'vendor_decision', 'customer_decision', 'invoice_voided', ...transferRejectionReasonSchema.options])
 export type ProcessReason = z.infer<typeof processReasonSchema>
 /** The only facts a step may carry: amounts, dates, states, counts and record ids. */
 export const processChangeFieldSchema = z.enum([
-  'amount_minor', 'size_bytes', 'value_date', 'due_at', 'payment_state', 'invoice_status', 'subscription_state', 'review_state',
+  'amount_minor', 'size_bytes', 'value_date', 'due_at', 'trial_ends_at', 'payment_state', 'invoice_status', 'subscription_state', 'review_state', 'end_cause',
   'order_id', 'attempt_id', 'credit_note_id', 'replacement_order_id', 'replacement_invoice_id',
 ])
 export type ProcessChangeField = z.infer<typeof processChangeFieldSchema>

@@ -1,25 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
-import { acceptQuoteRequestSchema, orderSchema, initialOrderStates, quoteSchema, addCadence, type AcceptQuoteRequest, type Principal, type Quote } from '@liwan/commercial-contracts'
+import { acceptQuoteRequestSchema, orderSchema, initialOrderStates, quoteSchema, addCadence, type AcceptQuoteRequest, type Principal, type ProcessReason, type Quote } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
+import { moneyExpected, withdrawFirstInvoice } from './renewal-void.js'
 import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { recordInvoiceVoided } from './process-log.js'
 import { endDunning } from './renewals.js'
-import { collectsFirstPeriodSql, revertTrialCheckoutOn } from './trial-checkout.js'
+import { collectsFirstPeriodSql } from './first-period.js'
 import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
 import { requireCapability } from './authorization.js'
-import { appliedPeriod } from './quotes.js'
-import { loadQuoteSources, pricingBaseline } from './quote-sources.js'
+import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingBaseline, pricingOf, sameIds } from './quote-sources.js'
 import { assertPolicyIssuable } from './policies.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
-import { compilePurchasedEntitlement, unresolvedFreeBaseLock } from './free-base.js'
 import { issueInvoiceFromQuote } from './invoices.js'
 import { enqueueOutbox } from './outbox.js'
 import { lookup } from './payments.js'
-import { reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
+import { assertCoveredBranchChange, branchPlaces, reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { assertDowngradeFitsUsage } from './usage.js'
+import { isTopupOrder } from './topup-order.js'
 
 /**
  * A4: a paid first order must leave the customer a way into its workspace. Fulfilment needs a manager to invite; with
@@ -74,12 +74,15 @@ const LIVE_ATTEMPT = ['created','redirected','pending','unknown']
 /**
  * A renewal, and the replacement of what the customer still has, are owed: cancelling them would erase the debt. The replacement of a renewal
  * never delivered can go. A first period returns to its trial, which the vendor's own suspension would stop; any other period is invoiced
- * again by the next renewal run, so only the vendor may cancel it.
+ * again by the next renewal run, so only the vendor may cancel it. After the trial's end the next invoice would give new days to pay, so there the
+ * vendor decides too.
  */
 function assertCancellable(order: Record<string, any>, principal: Principal) {
   const owed = order.replaces_held || (order.kind === 'renewal' && !(order.replaces_order_id && (order.first_period || principal.kind === 'vendor')))
   if (owed || order.cancelled || order.payment_state !== 'awaiting_payment' || order.fulfillment_state !== 'not_started') throw new CommercialHttpError('order_not_cancellable', 409)
-  if (order.replaces_order_id && order.first_period && order.vendor_suspended) throw new CommercialHttpError('subscription_suspended', 409)
+  if (!order.replaces_order_id || !order.first_period) return
+  if (order.vendor_suspended) throw new CommercialHttpError('subscription_suspended', 409)
+  if (principal.kind === 'customer' && order.trial_over) throw new CommercialHttpError('trial_ending', 409)
 }
 
 /** Locks the customer, subscription and order in the one order every payment path uses, and re-checks scope and that no transfer of it waits for finance. */
@@ -93,33 +96,56 @@ async function lockOrder(client: PoolClient, input: { order_id: string; principa
     throw new CommercialHttpError('not_found', 404)
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [found.subscription_id])
   const order = (await client.query(`SELECT o.*,${replacesHeldSql('o')} AS replaces_held,${collectsFirstPeriodSql('o.id')} AS first_period,
-      (SELECT s.manual_suspension FROM subscriptions s WHERE s.id=o.subscription_id) AS vendor_suspended FROM orders o WHERE o.id=$1 FOR UPDATE OF o`, [input.order_id])).rows[0]
+      s.manual_suspension AS vendor_suspended,s.trial_ends_at<=now() AS trial_over FROM orders o JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1 FOR UPDATE OF o`, [input.order_id])).rows[0]
   await assertNotUnderReview(client, { order_id: order.id })
   return order
 }
 
-/** What cancelling an unpaid replacement undoes besides its order: the period it held, the read-only state its due date caused and the trial its checkout had ended. */
-async function releaseReplacement(client: PoolClient, order: Record<string, any>, invoiceIds: string[], principal: Principal) {
-  const reason = principal.actor_id === 'system:free-base-lock' ? 'free_base' : principal.kind === 'customer' ? 'customer_decision' : 'vendor_decision'
+/** Who cancels an unpaid order, and the reason code its log step carries. */
+type Canceller = { actor: string; decision: ProcessReason; now?: Date }
+const cancelledBy = (principal: Principal): Canceller => ({ actor: principal.actor_id, decision: principal.kind === 'customer' ? 'customer_decision' : 'vendor_decision' })
+
+/** What cancelling an unpaid order undoes besides it: the period a replacement held, what its due date did to the account and the trial its payment had ended. A top-up did nothing to it. */
+async function releaseUnpaid(client: PoolClient, order: Record<string, any>, invoiceIds: string[], { actor, decision, now }: Canceller) {
   await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
-  for (const invoice_id of invoiceIds) await recordInvoiceVoided(client, { actor: principal.actor_id, order, invoice_id, reason })
-  const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0]
-  await endDunning(client, subscription, { actor: principal.actor_id, invoice_id: invoiceIds[0] })
-  if (order.first_period && !await revertTrialCheckoutOn(client, order as Parameters<typeof revertTrialCheckoutOn>[1], 'First period cancelled before delivery; the trial runs to its deadline'))
-    throw new CommercialHttpError('order_not_cancellable', 409)
+  for (const invoice_id of invoiceIds) await recordInvoiceVoided(client, { actor, order, invoice_id, reason: decision })
+  if (isTopupOrder(order)) return
+  await endDunning(client, order.subscription_id, { now, actor, reason: 'invoice_voided', invoice_id: invoiceIds[0] })
+  if (order.first_period) await client.query("UPDATE subscriptions SET state='trialing',revision=revision+1 WHERE id=$1 AND state='active'", [order.subscription_id])
 }
 
-async function settleCancellation(client: PoolClient, order: Record<string, any>, principal: Principal, reason: string) {
-  const updated = (await client.query('UPDATE orders SET cancelled=true,automatic_refund=$2 WHERE id=$1 RETURNING *', [order.id, principal.actor_id === 'system:free-base-lock'])).rows[0]
+/** `system`: the billing run cancels it, so a payment that still lands goes back by itself. */
+async function settleCancellation(client: PoolClient, order: Record<string, any>, by: Canceller, reason: string, system = false) {
+  const updated = (await client.query('UPDATE orders SET cancelled=true,automatic_refund=automatic_refund OR $2 WHERE id=$1 RETURNING *', [order.id, system])).rows[0]
   // Retain immutable purchase evidence while releasing unfulfilled reservations
   // and preventing dunning from collecting the canceled purchase invoice.
   const released = await client.query("UPDATE commercial_branches SET state='archived',archived_at=now() WHERE order_id=$1 AND subscription_id=$2 AND kind='extra' AND state='pending' RETURNING id", [order.id,order.subscription_id])
   const voided = await client.query("UPDATE invoices SET status='void' WHERE order_id=$1 AND status='issued' RETURNING id", [order.id])
-  if (order.replaces_order_id) await releaseReplacement(client, order, voided.rows.map(r => r.id), principal)
+  await releaseUnpaid(client, order, voided.rows.map(r => r.id), by)
   await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id,order.target_revision_id])
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-    [randomUUID(),principal.actor_id,'order.cancelled',order.id,reason,JSON.stringify({ customer_id: order.customer_id, target_revision_id: order.target_revision_id, archived_branch_ids: released.rows.map(r => r.id), void_invoice_ids: voided.rows.map(r => r.id) })])
+    [randomUUID(),by.actor,'order.cancelled',order.id,reason,JSON.stringify({ customer_id: order.customer_id, target_revision_id: order.target_revision_id, archived_branch_ids: released.rows.map(r => r.id), void_invoice_ids: voided.rows.map(r => r.id) })])
   return orderView(updated)
+}
+
+/**
+ * Makes way for the invoice that is due now: an order the customer left unpaid is cancelled, so it can never stop one. False when the change in
+ * flight has to come first: money for it may still come, it is being delivered, or it is the debt for what the customer already has. The caller holds the subscription.
+ */
+export async function clearUnpaidChange(client: PoolClient, subscription: Record<string, any>, now: Date): Promise<boolean> {
+  if (!subscription.target_revision_id) return true
+  const change = (await client.query("SELECT id FROM orders WHERE subscription_id=$1 AND target_revision_id=$2 AND NOT cancelled AND kind<>'renewal'", [subscription.id, subscription.target_revision_id])).rows[0]
+  return Boolean(change) && clearUnpaidOrder(client, change.id, now, 'Left unpaid when the next invoice fell due')
+}
+
+/** Cancels one unpaid order for the billing run. False when money for it may still come, it was paid or it is a debt. The caller holds the customer and the subscription. */
+export async function clearUnpaidOrder(client: PoolClient, orderId: string, now: Date, reason: string): Promise<boolean> {
+  const order = (await client.query(`SELECT o.*,${replacesHeldSql('o')} AS replaces_held FROM orders o WHERE o.id=$1 AND NOT o.cancelled FOR UPDATE OF o`, [orderId])).rows[0]
+  if (!order || order.replaces_held || order.payment_state !== 'awaiting_payment' || order.fulfillment_state !== 'not_started') return false
+  await client.query("SELECT 1 FROM invoices WHERE order_id=$1 FOR UPDATE", [order.id])
+  if (await moneyExpected(client, order.id)) return false
+  await settleCancellation(client, order, { actor: 'system:billing', decision: 'payment_overdue', now }, reason, true)
+  return true
 }
 
 /**
@@ -137,7 +163,7 @@ export async function cancelOrder(pool: Pool, input: { order_id: string; princip
     const order = await lockOrder(client, input)
     assertCancellable(order, principal)
     const attempts = (await client.query('SELECT * FROM payment_attempts WHERE order_id=$1 AND status = ANY($2::text[]) FOR UPDATE', [order.id, LIVE_ATTEMPT])).rows
-    if (!attempts.length) return { done: await settleCancellation(client, order, principal, reason) }
+    if (!attempts.length) return { done: await settleCancellation(client, order, cancelledBy(principal), reason) }
     // Preflight every attempt before any provider or local cancellation effect.
     // An unknown outcome must be reconciled before it can be settled as canceled.
     if (!adapter?.cancelAttempt) throw new CommercialHttpError('payment_reconciliation_required', 409)
@@ -171,7 +197,7 @@ export async function cancelOrder(pool: Pool, input: { order_id: string; princip
     const open = attempts.filter(a => LIVE_ATTEMPT.includes(a.status))
     if (open.some(a => !confirmed.has(a.id))) throw new CommercialHttpError('payment_reconciliation_required', 409)
     if (open.length) await client.query("UPDATE payment_attempts SET status='canceled',updated_at=now() WHERE id = ANY($1::uuid[]) AND status = ANY($2::text[])", [open.map(a => a.id), LIVE_ATTEMPT])
-    return settleCancellation(client, order, principal, reason)
+    return settleCancellation(client, order, cancelledBy(principal), reason)
   })
 }
 
@@ -183,10 +209,14 @@ export function orderView(row: Record<string, any>) {
     due_now: { minor: Number(row.due_now_minor), currency: row.currency, exponent: row.exponent }, created_at: iso(row.created_at) })
 }
 
-/** What the customer's order-status page needs: states and amount only, never the idempotency key, digest or payment data. */
+/** The orders a customer cancels itself while they are unpaid: its first one, and a top-up. */
+export const customerMayCancel = (order: Record<string, any>): boolean => order.kind === 'new' || isTopupOrder(order)
+
+/** What the customer's order-status page needs: states, amount and whether the customer may cancel it (a transfer under review still refuses), never the idempotency key, digest or payment data. */
 export function customerOrderStatusView(row: Record<string, any>) {
   const { id, kind, payment_state, fulfillment_state, due_now, created_at } = orderView(row)
-  return { id, kind, payment_state, fulfillment_state, cancelled: Boolean(row.cancelled), due_now, created_at }
+  const customer_cancellable = customerMayCancel(row) && !row.cancelled && !row.replaces_held && payment_state === 'awaiting_payment' && fulfillment_state === 'not_started'
+  return { id, kind, payment_state, fulfillment_state, cancelled: Boolean(row.cancelled), customer_cancellable, due_now, created_at }
 }
 
 async function findReplay(client: Pick<Pool, 'query'> | PoolClient, quote: Quote, input: AcceptQuoteRequest, digest: string) {
@@ -194,6 +224,19 @@ async function findReplay(client: Pick<Pool, 'query'> | PoolClient, quote: Quote
   if (!r.rowCount) return null
   if (r.rows[0].request_digest !== digest) throw new CommercialHttpError('idempotency_conflict', 409)
   return { order: orderView(r.rows[0]), replay: true }
+}
+
+/**
+ * Whether the quote buys an AI balance and nothing else: what the subscription runs and renews stays as it is, so the order is no change in flight. It
+ * targets the applied revision, stops no invoice, and paying it delivers the balance through the ledger.
+ */
+async function topsUpOnly(client: PoolClient, quote: Quote, applied: Record<string, any>): Promise<boolean> {
+  if (!quote.lines.some(line => line.kind === 'ai_topup') || quote.lines.some(line => line.timing === 'now' && !['ai_topup', 'tax'].includes(line.kind) && line.amount.minor !== 0)) return false
+  if (quote.plan_revision_id !== applied.plan_revision_id || (quote.terms_revision_id ?? null) !== (applied.terms_revision_id ?? null)
+    || !sameIds(quote.bundle_revision_ids, applied.bundle_revision_ids) || JSON.stringify(quote.cadence) !== JSON.stringify(applied.cadence)) return false
+  const plan = (await client.query('SELECT included_users AS users,included_storage_mb AS storage_mb FROM plan_revisions WHERE id=$1', [applied.plan_revision_id])).rows[0]
+  const asked = pricingBaseline(quote, { ...plan, extra_branches: Number(applied.included_extra_branches) }), bought = await pricingOf(client, applied)
+  return asked.paid_users === bought.paid_users && asked.paid_storage_gb === bought.paid_storage_gb && asked.paid_extra_branches === bought.paid_extra_branches
 }
 
 /** The transaction half of acceptance, shared with a trial order so both paths build one snapshot shape. */
@@ -218,40 +261,50 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
     if (quote.subscription_id || input.expected_subscription_revision !== 0) throw new CommercialHttpError('revision_conflict', 409)
     subscription = (await client.query('INSERT INTO subscriptions(id,customer_id,tenant_id) VALUES($1,$2,$3) RETURNING *', [randomUUID(), customer.id, customer.tenant_id])).rows[0]
   }
-  // Between the lapse and the lock order's receipt the applied revision is still the paid trial: an order accepted now would be
-  // priced for the free-base period and then collide with the lock (or with a conversion that bills the same period again). The
-  // customer upgrades right after the lock, which is minutes in the normal case and visible to the vendor when it is blocked.
   if (subscription.manual_suspension) throw new CommercialHttpError('subscription_suspended', 409)
-  if (subscription.applied_revision_id && await unresolvedFreeBaseLock(client, subscription)) throw new CommercialHttpError('lock_pending', 409, 'subscription_id')
+  // A stopped account buys nothing new: an unpaid one settles its invoice first, and a cancelled one has no period to change.
+  if (['suspended', 'cancelled'].includes(subscription.state)) throw new CommercialHttpError(`subscription_${subscription.state}`, 409)
   // A cancelled subscription takes no paid change: it would be prorated for a period the customer is leaving and dropped, unrefunded, at the
   // period end. Refusing keeps the customer from paying for something that ends; resuming the subscription reopens changes.
   if (subscription.cancel_requested_at) throw new CommercialHttpError('subscription_cancelling', 409)
   if (subscription.state === 'trialing' && subscription.trial_ends_at && subscription.applied_revision_id && new Date(subscription.trial_ends_at).getTime() <= now.getTime()) throw new CommercialHttpError('trial_ending', 409)
   if (subscription.revision !== input.expected_subscription_revision || quote.expected_subscription_revision !== subscription.revision || (quote.subscription_id && quote.subscription_id !== subscription.id)) throw new CommercialHttpError('revision_conflict', 409)
-  // A hosted attempt may settle later. Keep its accepted target authoritative
-  // until the prior order is applied or explicitly cancelled.
-  const pending = await client.query("SELECT 1 FROM orders WHERE subscription_id=$1 AND NOT cancelled AND fulfillment_state<>'applied' AND idempotency_key NOT LIKE $2 LIMIT 1", [subscription.id, `${CATALOG_FOLLOW_KEY_PREFIX}%`])
-  if (subscription.target_revision_id || pending.rowCount) throw new CommercialHttpError('subscription_change_pending', 409)
-  // Once the trial end date has passed and the lapse has not run yet, no new order is accepted: otherwise an order could keep
-  // arriving against the trial configuration and the wait for the lapse would never end.
-  if (new Date(quote.expires_at).getTime() <= now.getTime()) throw new CommercialHttpError('quote_expired', 422)
-  const branchRequest = (await client.query('SELECT * FROM branch_quote_requests WHERE quote_id=$1', [quote.id])).rows[0]
-  const kind = branchRequest ? (branchRequest.adds.length ? 'branch_add' : branchRequest.restore.length ? 'branch_restore' : 'branch_archive') : quote.subscription_id && subscription.applied_revision_id ? 'change' : 'new'
   const previous = subscription.applied_revision_id ? (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0]?.snapshot : null
+  const branchRequest = (await client.query('SELECT * FROM branch_quote_requests WHERE quote_id=$1', [quote.id])).rows[0]
+  const topup = Boolean(previous) && !branchRequest && await topsUpOnly(client, quote, previous)
+  // A top-up leaves the subscription's revision alone, so the revision does not tell that its quote was already ordered.
+  if (topup && (await client.query('SELECT 1 FROM orders WHERE quote_id=$1', [quote.id])).rowCount) throw new CommercialHttpError('revision_conflict', 409)
+  // What changes in a trial is charged in its first invoice, so one already issued is taken back and issued again once the change is delivered.
+  if (subscription.state === 'trialing' && !topup) await withdrawFirstInvoice(client, subscription.id)
+  // A hosted attempt may settle later. Keep its accepted target authoritative
+  // until the prior order is applied or explicitly cancelled. An unpaid renewal does not hold a top-up.
+  const pending = await client.query(`SELECT 1 FROM orders WHERE subscription_id=$1 AND NOT cancelled AND fulfillment_state<>'applied' AND idempotency_key NOT LIKE $2
+    AND NOT ($3 AND kind='renewal' AND payment_state='awaiting_payment') LIMIT 1`, [subscription.id, `${CATALOG_FOLLOW_KEY_PREFIX}%`, topup])
+  if (subscription.target_revision_id || pending.rowCount) throw new CommercialHttpError('subscription_change_pending', 409)
+  if (new Date(quote.expires_at).getTime() <= now.getTime()) throw new CommercialHttpError('quote_expired', 422)
+  const kind = branchRequest ? (branchRequest.adds.length ? 'branch_add' : branchRequest.restore.length ? 'branch_restore' : 'branch_archive') : quote.subscription_id && subscription.applied_revision_id ? 'change' : 'new'
   // Only a new sale needs every revision sellable; a change keeps the revisions the subscription already applied.
   const sources = await loadQuoteSources(client, customer.id, quote, kind === 'new' ? null : previous)
   assertPolicyIssuable(sources.policy)
   // Null terms in a persisted quote means no terms, not the newest later revision.
   if (!quote.terms_revision_id) sources.terms = null
   const entitlement = compilePurchasedEntitlement({ ...sources, quantities: { users: quote.requested_users, storage_mb: quote.requested_storage_mb },
-    extraBranches: previous?.trial_end ? Math.max(quote.requested_extra_branches, sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches) : undefined })
+    extraBranches: Math.max(quote.requested_extra_branches, sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches) })
   if (entitlement.digest !== quote.entitlement_digest) throw new CommercialHttpError('revision_conflict', 409)
-  const revisionId = randomUUID()
+  const revisionId = topup ? subscription.applied_revision_id as string : randomUUID()
   if (previous) await assertDowngradeFitsUsage(client, {
     tenant_id: customer.tenant_id, subscription_id: subscription.id,
     previous: previous.entitlement?.features ?? {}, target: entitlement.features, branchArchiveIds: branchRequest?.archive, now,
+    keepBranchLimit: principal.kind === 'customer' && branchRequest !== undefined,
   })
-  const period = previous ? appliedPeriod(subscription, previous) : null
+  // A customer places only a branch change or a top-up that leaves the configuration as applied (the same purchased number, nothing to pay, the same terms), whoever made
+  // the quote: checked here, under the subscription lock, against what is applied now, so a stale or foreign quote cannot move the purchased number or the price.
+  const customerPlaces = principal.kind === 'customer' && previous && (branchRequest || quote.lines.some(line => line.kind === 'ai_topup')) ? previous : null
+  if (customerPlaces) {
+    assertCoveredBranchChange(customerPlaces, { extra_branches: quote.requested_extra_branches, due_now_minor: branchRequest ? quote.due_now.minor : 0 })
+    if ((quote.terms_revision_id ?? null) !== (customerPlaces.terms_revision_id ?? null)) throw new CommercialHttpError('self_change_disabled', 403)
+  }
+  const period = previous ? await currentPeriodOn(client, subscription, previous) : null
   const periodStart = period ? period.start : quote.effective_date
   const periodEnd = period ? period.end : quote.next_renewal_at
   const included = sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches
@@ -262,13 +315,15 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
     term_start: previous?.term_start ?? periodStart,
     term_end: previous?.term_end ?? addCadence(periodStart, { unit: 'month', count: sources.terms?.term_months ?? sources.plan.term_months }, 1),
     period_start: periodStart, period_end: periodEnd, included_extra_branches: included, extra_branch_count: quote.requested_extra_branches,
-    entitlement, quote_id: quote.id, ...(previous?.trial_end ? { trial_end: true } : {}),
+    entitlement, quote_id: quote.id,
     pricing: pricingBaseline(quote, { extra_branches: included, users: sources.plan.included_users, storage_mb: sources.plan.included_storage_mb }),
     ...(branchRequest ? { branch_archive_ids: branchRequest.archive, ...(branchRequest.restore.length ? { branch_restore_ids: branchRequest.restore } : {}) } : {}),
   }
-  await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)', [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), quote.id])
-  const updated = await client.query('UPDATE subscriptions SET target_revision_id=$1,revision=revision+1 WHERE id=$2 RETURNING *', [revisionId, subscription.id])
-  subscription = updated.rows[0]
+  if (!topup) {
+    await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)', [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), quote.id])
+    const updated = await client.query('UPDATE subscriptions SET target_revision_id=$1,revision=revision+1 WHERE id=$2 RETURNING *', [revisionId, subscription.id])
+    subscription = updated.rows[0]
+  }
   const states = initialOrderStates(quote.due_now)
   const inserted = await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`, [randomUUID(), customer.id, subscription.id, kind, quote.id, revisionId, subscription.applied_revision_id, states.payment_state, states.fulfillment_state, `${quote.effective_date}T00:00:00+03:00`, input.idempotency_key, digest, quote.due_now.minor, quote.due_now.currency, quote.due_now.exponent])
@@ -283,11 +338,11 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
     if (!subscription.tenant_id) throw new CommercialHttpError('tenant_required', 409)
     if (branchRequest.archive.length) throw new CommercialHttpError('mixed_branch_change_unsupported', 422)
     await reserveBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, tenant_id: subscription.tenant_id,
-      adds: branchRequest.adds, quoted_paid: branchRequest.quoted_paid, operation_id: order.id })
+      adds: branchRequest.adds, quoted_paid: branchRequest.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
   }
   if (branchRequest?.restore.length) {
     if (!subscription.tenant_id) throw new CommercialHttpError('tenant_required', 409)
-    await restoreBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, ids: branchRequest.restore, quoted_paid: branchRequest.quoted_paid, operation_id: order.id })
+    await restoreBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, ids: branchRequest.restore, quoted_paid: branchRequest.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
   }
   if (states.payment_state === 'not_required') await enqueueOutbox(client, {kind:'fulfillment.enqueue',aggregate_id:order.id,dedupe_key:revisionId,payload:{ order_id: order.id, subscription_id: subscription.id, target_revision_id: revisionId }})
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), principal.actor_id, 'order.accepted', order.id, 'Customer accepted immutable quote', JSON.stringify({ quote_id: quote.id, customer_id: customer.id, target_revision_id: revisionId })])

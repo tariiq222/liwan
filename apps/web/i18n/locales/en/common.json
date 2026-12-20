@@ -480,12 +480,6 @@
       "title": "Add-ons",
       "subtitle": "Specialised apps for your work."
     },
-    "available": {
-      "title": "Available to add",
-      "subtitle": "Additional apps you can add to your subscription.",
-      "addAction": "Add to subscription",
-      "addShort": "Add"
-    },
     "figures": {
       "tasks": {
         "open": "open",
@@ -581,6 +575,13 @@
       "purchase": {
         "description": "Purchase orders, receiving and supplier purchase approvals."
       }
+    },
+    "locked": {
+      "title": "Outside your subscription",
+      "subtitle": "Applications your subscription does not include. Contact the sales team to activate them.",
+      "request": "Request it",
+      "requestLabel": "Request the application",
+      "ask": "Ask your company’s subscription manager."
     }
   }
 }

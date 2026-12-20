@@ -1,4 +1,5 @@
 import { dayBefore, riyadhDay, trialDaysRemaining } from './subscription'
+import { pageCoversBanner } from './subscriptionStanding'
 
 /**
  * The one subscription notice the shell may show. `selectNotice` is pure: the composable `useShellNotice` gathers
@@ -16,7 +17,7 @@ export interface ShellNotice {
   /** `false` cannot be dismissed; `{ hours }` hides this notice (and band) that long. */
   dismissible: false | { hours: number }
 }
-export type ShellNoticeKey = 'payment_suspended' | 'user_read_only' | 'payment_overdue' | 'trial_ending' | 'workspace_deletion' | 'cancellation_scheduled' | 'free_base_lock_pending'
+export type ShellNoticeKey = 'payment_suspended' | 'user_read_only' | 'payment_overdue' | 'trial_ending' | 'workspace_deletion' | 'cancellation_scheduled' | 'subscription_ended'
 
 /** Exactly the fields of the subscription view the rules read (declared here so this file imports no commercial contract). */
 export interface NoticeSubscription {
@@ -24,11 +25,16 @@ export interface NoticeSubscription {
   trial_ends_at: string | null
   grace_ends_at: string | null
   cancellation?: { effective_on: string } | null
-  pending_free_base_lock?: string | null
   /** The tenant's open workspace-deletion request: `confirmed` runs the withdrawal window, `due` is the final hold; `deleting` has stopped access. */
   deletion?: { state: string, due_at: string | null, hold_until: string | null } | null
-  /** A receipt the sales team recorded for an open invoice waits for finance (read by the shell only while the subscription is overdue or suspended). */
+  /** A receipt the sales team recorded for an open invoice waits for finance (read by the shell while the subscription is trialing, overdue or suspended). */
   transfer_under_review?: boolean
+  /** Whether an unpaid subscription invoice is open, read by the shell with the review (billing readers only); undefined when it could not be read. */
+  has_open_invoice?: boolean
+  /** The due day of the first invoice after a trial, when a rejected transfer moved it past the trial end. */
+  first_invoice_due_at?: string | null
+  used_period_unpaid?: boolean
+  first_invoice_void_on?: string | null
 }
 
 export interface ShellNoticeInputs {
@@ -45,6 +51,10 @@ export interface ShellNoticeInputs {
   subscription: NoticeSubscription | null
   /** Whether a dismissal of this notice is still in force. */
   isDismissed: (notice: ShellNotice) => boolean
+  /** The page is under `/subscription`: it shows the same standing in its own notice, so the banner steps aside for exactly what that notice says (`pageCoversBanner`). */
+  onSubscriptionPage?: boolean
+  /** The reader holds `tenant.delete`: the page shows them the deletion panel, with its date and the withdraw button. */
+  canDelete?: boolean
 }
 
 export const NOTICE_DISMISS_HOURS = 24
@@ -58,7 +68,8 @@ export const TRIAL_FINAL_DAYS = 1
 /** The one text every tenant place shows while a recorded transfer waits for finance. */
 const REVIEW_MESSAGE = 'subscription.bankTransfer.review.pending'
 const PAY = { labelKey: 'subscription.notice.actions.pay', to: '/subscription' }
-const CHOOSE_PLAN = { labelKey: 'subscription.notice.actions.choosePlan', to: '/subscription/change' }
+const REQUEST_ACCESS = { labelKey: 'subscription.notice.actions.requestAccess', to: '/subscription/requests/new' }
+const OPEN_SUBSCRIPTION = { labelKey: 'subscription.notice.actions.openSubscription', to: '/subscription' }
 const REVIEW_DELETION = { labelKey: 'subscription.notice.actions.reviewDeletion', to: '/subscription#delete-workspace' }
 const RESUME = { labelKey: 'subscription.notice.actions.resume', to: '/subscription' }
 const DAILY = { hours: NOTICE_DISMISS_HOURS }
@@ -96,13 +107,22 @@ function deletionNotice(deletion: NoticeSubscription['deletion']): ShellNotice |
 function candidates(input: ShellNoticeInputs): ShellNotice[] {
   const { subscription: sub, canManage, now } = input
   const list: ShellNotice[] = []
-  if (input.platformState === 'payment_suspended') {
+  if (input.platformState === 'payment_suspended' && sub?.state === 'cancelled') {
+    // An ended subscription has nothing to pay: the way back is the sales team. Odoo holds one read-only state for it and for non-payment.
+    list.push({
+      key: 'subscription_ended', severity: 'error', params: {}, dismissible: false,
+      messageKey: canManage ? 'subscription.notice.ended.manager' : 'subscription.notice.ended.member',
+      ...(canManage ? { action: REQUEST_ACCESS } : {}),
+    })
+  } else if (input.platformState === 'payment_suspended') {
     // While a recorded transfer waits for finance there is nothing to pay: the notice says so and offers no action.
     const review = input.subscription?.transfer_under_review === true
+    // With no invoice open there is nothing to pay: the notice never says "unpaid invoice, pay now" then, and sends the manager to sales.
+    const noInvoice = !review && input.subscription?.has_open_invoice === false
     list.push({
       key: 'payment_suspended', severity: 'error', params: {}, dismissible: false,
-      messageKey: review ? REVIEW_MESSAGE : canManage ? 'subscription.notice.paymentSuspended.manager' : 'subscription.notice.paymentSuspended.member',
-      ...(canManage && !review ? { action: PAY } : {}),
+      messageKey: review ? REVIEW_MESSAGE : noInvoice ? `subscription.notice.paymentSuspended.noInvoice.${canManage ? 'manager' : 'member'}` : canManage ? 'subscription.notice.paymentSuspended.manager' : 'subscription.notice.paymentSuspended.member',
+      ...(canManage && !review ? { action: noInvoice ? REQUEST_ACCESS : PAY } : {}),
     })
   }
   if (input.userReadOnly) {
@@ -120,13 +140,21 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
       })
     }
     const deletion = deletionNotice(sub.deletion)
-    if (deletion) list.push(deletion)
-    const trial = sub.state === 'trialing' ? trialDaysRemaining(sub.trial_ends_at, now) : null
+    if (deletion) {
+      // Losing all data on a date is the heavier fact: on a stopped or ended account the banner leads with it, and the page it leads to withdraws it.
+      if (sub.state === 'suspended' || sub.state === 'cancelled') list.unshift(deletion)
+      else list.push(deletion)
+    }
+    // While finance reviews a transfer of the first invoice there is nothing to warn about: the account does not become read-only on it.
+    // A rejected transfer runs the trial past its end up to the invoice's due day: that day is the one to count to, and a past end is never "today".
+    const dueLater = sub.first_invoice_due_at && sub.trial_ends_at && riyadhDay(sub.first_invoice_due_at) > riyadhDay(sub.trial_ends_at) ? sub.first_invoice_due_at : null
+    const effectiveEnd = dueLater ?? sub.trial_ends_at
+    const trial = sub.state === 'trialing' && sub.transfer_under_review !== true && effectiveEnd && riyadhDay(effectiveEnd) >= riyadhDay(now.toISOString()) ? trialDaysRemaining(effectiveEnd, now) : null
     if (trial !== null && trial <= TRIAL_NOTICE_DAYS) {
       const final = trial <= TRIAL_FINAL_DAYS
       list.push({
-        key: 'trial_ending', level: final ? 'final' : trial <= OVERDUE_FINAL_DAYS ? 'soon' : 'early', severity: final ? 'warning' : 'info', action: CHOOSE_PLAN,
-        params: { days: trial }, messageKey: 'subscription.notice.trialEnding', dismissible: final ? false : DAILY,
+        key: 'trial_ending', level: final ? 'final' : trial <= OVERDUE_FINAL_DAYS ? 'soon' : 'early', severity: final ? 'warning' : 'info', action: OPEN_SUBSCRIPTION,
+        params: { days: trial }, messageKey: dueLater ? 'subscription.notice.trialPayBy' : 'subscription.notice.trialEnding', dismissible: final ? false : DAILY,
       })
     }
     if (sub.cancellation) {
@@ -136,12 +164,6 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
         params: { date: dayBefore(sub.cancellation.effective_on) }, messageKey: 'subscription.notice.cancellationScheduled',
       })
     }
-    if (sub.pending_free_base_lock) {
-      list.push({
-        key: 'free_base_lock_pending', severity: 'info', dismissible: DAILY, params: {}, action: CHOOSE_PLAN,
-        messageKey: 'subscription.notice.freeBaseLockPending',
-      })
-    }
   }
   return list
 }
@@ -149,7 +171,9 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
 /** The single notice to show, or null. A dismissed notice steps aside for the next one in priority order. */
 export function selectNotice(input: ShellNoticeInputs): ShellNotice | null {
   if (input.commercialMode === 'non_saas') return null
-  return candidates(input).find(notice => !input.isDismissed(notice)) ?? null
+  const { subscription, onSubscriptionPage, canDelete = false } = input
+  const mutedByPage = (notice: ShellNotice) => Boolean(onSubscriptionPage && subscription && pageCoversBanner(notice.key, { sub: subscription, canDelete }))
+  return candidates(input).find(notice => !mutedByPage(notice) && !input.isDismissed(notice)) ?? null
 }
 
 const STORAGE_PREFIX = 'liwan:shell-notice:'

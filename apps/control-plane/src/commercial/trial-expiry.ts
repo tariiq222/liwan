@@ -1,53 +1,96 @@
-import { tenantRetiringSql } from './tenant-deletion-read.js'
-import type { Pool, PoolClient } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
+import type { Pool, PoolClient } from 'pg'
 import { transaction } from '../db.js'
-import { randomUUID } from 'node:crypto'
-import { claimUnderReviewSql, trialHeld, trialHeldSql } from './invoice-due.js'
-import { trialCheckoutOn, voidTrialCheckoutOn } from './trial-checkout.js'
+import { enqueueBillingNotice } from './billing-notices.js'
+import { FIRST_INVOICE_VOID_DAYS } from './first-period.js'
+import { firstInvoiceVoidSql } from './first-invoice-void.js'
+import { lockCustomerOf } from './form-payments.js'
+import { invoiceDueSql, invoiceHeldSql } from './invoice-due.js'
+import { recordSubscriptionState } from './process-log.js'
+import { clearUnpaidChange } from './orders.js'
+import { owesAtRenewal } from './quote-sources.js'
+import { buildFirstRenewalOn } from './renewals.js'
+import { endSubscriptionOn } from './subscription-end.js'
+import { deletionClockRunningSql, tenantRetiringSql } from './tenant-deletion-read.js'
 
-/** A failure for one tenant never rolls back another tenant's end. */
-export async function expireTrials(pool: Pool, input: { now: Date; subscription_id?: string }) {
-  const lapsed: string[] = [], deferred: string[] = [], failures: unknown[] = []
-  const due = (await pool.query(`SELECT s.id FROM subscriptions s
-    WHERE s.state='trialing' AND NOT s.manual_suspension AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at <= $1 AND NOT ${tenantRetiringSql('s.customer_id')} AND NOT ${trialHeldSql('s.id')}
-      AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [input.now, input.subscription_id ?? null])).rows
-  for (const { id } of due) {
-    try {
-      const ended = await transaction(pool, client => endTrialOn(client, id, { now: input.now }))
-      if (ended === 'lapsed') lapsed.push(id)
-      if (ended === 'deferred') deferred.push(id)
-    } catch (error) { failures.push(error) }
+const ACTOR = 'system:trial-expiry'
+
+/** Runs `step` for each subscription in its own transaction; a failure for one never rolls back or stops another's. */
+export async function eachSubscription(pool: Pool, ids: string[], step: (client: PoolClient, id: string) => Promise<boolean>) {
+  const done: string[] = [], failures: unknown[] = []
+  for (const id of ids) {
+    try { if (await transaction(pool, client => step(client, id))) done.push(id) }
+    catch (error) { failures.push(error) }
   }
   if (failures.length) throw failures[0]
-  return { lapsed, deferred }
+  return done
 }
 
-/** Atomically record one due trial's end. An early end retains the original paid-through dates. */
-export async function endTrialOn(client: PoolClient, id: string, input: { now: Date; early?: boolean }) {
-  const row = (await client.query(`SELECT s.*,t.post_trial_supported,t.excess_supported FROM subscriptions s
-    LEFT JOIN tenants t ON t.id=s.tenant_id WHERE s.id=$1 AND s.state='trialing' AND NOT s.manual_suspension
-    AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at IS NOT NULL AND ($3 OR s.trial_ends_at <= $2)
-    FOR UPDATE OF s SKIP LOCKED`, [id, input.now, Boolean(input.early)])).rows[0]
-  if (!row) return null
-  // Read after the lock: a transfer recorded while this run waited already holds the trial open.
-  if (await trialHeld(client, id)) return 'under_review' as const
-  // On its day the trial ends even when a transfer recorded after a rejection still waits; nobody ends it before that day.
-  if (input.early && (await client.query(`SELECT 1 FROM invoices i WHERE i.subscription_id=$1 AND ${claimUnderReviewSql('i.id')}`, [id])).rowCount) return 'under_review' as const
-  if (row.post_trial_supported !== true || row.excess_supported !== true) return 'deferred' as const
-  const cutoff = new Date(Math.min(input.now.getTime(), new Date(row.trial_ends_at).getTime()))
-  const start = riyadhDate(cutoff)
-  const checkout = await trialCheckoutOn(client, id)
-  if (checkout) await voidTrialCheckoutOn(client, checkout)
-  await client.query(`UPDATE subscriptions SET state='active',trial_ends_at=NULL,renewal_at=$2::date,grace_ends_at=NULL,
-    billing_blocked_at=NULL,revision=revision+1 WHERE id=$1`, [id, start])
-  const recorded = await client.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,next_attempt_at)
-    VALUES($1,$2,$3,$4,$5,'trial_end',$4)
-    ON CONFLICT(subscription_id) DO UPDATE SET pre_lock_revision_id=EXCLUDED.pre_lock_revision_id,period_start=EXCLUDED.period_start,
-      armed_at=EXCLUDED.armed_at,trial_ended_at=EXCLUDED.trial_ended_at,next_attempt_at=EXCLUDED.next_attempt_at,kept=NULL,cause='trial_end',
-      customer_retry_at=NULL,state='pending',order_id=NULL,attempts=0,reason=NULL WHERE free_base_locks.state='superseded' RETURNING subscription_id`, [id, row.applied_revision_id, start, input.now, cutoff])
-  if (!recorded.rowCount) throw Error('free_base_lock_conflict')
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
-    [randomUUID(), 'system:trial-expiry', 'trial.lapsed', id, 'Trial ended', JSON.stringify({ pre_lock_revision_id: row.applied_revision_id })])
-  return 'lapsed' as const
+/** Ends every trial whose end has passed. A paid one is active already; a vendor suspension does not stop the clock. */
+export async function expireTrials(pool: Pool, input: { now: Date; subscription_id?: string }) {
+  const due = (await pool.query(`SELECT s.id FROM subscriptions s WHERE s.state='trialing' AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at <= $1
+    AND NOT ${tenantRetiringSql('s.customer_id')} AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [input.now, input.subscription_id ?? null])).rows
+  return { ended: await eachSubscription(pool, due.map(row => row.id), (client, id) => endTrialOn(client, id, input.now)) }
+}
+
+/**
+ * One trial at its end. With its invoice unpaid the account goes read-only with export and keeps everything it had; while finance reviews the transfer, or
+ * until the later date a rejection gave, the trial runs on. A configuration that costs nothing becomes active.
+ */
+async function endTrialOn(client: PoolClient, id: string, now: Date): Promise<boolean> {
+  if (!await lockCustomerOf(client, id, { skip: true })) return false
+  const sub = (await client.query(`SELECT * FROM subscriptions WHERE id=$1 AND state='trialing' AND applied_revision_id IS NOT NULL AND trial_ends_at <= $2 FOR UPDATE SKIP LOCKED`, [id, now])).rows[0]
+  if (!sub) return false
+  // Read after the lock: a transfer recorded or rejected while this run waited is already there.
+  const invoice = (await client.query(`SELECT i.id,${invoiceDueSql('i')} AS due_at,${invoiceHeldSql('i.id')} AS held FROM invoices i JOIN renewals r ON r.invoice_id=i.id
+    WHERE i.subscription_id=$1 AND i.status='issued' AND r.status<>'superseded'`, [id])).rows[0]
+  if (!invoice) return endWithoutInvoice(client, sub, now)
+  if (invoice.held || invoice.due_at > now) return false
+  await stopUnpaid(client, sub, invoice.id)
+  await client.query("UPDATE renewals SET status='suspended' WHERE invoice_id=$1", [invoice.id])
+  const on = riyadhDate(new Date(invoice.due_at))
+  await enqueueBillingNotice(client, `suspended:${id}:${on}`, { type: 'suspended', subscription_id: id, invoice_id: invoice.id, grace_ends_on: on })
+  return true
+}
+
+async function stopUnpaid(client: PoolClient, sub: Record<string, any>, invoice_id?: string) {
+  await client.query("UPDATE subscriptions SET state='suspended',grace_ends_at=NULL,revision=revision+1 WHERE id=$1", [sub.id])
+  await recordSubscriptionState(client, { actor: ACTOR, subscription: sub, to: 'suspended', reason: 'payment_overdue', invoice_id })
+}
+
+/**
+ * The end of a trial with no invoice. One that owes nothing activates with its renewal, and an order left unpaid makes way. A customer deleting its
+ * workspace gets no invoice and is stopped without one; withdrawing the deletion brings it. Any other waits for its invoice, so nobody else is stopped
+ * with nothing to pay: the trial runs on and the vendor sees it.
+ */
+async function endWithoutInvoice(client: PoolClient, sub: Record<string, any>, now: Date): Promise<boolean> {
+  const { pricing, deleting } = (await client.query(`SELECT snapshot->'pricing' AS pricing,${deletionClockRunningSql('$2')} AS deleting FROM subscription_revisions WHERE id=$1`, [sub.applied_revision_id, sub.customer_id])).rows[0]
+  if (owesAtRenewal(pricing)) {
+    if (deleting) await stopUnpaid(client, sub)
+    return deleting
+  }
+  if (!await clearUnpaidChange(client, sub, now)) return false
+  const current = (await client.query('SELECT * FROM subscriptions WHERE id=$1', [sub.id])).rows[0]
+  const renewal = await buildFirstRenewalOn(client, current, now)
+  return Boolean(renewal && !renewal.invoice)
+}
+
+/**
+ * The first invoice after a trial, unpaid 30 days after it fell due: it is voided and the subscription ends. It waits while money may
+ * still come for any invoice of the customer (finance reviews a transfer, the customer says it transferred, a payment is open) and while the vendor holds the account.
+ * Money owed for what was already used is not wiped, so a subscription that owes it stays payable.
+ */
+export async function voidUnpaidFirstInvoices(pool: Pool, { now }: { now: Date }) {
+  const due = `SELECT s.*,v.id AS invoice_id FROM subscriptions s CROSS JOIN LATERAL (${firstInvoiceVoidSql('s')}) v WHERE v.void_at <= $1`
+  const ids = (await pool.query(`SELECT d.id FROM (${due}) d ORDER BY d.id`, [now])).rows.map(row => row.id)
+  return eachSubscription(pool, ids, async (client, id) => {
+    if (!await lockCustomerOf(client, id, { skip: true })) return false
+    // The order too: opening a payment takes it, so one opened meanwhile is seen here or finds the order cancelled.
+    if (!(await client.query('SELECT 1 FROM subscriptions WHERE id=$1 FOR UPDATE SKIP LOCKED', [id])).rowCount) return false
+    await client.query("SELECT o.id FROM orders o JOIN invoices i ON i.order_id=o.id WHERE o.subscription_id=$1 AND i.status='issued' ORDER BY o.id FOR UPDATE OF o", [id])
+    const sub = (await client.query(`SELECT d.* FROM (${due}) d WHERE d.id=$2`, [now, id])).rows[0]
+    if (!sub) return false
+    await endSubscriptionOn(client, sub, { cause: 'first_invoice_unpaid', by: 'system', actor: ACTOR, reason: `First invoice unpaid ${FIRST_INVOICE_VOID_DAYS} days after it fell due`, now, metadata: { invoice_id: sub.invoice_id } })
+    return true
+  })
 }

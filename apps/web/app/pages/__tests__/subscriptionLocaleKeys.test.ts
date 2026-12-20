@@ -21,10 +21,10 @@ const locales = {
 }
 const FILES = [
   'app/pages/subscription/invoices/[id].vue',
-  'app/pages/subscription/index.vue',
-  'app/pages/subscription/change.vue',
+  'app/components/subscription/Overview.vue',
+  'app/components/subscription/StandingNotice.vue',
+  'app/pages/subscription/requests/new.vue',
   'app/pages/subscription/status.vue',
-  'app/pages/subscription/activate.vue',
   'app/pages/subscription/pay/[order].vue',
   'app/components/subscription/PaymentForm.vue',
   'app/components/subscription/PaymentMethodPanel.vue',
@@ -32,7 +32,6 @@ const FILES = [
   'app/pages/subscription/branches.vue',
   'app/pages/subscription/branches/new.vue',
   'app/components/subscription/UsagePanel.vue',
-  'app/components/subscription/TrialEndPanel.vue',
   'app/components/subscription/BranchSummary.vue',
 ]
 const literalKeys = (path: string) => [...read(path).matchAll(/\bt\('([a-zA-Z][\w.]*)'/g)].map(match => match[1]!)
@@ -46,6 +45,21 @@ describe('subscription translations resolve', () => {
       expect(missing, `missing in ${file}`).toEqual([])
     })
   }
+
+  it('says what happens next in the pages that ask the sales team, never what is not shown', () => {
+    const strings = (name: 'ar' | 'en') => {
+      const subscription = JSON.parse(read(`i18n/locales/${name}/subscription.json`)).subscription
+      const setup = JSON.parse(read(`i18n/locales/${name}/setup.json`)).setup
+      const launcher = JSON.parse(read(`i18n/locales/${name}/common.json`)).launcher
+      return [subscription.request, subscription.locked, setup.apps, setup.steps.apps, setup.steps.capacity, setup.capacity, launcher.locked].flatMap(group => Object.values(flatMapValues(group)))
+    }
+    const flatMapValues = (value: unknown, prefix = ''): Record<string, string> => Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .flatMap(([key, child]) => (typeof child === 'string' ? [[`${prefix}${key}`, child]] : Object.entries(flatMapValues(child, `${prefix}${key}.`)))))
+    for (const text of strings('ar')) expect(text, text).not.toMatch(/لا يظهر|لا تظهر|لا يُحتسب|ولا يُحتسب|يُرتَّب|تُرتَّب/)
+    for (const text of strings('en')) expect(text, text).not.toMatch(/no price|not priced|is not shown|are not shown|no amount|arranged with the sales/i)
+    expect(JSON.parse(read('i18n/locales/ar/subscription.json')).subscription.request.next).toBe('يتواصل معك فريق المبيعات للاتفاق على التفاصيل والسعر.')
+    expect(JSON.parse(read('i18n/locales/ar/setup.json')).setup.steps.apps.purpose).toContain('تواصل مع فريق المبيعات لتفعيله')
+  })
 
   it('the bank-transfer copy control uses its own keys, not a namespace that does not exist', () => {
     const page = read('app/pages/subscription/invoices/[id].vue')
@@ -65,12 +79,11 @@ describe('subscription translations resolve', () => {
     }
   })
 
-  it('has the keys the dynamic lookups build (state, pay kind, cadence, settled details, refusals)', () => {
-    const keys = ['subscription.state.freeBase', 'subscription.summary.subscribeNow', 'subscription.pay.kinds.first_payment', 'subscription.pay.period', 'subscription.pay.periodRange',
-      'subscription.pay.trialPaidStarts', 'subscription.trialEnd.details.settledConverted', 'subscription.trialEnd.cadence.month', 'subscription.trialEnd.cadence.year', 'subscription.cadence.month', 'subscription.cadence.year',
+  it('has the keys the dynamic lookups build (state, pay kind, cadence, refusals)', () => {
+    const keys = ['subscription.summary.subscribeNow', 'subscription.pay.kinds.first_payment', 'subscription.pay.period', 'subscription.pay.periodRange',
+      'subscription.pay.firstPaidStarts', 'subscription.cadence.month', 'subscription.cadence.year',
       'subscription.change.usageUnavailable', 'subscription.change.downgradeBelowUsage']
     for (const key of keys) { expect(locales.ar.has(key), `ar ${key}`).toBe(true); expect(locales.en.has(key), `en ${key}`).toBe(true) }
-    expect(locales.ar.has('subscription.trialEnd.noInvoiceShown')).toBe(false)
   })
 
   it('cadence reads correctly for every count 1 to 12 in Arabic and English', async () => {
@@ -79,18 +92,8 @@ describe('subscription translations resolve', () => {
     const messages = { ar: JSON.parse(read('i18n/locales/ar/subscription.json')), en: JSON.parse(read('i18n/locales/en/subscription.json')) }
     const i18n = createI18n({ legacy: false, locale: 'ar', fallbackLocale: 'en', messages, pluralRules }) as unknown as { global: { t: (key: string, params: Record<string, unknown>) => string; locale: { value: string } } }
     const t = i18n.global.t
-    const ar = (unit: string, count: number) => t(`subscription.trialEnd.cadence.${unit}`, { count })
-    expect(ar('month', 1)).toBe('شهريًا'); expect(ar('month', 2)).toBe('كل شهرين'); expect(ar('month', 3)).toBe('كل 3 أشهر'); expect(ar('month', 10)).toBe('كل 10 أشهر')
-    expect(ar('month', 11)).toBe('كل 11 شهرًا'); expect(ar('month', 12)).toBe('كل 12 شهرًا'); expect(ar('year', 2)).toBe('كل سنتين')
     expect(t('subscription.cadence.month', { count: 1 })).toBe('شهري'); expect(t('subscription.cadence.year', { count: 3 })).toBe('كل 3 سنوات')
     i18n.global.locale.value = 'en'
     expect(t('subscription.cadence.month', { count: 1 })).toBe('Monthly'); expect(t('subscription.cadence.month', { count: 3 })).toBe('Every 3 months')
-  })
-
-  it('the settled trial text is past tense: it ended, data is kept, apps are read-only now', () => {
-    const ar = JSON.parse(read('i18n/locales/ar/subscription.json')).subscription.trialEnd
-    expect(ar.details.settled).not.toContain('ستصبح')
-    expect(ar.details.settled).toContain('انتهت'); expect(ar.details.settled).toContain('أصبحت للقراءة فقط')
-    expect(ar.states.settled).not.toContain('اكتمل الانتقال')
   })
 })

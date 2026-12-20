@@ -1,4 +1,3 @@
-import { isTrialCheckout, isTrialCheckoutPayable, markTrialCheckoutPaidOn, revertTrialCheckoutOn, voidTrialCheckoutOn } from './trial-checkout.js'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
@@ -11,11 +10,12 @@ import { recordWebhookVerification } from './payment-webhook-verification.js'
 import { enqueueOutbox } from './outbox.js'
 import { SAVED_CARD_MISSING_MINUTES } from './notice-timings.js'
 import { enqueueBillingNotice } from './billing-notices.js'
-import { markTopupRefunded, pushAiEntitlement, recordPaidTopup } from './ai-ledger.js'
+import { markTopupRefunded, queueAiPush, recordPaidTopup } from './ai-ledger.js'
+import { isTopupOrder } from './topup-order.js'
 import { recordFulfillmentFailure } from './settlements.js'
 import { AI_BALANCE_LIMIT_EXCEEDED, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import type { ReturnOrigin } from './return-origin.js'
-import { onRenewalPaid, resumePaidSubscription } from './renewals.js'
+import { endDunning, onRenewalPaid } from './renewals.js'
 import { failSavedCardAttempt } from './saved-card-failure.js'
 import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { isPaidFirstOrder, requireReachableManager } from './orders.js'
@@ -87,13 +87,6 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     await noticeRefund(client, order, attempt, event)
     return 'accepted'
   }
-  const trialCheckout = isTrialCheckout(order)
-  if (trialCheckout && event.status === 'succeeded' && !order.cancelled && order.payment_state === 'awaiting_payment'
-    && !await isTrialCheckoutPayable(client, order, now, new Date(attempt.created_at))) {
-    await voidTrialCheckoutOn(client, order)
-    order.cancelled = true
-    order.automatic_refund = true
-  }
   const type = event.status === 'succeeded' ? 'payment_succeeded' : event.status === 'refunded' ? 'payment_refunded' : 'payment_pending'
   const next = nextOrderState(order as OrderStateInput, { type })
   if (next.ignored) {
@@ -137,53 +130,47 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
         // The refusal is permanent: recovery must release the order and queue the provider refund, never retry it into a delivery without the top-up.
         await scheduleFulfillmentRecovery(client, order, AI_BALANCE_LIMIT_EXCEEDED)
       } else {
-        if (order.replaces_order_id) await resumePaidSubscription(client, order.subscription_id)
         if (delivered) {
-          if (topup === 'recorded') await pushAiEntitlement(client, order.customer_id)
+          if (topup === 'recorded') await queueAiPush(client, order.customer_id, `paid:${order.id}`)
         } else await enqueueOutbox(client, { kind: 'fulfillment.enqueue', aggregate_id: order.id, dedupe_key: order.target_revision_id,
           payload: { order_id: order.id, subscription_id: order.subscription_id, target_revision_id: order.target_revision_id } })
-        if (trialCheckout) await markTrialCheckoutPaidOn(client, order, now, { actor: 'system:payment', reason: 'First paid period confirmed' })
-        if (order.kind === 'renewal') await onRenewalPaid(client, order.id)
         // A subscription invoice is acknowledged; an AI top-up has its own receipt in the ledger and gets no billing notice.
         if (topup === 'none') await enqueueBillingNotice(client, `payment_received:${attempt.invoice_id}`, { type: 'payment_received', subscription_id: order.subscription_id,
           invoice_id: attempt.invoice_id, amount: { minor: Number(attempt.amount_minor), currency: attempt.currency, exponent: attempt.exponent } })
       }
+      if (order.kind === 'renewal') await onRenewalPaid(client, order.id, now)
+      else if (!isTopupOrder(order)) await endDunning(client, order.subscription_id, { now, actor: 'system:billing', reason: 'payment_received', invoice_id: attempt.invoice_id })
     }
   } else if (event.status === 'refunded') {
     // A refund or chargeback of a top-up order takes the balance back, whole: a provider refund is not reported per purchase.
     await markTopupRefunded(client, order.id, 'system', 'payment refunded at the provider')
-    if (trialCheckout && await revertTrialCheckoutOn(client, order, 'First period refunded before delivery; the trial runs to its deadline')) order.cancelled = true
     await flagProviderRefundForCredit(client, order, attempt, event)
     await noticeRefund(client, order, attempt, event)
   }
   return 'accepted'
 }
 
-/** Whether the order collects the money of one the customer still has, so there is nothing left to deliver. Paying for a purchase the trial's end dropped buys it again, or is credited back. */
+/** Whether paying the order leaves nothing to fulfil: it collects the money of one the customer still has, or it is a top-up. */
 const alreadyDelivered = async (client: PoolClient, order: any): Promise<boolean> =>
-  Boolean(order.replaces_order_id) && (await client.query(`SELECT 1 FROM orders o WHERE o.id=$1 AND ${replacesHeldSql('o')}`, [order.id])).rowCount === 1
+  isTopupOrder(order) || Boolean(order.replaces_order_id) && (await client.query(`SELECT 1 FROM orders o WHERE o.id=$1 AND ${replacesHeldSql('o')}`, [order.id])).rowCount === 1
 
 /**
  * Tells the customer a refund of the payment that paid their order was recorded: one notice per cumulative refunded figure, like the operator's
- * credit note. A refund with no figure sends nothing (the operator path still queues it). A trial checkout of a subscription that is trialing again
- * says the trial goes on, whichever refund of it this is.
+ * credit note. A refund with no figure sends nothing (the operator path still queues it).
  */
 async function noticeRefund(client: PoolClient, order: any, attempt: any, event: ProviderEvent) {
   const refunded = refundedAmount(event)
   if (!refunded) return
-  const trialing = isTrialCheckout(order) && (await client.query("SELECT 1 FROM subscriptions WHERE id=$1 AND state='trialing'", [order.subscription_id])).rowCount === 1
   await enqueueBillingNotice(client, `payment_refunded:${attempt.id}:${refunded.minor}`, { type: 'payment_refunded', subscription_id: order.subscription_id,
-    invoice_id: attempt.invoice_id, amount: refunded, ...(trialing ? { trial_reverted: true } : {}) })
+    invoice_id: attempt.invoice_id, amount: refunded })
 }
 
 /**
- * The provider refunded the payment of a paid invoice (an order already applied, or a trial checkout refunded before
- * delivery): the money is gone, so the invoice is flagged for crediting. One outbox row per distinct cumulative refunded figure (a replay of the same state adds nothing, a further
+ * The provider refunded the payment of a paid invoice whose order is applied: the money is gone, so the invoice is flagged for crediting. One outbox row per distinct cumulative refunded figure (a replay of the same state adds nothing, a further
  * partial refund adds one); the refund worker turns it into a pending credit note for the new part.
  */
 async function flagProviderRefundForCredit(client: PoolClient, order: any, attempt: any, event: ProviderEvent) {
-  // A trial checkout refunded before delivery was cancelled by its revert: its paid invoice is credited the same way.
-  if (order.fulfillment_state !== 'applied' && !(isTrialCheckout(order) && order.cancelled)) return
+  if (order.fulfillment_state !== 'applied') return
   const refunded = refundedAmount(event)
   const reason = 'Payment refunded by the provider — manual review'
   // A refund the provider gave no figure for is still queued, so the refund worker rejects it visibly (`refund_amount_missing`).
@@ -415,9 +402,6 @@ function reserveAttempt(pool: Pool, input: AttemptInput, attemptId: string, spec
     if (!order) throw new CommercialHttpError('not_found', 404)
     if (order.payment_state !== 'awaiting_payment' || order.cancelled) throw new CommercialHttpError('payment_not_awaiting', 409)
     await assertNotUnderReview(client, { order_id: order.id })
-    if (isTrialCheckout(order) && !await isTrialCheckoutPayable(client, order, input.now ?? new Date()))
-      throw new CommercialHttpError('trial_checkout_expired', 409)
-
     // A4/A7: never open a charge for a paid first order whose workspace could never invite anyone — the same predicate
     // fulfilment uses, with the subscription it will fulfil.
     if (isPaidFirstOrder({ kind: order.kind }, Number(order.due_now_minor), order.expected_applied_revision_id)) {

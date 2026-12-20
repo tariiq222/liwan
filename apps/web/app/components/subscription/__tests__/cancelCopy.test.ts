@@ -6,7 +6,7 @@ import { dayBefore, refusalKey } from '../../../utils/subscription'
 const root = resolve(import.meta.dirname, '../../../..')
 const locale = (lang: 'ar' | 'en') => JSON.parse(readFileSync(resolve(root, `i18n/locales/${lang}/subscription.json`), 'utf8')).subscription
 const lookup = (tree: any, key: string) => key.split('.').reduce((node, part) => node?.[part], tree)
-const REFUSALS = ['nothing_to_cancel', 'subscription_past_due', 'lock_pending', 'subscription_suspended', 'subscription_change_pending', 'cancel_trial_unsupported', 'cancel_already_effective', 'subscription_cancelling']
+const REFUSALS = ['nothing_to_cancel', 'subscription_past_due', 'subscription_suspended', 'subscription_change_pending', 'cancel_trial_unsupported', 'cancel_already_effective', 'subscription_cancelling', 'subscription_cancelled', 'used_period_unpaid', 'trial_ending']
 
 describe('cancellation refusal copy', () => {
   it('has an Arabic and an English sentence for every refusal the control plane answers', () => {

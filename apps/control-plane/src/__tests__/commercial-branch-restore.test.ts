@@ -6,7 +6,7 @@ import type { Principal } from '@liwan/commercial-contracts'
 import { setup, client, money, monthly, url } from './commercial-helpers.js'
 import { acceptQuote, cancelOrder } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { customerHttp } from '../commercial/customer-http.js'
+import { createBranchQuote, customerHttp } from '../commercial/customer-http.js'
 import { applyReceipt, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { listBranches } from '../commercial/branches.js'
@@ -45,11 +45,14 @@ suite('restoring an archived branch is a priced order, end to end', () => {
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id) VALUES($1,$2,$3,'HQ','hq','included','active',10)", [randomUUID(), order.subscription_id, tenant])
     await pool.query("UPDATE commercial_branches SET state='active',odoo_company_id=11 WHERE subscription_id=$1 AND name='Branch 1'", [order.subscription_id])
     await pool.query("UPDATE commercial_branches SET odoo_company_id=12 WHERE subscription_id=$1 AND name='Branch 2'", [order.subscription_id])
-    const principal = { actor_id: '7', kind: 'customer', customer_id: customer, tenant_id: tenant, capabilities: ['subscription.manage', 'branches.manage'] } as unknown as Principal
-    // Archive 'Branch 2' the real way (a branch_archive order, no money due), so the applied snapshot counts one extra branch.
-    const base = { tenant }
+    // A paid branch change is placed by sales now (a customer places only what its configuration covers), for this one customer.
+    const principal = { actor_id: '7', kind: 'vendor', customer_id: customer, tenant_id: tenant, capabilities: ['vendor.subscriptions.manage'] } as unknown as Principal
+    // Sales archives 'Branch 2' and sets the purchased number to one on the change page (a branch_archive order, no money due): archiving alone never
+    // lowers the purchased number, so the quote names the lower number itself. The applied snapshot then counts one extra branch.
     const toArchive = (await listBranches(pool, order.subscription_id)).items.find(b => b.name === 'Branch 2')!
-    const archiveQuote = (await route(base, '/v1/customer/branch-quotes', { archive: [toArchive.id] })).data
+    const revision = (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0].revision
+    const archiveQuote = await createQuoteForCustomer(pool, { customer_id: customer, branchArchiveIds: [toArchive.id], request: { kind: 'change', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 1, requested_users: 1, requested_storage_mb: 0, expected_subscription_revision: revision } })
+    await pool.query('INSERT INTO branch_quote_requests(quote_id,subscription_id,adds,archive,restore,quoted_paid) VALUES($1,$2,$3,$4,$5,0)', [archiveQuote.id, order.subscription_id, '[]', JSON.stringify([toArchive.id]), '[]'])
     const archiveOrder = (await acceptQuote(pool, { quote_id: archiveQuote.id, expected_subscription_revision: archiveQuote.expected_subscription_revision, idempotency_key: randomUUID() }, principal)).order
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [archiveOrder.id])
     await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE id=$1", [order.subscription_id])
@@ -57,6 +60,8 @@ suite('restoring an archived branch is a priced order, end to end', () => {
     const branches = (await listBranches(pool, order.subscription_id)).items
     return { tenant, customer, subscription: order.subscription_id as string, active: branches.find(b => b.name === 'Branch 1')!, archived: branches.find(b => b.name === 'Branch 2')!, principal }
   }
+  /** The vendor route's quote of a branch change for one customer (the customer's own route quotes only what its configuration covers). */
+  const branchQuote = async (s: { customer: string }, body: unknown) => ({ status: 201, data: await createBranchQuote(pool, s.customer, JSON.stringify(body)) })
   /** The signed customer route, as the web server calls it. */
   async function route(s: { tenant: string }, path: string, body: unknown, capabilities = ['branches.manage']) {
     const raw = JSON.stringify(body)
@@ -64,23 +69,27 @@ suite('restoring an archived branch is a priced order, end to end', () => {
     const signed = signServiceRequest({ method: 'POST', path, body: `liwan-principal:${header}\n${raw}`, actor: 7, issuer: 'restore-customer', key: 'customer-test-key-'.repeat(4) })
     return await customerHttp(pool, config, { method: 'POST', path, raw, headers: { ...signed, 'x-liwan-principal': header, 'content-type': 'application/json' } as never }) as { status: number; data: any }
   }
-  const quoteRestore = async (s: Awaited<ReturnType<typeof scenario>>, ids: string[]) => route(s, '/v1/customer/branch-quotes', { restore: ids })
+  const quoteRestore = async (s: Awaited<ReturnType<typeof scenario>>, ids: string[]) => branchQuote(s, { restore: ids })
 
-  it('quotes a restore through the customer route: a paid slot again, and only for a branches manager', async () => {
+  it('quotes a restore for the vendor route: a paid slot again, which the customer route refuses', async () => {
     const s = await scenario()
     const quoted = await quoteRestore(s, [s.archived.id])
     expect(quoted.status).toBe(201)
     expect(quoted.data.requested_extra_branches).toBe(2)
     expect(quoted.data.due_now.minor).toBeGreaterThan(0)
     expect((await pool.query('SELECT adds,archive,restore,quoted_paid FROM branch_quote_requests WHERE quote_id=$1', [quoted.data.id])).rows[0]).toEqual({ adds: [], archive: [], restore: [s.archived.id], quoted_paid: 1 })
+    // The customer's own route quotes only what its configuration covers (commercial-branch-covered.test.ts): a paid restore is sales'.
+    await expect(route(s, '/v1/customer/branch-quotes', { restore: [s.archived.id] })).rejects.toMatchObject({ status: 403, code: 'self_change_disabled' })
     await expect(route(s, '/v1/customer/branch-quotes', { restore: [s.archived.id] }, ['subscription.manage'])).rejects.toMatchObject({ status: 403 })
+    // The priced preview has no customer route at all.
+    await expect(route(s, '/v1/customer/preview', {}, ['subscription.read', 'subscription.manage'])).rejects.toMatchObject({ status: 404 })
   })
 
-  it('refuses at the route: an active branch, an unknown one, a mixed request, a taken name, and the extra-branch limit', async () => {
+  it('refuses an active branch, an unknown one, a mixed request, a taken name, and the extra-branch limit', async () => {
     const s = await scenario()
     await expect(quoteRestore(s, [s.active.id])).rejects.toMatchObject({ status: 409, code: 'branch_not_archived' })
     await expect(quoteRestore(s, [randomUUID()])).rejects.toMatchObject({ status: 404, code: 'branch_not_found' })
-    await expect(route(s, '/v1/customer/branch-quotes', { restore: [s.archived.id], add: [{ name: 'Other' }] })).rejects.toMatchObject({ status: 422, code: 'mixed_branch_change_unsupported' })
+    await expect(branchQuote(s, { restore: [s.archived.id], add: [{ name: 'Other' }] })).rejects.toMatchObject({ status: 422, code: 'mixed_branch_change_unsupported' })
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state) VALUES($1,$2,$3,'branch 2','extra','paid','active')", [randomUUID(), s.subscription, s.tenant])
     await expect(quoteRestore(s, [s.archived.id])).rejects.toMatchObject({ status: 409, code: 'branch_name_taken' })
     // The plan allows two extra branches: with both slots taken by active branches a restore goes over the limit.

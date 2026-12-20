@@ -33,7 +33,7 @@
 | التحويل البنكي كطريقة دفع يثبتها البائع | **مدموج في `main`.** منفذ في العقود ولوحة التحكم (`apps/control-plane/src/commercial/bank-transfer.ts`، `packages/commercial-contracts/src/commercial/billing.ts`). |
 | تسجيل ذاتي بصفحة تسجيل ورمز SMS وتجربة 14 يومًا وتجهيز تلقائي | **مدموج في `main` ومطفأ افتراضيًا خلف `LIWAN_PUBLIC_SIGNUP`.** منفذ مع Authentica وTurnstile (`apps/control-plane/src/signup/`، `deploy/stack/compose.yml`). |
 | عميل ينشئه البائع يبدأ مدفوعًا لا على تجربة | **مدموج في `main`.** أُزيل `trial_required_first` ويُسمح بالطلب المدفوع الأول بوجود مدير قابل للدعوة (`apps/control-plane/src/commercial/orders.ts`). |
-| بقاء الشركة على القاعدة المجانية بعد انتهاء التجربة أو الإلغاء | **مدموج في `main`.** منفذ عبر `free_base_locks` وقفل التطبيقات المدفوعة دون تعليق الدخول (`apps/control-plane/src/commercial/trial-expiry.ts`). |
+| ما يحدث للشركة بعد انتهاء التجربة دون دفع أو بعد انتهاء الاشتراك | **أُزيلت القاعدة المجانية على الفرع `cp-trial-endings`، ولم يُدمج بعد.** تصير المساحة للقراءة والتصدير مع بقاء بياناتها (`apps/control-plane/src/commercial/trial-expiry.ts`، `apps/control-plane/src/commercial/subscription-end.ts`). |
 | فاتورة البائع بلا ضريبة ولا صياغة ZATCA | **مدموج في `main`.** السياسة النشطة بلا ضريبة و`official_tax_invoice: false` دائمًا (`packages/commercial-contracts/src/commercial/billing.ts`). |
 | RPO ساعة وRTO أربع ساعات | **غير مقيس حيًا.** التمرين المسجل على جهاز مطور بلا حمل وعلى filestore محلي، وليس على حاوية OCI (`AC-14`). |
 | استعادة عبر الدعم بالتحويل إلى هوية جديدة، وإسقاط القديمة بعد 90 يومًا | **قرار مالك 2026-11-07، غير منفذ.** لا نقل لاسم المضيف ولا إسقاط قاعدة في الكود؛ الاستعادة تنشر في سجل منفصل (`*.restore.*`). |

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { canonicalPayRedirect, CARD_CONSENT_KEY, type CardFormSession, clearPaymentStarted, markPaymentStarted, payRefusal, paymentWasStarted } from '@/utils/cardPayment'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { formatSubscriptionMoney, invoiceUnderReview, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode } from '@/utils/subscription'
+import { formatSubscriptionMoney, invoiceUnderReview, isFirstInvoice, orderOutcome, payKindKey, refusalCode } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t, locale } = useI18n(); const toast = useToast(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 const canPay = computed(() => can('subscription.manage'))
 // A branch session reads the order but buys nothing: the purchase is the root company's alone (owner decision 2026-11-29).
@@ -15,25 +15,24 @@ const { data: loaded, error, pending, refresh } = await useAsyncData(() => `subs
   const order = await api.order(orderId.value).catch((cause: any) => { if ((cause?.statusCode ?? cause?.status) === 404) return null; throw cause })
   // Only an order that can still be paid needs the amount and the trial note. Any other order leaves for its status
   // page, which reads what it needs itself: a failed read here must not hold that redirect on an error never shown.
-  if (!order || orderOutcome(order) !== 'awaiting_payment') return { order, invoice: null, subscriptionState: null, underReview: false }
+  if (!order || orderOutcome(order) !== 'awaiting_payment') return { order, invoice: null, subscription: null, underReview: false }
   // The amount, the period and the trial note come from these two reads: a failed one shows the page's error with
   // a retry instead of a payment for a guess. The order itself was readable, so a refusal here (403, 404) is not
   // "this page is forbidden" or "not found": it is raised without its status and the page offers the reload.
   const detail = <T>(read: Promise<T>) => read.catch((cause: unknown) => { throw new Error('subscription_pay_details_unavailable', { cause }) })
   const invoices = can('billing.read') ? (await detail(api.invoices())).items : []
-  // Only the state is read: it says whether this is the trial checkout.
+  // The trial end says whether this is the first invoice after a trial.
   const subscription = await detail(api.subscription())
   const invoice = invoices.find(item => item.order_id === orderId.value && item.status === 'issued') ?? null
   // A receipt the sales team recorded waits for finance: the card is not offered meanwhile. The transfer details are optional here (no bank account is a normal answer), so a failed read only means "not known".
   const underReview = invoice ? await invoiceUnderReview(id => api.bankTransfer(id), invoice.id) : false
-  return { order, invoice, subscriptionState: subscription.state ?? null, underReview }
+  return { order, invoice, subscription: { state: subscription.state ?? null, trial_ends_at: subscription.trial_ends_at ?? null }, underReview }
 }, { immediate: allowed.value, watch: [orderId] })
 const order = computed(() => loaded.value?.order ?? null)
 const invoice = computed(() => loaded.value?.invoice ?? null)
-// The first payment of a trial checkout ends the trial at once and starts the paid period that day.
-const trialCheckout = computed(() => loaded.value?.subscriptionState === 'trialing' && order.value?.kind === 'renewal')
-// A trial checkout is payable only on the Riyadh day it was opened: say so on load instead of after the click.
-const staleCheckout = computed(() => trialCheckout.value && isStaleTrialCheckout(loaded.value?.subscriptionState, order.value?.created_at))
+// The first invoice after a trial: paid early, it starts the paid period when the trial ends; the trial days are never billed.
+const firstInvoice = computed(() => order.value?.kind === 'renewal' && isFirstInvoice(loaded.value?.subscription ?? null, invoice.value))
+const trialPaidEarly = computed(() => firstInvoice.value && loaded.value?.subscription?.state === 'trialing')
 const outcome = computed(() => (order.value ? orderOutcome(order.value) : null))
 const payable = computed(() => outcome.value === 'awaiting_payment')
 // A paid, activating or refunded order has nothing to pay: its status page says what happened.
@@ -63,11 +62,6 @@ async function openForm(saving: boolean): Promise<void> {
     markPaymentStarted(window.sessionStorage, orderId.value)
     phase.value = 'form'
   } catch (cause) {
-    if (refusalCode(cause) === 'trial_checkout_expired') {
-      toast.add({ title: t('subscription.pay.checkoutExpired.title'), description: t('subscription.pay.checkoutExpired.description'), color: 'warning' })
-      await navigateTo('/subscription', { replace: true })
-      return
-    }
     const refusal = payRefusal(cause)
     if (refusal === 'auto_renew_not_allowed' && saving) { autoRenewDenied.value = true; saveCard.value = false; return await openForm(false) }
     if (refusal === 'in_progress') { phase.value = 'checking'; beginChecking(); return }
@@ -120,19 +114,14 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
       <div v-else-if="order && payable" class="grid gap-(--liwan-gap-card)">
         <SharedRecordSection variant="panel" :title="t('subscription.pay.order')">
           <SharedPropertiesPanel data-testid="pay-order">
-            <SharedPropertyRow :label="t('subscription.pay.what')" :value="t(payKindKey(order.kind, loaded?.subscriptionState))" />
+            <SharedPropertyRow :label="t('subscription.pay.what')" :value="t(payKindKey(order.kind, firstInvoice))" />
             <SharedPropertyRow v-if="invoice?.period_start && invoice.period_end" :label="t('subscription.pay.period')" :value="t('subscription.pay.periodRange', { start: formatDate(invoice.period_start, 'Asia/Riyadh'), end: formatDate(invoice.period_end, 'Asia/Riyadh') })" data-testid="pay-period" />
             <SharedPropertyRow v-if="invoice?.number" :label="t('subscription.pay.invoice')"><NuxtLink :to="`/subscription/invoices/${encodeURIComponent(invoice.id)}`" class="hover:underline"><bdi dir="ltr">{{ invoice.number }}</bdi></NuxtLink></SharedPropertyRow>
             <SharedPropertyRow :label="t('subscription.pay.amount')"><bdi dir="ltr" class="font-semibold tabular-nums" data-testid="pay-amount">{{ formatSubscriptionMoney(invoice?.total ?? order.due_now, locale) }}</bdi></SharedPropertyRow>
           </SharedPropertiesPanel>
         </SharedRecordSection>
 
-        <div v-if="staleCheckout" class="space-y-3" data-testid="pay-checkout-expired">
-          <UAlert color="warning" variant="subtle" role="alert" :title="t('subscription.pay.checkoutExpired.title')" :description="t('subscription.pay.checkoutExpired.description')" />
-          <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
-        </div>
-
-        <UAlert v-else-if="rootRequired" color="warning" variant="subtle" role="status" data-testid="pay-root-company-required" :title="t('subscription.change.rootCompanyRequired')">
+        <UAlert v-if="rootRequired" color="warning" variant="subtle" role="status" data-testid="pay-root-company-required" :title="t('subscription.change.rootCompanyRequired')">
           <template #actions><UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton></template>
         </UAlert>
 
@@ -142,7 +131,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
         <UAlert v-else-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" role="status" data-testid="pay-under-review" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" />
 
         <template v-else>
-          <UAlert v-if="trialCheckout" color="info" variant="subtle" role="status" data-testid="pay-trial-early" :title="t('subscription.pay.trialPaidStarts')" />
+          <UAlert v-if="trialPaidEarly" color="info" variant="subtle" role="status" data-testid="pay-trial-early" :title="t('subscription.pay.firstPaidStarts', { date: formatDate(loaded?.subscription?.trial_ends_at, 'Asia/Riyadh') })" />
           <UAlert v-if="lastAttemptOpened && phase === 'choose'" color="warning" variant="subtle" role="status" data-testid="pay-not-completed" :title="t('subscription.status.notCompleted.title')" :description="t('subscription.status.notCompleted.description')" />
           <UAlert v-if="forbidden" color="error" variant="subtle" role="alert" :title="t('subscription.pay.forbidden')" />
           <UAlert v-if="refusedRootOnly" color="warning" variant="subtle" role="alert" data-testid="pay-root-company-refused" :title="t('subscription.change.rootCompanyRequired')" />

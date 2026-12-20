@@ -2,19 +2,21 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { subscriptionDisplayState } from '@liwan/commercial-contracts'
-import { forgetIdempotencyKey, idempotencyKey, QUOTE_IS_EXPIRED, safeIdemAction, sanitizeBody, usageFigure, usageMetricLabel } from '../../utils/subscription'
+import { forgetIdempotencyKey, idempotencyKey, safeIdemAction, sanitizeBody, usageFigure, usageMetricLabel } from '../../utils/subscription'
 import { deriveCustomerCapabilities } from '../../utils/customerCapabilities'
 
 const root = resolve(import.meta.dirname, '../../..')
 const read = (p: string) => readFileSync(resolve(root, p), 'utf8')
 const page = (p: string) => read(`app/pages/subscription/${p}`)
+// The overview body lives in a component, so the request panel opens over the same page on a direct link.
+const overview = () => read('app/components/subscription/Overview.vue')
 const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) } }
 const order = (payment_state: string, fulfillment_state: string) => ({ payment_state, fulfillment_state }) as never
 
 describe('display state mapping', () => {
   it('shows entitled applications from features, not the release module list', () => {
-    expect(page('index.vue')).not.toContain('entitlement.modules')
-    expect(page('index.vue')).toContain('entitledFeaturePrefixes')
+    expect(overview()).not.toContain('entitlement.modules')
+    expect(overview()).toContain('entitledFeaturePrefixes')
   })
   it('maps honest states', () => {
     expect(subscriptionDisplayState({ state: 'pending', applied: null, pending_order: order('awaiting_payment', 'not_started') })).toBe('awaiting_payment')
@@ -42,17 +44,16 @@ describe('usage never shows unknown as 0', () => {
 })
 describe('permission gating', () => {
   it('pages gate on customer capabilities and use hydration', () => {
-    expect(page('change.vue')).toContain("can('subscription.manage')"); expect(page('change.vue')).toContain('useHydrated')
-    expect(page('branches/new.vue')).toContain("can('branches.manage')"); expect(page('invoices/index.vue')).toContain("can('billing.read')")
+    expect(page('requests/new.vue')).toContain('canRequest'); expect(page('requests/new.vue')).toContain('useHydrated')
+    expect(page('branches.vue')).toContain('canRequest'); expect(page('branches/new.vue')).toContain("can('branches.manage')"); expect(page('invoices/index.vue')).toContain("can('billing.read')")
     expect(read('app/components/subscription/AutoRenewControl.vue')).toContain('consent')
     expect(deriveCustomerCapabilities(['access.users.read'])).not.toContain('subscription.manage')
   })
   it('uses shared structure: page state, create panel, unsaved changes, the shared price breakdown', () => {
-    expect(page('index.vue')).toContain('SharedPageState'); expect(page('index.vue')).toContain('isMissing'); expect(page('branches/new.vue')).toContain('SharedCreatePanel')
-    expect(page('change.vue')).toContain('SharedUnsavedChanges'); expect(page('change.vue')).toContain('SharedCommercePriceBreakdown')
-    expect(page('change.vue')).toContain('isMissing')
-    expect(page('change.vue')).toContain('plan.value?.optional_bundle_revision_ids')
-    expect(page('change.vue')).toContain('d.catalog.plans.some')
+    expect(overview()).toContain('SharedPageState'); expect(overview()).toContain('isMissing'); expect(page('requests/new.vue')).toContain('<SubscriptionOverview />'); expect(page('branches/new.vue')).toContain('SharedCreatePanel')
+    expect(page('requests/new.vue')).toContain('SharedCreatePanel'); expect(page('requests/new.vue')).toContain('SharedUnsavedChanges')
+    // A tenant asks; it never prices: no quote, plan or catalog on the request panel.
+    expect(page('requests/new.vue')).not.toMatch(/PriceBreakdown|api\.(quote|preview|catalog)|plan_revision/)
   })
   it('status page never creates orders or payments on load', () => {
     const s = page('status.vue')
@@ -62,18 +63,18 @@ describe('permission gating', () => {
   })
   it('status page treats a closed order as settled, not missing, and reports payment errors', () => {
     const s = page('status.vue')
-    expect(s).toContain('api.order(orderId.value)'); expect(s).toContain('order-settled'); expect(s).toContain('order-empty'); expect(s).toContain('orderOutcome')
+    expect(s).toContain('api.order(readId)'); expect(s).toContain('orderId.value || sub.pending_order?.id'); expect(s).toContain('order-settled'); expect(s).toContain('order-empty'); expect(s).toContain('orderOutcome')
     expect(s).not.toContain('status.missing')
     expect(s).toContain('cameBackUnpaid')
   })
   it('subscription page formats dates and reports failed sections', () => {
-    const s = page('index.vue')
+    const s = overview()
     expect(s).toContain('formatDate(data.sub.renewal_at)'); expect(s).not.toContain('trialEndsAt?.slice'); expect(s).not.toContain('.catch(() => null)')
     expect(s).toContain("failed.has('invoices')")
   })
   it('invoice page labels non-official invoices and has no physical RTL classes', () => {
     expect(readFileSync(resolve(root, '../../packages/commercial-ui/app/utils/invoiceDocument.ts'), 'utf8')).toContain('commercial.invoice.notOfficial')
-    for (const f of ['index.vue', 'change.vue', 'status.vue', 'branches.vue', 'branches/new.vue', 'invoices/index.vue', 'invoices/[id].vue']) expect(page(f)).not.toMatch(/\b(ml|mr|pl|pr)-\d/)
+    for (const source of [overview(), ...['requests/new.vue', 'status.vue', 'branches.vue', 'branches/new.vue', 'invoices/index.vue', 'invoices/[id].vue'].map(page)]) expect(source).not.toMatch(/\b(ml|mr|pl|pr)-\d/)
   })
 })
 describe('idempotency and quote handling', () => {
@@ -86,10 +87,8 @@ describe('idempotency and quote handling', () => {
     expect(safeIdemAction('change', 's', 1, 'a')).toBe(safeIdemAction('change', 's', 1, 'a'))
     expect(safeIdemAction('change', 's', 2, 'a')).not.toBe(safeIdemAction('change', 's', 1, 'a'))
   })
-  it('expired quotes are detected; bodies are stripped of identity', () => {
-    expect(QUOTE_IS_EXPIRED({ expires_at: '2000-01-01T00:00:00Z' })).toBe(true)
+  it('bodies are stripped of identity', () => {
     expect(sanitizeBody({ a: 1, tenant_id: 't', customer_id: 'c', capabilities: [] })).toEqual({ a: 1 })
-    const c = page('change.vue'); expect(c).toContain("'conflict'"); expect(c).toContain("'expired'")
   })
   it('labels usage by limit key, then unit, then a readable id', () => {
     const t = (k: string) => `T:${k}`

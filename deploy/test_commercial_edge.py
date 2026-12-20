@@ -296,7 +296,7 @@ CANONICAL = ('POST', HOOK_PATH)
 REFUSED_TARGETS = (
     ('GET', HOOK_PATH), ('POST', '/v1/commercial/admin'), ('POST', HOOK_PATH + '/x'), ('POST', '/'),
     ('POST', '/v1/admin/auth/login%2f..%2f..%2f..%2f..%2fv1/commercial/payment-events/moyasar'),
-    ('POST', '/v1/customer/signup/start%2f..%2f..%2f..%2f..%2fv1/commercial/payment-events/moyasar'),
+    ('POST', '/v1/customer/public/human-check%2f..%2f..%2f..%2f..%2fv1/commercial/payment-events/moyasar'),
     ('POST', '/v1/commercial/payment-events/simulator%2f..%2fmoyasar'),
     ('POST', '/V1/COMMERCIAL/PAYMENT-EVENTS/MOYASAR'),
     ('POST', '//v1/commercial/payment-events/moyasar'),
@@ -332,7 +332,7 @@ def _heredoc(path: str, text: str, tag: str) -> str:
 
 
 STRIPPED_HEADERS = ('X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto', 'Forwarded', 'X-Liwan-Proxy-Token',
-                    'X-Liwan-Tenant-Revision', 'X-Liwan-Client-Ip', 'X-Liwan-Signup-Client')
+                    'X-Liwan-Tenant-Revision', 'X-Liwan-Client-Ip')
 RESERVED_HOST = 'control-webhook.invalid'
 
 

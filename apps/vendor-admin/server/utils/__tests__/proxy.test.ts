@@ -139,7 +139,7 @@ describe('vendor API proxy', () => {
 
   it('forwards only the vendor surface the console uses', async () => {
     const calls = stubUpstream(() => json(200, {}))
-    const allowed = ['/context', '/overview', '/targets', '/tenants', '/tenants/00000000-0000-4000-8000-000000000001/operations-grant', '/operations', '/catalog', '/audit', '/commercial/customers', '/commercial/customers/c-1', '/commercial/customers/c-1/trial', '/commercial/customers/c-1/invitations', '/commercial/customers/c-1/deletion', '/commercial/deletion-requests', '/commercial/attention', '/commercial/clients', '/commercial/orders', '/commercial/catalog/releases/r-1/default-bundles', '/commercial/orders/ab-1/cancel', '/commercial/orders/ab-1/payment-attempts', '/commercial/invoice-adjustments/a-1/refund', '/commercial/trials/s-1/extend', '/commercial/trials/s-1/end', '/commercial/subscriptions/s-1', '/commercial/subscriptions/s-1/usage', '/commercial/subscriptions/s-1/cancel-renewal', '/commercial/subscriptions/s-1/resume-renewal', '/commercial/invoices/i-1', '/commercial/quotes', '/commercial/quotes/q-1', '/commercial/customer-terms', '/commercial/billing-settings', '/commercial/customer-quotes', '/commercial/catalog/releases', '/commercial/policies', '/commercial/plans/p-1/publish', '/commercial/bundles/b-1/revisions', '/shared/tenants/00000000-0000-4000-8000-000000000001/provisioning', '/platform/ai-provider', '/platform/ai-provider/presets', '/platform/ai-provider/models', '/platform/ai-provider/test', '/admin/me', '/admin/accounts', '/leads', '/leads/assignees', '/leads/00000000-0000-4000-8000-000000000001']
+    const allowed = ['/context', '/overview', '/targets', '/tenants', '/tenants/00000000-0000-4000-8000-000000000001/operations-grant', '/operations', '/catalog', '/audit', '/commercial/customers', '/commercial/customers/c-1', '/commercial/customers/c-1/trial', '/commercial/customers/c-1/invitations', '/commercial/customers/c-1/deletion', '/commercial/deletion-requests', '/commercial/attention', '/commercial/clients', '/commercial/orders', '/commercial/catalog/releases/r-1/default-bundles', '/commercial/orders/ab-1/cancel', '/commercial/orders/ab-1/payment-attempts', '/commercial/invoice-adjustments/a-1/refund', '/commercial/subscriptions/s-1', '/commercial/subscriptions/s-1/usage', '/commercial/subscriptions/s-1/cancel-renewal', '/commercial/subscriptions/s-1/resume-renewal', '/commercial/invoices/i-1', '/commercial/quotes', '/commercial/quotes/q-1', '/commercial/customer-terms', '/commercial/billing-settings', '/commercial/customer-quotes', '/commercial/catalog/releases', '/commercial/policies', '/commercial/plans/p-1/publish', '/commercial/bundles/b-1/revisions', '/shared/tenants/00000000-0000-4000-8000-000000000001/provisioning', '/platform/ai-provider', '/platform/ai-provider/presets', '/platform/ai-provider/models', '/platform/ai-provider/test', '/admin/me', '/admin/accounts', '/leads', '/leads/assignees', '/leads/00000000-0000-4000-8000-000000000001']
     for (const path of allowed) expect((await get(path)).status, path).toBe(200)
     expect(calls).toHaveLength(allowed.length)
     const denied = ['/', '/registry/mutations', '/invitations/accept', '/admin', '/admin/accounts/x/roles', '/admin/accounts/12/other', '/admin/secret', '/internal/anything', '/tenantsx', '/contexts', '/commercial', '/commercial/payment-events/moyasar', '/commercial/payment-simulator/a-1/settle', '/commercial/renewals/run', '/commercial/branch-quotes', '/commercial/customers/c-1/trial/x', '/commercial/customers/c-1/deletion/request', '/commercial/customers/c-1/deletion/confirm', '/leads/x/y', '/leads/00000000-0000-4000-8000-000000000001/other', '/commercial/customers/c-1/deletion/withdraw/x', '/commercial/deletion-requests/x', '/commercial/attention/x', '/platform', '/platform/ai-provider/other', '/platform/ai-provider/models/x', '/platform/other', '/commercial/clients/c-1', '/commercial/orders/ab-1/other', '/commercial/invoice-adjustments/a-1', '/commercial/trials/s-1', '/commercial/trials/s-1/other', '/commercial/trials', '/commercial/invoice-adjustments/a-1/other', '/commercial/invoice-adjustments', '/commercial/plans/p-1/other', '/commercial/subscriptions/s-1/other', '/commercial/catalog', '/customer/orders', '/customer/invoices/i-1', '/invitations/accept']
@@ -199,6 +199,15 @@ describe('vendor API proxy', () => {
     expect((await get(lead)).status).toBe(200)
     expect((await patch(lead, { body: { revision: 1, status: 'contacted' } })).status).toBe(200)
     expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual(['GET /v1/leads', `GET /v1${lead}`, `PATCH /v1${lead}`])
+  })
+
+  it('forwards tying a lead to a customer with POST only', async () => {
+    const calls = stubUpstream(() => json(201, {}))
+    const link = '/leads/00000000-0000-4000-8000-000000000001/customer'
+    expect((await post(link, { body: { revision: 1, customer_id: '00000000-0000-4000-8000-000000000002' } })).status).toBe(201)
+    expect((await get(link)).status).toBe(405)
+    expect((await patch(link)).status).toBe(405)
+    expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual([`POST /v1${link}`])
   })
 
   it('forwards the AI top-up refund with POST only, and refuses near misses', async () => {
@@ -366,6 +375,17 @@ describe('vendor API proxy', () => {
     // `subscriptions/suspend` is a subscription whose id is "suspend", which the id segment already allowed.
     for (const path of ['/commercial/subscriptions/s-1/suspends', '/commercial/subscriptions/s-1/suspend/x', '/commercial/subscriptions/s-1/delete'])
       expect((await get(path)).status, path).toBe(404)
+  })
+
+  it('forwards cancelling a subscription now and extending a trial as POST only, and no longer ends a trial', async () => {
+    const calls = stubUpstream(() => json(200, {}))
+    expect((await post('/commercial/subscriptions/s-1/cancel-now')).status).toBe(200)
+    expect((await post('/commercial/trials/s-1/extend')).status).toBe(200)
+    expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual(['POST /v1/commercial/subscriptions/s-1/cancel-now', 'POST /v1/commercial/trials/s-1/extend'])
+    for (const path of ['/commercial/subscriptions/s-1/cancel-now', '/commercial/trials/s-1/extend']) expect((await get(path)).status, path).toBe(405)
+    // A trial no longer ends by hand: unpaid, it ends read-only by itself.
+    expect((await post('/commercial/trials/s-1/end')).status).toBe(404)
+    expect(calls).toHaveLength(2)
   })
 
   it('binds the account actions and the shared job actions to POST', async () => {

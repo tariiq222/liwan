@@ -1266,17 +1266,15 @@ suite('card form payments on PostgreSQL', () => {
     })
 
     describe('a card kept only where renewal can charge it', () => {
-      it.each([['an armed free-base lock','lock'],['a confirmed workspace deletion','deletion']])('saves the card but leaves auto-renew off during %s, and says why', async (_name, kind) => {
+      it('saves the card but leaves auto-renew off during a confirmed workspace deletion, and says why', async () => {
         const f = await order()
         const sub = await subscription(f)
-        if (kind === 'lock') await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,next_attempt_at)
-          SELECT id,target_revision_id,'2026-10-01',now(),NULL,'refund',now() FROM subscriptions WHERE id=$1`, [sub.id])
-        else await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,renewal_outcome) VALUES($1,$2,'confirmed',now(),'7',now(),'7',now()+interval '30 days','cancelled')`, [randomUUID(), f.customer])
+        await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,renewal_outcome) VALUES($1,$2,'confirmed',now(),'7',now(),'7',now()+interval '30 days','cancelled')`, [randomUUID(), f.customer])
         const s = await form(f, saving)
         await webhook(f, fulfil(f, s, { saveCard: true }).payment_id)
         expect((await methods(f)).map(m => [m.status, m.is_default])).toEqual([['active', true]])
         expect((await subscription(f)).auto_renew_enabled).toBe(false)
-        expect((await audits('auto_renew.not_enabled', f.subscription)).map(a => a.metadata.reason)).toEqual([kind === 'lock' ? 'free_base_lock' : 'workspace_deletion'])
+        expect((await audits('auto_renew.not_enabled', f.subscription)).map(a => a.metadata.reason)).toEqual(['workspace_deletion'])
       })
     })
 

@@ -277,7 +277,8 @@ describe('order cancellation provider uncertainty', () => {
       if (sql.startsWith('SELECT customer_id,subscription_id FROM orders')) return { rows:[order], rowCount:1 }
       if (sql.startsWith('SELECT * FROM customers')) return { rows:[{id:'customer',tenant_id:'tenant'}], rowCount:1 }
       if (sql.startsWith('SELECT id FROM subscriptions')) return { rows:[{id:'subscription'}], rowCount:1 }
-      if (sql.startsWith('SELECT o.*,(EXISTS (SELECT 1 FROM orders r')) return { rows:[order], rowCount:1 }
+      if (sql.startsWith('SELECT o.*,EXISTS (SELECT 1 FROM orders r')) return { rows:[order], rowCount:1 }
+      if (sql.startsWith('SELECT s.id,s.customer_id,s.state,s.grace_ends_at')) return { rows:[{ id:'subscription', customer_id:'customer', state:'pending', grace_ends_at:null, never_paid:false }], rowCount:1 } // dunning never moved it
       if (sql.startsWith('SELECT 1 FROM invoices')) return { rows:[], rowCount:0 } // no transfer waits for finance
       if (sql.startsWith('SELECT * FROM payment_attempts')) {
         if (transactions === 2 && failSecond) throw failSecond
@@ -323,7 +324,7 @@ describe('order cancellation provider uncertainty', () => {
     expect(f.log.slice(0,providerAt).filter(line=>line.startsWith('write')).length).toBe(1)
     expect(f.log.indexOf('commit 1')).toBeLessThan(providerAt)
     expect(f.log.indexOf('begin 2')).toBeGreaterThan(providerAt)
-    expect(f.log.slice(providerAt).filter(line=>line.startsWith('write'))).toHaveLength(6)
+    expect(f.log.slice(providerAt).filter(line=>line.startsWith('write'))).toHaveLength(8)
     expect(f.rows[0]!.status).toBe('canceled')
   })
   it('cancels every live attempt of an order, reserving them with one write', async()=>{
@@ -338,7 +339,7 @@ describe('order cancellation provider uncertainty', () => {
     await cancelOrder(f.pool,{order_id:'order',principal,reason:'Customer request',adapter:f.adapter})
     expect(f.providerCalls).toEqual([])
     expect(f.log.filter(line=>line.startsWith('begin'))).toEqual(['begin 1'])
-    expect(f.writes).toHaveLength(5)
+    expect(f.writes).toHaveLength(7)
   })
   it.each([{payment_state:'paid'}, {fulfillment_state:'applying'}])('refuses an order outside cancellable state %j', async(state)=>{
     const f=fixture({},state)

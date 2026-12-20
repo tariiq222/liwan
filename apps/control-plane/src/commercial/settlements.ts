@@ -10,9 +10,11 @@ import { isDirectPayment, PaymentError, type PaymentAdapter, type ProviderEvent 
 import { actorLabel } from '../admin-auth/grants.js'
 import { billingSettings } from './billing-settings.js'
 import { claimOutbox, completeOutbox, deferOutbox, enqueueOutbox } from './outbox.js'
+import { lockCustomerOf } from './form-payments.js'
 import { creditedMinorSql, type CreditNoteCause } from './refund-credit.js'
 import { assertTopupUnused, markTopupRefunded } from './ai-ledger.js'
-import { armRefundLock } from './free-base-lock.js'
+import { endSubscriptionOn, recordEnding } from './subscription-end.js'
+import { notOnlyAiTopupSql } from './analytics-model.js'
 
 /** The `payment_attempts.provider` of money received by bank transfer: there is no provider payment to refund. */
 const BANK_TRANSFER_PROVIDER = 'bank_transfer'
@@ -134,7 +136,7 @@ async function refundThroughProvider(pool: Pool, adapter: PaymentAdapter | undef
     const total = Number(attempt.amount_minor)
     await transaction(pool, async client => {
       if (requested) {
-        // The same recording the operator's form runs (free-base lock and audit included), made by the system for the operator who asked.
+        // The same recording the operator's form runs (the end of the subscription and the audit included), made by the system for the operator who asked.
         const actor = payload.requested_by
         if (!actor) throw Error('refund_requester_missing')
         // A note that is no longer pending was settled meanwhile: the money is returned, so the row is done.
@@ -275,7 +277,7 @@ async function rejectOutboxRow(client: PoolClient, row: { id: string; kind: stri
   console.error(JSON.stringify({ event: 'commercial_refund_rejected', outbox_id: row.id, kind: row.kind, error: reason.slice(0, 200) }))
 }
 
-/** The human explanation of the credit notes the worker writes for a provider refund of a paid invoice (a fulfilled order or a reverted trial checkout). */
+/** The human explanation of the credit notes the worker writes for a provider refund of a paid invoice. */
 const PROVIDER_REFUND_REASON = 'payment refunded by the provider — manual review'
 
 /** Writes one pending system credit note on an invoice. */
@@ -305,7 +307,7 @@ async function lockAttempt(client: PoolClient, attemptId: unknown) {
 }
 
 /**
- * The provider refunded the payment of a paid invoice (an order already fulfilled, or a trial checkout reverted by the refund): the money is gone.
+ * The provider refunded the payment of a paid invoice whose order was fulfilled: the money is gone.
  * The event carries the provider's cumulative refunded figure, and the note is only the part not credited yet, so a
  * replay credits nothing and each further partial refund credits its own part. A figure above what the attempt paid, or
  * in another currency, is rejected for the operator instead of crediting money that was never taken. The pending note
@@ -396,10 +398,13 @@ export async function recordRefundIn(client: PoolClient, { adjustment_id, actor,
   // Every recording on one invoice goes through this gate first, so the over-credit check below reads what the recording before it committed.
   // The gate is taken before the subscription and invoice locks and no other path takes it, so it adds no lock-order edge among them.
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`commercial-refund-credit:${note.invoice_id}`])
-  // A note that may drop the subscription to the free base takes the subscription lock before the invoice, the order the
-  // renewal, fulfilment and lock writers use (subscription, then its orders and invoices), so the two cannot deadlock.
-  if (REFUND_LOCK_CAUSES.includes(note.cause)) await client.query(`SELECT 1 FROM subscriptions WHERE id=(SELECT subscription_id FROM invoices WHERE id=$1)
-    FOR UPDATE`, [note.invoice_id])
+  // A note that may end the subscription takes the customer and the subscription before the invoice, the order every
+  // other writer uses (see `lockSettlement`), so the two cannot deadlock.
+  if (CUSTOMER_REFUND_CAUSES.includes(note.cause)) {
+    const { subscription_id } = (await client.query('SELECT subscription_id FROM invoices WHERE id=$1', [note.invoice_id])).rows[0]
+    await lockCustomerOf(client, subscription_id)
+    await client.query('SELECT 1 FROM subscriptions WHERE id=$1 FOR UPDATE', [subscription_id])
+  }
   // A refund must return the whole invoice, and an invoice is refunded at most once. Checked before any write.
   const invoice = (await client.query('SELECT subscription_id,total_minor,currency,exponent FROM invoices WHERE id=$1 FOR SHARE', [note.invoice_id])).rows[0]
   if (!invoice) throw new CommercialHttpError('not_found', 404)
@@ -428,11 +433,13 @@ export async function recordRefundIn(client: PoolClient, { adjustment_id, actor,
   await audit(client, actor, 'invoice.credit_refunded', note.id, request.reason,
     { invoice_id: note.invoice_id, external_reference: request.external_reference, amount_minor: Number(note.amount_minor), currency: note.currency,
       ...(resolvedStuck ? { resolved_stuck: true, ...resolvedStuck } : automatic ? { executed_by: refundedBy, automatic: true } : {}) })
-  // Owner decision 2026-11-13: the refunded first payment bought nothing, so the subscription drops to the free base now.
-  if (REFUND_LOCK_CAUSES.includes(updated.cause) && (await refundLockedInvoices(client, [note.invoice_id], ['refunded'])).has(note.invoice_id)) {
-    await armRefundLock(client, { subscription_id: invoice.subscription_id, now: new Date() })
-    await audit(client, actor, 'subscription.refund_lock_armed', invoice.subscription_id, request.reason,
-      { invoice_id: note.invoice_id, adjustment_id: note.id })
+  // The refunded first payment was the whole purchase, so the subscription ends with it, and what it still owes is voided.
+  if (CUSTOMER_REFUND_CAUSES.includes(updated.cause) && (await refundedPurchases(client, [note.invoice_id], ['refunded'])).has(note.invoice_id)) {
+    const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [invoice.subscription_id])).rows[0]
+    const ending = { cause: 'refund', by: 'vendor', actor: actorLabel(actor), reason: request.reason, metadata: { invoice_id: note.invoice_id, adjustment_id: note.id } } as const
+    // One that was over already has nothing left to end; the figures still need to know that its purchase was returned.
+    if (subscription.state === 'cancelled') await recordEnding(client, subscription, ending, [])
+    else await endSubscriptionOn(client, subscription, { ...ending, now: new Date() })
   }
   return adjustmentView(updated)
 }
@@ -476,26 +483,30 @@ export async function systemRefunds(client: Pick<Pool, 'query'>, noteIds: string
 }
 
 /** The credit notes that return the customer's own payment: the vendor's 14-day refund and the provider's refund of it. */
-const REFUND_LOCK_CAUSES: string[] = ['vendor_refund', 'provider_refund'] satisfies CreditNoteCause[]
+const CUSTOMER_REFUND_CAUSES: string[] = ['vendor_refund', 'provider_refund'] satisfies CreditNoteCause[]
+
+/** The invoices whose refund ends a subscription that is still running: the vendor console's warning before recording one, with the pending notes counted as recorded. */
+export async function refundEndingInvoices(client: Pick<Pool, 'query'>, invoiceIds: string[]): Promise<Set<string>> {
+  const purchases = [...await refundedPurchases(client, invoiceIds, ['refunded', 'pending'])]
+  return new Set((await client.query("SELECT i.id FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE i.id=ANY($1::uuid[]) AND s.state<>'cancelled'", [purchases])).rows.map(row => row.id as string))
+}
 
 /**
- * The invoices whose refund drops their subscription to the free base, in one definition for the trigger in
- * `recordRefund` (counting only refunded notes) and the vendor console's warning before recording one (counting the
- * pending notes as recorded). All must hold: the customer-refund notes cover the whole invoice; it bought something other
+ * The invoices whose refund returns a subscription's whole purchase, counting the notes in the states `counted`. All must hold: the customer-refund notes cover the whole invoice; it bought something other
  * than an AI top-up or tax; its order was delivered and not cancelled; it is the customer's first payment (the window
- * is never judged again here); the subscription is past its trial (`active`, `past_due` or `suspended`); and no other
+ * is never judged again here); the subscription is past its trial (`active`, `past_due`, `suspended` or `cancelled`); and no other
  * initial or renewal invoice of the subscription is paid and unrefunded, since that payment bought the configuration for
  * its period. A partial provider refund, or the refund of a later payment, stays with the vendor's manual review.
  */
-export async function refundLockedInvoices(client: Pick<Pool, 'query'>, invoiceIds: string[], counted: ('refunded' | 'pending')[]): Promise<Set<string>> {
+async function refundedPurchases(client: Pick<Pool, 'query'>, invoiceIds: string[], counted: ('refunded' | 'pending')[]): Promise<Set<string>> {
   if (!invoiceIds.length) return new Set()
   const rows = (await client.query(`SELECT i.id FROM invoices i JOIN orders o ON o.id=i.order_id JOIN subscriptions s ON s.id=i.subscription_id
-    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND s.state IN ('active','past_due','suspended')
+    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND s.state IN ('active','past_due','suspended','cancelled')
       AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id=i.id AND l.kind NOT IN ('ai_topup','tax') AND l.amount_minor>0)
       AND NOT EXISTS (SELECT 1 FROM invoices paid WHERE paid.subscription_id=i.subscription_id AND paid.id<>i.id
         AND paid.kind IN ('initial','renewal') AND paid.status IN ('paid','credit_pending') AND paid.total_minor>${creditedMinorSql('paid.id')})
       AND (SELECT COALESCE(sum(ia.amount_minor),0) FROM invoice_adjustments ia WHERE ia.invoice_id=i.id AND ia.kind='credit_note'
-        AND ia.cause=ANY($2::text[]) AND ia.status=ANY($3::text[])) >= i.total_minor`, [invoiceIds, REFUND_LOCK_CAUSES, counted])).rows
+        AND ia.cause=ANY($2::text[]) AND ia.status=ANY($3::text[])) >= i.total_minor`, [invoiceIds, CUSTOMER_REFUND_CAUSES, counted])).rows
   if (!rows.length) return new Set()
   const eligibility = await refundEligibilityForInvoices(client, rows.map(row => row.id as string))
   return new Set(rows.map(row => row.id as string).filter(id => eligibility.get(id)?.first_payment))
@@ -517,10 +528,10 @@ export async function settleUndeliveredOrder(client: PoolClient, invoiceId: stri
  * and closed from the day after. Whole calendar days, not 24-hour blocks, so a payment made late on its own day still
  * gets the full window. A window of 0 days means the vendor offers none.
  */
-export function refundWindow(succeededAt: Date, days: number, now = new Date()): { open: boolean; until: string } {
+export function refundWindow(succeededAt: Date, days: number, requestedOn = riyadhDate(new Date())): { open: boolean; until: string } {
   const paidOn = riyadhDate(succeededAt)
   const until = new Date(Date.parse(`${paidOn}T12:00:00+03:00`) + days * 86_400_000).toISOString().slice(0, 10)
-  return { open: days > 0 && daysBetween(paidOn, riyadhDate(now)) <= days, until: `${until}T23:59:59+03:00` }
+  return { open: days > 0 && daysBetween(paidOn, requestedOn) <= days, until: `${until}T23:59:59+03:00` }
 }
 
 export type Refundability = { refundable: boolean; first_payment: boolean; until: string | null; window_days: number }
@@ -532,10 +543,11 @@ export type Refundability = { refundable: boolean; first_payment: boolean; until
  *
  * The note is the full invoice total, because a refund is all-or-nothing (recordRefund refuses a partial one). This is
  * the only place the eligibility rules (first payment, inside the window) are judged: `recordRefund` keeps only the
- * structural checks. A note that already exists for this invoice answers `refund_already_requested` rather than making
+ * structural checks. They are judged on `requested_on`, the Riyadh day the customer asked (today when it is not given), which
+ * is logged and is neither after today nor before the payment. A note that already exists for this invoice answers `refund_already_requested` rather than making
  * a second one, which the unique index would refuse anyway.
  */
-export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reason, units_used }: { invoice_id: string; actor: CommercialActor; reason: string; units_used?: number }) {
+export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reason, units_used, requested_on }: { invoice_id: string; actor: CommercialActor; reason: string; units_used?: number; requested_on?: string }) {
   return transaction(pool, async client => {
     // The invoice row is locked first: two operators asking together make one note, and the lock order matches the
     // settlement path (invoice, then note) so neither can deadlock with a concurrent refund.
@@ -555,9 +567,10 @@ export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reas
     if (already.rowCount) throw new CommercialHttpError('refund_already_requested', 409)
     // The vendor note equals the invoice total, so any money already returned makes it unrecordable (`refund_over_credit` in recordRefundIn).
     if (await refundedCreditMinor(client, invoice.id) > 0) throw new CommercialHttpError('refund_over_credit', 409)
-    await assertRefundable(client, invoice.customer_id, invoice.id)
-    // A paid order still being delivered cannot be refunded yet: recording the refund drops the subscription to the free
-    // base, which needs the delivery to have ended first. A failed delivery has its own credit note.
+    const requestedOn = requested_on ?? riyadhDate(new Date())
+    await assertRefundable(client, invoice.customer_id, invoice.id, requestedOn)
+    // A paid order still being delivered cannot be refunded yet: recording the refund ends the
+    // subscription, which needs the delivery to have ended first. A failed delivery has its own credit note.
     if (invoice.order_id) {
       const delivering = await client.query(`SELECT 1 FROM orders WHERE id=$1 AND payment_state='paid' AND NOT cancelled
         AND fulfillment_state IN ('not_started','queued','applying','needs_intervention')`, [invoice.order_id])
@@ -567,12 +580,12 @@ export async function requestInvoiceRefund(pool: Pool, { invoice_id, actor, reas
     await assertNotUnderReview(client, { invoice_id: invoice.id }, 'payment')
     // An AI top-up on this invoice must be unspent: the same rule the top-up refund route applies.
     if (invoice.order_id) await assertTopupUnused(client, invoice.order_id, units_used)
-    // The note's `created_at` is the request time the window was judged at; recording the refund later never re-judges it.
+    // The audit row keeps the day the window was judged on; recording the refund later never re-judges it.
     const id = randomUUID()
     const row = (await client.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
       VALUES($1,$2,$3,'credit_note',$4,$5,$6,$7,'pending',$8,'vendor','vendor_refund') RETURNING *`,
     [id, invoice.id, invoice.customer_id, reason, invoice.total_minor, invoice.currency, invoice.exponent, actorLabel(actor)])).rows[0]
-    await audit(client, actor, 'invoice.refund_requested', invoice.id, reason, { adjustment_id: id, amount_minor: Number(invoice.total_minor), currency: invoice.currency })
+    await audit(client, actor, 'invoice.refund_requested', invoice.id, reason, { adjustment_id: id, amount_minor: Number(invoice.total_minor), currency: invoice.currency, requested_on: requestedOn })
     // The whole invoice goes back, so an AI top-up it paid for stops counting (and the tenant is told).
     if (invoice.order_id) await markTopupRefunded(client, invoice.order_id, actorLabel(actor), reason)
     await queueProviderRefund(client, { invoice, adjustment_id: id, actor })
@@ -603,9 +616,10 @@ async function payingAttempt(client: Pick<Pool, 'query'>, invoiceId: string) {
 
 /**
  * Whether refunding one invoice is allowed: its payment must be the customer's first, and that first payment must
- * still be inside the window. A renewal, a later invoice or a second payment is never refundable.
+ * still be inside the window. A renewal, a later invoice or a second payment is never refundable. An AI top-up alone is not
+ * the first payment of the subscription: it has its own refund.
  */
-export async function refundEligibility(client: Pick<Pool, 'query'>, customerId: string, invoiceId: string): Promise<Refundability> {
+export async function refundEligibility(client: Pick<Pool, 'query'>, customerId: string, invoiceId: string, requestedOn?: string): Promise<Refundability> {
   const { refund_window_days: days } = await billingSettings(client)
   const paying = await payingAttempt(client, invoiceId)
   if (!paying) return { refundable: false, first_payment: false, until: null, window_days: days }
@@ -615,11 +629,11 @@ export async function refundEligibility(client: Pick<Pool, 'query'>, customerId:
   // payment the customer made. Without this a duplicate carrying an earlier value date would become "the first payment"
   // and the real one would stop being refundable.
   const first = (await client.query(`SELECT a.id FROM payment_attempts a JOIN orders o ON o.id=a.order_id
-    WHERE o.customer_id=$1 AND a.status='succeeded' AND o.paid_attempt_id=a.id
+    WHERE o.customer_id=$1 AND a.status='succeeded' AND o.paid_attempt_id=a.id AND ${notOnlyAiTopupSql('a.invoice_id')}
     ORDER BY a.succeeded_at NULLS LAST,a.id LIMIT 1`, [customerId])).rows[0]
   if (!first || first.id !== paying.id) return { refundable: false, first_payment: false, until: null, window_days: days }
   if (!paying.succeeded_at) return { refundable: false, first_payment: false, until: null, window_days: days }
-  const window = refundWindow(new Date(paying.succeeded_at), days)
+  const window = refundWindow(new Date(paying.succeeded_at), days, requestedOn)
   return { refundable: window.open, first_payment: true, until: window.until, window_days: days }
 }
 
@@ -648,16 +662,15 @@ export async function refundEligibilityForInvoices(client: Pick<Pool, 'query'>, 
     ), firsts AS (
       SELECT DISTINCT ON (o.customer_id) o.customer_id, a.id AS attempt_id
       FROM payment_attempts a JOIN orders o ON o.id = a.order_id
-      WHERE a.status = 'succeeded' AND o.paid_attempt_id = a.id AND o.customer_id IN (SELECT customer_id FROM asked)
+      WHERE a.status = 'succeeded' AND o.paid_attempt_id = a.id AND o.customer_id IN (SELECT customer_id FROM asked) AND ${notOnlyAiTopupSql('a.invoice_id')}
       ORDER BY o.customer_id, a.succeeded_at, a.id
     )
     SELECT p.invoice_id, p.customer_id, p.succeeded_at, (f.attempt_id = p.attempt_id) AS is_first
     FROM paid p LEFT JOIN firsts f ON f.customer_id = p.customer_id
     WHERE p.rn = 1`, [invoiceIds])).rows
-  const now = new Date()
   for (const row of rows) {
     if (!row.succeeded_at) continue // never a 1970 window
-    const window = refundWindow(new Date(row.succeeded_at), days, now)
+    const window = refundWindow(new Date(row.succeeded_at), days)
     out.set(row.invoice_id as string, {
       refundable: Boolean(row.is_first) && window.open,
       first_payment: Boolean(row.is_first), until: window.until, window_days: days,
@@ -666,9 +679,11 @@ export async function refundEligibilityForInvoices(client: Pick<Pool, 'query'>, 
   return out
 }
 
-/** Two refusals, because the vendor needs to know which rule stopped them. */
-async function assertRefundable(client: Pick<Pool, 'query'>, customerId: string, invoiceId: string) {
-  const eligibility = await refundEligibility(client, customerId, invoiceId)
+/** The refusals are separate, because the vendor needs to know which rule stopped them. */
+async function assertRefundable(client: Pick<Pool, 'query'>, customerId: string, invoiceId: string, requestedOn: string) {
+  const eligibility = await refundEligibility(client, customerId, invoiceId, requestedOn)
   if (!eligibility.first_payment) throw new CommercialHttpError('refund_not_first_payment', 409)
+  const paidOn = riyadhDate(new Date((await payingAttempt(client, invoiceId)).succeeded_at))
+  if (requestedOn > riyadhDate(new Date()) || requestedOn < paidOn) throw new CommercialHttpError('refund_request_date_invalid', 422, 'requested_on')
   if (!eligibility.refundable) throw new CommercialHttpError('refund_window_closed', 409)
 }

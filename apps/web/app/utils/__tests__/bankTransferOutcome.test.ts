@@ -5,6 +5,7 @@ import { renderToString } from '@vue/server-renderer'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import * as invoiceDocument from '@liwan/commercial-ui/app/utils/invoiceDocument'
 import * as subscription from '../subscription'
+import * as cardPayment from '../cardPayment'
 import { bankTransferOutcome, invoiceDueOn, invoiceWantsTransfer, refusalKey, transferClaimState, transferNotice } from '../subscription'
 
 /**
@@ -85,6 +86,7 @@ async function renderPage(bankTransfer: () => Promise<unknown>, payload: Record<
     modules: {
       '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true }) },
       '@/utils/subscription': subscription,
+      '@/utils/cardPayment': cardPayment,
       '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument,
     },
   })
@@ -146,7 +148,7 @@ describe('the customer claim on the invoice page', () => {
       const api = { invoice: vi.fn(async () => invoice), bankTransfer: vi.fn(async () => ({ ...instructions, claim })), claimBankTransfer: vi.fn() }
       const asyncData = async (key: string | (() => string), fetcher: () => Promise<unknown>) => ({ data: Vue.ref(await fetcher()), error: Vue.ref(undefined), pending: Vue.ref(false), refresh: () => {} })
       const component = loadShared(page, { messages, globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' } }), definePageMeta: () => {} },
-        modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: (capability: string) => capability === 'billing.read' || can }) }, '@/utils/subscription': subscription, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
+        modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: (capability: string) => capability === 'billing.read' || can }) }, '@/utils/subscription': subscription, '@/utils/cardPayment': cardPayment, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
       const slotted = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
       const app = Vue.createSSRApp(component)
       app.config.warnHandler = () => {}
@@ -164,11 +166,11 @@ describe('the customer claim on the invoice page', () => {
 
 describe('a transfer recorded with a receipt, and the due date a rejection moves', () => {
   const claim = { value_date: '2026-11-10', sender_reference: 'Ahmed', claimed_at: '2026-11-11T09:00:00.000Z' }
-  async function render(answer: Record<string, unknown>, invoiceOverride: Record<string, unknown> = {}) {
-    const api = { invoice: vi.fn(async () => ({ ...invoice, ...invoiceOverride })), bankTransfer: vi.fn(async () => ({ ...instructions, claim: null, transfer_under_review: false, ...answer })), claimBankTransfer: vi.fn() }
+  async function render(answer: Record<string, unknown>, invoiceOverride: Record<string, unknown> = {}, orderAnswer: Record<string, unknown> = { customer_cancellable: true }) {
+    const api = { invoice: vi.fn(async () => ({ ...invoice, ...invoiceOverride })), bankTransfer: vi.fn(async () => ({ ...instructions, claim: null, transfer_under_review: false, ...answer })), claimBankTransfer: vi.fn(), cancelOrder: vi.fn(), order: vi.fn(async () => orderAnswer) }
     const asyncData = async (_key: string | (() => string), fetcher: () => Promise<unknown>) => ({ data: Vue.ref(await fetcher()), error: Vue.ref(undefined), pending: Vue.ref(false), refresh: () => {} })
     const component = loadShared(page, { messages: { 'subscription.bankTransfer.review.title': 'review title', 'subscription.invoices.dueBy': 'pay by {date}' }, globals: { useAsyncData: asyncData, useRoute: () => ({ path: '/subscription/invoices/inv-1', params: { id: 'inv-1' } }), definePageMeta: () => {} },
-      modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true }) }, '@/utils/subscription': subscription, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
+      modules: { '@/composables/useSubscription': { useSubscriptionApi: () => api, useCustomerCapabilities: () => ({ can: () => true }) }, '@/utils/subscription': subscription, '@/utils/cardPayment': cardPayment, '@liwan/commercial-ui/app/utils/invoiceDocument': invoiceDocument } })
     const slotted = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
     const app = Vue.createSSRApp(component)
     app.config.warnHandler = () => {}
@@ -200,6 +202,25 @@ describe('a transfer recorded with a receipt, and the due date a rejection moves
 
   it('shows the customer\'s own claim as before while no receipt is under review', async () => {
     expect(await render({ claim })).toContain('data-testid="bank-transfer-awaiting"')
+  })
+
+  it('says an unpaid AI top-up stops nothing and voids itself, and offers its cancellation; an ordinary invoice says none of it', async () => {
+    const line = (kind: string) => ({ key: kind, kind, description: kind, quantity: 1, amount: { currency: 'SAR', exponent: 2, minor: 100 } })
+    const topup = await render({}, { order_id: 'order-t', lines: [line('ai_topup'), line('tax')] })
+    expect(topup).toContain('data-testid="topup-unpaid"'); expect(topup).toContain('subscription.invoices.topup.title'); expect(topup).toContain('data-testid="topup-cancel"'); expect(topup).toContain('data-testid="topup-pay"')
+    const ordinary = await render({}, { lines: [line('base'), line('tax')] })
+    expect(ordinary).not.toContain('topup-unpaid'); expect(ordinary).not.toContain('topup-cancel'); expect(ordinary).not.toContain('topup-pay')
+    // The control plane decides who may cancel: no cancel button when it says no.
+    const refused = await render({}, { order_id: 'order-t', lines: [line('ai_topup')] }, { customer_cancellable: false })
+    expect(refused).toContain('topup-unpaid'); expect(refused).not.toContain('topup-cancel')
+    // Paid, it is just an invoice.
+    expect(await render({}, { status: 'paid', lines: [line('ai_topup')] })).not.toContain('topup-unpaid')
+  })
+
+  it('shows only the review notice when the customer\'s own claim and a recorded receipt both exist', async () => {
+    const html = await render({ claim, transfer_under_review: true })
+    expect(html).toContain('data-testid="bank-transfer-review"')
+    expect(html).not.toContain('data-testid="bank-transfer-awaiting"'); expect(html).not.toContain('data-testid="bank-transfer-claim"'); expect(html).not.toContain('data-testid="bank-transfer"')
   })
 
   it('shows the due date the control plane states, on the Riyadh calendar, only for an issued invoice', async () => {

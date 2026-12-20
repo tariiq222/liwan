@@ -1,7 +1,7 @@
 import { releaseProbeRequest } from '../utils/releaseReadiness'
 import { tenantRequest } from '../utils/tenantRequest'
 import { installReleaseContext } from '../utils/releaseRequest'
-import { isFindWorkspacePage, isProspectLogin, isProspectRequest, isSignupPage } from '../utils/prospectHost'
+import { isFindWorkspacePage, isProspectLogin, isProspectRequest } from '../utils/prospectHost'
 import { createError, getHeader, getRequestURL, sendRedirect } from 'h3'
 
 // Applies to SSR as well as BFF routes; direct network access must still be denied.
@@ -17,7 +17,7 @@ export default defineEventHandler((event) => {
     if (isProspectLogin(pathname)) return sendRedirect(event, '/find-workspace', 302)
     return
   }
-  if (isSignupPage(pathname) || isFindWorkspacePage(pathname)) throw createError({ statusCode: 404 })
+  if (isFindWorkspacePage(pathname)) throw createError({ statusCode: 404 })
   event.context.tenant = tenantRequest(event)
   installReleaseContext(event)
 })

@@ -16,16 +16,10 @@ export function odooSetPassword(adapter: OdooPasswordAdapter): SetPassword {
       const value = await adapter.setAdminPassword(input)
       if (!value || typeof value !== 'object') throw Error('script_failed')
       const result = value as Record<string, unknown>
-      const expectDevice = input.remember_device === true
-      const expectedKeys = expectDevice ? 'changed_at,device_token,login,user_id' : 'changed_at,login,user_id'
-      if (Object.keys(result).sort().join(',') !== expectedKeys || result.login !== input.admin_login ||
+      if (Object.keys(result).sort().join(',') !== 'changed_at,login,user_id' || result.login !== input.admin_login ||
         !Number.isSafeInteger(result.user_id) || Number(result.user_id) <= 1 || typeof result.changed_at !== 'string' ||
         !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(result.changed_at) || !Number.isFinite(Date.parse(result.changed_at))) {
         throw Error('script_failed')
-      }
-      if (expectDevice) {
-        if (typeof result.device_token !== 'string' || result.device_token.length === 0) throw Error('script_failed')
-        return { user_id: Number(result.user_id), device_token: result.device_token }
       }
       return Number(result.user_id)
     } catch (e) {

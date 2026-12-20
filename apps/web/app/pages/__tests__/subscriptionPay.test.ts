@@ -21,7 +21,7 @@ const render = new Function('Vue', transpile(template.code))(Vue)
 
 const money = { minor: 34_500, currency: 'SAR', exponent: 2 }
 const unpaid = { id: 'order-1', kind: 'new', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false, due_now: money, created_at: '2026-11-14T08:00:00.000Z' }
-const invoice = { id: 'inv-1', number: 'INV-0001', order_id: 'order-1', status: 'issued', total: money, period_start: '2026-11-14', period_end: '2026-12-14' }
+const invoice = { id: 'inv-1', number: 'INV-0001', kind: 'renewal', order_id: 'order-1', status: 'issued', total: money, period_start: '2026-11-14', period_end: '2026-12-14' }
 const session = { attempt_id: 'attempt-1', intent: { id: 'intent-1', client_secret: 'secret-1' }, publishable_key: 'pk_test_abc', amount: money, expires_at: '2099-01-01T00:00:00.000Z' }
 const refused = (code: string, statusCode = 409) => Object.assign(new Error(code), { statusCode, data: { code } })
 
@@ -29,13 +29,13 @@ const scopes: Vue.EffectScope[] = []
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers() })
 
-type Options = { underReview?: boolean; capabilities?: string[]; rootCompany?: boolean; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string; invoicesFail?: boolean; subscriptionFail?: boolean; failStatus?: number }
+type Options = { underReview?: boolean; capabilities?: string[]; rootCompany?: boolean; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string; trialEndsAt?: string | null; invoicesFail?: boolean; subscriptionFail?: boolean; failStatus?: number }
 async function mountPage(options: Options = {}) {
   const current = { order: options.order === undefined ? { ...unpaid } : options.order }
   const api = {
     order: vi.fn(async () => { if (!current.order) throw Object.assign(new Error('missing'), { statusCode: 404 }); return { ...current.order } }),
     invoices: vi.fn(async () => { if (options.invoicesFail) throw Object.assign(new Error('offline'), { statusCode: options.failStatus ?? 503 }); return { items: [invoice], total: 1 } }),
-    subscription: vi.fn(async () => { if (options.subscriptionFail) throw Object.assign(new Error('offline'), { statusCode: options.failStatus ?? 503 }); return { state: options.subscriptionState ?? 'active' } }),
+    subscription: vi.fn(async () => { if (options.subscriptionFail) throw Object.assign(new Error('offline'), { statusCode: options.failStatus ?? 503 }); return { state: options.subscriptionState ?? 'active', trial_ends_at: options.trialEndsAt ?? null } }),
     startCardPayment: vi.fn(async (_order: string, _saveCard: boolean) => session),
     bankTransfer: vi.fn(async () => ({ invoice_id: 'inv-1', transfer_under_review: options.underReview ?? false })),
   }
@@ -44,12 +44,11 @@ async function mountPage(options: Options = {}) {
   const mounted: Array<() => void> = []
   const unmounting: Array<() => void> = []
   const navigateTo = vi.fn()
-  const toast = { add: vi.fn() }
   const bindings = {
     ...cardPayment, ...subscriptionUtils, _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, formatDate: (value: string) => `date:${value}`,
     onMounted: (fn: () => void) => mounted.push(fn), onBeforeUnmount: (fn: () => void) => unmounting.push(fn),
-    definePageMeta: () => {}, navigateTo, useToast: () => toast,
+    definePageMeta: () => {}, navigateTo,
     window: { sessionStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key) } },
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
     useRoute: () => ({ params: { order: 'order-1' }, path: '/subscription/pay/order-1' }),
@@ -85,7 +84,7 @@ async function mountPage(options: Options = {}) {
     }
     return renderToString(app)
   }
-  return { state, api, current, navigateTo, toast, unmounting, store, html, forms }
+  return { state, api, current, navigateTo, unmounting, store, html, forms }
 }
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -136,7 +135,7 @@ describe('the pay page opened', () => {
     expect(await page.html()).not.toContain('pay-continue')
     // The reload reads again, and a recovered read opens the payment.
     if (read === 'invoicesFail') page.api.invoices.mockImplementation(async () => ({ items: [invoice], total: 1 }))
-    else page.api.subscription.mockImplementation(async () => ({ state: 'active' }))
+    else page.api.subscription.mockImplementation(async () => ({ state: 'active', trial_ends_at: null }))
     await page.state.refresh()
     expect(page.state.error.value).toBeNull()
     expect(await page.html()).toContain('pay-continue')
@@ -192,47 +191,37 @@ describe('the pay page opened', () => {
   })
 })
 
-describe('the pay page for a trial checkout', () => {
-  const trialOrder = { ...unpaid, kind: 'renewal' }
-  it('labels the first payment, shows the covered period and says the paid period starts today', async () => {
-    vi.setSystemTime(new Date('2026-11-14T10:00:00.000Z'))
-    const html = await (await mountPage({ order: trialOrder, subscriptionState: 'trialing' })).html()
+describe('the pay page for the first invoice after a trial', () => {
+  const firstOrder = { ...unpaid, kind: 'renewal' }
+  // The invoice period starts on the Riyadh day the trial ends.
+  const endsAt = '2026-11-13T21:30:00.000Z'
+  it('labels the first payment, shows the covered period and says the paid period starts when the trial ends', async () => {
+    const html = await (await mountPage({ order: firstOrder, subscriptionState: 'trialing', trialEndsAt: endsAt })).html()
     expect(html).toContain('subscription.pay.kinds.first_payment'); expect(html).not.toContain('subscription.pay.kinds.renewal')
-    expect(html).toContain('data-testid="pay-period"'); expect(html).toContain('subscription.pay.period')
-    expect(html).toContain('data-testid="pay-trial-early"'); expect(html).toContain('data-testid="pay-continue"')
-    expect(html).not.toContain('pay-checkout-expired')
+    expect(html).toContain('data-testid="pay-period"'); expect(html).toContain('data-testid="pay-trial-early"'); expect(html).toContain('data-testid="pay-continue"')
   })
-  it('a checkout opened on an earlier Riyadh day shows the expired state on load and no payment actions', async () => {
-    vi.setSystemTime(new Date('2026-11-15T10:00:00.000Z'))
-    const page = await mountPage({ order: trialOrder, subscriptionState: 'trialing' })
-    const html = await page.html()
-    expect(html).toContain('data-testid="pay-checkout-expired"'); expect(html).toContain('subscription.pay.checkoutExpired.title')
-    expect(html).not.toContain('pay-continue'); expect(html).not.toContain('pay-by-transfer'); expect(html).not.toContain('pay-trial-early')
-    expect(page.api.startCardPayment).not.toHaveBeenCalled()
-  })
-  it('a user without billing.read still gets the expired state on load, and sees no covered period', async () => {
-    vi.setSystemTime(new Date('2026-11-15T10:00:00.000Z'))
-    const page = await mountPage({ order: trialOrder, subscriptionState: 'trialing', capabilities: ['subscription.read', 'subscription.manage'] })
-    const html = await page.html()
-    expect(page.api.invoices).not.toHaveBeenCalled()
-    expect(html).toContain('data-testid="pay-checkout-expired"'); expect(html).not.toContain('pay-continue'); expect(html).not.toContain('pay-period')
-  })
-  it.each(['new', 'change'])('a trialing customer opening a %s order keeps its label and sees neither the expired state nor the early-payment line', async (kind) => {
+  it('stays payable on any later day: nothing expires after the day it was issued', async () => {
     vi.setSystemTime(new Date('2026-11-20T10:00:00.000Z'))
-    const html = await (await mountPage({ order: { ...trialOrder, kind }, subscriptionState: 'trialing' })).html()
-    expect(html).toContain(`subscription.pay.kinds.${kind}`); expect(html).not.toContain('first_payment')
-    expect(html).not.toContain('pay-checkout-expired'); expect(html).not.toContain('pay-trial-early'); expect(html).toContain('pay-continue')
+    const html = await (await mountPage({ order: firstOrder, subscriptionState: 'trialing', trialEndsAt: endsAt })).html()
+    expect(html).toContain('data-testid="pay-continue"'); expect(html).not.toContain('pay-checkout-expired')
   })
-  it('the Riyadh day, not the UTC day, decides', async () => {
-    vi.setSystemTime(new Date('2026-11-14T22:30:00.000Z'))
-    const html = await (await mountPage({ order: trialOrder, subscriptionState: 'trialing' })).html()
-    expect(html).toContain('data-testid="pay-checkout-expired"')
+  it('after the trial, paying the same invoice keeps its label and has no early-payment line', async () => {
+    const html = await (await mountPage({ order: firstOrder, subscriptionState: 'suspended', trialEndsAt: endsAt })).html()
+    expect(html).toContain('subscription.pay.kinds.first_payment'); expect(html).not.toContain('pay-trial-early'); expect(html).toContain('pay-continue')
+  })
+  it.each(['new', 'change'])('a %s order keeps its own label and has no early-payment line', async (kind) => {
+    const html = await (await mountPage({ order: { ...firstOrder, kind }, subscriptionState: 'trialing', trialEndsAt: endsAt })).html()
+    expect(html).toContain(`subscription.pay.kinds.${kind}`); expect(html).not.toContain('first_payment'); expect(html).not.toContain('pay-trial-early'); expect(html).toContain('pay-continue')
   })
   it('an ordinary renewal keeps its label, shows its period and has no early-payment line', async () => {
-    vi.setSystemTime(new Date('2026-12-30T10:00:00.000Z'))
-    const html = await (await mountPage({ order: trialOrder, subscriptionState: 'active' })).html()
+    const html = await (await mountPage({ order: firstOrder, subscriptionState: 'active' })).html()
     expect(html).toContain('subscription.pay.kinds.renewal'); expect(html).toContain('data-testid="pay-period"')
-    expect(html).not.toContain('pay-trial-early'); expect(html).not.toContain('pay-checkout-expired'); expect(html).toContain('pay-continue')
+    expect(html).not.toContain('pay-trial-early'); expect(html).toContain('pay-continue')
+  })
+  it('a stopped workspace can still open the card form', async () => {
+    const page = await mountPage({ order: firstOrder, subscriptionState: 'suspended', trialEndsAt: endsAt })
+    await page.state.start()
+    expect(page.api.startCardPayment).toHaveBeenCalledOnce()
   })
 })
 
@@ -308,13 +297,6 @@ describe('opening the card form', () => {
     await settle()
     expect(page.api.order).toHaveBeenCalledTimes(2)
     expect(page.navigateTo).toHaveBeenCalledWith({ path: '/subscription/status', query: { order: 'order-1' } }, { replace: true })
-  })
-  it('an expired trial checkout explains itself and returns to the subscription page', async () => {
-    const page = await mountPage()
-    page.api.startCardPayment.mockRejectedValueOnce(refused('trial_checkout_expired'))
-    await page.state.start()
-    expect(page.toast.add).toHaveBeenCalledWith(expect.objectContaining({ title: 'subscription.pay.checkoutExpired.title', description: 'subscription.pay.checkoutExpired.description', color: 'warning' }))
-    expect(page.navigateTo).toHaveBeenCalledWith('/subscription', { replace: true })
   })
   it('an expired session offers to start again, and starting again returns to the choice', async () => {
     const page = await mountPage()

@@ -457,14 +457,14 @@ test('dedicated edge applies document security headers to Nuxt replies and omits
 
 test('dedicated edge keeps commercial CSP origins off in non_saas mode and matches shared guard in saas mode', async t => {
   const nonSaas = await fixture(t, { binding: { commercialMode: 'non_saas' } })
-  for (const path of ['/register', '/find-workspace', '/subscription/pay/order-123']) {
+  for (const path of ['/find-workspace', '/subscription/pay/order-123']) {
     const res = await call(nonSaas.url, path)
     assert.equal(res.status, 200)
     assert.equal(res.headers['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'], path)
   }
 
   const saas = await fixture(t, { binding: { commercialMode: 'saas' } })
-  for (const path of ['/register', '/find-workspace', '/subscription/pay/order-123']) {
+  for (const path of ['/find-workspace', '/subscription/pay/order-123']) {
     const res = await call(saas.url, path)
     assert.equal(res.status, 200)
     assert.equal(res.headers['content-security-policy'], applyDocumentHeaders({}, path)['content-security-policy'], path)

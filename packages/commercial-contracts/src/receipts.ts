@@ -46,6 +46,9 @@ export const transferReviewResultSchema = z.strictObject({
   replacement_invoice_id: z.uuid().nullable(), due_at: z.iso.datetime().nullable(),
 })
 export type TransferReviewResult = z.infer<typeof transferReviewResultSchema>
+/** POST /v1/commercial/invoices/{id}/transfer-claim/dismiss: finance found no transfer behind what the customer said it sent. The answer names the invoice. */
+export const dismissTransferClaimRequestSchema = z.strictObject({ reason_code: transferRejectionReasonSchema })
+export type DismissTransferClaimRequest = z.infer<typeof dismissTransferClaimRequestSchema>
 
 /** The sales-recorded transfer of one invoice as the vendor invoice view shows it (`transfer_review`, null when sales recorded none). */
 export const transferReviewViewSchema = z.strictObject({

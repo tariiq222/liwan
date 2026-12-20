@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
+import { payPath } from '@/utils/cardPayment'
 import { invoiceLinesView } from '@liwan/commercial-ui/app/utils/invoiceDocument'
-import { bankTransferOutcome, formatSubscriptionMoney, invoiceDueOn, invoiceWantsTransfer, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice } from '@/utils/subscription'
+import { bankTransferOutcome, formatSubscriptionMoney, invoiceDueOn, invoiceWantsTransfer, isTopupOnly, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice, transferSections } from '@/utils/subscription'
 const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('billing.read'))
 const id = computed(() => String(route.params.id ?? ''))
@@ -48,6 +49,19 @@ async function submitClaim() {
 // A receipt the sales team recorded waits for finance: the customer is told so, and never sees what sales typed (the control plane does not send it).
 const underReview = computed(() => transfer.value?.transfer_under_review === true)
 // The day the invoice falls due as the control plane states it: a rejected transfer moves it, so it is never recomputed here.
+const sections = computed(() => transferSections({ hasInstructions: Boolean(transfer.value), hasBank: Boolean(bank.value), underReview: underReview.value, claimStage: claimState.value.stage, canManage: canManage.value }))
+// An unpaid AI top-up never stops the account and voids itself when it falls due: the invoice says so, and the customer may cancel it now.
+const topupUnpaid = computed(() => data.value?.status === 'issued' && isTopupOnly(data.value))
+// The control plane says whether the customer may cancel this order (`customer_cancellable`); while a transfer is under review or a payment is open it still says yes and the cancel answers with the reason.
+const { data: topupOrder } = await useAsyncData(() => `subscription:invoice-order:${id.value}`, async () => (topupUnpaid.value && data.value?.order_id ? await api.order(data.value.order_id).catch(() => null) : null), { immediate: allowed.value, watch: [id] })
+const canCancelTopup = computed(() => topupUnpaid.value && topupOrder.value?.customer_cancellable === true && can('subscription.manage'))
+const topupCancelOpen = ref(false); const topupCancelBusy = ref(false); const topupCancelError = ref<string | undefined>()
+async function cancelTopup() {
+  if (!hydrated.value || topupCancelBusy.value || !canCancelTopup.value || !data.value?.order_id) return
+  topupCancelBusy.value = true; topupCancelError.value = undefined
+  try { await api.cancelOrder(data.value.order_id, 'The customer cancelled an unpaid AI top-up'); topupCancelOpen.value = false; await refresh() }
+  catch (cause) { topupCancelError.value = t(refusalKey(refusalCode(cause)) ?? 'subscription.invoices.topup.cancelFailed'); topupCancelOpen.value = false } finally { topupCancelBusy.value = false }
+}
 const dueOn = computed(() => (underReview.value ? '' : invoiceDueOn(data.value, locale.value)))
 const copied = ref('')
 async function copy(value: string, key: string) {
@@ -63,10 +77,17 @@ definePageMeta({ middleware: 'customer-commercial' })
     </template>
     <template v-if="allowed && view">
       <SharedInvoiceLines layout="list" v-bind="view" />
+      <UAlert v-if="topupUnpaid" color="info" variant="subtle" icon="i-lucide-sparkles" data-testid="topup-unpaid" :title="t('subscription.invoices.topup.title')" :description="t('subscription.invoices.topup.body')" />
+      <div v-if="topupUnpaid && data?.order_id && can('subscription.manage')"><UButton :to="payPath(data.order_id)" :disabled="!hydrated" data-testid="topup-pay">{{ t('subscription.standing.actions.pay') }}</UButton></div>
+      <template v-if="canCancelTopup">
+        <SharedInlineConfirm v-if="topupCancelOpen" :title="t('subscription.invoices.topup.confirmTitle')" :description="t('subscription.invoices.topup.confirmBody')" :confirm-label="t('subscription.invoices.topup.confirm')" color="primary" :pending="topupCancelBusy" :disabled="!hydrated || topupCancelBusy" @confirm="cancelTopup" @cancel="topupCancelOpen = false" />
+        <div v-else><UButton color="neutral" variant="outline" :disabled="!hydrated" data-testid="topup-cancel" @click="topupCancelOpen = true">{{ t('subscription.invoices.topup.cancel') }}</UButton></div>
+      </template>
+      <UAlert v-if="topupCancelError" color="error" variant="subtle" role="alert" :title="topupCancelError" data-testid="topup-cancel-error" />
       <p v-if="dueOn" class="text-sm font-medium" data-testid="invoice-due">{{ t('subscription.invoices.dueBy', { date: dueOn }) }}</p>
       <UAlert v-if="transferState === 'failed'" color="error" variant="subtle" :title="t('subscription.bankTransfer.error')" data-testid="bank-transfer-error" />
       <p v-else-if="transferState === 'unavailable'" class="text-sm text-muted" data-testid="bank-transfer-unavailable">{{ t('subscription.bankTransfer.unavailable') }}</p>
-      <SharedRecordSection v-if="transfer && bank && !underReview" variant="panel" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
+      <SharedRecordSection v-if="sections.instructions && transfer && bank" variant="panel" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
         <div class="space-y-3">
           <p class="text-sm text-muted">{{ t('subscription.bankTransfer.hint') }}</p>
           <p v-if="instructions" class="text-sm">{{ instructions }}</p>
@@ -95,12 +116,12 @@ definePageMeta({ middleware: 'customer-commercial' })
           <span class="sr-only" role="status" aria-live="polite">{{ copied ? t('subscription.bankTransfer.copied') : '' }}</span>
         </div>
       </SharedRecordSection>
-      <UAlert v-if="underReview" color="info" variant="subtle" icon="i-lucide-file-check" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" data-testid="bank-transfer-review" />
-      <SharedRecordSection v-if="transfer && claimState.stage === 'awaiting'" variant="panel" :title="t('subscription.bankTransfer.claim.awaiting', { date: claimState.since })" data-testid="bank-transfer-awaiting">
+      <UAlert v-if="sections.review" color="info" variant="subtle" icon="i-lucide-file-check" :title="t('subscription.bankTransfer.review.title')" :description="t('subscription.bankTransfer.review.detail')" data-testid="bank-transfer-review" />
+      <SharedRecordSection v-if="sections.awaiting" variant="panel" :title="t('subscription.bankTransfer.claim.awaiting', { date: claimState.since })" data-testid="bank-transfer-awaiting">
         <p class="text-sm text-muted">{{ t('subscription.bankTransfer.claim.awaitingDetail', { date: claimState.valueDate }) }}</p>
         <p v-if="claimState.reference" class="text-sm text-muted">{{ t('subscription.bankTransfer.claim.awaitingReference', { reference: claimState.reference }) }}</p>
       </SharedRecordSection>
-      <SharedRecordSection v-if="transfer && canManage && !underReview" variant="panel" :title="claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.title')" data-testid="bank-transfer-claim">
+      <SharedRecordSection v-if="sections.claimForm" variant="panel" :title="claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.title')" data-testid="bank-transfer-claim">
         <p v-if="claimState.stage === 'instructions'" class="mb-3 text-sm text-muted">{{ t('subscription.bankTransfer.claim.hint') }}</p>
         <form novalidate class="liwan-auto-grid gap-3" @submit.prevent="submitClaim">
           <UFormField :label="t('subscription.bankTransfer.claim.date')" :error="claimDateError" required><UInput v-model="claimDate" type="date" :max="today" :disabled="!hydrated || claimBusy" class="w-full" /></UFormField>

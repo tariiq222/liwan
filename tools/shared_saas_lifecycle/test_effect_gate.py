@@ -1092,8 +1092,7 @@ def subscription_request(**over):
                'entitlement': {'modules': ['liwan_core', 'liwan_pmo'], 'features': {'users.limit': 10, 'pmo.enabled': True}, 'digest': DIGEST,
                                'compiler_version': 1},
                'branches': {'apply': [{'branch_id': UUID_A, 'name': 'Main branch'}], 'archive': [UUID_B], 'restore': [UUID_C]},
-               'commercial_valid_until': '2027-01-01', 'commercial_valid_until_revision': 4, 'trial_ends_at': '2026-12-01T00:00:00.000Z',
-               'post_trial_features': {'users.limit': 3}, 'post_trial_modules': ['liwan_core'], 'post_trial_digest': DIGEST,
+               'commercial_valid_until': '2027-01-01', 'commercial_valid_until_revision': 4, 'trial_ends_at': None,
                'excess_settle': True, 'admin_login': 'admin@example.test', 'attemptId': UUID_B, 'fence': 1,
                'restore': {'requestId': UUID_A, 'approvalId': UUID_B, 'backupId': UUID_C, 'digest': DIGEST, 'manifestSha256': DIGEST}}
     request.update(over)
@@ -1196,7 +1195,7 @@ IDENTIFIER_FIELDS = [
     ('subscription_effect', subscription_request, path) for path in (
         ('tenant', 'database'), ('tenant', 'host'), ('order_id',), ('operation_id',), ('target_revision_id',),
         ('entitlement', 'digest'), ('entitlement', 'modules', 0), ('branches', 'archive', 0), ('branches', 'apply', 0, 'branch_id'),
-        ('post_trial_digest',), ('post_trial_modules', 0), ('attemptId',), ('commercial_valid_until',),
+        ('attemptId',), ('commercial_valid_until',),
         ('restore', 'requestId'), ('restore', 'backupId'), ('restore', 'approvalId'), ('restore', 'digest'), ('restore', 'manifestSha256'))
 ] + [
     ('admin_password_effect', password_request, path) for path in (('tenant', 'database'), ('tenant', 'host'))
@@ -1234,13 +1233,11 @@ VALID = [
     ('odoo_backup', restore_request(action='reconcile')),
     ('odoo_backup', at(restore_request(), ('commercial',), DELETE)),
     ('subscription_effect', subscription_request()),
-    ('subscription_effect', subscription_request(previous_revision_id=UUID_A, trial_ends_at=None, ai_push=True, ai_expected_post_trial_digest=DIGEST,
+    ('subscription_effect', subscription_request(previous_revision_id=UUID_A, ai_push=True,
                                                  recoverable_predecessors=[{'revision_id': UUID_A, 'digest': DIGEST}])),
     ('subscription_effect', subscription_observe()),
     ('subscription_effect', subscription_observe(restore=subscription_request()['restore'])),
     ('admin_password_effect', password_request()),
-    ('admin_password_effect', {**password_request(), 'remember_device': True}),
-    ('admin_password_effect', {**password_request(), 'remember_device': False}),
     ('tenant_status_effect', status_request()),
     ('tenant_status_effect', status_request(status='active', reason=None)),
 ] + [('tenant_drop_effect', drop_request(action=stage)) for stage in schema.DROP_STAGES] + [
@@ -1369,14 +1366,11 @@ class RequestSchemaTests(unittest.TestCase):
                 ('odoo_effect', provision_request, ('action',), 'drop'), ('odoo_effect', provision_request, ('admin',), 'root'),
                 ('odoo_backup', backup_request, ('authority', 'actor', 'actorUid'), '1'), ('odoo_backup', backup_request, ('authority', 'actor', 'actorUid'), 0),
                 ('odoo_backup', backup_request, ('job', 'operation'), 'drop'), ('odoo_backup', restore_request, ('job', 'backup', 'consistency'), 'maybe'),
-                ('subscription_effect', subscription_request, ('excess_settle',), False), ('subscription_effect', subscription_request, ('trial_ends_at',), 'tomorrow'),
+                ('subscription_effect', subscription_request, ('excess_settle',), False), ('subscription_effect', subscription_request, ('trial_ends_at',), '2026-12-01T00:00:00.000Z'),
                 ('subscription_effect', subscription_request, ('branches', 'apply'), {}), ('subscription_effect', subscription_request, ('entitlement', 'features'), []),
                 ('subscription_effect', subscription_request, ('entitlement', 'compiler_version'), True),
                 ('subscription_effect', subscription_request, ('commercial_valid_until_revision',), -1),
                 ('admin_password_effect', password_request, ('password',), 123), ('admin_password_effect', password_request, ('password',), 'x\x00y' * 6),
-                ('admin_password_effect', password_request, ('remember_device',), 'true'),
-                ('admin_password_effect', password_request, ('remember_device',), 1),
-                ('admin_password_effect', password_request, ('remember_device',), None),
                 ('tenant_status_effect', status_request, ('status',), 'deleted'), ('tenant_status_effect', status_request, ('reason',), 'because'),
                 ('tenant_drop_effect', drop_request, ('dryRun',), 'false'), ('tenant_drop_effect', drop_request, ('dryRun',), 0),
                 ('tenant_drop_effect', drop_request, ('plan', 'schemaVersion'), 2), ('tenant_drop_effect', drop_request, ('plan', 'restoreCopies'), 'x'),
@@ -1660,8 +1654,6 @@ class NeverACrashTests(GateCase):
             with self.assertRaises(schema.SchemaError):
                 schema.DATE(value)
         schema.DATE('2026-01-01')
-        with self.assertRaises(schema.SchemaError):
-            schema.DATETIME('\u0662\u0660\u0662\u0666-01-01T00:00Z')
 
 
 class TesterFindingTests(GateCase):

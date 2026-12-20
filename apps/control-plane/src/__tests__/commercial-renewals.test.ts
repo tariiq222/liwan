@@ -5,10 +5,11 @@ import { setup, client, money, monthly, seedPaymentMethod, url } from './commerc
 import { acceptQuote } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
-import { generateRenewals, applyDunning, trialEndsAt } from '../commercial/renewals.js'
+import { generateRenewals, applyDunning, endDunning, trialEndsAt } from '../commercial/renewals.js'
+import { suspendSubscription } from '../commercial/suspension.js'
 import { chargeSavedCards } from '../commercial/saved-card-charges.js'
 import { classifyDecline } from '../commercial/payment-decline.js'
-import { armRefundLock } from '../commercial/free-base-lock.js'
+import { cancelNow } from '../commercial/cancellation.js'
 import { transaction } from '../db.js'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { createPaymentAttempt, handleProviderEvent, reconcileUnknownAttempts, verifyReturnedAttempt } from '../commercial/payments.js'
@@ -292,8 +293,6 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
       ['a vendor suspension',f=>pool.query('UPDATE subscriptions SET manual_suspension=true,revision=revision+1 WHERE id=$1',[f.s.id])],
       ['a suspended subscription',f=>pool.query("UPDATE subscriptions SET state='suspended',revision=revision+1 WHERE id=$1",[f.s.id])],
       ['a pending plan change',f=>pool.query('UPDATE subscriptions SET target_revision_id=applied_revision_id,revision=revision+1 WHERE id=$1',[f.s.id])],
-      ['an armed free-base lock',f=>pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,next_attempt_at)
-        SELECT id,applied_revision_id,'2026-10-01',now(),NULL,'refund',now() FROM subscriptions WHERE id=$1`,[f.s.id])],
       ['a confirmed workspace deletion',f=>pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,renewal_outcome) VALUES($1,$2,'confirmed',now(),'7',now(),'7',now()+interval '30 days','cancelled')`,[randomUUID(),f.s.customer])],
       ['an expired card',f=>pool.query('UPDATE payment_methods SET exp_month=1,exp_year=2026 WHERE id=$1',[f.method])],
       ['an inactive card',f=>pool.query("UPDATE payment_methods SET status='inactive' WHERE id=$1",[f.method])],
@@ -340,13 +339,15 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
       expect(f.charge).not.toHaveBeenCalled()
     })
   })
-  it('arming the refund lock switches automatic renewal off and keeps the card',async()=>{
+  it('ending the subscription switches automatic renewal off and keeps the card',async()=>{
     const f=await invoiced()
-    await transaction(pool,client=>armRefundLock(client,{subscription_id:f.s.id,now}))
-    const row=(await pool.query('SELECT auto_renew_enabled FROM subscriptions WHERE id=$1',[f.s.id])).rows[0]
-    expect(row.auto_renew_enabled).toBe(false)
+    await cancelNow(pool,{subscription_id:f.s.id,actor:'7',reason:'Customer left',now})
+    const row=(await pool.query('SELECT state,auto_renew_enabled FROM subscriptions WHERE id=$1',[f.s.id])).rows[0]
+    expect(row).toEqual({state:'cancelled',auto_renew_enabled:false})
     expect(await methodStatus(f.method)).toBe('active')
     expect((await pool.query("SELECT actor,reason FROM audit_events WHERE subject=$1 AND action='auto_renew.disabled'",[f.s.id])).rows).toHaveLength(1)
+    await chargeSavedCards(pool,chargeArgs(f.adapter,dayOf(f.issued,0)))
+    expect(await attemptsOf(f.order)).toHaveLength(0)
   })
   it('a renewal pays through the saved card across the scheduler tick order: generate, charge, then dunning',async()=>{
     const f=await invoiced()
@@ -366,6 +367,18 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     await applyDunning(pool,{now:new Date(new Date(issued).getTime()+3*86400000)})
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[yes.id])).rows[0].state).toBe('suspended')
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[no.id])).rows[0].state).toBe('past_due')
+  })
+  it('dunning and a payment move the account underneath a vendor suspension, which stays',async()=>{
+    const s=await subscription(suspend),state=async()=>(await pool.query('SELECT state,manual_suspension FROM subscriptions WHERE id=$1',[s.id])).rows[0]
+    await generateRenewals(pool,args())
+    const due=(await pool.query('SELECT max(due_at) AS at FROM invoices WHERE subscription_id=$1',[s.id])).rows[0].at
+    await suspendSubscription(pool,{subscription_id:s.id,reason:'Vendor decision',actor:'7'})
+    await applyDunning(pool,{now:new Date(new Date(due).getTime()+1000)})
+    expect(await state()).toEqual({state:'past_due',manual_suspension:true})
+    await applyDunning(pool,{now:new Date(new Date(due).getTime()+3*86400000)})
+    expect(await state()).toEqual({state:'suspended',manual_suspension:true})
+    await transaction(pool,client=>endDunning(client,s.id,{actor:'system:billing',reason:'payment_received'}))
+    expect(await state()).toEqual({state:'active',manual_suspension:true})
   })
   it.each(['approve','reject','own claim'] as const)('the renewal grace passes while a transfer waits for finance: %s',async outcome=>{
     await pool.query("UPDATE billing_settings SET transfer_activation='on_finance_confirm' WHERE singleton")

@@ -58,7 +58,7 @@ suite('release 1 pricing seeds', () => {
       { cadence: YEAR, amount: money(annualOf(RELEASE1.base_monthly)) },
     ])
     expect(plan.included_users).toBe(RELEASE1.included_users)
-    // A10 (owner decision 2026-11-07): the free base includes 20 GB, not the original 5 GB.
+    // A10 (owner decision 2026-11-07): the plan includes 20 GB, not the original 5 GB.
     expect(plan.included_storage_mb).toBe(20480)
     expect(plan.included_storage_mb / 1024).toBe(20)
     expect(plan.included_extra_branches).toBe(RELEASE1.included_branches)
@@ -292,8 +292,7 @@ suite('a plan whose total is zero', () => {
     expect(edited).toMatchObject({ status: 422, body: { code: 'storage_step_misaligned', field: 'storage_step_threshold_mb' } })
   })
 
-  it('accepts a trial on a plan that costs nothing: it ends on the free base', async () => {
-    // Owner decision 2026-11-09 (issue 491): the trial of the paid applications ends on the free base, not past_due.
+  it('accepts a trial on a plan that costs nothing: it goes on at no charge', async () => {
     const draft = await api('POST', '/plans', { name: `Free trial ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
       prices: [{ cadence: monthly, amount: money(0) }], platform_limits: AI_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,

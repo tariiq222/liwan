@@ -8,6 +8,7 @@ import { closeOtherAttempts, settleAttemptIn } from './payments.js'
 import { enqueueOutbox } from './outbox.js'
 import { cancelIntentQuietly, closeFormAttemptIn, LIVE_ATTEMPT_STATUSES, lockSettlement } from './form-payments.js'
 import { recordStep } from './process-log.js'
+import { collectsFirstPeriodSql } from './first-period.js'
 import { assertReceiptUsable } from './receipts.js'
 import { assertNotUnderReview, claimUnderReviewSql, clearRecordedClaim } from './invoice-due.js'
 import { claimView } from './invoices.js'
@@ -73,9 +74,10 @@ export function assertValueDateForInvoice(value: string, today: string, issuedAt
   if (issued && value < issued) throw new CommercialHttpError('value_date_before_invoice', 422, 'value_date')
 }
 
-/** When the purchase was first invoiced. A replacement invoice asks for the same money again, so a transfer made for the original still counts. */
+/** When the purchase was first invoiced. A replacement invoice, or a trial's first invoice issued again after a change, asks for the same money, so a transfer made for the one before still counts. */
 export async function firstIssuedAt(client: Pick<PoolClient, 'query'>, invoice: Record<string, any>): Promise<Date | null> {
-  return (await client.query(`SELECT min(i.issued_at) AS at FROM invoices i WHERE i.id=$1 OR i.order_id IN (
+  return (await client.query(`SELECT min(i.issued_at) AS at FROM invoices i WHERE i.id=$1 OR (i.status='void' AND ${collectsFirstPeriodSql('$2')} AND i.order_id IN (
+    SELECT r.order_id FROM renewals r JOIN orders own ON own.subscription_id=r.subscription_id WHERE own.id=$2)) OR i.order_id IN (
     SELECT o.id FROM orders o JOIN orders own ON own.quote_id=o.quote_id AND own.customer_id=o.customer_id WHERE own.id=$2 AND own.replaces_order_id IS NOT NULL)`, [invoice.id, invoice.order_id])).rows[0].at
 }
 
@@ -171,13 +173,12 @@ export async function confirmBankTransfer(pool: Pool, input: BankTransferInput &
     // succeeded_at is the value date: the day the money reached the account, not the day it was recorded. apply()
     // keeps the first value it finds, so this survives the settlement that follows.
     const row = (await client.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,value_date,succeeded_at,kind,
-        receipt_id,recorded_by,review_state,reviewed_by,reviewed_at,trial_ends_at)
+        receipt_id,recorded_by,review_state,reviewed_by,reviewed_at)
       VALUES($1,$2,$3,'bank_transfer','live',$4,$5,$6,$7,'pending',$8::date,${RIYADH_SUCCEEDED_AT('$8')},'bank_transfer',
-        $9,$10,$11,$12,CASE WHEN $12::text IS NOT NULL THEN now() END,
-        CASE WHEN $11::text IS NOT NULL THEN (SELECT trial_ends_at FROM subscriptions WHERE id=$13) END) RETURNING ${ATTEMPT_COLUMNS}`,
+        $9,$10,$11,$12,CASE WHEN $12::text IS NOT NULL THEN now() END) RETURNING ${ATTEMPT_COLUMNS}`,
     [randomUUID(), order.id, invoice.id, parsed.reference, Number(invoice.total_minor), invoice.currency, Number(invoice.exponent), parsed.value_date,
-      recording?.receipt_id ?? null, recording?.recorded_by ?? null, recording ? recording.reviewed_by ? 'approved' : 'pending' : null, recording?.reviewed_by ?? null, order.subscription_id])).rows[0]
-    const outcome = await settleAttemptIn(client, transferEvent(row, order))
+      recording?.receipt_id ?? null, recording?.recorded_by ?? null, recording ? recording.reviewed_by ? 'approved' : 'pending' : null, recording?.reviewed_by ?? null])).rows[0]
+    const outcome = await settleAttemptIn(client, transferEvent(row))
     if (outcome !== 'accepted') throw new CommercialHttpError('order_not_payable', 409)
     // The settlement can send the money back instead of activating (an expired checkout, a top-up past its limit). Unconfirmed money must never reach that queue.
     if (recording && !recording.reviewed_by && !(await client.query(`SELECT 1 FROM orders o WHERE o.id=$1 AND o.payment_state='paid' AND o.fulfillment_state<>'failed'
@@ -194,7 +195,7 @@ export async function confirmBankTransfer(pool: Pool, input: BankTransferInput &
   // unrefundable duplicate. This needs the provider, so it cannot live inside the transaction.
   if (input.adapter) for (const form of closedForms) await cancelIntentQuietly(input.adapter, form.provider_intent_ref)
   if (!settled.replay && input.adapter && settled.attempt.status === 'succeeded') {
-    try { await closeOtherAttempts(pool, input.adapter, transferEvent(settled.attempt, { id: settled.order_id })) } catch { /* the reconciler retries a closing it could not make */ }
+    try { await closeOtherAttempts(pool, input.adapter, transferEvent(settled.attempt)) } catch { /* the reconciler retries a closing it could not make */ }
   }
   return { attempt: attemptView(settled.attempt), invoice_id: input.invoice_id, order_id: settled.order_id, replay: settled.replay }
 }
@@ -253,7 +254,7 @@ async function replayOf(client: PoolClient, existing: Record<string, any>, order
   if (existing.status === 'succeeded') return { attempt: existing, order_id: order.id as string, replay: false }
   // The reservation committed but the settlement did not: the money is recorded and the order is still open.
   if (order.payment_state === 'awaiting_payment' && !order.cancelled) {
-    const outcome = await settleAttemptIn(client, transferEvent(existing, order))
+    const outcome = await settleAttemptIn(client, transferEvent(existing))
     if (outcome !== 'accepted') throw new CommercialHttpError('order_not_payable', 409)
     const after = (await client.query(`SELECT ${ATTEMPT_COLUMNS} FROM payment_attempts WHERE id=$1`, [existing.id])).rows[0]
     return { attempt: after, order_id: order.id as string, replay: after.status === 'succeeded' }
@@ -262,7 +263,7 @@ async function replayOf(client: PoolClient, existing: Record<string, any>, order
 }
 
 /** The provider event that settles one bank-transfer attempt; its success time is the value date, not the recording. */
-function transferEvent(attempt: Record<string, any>, order: Record<string, any>): ProviderEvent {
+function transferEvent(attempt: Record<string, any>): ProviderEvent {
   return {
     provider: 'bank_transfer', event_id: `bank-transfer:${attempt.provider_ref}`, provider_ref: attempt.provider_ref as string,
     payment_id: null, attempt_id: attempt.id as string, merchant_account: 'bank', live: true, status: 'succeeded',

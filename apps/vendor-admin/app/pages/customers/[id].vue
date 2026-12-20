@@ -67,7 +67,8 @@ const now = computed(() => extra.value?.loadedAt ?? new Date())
 const tabAttention = computed(() => (extra.value?.attention.value?.items ?? []).filter(item => attentionTab(item) === tab.value))
 // Undefined while the invoices are not offered or could not be read: the summary then leaves the tile out.
 const glanceInvoices = computed(() => (canInvoices.value && extra.value?.invoices.value ? invoices.value : undefined))
-const display = computed(() => (view.value ? subscriptionDisplayState(view.value) : null))
+// The subscription's own state; a vendor suspension is a second badge beside it, never a replacement.
+const display = computed(() => (view.value ? subscriptionDisplayState({ ...view.value, vendor_suspended: false }) : null))
 const selfTo = computed(() => ({ query: { returnTo: backTo.value } }))
 const termsTo = computed(() => ({ path: `/customers/${encodeURIComponent(id.value)}/terms/new`, ...selfTo.value }))
 const changeTo = computed(() => ({ path: `/customers/${encodeURIComponent(id.value)}/change`, ...selfTo.value }))
@@ -171,8 +172,10 @@ const suspensionAction = ref<'suspend' | 'resume' | null>(null)
 const suspensionReason = ref('')
 const suspensionBusy = ref(false)
 const suspensionFailure = ref<string | undefined>()
-const canSuspend = computed(() => can('vendor.subscriptions.manage') && !error.value && ['active', 'past_due', 'trialing'].includes(view.value?.state ?? ''))
-const canResume = computed(() => can('vendor.subscriptions.manage') && !error.value && view.value?.state === 'suspended')
+const canSuspend = computed(() => can('vendor.subscriptions.manage') && !error.value && Boolean(view.value) && view.value?.state !== 'pending' && !view.value?.vendor_suspended)
+const canResume = computed(() => can('vendor.subscriptions.manage') && !error.value && view.value?.vendor_suspended === true)
+// Ending now needs an applied subscription that has not ended; a workspace being deleted takes no vendor action.
+const canCancelNow = computed(() => can('vendor.subscriptions.manage') && !error.value && !workspaceRetiring.value && Boolean(view.value?.applied) && view.value?.state !== 'cancelled')
 const validSuspensionReason = computed(() => suspensionReason.value.trim().length >= 3 && suspensionReason.value.trim().length <= 1000)
 function closeSuspension() { suspensionAction.value = null; suspensionReason.value = ''; suspensionFailure.value = undefined }
 async function changeSuspension() {
@@ -294,6 +297,7 @@ async function cancelPendingOrder() {
             <span class="text-sm text-muted">{{ t('vendor.customers.sections.subscription') }}</span>
             <SharedStatusBadge v-if="display" :tone="customerDisplayBadge(display).tone" :label="t(customerDisplayBadge(display).labelKey)" />
             <SharedStatusBadge v-else tone="neutral" variant="outline" :label="t('vendor.customers.noSubscription')" />
+            <SharedStatusBadge v-if="view?.vendor_suspended" tone="destructive" :label="t('vendor.customers.sub.vendorSuspended')" data-testid="vendor-suspension-badge" />
           </span>
           <span class="inline-flex items-center gap-2">
             <span class="text-sm text-muted">{{ t('vendor.customers.sections.workspace') }}</span>
@@ -363,7 +367,7 @@ async function cancelPendingOrder() {
             </VendorSubscriptionSummary>
             <VendorTrialStartPanel v-if="canStartTrial" :customer-id="id" :plans="extra?.plans.value?.items ?? []" class="mt-4" @done="async () => { await refresh(); await refreshExtra() }" />
             <div v-if="canSuspend || canResume" class="mt-4 space-y-3" data-testid="suspension-actions">
-              <UAlert v-if="view?.state === 'suspended'" color="warning" variant="subtle" icon="i-lucide-pause-circle" :title="t('vendor.customers.suspension.suspendedNotice')" />
+              <UAlert v-if="view?.vendor_suspended" color="warning" variant="subtle" icon="i-lucide-pause-circle" :title="t('vendor.customers.suspension.suspendedNotice')" />
               <UAlert v-if="suspensionFailure" color="error" variant="subtle" role="alert" :title="suspensionFailure" />
               <SharedInlineConfirm v-if="suspensionAction" :title="t(`vendor.customers.suspension.${suspensionAction}Title`)" :description="t(`vendor.customers.suspension.${suspensionAction}Hint`)" :confirm-label="t(`vendor.customers.suspension.${suspensionAction}`)" :color="suspensionAction === 'suspend' ? 'error' : 'primary'" :pending="suspensionBusy" :disabled="!hydrated || suspensionBusy || !validSuspensionReason" @confirm="changeSuspension" @cancel="closeSuspension">
                 <UFormField :label="t('vendor.customers.suspension.reason')" required class="mt-3"><UTextarea v-model="suspensionReason" :maxlength="1000" :disabled="!hydrated || suspensionBusy" class="w-full" /></UFormField>
@@ -393,7 +397,8 @@ async function cancelPendingOrder() {
                 <UButton v-else color="neutral" variant="outline" size="sm" icon="i-lucide-rotate-ccw" :disabled="!hydrated" data-testid="withdraw-deletion" @click="deletionWithdrawOpen = true">{{ t('vendor.customers.deletion.withdraw') }}</UButton>
               </template>
             </div>
-            <VendorTrialPanel v-if="view && (view.state === 'trialing' || view.trial_reopenable)" :subscription="view" class="mt-4" @done="async () => { await refresh(); await refreshExtra() }" />
+            <VendorTrialPanel v-if="view && (view.state === 'trialing' || view.trial_reopenable || view.used_period_unpaid || (view.trial_ends_at && ['suspended', 'cancelled'].includes(view.state)))" :subscription="view" class="mt-4" @done="async () => { await refresh(); await refreshExtra() }" />
+            <VendorCancelNowPanel v-if="view && canCancelNow" :subscription="view" :invoices="glanceInvoices" class="mt-4" @done="async () => { await refresh(); await refreshExtra() }" />
             <p v-if="view?.pending_order && can('vendor.subscriptions.manage')" class="mt-3 text-sm text-muted">{{ t('vendor.customers.changeBlocked') }}</p>
             <UAlert v-if="cancelFailure" class="mt-3" color="error" variant="subtle" :title="cancelFailure" />
             <UAlert v-if="extra?.full.failed" class="mt-3" color="error" variant="subtle" :title="t('vendor.customers.cancelOrder.refreshFailed')"><template #actions><UButton color="neutral" variant="outline" :disabled="!hydrated || cancelBusy" @click="refreshCancellationState">{{ t('app.retry') }}</UButton></template></UAlert>

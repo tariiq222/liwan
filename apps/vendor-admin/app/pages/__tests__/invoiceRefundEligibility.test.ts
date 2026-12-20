@@ -63,6 +63,7 @@ async function page(options: Options = {}) {
     refundAiTopup: vi.fn(async () => ({ adjustment_id: 'note1' })),
     recordBankTransfer: vi.fn(async () => ({})),
     voidRenewalInvoice: vi.fn(async () => ({})),
+    dismissTransferClaim: vi.fn(async () => ({ invoice_id: 'invoice1' })),
   }
   const bindings = {
     ...transferBindings, formatBusinessDate, formatBusinessDateTime, invoiceStatusBadge, adjustmentStatusBadge, paymentAttemptBadge, formatCommercialMoney,
@@ -114,7 +115,7 @@ describe('invoice refund eligibility', () => {
   it('shows the refund the system makes through the provider, and offers the manual form only when the server allows it', async () => {
     const states = [
       [{ state: 'in_progress', reason: null }, false, 'automatic-refund-in-progress'],
-      [{ state: 'refunded_recording', reason: 'lock_pending' }, false, 'automatic-refund-recording'],
+      [{ state: 'refunded_recording', reason: 'fulfillment_pending' }, false, 'automatic-refund-recording'],
       [{ state: 'provider_unverified', reason: 'timeout: refund' }, false, 'automatic-refund-unverified'],
       [{ state: 'failed', reason: 'provider_refund_unavailable' }, true, 'automatic-refund-failed'],
     ] as const
@@ -130,13 +131,13 @@ describe('invoice refund eligibility', () => {
     expect(rendered.captured.some(c => c.props['data-testid'] === 'record-refund-action')).toBe(false)
   })
 
-  it('warns in the record confirmation that the refund drops the subscription to the free base, only when the server says so', async () => {
+  it('warns in the record confirmation that the refund ends the subscription, only when the server says so', async () => {
     const confirmation = async (refund: Refundability) => {
       const p = await page({ adjustments: [creditNote], refund })
       p.state.openRefund(creditNote.id)
       return (await p.rendered()).captured.find(c => c.name === 'SharedInlineConfirm')?.props.description
     }
-    expect(await confirmation({ ...refundable, locks_subscription: true })).toBe('vendor.invoices.refund.description vendor.invoices.refund.dropsToFreeBase')
+    expect(await confirmation({ ...refundable, locks_subscription: true })).toBe('vendor.invoices.refund.description vendor.invoices.refund.endsSubscription')
     expect(await confirmation(refundable)).toBe('vendor.invoices.refund.description')
   })
 
@@ -204,8 +205,27 @@ describe('requesting the refund of a paid invoice', () => {
     expect(byTestId(captured, 'refund-request-blocked')).toBeUndefined()
   })
 
+  it('offers the request after the window closed as of today, because the request may have arrived inside it, and shows the day it asks for', async () => {
+    const p = await page({ refund: closed, overrides: { paid_at: '2026-01-01T09:00:00.000Z' } as never })
+    const { html, captured } = await p.rendered()
+    expect(byTestId(captured, 'request-refund-action')?.props.disabled).toBe(false)
+    expect(byTestId(captured, 'refund-request-blocked')).toBeUndefined()
+    // The window-closed sentence stays as the eligibility note.
+    expect(html).toContain('vendor.invoices.refund.windowClosed')
+    p.state.openRequest()
+    const open = await p.rendered()
+    expect(byTestId(open.captured, 'request-refund-date')?.props.type).toBe('date')
+    // The day opens on today, and may not be after today nor before the payment day.
+    expect(p.state.requestedOn.value).toBe(p.state.requestDays.value.max)
+    p.state.requestReason.value = 'Customer asked inside the window'
+    expect(p.state.requestValid.value).toBe(true)
+    p.state.requestedOn.value = '2999-01-01'
+    expect(p.state.requestValid.value).toBe(false)
+    p.state.requestedOn.value = '2000-01-01'
+    expect(p.state.requestValid.value).toBe(false)
+  })
+
   it.each([
-    ['the window has closed', closed, [], 'vendor.invoices.refund.windowClosed'],
     ['the payment is not the first one', later, [], 'vendor.invoices.refund.notFirstPayment'],
     ['the invoice is already refunded', refundable, [refundedVendorNote], 'vendor.invoices.refund.alreadyRequested'],
     ['a refund was already requested and is pending', refundable, [creditNote], 'vendor.invoices.refund.alreadyRequested'],
@@ -265,7 +285,7 @@ describe('requesting the refund of a paid invoice', () => {
     expect((await p.rendered()).captured.find(c => c.name === 'SharedInlineConfirm')?.props.pending).toBe(true)
     answer(); await Promise.all([first, second])
     expect(p.api.requestRefund).toHaveBeenCalledTimes(1)
-    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: '  Customer asked for the refund on day 3  ' })
+    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: '  Customer asked for the refund on day 3  ', requested_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
   })
 
   it('refreshes the invoice, its adjustments and the payment attempts after success, and closes the form', async () => {
@@ -315,7 +335,7 @@ describe('requesting the refund of a paid invoice', () => {
     ;({ captured } = await p.rendered())
     expect(captured.find(c => c.name === 'SharedInlineConfirm')?.props.disabled).toBe(false)
     await p.state.requestRefund()
-    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3', units_used: 0 })
+    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3', requested_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), units_used: 0 })
   })
 
   it('sends no units_used and shows no units field on an invoice without a top-up', async () => {
@@ -323,7 +343,7 @@ describe('requesting the refund of a paid invoice', () => {
     p.state.openRequest(); p.state.requestReason.value = 'Customer asked for the refund on day 3'
     expect(byTestId((await p.rendered()).captured, 'request-units-used')).toBeUndefined()
     await p.state.requestRefund()
-    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3' })
+    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3', requested_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
   })
 
   it('names the top-up refusals', async () => {
@@ -417,6 +437,29 @@ describe('the bank transfer form', () => {
   })
 })
 
+describe('dismissing the transfer a customer says it sent', () => {
+  const claimed = { overrides: { status: 'issued', kind: 'renewal', bank_transfer_claim: { value_date: '2026-11-10', sender_reference: 'Ahmed', claimed_at: '2026-11-11T09:00:00.000Z' } } as never }
+  it('offers finance the dismissal beside the claim, with a reason and a short confirmation, and sends the reason code', async () => {
+    const p = await page(claimed)
+    expect(byTestId((await p.rendered()).captured, 'claim-dismiss-action')).toBeDefined()
+    p.state.openClaimDismiss()
+    const open = (await p.rendered()).captured.find(c => c.name === 'SharedInlineConfirm' && c.props.title === 'vendor.invoices.claimDismiss.title')
+    expect(open?.props.description).toBe('vendor.invoices.claimDismiss.hint')
+    // No reason, no request.
+    expect(open?.props.disabled).toBe(true)
+    await p.state.dismissClaim(); expect(p.api.dismissTransferClaim).not.toHaveBeenCalled()
+    p.state.claimDismissReason.value = 'not_received'
+    await p.state.dismissClaim()
+    expect(p.api.dismissTransferClaim).toHaveBeenCalledOnce()
+    expect(p.api.dismissTransferClaim).toHaveBeenCalledWith('invoice1', 'not_received')
+  })
+  it('offers nothing without a claim, on a paid invoice, or to an account without the billing grant', async () => {
+    for (const options of [{ overrides: { status: 'issued', kind: 'renewal' } as never }, { overrides: { ...(claimed.overrides as object), status: 'paid' } as never }, { ...claimed, grants: ['vendor.read'] }]) {
+      expect(byTestId((await (await page(options)).rendered()).captured, 'claim-dismiss-action'), JSON.stringify(options)).toBeUndefined()
+    }
+  })
+})
+
 describe('refunding a later AI top-up', () => {
   const topupLine = { key: 'ai_topup', kind: 'ai_topup', description: 'AI top-up', quantity: 1, free_quantity: null, unit_amount: money, amount: money, period_start: '2026-10-01', period_end: '2026-11-01' }
   const later = { ...refundable, refundable: false, first_payment: false, until: '2999-01-01T23:59:59+03:00' }
@@ -490,7 +533,7 @@ describe('voiding an unpaid renewal invoice', () => {
     expect(html).toContain('vendor.invoices.void.title')
   })
 
-  it.each(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'lock_pending', 'tenant_retiring'])('disables the action and says why when the server blocks it with %s', async block => {
+  it.each(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'tenant_retiring'])('disables the action and says why when the server blocks it with %s', async block => {
     const p = await voidPage({ invoice: { voidable: false, void_block: block } })
     const { html, captured } = await p.rendered()
     expect(byTestId(captured, 'void-action')?.props.disabled).toBe(true)

@@ -19,9 +19,9 @@ import { analyticsFromQuery } from './analytics.js'
 import { listBranches } from './branches.js'
 import { getUsage } from './usage.js'
 import { createBranchQuote, needPayment, type PaymentRuntime } from './customer-http.js'
-import { endTrial, extendTrial, startTrial } from './trial.js'
+import { extendTrial, startTrial } from './trial.js'
 import { resumeSubscription, suspendSubscription } from './suspension.js'
-import { cancelAtPeriodEnd, resumeCancelled } from './cancellation.js'
+import { cancelAtPeriodEnd, cancelNow, resumeCancelled } from './cancellation.js'
 import { assertCustomerNotRetiring, assertOrderNotRetiring, assertSubscriptionNotRetiring } from './tenant-deletion-read.js'
 import { latestTenantDeletionRequest, listTenantDeletionRequests, tenantDeletionRunOf } from './tenant-deletion-read.js'
 import { tenantDeletionMode } from './tenant-deletion-run.js'
@@ -38,13 +38,13 @@ import { recheckAutomaticRefund, recordReturnedRefund, releaseRefundHold } from 
 import { confirmBankTransfer, parseBankTransferInput } from './bank-transfer.js'
 import { voidRenewalInvoice } from './renewal-void.js'
 import { receiptFile, uploadReceipt, type ReceiptFile } from './receipts.js'
-import { recordSalesTransfer, reviewTransfer } from './transfer-review.js'
+import { dismissTransferClaim, recordSalesTransfer, reviewTransfer } from './transfer-review.js'
 import { processLog } from './process-log.js'
 import { billingSettings, billingSettingsInputSchema, setBillingSettings } from './billing-settings.js'
 import { refundTopup, topupRefundBodySchema } from './ai-topup.js'
 import { aiBillingSettings } from './ai-ledger.js'
 import { setAiBillingSettings } from './ai-billing-settings.js'
-import { aiBillingSettingsInputSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
+import { aiBillingSettingsInputSchema, dismissTransferClaimRequestSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
 
 /** The one route whose body is a file: http.ts reads it as bytes under the receipt limit. */
 export const RECEIPT_UPLOAD_PATH = /^\/v1\/commercial\/invoices\/([^/]+)\/receipts$/
@@ -149,18 +149,14 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     const result=await startTrial(pool,{customer_id:startTrialPath[1],request:parseBody(input.raw,quoteRequestSchema.omit({subscription_id:true})),principal})
     return {status:result.replay?200:201,data:result}
   }
-  const trial=/^\/trials\/([^/]+)\/(extend|end)$/.exec(path)
+  const trial=/^\/trials\/([^/]+)\/extend$/.exec(path)
   if(m==='POST'&&trial){
     need(input,'vendor.subscriptions.manage')
     if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
     if(!z.uuid().safeParse(trial[1]).success)throw new CommercialHttpError('not_found',404)
     await assertSubscriptionNotRetiring(pool,trial[1]!)
-    if(trial[2]==='extend'){
-      const body=parseBody(input.raw,z.strictObject({days:z.number().int().min(1).max(365),reason:z.string().trim().min(3).max(1000)}))
-      return {status:200,data:await extendTrial(pool,{subscription_id:trial[1],days:body.days,reason:body.reason,actor:principal.actor_id})}
-    }
-    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000)}))
-    return {status:200,data:await endTrial(pool,{subscription_id:trial[1],reason:body.reason,actor:principal.actor_id,now:new Date()})}
+    const body=parseBody(input.raw,z.strictObject({days:z.number().int().min(1).max(365),reason:z.string().trim().min(3).max(1000)}))
+    return {status:200,data:await extendTrial(pool,{subscription_id:trial[1]!,days:body.days,reason:body.reason,actor:principal.actor_id})}
   }
   const suspension=/^\/subscriptions\/([^/]+)\/(suspend|resume)$/.exec(path)
   if(m==='POST'&&suspension){
@@ -183,6 +179,15 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000)}))
     const act=renewalCancel[2]==='cancel-renewal'?cancelAtPeriodEnd:resumeCancelled
     return {status:200,data:await act(pool,{subscription_id:renewalCancel[1],by:'vendor',actor:principal.actor_id,reason:body.reason,now:new Date()})}
+  }
+  const cancelled=/^\/subscriptions\/([^/]+)\/cancel-now$/.exec(path)
+  if(m==='POST'&&cancelled){
+    need(input,'vendor.subscriptions.manage')
+    if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
+    if(!z.uuid().safeParse(cancelled[1]).success)throw new CommercialHttpError('not_found',404)
+    await assertSubscriptionNotRetiring(pool,cancelled[1]!)
+    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000)}))
+    return {status:200,data:await cancelNow(pool,{subscription_id:cancelled[1]!,actor:principal.actor_id,reason:body.reason,now:new Date()})}
   }
   const cardRemoval=/^\/subscriptions\/([^/]+)\/payment-methods\/([^/]+)\/remove$/.exec(path)
   if(m==='POST'&&cardRemoval){
@@ -292,6 +297,12 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     if(!z.uuid().safeParse(transferReview[1]).success)throw new CommercialHttpError('not_found',404)
     return {status:200,data:await reviewTransfer(pool,{invoice_id:transferReview[1]!,reviewer:principal.actor_id,review:parseBody(input.raw,transferReviewRequestSchema),adapter:runtime?.adapter ?? undefined})}
   }
+  const claimDismissal=/^\/invoices\/([^/]+)\/transfer-claim\/dismiss$/.exec(path)
+  if(m==='POST'&&claimDismissal){
+    need(input,'vendor.billing.manage')
+    if(!z.uuid().safeParse(claimDismissal[1]).success)throw new CommercialHttpError('not_found',404)
+    return {status:200,data:await dismissTransferClaim(pool,{invoice_id:claimDismissal[1]!,reviewer:principal.actor_id,...parseBody(input.raw,dismissTransferClaimRequestSchema)})}
+  }
   const processSteps=/^\/customers\/([^/]+)\/process-log$/.exec(path)
   if(m==='GET'&&processSteps){
     need(input,'vendor.invoices.read')
@@ -300,7 +311,7 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     if(!page.success)throw new CommercialHttpError('invalid',422,'page')
     return {status:200,data:await processLog(pool,processSteps[1]!,page.data)}
   }
-  // Voiding an unpaid renewal invoice ends a debt and may drop a customer to the free base: it needs both the billing and the subscription grants, and a fresh step-up.
+  // Voiding an unpaid renewal invoice ends a debt and may end the subscription: it needs both the billing and the subscription grants, and a fresh step-up.
   const voidInvoice=/^\/invoices\/([^/]+)\/void$/.exec(path)
   if(m==='POST'&&voidInvoice){
     need(input,'vendor.billing.manage','vendor.subscriptions.manage')
@@ -367,8 +378,8 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     need(input,'vendor.billing.manage')
     if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
     if(!z.uuid().safeParse(refundRequest[1]).success)throw new CommercialHttpError('not_found',404)
-    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000),units_used:topupRefundBodySchema.shape.units_used.optional()}))
-    return {status:201,data:await requestInvoiceRefund(pool,{invoice_id:refundRequest[1]!,actor:{issuer:input.issuer,actorUid:input.actor},reason:body.reason,units_used:body.units_used})}
+    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000),units_used:topupRefundBodySchema.shape.units_used.optional(),requested_on:z.iso.date().optional()}))
+    return {status:201,data:await requestInvoiceRefund(pool,{invoice_id:refundRequest[1]!,actor:{issuer:input.issuer,actorUid:input.actor},reason:body.reason,units_used:body.units_used,requested_on:body.requested_on})}
   }
   const settle=/^\/payment-simulator\/([^/]+)\/settle$/.exec(path)
   if(settle){

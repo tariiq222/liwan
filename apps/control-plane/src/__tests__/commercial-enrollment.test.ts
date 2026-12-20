@@ -185,7 +185,10 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     await sendWorkspaceDelayNotices(pool, { now: new Date(), mail })
     expect(notices()).toHaveLength(1)
     expect(notices()[0]).toMatchObject({ text: expect.stringContaining('LiwanOS') })
-    expect(notices()[0].text).toContain('عند أول دخول')
+    expect(notices()[0].text).toContain('بريد دعوة')
+    expect(notices()[0].text).toContain('invitation email')
+    expect(notices()[0].text).not.toContain('نسيت كلمة المرور')
+    expect(notices()[0].text).not.toContain('Forgot password')
     expect(notices()[0].text).not.toContain('تسليم المساحة')
     // The notice names the team handling it and the expected resolution window, and the vendor sees the failed order in attention.
     expect(notices()[0].text).toContain(WORKSPACE_RESOLUTION_WINDOW.ar)
@@ -205,13 +208,13 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     await pool.query('UPDATE shared_registry_bindings SET enabled=true,registry_revision=registry_revision+1 WHERE control_tenant_id=$1', [tenant])
     const before = Date.now()
     await process(); await process()
-    // The trial now runs 14 days from delivery, in the subscription and in the authority sent to the tenant.
+    // The trial now runs 14 days from delivery, in the subscription; the tenant is sent no date.
     const ends = await trialEnd()
     expect(ends).toBeGreaterThanOrEqual(before + 14 * 86_400_000 - 1000)
     expect(ends).toBeLessThanOrEqual(Date.now() + 14 * 86_400_000 + 1000)
     const reconfigure = await mine("SELECT payload->'authority'->>'trial_ends_at' AS ends FROM shared_jobs WHERE control_tenant_id=(SELECT tenant_id FROM subscriptions WHERE id=$1) AND payload->>'operation'='reconfigure'")
     expect(reconfigure).toHaveLength(1)
-    expect(new Date(reconfigure[0].ends).getTime()).toBe(ends)
+    expect(reconfigure[0].ends).toBeNull()
 
     const snapshot = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [order.target_revision_id])).rows[0].snapshot
     const receipt = { order_id: order.id, tenant_id: tenant, target_revision_id: order.target_revision_id, observed_entitlement_digest: snapshot.entitlement.digest, observed_at: new Date().toISOString(), branch_bindings: [], root_company_id: 1 }

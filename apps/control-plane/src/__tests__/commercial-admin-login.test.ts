@@ -9,7 +9,7 @@ import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { issueInvitation, sendInvitationOutbox, DEFAULT_INVITATION_TTL_SECONDS } from '../commercial/invitations.js'
 import { confirmDeletion, requestDeletion } from '../commercial/tenant-deletion.js'
 import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
-import { sendOverLimitNotices } from '../commercial/over-limit-notices.js'
+import { sendCancellationNotices } from '../commercial/cancellation-notices.js'
 import { sendAdminLoginNotices } from '../commercial/admin-login.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { hashToken } from '../commercial/invitation-tokens.js'
@@ -48,7 +48,7 @@ suite('the vendor changes the address on record of a workspace', () => {
   async function workspace(activated = true) {
     const customer = randomUUID(), tenant = randomUUID(), subscription = randomUUID(), slug = `t${tenant.replaceAll('-', '')}`
     const old = `old-${customer.slice(0, 8)}@example.test`
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,post_trial_supported,excess_supported) VALUES($1,$2,'saas','shared_managed',$3,true,true,true)", [tenant, 'Acme', slug])
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,$2,'saas','shared_managed',$3,true)", [tenant, 'Acme', slug])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Acme', tenant, 'Manager', old])
     await pool.query("INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,'active')", [subscription, customer, tenant])
     if (activated) {
@@ -196,9 +196,9 @@ suite('the vendor changes the address on record of a workspace', () => {
 
   it('sends a notice that was queued before the change to the new address, with the workspace line', async () => {
     const f = await workspace()
-    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,'free_base.locked',$2,$3,'{\"cause\":\"refund\"}')", [randomUUID(), f.subscription, randomUUID()])
+    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,'cancellation.notice',$2::text,$3,jsonb_build_object('type','resumed','subscription_id',$2::text,'effective_on','2026-11-01'))", [randomUUID(), f.subscription, randomUUID()])
     expect(await change(f.customer, 'new@example.test')).toMatchObject({ status: 200 })
-    expect(await sendOverLimitNotices(pool, { mail, returnOrigin: origin })).toBe(1)
+    expect(await sendCancellationNotices(pool, { now: new Date(), mail, returnOrigin: origin })).toBe(1)
     expect(mailsTo(f.old)).toHaveLength(0)
     const queued = mailsTo('new@example.test')[0]!
     expect(queued.text).toContain('https://liwan.test/subscription')

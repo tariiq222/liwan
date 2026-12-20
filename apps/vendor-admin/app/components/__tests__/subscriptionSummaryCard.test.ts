@@ -8,7 +8,7 @@ const view = (paymentMethod: unknown, enabled = true) => ({ state: 'active', app
 const savedCard = { id: 'pm-secret-id', brand: 'visa', last_four: '4242', exp_month: 3, exp_year: 2099, status: 'active', is_default: true }
 const sfc = loadSfc('components/vendor/SubscriptionSummary.vue', {
   useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
-  customerDisplayBadge: () => ({ tone: 'neutral', labelKey: 'badge' }), trialOutcomeBadge: () => ({ tone: 'neutral', labelKey: 'outcome' }), orderFulfillmentBadge: noop, orderPaymentBadge: noop,
+  customerDisplayBadge: () => ({ tone: 'neutral', labelKey: 'badge' }), orderFulfillmentBadge: noop, orderPaymentBadge: noop,
   subscriptionDisplayState: () => 'active', targetStatus: () => 'none', cadenceLabel: noop, formatCommercialMoney: noop, formatBusinessDate: noop,
   ...card,
 })
@@ -29,5 +29,24 @@ describe('SubscriptionSummary saved card', () => {
     const html = await sfc.html({ subscription: view(null, false) })
     expect(html).toContain('vendor.customers.sub.cardNone')
     expect(html).not.toContain('vendor.customers.sub.cardExpiry')
+  })
+})
+
+describe('SubscriptionSummary state and vendor suspension', () => {
+  it('names the subscription\'s own state, and our suspension beside it when both are true', async () => {
+    const stopped = { ...view(null), state: 'suspended', vendor_suspended: true }
+    const html = await sfc.html({ subscription: stopped })
+    expect(html).toContain('vendor.customers.sub.ownStates.suspended')
+    expect(html).toContain('vendor.customers.sub.vendorSuspended')
+    const own = sfc.setup({ subscription: stopped })
+    // The own state is read as if we had not suspended, so the unpaid stop is not hidden by it.
+    expect(own.ownDisplay.value).toBe('active')
+  })
+  it('shows no suspension badge when only the subscription is stopped or ended', async () => {
+    for (const state of ['suspended', 'cancelled']) {
+      const html = await sfc.html({ subscription: { ...view(null), state, vendor_suspended: false } })
+      expect(html, state).toContain(`vendor.customers.sub.ownStates.${state}`)
+      expect(html, state).not.toContain('vendor.customers.sub.vendorSuspended')
+    }
   })
 })

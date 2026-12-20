@@ -34,7 +34,7 @@
       "ownerUnavailable": "رابط السجل غير متاح",
       "empty": "لا توجد ملفات متاحة لك تطابق هذا المرشّح.",
       "resultCount": "{shown} من {total} ملفات",
-      "buy": "اشترِ مساحة تخزين",
+      "buy": "اطلب مساحة تخزين",
       "manageHint": "افتح السجل المرتبط لإدارة ملفاته وفق صلاحيات تطبيقه.",
       "summaryUsedOfLimit": "المستخدم: {used} من {limit}",
       "summaryUsedUnlimited": "المستخدم: {used} (غير محدود)",
@@ -508,7 +508,6 @@
       "billing": {
         "title": "الاشتراك والفوترة",
         "package": "الباقة",
-        "change": "تغيير الباقة",
         "status": "الاستخدام والحالة",
         "branches": "الفروع",
         "invoices": "الفواتير"

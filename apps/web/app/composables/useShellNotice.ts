@@ -1,7 +1,7 @@
 import { computed, ref, type ComputedRef } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
-import { invoiceUnderReview } from '../utils/subscription'
+import { invoiceUnderReview, isTopupOnly, openSubscriptionInvoice } from '../utils/subscription'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
 
 const SUBSCRIPTION_STALE_MS = 5 * 60_000
@@ -27,18 +27,23 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
   const { me } = useMe()
   const hydrated = useHydrated()
   const api = useSubscriptionApi()
+  const route = useRoute()
   const saas = computed(() => me.value !== null && me.value.commercial?.mode !== 'non_saas')
   const capabilities = computed(() => sessionCustomerCapabilities(me.value))
   // The same rule as the subscription page: a read-only or branch session keeps no manage right.
   const canRead = computed(() => capabilities.value.includes('subscription.read'))
   const canManage = computed(() => capabilities.value.includes('subscription.manage'))
-  // An overdue or suspended subscription asks to pay; while a recorded transfer waits for finance there is nothing to pay. Not known (no billing right, a failed read) means the usual notice.
-  async function withTransferReview(sub: NoticeSubscription): Promise<NoticeSubscription> {
-    if (sub.state !== 'past_due' && sub.state !== 'suspended') return sub
+  // What the banner needs of the invoices, read with the subscription for a billing reader: whether a receipt waits for finance (an overdue, stopped or trialing
+  // subscription asks to pay, and while finance reviews there is nothing to pay), whether any subscription invoice is open at all (a stopped account with none
+  // is not told to "pay"), and the due day of the first invoice (a rejected transfer moves it past the trial end). A top-up beside them counts as none of it.
+  // Not known (no billing right, a failed read) leaves the usual notice.
+  async function withInvoiceFacts(sub: NoticeSubscription): Promise<NoticeSubscription> {
+    if (sub.state !== 'past_due' && sub.state !== 'suspended' && sub.state !== 'trialing') return sub
     try {
-      for (const invoice of (await api.invoices()).items) {
-        if (invoice.status === 'issued' && await invoiceUnderReview(id => api.bankTransfer(id), invoice.id)) return { ...sub, transfer_under_review: true }
-      }
+      const own = (await api.invoices()).items.filter(invoice => invoice.status === 'issued' && !isTopupOnly(invoice))
+      const facts: NoticeSubscription = { ...sub, has_open_invoice: own.length > 0, first_invoice_due_at: sub.state === 'trialing' ? openSubscriptionInvoice(own)?.due_at ?? null : null }
+      for (const invoice of own) if (await invoiceUnderReview(id => api.bankTransfer(id), invoice.id)) return { ...facts, transfer_under_review: true }
+      return facts
     } catch { /* not known */ }
     return sub
   }
@@ -46,7 +51,7 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
     queryKey: computed(() => [...SUBSCRIPTION_KEY, me.value?.company.id ?? null, me.value?.id ?? null]),
     queryFn: async (): Promise<NoticeSubscription | null> => {
       try {
-        return await withTransferReview(await api.subscription())
+        return await withInvoiceFacts(await api.subscription())
       } catch (cause) {
         // A company with no subscription yet answers 404: nothing to announce.
         if (((cause as { statusCode?: number })?.statusCode ?? (cause as { status?: number })?.status) === 404) return null
@@ -72,6 +77,9 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
       canManage: canManage.value,
       subscription: canRead.value && saas.value ? subscription.data.value ?? null : null,
       isDismissed: candidate => isNoticeDismissed(storage, candidate, now),
+      canDelete: capabilities.value.includes('tenant.delete'),
+      // Only the overview carries the standing notice and the deletion panel; its sub-pages (branches, invoices, requests) keep the banner.
+      onSubscriptionPage: canRead.value && route.path.replace(/\/+$/, '') === '/subscription',
     })
   })
   function dismiss(target: ShellNotice) {

@@ -1,12 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { H3Event } from 'h3'
-import { emailCheckResultSchema, publicPricingSchema, signupOfferSchema, signupSetupDraftSchema, signupStatusSchema } from '@liwan/commercial-contracts'
+import { publicHumanCheckSchema, type PublicHumanCheck } from '@liwan/commercial-contracts'
 import { MeSchema } from '@liwan/contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { tenantRequest } from './tenantRequest'
 import { boundedTenantBody, tenantTransport, withTenantBody } from './tenantTransport'
-import { FIND_WORKSPACE_API, isProspectRequest, PROSPECT_TENANT, PUBLIC_SITE_API, SIGNUP_API, SIGNUP_RESET_PATH } from './prospectHost'
+import { FIND_WORKSPACE_API, HUMAN_CHECK_API, isProspectRequest, PROSPECT_TENANT, PUBLIC_SITE_API } from './prospectHost'
 import { deriveCustomerCapabilities, type CustomerCommercialCapability } from '../../app/utils/customerCapabilities'
 
 type CustomerConfig = {
@@ -17,7 +17,7 @@ type CustomerConfig = {
   customerCommercialPublicOrigin?: string
   /** Dedicated (non-shared) deployments only: the single tenant this web serves. Shared mode uses the host binding. */
   customerCommercialTenantId?: string
-  /** Comma separated origins of the marketing site; only these may read the public pricing and post the contact form. */
+  /** Comma separated origins of the marketing site; only these may post the contact form. */
   marketingSiteOrigins?: string
   odooUrl?: string
 }
@@ -64,13 +64,8 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^subscription$/ },
   { method: 'GET', pattern: /^catalog$/ },
   { method: 'POST', pattern: /^quotes$/ },
-  { method: 'POST', pattern: /^trial$/ },
-  { method: 'POST', pattern: /^trial\/convert$/ },
-  { method: 'POST', pattern: /^trial\/activation$/ },
-  { method: 'GET', pattern: /^trial\/activation$/ },
-  { method: 'GET', pattern: /^trial\/end-preview$/ },
-  { method: 'POST', pattern: /^trial\/retry$/ },
-  { method: 'POST', pattern: /^preview$/ },
+  // The tenant asks the sales team for a change; it never changes or prices its own subscription.
+  { method: 'POST', pattern: /^change-request$/ },
   { method: 'POST', pattern: /^orders$/ },
   { method: 'GET', pattern: /^orders\/[A-Za-z0-9_-]{1,128}$/ },
   { method: 'POST', pattern: /^orders\/[A-Za-z0-9_-]{1,128}\/payment-attempts$/ },
@@ -82,6 +77,7 @@ const ROUTES: Route[] = [
   // "I made the transfer": records a claim only; the vendor confirms the transfer by hand.
   { method: 'POST', pattern: /^invoices\/[A-Za-z0-9_-]{1,128}\/bank-transfer-claim$/ },
   { method: 'GET', pattern: /^branches$/ },
+  // The branches the configuration already covers: the control plane refuses anything that would change what is paid (403 self_change_disabled).
   { method: 'POST', pattern: /^branch-quotes$/ },
   { method: 'GET', pattern: /^usage$/ },
   { method: 'POST', pattern: /^auto-renew$/ },
@@ -95,26 +91,26 @@ const ROUTES: Route[] = [
 ]
 /** Capability each route needs; the control plane repeats this check, and the root-company rule below lives only here. */
 const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
-  [/^trial\/activation$/, 'GET', 'subscription.manage'],
-  [/^trial\/activation$/, 'POST', 'subscription.manage'],
   [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
-  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^trial(\/(convert|retry))?$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
+  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
   [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
-  [/^preview$/, 'POST', 'subscription.read'],
   [/^branch-quotes$/, 'POST', 'branches.manage'],
   [/^invoices|^payment-methods$/, 'GET', 'billing.read'],
   [/./, 'GET', 'subscription.read'],
 ]
 
+/** The one write a read-only account (trial ended, unpaid, cancelled) may still send: the request for a change is its way back to sales. */
+const READ_ONLY_WRITES = /^change-request$/
+
 /** Returns the control-plane path (without query) for an allowed route, or null. Path traversal and unknown routes are null. */
-export function customerRoute(method: string, rest: string): { upstream: string; needs: CustomerCommercialCapability } | null {
+export function customerRoute(method: string, rest: string): { upstream: string; needs: CustomerCommercialCapability; readOnlyOk?: true } | null {
   const m = method.toUpperCase()
   const clean = rest.replace(/^\/+|\/+$/g, '')
   if (clean.includes('..') || clean.includes('//') || clean.includes('%')) return null
   const hit = ROUTES.find(r => r.method === m && r.pattern.test(clean))
   if (!hit) return null
   const needs = NEEDS.find(([re, mm]) => mm === m && re.test(clean))![2]
-  return { upstream: `/v1/customer/${clean}`, needs }
+  return { upstream: `/v1/customer/${clean}`, needs, ...(READ_ONLY_WRITES.test(clean) ? { readOnlyOk: true as const } : {}) }
 }
 
 /** Double-submit CSRF: header must equal cookie (constant time). */
@@ -224,8 +220,8 @@ function boundTenantId(tenant: ReturnType<typeof tenantRequest>, config: Custome
 /** Workspace deletion and every subscription write are the root company's: a branch session is refused here, not only hidden in the UI. */
 const ROOT_COMPANY_CAPABILITIES: ReadonlySet<CustomerCommercialCapability> = new Set(['tenant.delete', 'subscription.manage'])
 
-export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability } = {}): Promise<CustomerPrincipal> {
-  const { write = false, needs } = options
+export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability; readOnlyOk?: boolean } = {}): Promise<CustomerPrincipal> {
+  const { write = false, needs, readOnlyOk = false } = options
   const cookie = getHeader(event, 'cookie')
   if (!cookie) fail(401, 'unauthorized', 'A signed-in company session is required')
   const tenant = tenantRequest(event)
@@ -246,7 +242,7 @@ export async function customerPrincipal(event: H3Event, config: CustomerConfig, 
   }
   const parsed = MeSchema.safeParse(me)
   if (!parsed.success) fail(401, 'unauthorized', 'The company session is not valid')
-  if (write && parsed.data.read_only) fail(403, 'user_read_only', 'This account has read-only access')
+  if (write && parsed.data.read_only && !readOnlyOk) fail(403, 'user_read_only', 'This account has read-only access')
   if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !parsed.data.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
   return { actor_id: String(parsed.data.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(parsed.data.capabilities) }
 }
@@ -265,8 +261,7 @@ export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {
   if (isMutation) assertCustomerMutationOrigin(event, config)
   else ensureCsrfCookie(event)
 
-  const write = isMutation && route.upstream !== '/v1/customer/preview'
-  const principal = await customerPrincipal(event, config, { write, needs: route.needs })
+  const principal = await customerPrincipal(event, config, { write: isMutation, needs: route.needs, readOnlyOk: route.readOnlyOk })
   if (!principal.capabilities.includes(route.needs)) fail(403, 'forbidden', 'You do not have access to this subscription action')
 
   let rawBody: string | undefined
@@ -301,147 +296,12 @@ export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {
   }
 }
 
-/** The browser's link to its open signup: `<signup_id>.<handoff secret>`, set when the signup completes and read by the
- *  waiting page's status call. HttpOnly, so the page never sees the secret; it lives exactly as long as the control plane
- *  keeps the secret's digest. */
-export const SIGNUP_COOKIE = '__Host-liwan_signup'
-const SIGNUP_COOKIE_SECONDS = 24 * 3600
-const SIGNUP_HANDOFF_HEADER = 'x-liwan-signup-handoff'
-const SIGNUP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const SIGNUP_SECRET = /^[A-Za-z0-9_-]{20,200}$/
-
-function readSignupCookie(event: H3Event): { id: string; secret: string } | null {
-  const [id, secret, ...rest] = (getCookie(event, SIGNUP_COOKIE) ?? '').split('.')
-  return id && secret && !rest.length && SIGNUP_ID.test(id) && SIGNUP_SECRET.test(secret) ? { id: id.toLowerCase(), secret } : null
-}
-
-/** The trust path every sign-up relay shares: the configured public origin, the host binding and the shared proxy token
- * (checked by `isProspectRequest`), and the request's own origin. */
-function assertSignupRelay(event: H3Event, config: CustomerConfig, pathname: string): void {
-  if (!isProspectRequest({ host: getHeader(event, 'host'), proxyToken: getHeader(event, 'x-liwan-proxy-token'), pathname }, config)) fail(404, 'not_found', 'Not found')
-  const origin = config.customerCommercialPublicOrigin ? new URL(config.customerCommercialPublicOrigin).origin : ''
-  if (!origin || getHeader(event, 'origin') !== origin) fail(403, 'forbidden', 'Origin denied')
-}
-
-/** `POST /api/commercial/signup-reset`: the waiting page's "start a new signup". It only drops this browser's own
- *  handoff cookie — the same link the completion set — so a visitor whose workspace is stuck, or whose link was already
- *  used elsewhere, can begin again without a control-plane call. The signup itself stays with the control plane. */
-export function resetSignup(event: H3Event): null {
-  const config = useRuntimeConfig(event) as CustomerConfig
-  const pathname = getRequestURL(event).pathname
-  if (pathname !== SIGNUP_RESET_PATH) fail(404, 'not_found', 'Not found')
-  assertSignupRelay(event, config, pathname)
-  deleteCookie(event, SIGNUP_COOKIE, { path: '/', secure: true })
-  return noSignupToFollow(event)
-}
-
-/** The status answer when there is no signup to follow: 204 No Content, never an error. */
-function noSignupToFollow(event: H3Event): null {
-  setResponseHeader(event, 'cache-control', 'no-store')
-  setResponseStatus(event, 204)
-  return null
-}
-
-/** Relays only this prospect's anonymous signup operation, with the edge-derived address signed in the body. */
-export async function forwardSignupRequest(event: H3Event): Promise<unknown> {
-  const config = useRuntimeConfig(event) as CustomerConfig
-  const incoming = getRequestURL(event)
-  const action = SIGNUP_API.exec(incoming.pathname)?.[1]
-  if (!action || incoming.search) fail(404, 'not_found', 'Not found')
-  assertSignupRelay(event, config, incoming.pathname)
-  const type = getHeader(event, 'content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-  if (type !== 'application/json') fail(415, 'invalid', 'JSON is required')
-  const ip = getHeader(event, 'x-liwan-signup-client')
-  const key = config.customerCommercialServiceKey
-  const issuer = config.customerCommercialIssuer
-  if (!ip || !isIP(ip) || !key || key.length < 32 || !issuer) fail(503, 'unavailable', 'Signup is unavailable')
-
-  const raw = await withTenantBody(event, 'public', () => boundedTenantBody(event, 4096))
-  // The waiting page's status and setup-draft calls authenticate only through the HttpOnly cookie, so a reload or a new tab
-  // resumes it and the page never holds the secret. Without a usable cookie, status answers 204 (so the page load that asks
-  // first logs no console error) while setup-draft answers 404.
-  const handoff = action === 'status' || action === 'setup-draft' ? readSignupCookie(event) : null
-  if (action === 'status' && !handoff) return noSignupToFollow(event)
-  if (action === 'setup-draft' && !handoff) fail(404, 'not_found', 'Not found')
-  let body: string | undefined
-  if (action === 'status') {
-    body = JSON.stringify({ signup_id: handoff!.id })
-  } else if (action === 'setup-draft') {
-    let parsed: unknown
-    try { parsed = JSON.parse(raw?.toString('utf8') ?? '') } catch { parsed = null }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) fail(422, 'invalid', 'Invalid setup draft')
-    const draft = signupSetupDraftSchema.safeParse((parsed as { draft?: unknown }).draft)
-    if (!draft.success) fail(422, 'invalid', 'Invalid setup draft')
-    body = JSON.stringify({ signup_id: handoff!.id, draft: draft.data })
-  } else {
-    body = raw?.toString('utf8')
-  }
-  if (!body) fail(422, 'invalid', 'JSON is required')
-  const target = new URL(`/v1/customer/signup/${action}`, customerControlBase(config))
-  const signed = signServiceRequest({
-    method: 'POST', path: target.pathname, body: `liwan-signup:${ip}\n${body}`, actor: 'anonymous', anonymous: true, issuer, key,
-  })
-  setResponseHeader(event, 'cache-control', 'no-store')
-  let response
-  try {
-    response = await $fetch.raw<{ code?: string; handoff_secret?: unknown }>(target.toString(), {
-      method: 'POST', body,
-      headers: { ...signed, 'x-liwan-signup-client': ip, 'content-type': 'application/json', ...(handoff ? { [SIGNUP_HANDOFF_HEADER]: handoff.secret } : {}) },
-      redirect: 'error', signal: AbortSignal.timeout(12_000), retry: 0, ignoreResponseError: true,
-    })
-  } catch { fail(503, 'unavailable', 'Signup is unavailable') }
-  if (!response.ok) {
-    const code = response._data?.code
-    if (action === 'status' && response.status === 404 && code === 'not_found') {
-      deleteCookie(event, SIGNUP_COOKIE, { path: '/', secure: true })
-      return noSignupToFollow(event)
-    }
-    if (code && ['invalid', 'invalid_code', 'rate_limited', 'trial_already_used', 'signup_expired', 'business_email_required', 'terms_not_accepted', 'terms_changed', 'offer_changed', 'human_check_failed', 'human_check_unavailable', 'slug_taken', 'verification_incomplete', 'not_found'].includes(code)) {
-      fail(response.status, code, 'Signup request rejected')
-    }
-    fail(503, 'unavailable', 'Signup is unavailable')
-  }
-  if (action === 'offer') {
-    const offer = signupOfferSchema.safeParse(response._data)
-    if (!offer.success) fail(503, 'unavailable', 'Signup offer is unavailable')
-    return offer.data
-  }
-  if (action === 'complete') {
-    // The secret goes into the HttpOnly cookie and nowhere else: the page only learns that the signup completed.
-    const secret = response._data?.handoff_secret
-    const signupId = (JSON.parse(body) as { signup_id?: unknown }).signup_id
-    if (typeof secret !== 'string' || !SIGNUP_SECRET.test(secret) || typeof signupId !== 'string' || !SIGNUP_ID.test(signupId)) fail(503, 'unavailable', 'Signup is unavailable')
-    setCookie(event, SIGNUP_COOKIE, `${signupId.toLowerCase()}.${secret}`, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: SIGNUP_COOKIE_SECONDS })
-    return { ok: true }
-  }
-  if (action === 'check-email') {
-    const result = emailCheckResultSchema.safeParse((response._data as { result?: unknown } | null)?.result)
-    if (!result.success) fail(503, 'unavailable', 'Signup is unavailable')
-    return { result: result.data }
-  }
-  if (action === 'setup-draft') {
-    return { ok: true }
-  }
-  if (action === 'status') {
-    const status = signupStatusSchema.safeParse(response._data)
-    if (!status.success) fail(503, 'unavailable', 'Signup is unavailable')
-    return status.data
-  }
-  setResponseStatus(event, response.status)
-  return response._data
-}
-
-// The marketing site (its own origin) reads the published pricing and posts the contact form. Both arrive on the common host
-// through the same trust path as sign-up: the prospect-host check with the shared proxy token, and the control plane signs
-// every call. CORS is an allowlist of the site's origins; no cookie is read or forwarded.
+// The marketing site (its own origin) posts the contact form. It arrives on the common host through the prospect-host check
+// with the shared proxy token, and the control plane signs every call. CORS is an allowlist of the site's origins; no cookie
+// is read or forwarded.
 const PUBLIC_CONTACT_BODY_LIMIT = 12288
-const PUBLIC_PRICING_CACHE_SECONDS = 60
-const PUBLIC_PRICING_CACHE_MS = PUBLIC_PRICING_CACHE_SECONDS * 1000
-const PUBLIC_PRICING_CACHE_CONTROL = `public, max-age=${PUBLIC_PRICING_CACHE_SECONDS}`
 /** The codes the marketing site has its own messages for; anything else from the control plane is just "unavailable". */
 const PUBLIC_CONTACT_REFUSALS = ['validation_failed', 'invalid_email', 'invalid_mobile', 'consent_required', 'business_email_required', 'turnstile_required', 'turnstile_failed', 'rate_limited']
-let pricingCache: { at: number; body: unknown } | null = null
-export function resetPublicPricingCacheForTests() { pricingCache = null }
 
 function marketingOrigins(config: CustomerConfig): string[] {
   return (config.marketingSiteOrigins ?? '').split(',').flatMap(value => { try { return [new URL(value.trim()).origin] } catch { return [] } })
@@ -465,31 +325,6 @@ function serviceSigning(config: CustomerConfig): { key: string; issuer: string }
   const issuer = config.customerCommercialIssuer
   if (!key || Buffer.byteLength(key) < MIN_SERVICE_KEY_LENGTH || !issuer) fail(503, 'unavailable', 'Service unavailable')
   return { key, issuer }
-}
-
-/** `GET /api/commercial/public/pricing`: the published offer in the marketing site's shape, checked again here against the contract
- * so a control-plane answer that carries anything else is refused. Kept for a minute so a flood of reads cannot reach the database. */
-export async function forwardPublicPricing(event: H3Event): Promise<unknown> {
-  const config = useRuntimeConfig(event) as CustomerConfig
-  publicSiteRequest(event, config)
-  allowSiteOrigin(event, config)
-  setResponseHeader(event, 'cache-control', 'no-store')
-  if (pricingCache && Date.now() - pricingCache.at < PUBLIC_PRICING_CACHE_MS) { setResponseHeader(event, 'cache-control', PUBLIC_PRICING_CACHE_CONTROL); return pricingCache.body }
-  const { key, issuer } = serviceSigning(config)
-  const target = new URL('/v1/customer/public/pricing', customerControlBase(config))
-  const signed = signServiceRequest({ method: 'POST', path: target.pathname, body: 'liwan-public-pricing:\n{}', actor: 'anonymous', anonymous: true, issuer, key })
-  let response
-  try {
-    response = await $fetch.raw(target.toString(), {
-      method: 'POST', body: '{}', headers: { ...signed, 'content-type': 'application/json', accept: 'application/json' },
-      redirect: 'error', signal: AbortSignal.timeout(10_000), retry: 0, ignoreResponseError: true,
-    })
-  } catch { fail(503, 'unavailable', 'Pricing is unavailable') }
-  const pricing = response.ok ? publicPricingSchema.safeParse(response._data) : null
-  if (!pricing?.success) fail(503, 'unavailable', 'Pricing is unavailable')
-  pricingCache = { at: Date.now(), body: pricing.data }
-  setResponseHeader(event, 'cache-control', PUBLIC_PRICING_CACHE_CONTROL)
-  return pricing.data
 }
 
 /** `OPTIONS /api/commercial/public/contact`: the browser's check before the site posts JSON. */
@@ -554,7 +389,7 @@ export function pickWorkspaceLookupBody(body: unknown): { email: string; human_t
 }
 
 /** Relays the anonymous "find my workspace" request from the LiwanOS public host. The common host has no tenant, so the trust path is
- * the sign-up relay's: the prospect-host check with the shared proxy token, the same-origin check, and the edge-derived visitor address
+ * the prospect-host check with the shared proxy token, the same-origin check, and the edge-derived visitor address
  * signed together with the body. The answer is {ok:true} whether or not the address manages a workspace; the control plane decides later. */
 export async function forwardWorkspaceLookup(event: H3Event): Promise<unknown> {
   const config = useRuntimeConfig(event) as CustomerConfig
@@ -592,6 +427,53 @@ export async function forwardWorkspaceLookup(event: H3Event): Promise<unknown> {
   }
   setResponseStatus(event, 202)
   return { ok: true }
+}
+
+const HUMAN_CHECK_CACHE_MS = 60_000
+let humanCheckCache: { at: number; settings: PublicHumanCheck } | null = null
+let humanCheckFetch: Promise<PublicHumanCheck> | null = null
+export function resetHumanCheckCacheForTests() { humanCheckCache = null; humanCheckFetch = null }
+
+/** Asks the control plane for the widget settings with a fixed empty body, so nothing the visitor sent is forwarded; the answer is checked
+ * against the contract, and anything else fails closed. */
+async function fetchHumanCheck(config: CustomerConfig): Promise<PublicHumanCheck> {
+  const { key, issuer } = serviceSigning(config)
+  const target = new URL('/v1/customer/public/human-check', customerControlBase(config))
+  const signed = signServiceRequest({ method: 'POST', path: target.pathname, body: 'liwan-public-human-check:\n{}', actor: 'anonymous', anonymous: true, issuer, key })
+  let response
+  try {
+    response = await $fetch.raw(target.toString(), {
+      method: 'POST', body: '{}', headers: { ...signed, 'content-type': 'application/json', accept: 'application/json' },
+      redirect: 'error', signal: AbortSignal.timeout(10_000), retry: 0, ignoreResponseError: true,
+    })
+  } catch { fail(503, 'unavailable', 'Service unavailable') }
+  const widget = response.ok ? publicHumanCheckSchema.safeParse(response._data) : null
+  if (!widget?.success) fail(503, 'unavailable', 'Service unavailable')
+  return widget.data
+}
+
+/** The settings are the same for every visitor, and the control plane spends one shared budget on each call: they are kept for a minute, only
+ * after a valid answer, and callers that arrive while one call is out wait for it instead of making their own. */
+function humanCheckSettings(config: CustomerConfig): Promise<PublicHumanCheck> {
+  if (humanCheckCache && Date.now() - humanCheckCache.at < HUMAN_CHECK_CACHE_MS) return Promise.resolve(humanCheckCache.settings)
+  humanCheckFetch ??= fetchHumanCheck(config)
+    .then(settings => { humanCheckCache = { at: Date.now(), settings }; return settings })
+    .finally(() => { humanCheckFetch = null })
+  return humanCheckFetch
+}
+
+/** `POST /api/commercial/public/human-check`: the widget settings the "find my workspace" page shows (site key and script address; the secret
+ * never travels). Same trust path as the lookup: the prospect-host check with the shared proxy token and the same-origin check. Without keys
+ * the control plane answers unavailable, and so does this. */
+export async function forwardHumanCheck(event: H3Event): Promise<unknown> {
+  const config = useRuntimeConfig(event) as CustomerConfig
+  const incoming = getRequestURL(event)
+  if (incoming.search || !HUMAN_CHECK_API.test(incoming.pathname) || !isProspectRequest({
+    host: getHeader(event, 'host'), proxyToken: getHeader(event, 'x-liwan-proxy-token'), pathname: incoming.pathname,
+  }, config)) fail(404, 'not_found', 'Not found')
+  setResponseHeader(event, 'cache-control', 'no-store')
+  if (getHeader(event, 'origin') !== new URL(config.customerCommercialPublicOrigin!).origin) fail(403, 'forbidden', 'Origin denied')
+  return humanCheckSettings(config)
 }
 
 /** The edge (deploy/stack/Caddyfile) sets this from the client address on the invitation routes; the

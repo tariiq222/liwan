@@ -20,5 +20,5 @@ const layout = (width: 'list' | 'detail' | 'form', title: string): Story['render
 })
 
 export const FormPage: Story = { name: 'صفحة إعداد بنموذج', parameters: storyContext('apps/web/app/pages/settings/apps/projects.vue:22'), render: layout('form', 'nav.projects') }
-export const ListPage: Story = { name: 'صفحة إعداد بقائمة', parameters: storyContext('apps/web/app/pages/subscription/branches.vue:56'), render: layout('list', 'access.audit.title') }
-export const DetailPage: Story = { name: 'صفحة إعداد بتفاصيل', parameters: storyContext('apps/web/app/pages/subscription/index.vue:114'), render: layout('detail', 'access.audit.detailTitle') }
+export const ListPage: Story = { name: 'صفحة إعداد بقائمة', parameters: storyContext('apps/web/app/pages/subscription/branches.vue:42'), render: layout('list', 'access.audit.title') }
+export const DetailPage: Story = { name: 'صفحة إعداد بتفاصيل', parameters: storyContext('apps/web/app/pages/subscription/index.vue:6'), render: layout('detail', 'access.audit.detailTitle') }

@@ -16,7 +16,6 @@ export function internalEffectPasswordAdapter(cfg: { url: string; key: string; c
         admin_login: input.admin_login,
         password: input.password,
         token: input.token,
-        ...(input.remember_device === true ? { remember_device: true } : {}),
       })
       let headers: Record<string, string>
       try { headers = signServiceRequest({ method: 'POST', path: EFFECT_PATH, body, actor: EFFECT_ACTOR, issuer: EFFECT_ISSUER, key: cfg.key }) }

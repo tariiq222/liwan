@@ -256,7 +256,6 @@ const modalTitle = computed(() => {
                 :busy="change.isPending.value"
                 @done="markAndAdvance('capacity', 'done')"
                 @skip="markAndAdvance('capacity', 'skipped')"
-                @back-to-apps="selectStep('apps')"
                 @navigate="handleClose()"
               />
               <SetupAccessStep
