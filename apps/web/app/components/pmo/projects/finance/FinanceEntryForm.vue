@@ -32,7 +32,7 @@ const props = defineProps<{
   externalActual?: boolean
 }>()
 const emit = defineEmits<{ saved: [entry: FinanceEntry]; cancel: [] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const { mutateAsync: createEntry, isPending: creating } = useCreateFinanceEntry()
 const { mutateAsync: updateEntry, isPending: updating } = useUpdateFinanceEntry()
@@ -285,7 +285,7 @@ async function saveOnLatest() {
       <template #description>
         <p>{{ t('projects.finance.staleText') }}</p>
         <p v-if="latestEntry" data-testid="finance-stale-latest">
-          {{ t('projects.finance.staleLatest', { title: latestEntry.title, amount: formatMoney(latestEntry.amount, currency), revision: latestEntry.updated_at }) }}
+          {{ t('projects.finance.staleLatest', { title: latestEntry.title, amount: formatMoney(latestEntry.amount, currency, locale), revision: latestEntry.updated_at }) }}
         </p>
         <p v-if="latestFetchFailed" role="alert">{{ t('projects.finance.staleFetchFailed') }}</p>
       </template>

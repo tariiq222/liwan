@@ -13,7 +13,7 @@ import { formatChangeCost } from '@/utils/projectFinance'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const id = computed(() => Number(route.params.id))
 const isListRoute = computed(() => {
@@ -101,7 +101,7 @@ const days = (value: number) => value === 0 ? '0' : `${value > 0 ? '+' : '−'}$
         <template #state-cell="{ row }"><SharedStatusBadge :tone="CHANGE_STATE_TONE[row.original.state]" :label="t(`projects.changes.state.${row.original.state}`)" /></template>
         <template #days-cell="{ row }"><span dir="ltr" class="tabular-nums">{{ days(row.original.impact_schedule_days) }}</span></template>
         <template #cost-cell="{ row }">
-          <span dir="ltr" class="tabular-nums">{{ formatChangeCost(row.original.impact_cost, row.original.currency) }}</span>
+          <span dir="ltr" class="tabular-nums">{{ formatChangeCost(row.original.impact_cost, row.original.currency, locale) }}</span>
         </template>
         <template #requester-cell="{ row }"><SharedPersonAvatar :people="[row.original.requester]" /></template>
         <template #mobile-row="{ row: item }">
@@ -116,7 +116,7 @@ const days = (value: number) => value === 0 ? '0' : `${value > 0 ? '+' : '−'}$
             <dl class="grid grid-cols-3 gap-x-3 gap-y-2 text-sm">
               <div><dt class="text-xs text-muted">{{ t('projects.changes.fields.category') }}</dt><dd>{{ item.category?.name ?? '—' }}</dd></div>
               <div><dt class="text-xs text-muted">{{ t('projects.changes.fields.scheduleDays') }}</dt><dd dir="ltr" class="tabular-nums">{{ days(item.impact_schedule_days) }}</dd></div>
-              <div><dt class="text-xs text-muted">{{ t('projects.changes.fields.cost') }}</dt><dd dir="ltr" class="tabular-nums">{{ formatChangeCost(item.impact_cost, item.currency) }}</dd></div>
+              <div><dt class="text-xs text-muted">{{ t('projects.changes.fields.cost') }}</dt><dd dir="ltr" class="tabular-nums">{{ formatChangeCost(item.impact_cost, item.currency, locale) }}</dd></div>
             </dl>
           </div>
         </template>

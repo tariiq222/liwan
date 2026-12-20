@@ -27,7 +27,9 @@ describe('SharedMetricTile', () => {
   it('compact stacks label + 32px chip on the top row over the figure with dense vertical padding', async () => {
     const html = await render({ density: 'compact', tone: 'success', hint: 'Confirmed' })
     expect(html).toContain('data-density="compact"')
-    expect(html).toContain('flex h-full w-full min-w-0 flex-col justify-between gap-2')
+    expect(html).toContain('flex h-full w-full min-w-0 flex-col gap-2')
+    expect(html).not.toContain('flex-col justify-between')
+    expect(html).toContain('text-xs font-semibold leading-5 text-toned')
     expect(html).toContain('hidden shrink-0 items-center justify-center sm:flex')
     expect(html).toContain('size-8')
     expect(html).toContain('rounded-control')
@@ -101,7 +103,8 @@ describe('SharedMetricTile', () => {
   it('marks an active tile with a primary border, data-active, and aria-current', async () => {
     const html = await render({ density: 'compact', to: '/meetings?state=draft', active: true })
     expect(html).toContain('data-active="true"')
-    expect(html).toContain('ring-2 ring-primary')
+    expect(html).toContain('!border-primary')
+    expect(html).not.toContain('ring-2')
     expect(html).toContain('aria-current="true"')
     const inactive = await render({ density: 'compact', to: '/meetings?state=draft', active: false })
     expect(inactive).not.toContain('data-active="true"')
@@ -111,5 +114,26 @@ describe('SharedMetricTile', () => {
   it('anchors an LTR figure to inline-start so it stays aligned under the label in RTL', async () => {
     const html = await render({ value: '1,250 SAR', valueDir: 'ltr' })
     expect(html).toMatch(/<p class="[^"]*w-fit max-w-full justify-self-start[^"]*" dir="ltr">\s*1,250 SAR/)
+  })
+
+  it('keeps an exact sm:h-8 header row and sm:size-8 icon box even without an icon or with appTile', async () => {
+    const withAppTile = await render({ density: 'compact' })
+    expect(withAppTile).toContain('sm:h-8')
+    expect(withAppTile).not.toContain('sm:min-h-8')
+    expect(withAppTile).toContain('sm:size-8')
+    expect(withAppTile).toContain('liwan-app-tile liwan-app-tile-md !size-8')
+
+    const noIcon = await render({ density: 'compact', icon: undefined })
+    expect(noIcon).toContain('sm:h-8')
+    expect(noIcon).toContain('sm:size-8')
+  })
+
+  it('applies semantic hintTone colours and defaults to text-muted', async () => {
+    const muted = await render({ density: 'compact', hint: 'Stable' })
+    expect(muted).toContain('text-muted')
+    const good = await render({ density: 'compact', hint: '+12%', hintTone: 'success' })
+    expect(good).toContain('text-status-success-foreground')
+    const bad = await render({ density: 'compact', hint: '-8%', hintTone: 'danger' })
+    expect(bad).toContain('text-status-danger-foreground')
   })
 })

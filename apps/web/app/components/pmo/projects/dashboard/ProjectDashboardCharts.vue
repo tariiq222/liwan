@@ -2,6 +2,7 @@
 import type { ProjectReportRow } from '@liwan/contracts'
 import DashboardChart from '@/components/shared/data/DashboardChart.client.vue'
 import DashboardChartPanel from './DashboardChartPanel.vue'
+import { currencyLabel, isSarCurrency } from '@/utils/formatCurrency'
 import {
   projectDashboardCurrencies,
   projectDashboardHasTaskData,
@@ -20,9 +21,14 @@ import {
 // The six charts of the dashboard as chart panels. They render straight into SharedDashboardPage's grid; the
 // progress and finance charts span the full width (`span="full"`, size lg), the other four sit two to a row (size md).
 const props = defineProps<{ rows: readonly ProjectReportRow[] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const selectedCurrencyId = ref<number | null>(null)
+
+function formatChartCurrency(currency: { name: string; symbol: string }): string {
+  if (isSarCurrency(currency.name)) return currencyLabel(currency.name, locale.value)
+  return currency.symbol && currency.symbol !== currency.name ? `${currency.name} (${currency.symbol})` : currency.name
+}
 
 const labels = computed<ChartLabels>(() => projectChartLabels(t))
 
@@ -113,7 +119,7 @@ const financeChart = computed(() => selectedCurrency.value ? projectFinanceCompa
       <USelect
         data-testid="chart-currency-filter"
         :model-value="selectedCurrency ? String(selectedCurrency.id) : undefined"
-        :items="currencies.map(currency => ({ value: String(currency.id), label: `${currency.name} (${currency.symbol})` }))"
+        :items="currencies.map(currency => ({ value: String(currency.id), label: formatChartCurrency(currency) }))"
         :aria-label="t('projects.dashboard.charts.currency')"
         :placeholder="t('projects.dashboard.charts.currency')"
         class="min-w-44 sm:w-44"
@@ -122,7 +128,7 @@ const financeChart = computed(() => selectedCurrency.value ? projectFinanceCompa
       />
     </template>
     <template #default="{ height }">
-      <p v-if="currencies.length === 1 && selectedCurrency" class="mb-2 text-sm text-muted" data-testid="chart-currency-label">{{ selectedCurrency.name }} ({{ selectedCurrency.symbol }})</p>
+      <p v-if="currencies.length === 1 && selectedCurrency" class="mb-2 text-sm text-muted" data-testid="chart-currency-label">{{ formatChartCurrency(selectedCurrency) }}</p>
       <DashboardChart v-if="financeChart" :chart="financeChart" :accessible-label="t('projects.dashboard.charts.financeTitle')" :height="height" />
     </template>
   </SharedChartPanel>

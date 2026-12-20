@@ -13,7 +13,7 @@ import { parsePositiveId } from '@/utils/routeParams'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
 const hydrated = useHydrated()
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
@@ -114,7 +114,7 @@ async function confirmRemoval() {
         <p v-if="deleteError" class="text-error">{{ deleteError }}</p>
       </SharedInlineConfirm>
       <SharedRecordSection variant="panel" id="finance-entry-amount" :title="t('projects.finance.fields.amount')">
-        <p class="text-2xl font-semibold tabular-nums text-highlighted"><bdi dir="ltr">{{ formatMoney(entry.amount, currency) }}</bdi></p>
+        <p class="text-2xl font-semibold tabular-nums text-highlighted"><bdi dir="ltr">{{ formatMoney(entry.amount, currency, locale) }}</bdi></p>
       </SharedRecordSection>
       <SharedRecordSection v-if="entry.notes" variant="panel" :title="t('projects.finance.fields.notes')">
         <p class="whitespace-pre-wrap text-sm">{{ entry.notes }}</p>

@@ -29,5 +29,16 @@ describe('SharedChartPanel emptyText', () => {
     const html = await renderShared('ChartPanel', { title: 'Budget', loading: true, empty: true, emptyText: 'No budget set yet' }, { default: chart })
     expect(html).toContain('role="status"')
     expect(html).not.toContain('No budget set yet')
+    expect(html).toContain('min-height:300px')
+  })
+
+  it('only forces min-height on deferred panels before activation, letting mounted charts size naturally', async () => {
+    const deferred = await renderShared('ChartPanel', { title: 'Budget', defer: true, size: 'lg' }, { default: chart })
+    expect(deferred).toContain('min-height:360px')
+    expect(deferred).not.toContain('data-chart')
+
+    const active = await renderShared('ChartPanel', { title: 'Budget', defer: false, size: 'lg' }, { default: chart })
+    expect(active).toContain('data-chart')
+    expect(active).not.toContain('min-height:360px')
   })
 })

@@ -1,9 +1,11 @@
 /** The colour of a KPI tile's icon chip (the danger tone also colours the figure). */
 export type KpiTone = 'neutral' | 'warning' | 'danger' | 'success'
+/** The semantic colour of a KPI tile's hint line. */
+export type KpiHintTone = 'muted' | 'success' | 'danger'
 
 /**
  * One tile of a `SharedKpiStrip`. `value` is formatted by the caller (a number is shown as given, `null` shows "—");
- * `hint` is the single muted line under the label, `progress` (0-100) the slim bar under it, `to` makes the tile a link.
+ * `hint` is the single line under/beside the figure (coloured by `hintTone`, defaulting to muted), `progress` (0-100) the slim bar under it, `to` makes the tile a link.
  */
 export interface KpiTile {
   id: string
@@ -12,6 +14,7 @@ export interface KpiTile {
   icon?: `i-lucide-${string}`
   tone?: KpiTone
   hint?: string
+  hintTone?: KpiHintTone
   progress?: number
   to?: string
   /** Optional target navigated to when an active tile is clicked a second time to clear its filter. */

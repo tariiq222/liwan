@@ -7,8 +7,8 @@ import { renderShared, type SharedRenderOptions } from '../../../../../test/help
 const stubs = {
   SharedMetricTile: Vue.defineComponent({
     inheritAttrs: false,
-    props: { label: String, value: [String, Number], tone: String, density: String, active: Boolean, to: String },
-    setup(props) { return () => Vue.h('div', { 'data-tile': props.label, 'data-density': props.density, 'data-tone': props.tone, 'data-active': props.active ? 'true' : undefined, 'data-to': props.to }, String(props.value)) },
+    props: { label: String, value: [String, Number], tone: String, hintTone: String, density: String, active: Boolean, to: String },
+    setup(props) { return () => Vue.h('div', { 'data-tile': props.label, 'data-density': props.density, 'data-tone': props.tone, 'data-hint-tone': props.hintTone, 'data-active': props.active ? 'true' : undefined, 'data-to': props.to }, String(props.value)) },
   }),
 }
 const options = (shown: boolean, fullPath = '/meetings'): SharedRenderOptions => ({
@@ -18,7 +18,7 @@ const options = (shown: boolean, fullPath = '/meetings'): SharedRenderOptions =>
 })
 const tiles = [
   { id: 'a', label: 'Open', value: 4, tone: 'warning' as const },
-  { id: 'b', label: 'Done', value: '12', tone: 'success' as const },
+  { id: 'b', label: 'Done', value: '12', tone: 'success' as const, hint: '+4%', hintTone: 'success' as const },
 ]
 const clean = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '')
 
@@ -29,6 +29,7 @@ describe('SharedKpiStrip', () => {
     expect(html).toContain('data-tile="Open"')
     expect(html).toContain('data-density="compact"')
     expect(html).toContain('data-tone="success"')
+    expect(html).toContain('data-hint-tone="success"')
     expect(html).toContain('aria-label="states.metrics"')
   })
 

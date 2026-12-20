@@ -1,5 +1,6 @@
 import { PROJECT_STATUSES, type ActualAccount, type ActualSource, type FinanceEntry, type FinanceEntryCreate, type FinanceEntryPatch, type FinanceKind, type ProjectStatus } from '@liwan/contracts'
 import { ApiError } from '../composables/useApi'
+import { currencyLabel, isSarCurrency } from './formatCurrency'
 import { canonicalFromMinor, parseMoneyInput } from './moneyInput'
 import { parseOffset } from './routeQuery'
 
@@ -133,19 +134,26 @@ function formatCanonicalAmount(value: number, decimalPlaces: number): string {
   return `${sign}${canonicalFromMinor(minor, places)}`
 }
 
-export function formatMoney(value: number, currency: FinanceCurrency): string {
-  return `${formatCanonicalAmount(value, currency.decimal_places)} ${currency.symbol}`
+/** A display amount in the project currency: thousands separators, the currency's decimals, a typographic minus (`−`) and its label. Never feed it to an input or an API payload (see `formatCanonicalAmount`). */
+export function formatMoney(value: number, currency: FinanceCurrency, locale: string): string {
+  const places = Math.max(currency.decimal_places, 0)
+  const digits = Number.isFinite(value)
+    ? new Intl.NumberFormat('en-US', { minimumFractionDigits: places, maximumFractionDigits: places }).format(Math.abs(value))
+    : ''
+  const amount = value < 0 ? `\u2212${digits}` : digits
+  const unit = isSarCurrency(currency.name) ? currencyLabel(currency.name, locale) : currency.symbol
+  return `${amount} ${unit}`
 }
 
-export function formatNullableAmount(value: number | null, currency: FinanceCurrency, unknownLabel: string): string {
+export function formatNullableAmount(value: number | null, currency: FinanceCurrency, unknownLabel: string, locale: string): string {
   if (value == null) return unknownLabel
-  return formatMoney(value, currency)
+  return formatMoney(value, currency, locale)
 }
 
 /** A change request's cost: a dash when the server withheld it (the reader lacks the finance permission). */
-export function formatChangeCost(cost: number | null, currency: FinanceCurrency | null): string {
+export function formatChangeCost(cost: number | null, currency: FinanceCurrency | null, locale: string): string {
   if (cost === null) return '—'
-  return currency ? formatMoney(cost, currency) : String(cost)
+  return currency ? formatMoney(cost, currency, locale) : String(cost)
 }
 
 export function formatNullablePercent(value: number | null, unknownLabel: string): string {

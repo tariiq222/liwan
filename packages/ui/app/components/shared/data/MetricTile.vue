@@ -11,6 +11,11 @@ const TONE_CHIP = {
   danger: 'bg-status-danger-soft text-status-danger-foreground',
   success: 'bg-status-success-soft text-status-success-foreground',
 } as const
+const HINT_TONE = {
+  muted: 'text-muted',
+  success: 'text-status-success-foreground',
+  danger: 'text-status-danger-foreground',
+} as const
 const PROGRESS_TONE = { neutral: 'primary', warning: 'warning', danger: 'danger', success: 'success' } as const
 const props = withDefaults(defineProps<{
   label: string
@@ -19,6 +24,8 @@ const props = withDefaults(defineProps<{
   /** Unit shown after the value, e.g. "%". */
   unit?: string
   hint?: string
+  /** Semantic colour for the hint line (e.g. positive/negative period delta). */
+  hintTone?: keyof typeof HINT_TONE
   /** `ltr` for numbers and unmarked dates; bidi-marked dates inherit the locale direction. */
   valueDir?: 'ltr' | 'rtl'
   density?: 'default' | 'compact'
@@ -31,7 +38,7 @@ const props = withDefaults(defineProps<{
   to?: string
   /** Marks the tile as the currently active filter with a clear border. */
   active?: boolean
-}>(), { density: 'default', tone: 'neutral', active: false })
+}>(), { density: 'default', tone: 'neutral', hintTone: 'muted', active: false })
 const { t } = useI18n()
 // A currency figure from Intl joins the amount and its code with a no-break space; in a tile the code may wrap under the amount.
 const display = computed(() => props.value === null || props.value === undefined || props.value === ''
@@ -40,6 +47,7 @@ const display = computed(() => props.value === null || props.value === undefined
 const known = computed(() => display.value !== t('app.notAvailable'))
 const compact = computed(() => props.density === 'compact')
 const chip = computed(() => props.emphasis && props.tone === 'neutral' ? 'bg-primary/10 text-primary' : TONE_CHIP[props.tone])
+const hintClass = computed(() => HINT_TONE[props.hintTone])
 // On a phone two compact tiles share a row: the figure drops a step and the icon circle steps aside, so a long amount stays whole inside its tile.
 const figureSize = computed(() => props.emphasis ? 'text-[length:calc(var(--liwan-fs-figure)*1.2)]/[1.2]' : 'text-(length:--liwan-fs-figure)/[1.2]')
 // The neutral tone of a compact tile is the application's tile (ink for a free application); the status tones stay soft chips.
@@ -48,8 +56,8 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
 
 <template>
   <UCard
-    :class="{ 'liwan-lift relative': props.to, 'h-full': compact, 'ring-2 ring-primary bg-primary/[0.03]': props.active }"
-    :ui="{ body: compact ? 'flex h-full w-full min-w-0 flex-col justify-between gap-2 px-(--liwan-card-pad-dense) py-3.5 sm:px-(--liwan-card-pad-dense) sm:py-3.5' : 'flex items-start gap-4 p-5 sm:p-5' }"
+    :class="{ 'liwan-lift relative': props.to, 'h-full': compact, '!border-primary bg-primary/[0.04]': props.active }"
+    :ui="{ body: compact ? 'flex h-full w-full min-w-0 flex-col gap-2 px-(--liwan-card-pad-dense) py-3.5 sm:px-(--liwan-card-pad-dense) sm:py-3.5' : 'flex items-start gap-4 p-(--liwan-card-pad) sm:p-(--liwan-card-pad)' }"
     data-testid="metric-tile"
     :data-density="props.density"
     :data-tone="props.tone"
@@ -57,15 +65,17 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
     :data-active="props.active ? 'true' : undefined"
   >
     <template v-if="compact">
-      <div class="flex h-full w-full min-w-0 flex-col justify-between gap-2">
-        <div class="flex min-w-0 items-center justify-between gap-3">
-          <p class="min-w-0 text-(length:--liwan-fs-small-label)/5 text-muted">{{ props.label }}</p>
+      <div class="flex h-full w-full min-w-0 flex-col gap-2">
+        <div class="flex min-w-0 items-center justify-between gap-3 sm:h-8">
+          <p class="min-w-0 text-xs font-semibold leading-5 text-toned">{{ props.label }}</p>
           <span
-            v-if="props.icon"
-            class="hidden shrink-0 items-center justify-center sm:flex"
+            class="hidden shrink-0 items-center justify-center sm:flex sm:size-8"
             aria-hidden="true"
           >
-            <span :class="[appTile ? 'liwan-app-tile liwan-app-tile-md' : ['flex size-8 items-center justify-center rounded-control', chip]]">
+            <span
+              v-if="props.icon"
+              :class="[appTile ? 'liwan-app-tile liwan-app-tile-md !size-8' : ['flex size-8 items-center justify-center rounded-control', chip]]"
+            >
               <UIcon :name="props.icon" class="size-4" />
             </span>
           </span>
@@ -78,10 +88,12 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
           >
             {{ display }}<span v-if="known && props.unit" class="ms-1 text-sm font-normal tracking-normal text-muted">{{ props.unit }}</span>
           </p>
-          <p v-if="props.hint && props.progress === undefined" class="min-w-0 truncate text-xs text-muted">{{ props.hint }}</p>
+          <p v-if="props.hint && props.progress === undefined" class="min-w-0 truncate text-xs" :class="hintClass">{{ props.hint }}</p>
         </div>
-        <p v-if="props.hint && props.progress !== undefined" class="truncate text-xs text-muted">{{ props.hint }}</p>
-        <SharedProgress v-if="props.progress !== undefined" class="mt-0.5" :value="props.progress" :tone="PROGRESS_TONE[props.tone]" :label="props.label" data-slot="metric-progress" />
+        <div v-if="props.progress !== undefined" class="mt-auto flex flex-col gap-1 pt-0.5">
+          <p v-if="props.hint" class="truncate text-xs" :class="hintClass">{{ props.hint }}</p>
+          <SharedProgress :value="props.progress" :tone="PROGRESS_TONE[props.tone]" :label="props.label" data-slot="metric-progress" />
+        </div>
         <slot />
       </div>
     </template>
@@ -104,7 +116,7 @@ const appTile = computed(() => compact.value && props.tone === 'neutral' && !pro
         >
           {{ display }}<span v-if="known && props.unit" class="ms-1 text-sm font-normal tracking-normal text-muted">{{ props.unit }}</span>
         </p>
-        <p v-if="props.hint" class="text-xs text-muted">{{ props.hint }}</p>
+        <p v-if="props.hint" class="text-xs" :class="hintClass">{{ props.hint }}</p>
         <SharedProgress v-if="props.progress !== undefined" class="mt-1.5" :value="props.progress" :tone="PROGRESS_TONE[props.tone]" :label="props.label" data-slot="metric-progress" />
         <slot />
       </div>

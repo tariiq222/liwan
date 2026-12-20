@@ -93,7 +93,7 @@ test('finance budget create, record edit and list return use real stored values'
     expect(list.items.find((e: any) => e.id === entry.id).amount).toBe(1500);
     await expect(page).not.toHaveURL(/\/edit/);
     await page.reload();
-    await expect(page.locator('main')).toContainText('1500.00');
+    await expect(page.locator('main')).toContainText('1,500.00');
 });
 test('project copy duplicates the structure through Odoo and its tasks render on direct refresh', async ({ page }) => {
     await login(page);
