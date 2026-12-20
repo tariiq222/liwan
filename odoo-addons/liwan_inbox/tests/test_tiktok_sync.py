@@ -46,8 +46,13 @@ def response(body, status=200):
 def page(*conversation_ids, has_more=False, cursor=0):
     """One page of TikTok's conversation list, the shape `list_conversations` reads."""
     return response(tt.conversation_list(
-        [tt.conversation_item(name) for name in conversation_ids], has_more=has_more, cursor=cursor,
+        [recent_item(name) for name in conversation_ids], has_more=has_more, cursor=cursor,
     ))
+
+
+def recent_item(conversation_id):
+    """A conversation updated an hour ago, so it is inside the import window whatever day the suite runs."""
+    return tt.conversation_item(conversation_id, update_time=(int(time.time()) - 3600) * 1000)
 
 
 def content(conversation_id, message_id, sender_id=tt.SENDER_ID, sender_name=tt.SENDER_NAME, body='Hi', timestamp=tt.SENT_AT):
@@ -125,7 +130,7 @@ class TestTikTokSync(LiwanInboxCase):
         return [
             page('conv-a1', has_more=True, cursor=7),
             response(tt.conversation_list([
-                tt.conversation_item('conv-a2'), tt.conversation_item('conv-old', update_time=OLD),
+                recent_item('conv-a2'), tt.conversation_item('conv-old', update_time=OLD),
             ])),
             page('conv-b1'),
             *(self.customer(conversation_id, message_id) for conversation_id, message_id in HISTORY),
