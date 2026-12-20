@@ -124,7 +124,9 @@ class ScriptedTools:
         if statement.startswith('DROP DATABASE'):
             return Completed(1, stderr='ERROR:  database is being accessed by other users\n') if self._drop_fails else Completed()
         if '-c' in argv and argv[argv.index('-c') + 1].startswith('CREATE DATABASE'):
-            return Completed(1, stderr='ERROR:  database already exists\n') if self._create_fails else Completed()
+            return Completed(1, stderr='ERROR:  database already exists\n') if self._create_fails else Completed(stdout='12345\n')
+        if statement.startswith('SELECT oid FROM pg_catalog.pg_database'):
+            return Completed(stdout='12345\n')
         if '-d' in argv and argv[argv.index('-d') + 1] == 'postgres' and '-At' in argv:
             return Completed(stdout='t\n' if self._roles_valid else 'f\n')
         if '-c' in argv and argv[argv.index('-c') + 1].startswith('GRANT CONNECT ON DATABASE'):
@@ -214,6 +216,7 @@ class TestRestore(RestoreCase):
         report = json.loads(status.stdout)
         self.assertIs(report['restore_verified'], True)
         self.assertEqual(report['finished_at'], record['finished_at'])
+        self.assertEqual(record['target_db_oid'], 12345)
 
     def test_restore_creates_target_for_the_owner_and_preserves_archive_acls(self):
         tools = ScriptedTools()
@@ -224,8 +227,9 @@ class TestRestore(RestoreCase):
         self.assertEqual(preflight[:-1], ['/bin/psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'liwan_control',
                                           '-d', 'postgres', '-At', '-c'])
         self.assertEqual(create, ['/bin/psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'liwan_control',
-                                  '-d', 'postgres', '-c', (f'CREATE DATABASE "{target}" OWNER "liwan_control_owner" '
-                                                           'TEMPLATE template0 ALLOW_CONNECTIONS false')])
+                                  '-d', 'postgres', '-qAt', '-c',
+                                  f'CREATE DATABASE "{target}" OWNER "liwan_control_owner" TEMPLATE template0 ALLOW_CONNECTIONS false',
+                                  '-c', f"SELECT oid FROM pg_catalog.pg_database WHERE datname = '{target}'"])
         self.assertEqual(isolate[-4:], ['-d', 'postgres', '-c',
                                        (f'REVOKE ALL ON DATABASE "{target}" FROM PUBLIC; '
                                         f'REVOKE CONNECT ON DATABASE "{target}" FROM "liwan_control_owner"; '

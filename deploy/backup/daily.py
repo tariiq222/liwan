@@ -21,6 +21,7 @@ class Daily:
     day: date
     state: str
     attempts: int = 0
+    missed_day: date | None = None
 
     @property
     def report_state(self) -> str:
@@ -37,25 +38,44 @@ def read(path: Path) -> Daily | None:
         day = date.fromisoformat(payload['day'])
         state, attempts = payload['state'], payload['attempts']
         require(state in STATES and type(attempts) is int and 0 <= attempts <= 2, 'invalid daily state')
-        return Daily(day, state, attempts)
+        missed = date.fromisoformat(payload['missed_day']) if 'missed_day' in payload else None
+        require(missed is None or missed <= day, 'invalid missed daily date')
+        return Daily(day, state, attempts, missed)
     except (KeyError, TypeError, ValueError) as error:
         raise BackupError('invalid daily state') from error
 
 
 def write(path: Path, state: Daily) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_json(path, {'day': state.day.isoformat(), 'state': state.state, 'attempts': state.attempts})
+    data = {'day': state.day.isoformat(), 'state': state.state, 'attempts': state.attempts}
+    if state.missed_day is not None:
+        data['missed_day'] = state.missed_day.isoformat()
+    atomic_json(path, data)
 
 
 def latest_due_date(now: datetime) -> date:
     return now.date() - timedelta(days=int(now.time() < DUE_AT_UTC))
 
 
+def missed_day(now: datetime, old: Daily | None, latest_daily: datetime | None) -> date | None:
+    """The most recent closed UTC date, if evidence proves an unreported gap."""
+    closed = now.date() - timedelta(days=1)
+    if old and old.missed_day is not None and old.missed_day >= closed:
+        return None
+    if latest_daily is not None:
+        if latest_daily.date() <= closed:
+            return closed if latest_daily.date() < closed else None
+    if old and old.day <= closed and (old.day < closed or old.state != 'ok'):
+        return closed
+    return None
+
+
 def obligation(now: datetime, old: Daily | None, latest_daily: datetime | None) -> Daily | None:
     today = now.date()
     due = latest_due_date(now)
     if old:
-        require(old.day <= today, 'daily state is ahead of the UTC calendar')
+        require(old.day <= today and (old.missed_day is None or old.missed_day < today),
+                'daily state is ahead of the UTC calendar')
     if latest_daily and latest_daily.date() in (today, due):
         return Daily(latest_daily.date(), 'ok')
     if due != today:

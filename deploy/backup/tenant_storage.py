@@ -187,10 +187,10 @@ def storage_rows_from_dump(script: Path) -> list[tuple]:
 
 def require_storage_record(rows, expected: Credentials, *, require_runtime_keys: bool = False) -> None:
     """Check the database's provisioned record, using only operator credentials for I/O."""
-    matching = [row for row in rows if row[0] == STORAGE_CODE]
+    rows = list(rows)
     bad = 'the database storage binding disagrees with trusted tenant storage configuration'
-    require(len(matching) == 1, bad)
-    _, protocol, directory, raw_options, expand_environment = matching[0]
+    require(len(rows) == 1 and rows[0][0] == STORAGE_CODE, bad)
+    _, protocol, directory, raw_options, expand_environment = rows[0]
     try:
         options = json.loads(raw_options, object_pairs_hook=_unique_json)
     except (ValueError, TypeError, RecursionError):

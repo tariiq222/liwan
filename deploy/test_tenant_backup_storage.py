@@ -53,6 +53,7 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.shell.touch(mode=0o700)
         self.shell_attestation = 'LIWAN_DRILL_BUCKET_VERIFIED 1\n'
         self.storage_overrides = {}
+        self.storage_codes = ('tenant_files',)
         self.live_endpoint = ENDPOINT
         self.live_bucket = 'liwan-tenant-acme'
         self.source_objects = FakeS3Transport(self.live_bucket, {EXTERNAL: PAYLOAD})
@@ -79,7 +80,8 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         if '--table=fs_storage' in argv:
             target = Path(argv[argv.index('-f') + 1])
             target.write_text(test_backup.copy_script('fs_storage', ('code', 'protocol', 'directory_path', 'options', 'eval_options_from_env'), [
-                ('tenant_files', 's3', self.live_bucket, json.dumps(dict(self.storage_options(), **self.storage_overrides)), 'f'),
+                (code, 's3', self.live_bucket, json.dumps(dict(self.storage_options(), **self.storage_overrides)), 'f')
+                for code in self.storage_codes
             ]))
             return test_backup.Completed()
         def rows():
@@ -164,7 +166,7 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.restore_sql.append(kwargs.get('input') or ' '.join(argv))
         sql = argv[-1]
         if sql == verify.SQL_ATTACHMENTS:
-            return test_backup.Completed(stdout=f'{LOCAL}\ntenant_files://{EXTERNAL}\n')
+            return test_backup.Completed(stdout=f'{LOCAL}\n' + (f'tenant_files://{EXTERNAL}\n' if self.external_attachment else ''))
         if sql == verify.SQL_INSTALLED_NAMES:
             return test_backup.Completed(stdout='liwan_core\n')
         if sql == verify.SQL_STUCK:
@@ -172,7 +174,8 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         if 'checksum' in sql:
             return test_backup.Completed(stdout=json.dumps([
                 [1, LOCAL, hashlib.sha1(LOCAL_PAYLOAD).hexdigest(), len(LOCAL_PAYLOAD)],
-                [47, f'tenant_files://{EXTERNAL}', hashlib.sha1(PAYLOAD).hexdigest(), len(PAYLOAD)],
+                *([[47, f'tenant_files://{EXTERNAL}', hashlib.sha1(PAYLOAD).hexdigest(), len(PAYLOAD)]]
+                  if self.external_attachment else []),
             ]))
         return test_backup.Completed()
 
@@ -211,6 +214,27 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.write_config()
         self.assertIn('distinct OCI endpoint', self.check_no_capture())
         self.assertEqual(self.requests, [])
+
+    def test_capture_rejects_storage_state_original_restore_cannot_rebind(self):
+        for external, codes in ((True, ('tenant_files', 'tenant_files_next')),
+                                (False, ('tenant_files', 'tenant_files_next')),
+                                (False, ()), (False, ('foreign_files',))):
+            with self.subTest(external=external, storage=codes):
+                self.external_attachment, self.storage_codes = external, codes
+                self.assertIn('storage binding', self.check_no_capture())
+        self.assertEqual(self.requests, [])
+
+    def test_local_only_drill_with_oci_binding_has_verified_status(self):
+        self.external_attachment = False
+        self.assertEqual(self.capture_cli()[0], 0)
+        code, out, err = self.drill_cli()
+        self.assertEqual((code, err), (0, ''))
+        self.assertNotIn('odoo_bucket_verified', json.loads(out)['checks'])
+        code, out, err = self.run_command([
+            'status', '--record', str(self.root / 'drill' / 'restore-drill.json'), '--now', '2026-11-08T00:01:00+00:00',
+        ])
+        self.assertEqual((code, err), (0, ''))
+        self.assertTrue(json.loads(out)['restore_verified'])
 
     def test_capture_refuses_client_endpoint_override(self):
         self.storage_overrides = {'client_kwargs': {'region_name': 'us-east-1', 'endpoint_url': DRILL_ENDPOINT}}
@@ -284,7 +308,8 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
             if stage == 'verify-query' and 'checksum' in arguments[-1]:
                 return json.dumps([
                     [1, LOCAL, hashlib.sha1(LOCAL_PAYLOAD).hexdigest(), len(LOCAL_PAYLOAD)],
-                    [47, f'tenant_files://{EXTERNAL}', hashlib.sha1(PAYLOAD).hexdigest(), len(PAYLOAD)],
+                    *([[47, f'tenant_files://{EXTERNAL}', hashlib.sha1(PAYLOAD).hexdigest(), len(PAYLOAD)]]
+                  if self.external_attachment else []),
                 ])
             return answer(stage, arguments, kwargs)
         stack.answer = fake_stack

@@ -111,8 +111,8 @@ def footprints(store: ObjectStore, tenant: str, *, kinds: Sequence[str] = BACKUP
     """Every complete artifact of the requested kinds, newest first inside each kind.
 
     The manifest is uploaded last. All three objects must be listed together for
-    a copy to count towards freshness, be selected for recovery, or protect pruning
-    an older copy.
+    a copy to count towards structural freshness or be considered for recovery.
+    Their presence alone does not authenticate a copy or justify pruning.
 
     The default is the two retention kinds, so retention and the drill never see an
     operator's ``candidate`` copy; asking for that kind is how a fetch gets it back.
@@ -170,6 +170,10 @@ def checksums(digests: Sequence[str], object_names: Sequence[str]) -> str:
         f'{digest}{CHECKSUM_LINE_SEPARATOR}{name}\n'
         for digest, name in zip(digests, object_names)
     )
+
+
+def copy_checksums(ciphertext_digest: str, manifest_digest: str) -> bytes:
+    return checksums((ciphertext_digest, manifest_digest), (ARTIFACT_CIPHERTEXT_NAME, MANIFEST_NAME)).encode('utf-8')
 
 
 def archive_snapshot(source_dir: Path, target_tar: Path) -> str:

@@ -366,7 +366,75 @@ class TestRun(unittest.TestCase):
         recorder = Recorder({('age', 'a'): age})
         code, alerts = self.run_schedule(['a'], recorder)
         self.assertEqual(code, schedule.EXIT_FAILED)
-        self.assertIn(['backup_failed', '--database', 'a', '--reason', schedule.REASON_DAILY_FAILED], alerts)
+        expected = (BEFORE_DAILY - timedelta(days=1)).date().isoformat()
+        self.assertIn(['backup_failed', '--database', 'a', '--reason', f'{schedule.REASON_DAILY_FAILED} ({expected} UTC)'], alerts)
+
+    def test_missed_daily_is_recorded_once_on_either_side_of_cutoff(self):
+        for observed in (BEFORE_DAILY, DAILY_HOUR):
+            with self.subTest(observed=observed), tempfile.TemporaryDirectory() as work:
+                config = dataclasses.replace(CONFIG, work_root=Path(work))
+                old_daily = observed - timedelta(days=2)
+                closed = (observed - timedelta(days=1)).date().isoformat()
+                uploaded = False
+
+                def invoke(argv):
+                    nonlocal uploaded
+                    if argv[0] == 'age':
+                        return age_reply_for(observed, daily_at=observed - timedelta(minutes=2) if uploaded else old_daily)
+                    if argv[0] == 'capture' and argv[argv.index('--kind') + 1] == 'daily':
+                        uploaded = True
+                    return cli.EXIT_OK, '{}'
+
+                schedule.daily.write(config.daily_path('a'), schedule.daily.Daily(old_daily.date(), 'ok'))
+                with contextlib.redirect_stderr(io.StringIO()):
+                    seen = []
+
+                    def alert(argv):
+                        path = config.daily_path('a')
+                        seen.append((argv[-1], json.loads(path.read_text()) if path.exists() else {}))
+                        return 0
+
+                    for _ in range(2):
+                        schedule.run(config, now=observed, tenants=lambda: ['a'], invoke=invoke, alert=alert)
+                self.assertEqual([(reason, record.get('missed_day')) for reason, record in seen],
+                                 [(f'{schedule.REASON_DAILY_FAILED} ({closed} UTC)', closed)])
+                self.assertEqual(uploaded, observed == DAILY_HOUR)
+
+    def test_interruption_during_a_missed_daily_alert_leaves_a_readable_checkpoint(self):
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stderr(io.StringIO()):
+            config = dataclasses.replace(CONFIG, work_root=Path(work))
+            path = config.daily_path('a')
+            old_daily = DAILY_HOUR - timedelta(days=2)
+            missed = (DAILY_HOUR - timedelta(days=1)).date()
+            schedule.daily.write(path, schedule.daily.Daily(old_daily.date(), 'ok'))
+            recorder = Recorder({('age', 'a'): age_reply_for(DAILY_HOUR, daily_at=old_daily)})
+            checkpoint = []
+
+            def interrupt(argv):
+                if missed.isoformat() in argv[-1]:
+                    checkpoint.append(schedule.daily.read(path))
+                    raise KeyboardInterrupt
+                return 0
+
+            with self.assertRaises(KeyboardInterrupt):
+                schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a'], invoke=recorder, alert=interrupt)
+            self.assertEqual(checkpoint, [schedule.daily.Daily(missed, 'failed', missed_day=missed)])
+            seen = []
+            schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a'], invoke=recorder,
+                         alert=lambda argv: seen.append(argv[-1]) or 0)
+            self.assertFalse(any(missed.isoformat() in reason for reason in seen))
+
+    def test_prior_age_gap_does_not_include_the_already_counted_inventory_time(self):
+        clock = Clock()
+        invoke = TimedRecorder(clock, {'age': 30, 'capture': 15}, {('age', 'a'): age_reply(3580)})
+
+        def read_after_upload(argv):
+            if argv[0] == 'age' and clock.now:
+                return age_reply(15)
+            return invoke(argv)
+
+        code, alerts = self.run_schedule(['a'], read_after_upload, clock=clock)
+        self.assertEqual((code, alerts), (schedule.EXIT_OK, []))
 
     def test_daily_success_requires_the_expected_date_in_final_inventory(self):
         age = age_reply_for(DAILY_HOUR, daily_at=DAILY_HOUR - timedelta(days=1))

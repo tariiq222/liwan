@@ -122,6 +122,25 @@ def _require_copy(store: ObjectStore, ref: artifact.ArtifactRef, manifest: Backu
     require(store.head(ref.prefix + artifact.CHECKSUMS_NAME) > 0, 'pinned checksum marker is missing')
 
 
+def _download_ciphertext(store: ObjectStore, ref: artifact.ArtifactRef,
+                         manifest: BackupManifest, destination: Path) -> None:
+    store.get_file(ref.artifact_key, destination, expected_size=manifest.ciphertext_bytes)
+    require(artifact.sha256_file(destination) == manifest.ciphertext_sha256,
+            f'artifact {ref.artifact_key} does not match its manifest: ciphertext digest differs')
+
+
+def require_retention_survivor(store: ObjectStore, keyring: Keyring, ref: artifact.ArtifactRef) -> None:
+    """Prove the surviving stored bytes before removing any older copy."""
+    manifest, digest = _authenticate(store, keyring, ref)
+    require(store.head(ref.artifact_key) == manifest.ciphertext_bytes, 'retention survivor ciphertext size differs')
+    checksum_key = ref.prefix + artifact.CHECKSUMS_NAME
+    expected = artifact.copy_checksums(manifest.ciphertext_sha256, digest)
+    require(store.head(checksum_key) == len(expected) and store.get(checksum_key) == expected,
+            'retention survivor checksum listing differs from its manifest')
+    with tempfile.TemporaryDirectory(prefix='retention-') as private:
+        _download_ciphertext(store, ref, manifest, Path(private) / artifact.ARTIFACT_CIPHERTEXT_NAME)
+
+
 def require_pinned(store: ObjectStore, keyring: Keyring, pin: PinnedArtifact) -> None:
     """Check the authenticated bytes and that the pinned ciphertext still exists."""
     ref = pin.ref
@@ -223,9 +242,7 @@ def fetch_artifact(
     destination.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(prefix='fetch-', dir=destination) as private:
         ciphertext = Path(private) / artifact.ARTIFACT_CIPHERTEXT_NAME
-        store.get_file(ref.artifact_key, ciphertext, expected_size=manifest.ciphertext_bytes)
-        require(artifact.sha256_file(ciphertext) == manifest.ciphertext_sha256,
-                f'artifact {ref.artifact_key} does not match its manifest: ciphertext digest differs')
+        _download_ciphertext(store, ref, manifest, ciphertext)
         archive = Path(private) / artifact.ARTIFACT_NAME
         plaintext_sha256 = artifact.decrypt_file(
             ciphertext, archive, key_file=keyring.key_file(manifest.key_id), runner=runner,

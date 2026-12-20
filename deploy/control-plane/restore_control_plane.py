@@ -66,7 +66,7 @@ from deploy.backup.capture import (
     recovery_objectives,
 )
 from deploy.backup.control_drill_report import ControlExercise, control_exercise
-from deploy.backup.dump import validate_db_name
+from deploy.backup.dump import valid_database_oid, validate_db_name
 from deploy.backup.errors import BackupError
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import as_utc
@@ -510,8 +510,13 @@ def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at
     _require(preflight.strip() == 't', 'missing or unsafe control database roles; provision them with ensure-roles.sh '
              'and connect as the bootstrap superuser')
     replaced_empty = drop_if_empty(args, target, runner) if args.replace_empty else False
-    _run(runner, [*admin, '-c', f'CREATE DATABASE "{target}" OWNER "{owner}" TEMPLATE template0 ALLOW_CONNECTIONS false'],
-         f'creating {target}')
+    oid_sql = f"SELECT oid FROM pg_catalog.pg_database WHERE datname = '{target}'"
+    created = _run(runner, [*admin, '-qAt', '-c',
+                            f'CREATE DATABASE "{target}" OWNER "{owner}" TEMPLATE template0 ALLOW_CONNECTIONS false',
+                            '-c', oid_sql], f'creating and identifying {target}').strip()
+    _require(created.isascii() and created.isdecimal() and len(created) <= 10
+             and valid_database_oid(int(created)), 'could not identify the newly created control database')
+    target_oid = int(created)
     # pg_restore does not replay the database ACL on a renamed target. Lock out every
     # non-superuser, including the owner, before anyone can connect to the new database.
     isolate = (f'REVOKE ALL ON DATABASE "{target}" FROM PUBLIC; '
@@ -527,6 +532,8 @@ def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at
     compare = observe(args, args.compare_with, runner) if args.compare_with else None
     checks = checks_for(observed, compare, args.expect_migration)
     verified = all(checks.values())
+    _require(_run(runner, [*admin, '-At', '-c', oid_sql], f'checking the identity of {target}').strip() == created,
+             'the restored control database identity changed')
     connect_grantees = []
     if verified:
         connect_grantees.append(owner)
@@ -555,6 +562,7 @@ def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at
         'rpo_ok': rpo_ok,
         'rto_ok': rto_ok,
         'target_db': target,
+        'target_db_oid': target_oid,
         'replaced_empty_database': replaced_empty,
         'restored_at_stamped': stamped,
         'checks': checks,

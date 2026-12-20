@@ -442,9 +442,9 @@ def restore_verified(
         'source_manifest': source_manifest,
         'checks': {
             **readback['checks'],
-            **({'bucket_objects_verified': remote_count, 'scratch_database_closed': True,
-                'odoo_bucket_verified': odoo_bucket_verified}
+            **({'bucket_objects_verified': remote_count, 'scratch_database_closed': True}
                if tenant_storage is not None else {}),
+            **({'odoo_bucket_verified': True} if odoo_bucket_verified else {}),
         },
         'not_covered': list(NOT_COVERED),
     }

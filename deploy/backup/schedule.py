@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -195,8 +195,8 @@ class Age:
 
 
 def read_age(config, source: str, invoke: Invoke, clock: Clock = time.monotonic) -> Age:
-    checked = clock()
     code, raw = invoke(['age', *_source_arguments(source), *config.store_arguments()])
+    checked = clock()
     if code not in (cli.EXIT_OK, cli.EXIT_NOT_VERIFIED):
         return Age()
     payload = _document(raw)
@@ -208,7 +208,8 @@ def read_age(config, source: str, invoke: Invoke, clock: Clock = time.monotonic)
     daily_at = _timestamp(payload.get('newest_daily_captured_at'))
     measured_at = _timestamp(payload.get('measured_at'))
     if isinstance(age, (float, int)) and type(age) is not bool and math.isfinite(age) and age >= 0:
-        if measured_at and (captured_at is None or captured_at > measured_at or (daily_at and daily_at > captured_at)):
+        if measured_at and (captured_at is None or captured_at > measured_at or (daily_at and daily_at > captured_at)
+                            or not math.isclose(age, (measured_at - captured_at).total_seconds(), rel_tol=0, abs_tol=1)):
             return Age()
         return Age(float(age), captured_at, daily_at, known=True, checked=checked, measured_at=measured_at)
     if 'age_seconds' in payload and age is None and captured_at is None and daily_at is None:
@@ -286,8 +287,16 @@ class Run:
             path = self.config.daily_path(source)
             old = daily.read(path)
             owed = daily.obligation(instant, old, prior.daily_at)
-            if owed is not None and owed.state == 'owed' and owed != old:
-                daily.write(path, owed)
+            missed = daily.missed_day(instant, old, prior.daily_at) if prior.known else None
+            if missed is not None:
+                old = (replace(old, missed_day=missed) if old and old.day >= missed
+                       else daily.Daily(missed, 'failed', missed_day=missed))
+                daily.write(path, old)
+                self.fail(source, f'{REASON_DAILY_FAILED} ({missed.isoformat()} UTC)')
+            if owed is not None:
+                owed = replace(owed, missed_day=old.missed_day if old else None)
+                if owed.state == 'owed' and owed != old:
+                    daily.write(path, owed)
         except (OSError, BackupError):
             self.fail(source, REASON_DAILY_MARKER)
             return None, OUTCOME_UNKNOWN
@@ -325,7 +334,7 @@ class Run:
                     daily_status = 'failed'
                     break
                 try:
-                    daily.write(daily_path, daily.Daily(owed.day, 'attempting', owed.attempts + 1))
+                    daily.write(daily_path, replace(owed, state='attempting', attempts=owed.attempts + 1))
                 except (OSError, BackupError):
                     self.fail(source, REASON_DAILY_MARKER)
                     daily_status = OUTCOME_UNKNOWN
@@ -358,12 +367,12 @@ class Run:
                         capture_day = parse_stamp(payload['captured_at']).date() if 'captured_at' in payload else owed.day
                     except (BackupError, TypeError):
                         capture_day = None
-                    state = daily.Daily(owed.day, 'ok' if capture_day == owed.day else 'failed', attempts)
+                    state = replace(owed, state='ok' if capture_day == owed.day else 'failed', attempts=attempts)
                 elif code == cli.EXIT_HELD:
                     state = owed
                 else:
                     transient = code == cli.EXIT_TRANSIENT
-                    state = daily.Daily(owed.day, 'retry' if transient and attempts == 1 else 'failed', attempts)
+                    state = replace(owed, state='retry' if transient and attempts == 1 else 'failed', attempts=attempts)
                 daily_status = state.report_state
                 try:
                     daily.write(daily_path, state)
@@ -371,7 +380,7 @@ class Run:
                     self.fail(source, REASON_DAILY_MARKER)
                     daily_status = OUTCOME_UNKNOWN
 
-        if daily_status == 'failed' and not daily_failed_now:
+        if daily_status == 'failed' and not daily_failed_now and (owed is None or owed.missed_day != owed.day):
             self.fail(source, REASON_DAILY_FAILED)
         outcome = next((item for item in (runs.OUTCOME_FAILED, runs.OUTCOME_HELD, runs.OUTCOME_CAPTURED)
                         if item in outcomes), OUTCOME_UNKNOWN)

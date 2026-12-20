@@ -239,13 +239,13 @@ def _copy_once(
         attachments = Path(scratch) / f'{ATTACHMENT_TABLE}.sql'
         transport.table_data(dump_path, ATTACHMENT_TABLE, attachments)
         references = _read_references(attachments, source.bucket)
-        if any(is_external_key(key) for key in references):
-            require(source.attachment_storage is not None, 'attachment storage binding is unavailable')
-            storage = Path(scratch) / 'fs_storage.sql'
-            transport.table_data(dump_path, 'fs_storage', storage)
-            tenant_storage.require_storage_record(
-                copy_rows(storage, 'fs_storage', tenant_storage.STORAGE_COLUMNS), source.attachment_storage,
-            )
+        storage = Path(scratch) / 'fs_storage.sql'
+        transport.table_data(dump_path, 'fs_storage', storage)
+        storage_rows = tenant_storage.storage_rows_from_dump(storage)
+        expected = source.attachment_storage
+        if storage_rows or expected is not None or any(is_external_key(key) for key in references):
+            require(expected is not None, 'attachment storage binding is unavailable')
+            tenant_storage.require_storage_record(storage_rows, expected)
     return copy_out(source.bucket, references, destination)
 
 

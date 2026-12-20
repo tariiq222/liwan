@@ -161,9 +161,16 @@ class FakePostgres:
 
     def run(self, script, case):
         output = []
+        transaction = None
         for statement in filter(None, (part.strip() for part in script.split(';\n'))):
+            if statement == 'BEGIN':
+                transaction = (self.databases.copy(), self.oids.copy(), self.acls.copy())
+            elif statement == 'COMMIT':
+                transaction = None
             error = self.apply(statement, case, output)
             if error:
+                if transaction is not None:
+                    self.databases, self.oids, self.acls = transaction
                 return 1, '\n'.join(output + [f'ERROR: {error}'])
         return 0, '\n'.join(output) + ('\n' if output else '')
 
@@ -215,6 +222,12 @@ class FakePostgres:
             return self.require(names[0], True) or self.change_acl(statement, names)
         if statement.startswith('ALTER DATABASE'):
             return self.require(names[0], True)
+        if statement.startswith('SELECT 1 / count(*) FROM pg_database WHERE'):
+            parked, oid = re.search(r"datname = '([^']+)' AND oid = ([0-9]+)", statement).groups()
+            if parked not in self.databases or self.oid(parked) != int(oid):
+                return 'division by zero'
+            output.append('1')
+            return None
         if 'pg_database_size' in statement:
             if 'IN (' in statement:
                 for name in re.findall(r"'([^']+)'", statement):
@@ -335,7 +348,7 @@ class FakeRunner:
         if len(argv) > 2 and argv[2].endswith('restore_control_plane.py') and '--target-db' in argv:
             target = argv[argv.index('--target-db') + 1]
             case.postgres.databases.add(target)
-            return 0, ''
+            return 0, json.dumps({'target_db': target, 'target_db_oid': case.postgres.oid(target), 'restore_verified': True})
         if argv[:4] == ['python3', '-B', '-m', 'deploy.stack.render']:  # the checkout's own renderer, really run
             self.renders.append((Path(self.cwds[-1]).name, argv, self.last_env['PYTHONPATH']))
             done = subprocess.run(argv, cwd=self.cwds[-1], env={**self.last_env, 'PATH': os.environ['PATH']}, text=True,
@@ -2229,7 +2242,7 @@ class ReleaseTest(unittest.TestCase):
         first_stop = next(index for index, call in enumerate(self.runner.calls) if 'compose' in call and 'stop' in call)
         self.assertLess(self.runner.calls.index(restore), first_stop)
         self.assertLess(self.runner.calls.index(rehearsal), first_stop)
-        drops = [sql for sql in self.sql if 'DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql]
+        drops = [sql for sql in self.sql if 'DROP DATABASE "liwan_control_rehearsal_drop_' in sql]
         self.assertEqual(len(drops), 1)  # only a database known to have been created by this successful restore
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.pool.marker.exists())  # the rehearsal ran before maintenance, not inside it
@@ -2295,14 +2308,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.served(), OLD)
         self.assertFalse(self.compose_stops() or self.pool.marker.exists())
         self.assertEqual(self.control_migrations(), [])  # production was never migrated
-        self.assertTrue(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
+        self.assertTrue(any('DROP DATABASE "liwan_control_rehearsal_drop_' in sql for sql in self.sql))
 
     def test_an_existing_rehearsal_database_is_not_replaced_or_dropped(self):
         self.postgres.databases.add(release.CONTROL_REHEARSAL_DB)
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back control_rehearsal_target_occupied')
         self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
-        self.assertFalse(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
+        self.assertFalse(any('DROP DATABASE "liwan_control_rehearsal_drop_' in sql for sql in self.sql))
 
     def test_replaced_rehearsal_target_is_not_dropped_and_release_refuses_to_continue(self):
         original = self.runner.answer
@@ -2317,7 +2330,42 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'rolled back control_rehearsal_cleanup_failed')
         self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
         self.assertEqual(self.control_migrations(), [])
-        self.assertFalse(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
+        self.assertFalse(any('_rehearsal_drop_' in name for name in self.postgres.databases))
+
+    def test_database_replaced_as_restore_returns_is_never_migrated_or_dropped(self):
+        original = self.runner.answer
+        replacement = None
+
+        def replace_on_exit(argv, stdin):
+            nonlocal replacement
+            result = original(argv, stdin)
+            if any(word.endswith('restore_control_plane.py') for word in argv):
+                self.postgres.oids.pop(release.CONTROL_REHEARSAL_DB)
+                replacement = self.postgres.oid(release.CONTROL_REHEARSAL_DB)
+            return result
+
+        self.runner.answer = replace_on_exit
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
+        self.assertEqual(self.postgres.oids[release.CONTROL_REHEARSAL_DB], replacement)
+        self.assertFalse(any(call[-1] == release.REHEARSAL_MIGRATE_SCRIPT for call in self.runner.calls))
+
+    def test_database_replaced_as_cleanup_starts_is_never_dropped(self):
+        original = self.runner.answer
+        replacement = None
+
+        def replace_before_mutation(argv, stdin):
+            nonlocal replacement
+            target = release.CONTROL_REHEARSAL_DB
+            if ('RENAME TO' in stdin or 'DROP DATABASE' in stdin) and f'DATABASE "{target}"' in stdin:
+                self.postgres.oids.pop(target)
+                replacement = self.postgres.oid(target)
+            return original(argv, stdin)
+
+        self.runner.answer = replace_before_mutation
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
+        self.assertEqual(self.postgres.oids[release.CONTROL_REHEARSAL_DB], replacement)
 
     def test_an_interrupted_capture_never_reuses_a_pin_while_ingress_kept_serving(self):
         self.interrupted('captured')

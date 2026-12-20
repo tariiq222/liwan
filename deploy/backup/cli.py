@@ -400,7 +400,8 @@ def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
 
 
 def _run_prune(args: argparse.Namespace, _runner, _tools) -> int:
-    report = prune(_store(args, deleting=True), _source_name(args), now=_parse_now(args.now))
+    report = prune(_store(args, deleting=True), _source_name(args), now=_parse_now(args.now),
+                   keyring=keyring_from_environment(os.environ))
     _write_json(report.as_dict())
     return EXIT_OK
 

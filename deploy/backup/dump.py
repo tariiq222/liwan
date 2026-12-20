@@ -50,6 +50,11 @@ COPY_TERMINATOR = '\\.'
 COPY_NULL = '\\N'
 
 
+def valid_database_oid(value: object) -> bool:
+    """PostgreSQL OIDs are nonzero unsigned 32-bit identifiers."""
+    return type(value) is int and 0 < value <= 0xffffffff
+
+
 def validate_db_name(name: str) -> str:
     """A database name that may be copied: not a live-looking one and a safe identifier."""
     if not name or name != name.strip():

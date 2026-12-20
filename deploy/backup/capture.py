@@ -45,6 +45,8 @@ from deploy.backup.manifest import (
     require_tenant,
 )
 
+from deploy.backup.recover import require_retention_survivor
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
@@ -196,15 +198,12 @@ def capture(
             key_id=keyring.current_id,
         )
         manifest_bytes = manifest.to_json(keyring).encode('utf-8')
-        listing = artifact.checksums(
-            (manifest.ciphertext_sha256, artifact.sha256_bytes(manifest_bytes)),
-            (artifact.ARTIFACT_CIPHERTEXT_NAME, artifact.MANIFEST_NAME),
-        )
+        listing = artifact.copy_checksums(manifest.ciphertext_sha256, artifact.sha256_bytes(manifest_bytes))
 
         # The manifest is the success marker: upload it only once the artifact and the
         # checksum listing are durable.
         store.put_file(prefix + artifact.ARTIFACT_CIPHERTEXT_NAME, ciphertext)
-        store.put(prefix + artifact.CHECKSUMS_NAME, listing.encode('utf-8'))
+        store.put(prefix + artifact.CHECKSUMS_NAME, listing)
         store.put(prefix + artifact.MANIFEST_NAME, manifest_bytes)
     return manifest
 
@@ -214,6 +213,8 @@ def prune(
     tenant: str,
     now: datetime | None = None,
     policy: RetentionPolicy | None = None,
+    *,
+    keyring: Keyring,
 ) -> PruneReport:
     """Delete artifacts beyond the window, but never the newest of a kind.
 
@@ -250,10 +251,10 @@ def prune(
         if any(reasons[ref.manifest_key] == DELETE_BEYOND_WINDOW for ref in older):
             survivors.append(newest)
 
-    # The authoritative full listing is read once. Point checks fail closed if a
-    # surviving copy disappeared after the listing or is observably incomplete.
+    # Trust one listing for the plan, but verify the bytes of every required survivor
+    # before deleting anything from either kind.
     for ref in survivors:
-        require(all(store.head(key) > 0 for key in _retention_keys(ref)), 'retention survivor is incomplete')
+        require_retention_survivor(store, keyring, ref)
     kept = [PruneAction(key, reasons.get(key, KEEP_UNRECOGNISED))
             for key in sorted(keys) if reasons.get(key) != DELETE_BEYOND_WINDOW]
     deleted: list[PruneAction] = []
@@ -307,13 +308,13 @@ def newest_age(
     now: datetime | None = None,
     policy: RetentionPolicy | None = None,
 ) -> dict[str, object]:
-    """How old the newest complete artifact of one source is, and whether that is stale.
+    """Age of the newest complete listing, measured after the inventory finishes.
 
-    A source with no complete artifact is stale with a ``None`` age: nothing was ever
-    proven restorable from it. This is the number the ``backup_stale`` alert needs.
+    No keys are needed for this structural check. It does not authenticate an artifact
+    or prove restoration. With no complete listing, the source is stale with no age.
     """
-    current = as_utc(now)
     refs = artifact.footprints(store, source)
+    current = as_utc(now)
     newest_by_kind = {kind: values[0] for kind, values in refs.items() if values}
     ref = max(newest_by_kind.values(), key=lambda value: value.captured_at, default=None)
     daily = newest_by_kind.get(KIND_DAILY)

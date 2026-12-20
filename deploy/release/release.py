@@ -58,6 +58,7 @@ import re
 import shutil
 import stat
 import sys
+import uuid
 import tempfile
 import time
 from dataclasses import dataclass
@@ -69,6 +70,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from deploy.backup import cli, lock as backup_lock  # noqa: E402 - path set just above
 from deploy.backup.control_drill_report import control_exercise  # noqa: E402
+from deploy.backup.dump import valid_database_oid  # noqa: E402
 from deploy.backup.errors import BackupError  # noqa: E402
 from deploy import s3_client  # noqa: E402
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE  # noqa: E402
@@ -1038,7 +1040,6 @@ class Releaser:
         checkout = self.checkout(run['commit'])
         scratch_root = self.file(f'runs/{run["commit"]}/backup')
         sync_mkdir(scratch_root)
-        drop = f'DROP DATABASE IF EXISTS {identifier(CONTROL_REHEARSAL_DB)};\n'
         local_store = self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT')
         # The candidate's image, not the served one: compose takes the image tag from this file for interpolation.
         candidate = self.file(f'runs/{run["commit"]}/rehearsal.env')
@@ -1060,10 +1061,18 @@ class Releaser:
                 try:
                     if self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) is not None:
                         raise ReleaseError('control_rehearsal_target_occupied', detail='inspect the existing rehearsal database')
-                    self.run_command(restore, env=environment)
-                    created_oid = self.database_oid(checkout, CONTROL_REHEARSAL_DB, True)
-                    if created_oid is None:
+                    _code, output = self.run_command(restore, env=environment)
+                    try:
+                        record = strict_json(output)
+                    except BackupError:
+                        raise ReleaseError('control_migration_rehearsal_failed') from None
+                    if (not isinstance(record, dict) or record.get('restore_verified') is not True
+                            or record.get('target_db') != CONTROL_REHEARSAL_DB
+                            or not valid_database_oid(record.get('target_db_oid'))):
                         raise ReleaseError('control_migration_rehearsal_failed')
+                    created_oid = record['target_db_oid']
+                    if self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) != created_oid:
+                        raise ReleaseError('control_rehearsal_target_changed')
                     self.log_schema_versions(self.run_command(migrate)[1])
                     attempt.verified = True
                 except CommandFailed:
@@ -1072,13 +1081,23 @@ class Releaser:
                 candidate.unlink(missing_ok=True)
                 if created_oid is not None:
                     try:
-                        if self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) != created_oid:
-                            raise ReleaseError('control_rehearsal_target_changed')
-                        self.psql(checkout, drop, control=True)
+                        self.drop_control_rehearsal(checkout, created_oid)
                     except (CommandFailed, ReleaseError):
                         attempt.verified = False
                         raise ReleaseError('control_rehearsal_cleanup_failed',
                                            detail=f'{CONTROL_REHEARSAL_DB} cleanup was not verified; inspect it before retrying') from None
+
+    def drop_control_rehearsal(self, checkout: Path, created_oid: int) -> None:
+        """Park the identified database under the release lock before dropping it."""
+        parked = f'{CONTROL_REHEARSAL_DB}_drop_{uuid.uuid4().hex}'
+        name = identifier(parked)
+        # RENAME locks the database until commit. A mismatch aborts the transaction, so a
+        # replacement keeps its original name and never reaches the final DROP (no FORCE).
+        self.psql(checkout,
+                  f'BEGIN;\nALTER DATABASE {identifier(CONTROL_REHEARSAL_DB)} RENAME TO {name};\n'
+                  f'SELECT 1 / count(*) FROM pg_database WHERE datname = {databases.literal(parked)} AND oid = {created_oid};\n'
+                  f'ALTER DATABASE {name} ALLOW_CONNECTIONS false;\nCOMMIT;\nDROP DATABASE {name};\n',
+                  control=True)
 
     def log_schema_versions(self, output: str) -> None:
         """The migration's own record of the version it found and the one it left: the release log names both."""

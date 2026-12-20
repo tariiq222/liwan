@@ -23,9 +23,10 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import alerts, host_checks
-from deploy.backup import cli
+from deploy.backup import artifact, cli
 from deploy.backup.errors import BackupError
 from deploy.release import tenant_postgres, tenant_template
+from deploy.s3_client import FilesystemStore
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
@@ -763,6 +764,33 @@ class TestTheWatcher(StateCase):
     def test_all_good_is_clean_and_asks_nothing_of_the_channels(self):
         code, recorder, probed, _ = self.watch()
         self.assertEqual((code, recorder.calls, probed), (host_checks.EXIT_OK, [], list(WATCH.urls)))
+
+    def test_watch_alerts_if_read_only_inventory_takes_the_copy_past_its_rpo(self):
+        store = FilesystemStore(self.state.parent / 'store')
+        prefix = artifact.artifact_prefix('control-plane', 'hourly', NOW - timedelta(seconds=3590))
+        for name in (artifact.ARTIFACT_CIPHERTEXT_NAME, artifact.CHECKSUMS_NAME, artifact.MANIFEST_NAME):
+            store.put(prefix + name, b'listing only')
+        reading_at = NOW
+        actual_list = store.list
+
+        def slow_inventory(prefix):
+            nonlocal reading_at
+            reading_at += timedelta(seconds=30)
+            return actual_list(prefix)
+
+        def invoke(argv):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = cli.main(argv)
+            return code, output.getvalue()
+
+        with mock.patch.object(store, 'list', side_effect=slow_inventory), \
+             mock.patch('deploy.backup.capture.as_utc', side_effect=lambda _now: reading_at), \
+             mock.patch.object(cli, '_store', return_value=store), \
+             mock.patch.object(cli, 'keyring_from_environment', side_effect=AssertionError('watch opened the keyring')):
+            code, recorder, _, _ = self.watch(config=dataclasses.replace(WATCH, sources=('control-plane',)), invoke=invoke)
+        self.assertEqual((code, recorder.commands()), (host_checks.EXIT_OK, ['backup_stale']))
+        self.assertEqual(recorder.calls[0][recorder.calls[0].index('--age-seconds') + 1], '3620')
 
     def test_a_new_published_source_not_on_the_monitoring_list_is_reported(self):
         registry = Path('/operator/readonly/registry.json')

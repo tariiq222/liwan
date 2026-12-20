@@ -493,12 +493,14 @@ authenticated payload, format `odoo-pg-bucket-v3`). A fetch, drill or restore
 opens the artifact with the key file of that id and fails by id when the file is
 not in `LIWAN_BACKUP_KEYRING_DIR`. A manifest without a key id (format
 `odoo-pg-bucket-v2`, written before keys were labelled) is refused: restore such
-an artifact with the release that wrote it and its one passphrase file. Prune and
-age never read a manifest.
+an artifact with the release that wrote it and its one passphrase file. A remote `age` check needs listing access only. It measures structural
+completeness and time, and cannot authenticate a backup. When expired copies would be removed,
+`prune` also needs the backup keyring to authenticate the surviving manifest for each affected kind.
+Keep this on the capture host. The independent watcher receives no keyring or deletion credentials.
 
 To rotate: add a new key file (`umask 077; openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/k2"`),
 set `LIWAN_BACKUP_KEY_ID=k2` in every env file that carries it
-(`/etc/liwan-release/<env>.env`, `/etc/liwan/tenant-backup.env`,
+(`/etc/liwan-release/<env>.env`, `/etc/liwan/tenant-backup.env`, `/etc/liwan/control-backup.env`,
 `/etc/liwan/effect.env`, the shared worker env) and restart the services that read
 them. New captures use `k2`; older artifacts stay restorable while `k1` stays in
 the directory. Artifacts are never re-encrypted. Then re-export the recovery bundle (`docs/operations/recovery-keys.md`).
@@ -751,7 +753,9 @@ timer after changing its drop-ins. Inspect the effective service, next two trigg
 To return to the hourly default, remove just these overrides and reload. Budget the additional uploads and storage first.
 The 7-day periodic and 30-day daily windows remain unchanged. A single complete inventory feeds each prune. With the
 separate prune identity, only the expired, recognized members are eligible. The newest complete copy of each kind is
-retained and checked for presence before older groups can be removed. Unknown or incomplete objects need operator review.
+retained. Before the first deletion, authenticate each affected survivor and verify the listing, size and
+ciphertext digest. Budget private temporary space and bandwidth for these reads. A missing key, changed
+object or failed transfer prevents deletion. The independent age probe does not download the archive. Unknown or incomplete objects need operator review.
 Retired-tenant purge remains a separate authorized operation.
 
 The run captures the tenant with the oldest newest-artifact first (a tenant with none, or whose age cannot be read, first of all), so a tenant a
@@ -856,6 +860,7 @@ Supply only the relevant roles to each process. Keep source read access separate
 ```
 
 The source must match the registered database and the provisioned `tenant_files` S3 endpoint and bucket in the dump.
+During credential rotation, finish or resolve any staged storage record before capture.
 The artifact contains the referenced local files and external objects under separate keys. Missing or mismatched data
 fails the capture. Use a new, empty destination per scratch restore, distinct from every live location. A drill requires
 the exact scratch database name in `drills`, a destination hostname distinct from all live endpoints, and a dedicated
@@ -1158,7 +1163,7 @@ back, not refunded automatically.
 | RPO | Decided: 1 hour. Proven by a drill only when the drill record exists. |
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
-| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). The 1-hour RPO rests on hourly full dumps, not WAL archiving. |
+| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Hourly full snapshots can exceed the one-hour target during upload. Monitor measured gaps. |
 | Routing of the Paymob reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Paymob checkout reconciliation](#paymob-checkout-reconciliation). |
 
 ## Verification of these files

@@ -67,7 +67,8 @@ class ApprovedRebuildTest(unittest.TestCase):
             self.assertEqual(argv[argv.index('--expect-existing-oid') + 1], str(self.case.postgres.oid(db)))
             self.case.postgres.oids.pop(db)
             record = self.receipt(self.pins['control-plane'], argv)
-            record.update({'target_db': db, 'source': 'control-plane', 'control_role_connect_granted': True})
+            record.update({'target_db': db, 'target_db_oid': self.case.postgres.oid(db),
+                           'source': 'control-plane', 'control_role_connect_granted': True})
             scratch = Path(argv[argv.index('--scratch-root') + 1])
             scratch.mkdir()
             release.write_json(scratch / 'control-plane-restore.json', record)

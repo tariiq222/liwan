@@ -15,6 +15,7 @@ from pathlib import Path
 
 from deploy import s3_client
 from deploy.backup import cli
+from deploy.backup.dump import valid_database_oid
 from deploy.backup.errors import BackupError
 from deploy.backup.keyring import KEY_ID_ENVIRONMENT_VARIABLE, KEYRING_ENVIRONMENT_VARIABLE, keyring_from_environment
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE
@@ -204,7 +205,8 @@ class Recovery:
                 or record.get('artifact_kind') != pin.kind
                 or record.get('source_manifest_sha256') != pin.manifest_sha256
                 or record.get('artifact_captured_at') != pin.ref.captured_at.isoformat()
-                or (control and record.get('control_role_connect_granted') is not True)
+                or (control and (record.get('control_role_connect_granted') is not True
+                                 or not valid_database_oid(record.get('target_db_oid'))))
                 or (not control and (record.get('record_written') is not True or record.get('rollback_incomplete') != []))):
             refuse('rebuild_restore_evidence_mismatch', f'restore evidence is absent or inconsistent for {pin.source}')
         return record
@@ -214,8 +216,8 @@ class Recovery:
         pin, env = self.pinned(CONTROL_PLANE_SOURCE, CONTROL_DB)
         oid = r.database_oid(self.checkout, CONTROL_DB, True)
         if CONTROL_PLANE_SOURCE in self.completed:
-            self.record(CONTROL_RECORD, pin, CONTROL_DB, control=True)
-            if oid != self.completed[CONTROL_PLANE_SOURCE]['oid']:
+            record = self.record(CONTROL_RECORD, pin, CONTROL_DB, control=True)
+            if oid != record['target_db_oid'] or oid != self.completed[CONTROL_PLANE_SOURCE]['oid']:
                 refuse('rebuild_restore_target_changed', 'the restored control database identity changed')
             return
         scratch = self.directory / 'control'
@@ -227,9 +229,9 @@ class Recovery:
         self.begin(CONTROL_PLANE_SOURCE)
         self.run_child(r.control_restore_command(CONTROL_DB, scratch, pin) + [
             '--replace-empty', '--expect-existing-oid', str(bootstrap_oid), *self.backup_args], env)
-        self.record(CONTROL_RECORD, pin, CONTROL_DB, control=True)
+        record = self.record(CONTROL_RECORD, pin, CONTROL_DB, control=True)
         after = r.database_oid(self.checkout, CONTROL_DB, True)
-        if after is None or after == oid:
+        if after != record['target_db_oid'] or after == oid:
             refuse('rebuild_restore_target_changed', 'could not identify the restored control database')
         self.complete(CONTROL_PLANE_SOURCE, {'oid': after})
 
