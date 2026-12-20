@@ -31,6 +31,10 @@ describe('formatters', () => {
     expect(formatRatio(0.256, 'en')).toBe('25.6%')
     expect(formatRatio(null, 'en')).toBe('—')
     expect(formatAmount(12.5, 'USD', 'en')).toBe('$12.50')
+    expect(formatAmount(43.35, 'USD', 'ar')).toBe('\u2066$43.35\u2069')
+    expect(formatAmount(43.35, 'SAR', 'ar')).toBe('43.35 ر.س')
+    expect(formatAmount(43.35, 'SAR', 'en')).toBe('43.35 SAR')
+    expect(formatAmount(-43.35, 'SAR', 'ar')).toBe('\u200e-43.35 ر.س')
     expect(formatAmount(12.5, null, 'en')).toBe('12.5')
     expect(formatAmount(null, 'USD', 'en')).toBe('—')
     expect(shareOf(1, 4)).toBe(0.25)
@@ -50,31 +54,46 @@ describe('change against the previous period', () => {
     expect(changeOf(4, null)).toBeNull()
   })
 
-  it('gives a tone only for a clear move the good or the bad way', () => {
+  it('gives a tone only for a clear move the good or the bad way, and hintTone for any directional move', () => {
     expect(changeTone(changeOf(12, 10), true)).toBe('success')
     expect(changeTone(changeOf(12, 10), false)).toBe('danger')
     expect(changeTone(changeOf(8, 10), false)).toBe('success')
     expect(changeTone(changeOf(10.5, 10), true)).toBeUndefined()
     expect(changeTone(changeOf(10, 10), true)).toBeUndefined()
     expect(changeTone(null, true)).toBeUndefined()
+    expect(changeTone(changeOf(10.5, 10), true, 0)).toBe('success')
+    expect(changeTone(changeOf(10.5, 10), false, 0)).toBe('danger')
+    expect(changeTone(changeOf(9.5, 10), false, 0)).toBe('success')
+    expect(changeTone(changeOf(10, 10), true, 0)).toBeUndefined()
   })
 })
 
 describe('KPI tiles', () => {
-  it('builds the eight overview tiles with their change hints', () => {
-    const tiles = overviewTiles(metrics(), metrics({ conversations_opened: 5 }), t, 'en', '/inbox/reports/templates')
+  it('builds the eight overview tiles with their change hints and arrows', () => {
+    const tiles = overviewTiles(
+      metrics({ first_response: { count: 6, average_seconds: 240, buckets: metrics().first_response.buckets } }),
+      metrics({ conversations_opened: 5, first_response: { count: 6, average_seconds: 300, buckets: metrics().first_response.buckets } }),
+      t,
+      'en',
+      '/inbox/reports/templates',
+    )
     expect(tiles.map(tile => tile.id)).toEqual(['opened', 'resolved', 'first-response', 'resolution', 'csat', 'automated', 'messages', 'template-failures'])
-    expect(tiles[0]).toMatchObject({ value: '10', hint: 'inbox.reports.change.up:{"value":"100%"}' })
-    expect(tiles[2]).toMatchObject({ value: '5 inbox.reports.units.minute', hint: 'inbox.reports.change.flat' })
+    expect(tiles[0]).toMatchObject({ value: '10', hint: '↑ inbox.reports.change.up:{"value":"100%"}' })
+    expect(tiles[2]).toMatchObject({ value: '4 inbox.reports.units.minute', hint: '↓ inbox.reports.change.down:{"value":"20%"}', hintTone: 'success' })
     expect(tiles[4]).toMatchObject({ value: '75%', progress: 75 })
     expect(tiles[6]!.value).toBe('40 / 30')
     expect(tiles[7]).toMatchObject({ value: '0', to: '/inbox/reports/templates' })
     expect(tiles[7]!.tone).toBeUndefined()
   })
 
-  it('marks template failures as danger and leaves CSAT without a bar when nobody answered', () => {
+  it('isolates the Arabic messages in/out KPI value RTL so inbound stays under واردة and outbound under صادرة', () => {
+    const tiles = overviewTiles(metrics({ messages_in: 2544, messages_out: 1720 }), metrics(), t, 'ar-u-nu-latn')
+    expect(tiles[6]!.value).toBe('\u2067\u20662,544\u2069 / \u20661,720\u2069\u2069')
+  })
+
+  it('marks template failures as danger (with danger hintTone when rising) and leaves CSAT without a bar when nobody answered', () => {
     const tiles = overviewTiles(metrics({ templates_failed: 3, csat: { good: 0, neutral: 0, bad: 0, score: null } }), metrics(), t, 'en')
-    expect(tiles[7]).toMatchObject({ tone: 'danger', value: '3' })
+    expect(tiles[7]).toMatchObject({ tone: 'danger', hintTone: 'danger', value: '3', hint: '↑ inbox.reports.change.new' })
     expect(tiles[7]).not.toHaveProperty('to')
     expect(tiles[4]!.value).toBe('—')
     expect(tiles[4]).not.toHaveProperty('progress')
@@ -100,12 +119,12 @@ describe('chart mappers', () => {
     expect(volumeChart([{ ...point, start: '2026-10-01' }], 'month', { messagesIn: '', messagesOut: '', automated: '' }).data[0]!.name).toBe('10/2026')
   })
 
-  it('maps the six first-response buckets with warm tones for slow answers', () => {
+  it('maps the six first-response buckets to a 3-tier SLA progression (fast/moderate/slow)', () => {
     const buckets = metrics().first_response.buckets
     const chart = firstResponseChart(buckets, bucket => bucket, 'n')
     expect(chart.data.map(datum => datum.name)).toEqual(['under_5m', 'under_15m', 'under_1h', 'under_4h', 'under_24h', 'over_24h'])
     expect(chart.data.map(datum => datum.values.count)).toEqual([3, 2, 1, 0, 0, 0])
-    expect(chart.data.at(-1)!.tone).toBe('danger')
+    expect(chart.data.map(datum => datum.tone)).toEqual(['success', 'success', 'warning', 'warning', 'danger', 'danger'])
     expect(hasFirstResponses(buckets)).toBe(true)
     expect(hasFirstResponses({ under_5m: 0, under_15m: 0, under_1h: 0, under_4h: 0, under_24h: 0, over_24h: 0 })).toBe(false)
   })

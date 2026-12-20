@@ -1124,9 +1124,16 @@
         "cpiHint": "Earned to actual"
       },
       "bands": {
-        "success": "On plan",
-        "warning": "Needs attention",
-        "danger": "Behind"
+        "spi": {
+          "success": "On track",
+          "warning": "Near delay",
+          "danger": "Behind schedule"
+        },
+        "cpi": {
+          "success": "On budget",
+          "warning": "Near budget limit",
+          "danger": "Over budget"
+        }
       },
       "figures": {
         "bac": "Budget at completion (BAC)",

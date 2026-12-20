@@ -24,13 +24,13 @@ function withStubs(app: ReturnType<typeof createSSRApp>) {
 }
 
 async function renderLines(props: Record<string, unknown>) {
-  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key, locale: ref('en') }))
   vi.stubGlobal('computed', computed)
   return await renderToString(withStubs(createSSRApp(PaymentWithholdingLines, props as never)))
 }
 
 async function renderPreview(props: Record<string, unknown>) {
-  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key, locale: ref('en') }))
   vi.stubGlobal('computed', computed)
   vi.stubGlobal('ref', ref)
   vi.stubGlobal('watch', watch)

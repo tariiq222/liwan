@@ -10,7 +10,7 @@ import { parseOffset } from '@/utils/routeQuery'
 // back keep the page (the ledger above owns `?offset=`). A line links to its record when an application declares where that
 // kind opens and the user may read it.
 const props = defineProps<{ projectId: number; summary: FinanceSummary }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const linkTo = useRecordLink()
 const route = useRoute()
@@ -68,12 +68,12 @@ watch(() => ({ fetching: lines.isFetching.value, offset: offset.value, total: li
           <span v-else>{{ row.original.reference ?? '—' }}</span>
         </template>
         <template #partner-cell="{ row }">{{ row.original.partner?.name ?? '—' }}</template>
-        <template #amount-cell="{ row }"><span dir="ltr" class="font-semibold tabular-nums text-highlighted">{{ formatMoney(row.original.amount, summary.currency) }}</span></template>
+        <template #amount-cell="{ row }"><span dir="ltr" class="font-semibold tabular-nums text-highlighted">{{ formatMoney(row.original.amount, summary.currency, locale) }}</span></template>
         <template #mobile-row="{ row: line }">
           <div data-testid="finance-actual-line-card" class="grid gap-(--liwan-gap-card)">
             <div class="flex items-start justify-between gap-3">
               <p class="min-w-0 font-semibold text-highlighted">{{ line.label }}</p>
-              <span dir="ltr" class="shrink-0 font-semibold tabular-nums text-highlighted">{{ formatMoney(line.amount, summary.currency) }}</span>
+              <span dir="ltr" class="shrink-0 font-semibold tabular-nums text-highlighted">{{ formatMoney(line.amount, summary.currency, locale) }}</span>
             </div>
             <dl class="grid grid-cols-2 gap-(--liwan-gap-card) text-xs">
               <div><dt class="text-muted">{{ t('projects.finance.columns.date') }}</dt><dd>{{ dateLabel(line) }}</dd></div>

@@ -28,7 +28,7 @@ import { reportCsv, reportTable } from './reportExport'
 // One finance report: heading, the report's own server totals as tiles, and one card with its filters and table.
 // Every filter lives in the URL; the period defaults to this month and is written only once the user changes it.
 const props = defineProps<{ slug: ReportSlug }>()
-const { t, n, te } = useI18n()
+const { t, n, te, locale } = useI18n()
 const { can } = useAccess()
 const { shown: kpisShown } = useKpiVisibility()
 const today = localIsoDay()
@@ -48,7 +48,7 @@ const query = useFinanceReport(() => props.slug, () => reportParams(props.slug, 
 const loaded = computed(() => query.data.value)
 const loading = computed(() => ready.value && query.isPending.value)
 const activeCount = computed(() => reportActiveFilterCount(props.slug, filters.value, today))
-const tiles = computed(() => loaded.value ? reportKpiTiles(loaded.value, t, n) : [])
+const tiles = computed(() => loaded.value ? reportKpiTiles(loaded.value, t, n, locale.value) : [])
 const tags = computed(() => reportHeaderTags(props.slug, filters.value, loaded.value, t))
 
 const ledgerLines = computed(() => loaded.value?.slug === 'general-ledger' ? selectedLedgerLines(loaded.value.data, filters.value.accountId) : null)

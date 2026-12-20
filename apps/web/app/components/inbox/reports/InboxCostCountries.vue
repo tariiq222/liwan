@@ -25,11 +25,11 @@ const columns = computed<TableColumn<Row>[]>(() => [
       <SharedDataTable bare :rows="[...props.rows]" :columns="columns" row-key="country" :caption="t('inbox.reports.costs.countries.caption')">
         <template #country-cell="{ row }"><span class="truncate text-sm font-medium text-highlighted">{{ label(row.original.country) }} <bdi dir="ltr" class="text-muted">({{ row.original.country }})</bdi></span></template>
         <template #volume-cell="{ row }">{{ count.format(row.original.volume) }}</template>
-        <template #cost-cell="{ row }">{{ formatAmount(row.original.cost, props.currency, locale) }}</template>
+        <template #cost-cell="{ row }"><bdi dir="ltr">{{ formatAmount(row.original.cost, props.currency, locale) }}</bdi></template>
         <template #mobile-row="{ row }">
           <div class="flex items-center justify-between gap-3">
             <span class="truncate font-medium text-highlighted">{{ label(row.country) }}</span>
-            <span class="text-sm text-muted tabular-nums">{{ count.format(row.volume) }} · {{ formatAmount(row.cost, props.currency, locale) }}</span>
+            <span class="text-sm text-muted tabular-nums">{{ count.format(row.volume) }} · <bdi dir="ltr">{{ formatAmount(row.cost, props.currency, locale) }}</bdi></span>
           </div>
         </template>
       </SharedDataTable>

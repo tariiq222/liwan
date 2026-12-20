@@ -20,7 +20,7 @@ const props = defineProps<{
   rowTo: (item: FinanceEntry) => RouteLocationRaw
   canManage?: boolean
 }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 function openLiveEntry(event: MouseEvent, item: FinanceEntry) {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -58,7 +58,7 @@ const dateLabel = (item: FinanceEntry) => (item.expense_date ? formatCalendarDat
       </div>
     </template>
     <template #kind-cell="{ row }"><SharedStatusBadge tone="neutral" :icon="KIND_ICON[row.original.kind]" :label="t(`projects.finance.kind.${row.original.kind}`)" /></template>
-    <template #amount-cell="{ row }"><span dir="ltr" class="font-semibold tabular-nums text-highlighted">{{ formatMoney(row.original.amount, summary.currency) }}</span></template>
+    <template #amount-cell="{ row }"><span dir="ltr" class="font-semibold tabular-nums text-highlighted">{{ formatMoney(row.original.amount, summary.currency, locale) }}</span></template>
     <template #date-cell="{ row }">{{ dateLabel(row.original) }}</template>
     <template #budget-cell="{ row }"><span class="text-muted" :title="budgetLabel(row.original)">{{ budgetLabel(row.original) }}</span></template>
     <template #actions-cell="{ row }">
@@ -77,7 +77,7 @@ const dateLabel = (item: FinanceEntry) => (item.expense_date ? formatCalendarDat
           </div>
         </div>
         <dl class="grid grid-cols-2 gap-(--liwan-gap-card) text-xs">
-          <div><dt class="text-muted">{{ t('projects.finance.columns.amount') }}</dt><dd dir="ltr" class="font-semibold tabular-nums text-highlighted">{{ formatMoney(item.amount, summary.currency) }}</dd></div>
+          <div><dt class="text-muted">{{ t('projects.finance.columns.amount') }}</dt><dd dir="ltr" class="font-semibold tabular-nums text-highlighted">{{ formatMoney(item.amount, summary.currency, locale) }}</dd></div>
           <div><dt class="text-muted">{{ t('projects.finance.columns.date') }}</dt><dd>{{ dateLabel(item) }}</dd></div>
           <div class="col-span-2"><dt class="text-muted">{{ t('projects.finance.columns.budget') }}</dt><dd>{{ budgetLabel(item) }}</dd></div>
         </dl>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectEvm } from '@liwan/contracts'
-import { evmLineChart, formatIndex, indexBadgeTone, indexTone } from '../evm'
+import { evmLineChart, formatIndex, indexBadgeTone, indexBandKey, indexTone } from '../evm'
 
 describe('earned value presentation', () => {
   it('colours the index bands: below 0.9 danger, 0.9 to under 1 warning, 1 or more success', () => {
@@ -12,6 +12,11 @@ describe('earned value presentation', () => {
     expect(indexTone(1.4)).toBe('success')
     expect(indexTone(null)).toBe('neutral')
     expect(indexBadgeTone(0.5)).toBe('destructive')
+    expect(indexBandKey('spi', 0.85)).toBe('projects.evm.bands.spi.danger')
+    expect(indexBandKey('cpi', 0.85)).toBe('projects.evm.bands.cpi.danger')
+    expect(indexBandKey('cpi', 0.95)).toBe('projects.evm.bands.cpi.warning')
+    expect(indexBandKey('cpi', 1.05)).toBe('projects.evm.bands.cpi.success')
+    expect(indexBandKey('cpi', null)).toBeNull()
   })
 
   it('shows two decimals, and the not-enough-data label for a null index', () => {
@@ -28,6 +33,7 @@ describe('earned value presentation', () => {
     const chart = evmLineChart(evm, labels, value => `${value} SAR`)!
     expect(chart.data.at(-1)!.x - chart.data[0]!.x).toBe(29)
     expect(chart.markers.map(marker => [marker.key, marker.y, marker.display])).toEqual([['ev', 42000, '42000 SAR'], ['ac', 48000, '48000 SAR']])
+    expect(chart.formatValue(60000)).toBe('60000 SAR')
     expect(chart.markers[0]!.x - chart.data[0]!.x).toBe(14)
     expect(evmLineChart({ ...evm, as_of: '2026-01-01' }, labels, String)!.markers[0]!.x).toBe(chart.data[0]!.x)
     expect(evmLineChart({ ...evm, as_of: '2027-01-01' }, labels, String)!.markers[0]!.x).toBe(chart.data.at(-1)!.x)

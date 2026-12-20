@@ -4,12 +4,19 @@ import type { DashboardLineChart } from '@/utils/projectChartData'
 import type { StateTone } from '@/composables/taskState'
 
 export type IndexTone = 'neutral' | 'success' | 'warning' | 'danger'
+export type EvmIndexKind = 'spi' | 'cpi'
 
 /** CPI and SPI bands: below 0.9 is a problem, 0.9 to just under 1 needs attention, 1 or more is on plan; null says nothing. */
 export function indexTone(value: number | null): IndexTone {
   if (value === null) return 'neutral'
   if (value < 0.9) return 'danger'
   return value < 1 ? 'warning' : 'success'
+}
+
+/** Translation key for the SPI (schedule) or CPI (cost) band badge; null when the index has no value. */
+export function indexBandKey(kind: EvmIndexKind, value: number | null): string | null {
+  const tone = indexTone(value)
+  return tone === 'neutral' ? null : `projects.evm.bands.${kind}.${tone}`
 }
 
 const BADGE_TONE: Record<IndexTone, StateTone> = { neutral: 'neutral', success: 'success', warning: 'warning', danger: 'destructive' }
@@ -35,6 +42,7 @@ export function evmLineChart(evm: ProjectEvm, labels: { pv: string; ev: string; 
     kind: 'line',
     series: { key: 'pv', label: labels.pv },
     seriesDisplay: money(evm.pv),
+    formatValue: money,
     data: points,
     markers: [
       { key: 'ev', label: labels.ev, display: money(evm.ev), x: today, y: evm.ev, tone: 'success' },

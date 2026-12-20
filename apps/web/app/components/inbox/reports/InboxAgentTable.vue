@@ -41,8 +41,8 @@ const numeric = (id: string, header: string, sortable = true): TableColumn<Row> 
   id, header, meta: { sortable, class: { th: 'text-start whitespace-nowrap', td: 'whitespace-nowrap tabular-nums' } } as TableColumn<Row>['meta'],
 })
 const columns = computed<TableColumn<Row>[]>(() => [
-  { id: 'index', header: t('inbox.reports.agents.cols.index'), meta: { class: { th: 'text-start w-12', td: 'w-12 text-muted tabular-nums' } } as TableColumn<Row>['meta'] },
-  { id: 'agent', header: t('inbox.reports.agents.cols.agent'), meta: { class: { th: 'text-start min-w-48', td: 'max-w-0' } } as TableColumn<Row>['meta'] },
+  { id: 'index', header: t('inbox.reports.agents.cols.index'), meta: { class: { th: 'text-start w-10', td: 'w-10 text-muted tabular-nums' } } as TableColumn<Row>['meta'] },
+  { id: 'agent', header: t('inbox.reports.agents.cols.agent'), meta: { class: { th: 'text-start min-w-36', td: 'max-w-0' } } as TableColumn<Row>['meta'] },
   numeric('resolved', t('inbox.reports.agents.cols.resolved')),
   numeric('responses', t('inbox.reports.agents.cols.responses')),
   numeric('firstResponse', t('inbox.reports.agents.cols.firstResponse')),
@@ -62,7 +62,7 @@ const name = (row: Row) => row.subject?.name ?? t('inbox.reports.agents.unassign
     <SharedPageState v-if="error" class="m-4" :error="error" @retry="emit('retry')" />
     <SharedLoadingSkeleton v-else-if="loading" class="m-4" />
     <SharedEmptyState icon="i-lucide-users" v-else-if="!rows.length" bordered class="m-4" :title="t('inbox.reports.agents.empty')" :description="t('inbox.reports.agents.emptyHint')" />
-    <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,820px)]">
+    <div v-else class="min-w-0 [&_table]:w-full [&_:is(th,td)]:px-2.5">
       <SharedDataTable
         bare :rows="sorted" :columns="columns" :row-key="(row: Row) => row.subject?.id ?? 0" :caption="t('inbox.reports.agents.caption')"
         :sort="sort" @update:sort="sort = $event"

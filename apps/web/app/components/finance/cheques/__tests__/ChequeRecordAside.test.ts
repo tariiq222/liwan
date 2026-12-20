@@ -1,6 +1,6 @@
 import type { FinanceCheque } from '@liwan/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSSRApp, defineComponent, h } from 'vue'
+import { createSSRApp, defineComponent, h, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { formatAmount } from '../../invoices/formatAmount'
 import ChequeRecordAside from '../ChequeRecordAside.vue'
@@ -15,7 +15,7 @@ const cheque = (over: Record<string, unknown> = {}) => ({
 }) as unknown as FinanceCheque
 
 async function render(value: FinanceCheque) {
-  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key }))
+  vi.stubGlobal('useI18n', () => ({ t: (key: string) => key, locale: ref('en') }))
   const app = createSSRApp(ChequeRecordAside, { record: { cheque: value, backTo: '/finance/cheques', bouncedMoveTo: null } } as never)
     .component('SharedPropertiesPanel', defineComponent({ setup: (_p, { slots }) => () => h('dl', slots.default?.()) }))
     .component('SharedPropertyRow', defineComponent({ props: ['label', 'value'], setup: (p, { slots, attrs }) => () => h('div', { ...attrs, 'data-label': p.label }, slots.default?.() ?? p.value) }))

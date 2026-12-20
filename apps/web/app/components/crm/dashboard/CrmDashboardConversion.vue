@@ -16,7 +16,7 @@ const { t } = useI18n()
       <li v-for="source in sources" :key="source.source_id ?? 'none'" class="grid gap-1.5">
         <div class="flex min-w-0 items-baseline justify-between gap-3 text-sm">
           <span class="min-w-0 truncate font-semibold text-highlighted">{{ source.name || t('crm.dashboard.manager.noSource') }}</span>
-          <span class="shrink-0 text-muted tabular-nums">{{ t('crm.dashboard.manager.conversionRow', { won: source.won, total: source.total }) }} · {{ conversionPercent(source.won, source.total) }}%</span>
+          <span class="shrink-0 text-muted tabular-nums">{{ t('crm.dashboard.manager.conversionRow', { won: source.won, total: source.total }) }} · <bdi dir="ltr">{{ conversionPercent(source.won, source.total) }}%</bdi></span>
         </div>
         <SharedProgress :value="conversionPercent(source.won, source.total)" tone="success" :label="source.name || t('crm.dashboard.manager.noSource')" />
       </li>

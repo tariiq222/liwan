@@ -18,7 +18,7 @@ async function login(page: Page) {
 }
 
 // The amounts the page shows, formatted as the page does in Arabic (the mock's order currency is SAR).
-const money = (amount: number) => new Intl.NumberFormat('ar', { style: 'currency', currency: 'SAR' }).format(amount)
+const money = (amount: number) => `${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)} ر.س`
 const finance = async (page: Page, on: boolean) => expect((await page.request.post('/api/v1/public/sales/__mock/finance', { data: { on } })).ok()).toBe(true)
 const order = async (page: Page, id: number) => SalesOrderSchema.parse(await (await page.request.get(`/api/v1/sales/orders/${id}`)).json())
 
