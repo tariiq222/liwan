@@ -13,6 +13,8 @@ export const branchSummarySchema = z.strictObject({
   items: z.array(branchSchema), total: z.number().int().min(0), hq: z.literal(1),
   free_extra_used: z.number().int().min(0), free_extra_allowed: z.number().int().min(0),
   paid: z.number().int().min(0), limit: z.number().int().min(0).nullable(),
+  /** The places the agreement gives for extra branches (the included or the purchased number, the larger) and how many are in use. The tenant fills them alone. */
+  places: z.number().int().min(0), places_used: z.number().int().min(0),
 })
 export const branchQuoteRequestSchema = z.strictObject({
   subscription_id: z.string().min(1), expected_subscription_revision: z.number().int().min(0),

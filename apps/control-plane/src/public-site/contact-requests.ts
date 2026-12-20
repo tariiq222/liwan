@@ -38,7 +38,7 @@ export async function storeContactRequest(pool: Pool, input: PublicContact): Pro
   return id
 }
 
-type Row = { name: string; email: string; company: string | null; mobile: string | null; users: number | null; message: string; lang: string; utm: Record<string, string>; source?: string; request?: { topics: string[] } | null }
+type Row = { name: string; email: string; company: string | null; mobile: string | null; users: number | null; message: string; lang: string; utm: Record<string, string>; source?: string; request?: { topics: string[]; requested?: { app_ids?: string[]; users?: number; storage_gb?: number; extra_branches?: number } } | null }
 const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
 
 /** The owner's mail. Replies go by WhatsApp or phone (the site contract), so every field is listed plainly. */
@@ -48,6 +48,9 @@ export function contactNoticeMail(row: Row): MailContent {
     ...(row.mobile ? [{ ar: 'الجوال', en: 'Mobile', value: row.mobile }] : []),
     ...(row.users ? [{ ar: 'عدد المستخدمين', en: 'Users', value: String(row.users) }] : []),
     ...(row.request ? [{ ar: 'المواضيع', en: 'Topics', value: row.request.topics.join(', ') }] : []),
+    ...(row.request?.requested?.app_ids?.length ? [{ ar: 'التطبيقات المطلوبة', en: 'Applications', value: row.request.requested.app_ids.join(', ') }] : []),
+    ...(row.request?.requested?.storage_gb !== undefined ? [{ ar: 'التخزين (جيجابايت)', en: 'Storage (GB)', value: String(row.request.requested.storage_gb) }] : []),
+    ...(row.request?.requested?.extra_branches !== undefined ? [{ ar: 'الفروع الإضافية', en: 'Extra branches', value: String(row.request.requested.extra_branches) }] : []),
     { ar: 'اللغة', en: 'Language', value: row.lang },
     ...Object.entries(row.utm).map(([key, value]) => ({ ar: key, value: oneLine(value) }))]
   const tenant = row.source === 'tenant_change'

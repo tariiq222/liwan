@@ -13,7 +13,7 @@ import { compilePurchasedEntitlement, unresolvedFreeBaseLock } from './free-base
 import { issueInvoiceFromQuote } from './invoices.js'
 import { enqueueOutbox } from './outbox.js'
 import { lookup } from './payments.js'
-import { assertCoveredBranchChange, reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
+import { assertCoveredBranchChange, branchPlaces, reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 
@@ -211,12 +211,6 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
   // arriving against the trial configuration and the wait for the lapse would never end.
   if (new Date(quote.expires_at).getTime() <= now.getTime()) throw new CommercialHttpError('quote_expired', 422)
   const branchRequest = (await client.query('SELECT * FROM branch_quote_requests WHERE quote_id=$1', [quote.id])).rows[0]
-  // A customer places only a branch change its configuration already covers, whoever made the quote: checked here, under the subscription lock,
-  // against what is applied now, so a stale quote or a second request for the same place cannot pass the covered number.
-  if (principal.kind === 'customer' && branchRequest && subscription.applied_revision_id) {
-    const applied = (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0].snapshot
-    assertCoveredBranchChange(applied, { extra_branches: quote.requested_extra_branches, due_now_minor: quote.due_now.minor })
-  }
   const kind = branchRequest ? (branchRequest.adds.length ? 'branch_add' : branchRequest.restore.length ? 'branch_restore' : 'branch_archive') : quote.subscription_id && subscription.applied_revision_id ? 'change' : 'new'
   const previous = subscription.applied_revision_id ? (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0]?.snapshot : null
   // Only a new sale needs every revision sellable; a change keeps the revisions the subscription already applied.
@@ -232,6 +226,13 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
     tenant_id: customer.tenant_id, subscription_id: subscription.id,
     previous: previous.entitlement?.features ?? {}, target: entitlement.features, branchArchiveIds: branchRequest?.archive, now,
   })
+  // A customer places only a branch change or a top-up that leaves the configuration as applied (the same purchased number, nothing to pay, the same terms), whoever made
+  // the quote: checked here, under the subscription lock, against what is applied now, so a stale or foreign quote cannot move the purchased number or the price.
+  const customerPlaces = principal.kind === 'customer' && previous && (branchRequest || quote.lines.some(line => line.kind === 'ai_topup')) ? previous : null
+  if (customerPlaces) {
+    assertCoveredBranchChange(customerPlaces, { extra_branches: quote.requested_extra_branches, due_now_minor: branchRequest ? quote.due_now.minor : 0 })
+    if ((quote.terms_revision_id ?? null) !== (customerPlaces.terms_revision_id ?? null)) throw new CommercialHttpError('self_change_disabled', 403)
+  }
   const period = previous ? appliedPeriod(subscription, previous) : null
   const periodStart = period ? period.start : quote.effective_date
   const periodEnd = period ? period.end : quote.next_renewal_at
@@ -264,11 +265,11 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
     if (!subscription.tenant_id) throw new CommercialHttpError('tenant_required', 409)
     if (branchRequest.archive.length) throw new CommercialHttpError('mixed_branch_change_unsupported', 422)
     await reserveBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, tenant_id: subscription.tenant_id,
-      adds: branchRequest.adds, quoted_paid: branchRequest.quoted_paid, operation_id: order.id })
+      adds: branchRequest.adds, quoted_paid: branchRequest.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
   }
   if (branchRequest?.restore.length) {
     if (!subscription.tenant_id) throw new CommercialHttpError('tenant_required', 409)
-    await restoreBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, ids: branchRequest.restore, quoted_paid: branchRequest.quoted_paid, operation_id: order.id })
+    await restoreBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, ids: branchRequest.restore, quoted_paid: branchRequest.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
   }
   if (states.payment_state === 'not_required') await enqueueOutbox(client, {kind:'fulfillment.enqueue',aggregate_id:order.id,dedupe_key:revisionId,payload:{ order_id: order.id, subscription_id: subscription.id, target_revision_id: revisionId }})
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), principal.actor_id, 'order.accepted', order.id, 'Customer accepted immutable quote', JSON.stringify({ quote_id: quote.id, customer_id: customer.id, target_revision_id: revisionId })])

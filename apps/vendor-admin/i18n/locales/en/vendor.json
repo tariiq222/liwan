@@ -113,7 +113,8 @@
         "notFound": "The lead was not found. It may have been deleted at the end of its retention period.",
         "invalid": "The lead cannot be assigned to that person or set to that status.",
         "generic": "The change could not be saved. Try again.",
-        "alreadyLinked": "This lead is already tied to a customer."
+        "alreadyLinked": "This lead is already tied to a customer.",
+        "customerRetiring": "This customer's workspace is being deleted, so no new lead is tied to it."
       },
       "source": {
         "website": "Website",

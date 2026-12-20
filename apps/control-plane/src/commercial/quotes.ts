@@ -7,6 +7,7 @@ import { transaction } from '../db.js'
 import { CommercialHttpError, toIssue } from './lifecycle.js'
 import { bundleRevision, loadRelease } from './bundles.js'
 import { loadQuoteSources, pricingOf } from './quote-sources.js'
+import { loadCustomerTerms } from './customer-terms.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { planIssues, planRevision } from './plans.js'
 import { assertPolicyIssuable, getPolicy } from './policies.js'
@@ -87,8 +88,9 @@ export async function getQuote(pool: Pool, id: string): Promise<Quote> {
 }
 export { planIssues }
 
+/** `pinTerms` is the customer's: a change prices with the terms of the applied configuration, none included, never the newest saved ones. */
 /** `previewTerms`: undefined prices the newest saved terms and may be stored; a revision or null (no terms) prices exactly that. */
-type QuoteInput = { customer_id: string; request: unknown; previewTerms?: CustomerTermsRevision | null; branchArchiveIds?: string[]; topupOnly?: true }
+type QuoteInput = { customer_id: string; request: unknown; previewTerms?: CustomerTermsRevision | null; branchArchiveIds?: string[]; topupOnly?: true; pinTerms?: true }
 /** The tenant never changes or prices its own subscription (sales-led deals): its one quote is the applied configuration plus an AI balance top-up. */
 const selfChangeDisabled = () => new CommercialHttpError('self_change_disabled', 403)
 async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Date, persist: boolean): Promise<Quote> {
@@ -134,6 +136,7 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
   // withdrawn from new sales; every other revision, and every revision of a new sale, must be sellable.
   const sources = await loadQuoteSources(client, value.customer_id, input, input.kind === 'change' ? applied : null)
   assertPolicyIssuable(sources.policy)
+  if (value.pinTerms && applied) sources.terms = applied.terms_revision_id ? await loadCustomerTerms(client, value.customer_id, applied.terms_revision_id) : null
   if (value.previewTerms !== undefined) {
     if (value.previewTerms && value.previewTerms.customer_id !== value.customer_id) throw bad('not_found', 'customer_id', 404)
     sources.terms = value.previewTerms

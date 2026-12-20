@@ -1879,6 +1879,8 @@
       "hq": 1,
       "free_extra_used": 1,
       "free_extra_allowed": 1,
+    "places": 1,
+    "places_used": 1,
       "paid": 0,
       "limit": 5
     },
@@ -1910,6 +1912,8 @@
       "hq": 1,
       "free_extra_used": 0,
       "free_extra_allowed": 1,
+    "places": 1,
+    "places_used": 0,
       "paid": 0,
       "limit": 5
     },

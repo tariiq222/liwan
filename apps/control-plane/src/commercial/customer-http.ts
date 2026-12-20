@@ -15,14 +15,14 @@ import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
 import { getSubscription } from './subscriptions.js'
 import { buildQuote, createQuoteForCustomer } from './quotes.js'
-import { convertTrial, startTrial } from './trial.js'
+import { convertTrial } from './trial.js'
 import { acceptQuote, cancelOrder, cancelOrderBodySchema, customerOrderStatusView } from './orders.js'
 import { listInvoices, getCustomerInvoice } from './invoices.js'
 import { planWire } from './plans.js'
 import { bundleWire } from './bundles.js'
 import { getRelease, latestPublishedRelease } from './catalog-releases.js'
 import { bankTransferInstructions, claimBankTransfer } from './bank-transfer.js'
-import { assertCoveredBranchChange, listBranches, requestedExtraBranches } from './branches.js'
+import { assertCoveredBranchChange, assertWithinPlaces, liveBranchesAfter, listBranches, requestedExtraBranches } from './branches.js'
 import { trialEndPreview } from './trial-preview.js'
 import { retryFreeBaseLock } from './free-base-lock.js'
 import { cancelAtPeriodEnd, resumeCancelled } from './cancellation.js'
@@ -53,7 +53,10 @@ export async function customerCatalog(pool: Pool, customerId: string) {
   return { plans: plans.map(r=>planWire(r)), bundles: bundles.map(r=>bundleWire(r)), release, ai_topup: await aiTopupCatalog(pool) }
 }
 const branchInput = z.strictObject({ add: z.array(z.strictObject({name:z.string().trim().min(1).max(200)})).default([]), archive: z.array(z.uuid()).default([]), restore: z.array(z.uuid()).default([]) })
-/** `coveredOnly` is the customer's: it may change only what its configuration already covers, never what it pays. */
+/**
+ * `coveredOnly` is the customer's: it fills, frees and refills the places its agreement gives and nothing else. The quote keeps the purchased number
+ * and the terms of the applied configuration, so it has no price; going over the places is refused.
+ */
 export async function createBranchQuote(pool: Pool, customerId: string, raw: string, options: { coveredOnly?: boolean } = {}) {
   const input = parseBody(raw,branchInput)
   if ([input.add, input.archive, input.restore].filter(list => list.length).length > 1) throw new CommercialHttpError('mixed_branch_change_unsupported',422)
@@ -62,14 +65,15 @@ export async function createBranchQuote(pool: Pool, customerId: string, raw: str
   const current = view.applied
   const count = await requestedExtraBranches(pool,{subscription_id:view.id,add:input.add.length,archive:input.archive,restore:input.restore})
   const bought = { users: Number(current.entitlement.features['users.limit']), storage_mb: Number(current.entitlement.features['storage.limit_mb']) }
-  const quoteInput = {customer_id:customerId,branchArchiveIds:input.archive,request:{kind:'change' as const,plan_revision_id:current.plan_revision_id,bundle_revision_ids:current.bundle_revision_ids,terms_revision_id:current.terms_revision_id,cadence:current.cadence,requested_extra_branches:count,requested_users:bought.users,requested_storage_mb:bought.storage_mb,expected_subscription_revision:view.revision}}
-  if (options.coveredOnly) {
-    // Refused before anything is stored: the paid number must not move and the total must be zero.
-    assertCoveredBranchChange(current,{extra_branches:count})
-    assertCoveredBranchChange(current,{extra_branches:count,due_now_minor:(await buildQuote(pool,quoteInput)).due_now.minor})
-  }
+  // The customer's change never moves the purchased number: the quote is the applied configuration, priced with the applied terms, so it owes nothing.
+  // The rows a reservation will check, counted the way it counts them: the live branches once this change is done.
+  const live = await liveBranchesAfter(pool,{subscription_id:view.id,add:input.add.length,archive:input.archive,restore:input.restore})
+  if (options.coveredOnly) assertWithinPlaces(current,live)
+  const quoteInput = {customer_id:customerId,branchArchiveIds:input.archive,...(options.coveredOnly?{pinTerms:true as const}:{}),request:{kind:'change' as const,plan_revision_id:current.plan_revision_id,bundle_revision_ids:current.bundle_revision_ids,terms_revision_id:current.terms_revision_id,cadence:current.cadence,requested_extra_branches:options.coveredOnly?current.extra_branch_count:count,requested_users:bought.users,requested_storage_mb:bought.storage_mb,expected_subscription_revision:view.revision}}
+  // Refused before anything is stored: a quote that owes anything is not the customer's to place.
+  if (options.coveredOnly) assertCoveredBranchChange(current,{extra_branches:current.extra_branch_count,due_now_minor:(await buildQuote(pool,quoteInput)).due_now.minor})
   const quote = await createQuoteForCustomer(pool,quoteInput)
-  await pool.query('INSERT INTO branch_quote_requests(quote_id,subscription_id,adds,archive,restore,quoted_paid) VALUES($1,$2,$3,$4,$5,$6)',[quote.id,view.id,JSON.stringify(input.add),JSON.stringify(input.archive),JSON.stringify(input.restore),Math.max(0,count-current.included_extra_branches)])
+  await pool.query('INSERT INTO branch_quote_requests(quote_id,subscription_id,adds,archive,restore,quoted_paid) VALUES($1,$2,$3,$4,$5,$6)',[quote.id,view.id,JSON.stringify(input.add),JSON.stringify(input.archive),JSON.stringify(input.restore),Math.max(0,live-current.included_extra_branches)])
   return quote
 }
 /** A shared web signs the registry tenant id; the enabled binding maps it to the control tenant. */
@@ -180,9 +184,8 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     return {status:200,data:await trialEndPreview(pool, customerId)}
   }
   if (m==='POST' && path==='/trial/convert') {requireCapability(principal,'subscription.manage');const payment=needPayment(runtime);return {status:201,data:await convertTrial(pool,{customer_id:customerId,now:new Date(),returnOrigin:payment.returnOrigin})}}
-  if (m==='POST' && path==='/trial') {requireCapability(principal,'subscription.manage');return {status:201,data:await startTrial(pool,{customer_id:customerId,request:parseBody(input.raw,quoteRequestSchema.omit({subscription_id:true,ai_topup_minor:true})),principal})}}
   // The tenant only buys an AI balance top-up here, on its applied configuration; any other change is asked of sales through `/change-request`.
-  if (m==='POST' && path==='/quotes') {requireCapability(principal,'subscription.manage');return {status:201,data:await createQuoteForCustomer(pool,{customer_id:customerId,request:{...parseBody(input.raw,quoteRequestSchema),effective_date:undefined},topupOnly:true})}}
+  if (m==='POST' && path==='/quotes') {requireCapability(principal,'subscription.manage');return {status:201,data:await createQuoteForCustomer(pool,{customer_id:customerId,request:{...parseBody(input.raw,quoteRequestSchema),effective_date:undefined},topupOnly:true,pinTerms:true})}}
   if (m==='POST' && path==='/change-request') {
     requireCapability(principal,'subscription.manage')
     return storeChangeRequest(pool,{customerId,actor:principal.actor_id,body:parseBody(input.raw,changeRequestBodySchema)})

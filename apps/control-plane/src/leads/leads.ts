@@ -8,6 +8,7 @@ import { AdminAuthError, actorName } from '../admin-auth/accounts.js'
 import { accountCapabilities } from '../admin-auth/grants.js'
 import { rolesGranting } from '../admin-auth/roles.js'
 import { transaction } from '../db.js'
+import { tenantRetiringSql } from '../commercial/tenant-deletion-read.js'
 
 // The vendor view of `public_contact_requests`: the website's contact requests worked as leads. Every filter is a bound
 // parameter. An update writes its audit row in the same transaction and never copies personal data into it.
@@ -110,6 +111,8 @@ export async function linkLeadCustomer(pool: Pool, actor: number, id: string, bo
     let customerId: string
     if ('customer_id' in body) {
       if (!(await client.query('SELECT 1 FROM customers WHERE id = $1 FOR SHARE', [body.customer_id])).rowCount) throw new AdminAuthError(404, 'not_found')
+      // A customer being deleted takes no new lead: its leads are scrubbed once, and one linked after that would outlive it.
+      if ((await client.query(`SELECT ${tenantRetiringSql('$1')} AS retiring`, [body.customer_id])).rows[0].retiring === true) throw new AdminAuthError(409, 'customer_retiring')
       customerId = body.customer_id
     } else {
       customerId = randomUUID()

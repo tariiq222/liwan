@@ -3,7 +3,7 @@ import { changeRequestTo, refusalCode, refusalKey, safeIdemAction, branchRoom } 
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('branches.manage'))
-// Adding the branches the configuration covers is one step: the quote is free and placed at once. The root company's manager places it
+// Adding a branch to a free place of the agreement is one step: the quote owes nothing and is placed at once. The root company's manager places it
 // (owner decision 2026-11-29); what would change what is paid is asked of the sales team instead.
 const canAdd = computed(() => allowed.value && can('subscription.manage'))
 const { data: sub, error, pending, refresh } = await useAsyncData('subscription:branch-new', async () => ({ subscription: await api.subscription(), branches: await api.branches() }), { immediate: allowed.value })
@@ -40,7 +40,7 @@ definePageMeta({ middleware: 'customer-commercial' })
         <UButton v-if="canRequest" :to="changeRequestTo({ topic: 'branches' })" icon="i-lucide-message-square-plus">{{ t('subscription.branches.request') }}</UButton>
       </div>
       <form v-else class="liwan-form" @submit.prevent="create">
-        <p class="text-sm text-muted" data-testid="branch-new-room">{{ t('subscription.branches.room', { room, included: sub?.branches.free_extra_allowed ?? 0 }, sub?.branches.free_extra_allowed ?? 0) }}</p>
+        <p class="text-sm text-muted" data-testid="branch-new-room">{{ t('subscription.branches.room', { room, places: sub?.branches.places ?? 0 }, sub?.branches.places ?? 0) }}</p>
         <div v-for="(_, i) in names" :key="i" class="flex items-end gap-2">
           <UFormField :label="t('subscription.branches.name')" class="flex-1"><UInput v-model="names[i]" maxlength="200" :disabled="!hydrated || busy" /></UFormField>
           <UButton v-if="names.length > 1" type="button" color="neutral" variant="ghost" icon="i-lucide-x" :disabled="!hydrated || busy" :aria-label="t('subscription.branches.remove')" @click="names.splice(i, 1)" />

@@ -4,8 +4,8 @@ import { branchRoom, changeRequestTo, refusalCode, refusalKey, safeIdemAction } 
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
-// The branches the configuration already covers are the root company's manager's own to add, archive and restore, with no price and no payment;
-// a change that would alter what is paid is asked of the sales team. The control plane refuses it anyway (403 `self_change_disabled`).
+// The places the agreement gives for extra branches are the root company's manager's own to fill, free and refill, with no price and no payment;
+// more places are asked of the sales team. The control plane refuses going over them (403 `self_change_disabled`).
 const canManage = computed(() => can('branches.manage') && can('subscription.manage'))
 const { data, error, pending, refresh } = await useAsyncData('subscription:branches', () => api.branches(), { immediate: allowed.value })
 definePageMeta({ middleware: 'customer-commercial' })
@@ -50,7 +50,6 @@ async function apply() {
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
       <p v-if="!canRequest" class="text-sm text-muted" data-testid="branches-ask">{{ t(rootCompany ? 'subscription.request.askManager' : 'subscription.change.rootCompanyRequired') }}</p>
-      <p v-if="data" class="text-sm text-muted" data-testid="branches-room">{{ t('subscription.branches.room', { room, included: data.free_extra_allowed }, data.free_extra_allowed) }}</p>
       <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data" :actions="canManage && hydrated && !busy" @archive="changing = { kind: 'archive', branch: $event }; failed = null" @restore="changing = { kind: 'restore', branch: $event }; failed = null" /></SharedRecordSection></SharedPageState>
       <SharedInlineConfirm v-if="changing" :title="t(`subscription.branches.${changing.kind}.title`, { name: changing.branch.name })" :description="t(`subscription.branches.${changing.kind}.description`)" :confirm-label="t(`subscription.branches.${changing.kind}.action`)" :color="changing.kind === 'archive' ? 'error' : 'primary'" :pending="busy" @confirm="apply" @cancel="close">
         <div v-if="failed" class="mt-3 flex flex-wrap items-center gap-2">

@@ -654,6 +654,10 @@ describe('the tenant change request', () => {
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw).toHaveBeenCalledOnce()
     expect(raw.mock.calls[0]![0]).toBe('https://control.example/v1/customer/change-request')
+    // End to end through the relay: the body goes as sent, signed for the bound tenant and the signed-in manager, never for a read-only marker of the client.
+    const [, init] = raw.mock.calls[0]!
+    expect(init.body).toBe(body)
+    expect(JSON.parse(Buffer.from((init.headers as Record<string, string>)['x-liwan-principal']!, 'base64').toString())).toMatchObject({ actor_id: '7', tenant_id: 'tenant-acme', kind: 'customer' })
   })
 
   it('still refuses a read-only account without subscription management, and a read-only branch session', async () => {

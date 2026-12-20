@@ -7,6 +7,8 @@ import { migrate } from '../db.js'
 import { createApp } from '../http.js'
 import { CONTACT_NOTICE_KIND } from '../public-site/contact-requests.js'
 import { deleteLeadsOfCustomer } from '../leads/lead-deletion.js'
+import { storeChangeRequest } from '../leads/change-requests.js'
+import { changeRequestBodySchema } from '@liwan/commercial-contracts'
 import { TEST_KEY as key, vendorSession } from './helpers/vendor-session.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
@@ -293,6 +295,42 @@ else describe('tenant change request', () => {
       await asTenant(tenant, request())
       await pool.query('UPDATE customers SET admin_login=NULL WHERE id=$1', [customer])
       expect(await deleteLeadsOfCustomer(pool, customer)).toBe(1)
+    })
+  })
+
+  it('deletes only the leads of the customer being deleted when another customer shares the administrator address', async () => {
+    const login = `shared-${randomUUID()}@tenant-co.example`
+    const a = await tenantCustomer(login), b = await tenantCustomer(login)
+    await asTenant(a.tenant, request()); await asTenant(b.tenant, request())
+    const website = randomUUID(); await pool.query(`INSERT INTO public_contact_requests(id,name,email,message,lang) VALUES($1,'Visitor',$2,'Hi','en')`, [website, login])
+    const linkedToB = randomUUID(); await pool.query(`INSERT INTO public_contact_requests(id,name,email,message,lang,customer_id) VALUES($1,'Visitor',$2,'Hi','en',$3)`, [linkedToB, login.toUpperCase(), b.customer])
+    // A's own request, the website lead tied to no customer, and nothing of B's.
+    expect(await deleteLeadsOfCustomer(pool, a.customer)).toBe(2)
+    expect(await leadCount(a.customer)).toBe(0)
+    expect(await leadCount(b.customer)).toBe(1)
+    expect((await pool.query('SELECT 1 FROM public_contact_requests WHERE id=$1', [website])).rowCount).toBe(0)
+    expect((await pool.query('SELECT 1 FROM public_contact_requests WHERE id=$1', [linkedToB])).rowCount).toBe(1)
+  })
+
+  describe('a customer whose workspace is being deleted', () => {
+    const deleting = (customer: string) => pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,deleting_at,plan,plan_digest,renewal_outcome,renewal_refusal)
+      VALUES($1,$2,'deleting',now(),'t',now(),'t',now(),now(),now(),now(),'{}'::jsonb,$3,'not_cancellable','no_subscription')`, [randomUUID(), customer, 'a'.repeat(64)])
+    it('takes no lead linked to it, and the lead stays free', async () => {
+      const { customer } = await tenantCustomer()
+      await deleting(customer)
+      const id = randomUUID()
+      await pool.query(`INSERT INTO public_contact_requests(id,name,email,company,message,lang) VALUES($1,'Salem','salem@prospect.example','Prospect Co','Hello','ar')`, [id])
+      const r = await vendor('sales_manager', 'POST', `/v1/leads/${id}/customer`, { revision: 1, customer_id: customer })
+      expect(r.status).toBe(409); expect(r.body.code).toBe('customer_retiring')
+      expect((await pool.query('SELECT customer_id FROM public_contact_requests WHERE id=$1', [id])).rows[0].customer_id).toBeNull()
+    })
+    it('takes no change request even when the deletion started after the route looked: the transaction checks again under the customer lock', async () => {
+      const { customer } = await tenantCustomer()
+      await deleting(customer)
+      // The route's own check is bypassed on purpose: this is the request that passed it before the deletion began.
+      await expect(storeChangeRequest(pool, { customerId: customer, actor: '7', body: changeRequestBodySchema.parse(request()) })).rejects.toMatchObject({ status: 409, code: 'tenant_retiring' })
+      expect(await leadCount(customer)).toBe(0)
+      expect((await pool.query("SELECT count(*)::int AS n FROM commercial_outbox WHERE kind=$1 AND payload->>'request_id' IN (SELECT id::text FROM public_contact_requests WHERE customer_id=$2)", [CONTACT_NOTICE_KIND, customer])).rows[0].n).toBe(0)
     })
   })
 

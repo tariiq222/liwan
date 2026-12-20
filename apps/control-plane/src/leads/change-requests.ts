@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { CHANGE_REQUEST_DAY_LIMIT, CHANGE_REQUEST_OPEN_LIMIT, changeRequestReceiptSchema, type ChangeRequestBody, type ChangeRequestReceipt } from '@liwan/commercial-contracts'
 import { CommercialHttpError, digestOf } from '../commercial/lifecycle.js'
 import { enqueueOutbox } from '../commercial/outbox.js'
+import { assertCustomerNotRetiring } from '../commercial/tenant-deletion-read.js'
 import { transaction } from '../db.js'
 import { CONTACT_NOTICE_KIND } from '../public-site/contact-requests.js'
 
@@ -22,6 +23,8 @@ export async function storeChangeRequest(pool: Pool, input: { customerId: string
   return transaction(pool, async client => {
     const customer = (await client.query('SELECT id,name,admin_name,admin_login FROM customers WHERE id=$1 FOR UPDATE', [input.customerId])).rows[0]
     if (!customer) throw new CommercialHttpError('not_found', 404)
+    // The route checked before this transaction; a deletion that started since is seen here, under the customer's lock.
+    await assertCustomerNotRetiring(client, input.customerId)
     const same = (await client.query<Row>('SELECT id,status,created_at,request_digest FROM public_contact_requests WHERE customer_id=$1 AND idempotency_key=$2', [input.customerId, key])).rows[0]
     if (same) {
       if (same.request_digest !== digest) throw new CommercialHttpError('idempotency_conflict', 409)

@@ -73,7 +73,7 @@ export const adminInvitationInfoSchema = strict({ email: z.string(), purpose: z.
 export const adminChallengeResultSchema = strict({ challenge_id: adminAuthFields.challengeId, options: z.record(z.string(), z.unknown()) })
 export const adminTotpEnrollmentSchema = strict({ totp_uri: z.string(), totp_box: z.string() })
 
-export const ADMIN_ERROR_CODES = ['auth_failed', 'unauthorized', 'forbidden', 'not_found', 'conflict', 'invalid', 'rate_limited', 'last_owner', 'lead_already_linked', 'step_up_required', 'admin_unavailable'] as const
+export const ADMIN_ERROR_CODES = ['auth_failed', 'unauthorized', 'forbidden', 'not_found', 'conflict', 'invalid', 'rate_limited', 'last_owner', 'lead_already_linked', 'customer_retiring', 'step_up_required', 'admin_unavailable'] as const
 export const adminErrorCodeSchema = z.enum(ADMIN_ERROR_CODES)
 export type AdminErrorCode = z.infer<typeof adminErrorCodeSchema>
 export const adminErrorBodySchema = strict({ code: adminErrorCodeSchema, message: z.string().optional(), field: z.string().optional() })

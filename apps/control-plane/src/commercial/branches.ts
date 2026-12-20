@@ -6,16 +6,20 @@ import { unresolvedFreeBaseLock } from './free-base.js'
 
 type Db = Pool | PoolClient
 
-/** What a customer pays for beyond the extra branches its configuration includes. */
-export const paidExtraBranches = (count: number, included: number): number => Math.max(0, count - included)
-
 /**
- * A customer manages alone only the branches its configuration already covers: the paid number stays exactly as applied.
- * Anything that changes what it pays goes to sales (403 `self_change_disabled`).
+ * The places an agreement gives for extra branches: the included ones or the purchased number, whichever is larger. The tenant fills, frees and
+ * refills them alone; adding, archiving and restoring never change the applied configuration, the purchased number or any price.
  */
-export function assertCoveredBranchChange(applied: { extra_branch_count: number; included_extra_branches: number }, requested: { extra_branches: number; due_now_minor?: number }): void {
-  const same = paidExtraBranches(requested.extra_branches, applied.included_extra_branches) === paidExtraBranches(applied.extra_branch_count, applied.included_extra_branches)
-  if (!same || (requested.due_now_minor ?? 0) !== 0) throw new CommercialHttpError('self_change_disabled', 403)
+export const branchPlaces = (applied: { extra_branch_count: number; included_extra_branches: number }): number => Math.max(applied.included_extra_branches, applied.extra_branch_count)
+
+/** A customer places only a change that leaves the configuration as applied: the same purchased number and nothing to pay (403 `self_change_disabled`). */
+export function assertCoveredBranchChange(applied: { extra_branch_count: number }, requested: { extra_branches: number; due_now_minor?: number }): void {
+  if (requested.extra_branches !== applied.extra_branch_count || (requested.due_now_minor ?? 0) !== 0) throw new CommercialHttpError('self_change_disabled', 403)
+}
+
+/** Going over the places is the only thing the tenant is refused (403 `self_change_disabled`): more places are sales' to sell. */
+export function assertWithinPlaces(applied: { extra_branch_count: number; included_extra_branches: number }, live: number): void {
+  if (live > branchPlaces(applied)) throw new CommercialHttpError('self_change_disabled', 403)
 }
 
 const toBranch = (r: any): Branch => ({
@@ -25,14 +29,15 @@ const toBranch = (r: any): Branch => ({
   activated_at: r.activated_at ? String(iso(r.activated_at)) : null, archived_at: r.archived_at ? String(iso(r.archived_at)) : null,
 })
 
-async function allowances(db: Db, subscription_id: string): Promise<{ free: number; limit: number | null; paid?: number }> {
+async function allowances(db: Db, subscription_id: string): Promise<{ free: number; limit: number | null; paid?: number; places: number }> {
   const r = await db.query(
     `SELECT rv.snapshot FROM subscriptions s JOIN subscription_revisions rv ON rv.id=COALESCE(s.applied_revision_id,s.target_revision_id) WHERE s.id=$1`, [subscription_id])
-  if (!r.rowCount) return { free: 0, limit: null }
+  if (!r.rowCount) return { free: 0, limit: null, places: 0 }
   const snap = r.rows[0].snapshot ?? {}
   const free = Number(snap.included_extra_branches ?? 0)
   const lim = snap.entitlement?.features?.['branches.extra_limit'] ?? snap.entitlements?.features?.['branches.extra_limit']
-  return { free: Number.isFinite(free) ? Math.max(0, free) : 0, limit: typeof lim === 'number' ? lim : null, paid: snap.trial_end ? Number(snap.pricing?.paid_extra_branches ?? 0) : undefined }
+  const places = Math.max(Number.isFinite(free) ? Math.max(0, free) : 0, Number(snap.extra_branch_count ?? 0))
+  return { free: Number.isFinite(free) ? Math.max(0, free) : 0, limit: typeof lim === 'number' ? lim : null, paid: snap.trial_end ? Number(snap.pricing?.paid_extra_branches ?? 0) : undefined, places }
 }
 
 async function subscriptionBranches(db: Db, subscription_id: string): Promise<any[]> {
@@ -50,11 +55,12 @@ const billedExtras = (rows: any[]): any[] => billedBranches(rows).filter(b => b.
 
 export async function listBranches(pool: Db, subscription_id: string): Promise<BranchSummary> {
   const rows = await subscriptionBranches(pool, subscription_id)
-  const { free, limit, paid } = await allowances(pool, subscription_id)
+  const { free, limit, paid, places } = await allowances(pool, subscription_id)
   const counts = branchBillingCounts(billedBranches(rows), free)
   return {
     items: rows.map(toBranch), total: rows.length, hq: 1,
     free_extra_used: counts.free_used, free_extra_allowed: free, paid: paid ?? counts.paid, limit,
+    places, places_used: billedExtras(rows).length,
   }
 }
 
@@ -89,13 +95,23 @@ export async function requestedExtraBranches(pool: Db, input: { subscription_id:
   const activations = input.add + restoring.length
   if (!sub?.snapshot?.trial_end) {
     const projected = current - archiving + activations
-    return projected > current ? projected : Math.min(projected, billed)
+    // Branches added or restored never lower what is purchased: sold places that hold no branch yet stay sold (`billed`). Only an archive by sales does.
+    return activations ? Math.max(projected, billed) : Math.min(projected, billed)
   }
   return activations ? Math.min(current, billed) + activations : Math.min(current - archiving, billed)
 }
 
+/** The live extra branches (active or pending, not read-only) once a customer's add, archive and restore are done. */
+export async function liveBranchesAfter(db: Db, input: { subscription_id: string; add: number; archive: string[]; restore: string[] }): Promise<number> {
+  const live = billedExtras(await subscriptionBranches(db, input.subscription_id))
+  const archiving = new Set(input.archive)
+  return live.filter(b => !archiving.has(b.id)).length + input.add + new Set(input.restore).size
+}
+
 export async function reserveBranchesForOrder(client: PoolClient, input: {
   order_id: string; subscription_id: string; tenant_id: string | null; adds: { name: string }[]; quoted_paid: number; operation_id: string
+  /** A customer's order: the live extra branches may not pass these places, however the rows fall under the lock. */
+  places?: number
 }): Promise<Branch[]> {
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [input.subscription_id])
   const { free } = await allowances(client, input.subscription_id)
@@ -116,8 +132,9 @@ export async function reserveBranchesForOrder(client: PoolClient, input: {
       throw e
     }
   }
-  const after = branchBillingCounts(billedBranches(await subscriptionBranches(client, input.subscription_id)), free)
-  if (after.paid !== input.quoted_paid) throw new CommercialHttpError('requote_required', 409)
+  const afterRows = billedBranches(await subscriptionBranches(client, input.subscription_id))
+  if (input.places !== undefined && billedExtras(afterRows).length > input.places) throw new CommercialHttpError('self_change_disabled', 403)
+  if (branchBillingCounts(afterRows, free).paid !== input.quoted_paid) throw new CommercialHttpError('requote_required', 409)
   return created
 }
 
@@ -134,7 +151,7 @@ export async function archiveBranches(client: PoolClient, input: { subscription_
  * Reserves archived branches for a restore order: they go back to pending (their Odoo company is kept) and count
  * against capacity again, priced like added branches. The paid count must equal the quote's, else the quote is stale.
  */
-export async function restoreBranchesForOrder(client: PoolClient, input: { order_id: string; subscription_id: string; ids: string[]; quoted_paid: number; operation_id: string }): Promise<Branch[]> {
+export async function restoreBranchesForOrder(client: PoolClient, input: { order_id: string; subscription_id: string; ids: string[]; quoted_paid: number; operation_id: string; places?: number }): Promise<Branch[]> {
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [input.subscription_id])
   const { free } = await allowances(client, input.subscription_id)
   let used = branchBillingCounts(billedBranches(await subscriptionBranches(client, input.subscription_id)), free).free_used
@@ -154,8 +171,9 @@ export async function restoreBranchesForOrder(client: PoolClient, input: { order
       throw e
     }
   }
-  const after = branchBillingCounts(billedBranches(await subscriptionBranches(client, input.subscription_id)), free)
-  if (after.paid !== input.quoted_paid) throw new CommercialHttpError('requote_required', 409)
+  const afterRows = billedBranches(await subscriptionBranches(client, input.subscription_id))
+  if (input.places !== undefined && billedExtras(afterRows).length > input.places) throw new CommercialHttpError('self_change_disabled', 403)
+  if (branchBillingCounts(afterRows, free).paid !== input.quoted_paid) throw new CommercialHttpError('requote_required', 409)
   return restored
 }
 

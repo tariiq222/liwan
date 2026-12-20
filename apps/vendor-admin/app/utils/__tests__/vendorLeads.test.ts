@@ -57,5 +57,6 @@ describe('leads inbox helpers', () => {
   })
   it('names a lead that already has a customer apart from a stale edit', () => {
     expect(leadErrorKey({ status: 409, data: { code: 'lead_already_linked' } })).toBe('vendor.leads.errors.alreadyLinked')
+    expect(leadErrorKey({ status: 409, data: { code: 'customer_retiring' } })).toBe('vendor.leads.errors.customerRetiring')
   })
 })

@@ -278,15 +278,11 @@ export function deletionErrorKey(code: unknown): string {
 }
 
 /**
- * The extra branches the tenant manages alone are the ones its configuration already covers, and a change must leave the paid number as it is
- * (the control plane enforces it). Room is what is still free: none while a paid branch exists.
+ * The agreement gives a number of places for extra branches; the tenant fills, frees and refills them alone, with no price. Room is what is left.
+ * Only going over the places is refused (the control plane enforces it); more places are the sales team's to sell.
  */
-type BranchCounts = Pick<BranchSummary, 'free_extra_allowed' | 'free_extra_used' | 'paid'>
-export const branchRoom = (summary: BranchCounts): number => (summary.paid > 0 ? 0 : Math.max(0, summary.free_extra_allowed - summary.free_extra_used))
-/** Archiving is the tenant's own only while nothing is paid; once a paid branch exists any archive would change the paid number. */
-export const archiveCovered = (summary: BranchCounts): boolean => summary.paid === 0
-/** Restoring takes a place back, so it needs a free one. */
-export const restoreCovered = (summary: BranchCounts): boolean => branchRoom(summary) > 0
+type BranchPlaces = Pick<BranchSummary, 'places' | 'places_used'>
+export const branchRoom = (summary: BranchPlaces): number => Math.max(0, summary.places - summary.places_used)
 
 /** The request panel opens over the subscription page; a tenant asks for a change here, it never changes or prices its own subscription. */
 export const CHANGE_REQUEST_PATH = '/subscription/requests/new'

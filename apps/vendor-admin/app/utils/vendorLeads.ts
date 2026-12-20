@@ -53,7 +53,7 @@ export const isLeadConflict = (cause: unknown): boolean => commercialFailure(cau
 /** The message of a failed lead call; a 409 means someone else changed the lead first. */
 export function leadErrorKey(cause: unknown): string {
   const { status, code } = commercialFailure(cause)
-  const key = code === 'lead_already_linked' ? 'alreadyLinked' : status === 409 ? 'conflict' : status === 403 ? 'forbidden' : status === 404 ? 'notFound' : status === 422 ? 'invalid' : 'generic'
+  const key = code === 'lead_already_linked' ? 'alreadyLinked' : code === 'customer_retiring' ? 'customerRetiring' : status === 409 ? 'conflict' : status === 403 ? 'forbidden' : status === 404 ? 'notFound' : status === 422 ? 'invalid' : 'generic'
   return failureKey(cause, `vendor.leads.errors.${key}`)
 }
 

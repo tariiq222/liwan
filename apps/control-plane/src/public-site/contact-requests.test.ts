@@ -33,6 +33,21 @@ describe('contact notice mail', () => {
   })
 })
 
+describe('contact notice mail of a tenant change request', () => {
+  it('lists the topics and every number and application the tenant named, and nothing it did not', () => {
+    const base = { name: 'Huda', email: 'huda@tenant.example', company: 'Tenant', mobile: null, users: 40, message: 'Hello', lang: 'ar', utm: {}, source: 'tenant_change' }
+    const full = contactNoticeMail({ ...base, request: { topics: ['apps', 'users', 'storage', 'branches'], requested: { app_ids: ['finance', 'hr'], users: 40, storage_gb: 200, extra_branches: 3 } } })
+    expect(full.text).toContain('Topics: apps, users, storage, branches')
+    expect(full.text).toContain('Applications: finance, hr')
+    expect(full.text).toContain('Storage (GB): 200')
+    expect(full.text).toContain('Extra branches: 3')
+    const bare = contactNoticeMail({ ...base, request: { topics: ['other'] } })
+    expect(bare.text).not.toContain('Applications'); expect(bare.text).not.toContain('Storage (GB)'); expect(bare.text).not.toContain('Extra branches')
+    // A requested zero is a number the tenant named.
+    expect(contactNoticeMail({ ...base, request: { topics: ['branches'], requested: { extra_branches: 0 } } }).text).toContain('Extra branches: 0')
+  })
+})
+
 describe('CONTACT_NOTIFY_EMAIL', () => {
   it('is off when unset or blank and a single trimmed address when set', () => {
     expect(contactNotifyEmailConfig({})).toBeUndefined()

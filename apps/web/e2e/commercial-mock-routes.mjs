@@ -18,8 +18,8 @@ const PAY_OUTCOME = process.env.LIWAN_MOCK_PAY
 // too_many_requests, no_admin -> 409 admin_login_required. The same key with the same body replays (200), with another body it is a 409.
 const CHANGE_REQUEST_OUTCOME = process.env.LIWAN_MOCK_CHANGE_REQUEST
 const filedRequests = new Map()
-// LIWAN_MOCK_BRANCH_ROOM=1 serves the branches of a configuration that still has a free included place; unset, every included branch is used.
-const withBranchRoom = branches => (process.env.LIWAN_MOCK_BRANCH_ROOM === '1' ? { ...branches, free_extra_allowed: branches.free_extra_used + 1 } : branches)
+// LIWAN_MOCK_BRANCH_ROOM=1 serves the branches of an agreement that still has a free place; unset, every place is used.
+const withBranchRoom = branches => (process.env.LIWAN_MOCK_BRANCH_ROOM === '1' ? { ...branches, places: branches.places_used + 1 } : branches)
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
 const notFound = res => json(res, 404, { code: 'not_found', message: 'Not found' })
 const byId = (collection, id) => collection.items.find(item => item.id === id)

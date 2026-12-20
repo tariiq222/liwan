@@ -6,7 +6,7 @@ export const usageFresh: UsageSnapshot = { tenant_id: 't1', observed_at: '2026-1
 export const usageStale: UsageSnapshot = { ...usageFresh, freshness: 'stale', observed_at: '2026-09-30T08:00:00Z' }
 export const usageUnavailable: UsageSnapshot = { tenant_id: 't1', observed_at: null, policy_revision_id: id(1), freshness: 'unavailable', metrics: [
   { key: 'users', used: null, limit: 25, unit: 'users', reason: 'timeout' }, { key: 'projects', used: null, limit: null, unit: 'projects', reason: 'source_unreachable' }] }
-export const branches: BranchSummary = { total: 3, hq: 1, free_extra_used: 1, free_extra_allowed: 1, paid: 1, limit: 5, items: [
+export const branches: BranchSummary = { total: 3, hq: 1, free_extra_used: 1, free_extra_allowed: 1, paid: 1, limit: 5, places: 3, places_used: 2, items: [
   { id: id(10), subscription_id: 's1', tenant_id: 't1', name: 'المقر الرئيسي', kind: 'hq', billing: 'included', state: 'active', odoo_company_id: 1, order_id: null, activated_at: null, archived_at: null },
   { id: id(11), subscription_id: 's1', tenant_id: 't1', name: 'فرع جدة', kind: 'extra', billing: 'free_extra', state: 'active', odoo_company_id: 2, order_id: null, activated_at: null, archived_at: null },
   { id: id(12), subscription_id: 's1', tenant_id: 't1', name: 'فرع الدمام', kind: 'extra', billing: 'paid', state: 'pending', odoo_company_id: null, order_id: 'o1', activated_at: null, archived_at: null }] }
