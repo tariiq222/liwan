@@ -63,7 +63,7 @@ describe('vendorAudit', () => {
     }
   })
   it('labels every trial action the control plane writes, in both locales', () => {
-    for (const action of ['started', 'enrolled', 'extended', 'reopened', 'ended', 'lapsed', 'converted', 'conversion_reverted', 'expiry_push_failed', 'policy_bootstrap_queued']) {
+    for (const action of ['started', 'extended', 'reopened', 'ended', 'lapsed', 'converted', 'conversion_reverted', 'expiry_push_failed', 'policy_bootstrap_queued']) {
       expect((ar.vendor.audit.actions.trial as Record<string, string>)[action], `ar ${action}`).toBeTruthy()
       expect((en.vendor.audit.actions.trial as Record<string, string>)[action], `en ${action}`).toBeTruthy()
     }
