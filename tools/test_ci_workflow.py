@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The CI workflow's own supply chain: pinned actions, one Node version, and the ci run a release tag must carry."""
+import functools
 import importlib.util
 import json
 import re
@@ -28,6 +29,39 @@ def load_gate():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@functools.cache
+def full_ci_job_names():
+    """GitHub names for the full main run; expand the module groups as the scope job does."""
+    names = ['scope', 'static (policies)', 'static (tests)', 'ai-service', 'control-plane', 'vendor-admin',
+             'upgrade', 'restore-drill', 'image', 'e2e-odoo', 'contract-fixtures', 'ci-result']
+    for name, count in (('odoo', 6), ('e2e-mock', 3), ('rtl-stories', 2), ('contract-fixtures-record', 4)):
+        names.extend(f'{name} (shard {shard})' for shard in range(1, count + 1))
+    for name, kind in (('odoo-app-standalone', 'apps'), ('odoo-bridge', 'bridges')):
+        groups = json.loads(subprocess.check_output(
+            [sys.executable, '-B', 'tools/app_isolation.py', 'matrix', kind], cwd=ROOT, text=True))
+        names.extend(f'{name} ({group})' for group in groups)
+    return tuple(names)
+
+
+def workflow_run(sha, **changes):
+    return {'id': 4242, 'html_url': 'https://github.com/tariiq222/liwan/actions/runs/4242', 'head_sha': sha, 'event': 'push',
+            'head_branch': 'main', 'status': 'completed', 'conclusion': 'success', 'run_attempt': 1,
+            'created_at': '2026-12-01T00:00:00Z', 'run_started_at': '2026-12-01T00:01:00Z', **changes}
+
+
+def workflow_jobs(run, omit=(), **conclusions):
+    return [
+        {'id': 5000 + index, 'run_id': run['id'], 'run_attempt': run['run_attempt'], 'head_sha': run['head_sha'],
+         'name': name, 'status': 'completed', 'conclusion': conclusions.get(name, 'success'),
+         'started_at': '2026-12-01T00:02:00Z', 'completed_at': '2026-12-01T00:12:00Z'}
+        for index, name in enumerate(full_ci_job_names()) if name not in omit
+    ]
+
+
+def workflow_runs(*runs):
+    return {'total_count': len(runs), 'workflow_runs': list(runs)}
 
 
 def workflow_files():
@@ -164,7 +198,7 @@ class StaticStageTest(unittest.TestCase):
 
 
 class ContractFixturesJobTest(unittest.TestCase):
-    """The serializer-to-zod parity check is a full-dispatch-only job: never a pull request, always part of ci-result."""
+    """The serializer-to-zod parity check runs on full CI and feeds ci-result."""
     workflow = (ROOT / '.github/workflows/ci.yml').read_text()
 
     def job(self):
@@ -180,9 +214,9 @@ class ContractFixturesJobTest(unittest.TestCase):
     def aggregate(self):
         return re.search(r'(?ms)^  ci-result:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
 
-    def test_both_jobs_run_on_a_full_dispatch_only(self):
+    def test_both_jobs_run_on_a_full_dispatch_or_push_to_main(self):
         for job in (self.job(), self.record_job()):
-            self.assertIn("    if: inputs.full\n", job)
+            self.assertIn("    if: inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main')\n", job)
 
     def test_the_record_matrix_matches_the_tool_shard_count(self):
         job, count = self.record_job(), self.shards()
@@ -257,98 +291,132 @@ class PublishCIGateTest(unittest.TestCase):
     def setUpClass(cls):
         cls.gate = load_gate()
 
+    def verdict(self, run=None, jobs=None):
+        run = self.run_of() if run is None else run
+        jobs = self.jobs(run) if jobs is None else jobs
+        return self.gate.check_run(run, jobs, self.SHA, set(full_ci_job_names())) or ''
+
     def run_of(self, **changes):
-        return {'id': 4242, 'html_url': 'https://github.com/o/r/actions/runs/4242', 'head_sha': self.SHA,
-                'event': 'push', 'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
-                'created_at': '2026-12-01T00:00:00Z', **changes}
+        return workflow_run(self.SHA, **changes)
 
-    def runs(self, *runs):
-        return {'workflow_runs': list(runs)}
+    def jobs(self, run=None, omit=(), **conclusions):
+        return workflow_jobs(self.run_of() if run is None else run, omit=omit, **conclusions)
 
-    def jobs(self, omit=(), **conclusions):
-        """One job per stage group plus the aggregate, green unless a test names a conclusion."""
-        names = [name for name in (*self.gate.STAGES, self.gate.AGGREGATE) if name not in omit]
-        return [{'name': name, 'conclusion': conclusions.get(name, 'success')} for name in names]
-
-    def test_the_required_stages_are_the_stage_jobs_the_workflow_declares(self):
+    def test_the_stage_list_matches_the_workflow_jobs(self):
         workflow = (WORKFLOW_DIR / 'workflows/ci.yml').read_text()
-        jobs = re.search(r'(?ms)^jobs:\n(.*)\Z', workflow).group(1)
-        declared = re.findall(r'(?m)^  ([a-z][a-z0-9-]+):$', jobs)
-        self.assertEqual(tuple(name for name in declared if name in self.gate.STAGES), self.gate.STAGES)
-        self.assertEqual(sorted(set(declared) - set(self.gate.STAGES)),
+        declared = re.findall(r'(?m)^  ([a-z][a-z0-9-]+):$', workflow.split('\njobs:\n', 1)[1])
+        stages = json.loads(subprocess.check_output(
+            [sys.executable, '-B', 'tools/ci_scope.py', '--full', '--stages'], cwd=ROOT, text=True))
+        self.assertEqual([name for name in declared if name in stages], stages)
+        self.assertEqual(sorted(set(declared) - set(stages)),
                          ['ci-result', 'contract-fixtures', 'contract-fixtures-record', 'main-alert', 'scope'])
+        static = workflow.split('\n  static:\n', 1)[1].split('\n  ai-service:\n', 1)[0]
+        self.assertEqual(re.findall(r'(?m)^        part: \[([^\n]+)\]$', static), ['policies, tests'])
 
     def test_a_green_run_passes(self):
-        self.assertIsNone(self.gate.check_run(self.run_of(), self.jobs(), self.SHA))
+        self.assertEqual('', self.verdict())
 
-    def test_a_failed_stage_refuses_and_names_the_run_and_the_stage(self):
-        for job in ('odoo', 'odoo (shard 2/6)'):
-            with self.subTest(job=job):
-                jobs = [entry for entry in self.jobs() if entry['name'] != 'odoo']
-                jobs.append({'name': job, 'conclusion': 'failure'})
-                reason = self.gate.check_run(self.run_of(), jobs, self.SHA)
+    def test_a_failed_or_skipped_job_names_the_exact_job_and_conclusion(self):
+        cases = [('odoo (shard 2)', 'failure'), ('image', 'cancelled'), ('contract-fixtures', 'skipped')]
+        for name, conclusion in cases:
+            with self.subTest(name=name, conclusion=conclusion):
+                reason = self.verdict(jobs=self.jobs(**{name: conclusion}))
                 self.assertIn('ci run 4242', reason)
-                self.assertIn(f'stage odoo is not green: {job} concluded failure', reason)
+                self.assertIn(f'{name} concluded {conclusion}', reason)
 
     def test_a_cancelled_run_refuses(self):
-        reason = self.gate.check_run(self.run_of(conclusion='cancelled'), self.jobs(), self.SHA)
+        reason = self.verdict(self.run_of(conclusion='cancelled'))
         self.assertIn('ci run 4242', reason)
         self.assertIn('concluded cancelled, not success', reason)
 
-    def test_a_run_without_ci_result_refuses(self):
-        reason = self.gate.check_run(self.run_of(), self.jobs(omit=(self.gate.AGGREGATE,)), self.SHA)
-        self.assertIn('has no ci-result job', reason)
+    def test_a_full_run_cannot_omit_any_required_job(self):
+        cases = ('ci-result', 'scope', 'static (tests)', 'image', 'odoo (shard 4)', 'contract-fixtures-record (shard 3)',
+                 *[name for name in full_ci_job_names() if name.startswith(('odoo-app-standalone (', 'odoo-bridge ('))])
+        for name in cases:
+            with self.subTest(name=name):
+                self.assertIn(f'has no {name} job', self.verdict(jobs=self.jobs(omit=(name,))))
 
-    def test_a_stage_the_run_never_covered_refuses(self):
-        reason = self.gate.check_run(self.run_of(), self.jobs(omit=('image',)), self.SHA)
-        self.assertIn('has no image job', reason)
+    def test_an_unknown_or_duplicate_job_cannot_pass(self):
+        for change, reason in (({'name': 'unknown'}, 'unexpected job unknown'),
+                               ({}, 'duplicate job static (tests)'),
+                               ({'id': 5000, 'name': 'main-alert'}, 'duplicate job id 5000')):
+            with self.subTest(change=change):
+                jobs = self.jobs()
+                job = next(job for job in jobs if job['name'] == 'static (tests)')
+                jobs.append({**job, 'id': 6161, **change})
+                self.assertIn(reason, self.verdict(jobs=jobs))
 
-    def test_a_skipped_job_is_not_green(self):
-        reason = self.gate.check_run(self.run_of(), self.jobs(static='skipped'), self.SHA)
-        self.assertIn('stage static is not green: static concluded skipped', reason)
+    def test_main_alert_does_not_bind_the_verdict_of_a_successful_run(self):
+        jobs = self.jobs()
+        jobs.append({**jobs[0], 'id': 6161, 'name': 'main-alert', 'conclusion': 'skipped', 'started_at': None})
+        self.assertEqual('', self.verdict(jobs=jobs))
+
+    def test_a_success_conclusion_does_not_prove_an_unfinished_job(self):
+        jobs = self.jobs()
+        jobs[0]['status'] = 'in_progress'
+        self.assertIn('job scope is in_progress, not completed', self.verdict(jobs=jobs))
+
+    def test_a_job_with_malformed_execution_times_is_not_proof(self):
+        for change in ({'started_at': None}, {'started_at': '2026-12-01T00:02:00'},
+                       {'completed_at': '2026-11-30T23:59:00Z'}):
+            with self.subTest(change=change):
+                jobs = self.jobs()
+                jobs[0].update(change)
+                self.assertIn('job scope has invalid execution times', self.verdict(jobs=jobs))
+
+    def test_a_job_from_another_sha_run_or_attempt_cannot_pass(self):
+        for change in ({'head_sha': self.OTHER}, {'run_id': 91}, {'run_attempt': 2}, {'run_attempt': True}):
+            with self.subTest(change=change):
+                jobs = self.jobs()
+                jobs[0].update(change)
+                self.assertIn('scope does not belong to', self.verdict(jobs=jobs))
+
+    def test_a_failed_jobs_only_rerun_cannot_pass_with_a_copied_success(self):
+        run = self.run_of(run_attempt=2, run_started_at='2026-12-01T01:01:00Z')
+        jobs = [{**job, 'started_at': '2026-12-01T01:02:00Z', 'completed_at': '2026-12-01T01:12:00Z'}
+                for job in self.jobs(run)]
+        self.assertEqual('', self.verdict(run, jobs))
+        # GitHub may copy a green job to attempt 2 with a new ID and a new
+        # run_attempt field while retaining the original execution timestamps.
+        jobs[0].update(id=7890, started_at='2026-12-01T00:02:00Z', completed_at='2026-12-01T00:12:00Z')
+        self.assertIn('re-run all jobs', self.verdict(run, jobs))
 
     def test_a_run_for_another_sha_refuses(self):
-        self.assertIn(f'is a run of {self.OTHER}', self.gate.check_run(self.run_of(head_sha=self.OTHER), self.jobs(), self.SHA))
-        run, reason = self.gate.select_run(self.runs(self.run_of(head_sha=self.OTHER)), self.SHA)
+        self.assertIn(f'is a run of {self.OTHER}', self.verdict(self.run_of(head_sha=self.OTHER)))
+        run, reason = self.gate.select_run(workflow_runs(self.run_of(head_sha=self.OTHER)), self.SHA)
         self.assertIsNone(run)
-        self.assertIn('no completed push run of main', reason)
+        self.assertIn('no push run of main', reason)
 
-    def test_only_a_completed_push_run_of_main_is_judged(self):
-        for change in ({'status': 'in_progress', 'conclusion': None}, {'event': 'pull_request', 'head_branch': 'feature'},
+    def test_only_a_push_run_of_main_is_judged(self):
+        for change in ({'event': 'pull_request', 'head_branch': 'feature'},
                        {'event': 'workflow_dispatch'}, {'head_branch': 'feature'}):
             with self.subTest(run=change):
-                run, reason = self.gate.select_run(self.runs(self.run_of(**change)), self.SHA)
+                run, reason = self.gate.select_run(workflow_runs(self.run_of(**change)), self.SHA)
                 self.assertIsNone(run)
-                self.assertIn('no completed push run of main', reason)
+                self.assertIn('no push run of main', reason)
 
-    def test_the_newest_completed_run_is_the_one_judged(self):
+    def test_the_newest_push_run_is_judged_even_when_it_is_pending(self):
         older = self.run_of(id=1, created_at='2026-11-01T00:00:00Z')
-        newer = self.run_of(id=2, created_at='2026-12-01T00:00:00Z', conclusion='failure')
-        run, reason = self.gate.select_run(self.runs(older, newer), self.SHA)
-        self.assertIsNone(reason)
-        self.assertEqual(run['id'], 2)
-        self.assertIn('ci run 2', self.gate.check_run(run, self.jobs(), self.SHA))
+        for status, conclusion in (('completed', 'failure'), ('in_progress', None), ('queued', None)):
+            with self.subTest(status=status):
+                newer = self.run_of(id=2, status=status, conclusion=conclusion)
+                run, reason = self.gate.select_run(workflow_runs(older, newer), self.SHA)
+                self.assertIsNone(reason)
+                self.assertEqual(run['id'], 2)
+                self.assertIn('ci run 2', self.verdict(run))
+
+    def test_a_missing_or_truncated_run_list_cannot_pass(self):
+        for total in (None, True, '1', 2, 0):
+            with self.subTest(total=total):
+                run, reason = self.gate.select_run({'total_count': total, 'workflow_runs': [self.run_of()]}, self.SHA)
+                self.assertIsNone(run)
+                self.assertIn('workflow run list', reason)
 
     def command(self, *args):
         return subprocess.run([sys.executable, '-B', str(GATE), *args], capture_output=True, text=True, check=False, cwd=ROOT)
 
-    def test_the_command_line_prints_the_run_or_the_reason_and_answers_with_its_status(self):
+    def test_select_cli_reports_an_unreadable_runs_document(self):
         with tempfile.TemporaryDirectory() as folder:
-            runs, jobs = Path(folder) / 'runs.json', Path(folder) / 'jobs.json'
-            runs.write_text(json.dumps(self.runs(self.run_of())))
-            jobs.write_text(json.dumps({'total_count': len(self.jobs()), 'jobs': self.jobs()}))
-            selected = self.command('select', '--sha', self.SHA, '--runs', str(runs))
-            self.assertEqual((selected.returncode, selected.stdout.strip()), (0, '4242'))
-            verified = self.command('verify', '--sha', self.SHA, '--runs', str(runs), '--jobs', str(jobs))
-            self.assertEqual(verified.returncode, 0, verified.stdout)
-            self.assertIn('is green', verified.stdout)
-            runs.write_text(json.dumps(self.runs(self.run_of(conclusion='failure'))))
-            refused = self.command('verify', '--sha', self.SHA, '--runs', str(runs), '--jobs', str(jobs))
-            self.assertEqual(refused.returncode, 1)
-            self.assertIn('concluded failure', refused.stdout)
-            jobs.write_text(json.dumps({'total_count': len(self.jobs()) + 1, 'jobs': self.jobs()}))
-            self.assertIn('the job list is truncated', self.command(
-                'verify', '--sha', self.SHA, '--runs', str(runs), '--jobs', str(jobs)).stdout)
             unreadable = self.command('select', '--sha', self.SHA, '--runs', str(Path(folder) / 'none.json'))
             self.assertEqual(unreadable.returncode, 1)
             self.assertIn('cannot read', unreadable.stdout)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Full-dispatch CI job, one shard of the contract-fixture recording (the committed fixtures must still match what the
-# Odoo serializers return; the comparison itself is a separate job).
+# One contract-fixture recording shard in full CI (main push or full dispatch). A separate job compares the
+# recordings from the Odoo serializers against the committed fixtures.
 #   CONTRACT_FIXTURES_OUT=/abs/dir deploy/ci/contract-fixtures.sh --shard k/N     (1/1 is the single run)
 # Installs every release module on a fresh scratch database and runs the tests of the fixture addons of shard k of N
 # ONLY (`tools/contract_fixtures.py --addons --shard k/N`, from packages/contracts/fixtures/manifest.json), with
