@@ -7,3 +7,5 @@ export function dateOnly(value: Date | string): string {
   const two = (n: number) => String(n).padStart(2, '0')
   return `${value.getFullYear()}-${two(value.getMonth() + 1)}-${two(value.getDate())}`
 }
+/** A database timestamp as the API writes it; anything else as it stands. */
+export const iso = (v: unknown) => v instanceof Date ? v.toISOString() : v

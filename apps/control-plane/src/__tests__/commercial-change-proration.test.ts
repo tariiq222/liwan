@@ -1,119 +1,64 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import { randomUUID } from 'node:crypto'
-import { url, setup, client, money, monthly, seedAgreement, seedCharge } from './commercial-helpers.js'
-import { createQuoteForCustomer, getQuote } from '../commercial/quotes.js'
-import { pricingBaseline } from '../commercial/quote-sources.js'
+import { url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { recordUsage } from '../commercial/usage.js'
+import { generateRenewals } from '../commercial/renewals.js'
+import { fixedReturnOrigin } from '../commercial/return-origin.js'
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const START = new Date('2026-10-01T09:00:00.000Z')
-// The server quote function supports injecting now; avoid global fake timers
-// (which would also freeze PG/network timers) and exercise its real loader.
 const EFFECTIVE = new Date('2026-10-17T09:00:00.000Z')
-if (url) {
-  const target = new URL(url)
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) || !/^\/liwan_control_scratch_[a-z0-9]+$/.test(target.pathname)) throw Error('loopback scratch control DB required')
-}
-describe.skipIf(!url)('commercial server change quote proration', () => {
+// What is agreed with one application, and with another one added to it.
+const small = { recurring_minor: 10000 }, large = { recurring_minor: 40000, apps: ['crm', 'projects'] }
+describe.skipIf(!url)('a change in the middle of a paid month', () => {
   const pool = new Pool({ connectionString: url, max: 5 })
-  const api = client(pool)
-  const reason = 'Change quote proration fixture'
-  let plan: { id: string }, bundle: { id: string }, releaseApps: any[] = []
-
-  async function publish(kind: 'plans' | 'bundles', body: unknown) {
-    const created = await api('POST', `/${kind}`, body)
-    expect(created.status).toBe(201)
-    const validated = await api('POST', `/${kind}/${created.body.id}/validate`, { edit_revision: 1, reason })
-    expect(validated.status).toBe(200)
-    const published = await api('POST', `/${kind}/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })
-    expect(published.status).toBe(200)
-    return published.body
-  }
-  beforeAll(async () => {
-    const { version } = await setup(pool)
-    const released = await api('POST', '/catalog/releases', { catalog_version: version, reason })
-    expect(released.status).toBe(201)
-    const release = released.body
-    releaseApps = release.applications
-    const app = release.applications.find((a: any) => a.selectable && a.features.some((f: any) => f.selectable))
-    expect(app).toBeDefined()
-    bundle = await publish('bundles', {
-      name: `Prorated optional ${randomUUID()}`, description: 'Optional SAR 300 monthly bundle', audience: { kind: 'public' }, catalog_release_id: release.id,
-      selections: [{ app_id: app.id, feature_keys: [app.features.find((f: any) => f.selectable).key] }], domain_limits: {},
-      prices: [{ cadence: monthly, amount: money(30000) }],
-    })
-    plan = await publish('plans', {
-      name: `Proration plan ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [bundle.id],
-      included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 3, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: POLICY, trial_days: 0,
-    })
-  })
+  let desk: DealDesk
+  beforeAll(async () => { desk = await dealDesk(pool) })
   afterAll(() => pool.end())
 
-  async function appliedSubscription(withBundle: boolean) {
-    const customer = randomUUID(), subscription = randomUUID(), revision = randomUUID()
-    const tenant = randomUUID()
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Proration','saas','dedicated_managed',$2,true)", [tenant, `inv-${tenant}`])
-    await pool.query("INSERT INTO customers(id,name,tenant_id) VALUES($1,'Proration customer',$2)", [customer, tenant])
+  /** A customer that paid October and runs `from`, then is sold `to` on the 17th. */
+  async function change(from: typeof small | typeof large, to: typeof small | typeof large, starts: 'now' | 'renewal') {
+    const c = await desk.customer()
+    await desk.settle((await desk.sell(c.id, from, { now: START })).order.id)
     // A fresh observation with the limit gates Odoo reports: removing an application is judged from these.
-    const limits = releaseApps.flatMap(a => a.features.filter((f: any) => f.kind === 'limit').map((f: any) => [f.key, a.selectable ? a.features.filter((g: any) => g.kind === 'boolean').map((g: any) => g.key) : []] as const))
-    await recordUsage(pool, { tenant_id: tenant, observed_at: new Date(), metrics: Object.fromEntries(limits.map(([k]) => [k, 0])), limit_gates: Object.fromEntries(limits), source: 'proration' })
-    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: {
-      kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: withBundle ? [bundle.id] : [], cadence: monthly, requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 0,
-    } }, START)
-    await pool.query('INSERT INTO subscriptions(id,customer_id) VALUES($1,$2)', [subscription, customer])
-    // Seed only the applied revision: no payment, physical fulfillment or clock
-    // change is needed to test the server's subscription-baseline quote path.
-    await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, subscription, {
-      cadence: monthly, period_start: '2026-10-01', period_end: '2026-11-01',
-      included_extra_branches: 0, pricing: pricingBaseline(quote, { extra_branches: 0, users: 3, storage_mb: 0 }),
-    }, await seedCharge(pool, subscription, quote.id), await seedAgreement(pool, subscription)])
-    await pool.query("UPDATE subscriptions SET applied_revision_id=$2,state='active',renewal_at='2026-11-01',revision=revision+1 WHERE id=$1", [subscription, revision])
-    return { customer, subscription, revision }
+    const limits = desk.solution.tiers.flatMap(t => t.features.filter(f => f.startsWith('limit:')).map(f => [f.split(':')[1]!, t.id === 'core' ? [] : t.features.filter(g => g.startsWith('boolean:')).map(g => g.split(':')[1]!)] as const))
+    await recordUsage(pool, { tenant_id: c.tenant, observed_at: EFFECTIVE, metrics: Object.fromEntries(limits.map(([k]) => [k, 0])), limit_gates: Object.fromEntries(limits), source: 'proration' })
+    const before = await desk.subscription(c.id)
+    const sold = await desk.sell(c.id, { ...to, starts }, { now: EFFECTIVE })
+    expect((await desk.subscription(c.id)).applied_revision_id).toBe(before.applied_revision_id)
+    return { ...c, ...sold, subscription: before.id as string }
   }
-  async function change(fromBundle: boolean, toBundle: boolean) {
-    const s = await appliedSubscription(fromBundle)
-    const quote = await createQuoteForCustomer(pool, { customer_id: s.customer, request: {
-      kind: 'change', subscription_id: s.subscription, expected_subscription_revision: 1, requested_users: 3, requested_storage_mb: 0,
-      plan_revision_id: plan.id, bundle_revision_ids: toBundle ? [bundle.id] : [], cadence: monthly, requested_extra_branches: 0,
-    } }, EFFECTIVE)
-    expect(quote).toMatchObject({ effective_date: '2026-10-17', next_renewal_at: '2026-11-01', subscription_id: s.subscription, expected_subscription_revision: 1 })
-    expect(await getQuote(pool, quote.id)).toEqual(quote)
-    expect((await pool.query('SELECT applied_revision_id FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].applied_revision_id).toBe(s.revision)
-    return quote
+  const chargeOf = async (order: { id: string }) => (await desk.row('SELECT c.payload FROM orders o JOIN charges c ON c.id=o.charge_id WHERE o.id=$1', order.id)).payload
+  const renew = (c: { subscription: string }) => generateRenewals(pool, { now: new Date('2026-11-01T09:00:00.000Z'), returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: c.subscription })
+  async function renewal(c: { id: string; subscription: string }) {
+    await renew(c)
+    const order = await desk.row("SELECT o.id FROM orders o JOIN renewals r ON r.order_id=o.id WHERE o.customer_id=$1 AND o.kind='renewal'", c.id)
+    return chargeOf(order)
   }
 
-  it('charges an added optional bundle for 15/31 days, rounded half-up, with no tax line on the none policy', async () => {
-    const quote = await change(false, true)
-    // 30000 * 15 / 31 = 14516.129... -> 14516 halalas;
-    // The none policy adds no tax, so the due amount is the prorated line.
-    expect(quote.lines.filter(l => l.kind === 'bundle' && l.timing === 'now')).toEqual([
-      expect.objectContaining({ key: `bundle:${bundle.id}:delta`, source_revision_id: bundle.id, quantity: 1, amount: money(14516), period_start: '2026-10-17', period_end: '2026-11-01' }),
-    ])
-    expect(quote.lines.some(l => l.kind === 'tax')).toBe(false)
-    expect(quote.due_now).toEqual(money(14516))
-    expect(quote.lines.filter(l => l.timing === 'now' && l.kind !== 'tax').reduce((sum, l) => sum + l.amount.minor, 0)).toBe(14516)
+  it('charges the rise for 15/31 days, rounded half-up, with no tax line', async () => {
+    const { order, agreement } = await change(small, large, 'now')
+    // 30000 * 15 / 31 = 14516.129... -> 14516 halalas
+    expect(await chargeOf(order)).toMatchObject({ effective_date: '2026-10-17', tax_minor: 0, total_minor: 14516,
+      lines: [{ key: 'base', quantity: 1, amount_minor: 14516, period_start: '2026-10-17', period_end: '2026-11-01', source_id: agreement.id }] })
+    expect(order.due_now.minor).toBe(14516)
   })
 
-  it('removes a bundle only at renewal, with zero due now and no immediate credit', async () => {
-    const quote = await change(true, false)
-    expect(quote.due_now).toEqual(money(0))
-    expect(quote.lines.find(l => l.key === `bundle:${bundle.id}:delta`)).toMatchObject({ timing: 'renewal', amount: money(0), period_start: '2026-11-01', period_end: '2026-12-01' })
-    expect(quote.lines.filter(l => l.timing === 'now' && l.kind === 'bundle')).toHaveLength(0)
-    expect(quote.lines.some(l => l.kind === 'tax')).toBe(false)
-    expect(quote.next_renewal).toEqual(money(10000))
-    expect(quote.bundle_revision_ids).toEqual([])
+  it('lowers the amount only at renewal, with nothing due now and no credit', async () => {
+    const c = await change(large, small, 'renewal')
+    expect(c.order).toBeNull()
+    expect((await pool.query('SELECT 1 FROM invoices WHERE customer_id=$1', [c.id])).rowCount).toBe(1)
+    // The smaller configuration is delivered first, on the renewal day and for nothing; its period follows.
+    await renew(c)
+    const started = await desk.row("SELECT * FROM orders WHERE customer_id=$1 AND kind='change'", c.id)
+    expect(started).toMatchObject({ payment_state: 'not_required', due_now_minor: '0' })
+    await desk.settle(started.id)
+    expect(await renewal(c)).toMatchObject({ total_minor: 10000, lines: [{ key: 'base', amount_minor: 10000, period_start: '2026-11-01', period_end: '2026-12-01' }] })
   })
 
-  it('quotes the full target base and bundle at the next renewal, at the full cycle rather than another proration', async () => {
-    const quote = await change(false, true)
-    expect(quote.lines.find(l => l.key === 'base')).toMatchObject({ timing: 'renewal', amount: money(10000), period_start: '2026-11-01', period_end: '2026-12-01' })
-    expect(quote.lines.find(l => l.key === `bundle:${bundle.id}`)).toMatchObject({ timing: 'renewal', amount: money(30000), period_start: '2026-11-01', period_end: '2026-12-01' })
-    expect(quote.lines.some(l => l.kind === 'tax')).toBe(false)
-    expect(quote.next_renewal).toEqual(money(40000))
-    expect(quote.bundle_revision_ids).toEqual([bundle.id])
+  it('renews at the full new amount rather than another proration', async () => {
+    const c = await change(small, large, 'now')
+    await desk.settle(c.order.id)
+    expect(await renewal(c)).toMatchObject({ total_minor: 40000, tax_minor: 0, lines: [{ key: 'base', amount_minor: 40000, period_start: '2026-11-01', period_end: '2026-12-01' }] })
   })
 })

@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { setup, client, money, monthly } from './commercial-helpers.js'
+import { setup, client } from './commercial-helpers.js'
 import { seedAttempt, seedCustomer, seedInvoice } from './analytics-fixtures.js'
 import { routesB } from '../commercial/routes-b.js'
-import { CommercialHttpError } from '../commercial/lifecycle.js'
-import { recurringOfPricing } from '../commercial/quote-sources.js'
+import { CommercialHttpError } from '../commercial/http-error.js'
 import { getAnalytics } from '../commercial/analytics.js'
 import { bookAt, monthEnds, periodBounds, previousPeriod, recurringOf, riyadhDay, settleTrials, toTimelines, type AppliedOrder } from '../commercial/analytics-model.js'
 
@@ -20,10 +19,6 @@ describe('analytics model', () => {
     expect(recurringOf({ recurring_minor: 128400, extra_branches_minor: 2400 }, { unit: 'year', count: 1 }))
       .toEqual({ cycle_minor: 128400, mrr_minor: 10700, branch_mrr_minor: 200, arr_minor: 128400 })
     expect(recurringOf({ recurring_minor: 30000, extra_branches_minor: 0 }, { unit: 'month', count: 3 }).mrr_minor).toBe(10000)
-  })
-  it('counts paid users and paid storage in recurring revenue, as the renewal invoice does', () => {
-    const pricing = { plan_revision_id: 'p', bundle_revision_ids: [], base_minor: 9000, bundle_minor: { a: 1000 }, paid_extra_branches: 0, branch_unit_minor: 0, paid_users: 3, user_unit_minor: 500, paid_storage_gb: 2, storage_unit_minor: 250 }
-    expect(recurringOf(recurringOfPricing(pricing), { unit: 'month', count: 1 })).toEqual({ cycle_minor: 12000, mrr_minor: 12000, branch_mrr_minor: 0, arr_minor: 144000 })
   })
   it('compares against the period of equal length right before, and lists twelve month ends', () => {
     expect(previousPeriod(period)).toEqual({ from: '2026-09-16', to: '2026-09-30' })
@@ -52,42 +47,35 @@ describe('analytics model', () => {
 
 suite('live PostgreSQL vendor analytics', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
-  let p1: string, p2: string, releaseId: string
+  let releaseId: string
   let a: Awaited<ReturnType<typeof seedCustomer>>, b: Awaited<ReturnType<typeof seedCustomer>>, j: Awaited<ReturnType<typeof seedCustomer>>
-  async function plan(name: string) {
-    const c = await client(pool)('POST', '/plans', { name, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 0, extra_branch_prices: [], extra_branches_limit: null, included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, reason: 'Analytics fixture' })
-    expect(c.status).toBe(201)
-    return c.body.id as string
-  }
   beforeAll(async () => {
     const { version } = await setup(pool, { grace_days: 5, auto_renew_allowed: false })
     const rel = await client(pool)('POST', '/catalog/releases', { catalog_version: version, reason: 'Analytics fixture' })
     releaseId = rel.body.id as string
     await pool.query('TRUNCATE customers CASCADE')
-    p1 = await plan(`Basic ${randomUUID()}`)
-    p2 = await plan(`Pro ${randomUUID()}`)
     const yearly = { unit: 'year' as const, count: 1 }
     a = await seedCustomer(pool, { name: 'A', state: 'active', renewal_at: '2026-10-20', features: { 'users.limit': 10 }, usage: { 'users.limit': 9 }, steps: [
-      { at: '2026-08-10T09:00:00Z', plan_revision_id: p1, base_minor: 10000 },
-      { at: '2026-10-05T09:00:00Z', plan_revision_id: p2, base_minor: 30000 }] })
+      { at: '2026-08-10T09:00:00Z', recurring_minor: 10000 },
+      { at: '2026-10-05T09:00:00Z', recurring_minor: 30000 }] })
     b = await seedCustomer(pool, { name: 'B', state: 'active', renewal_at: '2026-11-20', features: { 'users.limit': 100 }, usage: { 'users.limit': 5 }, steps: [
-      { at: '2026-10-03T10:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-10-03T08:00:00Z' }] })
+      { at: '2026-10-03T10:00:00Z', recurring_minor: 10000, paid_at: '2026-10-03T08:00:00Z' }] })
     await seedCustomer(pool, { name: 'C', state: 'past_due', renewal_at: '2026-12-10', steps: [
-      { at: '2026-07-01T09:00:00Z', plan_revision_id: p2, base_minor: 120000, cadence: yearly, paid_extra_branches: 2, branch_unit_minor: 1200 },
-      { at: '2026-10-10T09:00:00Z', plan_revision_id: p1, base_minor: 5000 }] })
-    const d = await seedCustomer(pool, { name: 'D suspended', state: 'suspended', steps: [{ at: '2026-06-01T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }] })
+      { at: '2026-07-01T09:00:00Z', recurring_minor: 122400, cadence: yearly, extra_branches_minor: 2400 },
+      { at: '2026-10-10T09:00:00Z', recurring_minor: 5000 }] })
+    const d = await seedCustomer(pool, { name: 'D suspended', state: 'suspended', steps: [{ at: '2026-06-01T09:00:00Z', recurring_minor: 10000 }] })
     await pool.query("UPDATE subscriptions SET left_service_at='2026-09-20T00:00:00Z' WHERE id=$1", [d.subscription_id])
     j = await seedCustomer(pool, { name: 'J unreadable', state: 'active', features: { 'users.limit': 10 }, usage: { 'users.limit': 1 }, steps: [
-      { at: '2026-08-20T09:00:00Z', plan_revision_id: p1, base_minor: 100 }] })
+      { at: '2026-08-20T09:00:00Z', recurring_minor: 100 }] })
     await pool.query("UPDATE usage_snapshots SET freshness='unavailable' WHERE tenant_id=$1", [j.tenant_id])
-    await seedCustomer(pool, { name: 'E dollars', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 99900, currency: 'USD' }] })
+    await seedCustomer(pool, { name: 'E dollars', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', recurring_minor: 99900, currency: 'USD' }] })
     const f = await seedCustomer(pool, { name: 'F converted', state: 'active', trial_ends_at: '2026-10-05T00:00:00Z' })
     await seedInvoice(pool, { customer_id: f.customer_id, subscription_id: f.subscription_id, status: 'paid', total_minor: 5000, issued_at: '2026-10-05T00:00:00Z', due_at: '2026-10-12T00:00:00Z', paid_at: '2026-10-06T00:00:00Z' })
     await seedCustomer(pool, { name: 'G unconverted', state: 'trialing', trial_ends_at: '2026-10-07T00:00:00Z' })
     await seedCustomer(pool, { name: 'H stuck', state: 'active', steps: [
-      { at: '2026-10-14T08:00:00Z', plan_revision_id: p1, base_minor: 100, fulfillment_state: 'failed' },
-      { at: '2026-10-15T08:00:00Z', plan_revision_id: p1, base_minor: 100, fulfillment_state: 'queued' },
-      { at: '2026-10-15T11:55:00Z', plan_revision_id: p1, base_minor: 100, fulfillment_state: 'queued' }] })
+      { at: '2026-10-14T08:00:00Z', recurring_minor: 100, fulfillment_state: 'failed' },
+      { at: '2026-10-15T08:00:00Z', recurring_minor: 100, fulfillment_state: 'queued' },
+      { at: '2026-10-15T11:55:00Z', recurring_minor: 100, fulfillment_state: 'queued' }] })
     const unpaid = (customer: typeof a, issued: string, due: string, total: number) => seedInvoice(pool, { customer_id: customer.customer_id, subscription_id: customer.subscription_id, status: 'issued', total_minor: total, issued_at: issued, due_at: due })
     await unpaid(a, '2026-09-01T00:00:00Z', '2026-09-15T00:00:00Z', 5000)
     await unpaid(a, '2026-10-01T00:00:00Z', '2026-10-10T00:00:00Z', 7000)
@@ -180,7 +168,7 @@ suite('live PostgreSQL vendor analytics', () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
-      await seedCustomer(solo, { name: 'L zero price', state: 'active', renewal_at: '2026-10-25', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
+      await seedCustomer(solo, { name: 'L zero price', state: 'active', renewal_at: '2026-10-25', steps: [{ at: '2026-09-01T09:00:00Z', recurring_minor: 0 }] })
       const data = await getAnalytics(solo, period, now)
       expect(minor(data.current.revenue.mrr)).toBe(45100)
       expect(minor(data.current.revenue.arpc)).toBe(11275)
@@ -211,7 +199,7 @@ suite('live PostgreSQL vendor analytics', () => {
       await solo.query('BEGIN')
       await solo.query("UPDATE subscriptions SET state='active', revision=revision+1 WHERE state='suspended'")
       const before = await getAnalytics(solo, period, now)
-      const direct = await seedCustomer(solo, { name: 'K direct', state: 'active', steps: [{ at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
+      const direct = await seedCustomer(solo, { name: 'K direct', state: 'active', steps: [{ at: '2026-09-20T09:00:00Z', recurring_minor: 2900 }] })
       await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-10-05','2026-11-05','paid')", [direct.subscription_id])
       const after = await getAnalytics(solo, period, now)
       expect(minor(after.previous.revenue.new_mrr) - minor(before.previous.revenue.new_mrr)).toBe(2900)
@@ -226,8 +214,8 @@ suite('live PostgreSQL vendor analytics', () => {
       await solo.query('BEGIN')
       const before = await getAnalytics(solo, period, now)
       const late = await seedCustomer(solo, { name: 'K paid late', state: 'active', trial_ends_at: '2026-09-24T09:00:00Z', steps: [
-        { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 2900, bundle_minor: { dropped: 19900 } },
-        { at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
+        { at: '2026-09-10T09:00:00Z', recurring_minor: 22800 },
+        { at: '2026-09-20T09:00:00Z', recurring_minor: 2900 }] })
       await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-10-05','2026-11-05','paid')", [late.subscription_id])
       const after = await getAnalytics(solo, period, now)
       // The last configuration of the trial is what recurs, booked as new revenue on the day the first payment started the period.
@@ -247,7 +235,7 @@ suite('live PostgreSQL vendor analytics', () => {
     try {
       await solo.query('BEGIN')
       const before = await getAnalytics(solo, period, now)
-      const paid = await seedCustomer(solo, { name: 'M refunded', state: 'active', steps: [{ at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 5000 }] })
+      const paid = await seedCustomer(solo, { name: 'M refunded', state: 'active', steps: [{ at: '2026-10-02T09:00:00Z', recurring_minor: 5000 }] })
       const booked = await getAnalytics(solo, period, now)
       expect(minor(booked.current.revenue.mrr) - minor(before.current.revenue.mrr)).toBe(5000)
       await leave(solo, paid.subscription_id, '2026-10-08T09:00:00Z', 'refund')
@@ -372,9 +360,9 @@ suite('live PostgreSQL vendor analytics', () => {
       const september = { from: '2026-09-15', to: '2026-09-30' }
       const before = await getAnalytics(solo, period, now), past = await getAnalytics(solo, september, now)
       const k = await seedCustomer(solo, { name: 'K cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
-        { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 30000, paid_at: '2026-09-10T08:00:00Z' },
+        { at: '2026-09-10T09:00:00Z', recurring_minor: 30000, paid_at: '2026-09-10T08:00:00Z' },
         // Paid before the end and delivered after it: the account was already stopped, so it never billed this.
-        { at: '2026-10-13T00:00:00Z', plan_revision_id: p1, base_minor: 50000 }] })
+        { at: '2026-10-13T00:00:00Z', recurring_minor: 50000 }] })
       await leave(solo, k.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
       const after = await getAnalytics(solo, period, now)
       expect(minor(after.current.revenue.churned_mrr)).toBe(minor(before.current.revenue.churned_mrr) + 30000)
@@ -390,7 +378,7 @@ suite('live PostgreSQL vendor analytics', () => {
     try {
       await solo.query('BEGIN')
       const before = await getAnalytics(solo, period, now)
-      const trial = await seedCustomer(solo, { name: 'T cancelled in the trial', state: 'trialing', trial_ends_at: '2026-10-10T00:00:00Z', steps: [{ at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 20000 }] })
+      const trial = await seedCustomer(solo, { name: 'T cancelled in the trial', state: 'trialing', trial_ends_at: '2026-10-10T00:00:00Z', steps: [{ at: '2026-10-02T09:00:00Z', recurring_minor: 20000 }] })
       await leave(solo, trial.subscription_id, '2026-10-05T00:00:00Z', 'cancelled_now')
       const after = await getAnalytics(solo, period, now)
       expect(after.current.revenue).toEqual(before.current.revenue)
@@ -422,8 +410,8 @@ suite('live PostgreSQL vendor analytics', () => {
       const august = { from: '2026-08-01', to: '2026-08-15' }
       const before = await getAnalytics(solo, august, now)
       const l = await seedCustomer(solo, { name: 'L trialled then cancelled', state: 'active', renewal_at: '2026-11-12', trial_ends_at: '2026-08-20T09:00:00Z', steps: [
-        { at: '2026-08-01T09:00:00Z', plan_revision_id: p1, base_minor: 20000 },
-        { at: '2026-08-12T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-08-20T08:00:00Z' }] })
+        { at: '2026-08-01T09:00:00Z', recurring_minor: 20000 },
+        { at: '2026-08-12T09:00:00Z', recurring_minor: 10000, paid_at: '2026-08-20T08:00:00Z' }] })
       await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-08-20','2026-09-20','paid')", [l.subscription_id])
       await leave(solo, l.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
       // What the trial started with (20000) was never billed, so it is not revenue.
@@ -433,34 +421,22 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await solo.end() }
   })
 
-  it('counts paid users and paid storage in the book, not only base, bundles and branches', async () => {
-    const solo = new Pool({ connectionString: url, max: 1 })
-    try {
-      await solo.query('BEGIN')
-      await solo.query('TRUNCATE customers CASCADE')
-      await seedCustomer(solo, { name: 'P users and storage', state: 'active', steps: [
-        { at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_users: 3, user_unit_minor: 500, paid_storage_gb: 2, storage_unit_minor: 250 }] })
-      expect(minor((await getAnalytics(solo, period, now)).current.revenue.mrr)).toBe(12000)
-      await solo.query('ROLLBACK')
-    } finally { await solo.end() }
-  })
-
   it('measures churn on the customers and revenue that were in the book when the period opened, so a rate never exceeds one', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
       await solo.query('TRUNCATE customers CASCADE')
-      await seedCustomer(solo, { name: 'Opening and staying', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }] })
+      await seedCustomer(solo, { name: 'Opening and staying', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', recurring_minor: 10000 }] })
       const opening = await seedCustomer(solo, { name: 'Opening and leaving', state: 'active', steps: [
-        { at: '2026-09-02T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }] })
+        { at: '2026-09-02T09:00:00Z', recurring_minor: 10000 }] })
       const joiners = [
         await seedCustomer(solo, { name: 'Joined then left 1', state: 'active', steps: [
-          { at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }] }),
+          { at: '2026-10-02T09:00:00Z', recurring_minor: 30000 }] }),
         await seedCustomer(solo, { name: 'Joined then left 2', state: 'active', steps: [
-          { at: '2026-10-03T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }] })]
+          { at: '2026-10-03T09:00:00Z', recurring_minor: 30000 }] })]
       for (const seeded of [opening, ...joiners]) await leave(solo, seeded.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
       // Left before the period opened: in neither side of the rate.
-      const earlier = await seedCustomer(solo, { name: 'Left in September', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 40000 }] })
+      const earlier = await seedCustomer(solo, { name: 'Left in September', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', recurring_minor: 40000 }] })
       await leave(solo, earlier.subscription_id, '2026-09-20T00:00:00Z', 'cancelled_now')
       const { current } = await getAnalytics(solo, period, now)
       // Every churn is still reported as a movement; the rate only asks how much of the opening book left.

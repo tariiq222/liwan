@@ -1,23 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { chargeSchema, type AppliedConfiguration, type Charge, type Quote } from '@liwan/commercial-contracts'
-import { CommercialHttpError, digestOf } from './lifecycle.js'
-
-/** The charge a quote asks for. One that owes nothing now has no lines, even when it shows prices, as a trial's does. */
-export function chargeOfQuote(quote: Quote): Charge {
-  const { minor, currency, exponent } = quote.due_now
-  const now = minor === 0 ? [] : quote.lines.filter(l => l.timing === 'now')
-  const sum = (tax: boolean) => now.reduce((total, l) => (l.kind === 'tax') === tax ? total + l.amount.minor : total, 0)
-  return {
-    id: quote.id, customer_id: quote.customer_id, subscription_id: quote.subscription_id, expected_subscription_revision: quote.expected_subscription_revision,
-    currency, exponent,
-    lines: now.map(l => ({ key: l.key, kind: l.kind, description: l.description, quantity: l.quantity, amount_minor: l.amount.minor,
-      period_start: l.period_start, period_end: l.period_end, source_id: l.source_revision_id, ...(l.ai_topup ? { ai_topup: l.ai_topup } : {}) })),
-    subtotal_minor: sum(false), tax_minor: sum(true), total_minor: minor,
-    effective_date: quote.effective_date, period: { start: now[0]?.period_start ?? quote.effective_date, end: now[0]?.period_end ?? quote.next_renewal_at },
-    recurring_total_minor: quote.next_renewal.minor, digest: quote.digest,
-  }
-}
+import { chargeSchema, type AppliedConfiguration, type Charge } from '@liwan/commercial-contracts'
+import { CommercialHttpError } from './http-error.js'
+import { digestOf } from './digest.js'
 
 /** A charge on the configuration a subscription already runs: it asks for `lines` now, and the next cycle costs what it did. Refused once the period is over: it renews first. */
 export function chargeOnApplied({ subscription, applied, effective, end, lines = [] }: {

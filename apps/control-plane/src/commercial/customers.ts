@@ -4,7 +4,8 @@ import type { Pool } from 'pg'
 import { customerCreateSchema, type CustomerCreate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { parseBody } from './http.js'
-import { CommercialHttpError, digestOf } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
+import { digestOf } from './digest.js'
 import { cancelledFirstOrderSql, getSubscription, latestUnresolvedOrderSql, subscriptionView, subscriptionViewColumnsSql, subscriptionViewJoinsSql } from './subscriptions.js'
 
 // Match subscriptionDisplayState, using the same latest unresolved order as

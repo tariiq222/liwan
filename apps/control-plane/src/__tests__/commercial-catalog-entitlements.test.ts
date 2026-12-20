@@ -2,10 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { riyadhDate } from '@liwan/commercial-contracts'
-import { url, client, money, monthly } from './commercial-helpers.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
+import { url, client } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { pushCatalogEntitlement } from '../commercial/catalog-entitlements.js'
 import { pendingChangeRefusal } from '../commercial/cancellation-rules.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
@@ -16,8 +14,8 @@ import { migrate, transaction } from '../db.js'
 
 const suite = url ? describe.sequential : describe.skip
 const REASON = 'Catalog entitlement follow'
-const POLICY_NO_TAX = '6f1c3d8e-0000-4000-8000-000000000002'
-const AI_LIMITS = { 'ai.messages.monthly': null, 'ai.tool_calls.per_run': null, 'ai.tokens.monthly': null, 'ai.assist.monthly': 100, 'ai.output_tokens.per_run': null }
+/** What every customer here pays a month. */
+const AGREED = 15000
 const LIMIT = 'projects.max_projects'
 const NEW_APP = 'fieldwork.enabled'
 
@@ -32,8 +30,7 @@ suite('catalog entitlement follow', () => {
   let pool: Pool
   let api: ReturnType<typeof client>
   let created = false
-  const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
-  let plan: any, bundleId: string, raised: any
+  let desk: DealDesk, raised: any
   let pushSub: { id: string }
 
   async function publishResponse(solution: unknown) {
@@ -71,19 +68,12 @@ suite('catalog entitlement follow', () => {
     const row = (await pool.query('SELECT applied_revision_id, target_revision_id FROM subscriptions WHERE id=$1', [id])).rows[0]
     return { ...row, snapshot: await snapshotOf(row.applied_revision_id) }
   }
-  async function subscribe(planRevisionId: string, effective_date?: string) {
-    const customer = randomUUID(), tenant = randomUUID()
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Catalog customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
-    await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Catalog customer', tenant, 'Manager', `catalog-${customer}@example.test`])
-    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: {
-      kind: 'new', plan_revision_id: planRevisionId, bundle_revision_ids: [bundleId], cadence: monthly,
-      requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0, ...(effective_date ? { effective_date } : {}),
-    }})
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
-    await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [order.id])
-    await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [order.id])
-    await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at=$2,revision=revision+1 WHERE id=$1", [order.subscription_id, quote.next_renewal_at])
-    return { id: order.subscription_id as string, quote }
+  /** A customer of the projects application, sold on the newest release, whose first period started `daysAgo` days ago. */
+  async function subscribe(daysAgo = 0) {
+    const { id } = await desk.customer()
+    const { order } = await desk.sell(id, { apps: ['projects'], recurring_minor: AGREED }, { now: new Date(Date.now() - daysAgo * 86_400_000) })
+    await desk.settle(order.id)
+    return { id: order.subscription_id as string }
   }
   async function renew(id: string, start: string) {
     return transaction(pool, async client => {
@@ -104,33 +94,9 @@ suite('catalog entitlement follow', () => {
     api = client(pool)
     await migrate(pool, { allowEmptyDatabase: true })
     base = JSON.parse((await readFile(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url))).toString())
-    const release = await publish(catalog(5))
-    const projects = release.applications.find((a: any) => a.id === 'projects')
-    const featureKeys = projects.features.filter((f: any) => f.kind === 'boolean' && f.selectable).map((f: any) => f.key)
-    const draft = await api('POST', '/bundles', {
-      name: 'Projects', description: 'Projects', audience: { kind: 'public' }, catalog_release_id: release.id,
-      selections: [{ app_id: 'projects', feature_keys: featureKeys }], domain_limits: {}, prices: [{ cadence: monthly, amount: money(5000) }],
-    })
-    expect(draft.status, JSON.stringify(draft.body)).toBe(201)
-    const validated = await api('POST', `/bundles/${draft.body.id}/validate`, { edit_revision: 1, reason: REASON })
-    expect(validated.status, JSON.stringify(validated.body)).toBe(200)
-    const published = await api('POST', `/bundles/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: REASON })
-    expect(published.status, JSON.stringify(published.body)).toBe(200)
-    bundleId = draft.body.id
-    const planDraft = await api('POST', '/plans', {
-      name: `Catalog follow ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: AI_LIMITS,
-      included_bundle_revision_ids: [], optional_bundle_revision_ids: [bundleId],
-      included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
-      user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: POLICY_NO_TAX, trial_days: 0,
-    })
-    expect(planDraft.status, JSON.stringify(planDraft.body)).toBe(201)
-    const planValid = await api('POST', `/plans/${planDraft.body.id}/validate`, { edit_revision: 1, reason: REASON })
-    plan = (await api('POST', `/plans/${planDraft.body.id}/publish`, { edit_revision: planValid.body.edit_revision, reason: REASON })).body
-    expect(plan.status).toBe('published')
-    pushSub = { id: (await subscribe(plan.id)).id }
+    desk = await dealDesk(pool)
+    await publish(catalog(5))
+    pushSub = { id: (await subscribe()).id }
   })
   afterAll(async () => {
     await pool?.end()
@@ -169,7 +135,7 @@ suite('catalog entitlement follow', () => {
     expect(await pendingChangeRefusal(pool, sub)).toBeNull()
     expect(after.snapshot.entitlement.features[LIMIT]).toBe(5)
     expect(delivered.entitlement.features[LIMIT]).toBe(20)
-    expect(delivered.bundle_revision_ids).toEqual(before.snapshot.bundle_revision_ids)
+    expect(delivered.apps).toEqual(before.snapshot.apps)
     expect(delivered.entitlement.features[NEW_APP]).toBe(false)
     expect(await catalogOrders(pushSub.id)).toBe(1)
     const tenant = sub.tenant_id as string
@@ -185,40 +151,22 @@ suite('catalog entitlement follow', () => {
     expect(await catalogOrders(pushSub.id)).toBe(1)
   })
 
-  it('recompiles the renewal entitlement and keeps the pinned price', async () => {
-    const bought = await subscribe(plan.id)
+  it('recompiles the renewal entitlement and keeps the agreed price', async () => {
+    const bought = await subscribe()
     const applied = await appliedOf(bought.id)
-    expect(applied.snapshot.entitlement.features[LIMIT]).toBe(5)
-    const revised = await api('POST', `/plans/${plan.id}/revisions`, { edit_revision: plan.edit_revision, reason: REASON })
-    expect(revised.status, JSON.stringify(revised.body)).toBe(201)
-    const src = revised.body
-    const edited = await api('PATCH', `/plans/${src.id}`, {
-      edit_revision: src.edit_revision, reason: REASON, name: src.name, audience: src.audience, term_months: src.term_months, currency: src.currency,
-      prices: [{ cadence: monthly, amount: money(90000) }], platform_limits: src.platform_limits,
-      included_bundle_revision_ids: src.included_bundle_revision_ids, optional_bundle_revision_ids: src.optional_bundle_revision_ids,
-      included_extra_branches: src.included_extra_branches, extra_branch_prices: src.extra_branch_prices, extra_branches_limit: src.extra_branches_limit,
-      included_users: src.included_users, included_storage_mb: src.included_storage_mb, storage_step_mb: src.storage_step_mb,
-      storage_step_threshold_mb: src.storage_step_threshold_mb, storage_large_step_mb: src.storage_large_step_mb,
-      user_prices: src.user_prices, storage_prices: src.storage_prices, policy_revision_id: src.policy_revision_id,
-      trial_days: src.trial_days,
-    })
-    expect(edited.status, JSON.stringify(edited.body)).toBe(200)
-    const valid = await api('POST', `/plans/${src.id}/validate`, { edit_revision: edited.body.edit_revision, reason: REASON })
-    plan = (await api('POST', `/plans/${src.id}/publish`, { edit_revision: valid.body.edit_revision, reason: REASON })).body
-    expect(plan.status).toBe('published')
-
+    expect(applied.snapshot.entitlement.features[LIMIT]).toBe(20)
+    await publish(catalog(25, true))
     const renewal = await renew(bought.id, '2027-01-01')
     expect(renewal).not.toBeNull()
-    expect(renewal!.order.due_now.minor).toBe(bought.quote.next_renewal.minor)
-    expect(renewal!.order.due_now.minor).toBeLessThan(90000)
-    expect(renewal!.invoice!.total.minor).toBe(bought.quote.next_renewal.minor)
+    expect(renewal!.order.due_now.minor).toBe(AGREED)
+    expect(renewal!.invoice!.total.minor).toBe(AGREED)
     // A renewal does not open a target revision. The catalog push delivers the feature change.
     expect(renewal!.order.target_revision_id).toBe(applied.applied_revision_id)
     expect((await appliedOf(bought.id)).target_revision_id).toBeNull()
   })
 
   it('keeps the pinned entitlement when the latest release refuses to compile', async () => {
-    const bought = await subscribe(plan.id)
+    const bought = await subscribe()
     const applied = await appliedOf(bought.id)
     await publish(catalog('drop'))
     const incompatibilities = async () => (await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action='catalog_release.entitlement_incompatible' AND subject=$1", [bought.id])).rows[0].n
@@ -234,13 +182,14 @@ suite('catalog entitlement follow', () => {
     expect(renewal).not.toBeNull()
     expect(logged.some(line => line.includes('commercial_entitlement_recompile_fallback'))).toBe(true)
     expect(renewal!.order.target_revision_id).toBe(applied.applied_revision_id)
-    expect(renewal!.order.due_now.minor).toBe(bought.quote.next_renewal.minor)
+    expect(renewal!.order.due_now.minor).toBe(AGREED)
     expect((await appliedOf(bought.id)).snapshot.entitlement.digest).toBe(applied.snapshot.entitlement.digest)
     expect(await incompatibilities()).toBe(recorded + 1)
   })
 
   it('reports a failed push and creates no order when a release removes an owned application', async () => {
-    const bought = await subscribe(plan.id)
+    await publish(catalog(20, true))
+    const bought = await subscribe()
     const created = await publishResponse(catalog('drop'))
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     expect(created.body.id).toBeTruthy()
@@ -253,7 +202,8 @@ suite('catalog entitlement follow', () => {
   })
 
   it('refuses a release that removes a limit the customer exceeds and creates no change order', async () => {
-    const bought = await subscribe(plan.id)
+    await publish(catalog(20, true))
+    const bought = await subscribe()
     const tenant = (await pool.query('SELECT tenant_id FROM subscriptions WHERE id=$1', [bought.id])).rows[0].tenant_id
     await recordUsage(pool, { tenant_id: tenant, observed_at: new Date(), metrics: { [LIMIT]: 5 }, limit_gates: { [LIMIT]: ['pmo.enabled'] }, source: 'catalog-follow' })
     const created = await publishResponse(catalog('drop-limit'))
@@ -266,7 +216,7 @@ suite('catalog entitlement follow', () => {
   })
 
   it('follows a release in the period the first ordinary renewal paid for, and gives the new revision that period', async () => {
-    const bought = await subscribe(plan.id, riyadhDate(new Date(Date.now() - 35 * 86_400_000)))
+    const bought = await subscribe(35)
     const [renewal] = await generateRenewals(pool, { subscription_id: bought.id, returnOrigin: fixedReturnOrigin('https://liwan.test') })
     await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [renewal!.id])
     await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [renewal!.id])
@@ -282,7 +232,7 @@ suite('catalog entitlement follow', () => {
   })
 
   it.each([['suspended for non-payment', "state='suspended'"], ['cancelled', "state='cancelled'"], ['suspended by the vendor', 'manual_suspension=true']])('never touches a subscription that is %s', async (_name, stop) => {
-    const bought = await subscribe(plan.id)
+    const bought = await subscribe()
     await pool.query(`UPDATE subscriptions SET ${stop},revision=revision+1 WHERE id=$1`, [bought.id])
     const before = (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [bought.id])).rows[0]
     await publish(catalog(30))

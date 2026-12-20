@@ -11,7 +11,8 @@ import { processTokenDeletions } from '../commercial/payment-token-deletion.js'
 import { loadMigrations, lockSchemaMigrations, migrate } from '../db.js'
 import { paymentTokenKeyring } from '../config.js'
 import { resealAll } from '../reseal.js'
-import { seedQuotedSale, url } from './commercial-helpers.js'
+import { url } from './commercial-helpers.js'
+import { seedQuotedSale } from './helpers/quoted-sale.js'
 
 const suite = url ? describe : describe.skip
 const SRC = new URL('../migrations/', import.meta.url)

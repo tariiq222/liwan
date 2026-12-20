@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import type { AgreementStatus, AgreementTerms, ChargeTarget, ProcessChanges, ProcessReason, ProcessStep } from '@liwan/commercial-contracts'
-import { digestOf } from './lifecycle.js'
+import type { AgreementStatus, AgreementTerms, ProcessChanges, ProcessReason, ProcessStep } from '@liwan/commercial-contracts'
+import { digestOf } from './digest.js'
 import { recordStep } from './process-log.js'
 
 /** The agreement rows and the one way their state moves. Writing a draft, approving and issuing it are in `agreements.ts`; the orders, the receipts and the end of a subscription move it here. */
@@ -114,11 +114,11 @@ const termValues = (t: AgreementTerms) => [t.catalog_release_id, t.users, t.stor
 const storeApplications = (client: Q, id: string, apps: string[]) => client.query('INSERT INTO agreement_applications(agreement_id,app_id) SELECT $1,unnest($2::text[])', [id, apps])
 
 /** Writes a new draft with the customer's next version. The caller holds the customer. */
-export async function insertDraft(client: Q, { customer_id, seller, terms }: { customer_id: string; seller: number | null; terms: AgreementTerms }): Promise<string> {
+export async function insertDraft(client: Q, { customer_id, seller, terms }: { customer_id: string; seller: number; terms: AgreementTerms }): Promise<string> {
   const id = randomUUID()
   await client.query(`INSERT INTO agreements(id,customer_id,version,origin,seller_account_id,digest,${TERM_COLUMNS})
-    VALUES($1,$2,(SELECT COALESCE(max(version),0)+1 FROM agreements WHERE customer_id=$2),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-  [id, customer_id, seller === null ? 'conversion' : 'deal', seller, digestOf(terms), ...termValues(terms)])
+    VALUES($1,$2,(SELECT COALESCE(max(version),0)+1 FROM agreements WHERE customer_id=$2),'deal',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+  [id, customer_id, seller, digestOf(terms), ...termValues(terms)])
   await storeApplications(client, id, terms.apps)
   return id
 }
@@ -129,14 +129,4 @@ export async function replaceTerms(client: Q, id: string, terms: AgreementTerms)
     (${TERM_COLUMNS})=ROW($3::uuid,$4::int,$5::int,$6::int,$7::bigint,$8::int,$9::text,$10::int,$11::int,$12::date,$13::bigint,$14::bigint,$15::text,$16::int,$17::text) WHERE id=$1`, [id, digestOf(terms), ...termValues(terms)])
   await client.query('DELETE FROM agreement_applications WHERE agreement_id=$1', [id])
   await storeApplications(client, id, terms.apps)
-}
-
-/** What a quote sold, kept as an agreement nobody negotiated. It leaves with the quotes (F2-3). */
-export async function recordConversion(client: Q, customerId: string, target: ChargeTarget): Promise<string> {
-  const id = await insertDraft(client, { customer_id: customerId, seller: null, terms: {
-    catalog_release_id: target.entitlement.catalog_release_id, apps: target.apps, users: target.users, storage_mb: target.storage_mb,
-    extra_branches: Math.max(target.extra_branch_count, target.included_extra_branches), ai_allowance_units: null, trial_days: target.trial_days, cadence: target.cadence,
-    term_months: null, end_date: target.term_end, recurring_minor: target.recurring_minor, setup_fee_minor: 0, currency: target.currency, exponent: target.exponent, starts: 'now' } })
-  await client.query("UPDATE agreements SET status='issued',issued_at=now() WHERE id=$1", [id])
-  return id
 }

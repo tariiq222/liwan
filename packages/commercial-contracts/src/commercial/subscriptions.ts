@@ -13,8 +13,6 @@ export const subscriptionRevisionSchema = z.strictObject({
   customer_id: z.string().min(1), tenant_id: z.string().min(1),
   /** The agreement this revision runs; the order that targets the revision reaches its agreement through it. */
   agreement_id: z.uuid(),
-  plan_revision_id: revisionIdSchema, bundle_revision_ids: z.array(revisionIdSchema),
-  terms_revision_id: revisionIdSchema.nullable(), policy_revision_id: revisionIdSchema,
   cadence: cadenceSchema, term_start: isoDate, term_end: isoDate, period_start: isoDate, period_end: isoDate,
   included_extra_branches: z.number().int().min(0), extra_branch_count: z.number().int().min(0),
   entitlement: entitlementSnapshotSchema, charge_id: z.string().min(1), created_at: z.string(),

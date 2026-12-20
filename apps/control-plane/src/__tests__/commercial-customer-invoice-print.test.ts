@@ -4,9 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { customerInvoiceExtrasSchema } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
 import { getCustomerInvoice, issueInvoiceFromCharge } from '../commercial/invoices.js'
-import { chargeOfQuote } from '../commercial/stored-charge.js'
 import { setBillingSettings } from '../commercial/billing-settings.js'
-import { url, seedAgreement, seedCharge } from './commercial-helpers.js'
+import { chargeOfLines, url, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const m = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
@@ -23,11 +22,9 @@ suite('customer invoice for printing: seller, buyer and credit notes', () => {
       VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'d',10000,'SAR',2)`, [order, customer, sub, await seedCharge(pool, sub, quote), rid, randomUUID()])
     return { order: { id: order, customer_id: customer, subscription_id: sub, kind: 'new' }, rid }
   }
-  const quote = (rid: string): any => ({ effective_date: '2026-01-01', next_renewal_at: '2026-02-01', due_now: m(10000), next_renewal: m(10000),
-    lines: [{ key: 'base', kind: 'base', timing: 'now', description: 'Base', quantity: 1, amount: m(10000), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: rid }] })
   async function issue(a: Awaited<ReturnType<typeof seed>>) {
     const client = await pool.connect()
-    try { return (await issueInvoiceFromCharge(client, { order: a.order, charge: chargeOfQuote(quote(a.rid)) }))! } finally { client.release() }
+    try { return (await issueInvoiceFromCharge(client, { order: a.order, charge: chargeOfLines(a.rid, [{ kind: 'base', minor: 10000 }]) }))! } finally { client.release() }
   }
   const settings = (fields: Record<string, unknown>) => setBillingSettings(pool, { operator: 'vendor:7', reason: 'seller identity test', ...fields } as any)
   const clear = () => pool.query("UPDATE billing_settings SET seller_legal_name_ar='',seller_legal_name_en='',seller_commercial_registration='',seller_address='',seller_city='',seller_country='',seller_email='',seller_phone='' WHERE singleton")

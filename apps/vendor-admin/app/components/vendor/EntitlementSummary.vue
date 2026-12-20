@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { CapacityMap, CatalogRelease, Selection } from '@liwan/commercial-contracts'
+import type { CapacityMap, CatalogRelease } from '@liwan/commercial-contracts'
 import { appName, keyLabel, limitLabel } from '@/utils/vendorCommercial'
-const props = defineProps<{ release?: CatalogRelease | null; selections: Selection[]; limits?: CapacityMap; includeCore?: boolean }>()
+const props = defineProps<{ release?: CatalogRelease | null; selections: { app_id: string; feature_keys: string[] }[]; limits?: CapacityMap; includeCore?: boolean }>()
 const { t, te, locale } = useI18n()
 const apps = computed(() => {
   const release = props.release

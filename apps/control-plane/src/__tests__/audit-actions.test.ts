@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AUDIT_ACTIONS, AUDIT_OPERATION_STATUSES, AUDIT_OPERATION_TYPES } from '@liwan/commercial-contracts'
+import { AUDIT_ACTIONS, AUDIT_OPERATION_STATUSES, AUDIT_OPERATION_TYPES, PAST_AUDIT_ACTIONS } from '@liwan/commercial-contracts'
 
 // Every action written to `audit_events` has a text in the vendor console (apps/vendor-admin auditActionsLocale.test.ts reads the same
 // list). This test reads the source: an action literal at a place that writes an audit row, and absent from AUDIT_ACTIONS, fails.
@@ -14,9 +14,8 @@ const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true 
 const LITERAL = /['"`]([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)['"`]/g
 // Next to an audit write, a literal can also be a capability or an outbox kind: these are not actions.
 const NOT_ACTIONS = new Set(['billing.notice', 'subscription.manage', 'vendor.subscriptions.manage'])
-const known = new Set<string>(AUDIT_ACTIONS)
-// The actions built from a variable (`plan.${action}`, `catalog.${action}`) and the operation events have no literal to find.
-const BUILT = /^(?:plan|bundle|catalog)\.(?:edit|validate|publish|withdraw|restore)$|^operation\./
+const past = new Set<string>(PAST_AUDIT_ACTIONS)
+const known = new Set<string>(AUDIT_ACTIONS.filter(action => !past.has(action)))
 
 function actionsWrittenIn(source: string): string[] {
   const windows: string[] = []
@@ -34,9 +33,9 @@ describe('audit actions', () => {
     expect(unlisted).toEqual([])
   })
 
-  it('lists no action that no source file writes', () => {
+  it('lists no action that no source file writes, except those of what was sold before agreements', () => {
     const everything = sources.map(source => source.text).join('\n')
-    expect(AUDIT_ACTIONS.filter(action => !BUILT.test(action) && !everything.includes(`'${action}'`) && !everything.includes(`"${action}"`) && !everything.includes(`\`${action}\``))).toEqual([])
+    expect([...known].filter(action => !everything.includes(`'${action}'`) && !everything.includes(`"${action}"`) && !everything.includes(`\`${action}\``))).toEqual([])
   })
 
   it('writes operation events for the listed types and statuses', () => {

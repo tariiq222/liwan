@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { increaseDueMinor, type Agreement, type Charge } from '@liwan/commercial-contracts'
-import { CommercialHttpError, digestOf } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
+import { digestOf } from './digest.js'
 
 type Period = { start: string; end: string }
 /** The subscription a charge is for; null for a first deal, whose order creates it. */

@@ -925,8 +925,6 @@
         "invoice": "Invoice",
         "adjustment": "Invoice adjustment",
         "shared_job": "Shared operation",
-        "plan": "Plan",
-        "bundle": "Add-on",
         "catalog": "Applications release",
         "other": "Record",
         "lead": "Lead",

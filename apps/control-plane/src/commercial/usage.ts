@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg'
 import { AI_ENTITLEMENT_KEYS, type UsageSnapshot, type UsageMetric } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 
 type Features = Record<string, boolean | number | null>
 const BRANCH_LIMIT = 'branches.extra_limit'
@@ -16,7 +16,7 @@ function closed(gates: string[], features: Features): boolean {
   return gates.length > 0 && gates.every(gate => features[gate] === false)
 }
 
-/** Both quote preview and acceptance check against the applied entitlement. Same rule as Python's
+/** Both the issue of an agreement and the start of a scheduled one check against the applied entitlement. Same rule as Python's
  * check_downgrade: a numeric target limit is CHECKED when lowered (absent/null previous = unlimited) or when its
  * app reopens (closed before, open now); it is SKIPPED when its app is closed in the target.
  * A numeric key the previous entitlement has and the target dropped is lowered to zero, not skipped: deleting the
@@ -59,7 +59,7 @@ export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>
     const count = (await client.query(`SELECT count(*)::int AS n FROM commercial_branches
       WHERE subscription_id=$1 AND kind='extra' AND state IN ('active','pending') AND NOT read_only AND NOT (id=ANY($2::uuid[]))`,
     [input.subscription_id, input.branchArchiveIds ?? []])).rows[0].n
-    if (count > branchLimit) throw new CommercialHttpError('downgrade_below_usage', 422, BRANCH_LIMIT, [], { used: String(count) })
+    if (count > branchLimit) throw new CommercialHttpError('downgrade_below_usage', 422, BRANCH_LIMIT, { used: String(count) })
   }
   if (!lowering.length) return
   const now = input.now ?? new Date()
@@ -68,7 +68,7 @@ export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>
     if (!row || row.freshness !== 'fresh' || now.getTime() - new Date(row.observed_at).getTime() > FRESH_MS
       || typeof used !== 'number' || !Number.isFinite(used) || used < 0 || !Array.isArray(stored[key]))
       throw new CommercialHttpError('usage_unavailable', 409, key)
-    if (used > (targetOf(key) as number)) throw new CommercialHttpError('downgrade_below_usage', 422, key, [], { used: String(used) })
+    if (used > (targetOf(key) as number)) throw new CommercialHttpError('downgrade_below_usage', 422, key, { used: String(used) })
   }
 }
 
@@ -108,9 +108,7 @@ export function usageOf(row: SnapshotRow | undefined, limits: Record<string, num
 export async function getUsage(pool: Pool, input: { tenant_id: string; limits: Record<string, number | null>; now?: Date }): Promise<UsageSnapshot> {
   const now = input.now ?? new Date()
   const r = await pool.query('SELECT observed_at, metrics, freshness FROM usage_snapshots WHERE tenant_id=$1 ORDER BY observed_at DESC, id DESC LIMIT 1', [input.tenant_id])
-  const pr = await pool.query("SELECT r.snapshot->>'policy_revision_id' AS policy_revision_id FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.tenant_id=$1 LIMIT 1", [input.tenant_id])
-  const policy = pr.rows[0]?.policy_revision_id ?? '00000000-0000-4000-8000-000000000000'
-  return { tenant_id: input.tenant_id, policy_revision_id: policy, ...usageOf(r.rows[0], input.limits, now) }
+  return { tenant_id: input.tenant_id, ...usageOf(r.rows[0], input.limits, now) }
 }
 
 export async function recordUsage(pool: Pool, input: { tenant_id: string; observed_at: Date; metrics: Record<string, number | null>; limit_gates?: Record<string, string[]>; excess?: Record<string, number>; source: string }): Promise<void> {

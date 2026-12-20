@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { isIP } from 'node:net'
 import type { Pool } from 'pg'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
 import { parseBody, need, needStepUp, type CommercialInput } from './http.js'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'

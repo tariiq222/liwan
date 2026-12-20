@@ -88,7 +88,7 @@ LIWAN_IMAGE_TAG=<matching-built-tag> \
   node --import tsx tools/foundation_acceptance/provision_two_tenants.mjs --commercial
 ```
 
-The signed vendor calls create the customer, quote, order, and simulator
+The signed vendor calls create the customer, agreement, order, and simulator
 attempt. A real worker settles fulfillment, provisions Odoo, and sends the
 first administrator's invitation. The harness accepts the invitation through
 the public control API, tests that it cannot be reused, and signs into the

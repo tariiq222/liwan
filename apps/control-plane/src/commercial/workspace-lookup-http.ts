@@ -6,7 +6,7 @@ import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
 import type { HumanCheck } from '../public-site/human-check.js'
 import { consumeNonce } from './customer-http.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { parseBody } from './http.js'
 import { queueWorkspaceLookup } from './workspace-lookup.js'
 

@@ -5,16 +5,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { migrate } from '../db.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 import { runAdminCli } from './helpers/admin-cli.js'
 import { createApp } from '../http.js'
 import { assertCatalogCompatible, CatalogGateError } from '../commercial/catalog-gate.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { createCustomerTerms } from '../commercial/customer-terms.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
 import { recordUsage } from '../commercial/usage.js'
-import { url, client, money, monthly, settleAgreement } from './commercial-helpers.js'
+import { url, client, monthly } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { vendorSession } from './helpers/vendor-session.js'
 
 const suite = url ? describe.sequential : describe.skip
@@ -22,16 +19,6 @@ const suite = url ? describe.sequential : describe.skip
 let runtimeUrl = ''
 const repositoryRoot = fileURLToPath(new URL('../../../..', import.meta.url))
 const REASON = 'Catalog compatibility gate test'
-const POLICY_NO_TAX = '6f1c3d8e-0000-4000-8000-000000000002'
-const SEEDED_PLAN_ID = '00000000-0000-4000-8000-0000000000b1'
-const AI_LIMITS: Record<string, number | null> = {
-  'ai.messages.monthly': null,
-  'ai.tool_calls.per_run': null,
-  'ai.tokens.monthly': null,
-  'ai.assist.monthly': 100,
-  'ai.output_tokens.per_run': null,
-}
-
 type SolutionJson = {
   schema_version: number
   descriptor_grammar: string
@@ -73,7 +60,7 @@ async function expectCatalogGateError(
 suite('commercial catalog compatibility gate & catalog-sync', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
   const api = client(pool)
-  const vendorActor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.pricing.manage', 'vendor.subscriptions.manage'] }
+  let desk: DealDesk
   const httpConfig = {
     installationId: 'catalog-gate-http-test',
     key: 'synthetic-catalog-gate-key-'.repeat(3),
@@ -88,8 +75,6 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
   let baseSolution: SolutionJson
   let platformV5Bytes: Buffer
   let platformV5Sha256: string
-  let seededPlans: Record<string, unknown>[] = []
-  let seededPlanRevs: Record<string, unknown>[] = []
 
   const cloneBase = (): SolutionJson => JSON.parse(JSON.stringify(baseSolution))
 
@@ -101,14 +86,8 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
         subscription_revisions,
         orders,
         invoices,
-        commercial_quotes,
-        bundle_revisions,
-        commercial_bundles,
-        plan_revisions,
-        commercial_plans,
         catalog_releases,
         catalog_entries,
-        revision_references,
         customers,
         tenants,
         audit_events
@@ -137,129 +116,29 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     return res.body as any
   }
 
-  async function seedPublishedBundle(
-    release: any,
-    opts: { appId: string; featureKeys?: string[]; domainLimits?: Record<string, number | null>; priceMinor?: number; name?: string },
-  ) {
-    const app = release.applications.find((a: any) => a.id === opts.appId)
-    expect(app, `app ${opts.appId} must exist in release`).toBeTruthy()
-    const featureKeys = opts.featureKeys ?? app.features.filter((f: any) => f.kind === 'boolean' && f.selectable).map((f: any) => f.key)
-    const draft = await api('POST', '/bundles', {
-      name: opts.name ?? `Bundle ${opts.appId} ${randomUUID()}`,
-      description: `Bundle for ${opts.appId}`,
-      audience: { kind: 'public' },
-      catalog_release_id: release.id,
-      selections: [{ app_id: opts.appId, feature_keys: featureKeys }],
-      domain_limits: opts.domainLimits ?? {},
-      prices: [{ cadence: monthly, amount: money(opts.priceMinor ?? 5000) }],
-    })
-    expect(draft.status, JSON.stringify(draft.body)).toBe(201)
-    const valid = await api('POST', `/bundles/${draft.body.id}/validate`, { edit_revision: 1, reason: REASON })
-    expect(valid.status, JSON.stringify(valid.body)).toBe(200)
-    const pub = await api('POST', `/bundles/${draft.body.id}/publish`, { edit_revision: valid.body.edit_revision, reason: REASON })
-    expect(pub.status, JSON.stringify(pub.body)).toBe(200)
-    return pub.body as any
-  }
-
-  async function seedPublishedPlan(opts: {
-    includedBundleIds?: string[]
-    optionalBundleIds?: string[]
-    platformLimits?: Record<string, number | null>
-    name?: string
-  } = {}) {
-    const draft = await api('POST', '/plans', {
-      name: opts.name ?? `Plan ${randomUUID()}`,
-      audience: { kind: 'public' },
-      term_months: 12,
-      currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(10000) }],
-      platform_limits: opts.platformLimits ?? AI_LIMITS,
-      included_bundle_revision_ids: opts.includedBundleIds ?? [],
-      optional_bundle_revision_ids: opts.optionalBundleIds ?? [],
-      included_extra_branches: 0,
-      extra_branch_prices: [{ cadence: monthly, amount: money(0) }],
-      extra_branches_limit: null,
-      included_users: 1,
-      included_storage_mb: 0,
-      storage_step_mb: 10240,
-      storage_step_threshold_mb: 102400,
-      storage_large_step_mb: 102400,
-      user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: POLICY_NO_TAX,
-      trial_days: 0,
-    })
-    expect(draft.status, JSON.stringify(draft.body)).toBe(201)
-    const valid = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: REASON })
-    expect(valid.status, JSON.stringify(valid.body)).toBe(200)
-    const pub = await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: valid.body.edit_revision, reason: REASON })
-    expect(pub.status, JSON.stringify(pub.body)).toBe(200)
-    return pub.body as any
-  }
-
-  async function seedActiveSubscription(
-    planRevisionId: string,
-    bundleRevisionIds: string[],
-    opts: { termsLimits?: Record<string, number | null> } = {},
-  ) {
-    const customerId = randomUUID()
-    const tenantId = randomUUID()
-    await pool.query(
-      "INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Gate tenant','saas','dedicated_managed',$2,true)",
-      [tenantId, `gate-${tenantId}`],
-    )
-    await pool.query(
-      'INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)',
-      [customerId, 'Gate customer', tenantId, 'Manager', `gate-${customerId}@example.test`],
-    )
-    const terms = opts.termsLimits
-      ? await createCustomerTerms(pool, { customer_id: customerId, reason: REASON, limits: opts.termsLimits }, vendorActor)
-      : null
-    const quote = await createQuoteForCustomer(pool, {
-      customer_id: customerId,
-      request: {
-        kind: 'new',
-        plan_revision_id: planRevisionId,
-        bundle_revision_ids: bundleRevisionIds,
-        ...(terms ? { terms_revision_id: terms.id } : {}),
-        cadence: monthly,
-        requested_extra_branches: 0,
-        requested_users: 1,
-        requested_storage_mb: 0,
-      },
-    })
-    const { order } = await acceptQuote(
-      pool,
-      { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() },
-      vendorActor,
-    )
-    await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [order.id])
-    await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [order.id])
-    await pool.query(
-      "UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at=$2,revision=revision+1 WHERE id=$1",
-      [order.subscription_id, quote.next_renewal_at],
-    )
-    await settleAgreement(pool, order.subscription_id)
-    const row = (await pool.query('SELECT applied_revision_id FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0]
-    return {
-      subscriptionId: order.subscription_id as string,
-      tenantId,
-      customerId,
-      appliedRevisionId: String(row.applied_revision_id),
-      quote,
+  /**
+   * A customer that runs these applications of a release. `limits` are the limits a subscription converted from before agreements names for itself: they
+   * stand in its snapshot and in what it is granted, whatever the catalog says.
+   */
+  async function seedActiveSubscription(release: { id: string }, apps: string[], limits: Record<string, number | null> = {}) {
+    const customer = await desk.customer()
+    const { order } = await desk.sell(customer.id, { catalog_release_id: release.id, apps, users: 1 })
+    await desk.settle(order.id)
+    if (Object.keys(limits).length) {
+      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER USER')
+      await pool.query(`UPDATE subscription_revisions SET snapshot=jsonb_set(jsonb_set(snapshot,'{limits}',$2::jsonb),'{entitlement,features}',(snapshot#>'{entitlement,features}')||$2::jsonb) WHERE id=$1`,
+        [order.target_revision_id, JSON.stringify(limits)])
+      await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER USER')
     }
+    return { tenantId: customer.tenant, customerId: customer.id }
   }
 
   beforeAll(async () => {
-    await migrate(pool)
+    desk = await dealDesk(pool)
     runtimeUrl = await roleUrl(url!, RUNTIME_ROLE)
     platformV5Bytes = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     platformV5Sha256 = createHash('sha256').update(platformV5Bytes).digest('hex')
     baseSolution = JSON.parse(platformV5Bytes.toString('utf8')) as SolutionJson
-
-    // Preserve the migration-seeded LiwanOS plan so other suites running after us see the pristine post-migrate DB.
-    seededPlans = (await pool.query('SELECT * FROM commercial_plans WHERE id=$1', [SEEDED_PLAN_ID])).rows
-    seededPlanRevs = (await pool.query('SELECT * FROM plan_revisions WHERE plan_id=$1 ORDER BY version', [SEEDED_PLAN_ID])).rows
 
     authHeaders = (await vendorSession(pool, httpConfig.installationId, ['owner'], { key: httpConfig.key })).headers
     server = createApp(pool, httpConfig)
@@ -275,41 +154,20 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
 
   afterAll(async () => {
     await cleanTables()
-    for (const plan of seededPlans) {
-      await pool.query(
-        'INSERT INTO commercial_plans(id,created_at,next_version) VALUES($1,$2,$3) ON CONFLICT (id) DO NOTHING',
-        [plan.id, plan.created_at, plan.next_version],
-      )
-    }
-    for (const rev of seededPlanRevs) {
-      const cols = Object.keys(rev)
-      const placeholders = cols.map((_, idx) => `$${idx + 1}`).join(',')
-      const values = cols.map(c => {
-        const v = rev[c]
-        return v !== null && typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v
-      })
-      await pool.query(
-        `INSERT INTO plan_revisions(${cols.join(',')}) VALUES(${placeholders}) ON CONFLICT (id) DO NOTHING`,
-        values,
-      )
-    }
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()))
     await pool.end()
   })
 
   /** An issued agreement for these applications that waits for the renewal day. */
   async function promise(customerId: string, release: { id: string }, apps: string[]) {
-    const id = await insertDraft(pool, { customer_id: customerId, seller: null, terms: { catalog_release_id: release.id, apps, users: 1, storage_mb: 0, extra_branches: 0, ai_allowance_units: null,
+    const id = await insertDraft(pool, { customer_id: customerId, seller: desk.seller, terms: { catalog_release_id: release.id, apps, users: 1, storage_mb: 10240, extra_branches: 0, ai_allowance_units: null,
       trial_days: 0, cadence: monthly, term_months: null, end_date: '2030-01-01', recurring_minor: 10000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'renewal' } })
-    await pool.query("UPDATE agreements SET status='issued',issued_at=now() WHERE id=$1", [id])
+    await pool.query("UPDATE agreements SET status='issued',issued_at=now(),issue_key=gen_random_uuid() WHERE id=$1", [id])
   }
 
   it('refuses removing an application owned by an active subscription, or promised by an agreement that waits to start (catalog_app_in_use)', async () => {
     const release = await seedRelease(cloneBase())
-    const projectsBundle = await seedPublishedBundle(release, { appId: 'projects' })
-    const crmBundle = await seedPublishedBundle(release, { appId: 'crm' })
-    const plan = await seedPublishedPlan({ optionalBundleIds: [projectsBundle.id, crmBundle.id] })
-    const { customerId } = await seedActiveSubscription(plan.id, [projectsBundle.id])
+    const { customerId } = await seedActiveSubscription(release, ['projects'])
 
     const dropProjects = cloneBase()
     dropProjects.tiers = dropProjects.tiers.filter(t => t.id !== 'projects')
@@ -338,16 +196,7 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
 
   it('refuses removing a boolean feature granted on an active subscription (catalog_feature_removed)', async () => {
     const release = await seedRelease(cloneBase())
-    const projectsBundle = await seedPublishedBundle(release, {
-      appId: 'projects',
-      featureKeys: ['pmo.change_control', 'pmo.baselines', 'pmo.evm'],
-    })
-    const crmBundle = await seedPublishedBundle(release, {
-      appId: 'crm',
-      featureKeys: ['crm.import', 'crm.export'],
-    })
-    const plan = await seedPublishedPlan({ optionalBundleIds: [projectsBundle.id, crmBundle.id] })
-    await seedActiveSubscription(plan.id, [projectsBundle.id])
+    await seedActiveSubscription(release, ['projects'])
 
     const dropEvm = cloneBase()
     const projectsTier = dropEvm.tiers.find(t => t.id === 'projects')!
@@ -375,19 +224,7 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     projectsInit.features = projectsInit.features.map(f => f === 'limit:projects.max_projects' ? 'limit:projects.max_projects:10' : f)
 
     const release = await seedRelease(initial)
-    const projectsBundle = await seedPublishedBundle(release, {
-      appId: 'projects',
-      domainLimits: { 'projects.max_projects': 5 },
-    })
-    const inboxBundle = await seedPublishedBundle(release, {
-      appId: 'inbox',
-      domainLimits: { 'inbox.channels': 3 },
-    })
-    const plan = await seedPublishedPlan({
-      optionalBundleIds: [projectsBundle.id, inboxBundle.id],
-      platformLimits: AI_LIMITS,
-    })
-    await seedActiveSubscription(plan.id, [projectsBundle.id])
+    await seedActiveSubscription(release, ['projects'], { 'ai.assist.monthly': 100 })
 
     const dropProjectsLimit = cloneBase()
     const projectsTier = dropProjectsLimit.tiers.find(t => t.id === 'projects')!
@@ -419,12 +256,10 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     projectsInit.features = projectsInit.features.map(f => f === 'limit:projects.max_projects' ? 'limit:projects.max_projects:10' : f)
 
     const release = await seedRelease(initial)
-    const projectsBundle = await seedPublishedBundle(release, { appId: 'projects' })
-    const plan = await seedPublishedPlan({ optionalBundleIds: [projectsBundle.id] })
 
-    const subA = await seedActiveSubscription(plan.id, [projectsBundle.id])
-    const subB = await seedActiveSubscription(plan.id, [projectsBundle.id])
-    const subC = await seedActiveSubscription(plan.id, [projectsBundle.id])
+    const subA = await seedActiveSubscription(release, ['projects'])
+    const subB = await seedActiveSubscription(release, ['projects'])
+    const subC = await seedActiveSubscription(release, ['projects'])
 
     const lowered = cloneBase()
     const projectsLowered = lowered.tiers.find(t => t.id === 'projects')!
@@ -500,274 +335,25 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     await expect(assertCatalogCompatible(pool, lowered, 'lower-all-fresh-ok')).resolves.toBeUndefined()
   })
 
-  it('returns 409 plan_addon_in_use when dropping an active bundle without keep_for_existing, and succeeds with keep_for_existing: true', async () => {
-    const release = await seedRelease(cloneBase())
-    const projectsBundle = await seedPublishedBundle(release, { appId: 'projects' })
-    const crmBundle = await seedPublishedBundle(release, { appId: 'crm' })
-    const planV1 = await seedPublishedPlan({
-      includedBundleIds: [projectsBundle.id],
-      optionalBundleIds: [crmBundle.id],
-    })
-
-    const sub1 = await seedActiveSubscription(planV1.id, [projectsBundle.id])
-    const sub2 = await seedActiveSubscription(planV1.id, [projectsBundle.id, crmBundle.id])
-
-    // Clone v1 -> v2, edit v2 to drop projectsBundle from included_bundle_revision_ids, and validate.
-    const revRes = await api('POST', `/plans/${planV1.id}/revisions`, {
-      edit_revision: planV1.edit_revision,
-      reason: REASON,
-    })
-    expect(revRes.status, JSON.stringify(revRes.body)).toBe(201)
-    const v2 = revRes.body
-
-    const edited = await api('PATCH', `/plans/${v2.id}`, {
-      edit_revision: v2.edit_revision,
-      reason: REASON,
-      name: v2.name,
-      audience: v2.audience,
-      term_months: v2.term_months,
-      currency: v2.currency,
-      prices: v2.prices,
-      platform_limits: v2.platform_limits,
-      included_bundle_revision_ids: [],
-      optional_bundle_revision_ids: [crmBundle.id],
-      included_extra_branches: v2.included_extra_branches,
-      extra_branch_prices: v2.extra_branch_prices,
-      extra_branches_limit: v2.extra_branches_limit,
-      included_users: v2.included_users,
-      included_storage_mb: v2.included_storage_mb,
-      storage_step_mb: v2.storage_step_mb,
-      storage_step_threshold_mb: v2.storage_step_threshold_mb,
-      storage_large_step_mb: v2.storage_large_step_mb,
-      user_prices: v2.user_prices,
-      storage_prices: v2.storage_prices,
-      policy_revision_id: v2.policy_revision_id,
-      trial_days: v2.trial_days,
-    })
-    expect(edited.status, JSON.stringify(edited.body)).toBe(200)
-
-    const validated = await api('POST', `/plans/${v2.id}/validate`, {
-      edit_revision: edited.body.edit_revision,
-      reason: REASON,
-    })
-    expect(validated.status, JSON.stringify(validated.body)).toBe(200)
-
-    // Publishing via HTTP without keep_for_existing returns 409 plan_addon_in_use with affected_count = 2.
-    const refused = await httpPost(`/v1/commercial/plans/${v2.id}/publish`, {
-      edit_revision: validated.body.edit_revision,
-      reason: REASON,
-    })
-    expect(refused.status).toBe(409)
-    expect(refused.body).toMatchObject({
-      code: 'plan_addon_in_use',
-      affected_count: 2,
-    })
-
-    // Confirm v1 is still available and v2 is still validated.
-    expect((await pool.query('SELECT status, available FROM plan_revisions WHERE id=$1', [planV1.id])).rows[0]).toEqual({
-      status: 'published',
-      available: true,
-    })
-    expect((await pool.query('SELECT status, available FROM plan_revisions WHERE id=$1', [v2.id])).rows[0]).toEqual({
-      status: 'validated',
-      available: false,
-    })
-
-    // Publishing with keep_for_existing: true succeeds (200).
-    const published = await httpPost(`/v1/commercial/plans/${v2.id}/publish`, {
-      edit_revision: validated.body.edit_revision,
-      reason: REASON,
-      keep_for_existing: true,
-    })
-    expect(published.status, JSON.stringify(published.body)).toBe(200)
-    expect(published.body).toMatchObject({ id: v2.id, status: 'published', available: true })
-
-    // Old plan revision is withdrawn for new buyers.
-    expect((await pool.query('SELECT status, available FROM plan_revisions WHERE id=$1', [planV1.id])).rows[0]).toEqual({
-      status: 'published',
-      available: false,
-    })
-
-    // Existing subscriptions' applied revisions remain untouched.
-    const subsAfter = (await pool.query(
-      'SELECT id, applied_revision_id, target_revision_id FROM subscriptions WHERE id = ANY($1::uuid[])',
-      [[sub1.subscriptionId, sub2.subscriptionId]],
-    )).rows
-    const byId = new Map(subsAfter.map((r: any) => [String(r.id), r]))
-    expect(byId.get(sub1.subscriptionId)).toMatchObject({ applied_revision_id: sub1.appliedRevisionId, target_revision_id: null })
-    expect(byId.get(sub2.subscriptionId)).toMatchObject({ applied_revision_id: sub2.appliedRevisionId, target_revision_id: null })
-
-    // Audit metadata records keep_for_existing: true.
-    const auditRow = (await pool.query(
-      "SELECT metadata FROM audit_events WHERE action='plan.publish' AND subject=$1 ORDER BY created_at DESC LIMIT 1",
-      [v2.id],
-    )).rows[0]
-    expect(auditRow?.metadata).toMatchObject({ keep_for_existing: true })
-  })
-
-  it('allows replacing a plan bundle with a newer revision of the same bundle_id, and points to optional_bundle_revision_ids when dropping only an optional add-on', async () => {
-    const release = await seedRelease(cloneBase())
-    const projectsV1 = await seedPublishedBundle(release, { appId: 'projects', priceMinor: 5000 })
-    const crmBundle = await seedPublishedBundle(release, { appId: 'crm', priceMinor: 4000 })
-    const planV1 = await seedPublishedPlan({
-      includedBundleIds: [projectsV1.id],
-      optionalBundleIds: [crmBundle.id],
-    })
-    await seedActiveSubscription(planV1.id, [projectsV1.id, crmBundle.id])
-
-    // Create, edit, validate, and publish a newer revision of the SAME bundle_id for projects.
-    const bundleRevRes = await api('POST', `/bundles/${projectsV1.id}/revisions`, {
-      edit_revision: projectsV1.edit_revision,
-      reason: REASON,
-    })
-    expect(bundleRevRes.status, JSON.stringify(bundleRevRes.body)).toBe(201)
-    const projectsV2Draft = bundleRevRes.body
-    expect(projectsV2Draft.bundle_id).toBe(projectsV1.bundle_id)
-    expect(projectsV2Draft.id).not.toBe(projectsV1.id)
-
-    const bundleEdited = await api('PATCH', `/bundles/${projectsV2Draft.id}`, {
-      edit_revision: projectsV2Draft.edit_revision,
-      reason: REASON,
-      name: `${projectsV1.name} v2`,
-      description: projectsV1.description,
-      audience: projectsV1.audience,
-      catalog_release_id: projectsV1.catalog_release_id,
-      selections: projectsV1.selections,
-      domain_limits: projectsV1.domain_limits,
-      prices: [{ cadence: monthly, amount: money(6000) }],
-    })
-    expect(bundleEdited.status, JSON.stringify(bundleEdited.body)).toBe(200)
-    const bundleValidated = await api('POST', `/bundles/${projectsV2Draft.id}/validate`, {
-      edit_revision: bundleEdited.body.edit_revision,
-      reason: REASON,
-    })
-    expect(bundleValidated.status, JSON.stringify(bundleValidated.body)).toBe(200)
-    const bundlePublished = await api('POST', `/bundles/${projectsV2Draft.id}/publish`, {
-      edit_revision: bundleValidated.body.edit_revision,
-      reason: REASON,
-    })
-    expect(bundlePublished.status, JSON.stringify(bundlePublished.body)).toBe(200)
-    const projectsV2 = bundlePublished.body
-
-    // Clone plan v1 -> v2, swap projectsV1 for projectsV2 (same bundle_id), validate, and publish WITHOUT keep_for_existing.
-    const planRevRes = await api('POST', `/plans/${planV1.id}/revisions`, {
-      edit_revision: planV1.edit_revision,
-      reason: REASON,
-    })
-    expect(planRevRes.status, JSON.stringify(planRevRes.body)).toBe(201)
-    const planV2 = planRevRes.body
-    const planEdited = await api('PATCH', `/plans/${planV2.id}`, {
-      edit_revision: planV2.edit_revision,
-      reason: REASON,
-      name: planV2.name,
-      audience: planV2.audience,
-      term_months: planV2.term_months,
-      currency: planV2.currency,
-      prices: planV2.prices,
-      platform_limits: planV2.platform_limits,
-      included_bundle_revision_ids: [projectsV2.id],
-      optional_bundle_revision_ids: [crmBundle.id],
-      included_extra_branches: planV2.included_extra_branches,
-      extra_branch_prices: planV2.extra_branch_prices,
-      extra_branches_limit: planV2.extra_branches_limit,
-      included_users: planV2.included_users,
-      included_storage_mb: planV2.included_storage_mb,
-      storage_step_mb: planV2.storage_step_mb,
-      storage_step_threshold_mb: planV2.storage_step_threshold_mb,
-      storage_large_step_mb: planV2.storage_large_step_mb,
-      user_prices: planV2.user_prices,
-      storage_prices: planV2.storage_prices,
-      policy_revision_id: planV2.policy_revision_id,
-      trial_days: planV2.trial_days,
-    })
-    expect(planEdited.status, JSON.stringify(planEdited.body)).toBe(200)
-    const planValidated = await api('POST', `/plans/${planV2.id}/validate`, {
-      edit_revision: planEdited.body.edit_revision,
-      reason: REASON,
-    })
-    expect(planValidated.status, JSON.stringify(planValidated.body)).toBe(200)
-    const planPublished = await httpPost(`/v1/commercial/plans/${planV2.id}/publish`, {
-      edit_revision: planValidated.body.edit_revision,
-      reason: REASON,
-    })
-    expect(planPublished.status, JSON.stringify(planPublished.body)).toBe(200)
-    expect(planPublished.body).toMatchObject({ id: planV2.id, status: 'published', available: true })
-
-    // Dropping only the optional add-on (crmBundle) refuses with field='optional_bundle_revision_ids'.
-    const planV3Res = await api('POST', `/plans/${planV2.id}/revisions`, {
-      edit_revision: planPublished.body.edit_revision,
-      reason: REASON,
-    })
-    expect(planV3Res.status, JSON.stringify(planV3Res.body)).toBe(201)
-    const planV3 = planV3Res.body
-    const planV3Edited = await api('PATCH', `/plans/${planV3.id}`, {
-      edit_revision: planV3.edit_revision,
-      reason: REASON,
-      name: planV3.name,
-      audience: planV3.audience,
-      term_months: planV3.term_months,
-      currency: planV3.currency,
-      prices: planV3.prices,
-      platform_limits: planV3.platform_limits,
-      included_bundle_revision_ids: [projectsV2.id],
-      optional_bundle_revision_ids: [],
-      included_extra_branches: planV3.included_extra_branches,
-      extra_branch_prices: planV3.extra_branch_prices,
-      extra_branches_limit: planV3.extra_branches_limit,
-      included_users: planV3.included_users,
-      included_storage_mb: planV3.included_storage_mb,
-      storage_step_mb: planV3.storage_step_mb,
-      storage_step_threshold_mb: planV3.storage_step_threshold_mb,
-      storage_large_step_mb: planV3.storage_large_step_mb,
-      user_prices: planV3.user_prices,
-      storage_prices: planV3.storage_prices,
-      policy_revision_id: planV3.policy_revision_id,
-      trial_days: planV3.trial_days,
-    })
-    expect(planV3Edited.status, JSON.stringify(planV3Edited.body)).toBe(200)
-    const planV3Validated = await api('POST', `/plans/${planV3.id}/validate`, {
-      edit_revision: planV3Edited.body.edit_revision,
-      reason: REASON,
-    })
-    expect(planV3Validated.status, JSON.stringify(planV3Validated.body)).toBe(200)
-    const optionalRefused = await httpPost(`/v1/commercial/plans/${planV3.id}/publish`, {
-      edit_revision: planV3Validated.body.edit_revision,
-      reason: REASON,
-    })
-    expect(optionalRefused.status).toBe(409)
-    expect(optionalRefused.body).toMatchObject({
-      code: 'plan_addon_in_use',
-      field: 'optional_bundle_revision_ids',
-      affected_count: 1,
-    })
-  })
-
-  it('allows publishing an unchanged catalog while active subscriptions hold terms.limits or domain_limits overrides above the catalog ceiling', async () => {
-    // 1) Unchanged platform_v5.json (ai.assist.monthly:100) with a customer terms.limits override of 200 and no usage snapshots.
-    await seedRelease(cloneBase())
-    const basePlan = await seedPublishedPlan()
-    await seedActiveSubscription(basePlan.id, [], { termsLimits: { 'ai.assist.monthly': 200 } })
+  it('allows publishing an unchanged catalog while active subscriptions name limits of their own above the catalog ceiling', async () => {
+    // 1) Unchanged platform_v5.json (ai.assist.monthly:100) with a limit of its own of 200 and no usage snapshots.
+    await seedActiveSubscription(await seedRelease(cloneBase()), ['crm'], { 'ai.assist.monthly': 200 })
     await expect(assertCatalogCompatible(pool, cloneBase(), 'unchanged-platform-v5')).resolves.toBeUndefined()
 
-    // 2) Bundle domain_limits override (25) above the catalog ceiling (10) passes both when catalog ceiling is unchanged
-    //    and when the catalog ceiling lowers to 5 (the bundle override still governs the subscription).
+    // 2) A limit of its own (25) above the catalog ceiling (10) passes both when catalog ceiling is unchanged
+    //    and when the catalog ceiling lowers to 5 (its own limit still governs the subscription).
     const capped = cloneBase()
     const projectsCapped = capped.tiers.find(t => t.id === 'projects')!
     projectsCapped.features = projectsCapped.features.map(f => f === 'limit:projects.max_projects' ? 'limit:projects.max_projects:10' : f)
     const cappedRelease = await seedRelease(capped)
-    const overriddenBundle = await seedPublishedBundle(cappedRelease, {
-      appId: 'projects',
-      domainLimits: { 'projects.max_projects': 25 },
-    })
-    const cappedPlan = await seedPublishedPlan({ optionalBundleIds: [overriddenBundle.id] })
-    await seedActiveSubscription(cappedPlan.id, [overriddenBundle.id])
+    await seedActiveSubscription(cappedRelease, ['projects'], { 'projects.max_projects': 25 })
 
     await expect(assertCatalogCompatible(pool, capped, 'unchanged-capped-catalog')).resolves.toBeUndefined()
 
     const lowered = cloneBase()
     const projectsLowered = lowered.tiers.find(t => t.id === 'projects')!
     projectsLowered.features = projectsLowered.features.map(f => f === 'limit:projects.max_projects' ? 'limit:projects.max_projects:5' : f)
-    await expect(assertCatalogCompatible(pool, lowered, 'lowered-but-bundle-overridden')).resolves.toBeUndefined()
+    await expect(assertCatalogCompatible(pool, lowered, 'lowered-but-own-limit')).resolves.toBeUndefined()
   })
 
   it('rejects a usage_snapshots row marked fresh when observed_at is 6 hours old (catalog_limit_below_usage)', async () => {
@@ -776,9 +362,7 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     projectsInit.features = projectsInit.features.map(f => f === 'limit:projects.max_projects' ? 'limit:projects.max_projects:10' : f)
 
     const release = await seedRelease(initial)
-    const projectsBundle = await seedPublishedBundle(release, { appId: 'projects' })
-    const plan = await seedPublishedPlan({ optionalBundleIds: [projectsBundle.id] })
-    const sub = await seedActiveSubscription(plan.id, [projectsBundle.id])
+    const sub = await seedActiveSubscription(release, ['projects'])
 
     const now = new Date('2026-11-26T12:00:00.000Z')
     const sixHoursAgo = new Date(now.getTime() - 6 * 60 * 60 * 1000)
@@ -893,7 +477,7 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
     expect((await pool.query('SELECT count(*)::int AS n FROM catalog_entries WHERE version=$1', [checkFailVersion])).rows[0].n).toBe(0)
     expect((await pool.query('SELECT count(*)::int AS n FROM catalog_releases WHERE catalog_version=$1', [checkFailVersion])).rows[0].n).toBe(0)
 
-    // 3c) Incompatible candidate (a published available bundle uses an app absent from platform_v5.json)
+    // 3c) Incompatible candidate (an issued agreement names an app absent from platform_v5.json)
     // refuses both `catalog-sync` (writing catalog.sync_failed) and `POST /v1/catalog/:id/publish` (returning 409).
     const extendedSolution = cloneBase()
     extendedSolution.tiers.push({

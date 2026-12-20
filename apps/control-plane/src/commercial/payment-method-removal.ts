@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import { transaction } from '../db.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { disableAutoRenew } from './auto-renew.js'
 import { enqueueTokenDeletion } from './payment-token-deletion.js'
 import type { PaymentAdapter } from './payment-adapter.js'

@@ -22,7 +22,7 @@ describe('chargeSchema', () => {
     expect(chargeSchema.safeParse({ ...charge, ...change }).error?.issues[0]?.message).toBe('charge_total_mismatch')
   })
   it('refuses a negative amount, a fraction and an unknown field', () => {
-    for (const change of [{ recurring_total_minor: -1 }, { recurring_total_minor: 0.5 }, { plan_revision_id: id(3) }]) expect(chargeSchema.safeParse({ ...charge, ...change }).success).toBe(false)
+    for (const change of [{ recurring_total_minor: -1 }, { recurring_total_minor: 0.5 }, { sold_as: id(3) }]) expect(chargeSchema.safeParse({ ...charge, ...change }).success).toBe(false)
   })
 })
 
@@ -30,10 +30,10 @@ describe('appliedConfigurationSchema', () => {
   const applied: AppliedConfiguration = { entitlement: { catalog_release_id: id(4), modules: [], features: {}, compiler_version: 'x', digest: 'a'.repeat(64) },
     apps: ['projects'], users: 5, storage_mb: 10240, limits: { 'projects.max_projects': 40, 'ai.assist.monthly': null }, extra_branch_count: 3, included_extra_branches: 1,
     currency: 'SAR', exponent: 2, recurring_minor: 56800, extra_branches_minor: 10000, trial_days: 0, cadence: { unit: 'month', count: 1 },
-    period_start: '2031-01-01', period_end: '2031-02-01', term_start: '2031-01-01', term_end: '2032-01-01', sold_as: { id: id(5), name: 'Company' } }
+    period_start: '2031-01-01', period_end: '2031-02-01', term_start: '2031-01-01', term_end: '2032-01-01' }
   it('accepts what a subscription runs', () => { expect(appliedConfigurationSchema.parse(applied)).toEqual(applied) })
   it('refuses a negative amount, a missing fact and a name of what produced it', () => {
     const { recurring_minor: _, ...unpriced } = applied
-    for (const value of [{ ...applied, recurring_minor: -1 }, unpriced, { ...applied, plan_revision_id: id(3) }]) expect(appliedConfigurationSchema.safeParse(value).success).toBe(false)
+    for (const value of [{ ...applied, recurring_minor: -1 }, unpriced, { ...applied, sold_as: id(3) }]) expect(appliedConfigurationSchema.safeParse(value).success).toBe(false)
   })
 })

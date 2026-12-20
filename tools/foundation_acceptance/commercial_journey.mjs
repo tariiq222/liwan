@@ -4,14 +4,6 @@ import { cookieHeader, waitFor } from './lib.mjs'
 
 const reason = 'Isolated commercial acceptance'
 const cadence = { unit: 'month', count: 1 }
-const amount = minor => ({ currency: 'SAR', exponent: 2, minor })
-const aiLimits = {
-  'ai.messages.monthly': 500,
-  'ai.tokens.monthly': 2500000,
-  'ai.assist.monthly': 100,
-  'ai.tool_calls.per_run': 8,
-  'ai.output_tokens.per_run': 2000,
-}
 const requireStatus = (response, status, description) => {
   assert.equal(response.status, status, `${description} (${response.body?.code ?? 'no_code'})`)
   return response.body
@@ -21,42 +13,25 @@ export async function commercialJourney({ send, stepUp, version, readOrder, edge
   const request = (path, body) => send(`/v1/commercial${path}`, { body })
   await stepUp()
   const release = requireStatus(await request('/catalog/releases', { catalog_version: version, reason }), 201, 'catalog release')
-  await stepUp()
-  const bundles = requireStatus(await request(`/catalog/releases/${release.id}/default-bundles`, { reason }), 200, 'seed bundles')
-  assert.ok(bundles.bundles.length, 'sellable bundle expected')
-  await stepUp()
-  const draft = requireStatus(await request('/plans', {
-    name: 'Acceptance paid plan', audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-    prices: [{ cadence, amount: amount(9900) }], platform_limits: aiLimits,
-    included_bundle_revision_ids: [], optional_bundle_revision_ids: bundles.bundles,
-    included_extra_branches: 1, extra_branch_prices: [{ cadence, amount: amount(0) }],
-    extra_branches_limit: null, included_users: 3, included_storage_mb: 20480,
-    storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
-    user_prices: [{ cadence, amount: amount(2900) }], storage_prices: [{ cadence, amount: amount(100) }],
-    policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002',
-    trial_days: 14,
-  }), 201, 'plan draft')
-  await stepUp()
-  const validated = requireStatus(await request(`/plans/${draft.id}/validate`, { edit_revision: draft.edit_revision, reason }), 200, 'validate plan')
-  await stepUp()
-  const plan = requireStatus(await request(`/plans/${draft.id}/publish`, { edit_revision: validated.edit_revision, reason }), 200, 'publish plan')
+  const sellable = release.applications.find(app => app.sellable && !app.requires_apps.length)
+  assert.ok(sellable, 'sellable application expected')
 
   const login = 'commercial-admin@foundation.test'
   const company = 'Commercial acceptance company'
   const customer = requireStatus(await request('/customers', { name: company, admin_name: 'Commercial acceptance admin', admin_login: login, request_id: randomUUID() }), 201, 'create vendor customer')
   assert.equal(customer.tenant_id, null)
+  const draft = requireStatus(await request('/agreements', { customer_id: customer.id, terms: {
+    catalog_release_id: release.id, apps: [sellable.id], users: 3, storage_mb: 20480, extra_branches: 0, ai_allowance_units: null,
+    trial_days: 0, cadence, term_months: 12, end_date: null, recurring_minor: 9900, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now',
+  } }), 201, 'agreement draft')
+  // No guide price is set here, so every deal waits for the owner's approval.
+  assert.equal(draft.needs_approval, true)
   await stepUp()
-  const quote = requireStatus(await request('/customer-quotes', {
-    customer_id: customer.id, kind: 'new', plan_revision_id: plan.id,
-    bundle_revision_ids: bundles.bundles.slice(0, 1), cadence,
-    requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480,
-  }), 201, 'first paid quote')
-  assert.ok(quote.due_now.minor > 0)
-  const orderRequest = { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }
-  await stepUp()
-  const { order } = requireStatus(await request('/orders', orderRequest), 201, 'first paid order')
+  const approved = requireStatus(await request(`/agreements/${draft.id}/approve`, { edit_revision: draft.edit_revision, digest: draft.digest, reason }), 200, 'approve agreement')
+  const issueRequest = { edit_revision: approved.edit_revision, idempotency_key: randomUUID() }
+  const { order } = requireStatus(await request(`/agreements/${draft.id}/issue`, issueRequest), 201, 'first paid order')
   assert.equal(order.payment_state, 'awaiting_payment')
-  assert.equal(requireStatus(await request('/orders', orderRequest), 200, 'order replay').order.id, order.id)
+  assert.equal(requireStatus(await request(`/agreements/${draft.id}/issue`, issueRequest), 200, 'issue replay').order.id, order.id)
   const attempt = requireStatus(await request(`/orders/${order.id}/payment-attempts`, { idempotency_key: randomUUID() }), 201, 'simulation attempt')
   const settlement = requireStatus(await request(`/payment-simulator/${attempt.id}/settle`, { outcome: 'succeeded' }), 200, 'simulate provider success')
   record('vendor order was settled through the simulator', settlement.simulated === true && settlement.outcome === 'accepted')

@@ -1,10 +1,10 @@
 import type { BranchSummary, Invoice, UsageSnapshot } from '@liwan/commercial-contracts'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
-export const usageFresh: UsageSnapshot = { tenant_id: 't1', observed_at: '2026-10-02T08:00:00Z', policy_revision_id: id(1), freshness: 'fresh', metrics: [
+export const usageFresh: UsageSnapshot = { tenant_id: 't1', observed_at: '2026-10-02T08:00:00Z', freshness: 'fresh', metrics: [
   { key: 'users', used: 12, limit: 25, unit: 'users', reason: null }, { key: 'projects', used: 0, limit: null, unit: 'projects', reason: null }] }
 export const usageStale: UsageSnapshot = { ...usageFresh, freshness: 'stale', observed_at: '2026-09-30T08:00:00Z' }
-export const usageUnavailable: UsageSnapshot = { tenant_id: 't1', observed_at: null, policy_revision_id: id(1), freshness: 'unavailable', metrics: [
+export const usageUnavailable: UsageSnapshot = { tenant_id: 't1', observed_at: null, freshness: 'unavailable', metrics: [
   { key: 'users', used: null, limit: 25, unit: 'users', reason: 'timeout' }, { key: 'projects', used: null, limit: null, unit: 'projects', reason: 'source_unreachable' }] }
 export const branches: BranchSummary = { total: 3, hq: 1, free_extra_used: 1, free_extra_allowed: 1, paid: 1, limit: 5, places: 3, places_used: 2, items: [
   { id: id(10), subscription_id: 's1', tenant_id: 't1', name: 'المقر الرئيسي', kind: 'hq', billing: 'included', state: 'active', odoo_company_id: 1, order_id: null, activated_at: null, archived_at: null },

@@ -3,7 +3,8 @@ import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { nextOrderState, type OrderStateInput } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { CommercialHttpError, iso } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
+import { iso } from './date-only.js'
 import { PaymentError, assertReturnUrl, isDirectPayment, refundedAmount, toBytes, type AdapterHeaders, type PaymentAdapter, type ProviderEvent } from './payment-adapter.js'
 import { confirmEvent } from './moyasar-adapter.js'
 import { recordWebhookVerification } from './payment-webhook-verification.js'
@@ -13,7 +14,7 @@ import { enqueueBillingNotice } from './billing-notices.js'
 import { markTopupRefunded, queueAiPush, recordPaidTopup } from './ai-ledger.js'
 import { isTopupOrder } from './topup-order.js'
 import { recordFulfillmentFailure } from './settlements.js'
-import { AI_BALANCE_LIMIT_EXCEEDED, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
+import { AI_BALANCE_LIMIT_EXCEEDED, closeReturned, releaseReturnedChange, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import type { ReturnOrigin } from './return-origin.js'
 import { startFirstPaidPeriod } from './first-period.js'
 import { endDunning, onRenewalPaid } from './renewals.js'
@@ -152,7 +153,11 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     await markTopupRefunded(client, order.id, 'system', 'payment refunded at the provider')
     await flagProviderRefundForCredit(client, order, attempt, event)
     await noticeRefund(client, order, attempt, event)
-    if (order.kind === 'renewal' && order.fulfillment_state !== 'applied') await releaseRefundedRenewal(client, order.id)
+    // What was not delivered buys nothing, so the next renewal run bills the period, at the amount of the agreement in force. A first deal stays for sales to withdraw.
+    if (order.fulfillment_state !== 'applied' && !order.cancelled) {
+      if (order.kind === 'renewal') await closeReturned(client, order)
+      else if (order.kind === 'change') await releaseReturnedChange(client, order)
+    }
   }
   return 'accepted'
 }
@@ -166,12 +171,6 @@ async function wholePaymentReturned(client: PoolClient, attempt: any, event: Pro
   const reported = refunded && refunded.currency === attempt.currency && refunded.exponent === attempt.exponent ? refunded.minor : 0
   const credited = Number((await client.query(`SELECT ${creditedMinorSql('$1')} AS amount`, [attempt.invoice_id])).rows[0].amount)
   return Math.max(reported, credited) >= Number(attempt.amount_minor)
-}
-
-/** A renewal whose whole payment went back before its period was delivered buys nothing: its order closes and the period is free, so the next run bills it again. */
-async function releaseRefundedRenewal(client: PoolClient, orderId: string) {
-  await client.query('UPDATE orders SET cancelled=true,fulfillment_retry_at=NULL WHERE id=$1', [orderId])
-  await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [orderId])
 }
 
 /** Whether paying the order leaves nothing to fulfil: it collects the money of one the customer still has, or it is a top-up. */

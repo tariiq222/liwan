@@ -5,7 +5,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const order = (p: Order['payment_state'], f: Order['fulfillment_state']): Order => ({ id: 'o', customer_id: 'c', subscription_id: 's', kind: 'new', charge_id: 'q', target_revision_id: id(1),
   expected_applied_revision_id: null, payment_state: p, fulfillment_state: f, effective_at: null, idempotency_key: 'k', request_digest: 'd', due_now: sar(1), created_at: 'x' })
-const rev = { id: id(1), subscription_id: 's', revision: 1, customer_id: 'c', tenant_id: 't', agreement_id: id(5), plan_revision_id: id(2), bundle_revision_ids: [], terms_revision_id: null, policy_revision_id: id(3),
+const rev = { id: id(1), subscription_id: 's', revision: 1, customer_id: 'c', tenant_id: 't', agreement_id: id(5),
   cadence: { unit: 'month', count: 1 }, term_start: '2026-10-01', term_end: '2027-09-30', period_start: '2026-10-01', period_end: '2026-10-31', included_extra_branches: 1, extra_branch_count: 0,
   entitlement: { catalog_release_id: id(4), modules: [], features: {}, compiler_version: 'x', digest: 'a'.repeat(64) }, charge_id: 'q', created_at: 'x' }
 const view = (o: Partial<SubscriptionView> = {}): SubscriptionView => ({ id: 's', customer_id: 'c', tenant_id: null, state: 'pending', current_period: null, applied: null, target: null, pending_order: null, order_cancelled: false, revision: 0,
@@ -68,7 +68,7 @@ describe('branchBillingCounts', () => {
 })
 describe('usage + principal', () => {
   it('never defaults unavailable to 0', () => {
-    const base = { tenant_id: 't', policy_revision_id: id(1) }
+    const base = { tenant_id: 't' }
     expect(usageSnapshotSchema.safeParse({ ...base, observed_at: null, freshness: 'unavailable', metrics: [{ key: 'users', used: null, limit: 5, unit: 'users', reason: 'timeout' }] }).success).toBe(true)
     expect(usageSnapshotSchema.safeParse({ ...base, observed_at: null, freshness: 'unavailable', metrics: [{ key: 'users', used: 0, limit: 5, unit: 'users', reason: null }] }).success).toBe(false)
     expect(usageSnapshotSchema.safeParse({ ...base, observed_at: 'x', freshness: 'fresh', metrics: [{ key: 'users', used: null, limit: 5, unit: 'users', reason: null }] }).success).toBe(false)

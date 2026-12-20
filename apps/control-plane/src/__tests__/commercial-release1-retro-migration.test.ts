@@ -3,13 +3,15 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { migrate } from '../db.js'
-import { url } from './commercial-helpers.js'
+import { migrateThrough, url } from './commercial-helpers.js'
 import { MAIN_SCHEMA_FIXTURES } from './fixtures/main-schema/index.js'
 
 const suite = url ? describe : describe.skip
 
 const SRC = new URL('../migrations/', import.meta.url)
 const FIXTURES = new URL('./fixtures/main-schema/', import.meta.url)
+/** The last schema that has plans to read; the next one drops them. */
+const LAST_WITH_PLANS = 100
 /** The versions migrate() applies before schema_033. */
 const BEFORE_033 = [1, ...Array.from({ length: 31 }, (_, i) => i + 2)].filter(v => v <= 32)
 const fileFor = (version: number) => `schema_${String(version).padStart(3, '0')}.sql`
@@ -71,9 +73,8 @@ suite('schema_033 carries a database that ran origin/main\'s schema_001..032', (
     const before = await buildOldThenMigrate()
     // The blocker: this used to be a foreign-key violation on plan_revisions.policy_revision_id, rolling the whole
     // migration back so the control plane never booted on the database it was written for.
-    const migrated = await migrate(pool)
-    expect(migrated.before).toBe(32)  // the versions above, and nothing of this branch
-    expect(migrated.after).toBeGreaterThan(32)
+    expect((await pool.query('SELECT max(version) AS v FROM schema_migrations')).rows[0].v).toBe(32)  // the versions above, and nothing of this branch
+    await migrateThrough(pool, LAST_WITH_PLANS)
     const live = (await pool.query("SELECT * FROM plan_revisions WHERE plan_id='00000000-0000-4000-8000-0000000000b1' AND status='published' AND available")).rows
     expect(live).toHaveLength(1)
     expect(live[0].included_storage_mb).toBe(20480)
@@ -90,8 +91,9 @@ suite('schema_033 carries a database that ran origin/main\'s schema_001..032', (
     // schema_035 then supersedes that revision once more for the 70/700 extra-branch price (owner decision 2026-11-08).
     expect(live[0].extra_branch_prices[0].amount.minor).toBe(7000)
     // And the migration is idempotent: a second run changes nothing.
-    await migrate(pool)
+    await migrateThrough(pool, LAST_WITH_PLANS)
     expect((await pool.query("SELECT count(*)::int AS n FROM plan_revisions WHERE plan_id='00000000-0000-4000-8000-0000000000b1'")).rows[0].n).toBe(3)
+    expect((await migrate(pool)).after).toBeGreaterThan(LAST_WITH_PLANS)
   })
 
   it('gives the superseding revision the optional-bundle references of the revision it replaces', async () => {
@@ -133,7 +135,7 @@ suite('schema_033 carries a database that ran origin/main\'s schema_001..032', (
         FROM plan_revisions WHERE plan_id='00000000-0000-4000-8000-0000000000b1' AND status='published'`, [JSON.stringify([bundleId])])
     })
     await pool.query("INSERT INTO revision_references(revision_id,revision_kind,referenced_by_kind,referenced_by_id) VALUES($1::uuid,'bundle','plan',$2) ON CONFLICT DO NOTHING", [bundleId, 'old-plan'])
-    await migrate(pool)
+    await migrateThrough(pool, LAST_WITH_PLANS)
     const live = (await pool.query("SELECT id,optional_bundle_revision_ids FROM plan_revisions WHERE plan_id='00000000-0000-4000-8000-0000000000b1' AND status='published' AND available")).rows[0]
     expect(live.optional_bundle_revision_ids).toEqual([bundleId])
     // The superseding revision references the bundle it still offers (the pre-existing row keeps the `old-plan` owner).

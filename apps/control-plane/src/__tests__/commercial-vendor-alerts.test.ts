@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createHash, randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { setup, client, money, monthly, url } from './commercial-helpers.js'
+import type { Principal } from '@liwan/commercial-contracts'
+import { url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { migrate } from '../db.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { approveAgreement, createDraft, editDraft } from '../commercial/agreements.js'
 import { allAttentionItems } from '../commercial/attention.js'
 import { beat, recordAvailability } from '../service-health.js'
 import { backdateBeat } from './service-health-helpers.js'
@@ -12,22 +13,12 @@ import { ALERT_BURST_LIMIT, ALERT_MAX_ATTEMPTS, ALERT_REOPEN_HOURS, sendVendorAl
 
 const suite = url ? describe : describe.skip
 suite('live PostgreSQL owner alerts', () => {
-  const pool = new Pool({ connectionString: url, max: 6 }), api = client(pool)
-  const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
+  const pool = new Pool({ connectionString: url, max: 6 })
   const env = { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }
   const origin = 'https://admin.example.test'
-  let plan: any
+  let desk: DealDesk
 
-  beforeAll(async () => {
-    const { version } = await setup(pool)
-    await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Alert acceptance' })
-    const c = await api('POST', '/plans', { name: `Alert ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {},
-      included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
-      included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
-    const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Alert acceptance' })
-    const published = await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Alert acceptance' }); plan = published.body
-  })
+  beforeAll(async () => { desk = await dealDesk(pool) })
   beforeEach(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await pool.query('TRUNCATE audit_events') })
   afterAll(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await pool.end() })
 
@@ -49,11 +40,9 @@ suite('live PostgreSQL owner alerts', () => {
     return { customer, subscription }
   }
   async function unpaid() {
-    const customer = randomUUID(), tenant = randomUUID()
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
-    await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Transfer customer', tenant, 'Manager', `${customer}@example.test`])
-    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
+    const { id: customer } = await desk.customer()
+    await pool.query("UPDATE customers SET name='Transfer customer' WHERE id=$1", [customer])
+    const { order } = await desk.sell(customer, { recurring_minor: 10000 })
     const invoice = (await pool.query("SELECT * FROM invoices WHERE order_id=$1 AND status='issued'", [order.id])).rows[0]
     return { customer, order, invoice, subscription: order.subscription_id as string }
   }
@@ -113,6 +102,34 @@ suite('live PostgreSQL owner alerts', () => {
     const count = (await alerts()).length
     await run(ch)
     expect((await alerts()).length).toBe(count)
+  })
+
+  it('says how much of a payment the provider gave back, not what the invoice asked for', async () => {
+    const t = await unpaid()
+    await desk.pay(t.order.id)
+    await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
+      VALUES($1,$2,$3,'credit_note','Part returned',2500,'SAR',2,'pending','system','system','provider_refund')`, [randomUUID(), t.invoice.id, t.customer])
+    const ch = channels(); await run(ch)
+    const [alert] = (await alerts()).filter(r => r.dedupe_key.startsWith('attention:refund_partial:'))
+    expect(alert.payload.lines).toContain('المبلغ: 25.00 SAR')
+    expect(alert.payload.lines.join()).not.toContain('100.00')
+  })
+  it('alerts again when an approved draft is edited so that it needs approval again, and once only', async () => {
+    const { id } = await desk.customer(), by = { account: desk.seller, principal: { actor_id: 'account:7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: [] } as Principal }
+    await pool.query('DELETE FROM guide_prices') // without them every price needs the owner
+    let draft = await createDraft(pool, { customer_id: id, terms: desk.terms() }, by)
+    const asked = async () => { await run(channels()); return (await alerts()).filter(r => r.dedupe_key.startsWith('attention:agreement_approval:')).length }
+    const edit = async (recurring_minor: number) => { draft = await editDraft(pool, draft.id, { edit_revision: draft.edit_revision, terms: desk.terms({ recurring_minor }) }) }
+    expect(await asked()).toBe(1)
+    await edit(40000)
+    expect(await asked()).toBe(1)
+    await new Promise(resolve => setTimeout(resolve, 1100)) // the list dates an item to the second
+    await approveAgreement(pool, draft.id, { edit_revision: draft.edit_revision, digest: draft.digest, reason: 'Agreed' }, by)
+    expect(await asked()).toBe(1)
+    await edit(30000)
+    expect([await asked(), await asked()]).toEqual([2, 2])
+    await edit(20000)
+    expect(await asked()).toBe(2)
   })
 
   it('sends no alert for a service that is down: the host timer is the one sender, and the attention item stays', async () => {

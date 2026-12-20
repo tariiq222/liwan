@@ -45,7 +45,7 @@ export function assertQuantities(quantities: { users: number; storage_mb: number
 
 /**
  * What an entitlement is compiled from: the release, the applications the customer owns, what they chose and the
- * limits set explicitly. It knows nothing of how those were agreed (plans, bundles or customer terms): whoever
+ * limits set explicitly. It knows nothing of how those were agreed: whoever
  * agreed them reduces them to this. Error fields keep the names callers already surface (`selections`, `quantities`).
  */
 export type EntitlementInput = {

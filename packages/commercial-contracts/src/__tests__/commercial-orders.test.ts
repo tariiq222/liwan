@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acceptQuoteRequestSchema, initialOrderStates, nextOrderState, orderSchema, paymentStateSchema, type EffectReceipt, type OrderStateInput } from '../commercial/index.js'
+import { initialOrderStates, nextOrderState, orderSchema, paymentStateSchema, type EffectReceipt, type OrderStateInput } from '../commercial/index.js'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
@@ -12,11 +12,6 @@ describe('order schema', () => {
       payment_state: 'awaiting_payment', fulfillment_state: 'not_started', effective_at: null, idempotency_key: 'k', request_digest: 'd', due_now: sar(100), created_at: 'x' }
     expect(orderSchema.parse(o)).toEqual(o)
     expect(() => orderSchema.parse({ ...o, extra: 1 })).toThrow()
-  })
-  it('accept request requires uuid key and no prices', () => {
-    expect(acceptQuoteRequestSchema.safeParse({ quote_id: 'q', expected_subscription_revision: 7, idempotency_key: id(2) }).success).toBe(true)
-    expect(acceptQuoteRequestSchema.safeParse({ quote_id: 'q', expected_subscription_revision: 7, idempotency_key: 'nope' }).success).toBe(false)
-    expect(acceptQuoteRequestSchema.safeParse({ quote_id: 'q', expected_subscription_revision: 7, idempotency_key: id(2), total: 1 }).success).toBe(false)
   })
 })
 

@@ -58,19 +58,21 @@ suite('vendor customer listing and cancellation HTTP boundary', () => {
   it('requires vendor read before listing customers', async () => {
     await expect(call('GET', '/customers', undefined, [])).rejects.toMatchObject({ status: 403 })
   })
-  it('refuses plan-based tenant creation without vendor.tenants.manage (403, nothing written)', async () => {
+  it('refuses to create a tenant, or sell the deal that makes one, without vendor.tenants.manage (403, nothing written)', async () => {
     const name = `${prefix} forbidden ${randomUUID()}`
     await expect(call('POST', '/customers', { name, admin_name: 'Admin', admin_login: 'admin@example.test' }, ['vendor.read', 'vendor.subscriptions.manage'])).rejects.toMatchObject({ status: 403, code: 'forbidden' })
     expect((await pool.query('SELECT count(*)::int AS n FROM customers WHERE name=$1', [name])).rows[0].n).toBe(0)
-    // A first order for a customer that has no tenant provisions one on fulfilment.
-    const customer = randomUUID(), quote = randomUUID()
+    // The first deal of a customer that has no tenant provisions one on fulfilment.
+    const customer = randomUUID()
     await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, name])
-    await pool.query("INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,'{}','test',now()+interval '1 hour')", [quote, customer])
-    await expect(call('POST', '/orders', { quote_id: quote, expected_subscription_revision: 0, idempotency_key: randomUUID() }, ['vendor.read', 'vendor.subscriptions.manage'])).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    const terms = { catalog_release_id: randomUUID(), apps: ['crm'], users: 3, storage_mb: 10240, extra_branches: 0, ai_allowance_units: null, trial_days: 0, cadence: { unit: 'month', count: 1 },
+      term_months: 12, end_date: null, recurring_minor: 50000, setup_fee_minor: 0, currency: 'SAR', exponent: 2, starts: 'now' }
+    await expect(call('POST', '/agreements', { customer_id: customer, terms }, ['vendor.read', 'vendor.subscriptions.manage'])).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    expect((await pool.query('SELECT count(*)::int AS n FROM agreements WHERE customer_id=$1', [customer])).rows[0].n).toBe(0)
     expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE customer_id=$1', [customer])).rows[0].n).toBe(0)
     expect((await pool.query('SELECT count(*)::int AS n FROM subscriptions WHERE customer_id=$1', [customer])).rows[0].n).toBe(0)
   })
-  it('makes plan-based tenant (customer) creation idempotent per request id', async () => {
+  it('makes customer creation idempotent per request id', async () => {
     const manage = ['vendor.tenants.manage', 'vendor.subscriptions.manage']
     const request_id = randomUUID(), name = `${prefix} idem ${request_id}`
     const body = { name, admin_name: 'Admin', admin_login: 'idem@example.test', request_id }
@@ -109,7 +111,7 @@ suite('vendor customer listing and cancellation HTTP boundary', () => {
       const customer = randomUUID(), sub = randomUUID(), revision = randomUUID(), quote = randomUUID()
       await pool.query('INSERT INTO customers(id,name,commercial_setup_required) VALUES($1,$2,$3)', [customer, label, setupRequired])
       await pool.query('INSERT INTO subscriptions(id,customer_id,state) VALUES($1,$2,$3)', [sub, customer, state])
-      const snapshot = { customer_id: customer, tenant_id: customer, plan_revision_id: randomUUID(), bundle_revision_ids: [], terms_revision_id: null, policy_revision_id: randomUUID(), cadence: { unit: 'month', count: 1 }, term_start: '2026-01-01', term_end: '2027-01-01', period_start: '2026-01-01', period_end: '2026-02-01', included_extra_branches: 0, extra_branch_count: 0, entitlement: { catalog_release_id: randomUUID(), modules: [], features: {}, compiler_version: 'test', digest: 'a'.repeat(64) } }
+      const snapshot = { customer_id: customer, tenant_id: customer, cadence: { unit: 'month', count: 1 }, term_start: '2026-01-01', term_end: '2027-01-01', period_start: '2026-01-01', period_end: '2026-02-01', included_extra_branches: 0, extra_branch_count: 0, entitlement: { catalog_release_id: randomUUID(), modules: [], features: {}, compiler_version: 'test', digest: 'a'.repeat(64) } }
       await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, sub, snapshot, await seedCharge(pool, sub, quote), await seedAgreement(pool, sub)])
       if (applied) await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=1 WHERE id=$1', [sub, revision])
       if (payment) await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,cancelled,idempotency_key,request_digest,due_now_minor,currency,exponent)

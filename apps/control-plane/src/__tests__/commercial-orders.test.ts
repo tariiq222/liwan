@@ -1,45 +1,43 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { seedBranches, url, setup, client, money, monthly } from './commercial-helpers.js'
+import type { AgreementTerms } from '@liwan/commercial-contracts'
+import { seedBranches, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
+import { approveAgreement, createDraft, issueAgreement } from '../commercial/agreements.js'
 import { cancelOrder } from '../commercial/orders.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
 import { getSubscription } from '../commercial/subscriptions.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { createCustomerTerms } from '../commercial/customer-terms.js'
 import { routesB } from '../commercial/routes-b.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { applyReceipt } from '../commercial/fulfillment.js'
 import { listBranches } from '../commercial/branches.js'
-import { applyDunning } from '../commercial/renewals.js'
+import { applyDunning, generateRenewals } from '../commercial/renewals.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 const suite = url ? describe : describe.skip
 suite('commercial B1 atomic orders', () => {
   const pool = new Pool({ connectionString: url, max: 8 })
-  const api = client(pool)
-  let plan: any
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage','vendor.pricing.manage'] }
-  const request = () => ({ kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 })
+  let desk: DealDesk
   async function customer() { const id = randomUUID(); await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [id, 'B1 customer', 'Manager', 'b1@example.test']); return id }
-  const accept = (q: any, key = randomUUID()) => ({ quote_id: q.id, expected_subscription_revision: q.expected_subscription_revision, idempotency_key: key })
-  beforeAll(async () => {
-    const { version } = await setup(pool, { grace_days: 0 })
-    await api('POST','/catalog/releases',{catalog_version: version,reason:'B1 acceptance'})
-    const c = await api('POST','/plans',{name:`B1 ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(10000)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0})
-    const v = await api('POST',`/plans/${c.body.id}/validate`,{edit_revision:1,reason:'B1 acceptance'})
-    plan = (await api('POST',`/plans/${c.body.id}/publish`,{edit_revision:v.body.edit_revision,reason:'B1 acceptance'})).body
-  })
+  const sell = (id: string, over: Partial<AgreementTerms> = {}) => desk.sell(id, { recurring_minor: 10000, ...over })
+  beforeAll(async () => { desk = await dealDesk(pool, { grace_days: 0 }) })
   afterAll(async () => pool.end())
-  it('two independent PostgreSQL clients accepting revision zero reserve exactly one order', async () => {
+  /** A draft the owner approved, ready to issue; issuing is the one call that places an order. */
+  async function approved(id: string) {
+    const by = { account: desk.seller, principal: vendor }
+    const draft = await createDraft(pool, { customer_id: id, terms: desk.terms({ recurring_minor: 10000 }) }, by)
+    return approveAgreement(pool, draft.id, { edit_revision: draft.edit_revision, digest: draft.digest, reason: 'B1 acceptance' }, by)
+  }
+  const issue = (db: Pool, draft: { id: string; edit_revision: number }, key: string = randomUUID()) => issueAgreement(db, draft.id, { edit_revision: draft.edit_revision, idempotency_key: key }, vendor)
+  it('two independent PostgreSQL clients issuing one draft reserve exactly one order', async () => {
     const id = await customer()
-    const a = await createQuoteForCustomer(pool,{customer_id:id,request:request()})
-    const b = await createQuoteForCustomer(pool,{customer_id:id,request:request()})
+    const draft = await approved(id)
     const other = new Pool({ connectionString: url, max: 1 })
     try {
-      const results = await Promise.allSettled([acceptQuote(pool,accept(a),vendor),acceptQuote(other,accept(b),vendor)])
+      const results = await Promise.allSettled([issue(pool, draft), issue(other, draft)])
       expect(results.filter(r => r.status==='fulfilled')).toHaveLength(1)
-      expect((results.find(r => r.status==='rejected') as PromiseRejectedResult).reason).toMatchObject({status:409,code:'revision_conflict'})
+      expect((results.find(r => r.status==='rejected') as PromiseRejectedResult).reason).toMatchObject({status:409,code:'agreement_not_draft'})
       expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE customer_id=$1',[id])).rows[0].n).toBe(1)
       const view = await getSubscription(pool,id)
       expect(view).toMatchObject({applied:null,revision:1,pending_order:{due_now:{minor:10000},payment_state:'awaiting_payment'}})
@@ -47,18 +45,17 @@ suite('commercial B1 atomic orders', () => {
     } finally { await other.end() }
   })
   it('replays an identical key, rejects changed digest, and does not duplicate invoices', async () => {
-    const id=await customer(), q=await createQuoteForCustomer(pool,{customer_id:id,request:request()}), input=accept(q)
-    const first=await acceptQuote(pool,input,vendor), second=await acceptQuote(pool,input,vendor)
-    expect(second).toEqual({order:first.order,replay:true})
-    await expect(acceptQuote(pool,{...input,expected_subscription_revision:1},vendor)).rejects.toMatchObject({status:409,code:'idempotency_conflict'})
-    expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE order_id=$1',[first.order.id])).rows[0].n).toBe(1)
+    const draft=await approved(await customer()), key=randomUUID()
+    const first=await issue(pool,draft,key), second=await issue(pool,draft,key)
+    expect(second).toEqual({...first,replay:true})
+    await expect(issue(pool,{...draft,edit_revision:draft.edit_revision+1},key)).rejects.toMatchObject({status:409,code:'idempotency_conflict'})
+    expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE order_id=$1',[first.order!.id])).rows[0].n).toBe(1)
   })
   it('a declined payment leaves the order payable: a new attempt can be opened and paid, and a refund of the first attempt is not a decline', async () => {
     const id = await customer(), tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Declined payment','saas','dedicated_managed',$2,true)", [tenant, `declined-${tenant}`])
     await pool.query('UPDATE customers SET tenant_id=$2 WHERE id=$1', [id, tenant])
-    const quote = await createQuoteForCustomer(pool, { customer_id:id, request:request() })
-    const { order } = await acceptQuote(pool, accept(quote), vendor)
+    const { order } = await sell(id)
     const adapter = new SimulatorAdapter(), origin = fixedReturnOrigin('https://liwan.test')
     const declined = await createPaymentAttempt(pool, { order_id:order.id, customer_id:id, adapter, returnOrigin:origin })
     adapter.settle(declined.provider_ref, 'failed')
@@ -75,19 +72,18 @@ suite('commercial B1 atomic orders', () => {
     expect((await state()).payment_state).toBe('paid')
     expect((await pool.query('SELECT status FROM payment_attempts WHERE id=$1', [second.id])).rows[0].status).toBe('succeeded')
   })
-  it.each(['pending', 'failed'] as const)('keeps a %s hosted payment authoritative when a fresh quote precedes its late success', async initialPayment => {
+  it.each(['pending', 'failed'] as const)('keeps a %s hosted payment authoritative when another deal is tried before its late success', async initialPayment => {
     const id = await customer(), tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Pending payment','saas','dedicated_managed',$2,true)", [tenant, `pending-${tenant}`])
     await pool.query('UPDATE customers SET tenant_id=$2 WHERE id=$1', [id, tenant])
-    const firstQuote = await createQuoteForCustomer(pool, { customer_id:id, request:request() })
-    const input = accept(firstQuote), first = await acceptQuote(pool, input, vendor)
+    const draft = await approved(id), key = randomUUID(), { order } = await issue(pool, draft, key), first = { order: order! }
     const adapter = new SimulatorAdapter()
     const attempt = await createPaymentAttempt(pool, { order_id:first.order.id, customer_id:id, adapter, returnOrigin: fixedReturnOrigin('https://liwan.test') })
     if (initialPayment === 'failed') {
       adapter.settle(attempt.provider_ref, 'failed')
       expect(await handleProviderEvent(pool, {provider:'simulator',adapter,rawBody:adapter.webhookBody(attempt.provider_ref),headers:{}})).toEqual({status:200,outcome:'accepted'})
       // A decline closes the attempt and leaves the order payable; it can still settle later, so until the order is
-      // explicitly cancelled accepting a replacement must stay blocked.
+      // explicitly cancelled selling a replacement must stay blocked.
       expect((await pool.query('SELECT payment_state FROM orders WHERE id=$1', [first.order.id])).rows[0].payment_state).toBe('awaiting_payment')
       expect((await pool.query('SELECT status FROM payment_attempts WHERE order_id=$1', [first.order.id])).rows[0].status).toBe('failed')
     }
@@ -95,14 +91,12 @@ suite('commercial B1 atomic orders', () => {
       (SELECT count(*) FROM invoices WHERE order_id=$1) AS invoices,
       (SELECT count(*) FROM audit_events WHERE subject=$1::text) AS audits,
       (SELECT count(*) FROM commercial_outbox WHERE aggregate_id=$1::text) AS outbox`, [first.order.id])).rows[0]
-    const secondQuote = await createQuoteForCustomer(pool, { customer_id:id, request:request() })
-    expect(secondQuote.expected_subscription_revision).toBe(1)
-    await expect(acceptQuote(pool, accept(secondQuote), vendor)).rejects.toMatchObject({ status:409, code:'subscription_change_pending' })
+    await expect(sell(id)).rejects.toMatchObject({ status:409, code:'agreement_open' })
     expect((await pool.query(`SELECT
       (SELECT count(*) FROM invoices WHERE order_id=$1) AS invoices,
       (SELECT count(*) FROM audit_events WHERE subject=$1::text) AS audits,
       (SELECT count(*) FROM commercial_outbox WHERE aggregate_id=$1::text) AS outbox`, [first.order.id])).rows[0]).toEqual(beforeReject)
-    expect(await acceptQuote(pool, input, vendor)).toEqual({ order:first.order, replay:true })
+    expect(await issue(pool, draft, key)).toMatchObject({ order:first.order, replay:true })
     expect(await getSubscription(pool, id)).toMatchObject({ revision:1, target:{id:first.order.target_revision_id}, pending_order:{id:first.order.id} })
     expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE customer_id=$1', [id])).rows[0].n).toBe(1)
     expect((await pool.query('SELECT count(*)::int AS n FROM subscription_revisions WHERE subscription_id=$1', [first.order.subscription_id])).rows[0].n).toBe(1)
@@ -112,61 +106,54 @@ suite('commercial B1 atomic orders', () => {
     expect(await handleProviderEvent(pool, { provider:'simulator', adapter, rawBody, headers:{} })).toEqual({ status:200, outcome:'accepted' })
     expect(await handleProviderEvent(pool, { provider:'simulator', adapter, rawBody, headers:{} })).toEqual({ status:200, outcome:'duplicate' })
     expect((await pool.query('SELECT payment_state,fulfillment_state FROM orders WHERE id=$1', [first.order.id])).rows[0]).toEqual({payment_state:'paid',fulfillment_state:'queued'})
-    const paidQuote = await createQuoteForCustomer(pool, { customer_id:id, request:request() })
-    await expect(acceptQuote(pool, accept(paidQuote), vendor)).rejects.toMatchObject({code:'subscription_change_pending'})
+    await expect(sell(id)).rejects.toMatchObject({code:'agreement_open'})
     // Controlled observed receipt boundary; this test runs no physical Odoo adapter.
     await pool.query('INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$3)', [randomUUID(), first.order.id, randomUUID()])
-    const receipt = { order_id:first.order.id, tenant_id:tenant, target_revision_id:first.order.target_revision_id, observed_entitlement_digest:firstQuote.entitlement_digest, observed_at:new Date().toISOString(), branch_bindings:[], root_company_id:1 }
+    const receipt = { order_id:first.order.id, tenant_id:tenant, target_revision_id:first.order.target_revision_id, observed_entitlement_digest:(await desk.row('SELECT snapshot FROM subscription_revisions WHERE id=$1', first.order.target_revision_id)).snapshot.entitlement.digest, observed_at:new Date().toISOString(), branch_bindings:[], root_company_id:1 }
     expect(await applyReceipt(pool, { order_id:first.order.id, receipt })).toEqual({ applied:true, replay:false })
     expect(await applyReceipt(pool, { order_id:first.order.id, receipt })).toEqual({ applied:true, replay:true })
     expect(await getSubscription(pool, id)).toMatchObject({ applied:{id:first.order.target_revision_id}, target:null, pending_order:null })
     expect((await pool.query('SELECT status FROM invoices WHERE order_id=$1', [first.order.id])).rows).toEqual([{status:'paid'}])
     expect((await pool.query("SELECT count(*)::int AS n FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [first.order.id])).rows[0].n).toBe(1)
-    const afterApplied = await createQuoteForCustomer(pool, { customer_id:id, request:{...request(),kind:'change'} })
-    expect((await acceptQuote(pool, accept(afterApplied), vendor)).replay).toBe(false)
+    expect((await desk.sell(id, { recurring_minor: 20000 })).order.kind).toBe('change')
   })
-  it('refuses a fresh quote while an unresolved prior order has no subscription target', async () => {
-    const id = await customer(), quote = await createQuoteForCustomer(pool, {customer_id:id,request:request()})
-    const first = await acceptQuote(pool, accept(quote), vendor)
-    // Renewals can remain pending without reserving a distinct subscription target.
-    await pool.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1', [first.order.subscription_id])
-    const fresh = await createQuoteForCustomer(pool, {customer_id:id,request:request()})
-    await expect(acceptQuote(pool, accept(fresh), vendor)).rejects.toMatchObject({status:409,code:'subscription_change_pending'})
+  it('refuses a change while an unpaid renewal has no subscription target', async () => {
+    const id = await customer(), { order } = await sell(id)
+    await desk.settle(order.id)
+    const { id: subscription, renewal_on } = await desk.row('SELECT id,renewal_at::text AS renewal_on FROM subscriptions WHERE customer_id=$1', id), now = new Date(`${renewal_on}T09:00:00Z`)
+    await generateRenewals(pool, { now, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: subscription })
+    expect(await getSubscription(pool, id)).toMatchObject({ target: null, pending_order: { kind: 'renewal' } })
+    await expect(desk.sell(id, { recurring_minor: 20000 }, { now })).rejects.toMatchObject({status:409,code:'subscription_change_pending'})
   })
-  it('allows a new acceptance after explicit cancellation releases the previous target', async () => {
-    const id = await customer(), quote = await createQuoteForCustomer(pool, {customer_id:id,request:request()})
-    const first = await acceptQuote(pool, accept(quote), vendor)
+  it('allows a new deal after explicit cancellation releases the previous target', async () => {
+    const id = await customer(), first = await sell(id)
     const pathname = `/v1/commercial/orders/${first.order.id}/cancel`
     const response = await routesB(pool, { method:'POST',pathname,raw:JSON.stringify({reason:'Customer changed selection'}),issuer:'commercial-test',actor:7,capabilities:vendor.capabilities,stepUpFresh:true }, new URL(pathname, 'http://localhost'))
     expect(response).toMatchObject({status:200,data:{id:first.order.id}})
     const view = await getSubscription(pool, id)
     expect(view).toMatchObject({applied:null,target:null,pending_order:null,revision:2})
-    const fresh = await createQuoteForCustomer(pool, {customer_id:id,request:{...request(),subscription_id:view.id,expected_subscription_revision:view.revision}})
-    expect((await acceptQuote(pool, accept(fresh), vendor)).replay).toBe(false)
+    expect((await sell(id)).order.kind).toBe('new')
   })
   it('shows a never-applied subscription as order_cancelled once its only order is cancelled', async () => {
-    const id = await customer(), quote = await createQuoteForCustomer(pool, {customer_id:id,request:request()})
-    const first = await acceptQuote(pool, accept(quote), vendor)
+    const id = await customer(), first = await sell(id)
     expect(await getSubscription(pool, id)).toMatchObject({order_cancelled:false,pending_order:{id:first.order.id}})
     await cancelOrder(pool, {order_id:first.order.id,principal:vendor,reason:'Customer changed selection'})
     expect(await getSubscription(pool, id)).toMatchObject({order_cancelled:true,pending_order:null,applied:null})
   })
   it.each([[{}], [{reason:'ab'}], [{reason:'  '}]])('answers 422 reason_required for a missing or short cancellation reason %j', async body => {
-    const id = await customer(), quote = await createQuoteForCustomer(pool, {customer_id:id,request:request()})
-    const first = await acceptQuote(pool, accept(quote), vendor)
+    const id = await customer(), first = await sell(id)
     const pathname = `/v1/commercial/orders/${first.order.id}/cancel`
     await expect(routesB(pool, { method:'POST',pathname,raw:JSON.stringify(body),issuer:'commercial-test',actor:7,capabilities:vendor.capabilities,stepUpFresh:true }, new URL(pathname, 'http://localhost')))
       .rejects.toMatchObject({status:422,code:'reason_required'})
   })
   it('releases only the pending extra branches of a canceled order', async () => {
-    const id = await customer(), req = { ...request(), requested_extra_branches: 2 }
-    const first = await acceptQuote(pool, accept(await createQuoteForCustomer(pool, {customer_id:id,request:req})), vendor)
-    await seedBranches(pool, first.order.subscription_id, { count: 2, free: 1, order: first.order.id })
+    const first = await sell(await customer(), { extra_branches: 2 })
+    await seedBranches(pool, first.order.subscription_id, { count: 2, free: 0, order: first.order.id })
     const hq = randomUUID(), active = randomUUID()
     // Unrelated applied resources must survive even if an inconsistent legacy row
     // associates them with this order. Only unfulfilled extra reservations release.
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,name,kind,billing,state,order_id) VALUES($1,$3,'HQ','hq','included','active',$4),($2,$3,'Existing archived','extra','paid','archived',$4)", [hq, active, first.order.subscription_id, first.order.id])
-    expect(await listBranches(pool, first.order.subscription_id)).toMatchObject({free_extra_used:1,paid:1})
+    expect(await listBranches(pool, first.order.subscription_id)).toMatchObject({free_extra_used:0,paid:2})
     await cancelOrder(pool, {order_id:first.order.id,principal:vendor,reason:'Choose another initial plan'})
     const old = await pool.query('SELECT id,state,archived_at FROM commercial_branches WHERE order_id=$1 ORDER BY name', [first.order.id])
     expect(old.rows.filter(r => ![hq, active].includes(r.id))).toHaveLength(2)
@@ -175,81 +162,27 @@ suite('commercial B1 atomic orders', () => {
     expect(old.rows.find(r => r.id === active)?.archived_at).toBeNull()
     expect(await listBranches(pool, first.order.subscription_id)).toMatchObject({free_extra_used:0,paid:0})
   })
-  it('persists the full-cycle price baseline for a replacement initial order', async () => {
-    const id = await customer(), first = await acceptQuote(pool, accept(await createQuoteForCustomer(pool, {customer_id:id,request:request()})), vendor)
+  it('keeps the full-cycle amount of the deal that replaces a cancelled one', async () => {
+    const id = await customer(), first = await sell(id)
     await cancelOrder(pool, {order_id:first.order.id,principal:vendor,reason:'Choose another initial plan'})
-    const view = await getSubscription(pool, id)
-    const fresh = await createQuoteForCustomer(pool, {customer_id:id,request:{...request(),requested_extra_branches:2,subscription_id:view.id,expected_subscription_revision:view.revision}})
-    const replacement = await acceptQuote(pool, accept(fresh), vendor)
+    const replacement = await sell(id, { recurring_minor: 15000, extra_branches: 2 })
     const snapshot = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [replacement.order.target_revision_id])).rows[0].snapshot
-    expect(snapshot.pricing).toMatchObject({base_minor:10000,branch_unit_minor:5000,paid_extra_branches:1})
+    expect(snapshot).toMatchObject({recurring_minor:15000,extra_branch_count:2})
   })
   it('voids the canceled purchase invoice without changing its immutable contents or collecting it later', async () => {
-    const id = await customer(), first = await acceptQuote(pool, accept(await createQuoteForCustomer(pool, {customer_id:id,request:request()})), vendor)
+    const id = await customer(), first = await sell(id)
     const before = (await pool.query('SELECT * FROM invoices WHERE order_id=$1', [first.order.id])).rows[0]
     const lines = (await pool.query('SELECT * FROM invoice_lines WHERE invoice_id=$1 ORDER BY position', [before.id])).rows
     await cancelOrder(pool, {order_id:first.order.id,principal:vendor,reason:'Choose another initial plan'})
     expect((await pool.query('SELECT * FROM invoices WHERE id=$1', [before.id])).rows[0]).toEqual({...before,status:'void'})
     expect((await pool.query('SELECT * FROM invoice_lines WHERE invoice_id=$1 ORDER BY position', [before.id])).rows).toEqual(lines)
-    const replacement = await acceptQuote(pool, accept(await createQuoteForCustomer(pool, {customer_id:id,request:request()})), vendor)
+    const replacement = await sell(id)
     // Controlled SQL receipt boundary; this runs no provider or physical Odoo adapter.
     await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [replacement.order.id])
     await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [replacement.order.id])
     await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',revision=revision+1 WHERE id=$1", [replacement.order.subscription_id])
     await applyDunning(pool, {now:new Date(Date.now()+3*86400000)})
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1', [replacement.order.subscription_id])).rows[0].state).toBe('active')
-  })
-  it('rejects expired quotes and a customer who accepts one', async () => {
-    const id=await customer()
-    const q=await createQuoteForCustomer(pool,{customer_id:id,request:request()},new Date(Date.now()-60*60*1000))
-    await expect(acceptQuote(pool,accept(q),vendor)).rejects.toMatchObject({status:422,code:'quote_expired'})
-    await expect(acceptQuote(pool,accept(q),{...vendor,kind:'customer',customer_id:id,capabilities:['subscription.manage']})).rejects.toMatchObject({status:403})
-  })
-  it('draft terms produce an ephemeral preview that cannot be accepted', async () => {
-    const id=await customer(), pathname='/v1/commercial/customer-quotes'
-    const input={method:'POST',pathname,search:'',issuer:'commercial-test',actor:7,capabilities:vendor.capabilities,stepUpFresh:true}
-    const result=await routesB(pool,{...input,raw:JSON.stringify({...request(),customer_id:id,terms:{base_price:{cadence:monthly,amount:money(2000)}}})},new URL(pathname,'http://localhost'))
-    expect(result).toMatchObject({status:200,data:{preview:true,due_now:{minor:2000}}})
-    const preview=result!.data as any
-    expect((await pool.query('SELECT id FROM commercial_quotes WHERE id=$1',[preview.id])).rowCount).toBe(0)
-    expect((await pool.query('SELECT id FROM customer_terms_revisions WHERE customer_id=$1',[id])).rowCount).toBe(0)
-    await expect(acceptQuote(pool,accept(preview),vendor)).rejects.toMatchObject({status:404})
-    const persisted=await routesB(pool,{...input,raw:JSON.stringify({...request(),customer_id:id})},new URL(pathname,'http://localhost'))
-    expect(persisted!.status).toBe(201)
-    expect((await pool.query('SELECT id FROM commercial_quotes WHERE id=$1',[(persisted!.data as any).id])).rowCount).toBe(1)
-  })
-  it('a preview without draft terms prices the applied terms, not the newest ones, and stores nothing', async () => {
-    const id=await customer(), pathname='/v1/commercial/customer-quotes'
-    await createCustomerTerms(pool,{customer_id:id,reason:'Negotiated customer pricing',base_price:{cadence:monthly,amount:money(2000)}},vendor)
-    const input={method:'POST',pathname,search:'',issuer:'commercial-test',actor:7,capabilities:vendor.capabilities,stepUpFresh:true}
-    const result=await routesB(pool,{...input,raw:JSON.stringify({...request(),customer_id:id,preview:true})},new URL(pathname,'http://localhost'))
-    // Nothing is applied yet, so no terms are in force: the newest saved terms (2000 due) are not the "before".
-    expect(result).toMatchObject({status:200,data:{preview:true,due_now:{minor:10000}}})
-    expect((await pool.query('SELECT id FROM commercial_quotes WHERE id=$1',[(result!.data as any).id])).rowCount).toBe(0)
-    expect((await pool.query('SELECT id FROM commercial_quotes WHERE customer_id=$1',[id])).rowCount).toBe(0)
-    // Once an order applied under those terms, a newer revision is the draft's business: the "before" still prices the applied ones.
-    const quote=await createQuoteForCustomer(pool,{customer_id:id,request:request()})
-    const {order}=await acceptQuote(pool,accept(quote),vendor)
-    await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',revision=revision+1 WHERE id=$1",[order.subscription_id])
-    await createCustomerTerms(pool,{customer_id:id,reason:'A newer negotiation',base_price:{cadence:monthly,amount:money(3000)}},vendor)
-    const sub=(await pool.query('SELECT revision FROM subscriptions WHERE id=$1',[order.subscription_id])).rows[0]
-    const change={...request(),kind:'change',customer_id:id,subscription_id:order.subscription_id,expected_subscription_revision:sub.revision,requested_extra_branches:1}
-    const stored=(await pool.query('SELECT count(*)::int AS n FROM commercial_quotes WHERE customer_id=$1',[id])).rows[0].n
-    const applied=await routesB(pool,{...input,raw:JSON.stringify({...change,preview:true})},new URL(pathname,'http://localhost'))
-    const newest=await routesB(pool,{...input,raw:JSON.stringify(change)},new URL(pathname,'http://localhost'))
-    expect(applied).toMatchObject({status:200,data:{preview:true}})
-    expect((applied!.data as any).terms_revision_id).toBe(quote.terms_revision_id)
-    expect(newest!.status).toBe(201)
-    expect((newest!.data as any).terms_revision_id).not.toBe(quote.terms_revision_id)
-    expect((await pool.query('SELECT count(*)::int AS n FROM commercial_quotes WHERE customer_id=$1',[id])).rows[0].n).toBe(stored+1)
-  })
-  it('customer terms only change that customer pricing and are immutable', async () => {
-    const a=await customer(),b=await customer()
-    const terms=await createCustomerTerms(pool,{customer_id:a,reason:'Negotiated customer pricing',base_price:{cadence:monthly,amount:money(2000)}},vendor)
-    const qa=await createQuoteForCustomer(pool,{customer_id:a,request:request()}), qb=await createQuoteForCustomer(pool,{customer_id:b,request:request()})
-    expect(qa.due_now.minor).toBe(2000); expect(qb.due_now.minor).toBe(10000)
-    await expect(createQuoteForCustomer(pool,{customer_id:b,request:{...request(),terms_revision_id:terms.id}})).rejects.toMatchObject({status:404})
-    await expect(pool.query("UPDATE customer_terms_revisions SET reason='Changed' WHERE id=$1",[terms.id])).rejects.toThrow('immutable')
   })
 })
 

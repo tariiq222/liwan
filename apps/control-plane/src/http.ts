@@ -7,7 +7,7 @@ import { routesB, paymentEventsHttp, RECEIPT_UPLOAD_PATH } from './commercial/ro
 import type { ReceiptFile } from './commercial/receipts.js'
 import { paymentAdapterFromEnv } from './commercial/payment-adapter.js'
 import { expectBeats, readHealth, recordAvailability } from './service-health.js'
-import { CommercialHttpError } from './commercial/lifecycle.js'
+import { CommercialHttpError } from './commercial/http-error.js'
 import { assertCatalogCompatible, CatalogGateError, catalogGatePayload } from './commercial/catalog-gate.js'
 import { invitationPublicHttp, invitationVendorHttp, verifiedAcceptTenant } from './commercial/invitation-http.js'
 import { FIND_WORKSPACE_BODY_LIMIT, FIND_WORKSPACE_PATH, workspaceLookupHandler } from './commercial/workspace-lookup-http.js'
@@ -789,14 +789,11 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       const failure = error instanceof UnsupportedRecoveryOperation || error instanceof UnsupportedAbandonOperation ? new ApiError(409, error.message, error.detail) : known ?? (error instanceof z.ZodError ? new ApiError(422,'invalid','Invalid request body',String(error.issues[0]?.path[0]??'body')) : error instanceof ApiError ? error : error instanceof RegistryError ? new ApiError(error.status, error.code, 'Registry operation rejected') : new ApiError(503, 'service_unavailable', 'Control service is unavailable'))
       if (error instanceof CatalogGateError) return respond(res, error.status, catalogGatePayload(error))
       if (error instanceof CommercialHttpError) {
-        const affectedCount = error.issues.find(i => i.affected_count !== undefined)?.affected_count
         return respond(res, error.status, {
           code: error.code,
           message: error.code,
           ...(error.field ? { field: error.field } : {}),
-          ...(error.issues.length ? { issues: error.issues } : {}),
           ...(Object.keys(error.detail).length ? { detail: error.detail } : {}),
-          ...(affectedCount !== undefined ? { affected_count: affectedCount } : {}),
         })
       }
       return respond(res, failure.status, { code: failure.code, message: failure.message, ...(failure.field ? { field: failure.field } : {}) })

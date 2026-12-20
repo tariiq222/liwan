@@ -2,10 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import type { Principal } from '@liwan/commercial-contracts'
-import { seedBranches, settleAgreement, setup, client, money, monthly, url } from './commercial-helpers.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { seedBranches, settleAgreement, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { customerHttp } from '../commercial/customer-http.js'
 import { applyReceipt, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { getSubscription } from '../commercial/subscriptions.js'
@@ -14,21 +12,10 @@ import { listBranches } from '../commercial/branches.js'
 const suite = url ? describe : describe.skip
 suite('restoring an archived branch is a free order of the tenant, end to end', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
-  const api = client(pool)
   const config = { installationId: 'restore-vendor', key: 'vendor-test-key-'.repeat(4), customerCommercialIssuer: 'restore-customer', customerCommercialServiceKey: 'customer-test-key-'.repeat(4) } as never
-  const vendor = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] } as unknown as Principal
-  let plan: { id: string }
+  let desk: DealDesk
 
-  beforeAll(async () => {
-    const { version } = await setup(pool, { grace_days: 2 })
-    await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Branch restore' })
-    const created = await api('POST', '/plans', { name: `Restore ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }],
-      platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }],
-      extra_branches_limit: 2, included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
-    const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason: 'Branch restore' })
-    plan = (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Branch restore' })).body
-  })
+  beforeAll(async () => { desk = await dealDesk(pool, { grace_days: 2 }) })
   afterAll(async () => { await pool.end() })
 
   /** A running customer with a tenant: HQ, one free and one paid extra branch, the paid one ('Branch 2') archived by the tenant itself. */
@@ -36,9 +23,8 @@ suite('restoring an archived branch is a free order of the tenant, end to end', 
     const tenant = randomUUID(), customer = randomUUID(), slug = `t${tenant.replaceAll('-', '')}`
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Restore','saas','dedicated_managed',$2,true)", [tenant, slug])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.restore.test`, `liwan_scratch_${tenant.replaceAll('-', '')}`])
-    await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3)', [customer, 'Restore customer', tenant])
-    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 2, requested_users: 1, requested_storage_mb: 0 } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
+    await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Restore customer', tenant, 'Manager', 'restore@example.test'])
+    const { order } = await desk.sell(customer, { recurring_minor: 10000, extra_branches: 2 })
     await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [order.id])
     await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [order.id])
     await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at='2026-12-01',revision=revision+1 WHERE id=$1", [order.subscription_id])

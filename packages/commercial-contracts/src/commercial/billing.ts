@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { moneySchema, revisionIdSchema } from './schemas.js'
+import { chargeLineKindSchema, moneySchema, revisionIdSchema } from './schemas.js'
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 /**
@@ -18,14 +18,14 @@ export const taxLabelSchema = z.union([z.null(), z.literal(TAX_LABELS.vat_exclus
 export const invoiceKindSchema = z.enum(['initial', 'change', 'renewal', 'adjustment'])
 export const invoiceStatusSchema = z.enum(['draft', 'issued', 'paid', 'void', 'credit_pending'])
 export const invoiceLineSchema = z.strictObject({
-  key: z.string(), kind: z.enum(['base', 'bundle', 'branch', 'users', 'storage', 'onboarding', 'ai_topup', 'discount', 'tax', 'adjustment']),
+  key: z.string(), kind: chargeLineKindSchema,
   timing: z.enum(['now', 'renewal']), description: z.string(), quantity: z.number().int().min(0),
   unit_amount: moneySchema, amount: moneySchema, period_start: isoDate, period_end: isoDate,
   source_revision_id: revisionIdSchema, free_quantity: z.number().int().min(0).optional(),
 })
 /**
  * Commercial invoice for the customer: Liwan's own billing document, never a tax document of the customer's business.
- * `tax_label` is null unless the invoice's pricing policy charges tax, and `official_tax_invoice` is always false:
+ * `tax_label` is null unless the invoice charges tax, and `official_tax_invoice` is always false:
  * no Liwan invoice is an official tax document (owner decision 2026-11-06). Issued invoices are immutable;
  * corrections use adjustments/credit notes.
  */

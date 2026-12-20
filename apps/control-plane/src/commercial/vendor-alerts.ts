@@ -153,7 +153,8 @@ async function attentionCandidates(pool: Pool): Promise<Candidate[]> {
   const items = (await allAttentionItems(pool)).filter(i => !ATTENTION_SKIPPED.includes(i.kind))
   const invoiceIds = [...new Set(items.map(i => i.invoice_id).filter((id): id is string => !!id))]
   const invoices = new Map<string, Record<string, unknown>>()
-  if (invoiceIds.length) for (const row of (await pool.query(`SELECT i.id,i.total_minor,i.currency,i.exponent,k.sender_reference FROM invoices i
+  if (invoiceIds.length) for (const row of (await pool.query(`SELECT i.id,i.total_minor,i.currency,i.exponent,k.sender_reference,
+      (SELECT sum(n.amount_minor) FROM invoice_adjustments n WHERE n.invoice_id=i.id AND n.kind='credit_note' AND n.cause='provider_refund' AND n.status='pending') AS returned_minor FROM invoices i
     LEFT JOIN bank_transfer_claims k ON k.invoice_id=i.id WHERE i.id=ANY($1::uuid[])`, [invoiceIds])).rows) invoices.set(row.id, row)
   return items.map((item): Candidate => {
     const invoice = item.invoice_id ? invoices.get(item.invoice_id) : undefined
@@ -166,7 +167,7 @@ async function attentionCandidates(pool: Pool): Promise<Candidate[]> {
       if (reference) lines.push(`مرجع المرسل المذكور: ${reference}`)
     } else if (detail) lines.push(`السبب: ${detail}`)
     const label = event === 'attention' ? ATTENTION_LABELS[item.kind as keyof typeof ATTENTION_LABELS] : undefined
-    return { key: attentionKey(item), event, customerId: item.customer_id, name: item.name, lines, amount: invoice ? money(invoice) : undefined,
+    return { key: attentionKey(item), event, customerId: item.customer_id, name: item.name, lines, amount: invoice ? money(item.kind === 'refund_partial' ? { ...invoice, total_minor: invoice.returned_minor } : invoice) : undefined,
       ...(label ? { title: `${EVENTS.attention.title}: ${label}` } : {}) }
   })
 }

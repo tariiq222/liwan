@@ -1,22 +1,23 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { url, monthly, money, seedAgreement, seedCharge } from './commercial-helpers.js'
-import { migrate } from '../db.js'
+import { url, seedAgreement, seedCharge } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { routesB } from '../commercial/routes-b.js'
 import { invitationVendorHttp } from '../commercial/invitation-http.js'
-import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { CommercialHttpError } from '../commercial/http-error.js'
 
 const CAPS = ['vendor.read', 'vendor.subscriptions.manage', 'vendor.pricing.manage', 'vendor.billing.manage', 'vendor.tenants.manage'] as any[]
 const suite = url ? describe : describe.skip
 suite('vendor routes refuse a workspace that is being deleted', () => {
   const pool = new Pool({ connectionString: url })
+  let desk: DealDesk
   async function call(method: string, path: string, body: unknown = {}) {
     const target = new URL(`/v1/commercial${path}`, 'http://liwan.test')
     const input = { method, pathname: target.pathname, raw: JSON.stringify(body), actor: 7, issuer: 'retiring-test', capabilities: CAPS, stepUpFresh: true }
     try {
       const r = path.endsWith('/invitations') ? await invitationVendorHttp(pool, input) : await routesB(pool, input, target)
-      return { status: r!.status, code: undefined as string | undefined }
+      return { status: r!.status, code: undefined as string | undefined, data: r!.data }
     } catch (e) {
       if (e instanceof CommercialHttpError) return { status: e.status, code: e.code }
       throw e
@@ -36,7 +37,8 @@ suite('vendor routes refuse a workspace that is being deleted', () => {
     if (state) await deletion(customer, state)
     return { customer, subscription, order }
   }
-  beforeAll(async () => { await migrate(pool) })
+  beforeAll(async () => { desk = await dealDesk(pool) })
+
   afterAll(async () => pool.end())
 
   const reason = 'Retiring workspace check'
@@ -47,9 +49,7 @@ suite('vendor routes refuse a workspace that is being deleted', () => {
     ['resume renewal', 'POST', `/subscriptions/${f.subscription}/resume-renewal`, { reason }],
     ['disable auto renew', 'POST', `/subscriptions/${f.subscription}/disable-auto-renew`, { reason }],
     ['extend trial', 'POST', `/trials/${f.subscription}/extend`, { days: 3, reason }],
-    ['start trial', 'POST', `/customers/${f.customer}/trial`, { kind: 'new', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 }],
-    ['custom terms', 'POST', '/customer-terms', { customer_id: f.customer, reason, base_price: { cadence: monthly, amount: money(100) } }],
-    ['customer quote', 'POST', '/customer-quotes', { customer_id: f.customer, kind: 'new', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 }],
+    ['agreement', 'POST', '/agreements', { customer_id: f.customer, terms: desk?.terms() }], // the names below are read before the desk opens
     ['invitation', 'POST', `/customers/${f.customer}/invitations`, {}],
   ] as const
   it.each(routes({ customer: '', subscription: '' }).map(r => r[0]))('%s answers 409 tenant_retiring for a deleting workspace', async name => {
@@ -59,19 +59,21 @@ suite('vendor routes refuse a workspace that is being deleted', () => {
   })
   it('an order and a payment attempt answer 409 tenant_retiring for a deleting workspace', async () => {
     const f = await fixture(null)
-    const quote = randomUUID(), revision = randomUUID()
-    await pool.query('INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,now()+interval \'1 hour\')', [quote, f.customer, '{}', 'd'.repeat(64)])
+    const charge = randomUUID(), revision = randomUUID()
     await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,1,$3,$4,$5)', [revision, f.subscription, '{}', await seedCharge(pool, f.subscription), await seedAgreement(pool, f.subscription)])
     // The order exists before the deletion starts; nothing may create or pay one afterwards.
     await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',now(),$6,$7,100,'SAR',2)",
-      [f.order, f.customer, f.subscription, await seedCharge(pool, f.subscription, quote), revision, randomUUID(), 'e'.repeat(64)])
-    await deletion(f.customer, 'deleting')
-    expect(await call('POST', '/orders', { quote_id: quote, expected_subscription_revision: 0, idempotency_key: randomUUID() })).toEqual({ status: 409, code: 'tenant_retiring' })
+      [f.order, f.customer, f.subscription, await seedCharge(pool, f.subscription, charge), revision, randomUUID(), 'e'.repeat(64)])
+    const customer = await desk.customer(), draft = await call('POST', '/agreements', { customer_id: customer.id, terms: desk.terms() })
+    expect(draft.status).toBe(201)
+    for (const id of [f.customer, customer.id]) await deletion(id, 'deleting')
+    const { id, edit_revision } = draft.data as { id: string; edit_revision: number }
+    expect(await call('POST', `/agreements/${id}/issue`, { edit_revision, idempotency_key: randomUUID() })).toEqual({ status: 409, code: 'tenant_retiring' })
     expect(await call('POST', `/orders/${f.order}/payment-attempts`, {})).toEqual({ status: 409, code: 'tenant_retiring' })
   })
   it('the same routes are not refused as retiring while the workspace is live', async () => {
     const f = await fixture(null)
-    for (const name of ['suspend', 'custom terms'] as const) {
+    for (const name of ['suspend', 'agreement'] as const) {
       const [, method, path, body] = routes(f).find(r => r[0] === name)!
       const r = await call(method, path, body)
       expect(r.code).not.toBe('tenant_retiring')

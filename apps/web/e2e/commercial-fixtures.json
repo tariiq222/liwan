@@ -13,19 +13,16 @@
     "customer_id": "cust-alpha",
     "tenant_id": "tenant-1",
     "state": "active",
-    "current_period": { "start": "2026-11-01", "end": "2026-12-01" },
+    "current_period": {
+      "start": "2026-11-01",
+      "end": "2026-12-01"
+    },
     "applied": {
       "id": "00000000-0000-4000-8000-000000000030",
       "subscription_id": "sub-alpha",
       "revision": 1,
       "customer_id": "cust-alpha",
       "tenant_id": "tenant-1",
-      "plan_revision_id": "00000000-0000-4000-8000-000000000010",
-      "bundle_revision_ids": [
-        "00000000-0000-4000-8000-000000000020"
-      ],
-      "terms_revision_id": null,
-      "policy_revision_id": "00000000-0000-4000-8000-000000000101",
       "cadence": {
         "unit": "month",
         "count": 1
@@ -46,7 +43,7 @@
           "pmo.enabled": true,
           "users.limit": 10,
           "hr.enabled": true,
-        "ai.enabled": true
+          "ai.enabled": true
         },
         "compiler_version": "commercial-compiler/2",
         "digest": "1111111111111111111111111111111111111111111111111111111111111111"
@@ -61,12 +58,6 @@
       "revision": 1,
       "customer_id": "cust-alpha",
       "tenant_id": "tenant-1",
-      "plan_revision_id": "00000000-0000-4000-8000-000000000010",
-      "bundle_revision_ids": [
-        "00000000-0000-4000-8000-000000000020"
-      ],
-      "terms_revision_id": null,
-      "policy_revision_id": "00000000-0000-4000-8000-000000000101",
       "cadence": {
         "unit": "month",
         "count": 1
@@ -87,7 +78,7 @@
           "pmo.enabled": true,
           "users.limit": 10,
           "hr.enabled": true,
-        "ai.enabled": true
+          "ai.enabled": true
         },
         "compiler_version": "commercial-compiler/2",
         "digest": "1111111111111111111111111111111111111111111111111111111111111111"
@@ -263,7 +254,6 @@
   "usage": {
     "tenant_id": "tenant-1",
     "observed_at": "2026-10-01T08:00:00.000Z",
-    "policy_revision_id": "00000000-0000-4000-8000-000000000101",
     "freshness": "fresh",
     "metrics": [
       {

@@ -4,12 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { migrate } from '../db.js'
 import { listBranches, assertBranchesChangeable, liveBranchesAfter, reserveBranchesForOrder, archiveBranches, activateBranches, restoreBranchesForOrder } from '../commercial/branches.js'
 import { getUsage, recordUsage } from '../commercial/usage.js'
-import { setup, client, monthly, money, seedAgreement, seedBranches, seedCharge } from './commercial-helpers.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
+import { seedAgreement, seedBranches, seedCharge } from './commercial-helpers.js'
+import { dealDesk } from './helpers/agreements.js'
 import { customerHttp } from '../commercial/customer-http.js'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import { riyadhDate } from '@liwan/commercial-contracts'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url) { const p = new URL(url); if (!['127.0.0.1', 'localhost', '::1'].includes(p.hostname) || !/^liwan_control_scratch_[a-z0-9]+$/.test(p.pathname.slice(1))) throw Error('scratch control DB required') }
@@ -149,35 +147,19 @@ suite('commercial branches & usage (B4)', () => {
   })
 
   it('a sale makes no branch of its own, and counts the ones it delivers without the HQ', async () => {
-    const { version } = await setup(pool), api = client(pool)
-    await api('POST','/catalog/releases',{catalog_version:version,reason:'Initial branches regression'})
-    const p = await api('POST','/plans',{name:`Initial branches ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(10000)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:8,included_users:3,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0})
-    const v = await api('POST',`/plans/${p.body.id}/validate`,{edit_revision:1,reason:'Initial branches regression'})
-    const plan = (await api('POST',`/plans/${p.body.id}/publish`,{edit_revision:v.body.edit_revision,reason:'Initial branches regression'})).body
+    const desk = await dealDesk(pool)
     const t=randomUUID(), customer=randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Initial','saas','dedicated_managed',$2,true)",[t,`inv-${t}`])
     await pool.query("INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,'Initial',$2,'Manager','branches2@example.test')",[customer,t])
-    const quote=await createQuoteForCustomer(pool,{customer_id:customer,request:{kind:'new',plan_revision_id:plan.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:3,requested_users:3,requested_storage_mb:0}})
-    const vendor:any={actor_id:'7',kind:'vendor',customer_id:null,tenant_id:null,capabilities:['vendor.subscriptions.manage']}
-    const {order}=await acceptQuote(pool,{quote_id:quote.id,expected_subscription_revision:0,idempotency_key:randomUUID()},vendor)
+    const {order}=await desk.sell(customer,{extra_branches:3})
     expect((await listBranches(pool,order.subscription_id)).items).toEqual([])
-    await seedBranches(pool,order.subscription_id,{tenant:t,count:3,free:1,order:order.id})
+    await seedBranches(pool,order.subscription_id,{tenant:t,count:3,free:0,order:order.id})
     const pending=await listBranches(pool,order.subscription_id)
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE id=$1',[order.subscription_id])
     await pool.query("INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state) VALUES($1,$2,$3,'HQ','hq','included','active')",[randomUUID(),order.subscription_id,t])
     await tx(c=>activateBranches(c,{order_id:order.id,bindings:pending.items.map((b,i)=>({branch_id:b.id,odoo_company_id:i+2}))}))
-    expect(await listBranches(pool,order.subscription_id)).toMatchObject({total:4,hq:1,free_extra_used:1,free_extra_allowed:1,paid:2})
-    const now=new Date()
-    const effective=new Date(now.getTime()+86400000).toISOString().slice(0,10)
-    const change=await createQuoteForCustomer(pool,{customer_id:customer,request:{kind:'change',plan_revision_id:plan.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:3,requested_users:3,requested_storage_mb:0,effective_date:effective}},now)
-    expect(change.effective_date).toBe(effective)
-    const environment=process.env.NODE_ENV
-    try {
-      process.env.NODE_ENV='production'
-      const production=await createQuoteForCustomer(pool,{customer_id:customer,request:{kind:'change',plan_revision_id:plan.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:3,requested_users:3,requested_storage_mb:0,effective_date:effective}},now)
-      expect(production.effective_date).toBe(riyadhDate(now))
-    } finally { process.env.NODE_ENV=environment }
-    const path='/v1/customer/quotes',raw=JSON.stringify({kind:'change',plan_revision_id:plan.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:3,requested_users:3,requested_storage_mb:0,effective_date:effective})
+    expect(await listBranches(pool,order.subscription_id)).toMatchObject({total:4,hq:1,free_extra_used:0,free_extra_allowed:0,paid:3})
+    const path='/v1/customer/quotes',raw=JSON.stringify({kind:'change'})
     const header=Buffer.from(JSON.stringify({actor_id:'7',kind:'customer',tenant_id:t,capabilities:['subscription.manage']})).toString('base64')
     const config={installationId:'branch-vendor',key:'vendor-test-key-'.repeat(4),customerCommercialIssuer:'branch-customer',customerCommercialServiceKey:'customer-test-key-'.repeat(4),inventoryPath:'',repositoryRoot:'',python:'python3',stateDir:''}
     const signed=signServiceRequest({method:'POST',path,body:`liwan-principal:${header}\n${raw}`,actor:7,issuer:config.customerCommercialIssuer,key:config.customerCommercialServiceKey})

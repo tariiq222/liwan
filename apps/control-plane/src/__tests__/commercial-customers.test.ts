@@ -50,12 +50,9 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
     await pool.query(`INSERT INTO subscriptions(id,customer_id,state,renewal_at) VALUES($1,$2,$3,$4)`,
       [id, customerId, opts.unapplied || opts.appliedWhilePending ? 'pending' : 'active', renewal])
     const snapshot = {
-      customer_id: customerId, tenant_id: randomUUID(), plan_revision_id: randomUUID(), policy_revision_id: randomUUID(),
-      bundle_revision_ids: [], terms_revision_id: null, cadence: { unit: 'month', count: 1 }, term_start: day,
+      customer_id: customerId, tenant_id: randomUUID(), cadence: { unit: 'month', count: 1 }, term_start: day,
       term_end: '2027-11-15', period_start: day, period_end: renewal, included_extra_branches: 0, extra_branch_count: 0,
       entitlement: { catalog_release_id: randomUUID(), modules: [], features: {}, compiler_version: 'fixture', digest: 'a'.repeat(64) },
-      pricing: { paid_extra_branches: 0, paid_users: 0, paid_storage_gb: 0, bundle_minor: {}, base_minor: opts.free ? 0 : 500,
-        branch_unit_minor: 0, user_unit_minor: 0, storage_unit_minor: 0 },
       recurring_minor: opts.free ? 0 : 500,
     }
     await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,created_at,agreement_id)

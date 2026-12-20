@@ -3,7 +3,8 @@ import type { Pool } from 'pg'
 import { z } from 'zod'
 import { AI_TOPUP_CURRENCY, AI_TOPUP_EXPONENT, AI_UNITS_MAX, sarMinorToAiUnits, type Money } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { audit, CommercialHttpError, type CommercialActor } from './lifecycle.js'
+import { audit, type CommercialActor } from './audit.js'
+import { CommercialHttpError } from './http-error.js'
 import { billingSettings } from './billing-settings.js'
 import { assertNotUnderReview } from './invoice-due.js'
 import { queueProviderRefund, refundWindow } from './settlements.js'
@@ -13,15 +14,15 @@ import { aiBillingSettings, assertTopupUnused, grantedUnits, markTopupRefunded }
 type Q = Pick<Pool, 'query'>
 
 /**
- * The quote side of a top-up request: the amount must be one the vendor offers, in the plan's currency, and the
+ * What a top-up request buys: the amount must be one the vendor offers, in the subscription's currency, and the
  * resulting total must still fit what the entitlement can carry. Returns the one-time line's amount with the units and
- * rate the quote will show, which payment later grants exactly.
+ * rate of this moment, which payment later grants exactly.
  */
-export async function resolveTopupAmount(client: Q, customerId: string, minor: number, plan: { currency: string }): Promise<{ amount: Money; units: number; usd_rate: string }> {
+export async function resolveTopupAmount(client: Q, customerId: string, minor: number, applied: { currency: string }): Promise<{ amount: Money; units: number; usd_rate: string }> {
   const settings = await aiBillingSettings(client)
   if (!settings.topup_amounts_minor.includes(minor)) throw new CommercialHttpError('ai_topup_amount_not_offered', 422, 'ai_topup_minor')
-  // A top-up is priced in riyals; a plan in another currency cannot carry the line.
-  if (plan.currency !== AI_TOPUP_CURRENCY) throw new CommercialHttpError('currency_mismatch', 422, 'ai_topup_minor')
+  // A top-up is priced in riyals; a subscription in another currency cannot carry the line.
+  if (applied.currency !== AI_TOPUP_CURRENCY) throw new CommercialHttpError('currency_mismatch', 422, 'ai_topup_minor')
   const units = sarMinorToAiUnits(minor, settings.usd_rate)
   if (await grantedUnits(client, customerId) + units > AI_UNITS_MAX) throw new CommercialHttpError('ai_balance_limit_exceeded', 422, 'ai_topup_minor')
   return { amount: { currency: AI_TOPUP_CURRENCY, exponent: AI_TOPUP_EXPONENT, minor }, units, usd_rate: settings.usd_rate }

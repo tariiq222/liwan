@@ -8,7 +8,8 @@ import { sendBillingNotices } from '../commercial/billing-notices.js'
 import { listClients } from '../commercial/clients.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { migrate } from '../db.js'
-import { migrateThrough, money, seedPaymentMethod, seedQuotedSale, url } from './commercial-helpers.js'
+import { migrateThrough, money, seedPaymentMethod, url } from './commercial-helpers.js'
+import { seedQuotedSale } from './helpers/quoted-sale.js'
 
 const suite = url ? describe : describe.skip
 const START = '2026-12-01', END = '2027-01-01'
@@ -79,6 +80,7 @@ suite('schema 100: what is billed and applied stands on its own', () => {
     await pool.query(`INSERT INTO bundle_revisions(id,bundle_id,version,name,description,audience,catalog_release_id,selections,domain_limits,prices,content_digest)
       VALUES($1,$2,1,'Apps','Apps','{}',$3,$4,$5,'[]','x')`, [bundle, family, release, JSON.stringify([{ app_id: 'projects', feature_keys: [] }, { app_id: 'crm', feature_keys: [] }]), JSON.stringify({ 'projects.max_projects': 10 })])
     await pool.query("INSERT INTO customer_terms_revisions(id,customer_id,payload,reason,created_by) VALUES($1,$2,$3,'Deal','t')", [terms, a.customer, JSON.stringify({ limits: { 'projects.max_projects': 25 } })])
+    await pool.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'t','customer_terms.created',$2,'Deal',$3)", [randomUUID(), a.customer, JSON.stringify({ terms_revision_id: terms })])
     const topup = line('ai_topup', 'ai_topup', 2500, 'now', { ai_topup: { units: 666666, usd_rate: '3.750000' } })
     const now = [line('base', 'base', 10000, 'now'), line(`bundle:${bundle}`, 'bundle', 30000, 'now'), line('branch', 'branch', 10000, 'now'), line('users', 'users', 5800, 'now'), line('storage', 'storage', 1000, 'now'), topup]
     const pricing = { plan_revision_id: 'p', bundle_revision_ids: [bundle], base_minor: 10000, bundle_minor: { [bundle]: 30000 }, paid_extra_branches: 2, branch_unit_minor: 5000, paid_users: 2, user_unit_minor: 2900, paid_storage_gb: 10, storage_unit_minor: 100 }
@@ -89,7 +91,7 @@ suite('schema 100: what is billed and applied stands on its own', () => {
     const invoices = async () => [(await pool.query('SELECT * FROM invoices')).rows, (await pool.query('SELECT * FROM invoice_lines ORDER BY position')).rows]
     const before = await invoices()
 
-    await migrate(pool)
+    await migrateThrough(pool, 100)
 
     expect(await invoices()).toEqual(before)
     const { snapshot, charge_id } = await snapshotOf(revision.id)
@@ -100,9 +102,11 @@ suite('schema 100: what is billed and applied stands on its own', () => {
     const charge = await chargeOf(revision.quote)
     expect(charge).toMatchObject({ customer_id: a.customer, subtotal_minor: 59300, tax_minor: 0, total_minor: 59300, recurring_total_minor: 56800, period: { start: START, end: END }, digest: 'd'.repeat(64) })
     expect(charge.lines.map(l => [l.key, l.amount_minor, l.ai_topup])).toEqual(now.map(l => [l.key, l.amount.minor, l.ai_topup]))
-    // Both are what today's code writes and reads.
-    const { customer_id: _c, tenant_id: _t, ...neutral } = snapshot
-    expect(appliedConfigurationSchema.omit({ entitlement: true }).strip().safeParse(neutral).error).toBeUndefined()
+    await migrate(pool)
+    expect(await invoices()).toEqual(before)
+    // Both are what today's code writes and reads, and nothing else.
+    const { customer_id: _c, tenant_id: _t, ...neutral } = (await snapshotOf(revision.id)).snapshot
+    expect(appliedConfigurationSchema.safeParse({ ...neutral, entitlement: undefined }).error?.issues.map(issue => issue.path)).toEqual([['entitlement']])
     expect((await pool.query('SELECT kind FROM orders')).rows).toEqual([{ kind: 'new' }])
     await expect(pool.query("UPDATE charges SET digest=repeat('0',64)")).rejects.toThrow()
     await expect(pool.query("UPDATE subscription_revisions SET snapshot='{}'")).rejects.toThrow()
@@ -115,9 +119,9 @@ suite('schema 100: what is billed and applied stands on its own', () => {
     await order(trial, { quote: free.quote, target: free.id, due: 0, payment: 'not_required' })
     // Neither this quote nor the pricing it left names users or storage; the seeded ones do not either.
     const plain = await revise(old, 1, { total: 7000 }); await order(old, { quote: plain.quote, target: plain.id, due: 7000 })
+    const plan = (await pool.query('SELECT included_users,included_storage_mb FROM plan_revisions WHERE id=$1', [plain.snapshot.plan_revision_id])).rows[0]
     await migrate(pool)
     expect(await chargeOf(free.quote)).toMatchObject({ lines: [], subtotal_minor: 0, total_minor: 0, recurring_total_minor: 10000, period: { start: START, end: END } })
-    const plan = (await pool.query('SELECT included_users,included_storage_mb FROM plan_revisions WHERE id=$1', [plain.snapshot.plan_revision_id])).rows[0]
     expect((await snapshotOf(plain.id)).snapshot).toMatchObject({ users: plan.included_users, storage_mb: plan.included_storage_mb, recurring_minor: 7000, extra_branches_minor: 0 })
   })
 

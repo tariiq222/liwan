@@ -79,6 +79,32 @@ BEGIN
   IF unmapped IS NOT NULL THEN RAISE EXCEPTION 'schema_101 stopped, nothing was changed. These subscription revisions miss their applications, capacity, release, price or a date: %', unmapped; END IF;
 END $$;
 
+-- The plans, their add-ons, the customers' terms and the quotes are dropped at the end, so what only they hold stops the migration: another price than the
+-- subscription's, another amount than the charge, or a promise to one customer that no subscription of theirs has. A quote nobody ordered promises nothing.
+DO $$
+DECLARE held text;
+BEGIN
+  SELECT string_agg(format('%s %s: %s', what, id, why), '; ' ORDER BY what, id) INTO held FROM (
+    SELECT 'subscription revision' AS what,r.id,'its price parts do not add up to its recurring amount' AS why FROM subscription_revisions r WHERE r.snapshot ? 'pricing'
+      AND (r.snapshot->>'recurring_minor')::bigint IS DISTINCT FROM (r.snapshot#>>'{pricing,base_minor}')::bigint
+        +(SELECT COALESCE(sum(value::bigint),0) FROM jsonb_each_text(r.snapshot#>'{pricing,bundle_minor}'))
+        +COALESCE((r.snapshot#>>'{pricing,paid_extra_branches}')::bigint*(r.snapshot#>>'{pricing,branch_unit_minor}')::bigint,0)
+        +COALESCE((r.snapshot#>>'{pricing,paid_users}')::bigint*(r.snapshot#>>'{pricing,user_unit_minor}')::bigint,0)
+        +COALESCE((r.snapshot#>>'{pricing,paid_storage_gb}')::bigint*(r.snapshot#>>'{pricing,storage_unit_minor}')::bigint,0)
+    UNION ALL SELECT 'quote',q.id,'its charge asks for something else' FROM commercial_quotes q JOIN charges c ON c.id=q.id
+      WHERE q.digest<>c.digest OR q.payload#>'{due_now,minor}'<>c.payload->'total_minor' OR q.payload#>'{next_renewal,minor}'<>c.payload->'recurring_total_minor'
+    UNION ALL SELECT 'customer terms',t.id,'the audit log does not hold them' FROM customer_terms_revisions t
+      WHERE NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.action='customer_terms.created' AND e.metadata->>'terms_revision_id'=t.id::text)
+    UNION ALL SELECT 'customer terms',t.id,'no subscription has their limits; sell them, or record terms without limits' FROM
+      (SELECT DISTINCT ON (customer_id) * FROM customer_terms_revisions ORDER BY customer_id,created_at DESC,id) t WHERE t.payload->'limits'<>'{}'
+        AND NOT EXISTS (SELECT 1 FROM subscription_revisions r WHERE r.snapshot->>'terms_revision_id'=t.id::text)
+    UNION ALL SELECT 'plan revision',p.id,'it is on sale to one customer who never bought it; withdraw it' FROM plan_revisions p WHERE p.available AND p.audience_customer_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM subscription_revisions r WHERE r.snapshot->>'plan_revision_id'=p.id::text)
+    UNION ALL SELECT 'bundle revision',b.id,'it is on sale to one customer who never bought it; withdraw it' FROM bundle_revisions b WHERE b.available AND b.audience_customer_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM subscription_revisions r WHERE r.snapshot->'bundle_revision_ids' ? b.id::text)) h;
+  IF held IS NOT NULL THEN RAISE EXCEPTION 'schema_101 stopped, nothing was changed. These hold what no agreement, charge or audit row does; settle them in the release that runs now, then migrate again: %', held; END IF;
+END $$;
+
 INSERT INTO agreements(id,customer_id,version,origin,status,digest,issued_at,catalog_release_id,users,storage_mb,extra_branches,trial_days,cadence_unit,cadence_count,end_date,
     recurring_minor,setup_fee_minor,currency,exponent,starts,created_at)
   SELECT agreement_id,customer_id,row_number() OVER (PARTITION BY customer_id ORDER BY revision),'conversion',status,
@@ -88,10 +114,11 @@ INSERT INTO agreements(id,customer_id,version,origin,status,digest,issued_at,cat
 INSERT INTO agreement_applications(agreement_id,app_id)
   SELECT a.agreement_id,app.id FROM converted_agreements a CROSS JOIN LATERAL jsonb_array_elements_text(a.apps) app(id) WHERE a.shares_revision_id IS NULL;
 
--- The applied revision shows the amount its agreement bills.
+-- The applied revision shows the amount its agreement bills, and none says any more what it was sold from.
 ALTER TABLE subscription_revisions DISABLE TRIGGER subscription_revisions_guard;
 UPDATE subscription_revisions r SET agreement_id=owner.agreement_id,
-    snapshot=CASE WHEN a.status='active' THEN jsonb_set(r.snapshot,'{recurring_minor}',to_jsonb(a.recurring_minor)) ELSE r.snapshot END
+    snapshot=(CASE WHEN a.status='active' THEN jsonb_set(r.snapshot,'{recurring_minor}',to_jsonb(a.recurring_minor)) ELSE r.snapshot END)
+      - ARRAY['plan_revision_id','bundle_revision_ids','terms_revision_id','policy_revision_id','pricing','sold_as']
   FROM converted_agreements a JOIN converted_agreements owner ON owner.revision_id=COALESCE(a.shares_revision_id,a.revision_id) WHERE a.revision_id=r.id;
 ALTER TABLE subscription_revisions ENABLE TRIGGER subscription_revisions_guard;
 ALTER TABLE subscription_revisions ALTER COLUMN agreement_id SET NOT NULL;
@@ -125,5 +152,6 @@ ALTER TABLE audit_events DROP CONSTRAINT audit_events_step_check,
 ALTER TABLE billing_settings DROP COLUMN onboarding_fee_minor, DROP COLUMN onboarding_currency, DROP COLUMN onboarding_exponent;
 ALTER TABLE customers DROP COLUMN trial_used_at;
 
--- F2-3 ENDS THIS FILE: drop commercial_plans, plan_revisions, commercial_bundles, bundle_revisions, revision_references, pricing_policy_revisions,
--- customer_terms_revisions and commercial_quotes, and take their ids, `pricing` and `sold_as` out of the subscription snapshots.
+-- Nothing reads what was sold before agreements. Its audit rows stay.
+DROP TABLE commercial_quotes, customer_terms_revisions, revision_references, plan_revisions, commercial_plans, bundle_revisions, commercial_bundles, pricing_policy_revisions;
+DROP FUNCTION protect_commercial_quote(), protect_commercial_revision(), protect_pricing_policy(), commercial_users_limit_admits_admin(jsonb);

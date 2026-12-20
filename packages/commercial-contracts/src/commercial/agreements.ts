@@ -4,9 +4,9 @@ import { orderSchema } from './orders.js'
 import { cadenceSchema, INT4_MAX, listEnvelopeSchema, MAX_ENTITLEMENT_LIMIT, revisionIdSchema } from './schemas.js'
 
 /**
- * The agreement: what a customer was sold, as one record the sales team writes and everything after the sale reads. It replaces plans, bundles, pricing
- * policies, customer terms and quotes. Amounts are minor units of the agreement's currency (`exponent` decimals), as everywhere. The tenant never sees the
- * guide price, the floor, the seller, the approver or a draft; `customerAgreementSchema` is the only shape a customer route answers with.
+ * The agreement: what a customer was sold, as one record the sales team writes and everything after the sale reads. Amounts are minor units
+ * of the agreement's currency (`exponent` decimals), as everywhere. The tenant never sees the guide price, the floor, the seller, the approver or a draft;
+ * `customerAgreementSchema` is the only shape a customer route answers with.
  */
 
 export const AGREEMENT_MAX_APPS = 64

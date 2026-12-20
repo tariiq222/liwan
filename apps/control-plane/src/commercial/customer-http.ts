@@ -8,7 +8,7 @@ import { changeRequestBodySchema, tenantDeletionCodeSchema, paymentAttemptReques
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { assertNoCustomerIdentity, parseCustomerPrincipal, requireCapability } from './authorization.js'
 import { parseBody } from './http.js'
 import { controlTenantForSigned } from './signed-tenant.js'
@@ -104,7 +104,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
   const path=url.pathname.slice('/v1/customer'.length),m=input.method,customerId=principal.customer_id!
   if (m==='GET' && path==='/subscription') {requireCapability(principal,'subscription.read');return {status:200,data:await getSubscription(pool,customerId)}}
   if (m==='GET' && path==='/agreement') {requireCapability(principal,'subscription.read');return {status:200,data:await customerAgreements(pool,customerId)}}
-  // From `deleting` on nothing the customer does may create or change anything but its own card removal: no order, quote, payment, saved card, branch, plan change, top-up,
+  // From `deleting` on nothing the customer does may create or change anything but its own card removal: no order, payment, saved card, branch, top-up,
   // auto-renew or resume. One predicate for every route; the database refuses the same creations again for the paths that do not come through here.
   if (m!=='GET' && !/^\/deletion(?:\/|$)/.test(path) && !/^\/payment-methods\/[^/]+\/remove$/.test(path)) await assertCustomerNotRetiring(pool,customerId)
   const cancelling=/^\/subscription\/(cancel|resume)$/.exec(path)

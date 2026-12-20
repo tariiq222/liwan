@@ -27,6 +27,9 @@ export const SAVED_CARD_REDRIVE_MINUTES = 5
 /** The default card's expiry: the notice goes this many days before its last valid day. */
 export const CARD_EXPIRY_NOTICE_DAYS = [30, 7] as const
 
+/** A card is not charged for a renewal that went on without the new agreement before the customer was told so. Mail that cannot be sent holds the charge no longer than this. */
+export const DEFERRED_NOTICE_HOLD_HOURS = 24
+
 /** The day the n-th automatic charge of an invoice issued on `issuedOn` (counting from 0) is due, or null when the schedule has no more. */
 export function chargeDueOn(issuedOn: string, attemptsMade: number): string | null {
   const days = SAVED_CARD_CHARGE_DAYS[attemptsMade]

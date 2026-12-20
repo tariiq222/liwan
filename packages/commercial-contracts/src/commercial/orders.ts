@@ -15,11 +15,6 @@ export const orderSchema = z.strictObject({
   effective_at: z.string().nullable(), idempotency_key: z.string().min(1), request_digest: z.string().min(1),
   due_now: moneySchema, created_at: z.string(),
 })
-// Accepting a quote: ids only. Prices/totals never come from the caller.
-export const acceptQuoteRequestSchema = z.strictObject({
-  quote_id: z.string().min(1), expected_subscription_revision: z.number().int().min(0),
-  idempotency_key: z.uuid(),
-})
 // Receipt is the ONLY way an order becomes `applied`.
 export const effectReceiptSchema = z.strictObject({
   order_id: z.string().min(1), tenant_id: z.string().min(1), target_revision_id: revisionIdSchema,
@@ -31,7 +26,6 @@ export type PaymentState = z.infer<typeof paymentStateSchema>
 export type FulfillmentState = z.infer<typeof fulfillmentStateSchema>
 export type OrderKind = z.infer<typeof orderKindSchema>
 export type Order = z.infer<typeof orderSchema>
-export type AcceptQuoteRequest = z.infer<typeof acceptQuoteRequestSchema>
 export type EffectReceipt = z.infer<typeof effectReceiptSchema>
 
 export type OrderStateInput = {

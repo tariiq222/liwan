@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { CUSTOMER_CAPABILITIES, principalSchema, type Principal } from '@liwan/commercial-contracts'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 
 export function requireCapability(principal: Pick<Principal, 'capabilities'>, ...capabilities: string[]) {
   if (capabilities.some(capability => !principal.capabilities.includes(capability))) throw new CommercialHttpError('forbidden', 403)

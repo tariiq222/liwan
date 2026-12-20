@@ -2,7 +2,7 @@ import { tenantRetiringSql } from './tenant-deletion-read.js'
 import type { Pool } from 'pg'
 import { transaction } from '../db.js'
 import { lockCustomerOf } from './form-payments.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { recordStep, recordSubscriptionState } from './process-log.js'
 
 export type TenantStatus = 'active' | 'suspended'

@@ -3,12 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { request } from 'node:http'
 import { Pool } from 'pg'
 import { bankTransferInstructionsSchema, RECEIPT_MAX_BYTES, riyadhDate, type VendorRole } from '@liwan/commercial-contracts'
-import { setup, client, money, monthly, seedPaymentMethod, url } from './commercial-helpers.js'
+import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { vendorSession, TEST_KEY as key } from './helpers/vendor-session.js'
 import { createApp } from '../http.js'
 import { cancelOrder } from '../commercial/orders.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { bankTransferInstructions, claimBankTransfer, confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
@@ -34,7 +33,7 @@ import { dismissTransferClaim, recordSalesTransfer, reviewTransfer } from '../co
 const DAY_MS = 86_400_000
 const suite = url ? describe : describe.skip
 suite('receipts, recorded transfers, their review and the process log', () => {
-  const pool = new Pool({ connectionString: url, max: 10 }), api = client(pool)
+  const pool = new Pool({ connectionString: url, max: 10 })
   const issuer = 'vendor-scratch'
   const config = { installationId: issuer, key, inventoryPath: '', repositoryRoot: '/nonexistent', python: 'python3', stateDir: '/nonexistent-state' }
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.billing.manage'] }
@@ -42,18 +41,10 @@ suite('receipts, recorded transfers, their review and the process log', () => {
   const today = riyadhDate(new Date())
   const SALES = 'account:901', FINANCE = 'account:902'
   const sessions = {} as Record<VendorRole, Awaited<ReturnType<typeof vendorSession>>>
-  let server: ReturnType<ReturnType<typeof createApp>['listen']>, origin = '', plan: any
+  let server: ReturnType<ReturnType<typeof createApp>['listen']>, origin = '', desk: DealDesk
 
   beforeAll(async () => {
-    const { version } = await setup(pool, { auto_suspend: false })
-    await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Transfer acceptance' })
-    // A long grace and no automatic suspension: the read-only step below can only come from the replacement invoice's own due date.
-    const c = await api('POST', '/plans', { name: `Transfer ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {},
-      included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
-      included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
-    const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Transfer acceptance' })
-    plan = (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Transfer acceptance' })).body
+    desk = await dealDesk(pool, { auto_suspend: false })
     for (const role of ['owner', 'sales_manager', 'finance', 'product', 'operations', 'support'] as const) sessions[role] = await vendorSession(pool, issuer, [role])
     server = createApp(pool, config).listen(0, '127.0.0.1')
     await new Promise<void>(resolve => server.once('listening', resolve))
@@ -70,8 +61,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
     const customer = randomUUID(), tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Transfer customer', tenant, 'Manager', `${customer}@example.test`])
-    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
+    const { order } = await desk.sell(customer, { recurring_minor: 10000 })
     return { customer, order, invoice: (await pool.query("SELECT * FROM invoices WHERE order_id=$1 AND status='issued'", [order.id])).rows[0] }
   }
   type Deal = Awaited<ReturnType<typeof unpaid>>
@@ -86,6 +76,8 @@ suite('receipts, recorded transfers, their review and the process log', () => {
   const orderRow = (id: string) => one('SELECT * FROM orders WHERE id=$1', id)
   const invoiceRow = (id: string) => one('SELECT * FROM invoices WHERE id=$1', id)
   const subRow = (deal: Deal) => one('SELECT * FROM subscriptions WHERE id=$1', deal.order.subscription_id)
+  /** The steps every deal of these tests has before its first receipt. */
+  const SOLD = ['agreement.created', 'agreement.approved', 'agreement.issued']
   const steps = async (deal: Deal) => (await pool.query('SELECT step FROM audit_events WHERE customer_id=$1 AND step IS NOT NULL ORDER BY created_at,id', [deal.customer])).rows.map(r => r.step)
   /** What the delivery receipt leaves behind. */
   async function delivered(deal: Deal) {
@@ -129,7 +121,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       const all = await Promise.all(Array.from({ length: 5 }, () => uploadReceipt(pool, { invoice_id: deal.invoice.id, content, media_type: 'application/pdf', actor: SALES })))
       expect(new Set(all.map(r => r.receipt.id)).size).toBe(1)
       expect(all.filter(r => !r.replay)).toHaveLength(1)
-      expect(await steps(deal)).toEqual(['receipt.uploaded'])
+      expect(await steps(deal)).toEqual([...SOLD, 'receipt.uploaded'])
     })
     it('the database refuses to change or delete a receipt or a log step', async () => {
       const { invoice } = await unpaid(), file = await receipt(invoice)
@@ -155,7 +147,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       expect((await pool.query('SELECT review_state,recorded_by,receipt_id FROM payment_attempts WHERE order_id=$1', [deal.order.id])).rows).toEqual([{ review_state: 'pending', recorded_by: SALES, receipt_id: body.receipt_id }])
       expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [deal.order.id])).rowCount).toBe(1)
       expect((await pool.query('SELECT 1 FROM invoice_adjustments WHERE invoice_id=$1', [deal.invoice.id])).rowCount).toBe(0)
-      expect(await steps(deal)).toEqual(['receipt.uploaded', 'transfer.recorded'])
+      expect(await steps(deal)).toEqual([...SOLD, 'receipt.uploaded', 'transfer.recorded'])
     })
     it('one reference, or one receipt file, recorded for two invoices at once pays one of them', async () => {
       for (const shared of ['reference', 'file'] as const) {
@@ -208,7 +200,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       const decided = await Promise.allSettled([approve(deal.invoice.id), approve(deal.invoice.id)])
       expect(decided.filter(r => r.status === 'fulfilled')).toHaveLength(1)
       await expect(reject(deal.invoice.id)).rejects.toMatchObject({ status: 409, code: 'transfer_not_pending_review' })
-      expect(await steps(deal)).toEqual(['receipt.uploaded', 'transfer.recorded', 'transfer.approved'])
+      expect(await steps(deal)).toEqual([...SOLD, 'receipt.uploaded', 'transfer.recorded', 'transfer.approved'])
     })
   })
 
@@ -227,7 +219,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       expect(next.number).not.toBe(deal.invoice.number)
       expect(await orderRow(next.order_id)).toMatchObject({ payment_state: 'awaiting_payment', replaces_order_id: deal.order.id })
       expect((await subRow(deal)).state).toBe('active')
-      expect(await steps(deal)).toEqual(['receipt.uploaded', 'transfer.recorded', 'transfer.rejected', 'invoice.replaced'])
+      expect(await steps(deal)).toEqual([...SOLD, 'receipt.uploaded', 'transfer.recorded', 'transfer.rejected', 'invoice.replaced'])
       // Neither refund path takes the reversed order, and the database keeps it reversed.
       const before = (await pool.query('SELECT count(*)::int AS n FROM commercial_outbox')).rows[0].n
       await expect(requestInvoiceRefund(pool, { invoice_id: deal.invoice.id, actor: operator, reason: 'Refund it' })).rejects.toMatchObject({ status: 409 })
@@ -325,7 +317,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       const decided = await Promise.allSettled([approve(deal.invoice.id), approve(deal.invoice.id)])
       expect(decided.filter(r => r.status === 'fulfilled')).toHaveLength(1)
       expect(await orderRow(deal.order.id)).toMatchObject({ payment_state: 'paid', fulfillment_state: 'queued' })
-      expect(await steps(deal)).toEqual(['receipt.uploaded', 'transfer.recorded', 'transfer.approved'])
+      expect(await steps(deal)).toEqual([...SOLD, 'receipt.uploaded', 'transfer.recorded', 'transfer.approved'])
     })
     const extension = (invoiceId: string) => one('SELECT * FROM invoice_due_extensions WHERE invoice_id=$1', invoiceId)
     const loggedDue = async (deal: Deal) => (await pool.query("SELECT changes->'due_at' AS due FROM audit_events WHERE customer_id=$1 AND step='transfer.rejected' ORDER BY created_at", [deal.customer])).rows.map(r => r.due)
@@ -871,8 +863,8 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       expect((view.invoice ?? view).transfer_review).toMatchObject({ state: 'pending', activated: true, receipt_id: file.id, recorded_by: `account:${sessions.sales_manager.accountId}`, recorded_by_name: 'Test vendor', reviewed_by: null })
       expect((await call('finance', 'POST', `${base}/transfer-review`, { decision: 'approve' })).status).toBe(200)
       const log = await (await call('finance', 'GET', `/v1/commercial/customers/${deal.customer}/process-log`)).json() as any
-      expect(log.total).toBe(3)
-      expect(log.items.map((i: any) => i.step)).toEqual(['transfer.approved', 'transfer.recorded', 'receipt.uploaded'])
+      expect(log.total).toBe(6)
+      expect(log.items.map((i: any) => i.step)).toEqual(['transfer.approved', 'transfer.recorded', 'receipt.uploaded', ...[...SOLD].reverse()])
       expect(log.items[0]).toMatchObject({ reason_code: 'confirmed', actor: `account:${sessions.finance.accountId}`, actor_name: 'Test vendor', invoice_id: deal.invoice.id, changes: { review_state: { from: 'pending', to: 'approved' } } })
       expect(JSON.stringify(log)).not.toContain(body.reference)
       expect((await call('finance', 'GET', `/v1/commercial/customers/${randomUUID()}/process-log`)).status).toBe(404)

@@ -5,7 +5,8 @@ import { recordAgreementStep, scheduledAgreement, type AgreementRecord } from '.
 import { compileLatest, targetOfAgreement } from './agreement-target.js'
 import { enqueueBillingNotice, type DeferredNotice, type Money } from './billing-notices.js'
 import { currentPeriodOn } from './current-period.js'
-import { CommercialHttpError, digestOf } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
+import { digestOf } from './digest.js'
 import { acceptOrderOn, clearUnpaidOrder, type orderView } from './orders.js'
 import { nextRenewalTotal } from './renewal-charge.js'
 import { topupOrderSql } from './topup-order.js'
@@ -48,7 +49,7 @@ export async function startScheduled(client: PoolClient, subscription: Record<st
   await client.query('SAVEPOINT scheduled_agreement')
   try {
     const { order } = await acceptOrderOn(client, { expected_subscription_revision: subscription.revision, idempotency_key }, digestOf({ agreement_id: agreement.id }), {
-      charge, branches: null, topsUpOnly: async () => false, target: async () => targetOfAgreement(agreement, entitlement, period, on), agreement: async () => agreement.id,
+      charge, branches: null, topsUpOnly: async () => false, target: async () => targetOfAgreement(agreement.terms, entitlement, period, on), agreement_id: agreement.id,
     }, BILLING, now)
     return { outcome: 'placed', order }
   } catch (error) {

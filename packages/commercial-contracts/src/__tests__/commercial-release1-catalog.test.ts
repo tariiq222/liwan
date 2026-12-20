@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { catalogApplicationsFromSolution } from '../commercial/catalog.js'
-import { compilePlanEntitlements } from '../commercial/plan-entitlements.js'
+import { compileEntitlements } from '../commercial/entitlements.js'
 import { AI_ENTITLEMENT_KEYS } from '../commercial/ai-topup.js'
-import type { BundleRevision, CatalogRelease, PlanRevision } from '../commercial/types.js'
+import type { CatalogRelease } from '../commercial/types.js'
 
 const read = (name: string) => JSON.parse(readFileSync(new URL(`../../../../deploy/catalog/solutions/${name}`, import.meta.url), 'utf8'))
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-/** The AI limits a plan must carry (owner decision 2026-11-06, W8); the compiler refuses a plan that omits one.
+/** The AI limits every input must set (owner decision 2026-11-06, W8); the compiler refuses one that omits any.
  * `ai.setup.monthly` is not among them: the AI addon replaced it with `ai.assist.monthly` (migration 19.0.1.8.0). */
 const AI_LIMITS = { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100,
   'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 }
@@ -27,24 +27,10 @@ function releaseOf(name = 'platform_v5.json'): CatalogRelease {
   return { id: id(1), version: name, source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), applications: catalogApplicationsFromSolution(read(name), name) }
 }
 
-function plan(release: CatalogRelease, bundles: BundleRevision[]): PlanRevision {
-  return { id: id(4), plan_id: id(5), version: 1, edit_revision: 1, name: 'LiwanOS', status: 'published', available: true,
-    audience: { kind: 'public' }, term_months: 12, prices: [], platform_limits: AI_LIMITS, included_bundle_revision_ids: [],
-    optional_bundle_revision_ids: bundles.map(b => b.id), included_extra_branches: 0, extra_branch_prices: [], extra_branches_limit: null,
-    included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [], storage_prices: [], policy_revision_id: id(6),
-    currency: 'SAR', trial_days: 14 }
+function compile(apps: string[], limits: Record<string, number | null> = AI_LIMITS) {
+  return compileEntitlements({ release: releaseOf(), apps, quantities: { users: 3, storage_mb: 5120, extra_branches: null }, limits })
 }
-
-function bundle(release: CatalogRelease, n: number, app: string): BundleRevision {
-  return { id: id(n), bundle_id: id(n + 20), version: 1, edit_revision: 1, name: app, description: app, audience: { kind: 'public' },
-    status: 'published', available: true, catalog_release_id: release.id, selections: [{ app_id: app, feature_keys: [] }],
-    domain_limits: {}, prices: [] }
-}
-
-function features(purchased: BundleRevision[]) {
-  const release = releaseOf()
-  return compilePlanEntitlements({ release, plan: plan(release, purchased), bundles: purchased, terms: null, quantities: { users: 3, storage_mb: 5120 } }).features
-}
+const features = (apps: string[]) => compile(apps).features
 
 describe('release 1 catalog composition (platform_v5)', () => {
   it('sells CRM, customer messages, HR, finance, projects, appointments, sales, helpdesk and telephony', () => {
@@ -68,25 +54,18 @@ describe('release 1 catalog composition (platform_v5)', () => {
   })
 
   it('installs the whole release in every tenant while locking the unsold applications', () => {
-    const release = releaseOf()
-    const all = release.applications.flatMap(app => app.modules).sort()
-    expect(compilePlanEntitlements({ release, plan: plan(release, []), bundles: [], terms: null, quantities: { users: 3, storage_mb: 5120 } }).modules).toEqual(all)
+    const all = releaseOf().applications.flatMap(app => app.modules).sort()
+    expect(compile([]).modules).toEqual(all)
   })
 })
 
 describe('release 1 entitlement boundaries', () => {
-  it('compiles the derived AI keys closed, demands none of them from a plan, and refuses a plan or terms that set one', () => {
-    const release = releaseOf()
-    const base = plan(release, [])
+  it('compiles the derived AI keys closed, demands none of them, and refuses an input that sets one', () => {
     for (const key of AI_ENTITLEMENT_KEYS) expect(features([])[key], key).toBe(0)
-    // AI_LIMITS carries none of them and compiles: a plan is never asked for a derived value.
-    expect(Object.keys(base.platform_limits).filter(k => AI_ENTITLEMENT_KEYS.includes(k))).toEqual([])
-    const compile = (platform_limits: Record<string, number | null>, terms: unknown = null) =>
-      compilePlanEntitlements({ release, plan: { ...base, platform_limits }, bundles: [], terms: terms as never, quantities: { users: 3, storage_mb: 5120 } })
-    for (const key of AI_ENTITLEMENT_KEYS) {
-      expect(() => compile({ ...AI_LIMITS, [key]: 5 }), key).toThrow(expect.objectContaining({ code: 'platform_limit_derived' }))
-      expect(() => compile(AI_LIMITS, { limits: { [key]: 5 } }), key).toThrow(expect.objectContaining({ code: 'platform_limit_derived' }))
-    }
+    // AI_LIMITS carries none of them and compiles: nobody is ever asked for a derived value.
+    expect(Object.keys(AI_LIMITS).filter(k => AI_ENTITLEMENT_KEYS.includes(k))).toEqual([])
+    for (const key of AI_ENTITLEMENT_KEYS)
+      expect(() => compile([], { ...AI_LIMITS, [key]: 5 }), key).toThrow(expect.objectContaining({ code: 'platform_limit_derived' }))
   })
 
   it('opens the included set and closes everything unsold for a customer that buys nothing', () => {
@@ -96,8 +75,7 @@ describe('release 1 entitlement boundaries', () => {
   })
 
   it('opens CRM alone when only CRM is bought', () => {
-    const release = releaseOf()
-    const open = features([bundle(release, 2, 'crm')])
+    const open = features(['crm'])
     expect(open['crm.enabled']).toBe(true)
     for (const key of SOLD.filter(k => k !== 'crm.enabled')) expect(open[key], key).toBe(false)
     for (const key of INCLUDED) expect(open[key], key).toBe(true)
@@ -106,7 +84,7 @@ describe('release 1 entitlement boundaries', () => {
   it('keeps the payment gateway open in core, so a messages-only customer can check out', () => {
     // Owner decision (A6): connecting the tenant's own gateway is free. The catalog and order routes of `liwan_inbox` need
     // `payments.enabled`, so locking it would close the WhatsApp catalog checkout for the one app that sells.
-    const messagesOnly = features([bundle(releaseOf(), 3, 'inbox')])
+    const messagesOnly = features(['inbox'])
     expect(messagesOnly['payments.enabled']).toBe(true)
     expect(messagesOnly['inbox.enabled']).toBe(true)
     // It is free, not for sale: no tier sells it.
@@ -117,8 +95,8 @@ describe('release 1 entitlement boundaries', () => {
     for (const key of SOLD) expect(features([])[key], key).toBe(false)
   })
 
-  it.each([['people', 2], ['finance', 3], ['projects', 4]])('opens %s alone when only it is bought', (app, n) => {
-    const open = features([bundle(releaseOf(), n, app)])
+  it.each(['people', 'finance', 'projects'])('opens %s alone when only it is bought', (app) => {
+    const open = features([app])
     const own = new Set(KEYS_OF[app])
     for (const key of [...SOLD, ...Object.values(KEYS_OF).flat()].filter(k => !own.has(k))) expect(open[key], key).toBe(false)
     for (const key of KEYS_OF[app]!) expect(open[key], key).toBe(true)
@@ -126,16 +104,16 @@ describe('release 1 entitlement boundaries', () => {
   })
 
   it.each([['appointments', 'appointments.enabled'], ['sales', 'sales.enabled'], ['helpdesk', 'helpdesk.enabled'], ['telephony', 'telephony.enabled']])('opens %s alone when only it is bought', (app, key) => {
-    const open = features([bundle(releaseOf(), 5, app)])
+    const open = features([app])
     expect(open[key]).toBe(true)
     for (const other of SOLD.filter(k => k !== key)) expect(open[other], other).toBe(false)
     for (const included of INCLUDED) expect(open[included], included).toBe(true)
   })
 
-  it('grants purchasing with the Finance bundle alone and keeps no purchase tier of its own', () => {
+  it('grants purchasing with the Finance application alone and keeps no purchase tier of its own', () => {
     const release = releaseOf()
     expect(features([])['purchase.enabled']).toBe(false)
-    expect(features([bundle(release, 3, 'finance')])['purchase.enabled']).toBe(true)
+    expect(features(['finance'])['purchase.enabled']).toBe(true)
     expect(release.applications.map(app => app.id)).not.toContain('purchase')
     expect(release.applications.find(app => app.id === 'finance')?.modules).toContain('liwan_purchase')
   })
@@ -145,18 +123,15 @@ describe('release 1 entitlement boundaries', () => {
   })
 
   it('opens customer messages alone when only messages are bought', () => {
-    const release = releaseOf()
-    const open = features([bundle(release, 3, 'inbox')])
+    const open = features(['inbox'])
     expect(open['inbox.enabled']).toBe(true)
     expect(open['inbox.whatsapp']).toBe(true)
     for (const key of SOLD.filter(k => k !== 'inbox.enabled')) expect(open[key], key).toBe(false)
   })
 
   it('refuses to grant the always-included core, which is installed but not sold, and the free Saudi integrations, which are no application', () => {
-    const release = releaseOf()
-    const compile = (app: string) => compilePlanEntitlements({ release, plan: plan(release, [bundle(release, 9, app)]), bundles: [bundle(release, 9, app)], terms: null, quantities: { users: 3, storage_mb: 5120 } })
-    expect(() => compile('core')).toThrow(expect.objectContaining({ code: 'app_not_selectable' }))
-    expect(() => compile('integrations')).toThrow(expect.objectContaining({ code: 'unknown_app' }))
+    expect(() => compile(['core'])).toThrow(expect.objectContaining({ code: 'app_not_selectable' }))
+    expect(() => compile(['integrations'])).toThrow(expect.objectContaining({ code: 'unknown_app' }))
   })
 })
 

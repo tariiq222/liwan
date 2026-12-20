@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import { setup, client, money, monthly, url } from './commercial-helpers.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { attention } from '../commercial/attention.js'
 import { customerHttp } from '../commercial/customer-http.js'
@@ -15,21 +14,13 @@ import { deletionPrechecks } from '../commercial/tenant-deletion-plan.js'
 
 const suite = url ? describe : describe.skip
 suite('live PostgreSQL bank transfer claims', () => {
-  const pool = new Pool({ connectionString: url, max: 6 }), api = client(pool)
-  const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
+  const pool = new Pool({ connectionString: url, max: 6 })
   const config = { installationId: 'claim-vendor', key: 'vendor-test-key-'.repeat(4), customerCommercialIssuer: 'claim-customer', customerCommercialServiceKey: 'customer-test-key-'.repeat(4), inventoryPath: '', repositoryRoot: '', python: 'python3', stateDir: '' }
   const today = riyadhDate(new Date())
-  let plan: any
+  let desk: DealDesk
 
   beforeAll(async () => {
-    const { version } = await setup(pool)
-    await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Claim acceptance' })
-    const c = await api('POST', '/plans', { name: `Claim ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {},
-      included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
-      included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
-    const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Claim acceptance' })
-    plan = (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Claim acceptance' })).body
+    desk = await dealDesk(pool)
   })
   beforeEach(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox') })
   afterAll(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await pool.end() })
@@ -38,8 +29,7 @@ suite('live PostgreSQL bank transfer claims', () => {
     const customer = randomUUID(), tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Claim customer', tenant, 'Manager', `${customer}@example.test`])
-    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
+    const { order } = await desk.sell(customer, { recurring_minor: 10000 })
     const invoice = (await pool.query("SELECT * FROM invoices WHERE order_id=$1 AND status='issued'", [order.id])).rows[0]
     return { customer, tenant, order, invoice }
   }

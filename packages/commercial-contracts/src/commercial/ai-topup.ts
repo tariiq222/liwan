@@ -4,7 +4,7 @@ import { CommercialError } from './types.js'
 /**
  * AI top-up (spec 2026-11-10-liwan-ai-plans-and-router-design, 5.1 to 5.4). A tenant buys AI balance with a one-time
  * payment; the control plane delivers three integers, in AI cost units (one unit is 0.00001 USD), with the
- * entitlement. They are derived keys like `users.limit`: no plan, bundle or terms revision may set them, and they
+ * entitlement. They are derived keys like `users.limit`: no agreement may set them, and they
  * are not part of the entitlement digest, because they follow a ledger and vendor settings, not a revision.
  */
 export const AI_BALANCE_GRANTED_KEY = 'ai.balance.granted'
@@ -31,7 +31,7 @@ const settingFields = {
   monthly_allowance_minor: allowanceMinor,
 }
 
-/** Vendor-wide AI billing settings (not plan fields: a renewal reuses the pinned revision). Amounts are SAR minor units. */
+/** Vendor-wide AI billing settings (not terms of an agreement). Amounts are SAR minor units. */
 export const aiBillingSettingsSchema = z.strictObject(settingFields).superRefine((v, ctx) => {
   const sorted = v.topup_amounts_minor.every((a, i, all) => i === 0 || a > all[i - 1]!)
   if (!sorted) ctx.addIssue({ code: 'custom', path: ['topup_amounts_minor'], message: 'amounts must be unique and ascending' })

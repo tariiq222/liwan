@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { addCadence, riyadhDate, type Principal } from '@liwan/commercial-contracts'
-import { settleAgreement, client, money, monthly, setup, url } from './commercial-helpers.js'
+import { addCadence, riyadhDate, type AgreementTerms, type Principal } from '@liwan/commercial-contracts'
+import { monthly, seedBranches, settleAgreement, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { processAiPushes } from '../commercial/ai-ledger.js'
 import { getAnalytics } from '../commercial/analytics.js'
 import { attention } from '../commercial/attention.js'
@@ -10,14 +11,14 @@ import { claimBankTransfer, confirmBankTransfer } from '../commercial/bank-trans
 import { sendBillingNotices } from '../commercial/billing-notices.js'
 import { sendCancellationNotices } from '../commercial/cancellation-notices.js'
 import { customerHttp, type PaymentRuntime } from '../commercial/customer-http.js'
+import { orderTopup } from '../commercial/covered-orders.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
+import { putGuidePrices } from '../commercial/guide-prices.js'
 import { cancelAtPeriodEnd, cancelNow, processCancellations } from '../commercial/cancellation.js'
 import { cancelOrder } from '../commercial/orders.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { routesB } from '../commercial/routes-b.js'
 import { voidRenewalInvoice } from '../commercial/renewal-void.js'
@@ -28,7 +29,7 @@ import { getSubscription } from '../commercial/subscriptions.js'
 import { endSubscriptionOn } from '../commercial/subscription-end.js'
 import { resumeSubscription, suspendSubscription } from '../commercial/suspension.js'
 import { dismissTransferClaim, recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
-import { extendTrial, startTrial } from '../commercial/trial.js'
+import { extendTrial } from '../commercial/trial.js'
 import { expireTrials, voidUnpaidFirstInvoices } from '../commercial/trial-expiry.js'
 import { sendTrialNotices } from '../commercial/trial-notices.js'
 import { voidUnpaidTopups } from '../commercial/unpaid-topups.js'
@@ -38,61 +39,42 @@ import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { lockTenantJobs } from '../shared/job-store.js'
 
 const DAY_MS = 86_400_000
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const BASE = 10000, APP = 19900, USER = 2900, BRANCH = 5000
 const SALES = 'account:901', FINANCE = 'account:902'
 const suite = url ? describe : describe.skip
 
 suite('the trial: its first invoice, its end, and what follows', () => {
-  const pool = new Pool({ connectionString: url, max: 10 }), api = client(pool), reason = 'Trial lifecycle'
+  const pool = new Pool({ connectionString: url, max: 10 })
   const returnOrigin = fixedReturnOrigin('https://liwan.test')
   const vendor = { actor_id: 'account:901', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.pricing.manage', 'vendor.billing.manage'] } as unknown as Principal
   const now = new Date(), today = riyadhDate(now)
   const days = (n: number, from = now) => new Date(from.getTime() + n * DAY_MS)
   const day = (n: number) => riyadhDate(days(n))
   let limits: (readonly [string, string[]])[] = []
-  let bundle: any, other: any, plan: any, shortPlan: any, freePlan: any
+  let desk: DealDesk
+  /** What a customer here agrees, and how it changes: two more users, a second application. Nothing but the amount says what a change costs. */
+  const deal: Partial<AgreementTerms> = { apps: ['projects'], users: 3, storage_mb: 20480, recurring_minor: BASE + APP }
+  const FREE: Partial<AgreementTerms> = { recurring_minor: 0 }, FIVE_USERS: Partial<AgreementTerms> = { users: 5, recurring_minor: BASE + APP + 2 * USER }
+  const FOUR_USERS: Partial<AgreementTerms> = { users: 4, recurring_minor: BASE + APP + USER }, TWO_APPS: Partial<AgreementTerms> = { apps: ['projects', 'finance'], recurring_minor: BASE + 2 * APP }
 
-  async function publishPlan(over: Record<string, unknown> = {}) {
-    const p = await api('POST', '/plans', { name: `Lifecycle ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(BASE) }], platform_limits: {},
-      included_bundle_revision_ids: [], optional_bundle_revision_ids: [bundle.id, other.id], included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(BRANCH) }], extra_branches_limit: null,
-      included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(USER) }],
-      storage_prices: [{ cadence: monthly, amount: money(100) }], policy_revision_id: POLICY, trial_days: 14, ...over })
-    expect(p.status, JSON.stringify(p.body)).toBe(201)
-    const v = await api('POST', `/plans/${p.body.id}/validate`, { edit_revision: 1, reason })
-    return (await api('POST', `/plans/${p.body.id}/publish`, { edit_revision: v.body.edit_revision, reason })).body
-  }
-  const sell = async (release: any, key: string, limits: Record<string, number>) => {
-    const app = release.applications.find((a: any) => a.features.some((f: any) => f.key === key))
-    const b = await api('POST', '/bundles', { name: `Lifecycle app ${randomUUID()}`, description: 'Test', audience: { kind: 'public' }, catalog_release_id: release.id,
-      selections: [{ app_id: app.id, feature_keys: [key] }], domain_limits: limits, prices: [{ cadence: monthly, amount: money(APP) }] })
-    const v = await api('POST', `/bundles/${b.body.id}/validate`, { edit_revision: 1, reason })
-    return (await api('POST', `/bundles/${b.body.id}/publish`, { edit_revision: v.body.edit_revision, reason })).body
-  }
   beforeAll(async () => {
-    const { version } = await setup(pool)
-    const release = (await api('POST', '/catalog/releases', { catalog_version: version, reason })).body
-    limits = release.applications.flatMap((a: any) => a.features.filter((f: any) => f.kind === 'limit').map((f: any) => [f.key, a.selectable ? a.features.filter((g: any) => g.kind === 'boolean').map((g: any) => g.key) : []] as const))
-    bundle = await sell(release, 'pmo.enabled', { 'projects.max_projects': 10 })
-    other = await sell(release, 'finance.enabled', {})
-    plan = await publishPlan()
-    shortPlan = await publishPlan({ trial_days: 5 })
-    freePlan = await publishPlan({ prices: [{ cadence: monthly, amount: money(0) }] })
+    desk = await dealDesk(pool)
+    const { applications } = (await pool.query('SELECT applications FROM catalog_releases WHERE id=$1', [desk.release])).rows[0]
+    limits = applications.flatMap((a: any) => a.features.filter((f: any) => f.kind === 'limit').map((f: any) => [f.key, a.selectable ? a.features.filter((g: any) => g.kind === 'boolean').map((g: any) => g.key) : []] as const))
   })
   const setting = (value: string) => pool.query('UPDATE billing_settings SET transfer_activation=$1 WHERE singleton', [value])
   beforeEach(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await setting('on_record') })
   afterAll(async () => { await setting('on_record'); await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await pool.end() })
 
   type Trial = { customer: string; tenant: string; sub: string }
-  const request = (over: Record<string, unknown> = {}) => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [bundle.id], cadence: monthly, requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480, ...over })
   /** A delivered trial that ends `left` days from now. */
-  async function trial(left: number, over: Record<string, unknown> = {}, length = 14): Promise<Trial> {
+  async function trial(left: number, over: Partial<AgreementTerms> = {}, length = 14): Promise<Trial> {
     const customer = randomUUID(), tenant = randomUUID(), slug = `t${tenant.replaceAll('-', '')}`
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Lifecycle','saas','shared_managed',$2,true)", [tenant, slug])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Lifecycle', tenant, 'Manager', `${customer}@example.test`])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, `liwan_scratch_${slug.slice(1)}`])
     await recordUsage(pool, { tenant_id: tenant, observed_at: new Date(), metrics: Object.fromEntries(limits.map(([key]) => [key, 0])), limit_gates: Object.fromEntries(limits), source: 'lifecycle' })
-    await startTrial(pool, { customer_id: customer, request: request(over), principal: vendor, now: days(left - length) })
+    await desk.sell(customer, { ...deal, trial_days: length, ...over }, { now: days(left - length) })
     const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [customer])).rows[0].id
     await deliver(sub)
     return { customer, tenant, sub }
@@ -123,11 +105,12 @@ suite('the trial: its first invoice, its end, and what follows', () => {
   const extend = (sub: string, count = 7, at = now) => extendTrial(pool, { subscription_id: sub, days: count, reason: 'More time to decide', actor: SALES, now: at })
   const steps = async (sub: string, step: string) => (await pool.query('SELECT actor,reason,changes FROM audit_events WHERE subject=$1 AND step=$2 ORDER BY created_at,id', [sub, step])).rows
   const jobs = async (t: Trial) => (await pool.query("SELECT payload FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at", [t.tenant])).rows.map(r => r.payload)
-  async function change(t: Trial, over: Record<string, unknown>) {
-    const s = await getSubscription(pool, t.customer)
-    const quote = await createQuoteForCustomer(pool, { customer_id: t.customer, request: { ...request(over), kind: 'change', subscription_id: t.sub } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: s.revision, idempotency_key: randomUUID() }, vendor)
-    return { quote, order }
+  const change = (t: Trial, over: Partial<AgreementTerms>, at?: Date) => desk.sell(t.customer, { ...deal, ...over }, { now: at })
+  /** The customer orders an AI balance, beside what it runs. */
+  const buy = async (t: Trial) => {
+    const customer = { actor_id: `customer:${t.customer}`, kind: 'customer', customer_id: t.customer, tenant_id: t.tenant, capabilities: ['subscription.manage'] } as unknown as Principal
+    const { order: placed } = await orderTopup(pool, customer, { amount_minor: TOPUP, expected_subscription_revision: (await row(t.sub)).revision, idempotency_key: randomUUID() })
+    return { id: placed.id, invoice: await invoiceOf(placed.id) }
   }
   /** A card payment opened and never finished. */
   async function liveAttempt(t: Trial, invoice: any) {
@@ -136,7 +119,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     return { adapter, attempt, settle: (at?: Date) => { adapter.settle(attempt.provider_ref); return handleProviderEvent(pool, { provider: 'simulator', adapter, rawBody: adapter.webhookBody(attempt.provider_ref), headers: {}, now: at }) } }
   }
   /** A trial that ended `ago` days ago with its invoice unpaid. */
-  async function ended(ago: number, over: Record<string, unknown> = {}) {
+  async function ended(ago: number, over: Partial<AgreementTerms> = {}) {
     const t = await trial(-ago, over)
     await issue(days(-ago - 2)); await expire()
     return t
@@ -151,18 +134,24 @@ suite('the trial: its first invoice, its end, and what follows', () => {
   const invoiceOf = async (id: string) => (await pool.query('SELECT * FROM invoices WHERE order_id=$1', [id])).rows[0]
   const kinds = async (customer: string) => (await attention(pool, true, customer)).items.map(item => item.kind)
   /** A trial with an AI balance it ordered and did not pay. */
-  const topup = (left: number, over: Record<string, unknown> = {}) => ordered(left, over, {})
-  /** The same together with more users, which is a change of the configuration. */
-  const unpaid = (left: number, over: Record<string, unknown> = {}) => ordered(left, over, { requested_users: 5 })
-  async function ordered(left: number, over: Record<string, unknown>, more: Record<string, unknown>) {
-    const t = await trial(Math.max(left, 1), over), { order: placed } = await change(t, { ...over, ...more, ai_topup_minor: TOPUP })
+  const topup = (left: number, over: Partial<AgreementTerms> = {}) => ordered(left, over, buy)
+  /** The same with an unpaid change of the configuration. A change agreed in a trial owes nothing today; a subscription converted from before agreements may hold one that does. */
+  const unpaid = (left: number, over: Partial<AgreementTerms> = {}) => ordered(left, over, async t => {
+    const running = (state: string) => pool.query('UPDATE subscriptions SET state=$2,revision=revision+1 WHERE id=$1', [t.sub, state])
+    await running('active')
+    const { order: placed } = await change(t, FIVE_USERS)
+    await running('trialing')
+    return { id: placed.id, invoice: await invoiceOf(placed.id) }
+  })
+  async function ordered(left: number, over: Partial<AgreementTerms>, place: typeof buy) {
+    const t = await trial(Math.max(left, 1), over), placed = await place(t)
     if (left < 1) await pool.query("UPDATE subscriptions SET trial_ends_at=$2,renewal_at=$3,revision=revision+1 WHERE id=$1", [t.sub, days(left), day(left)])
-    return { t, id: placed.id, invoice: await invoiceOf(placed.id) }
+    return { t, ...placed }
   }
   async function paying() {
     const t = await trial(3)
     await issue(); await pay(await first(t.sub)); await rollOver()
-    const { order: placed } = await change(t, { requested_users: 5 })
+    const { order: placed } = await change(t, FIVE_USERS)
     const at = new Date(`${(await row(t.sub)).renewal_on}T09:00:00Z`)
     return { t, id: placed.id, invoice: await invoiceOf(placed.id), at }
   }
@@ -194,12 +183,12 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       expect(await jobs(t)).toEqual([])
     })
     it('is issued at the start of a trial shorter than 7 days', async () => {
-      const t = await trial(5, { plan_revision_id: shortPlan.id }, 5)
+      const t = await trial(5, {}, 5)
       expect(await issue()).toHaveLength(1)
       expect((await first(t.sub)).starts).toBe(day(5))
     })
     it('a configuration that costs nothing gets no invoice and activates at the end, not before', async () => {
-      const t = await trial(1, { plan_revision_id: freePlan.id, bundle_revision_ids: [] })
+      const t = await trial(1, FREE)
       await issue(); await expire()
       expect((await row(t.sub)).state).toBe('trialing')
       await expire(days(1.1)); await rollOver()
@@ -208,7 +197,8 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       expect(await renewals(t.sub)).toEqual([{ status: 'paid', s: day(1), e: addCadence(day(1), monthly, 1) }])
     })
     it('bills the branches the customer bought, not the ones it is using', async () => {
-      const t = await trial(3, { requested_extra_branches: 3 })
+      const t = await trial(3, { extra_branches: 3, recurring_minor: BASE + APP + 3 * BRANCH })
+      await seedBranches(pool, t.sub, { tenant: t.tenant, count: 3, free: 0 })
       await pool.query("UPDATE commercial_branches SET state='archived',archived_at=now() WHERE subscription_id=$1 AND kind='extra' AND id IN (SELECT id FROM commercial_branches WHERE subscription_id=$1 AND kind='extra' LIMIT 2)", [t.sub])
       await issue()
       expect((await first(t.sub)).subtotal_minor).toBe(String(BASE + APP + 3 * BRANCH))
@@ -270,7 +260,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     it('a trial whose workspace was never delivered does not end', async () => {
       const customer = randomUUID()
       await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Waiting', 'Manager', `${customer}@example.test`])
-      await startTrial(pool, { customer_id: customer, request: request(), principal: vendor, now: days(-20) })
+      await desk.sell(customer, { ...deal, trial_days: 14 }, { now: days(-20) })
       await issue(); await expire()
       expect((await getSubscription(pool, customer)).state).toBe('trialing')
       expect((await pool.query('SELECT 1 FROM invoices')).rowCount).toBe(0)
@@ -329,8 +319,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       expect((await order(id)).cancelled).toBe(false)
     })
     it('a trial that costs nothing activates at its end, unless a payment of the order is open', async () => {
-      const free = { plan_revision_id: freePlan.id, bundle_revision_ids: [] }
-      const left = await unpaid(-0.1, free), open = await unpaid(-0.1, free)
+      const left = await unpaid(-0.1, FREE), open = await unpaid(-0.1, FREE)
       await liveAttempt(open.t, open.invoice)
       await issue(); await expire()
       expect((await row(left.t.sub)).state).toBe('active')
@@ -384,7 +373,6 @@ suite('the trial: its first invoice, its end, and what follows', () => {
   })
 
   describe('a top-up left unpaid', () => {
-    const buy = async (t: Trial) => { const { order: placed } = await change(t, { ai_topup_minor: TOPUP }); return { id: placed.id, invoice: await invoiceOf(placed.id) } }
     const units = async (id: string) => (await pool.query('SELECT 1 FROM ai_topups WHERE order_id=$1', [id])).rowCount
     const fulfilled = async (id: string) => (await pool.query('SELECT fulfillment_state FROM orders WHERE id=$1', [id])).rows[0].fulfillment_state
     it('in the last week of a trial stands beside the first invoice, which it neither replaces nor stops, whichever is paid first', async () => {
@@ -430,15 +418,8 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       await issue(next)
       expect(await buy(t)).toMatchObject({ invoice: { status: 'issued' } })
     })
-    it('a quote already ordered is not ordered again', async () => {
-      const t = await trial(4), quote = await createQuoteForCustomer(pool, { customer_id: t.customer, request: { ...request({ ai_topup_minor: TOPUP }), kind: 'change', subscription_id: t.sub } })
-      const accept = async () => acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: (await row(t.sub)).revision, idempotency_key: randomUUID() }, vendor)
-      const { order: placed } = await accept()
-      await pay(await invoiceOf(placed.id))
-      await expect(accept()).rejects.toMatchObject({ code: 'revision_conflict' })
-    })
     it('does not keep a trial that costs nothing from activating at its end', async () => {
-      const { t, id } = await topup(-0.1, { plan_revision_id: freePlan.id, bundle_revision_ids: [] })
+      const { t, id } = await topup(-0.1, FREE)
       await issue(); await expire()
       expect((await row(t.sub)).state).toBe('active')
       expect((await order(id)).cancelled).toBe(false)
@@ -572,7 +553,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       expect(await offered(t, own.id)).toBe(false)
       const paid = await buy(t)
       await pay(paid.invoice)
-      const { order: changed } = await change(stranger, { requested_users: 5 }), [renewal] = await issue(at)
+      const { order: changed } = await change(stranger, FIVE_USERS), [renewal] = await issue(at)
       const owner = renewal!.subscription_id === t.sub ? t : stranger
       for (const [who, id] of [[t, paid.id], [stranger, changed.id], [owner, renewal!.id]] as const) {
         await expect(cancel(who, id)).rejects.toMatchObject(refused)
@@ -713,8 +694,8 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     })
     it('for an add-on never exists: an add-on taken in a trial owes nothing and is billed once, in the first invoice', async () => {
       const t = await trial(5)
-      const { quote, order } = await change(t, { bundle_revision_ids: [bundle.id, other.id], requested_users: 5 })
-      expect(quote.due_now.minor).toBe(0)
+      const { order } = await change(t, { ...TWO_APPS, users: 5, recurring_minor: BASE + 2 * APP + 2 * USER })
+      expect(order.due_now.minor).toBe(0)
       expect(order.payment_state).toBe('not_required')
       expect(await invoices(t.sub)).toEqual([])
       await deliver(t.sub)
@@ -788,8 +769,8 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       await issue()
       await record(await first(held.sub)); await claim(claimed, await first(claimed.sub)); await liveAttempt(live, await first(live.sub))
       await suspendSubscription(pool, { subscription_id: stopped.sub, reason: 'Vendor stop', actor: SALES })
-      const { order: credit } = await change(beside, { ai_topup_minor: TOPUP })
-      await expire(days(1.1)); await record(await invoiceOf(credit.id))
+      const credit = await buy(beside)
+      await expire(days(1.1)); await record(credit.invoice)
       expect((await row(beside.sub)).state).toBe('suspended')
       for (const t of [running, held, claimed, live, stopped, beside]) expect(await voidOn(t)).toBeNull()
       expect(await voidUnpaidFirstInvoices(pool, { now: days(60) })).toEqual([])
@@ -896,7 +877,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       const t = await trial(4)
       await issue()
       const old = await first(t.sub)
-      await change(t, { bundle_revision_ids: [bundle.id, other.id] })
+      await change(t, TWO_APPS)
       expect(await invoices(t.sub)).toEqual([])
       // Nothing is invoiced for a configuration that is still on its way.
       expect(await issue()).toEqual([])
@@ -910,13 +891,13 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       const t = await trial(4), u = await trial(4)
       await issue()
       await record(await first(t.sub)); await liveAttempt(u, await first(u.sub))
-      await expect(change(t, { bundle_revision_ids: [] })).rejects.toMatchObject({ status: 409, code: 'transfer_review_pending' })
-      await expect(change(u, { bundle_revision_ids: [] })).rejects.toMatchObject({ status: 409, code: 'payment_reconciliation_required' })
+      await expect(change(t, { recurring_minor: BASE })).rejects.toMatchObject({ status: 409, code: 'transfer_review_pending' })
+      await expect(change(u, { recurring_minor: BASE })).rejects.toMatchObject({ status: 409, code: 'payment_reconciliation_required' })
       for (const x of [t, u]) expect(await invoices(x.sub)).toHaveLength(1)
     })
     it('is delivered with no date at all, and a delivery that fails is tried again', async () => {
       const t = await trial(4)
-      const { order } = await change(t, { bundle_revision_ids: [bundle.id, other.id] })
+      const { order } = await change(t, TWO_APPS)
       await rollOver()
       const [job] = await jobs(t)
       expect(job.authority).toMatchObject({ order_id: order.id, trial_ends_at: null, commercial_valid_until: null })
@@ -929,8 +910,8 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     })
     it('a branch bought in a trial is free until its end and in full in the first invoice', async () => {
       const t = await trial(4)
-      const { quote } = await change(t, { requested_extra_branches: 1 })
-      expect(quote.due_now.minor).toBe(0)
+      const { order } = await change(t, { extra_branches: 1, recurring_minor: BASE + APP + BRANCH })
+      expect(order.due_now.minor).toBe(0)
       await deliver(t.sub); await issue()
       expect((await first(t.sub)).subtotal_minor).toBe(String(BASE + APP + BRANCH))
     })
@@ -940,15 +921,15 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     it('before that period starts is charged for all of it', async () => {
       const t = await trial(5)
       await issue(); await pay(await first(t.sub)); await rollOver()
-      const { quote } = await change(t, { requested_users: 4 })
-      expect(quote.lines.filter(l => l.timing === 'now' && l.kind === 'users').map(l => l.amount.minor)).toEqual([USER])
+      const { order } = await change(t, FOUR_USERS)
+      expect(order.due_now.minor).toBe(USER)
     })
     it('inside the period is charged for the days left of it', async () => {
       const t = await trial(1)
       await issue(); await pay(await first(t.sub)); await rollOver()
       const start = day(1), end = addCadence(start, monthly, 1), length = (Date.parse(end) - Date.parse(start)) / DAY_MS
-      const quote = await createQuoteForCustomer(pool, { customer_id: t.customer, request: { ...request({ requested_users: 4 }), kind: 'change', subscription_id: t.sub } }, days(11))
-      expect(quote.lines.filter(l => l.timing === 'now' && l.kind === 'users').map(l => l.amount.minor)).toEqual([Math.round(USER * (length - 10) / length)])
+      const { order } = await change(t, FOUR_USERS, days(11))
+      expect(order.due_now.minor).toBe(Math.round(USER * (length - 10) / length))
     })
   })
 
@@ -1013,7 +994,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     it('an overdue change costs no trial day: its grace counts from the end of the trial', async () => {
       const t = await trial(6)
       await issue(); await pay(await first(t.sub)); await rollOver()
-      await dueIn(0, () => change(t, { requested_users: 5 }))
+      await dueIn(0, () => change(t, FIVE_USERS))
       await applyDunning(pool, { now: days(6.5) })
       expect((await row(t.sub)).state).toBe('past_due')
       await applyDunning(pool, { now: days(12.9) })
@@ -1087,7 +1068,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       expect((await row(t.sub)).state).toBe('active')
     })
     it('activates at its end when it costs nothing', async () => {
-      const t = await trial(1, { plan_revision_id: freePlan.id, bundle_revision_ids: [] })
+      const t = await trial(1, FREE)
       await deletion(t)
       await expire(days(1.1))
       expect((await row(t.sub)).state).toBe('active')
@@ -1167,7 +1148,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
       await setting('on_finance_confirm')
       const again: [string, (t: Trial, invoice: any) => Promise<unknown>][] = [
         ['more trial time', t => extend(t.sub, 1)],
-        ['a change', async t => { await change(t, { requested_users: 4 }); await deliver(t.sub) }],
+        ['a change', async t => { await change(t, FOUR_USERS); await deliver(t.sub) }],
         ['a new invoice', (_, invoice) => voidRenewalInvoice(pool, { invoice_id: invoice.id, actor: SALES, reason: 'Wrong address', outcome: 'rebill' })],
       ]
       for (const [name, step] of again) {
@@ -1243,7 +1224,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     it('gives that time once: the customer changes and cancels nothing after the end', async () => {
       const t = await trial(-0.1)
       await issue()
-      await expect(change(t, { requested_users: 4 })).rejects.toMatchObject({ code: 'trial_ending' })
+      await expect(change(t, FOUR_USERS)).rejects.toMatchObject({ code: 'trial_ending' })
       await record(await first(t.sub))
       await reject((await invoices(t.sub, 'paid'))[0].id)
       const replacement = await first(t.sub)
@@ -1292,15 +1273,10 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='cancellation.notice'")).rowCount).toBe(1)
     expect(await counted()).toEqual([0, 0, 0])
   })
-  // Last: it publishes a new price for the shared add-on.
-  it('asks the agreed price even after the published price of an add-on changed', async () => {
+  // Last: it sets guide prices for every later deal.
+  it('asks the agreed price even after the guide price of its application changed', async () => {
     const t = await trial(3)
-    const { body: draft } = await api('POST', `/bundles/${bundle.id}/revisions`, { edit_revision: bundle.edit_revision, reason })
-    const edited = await api('PATCH', `/bundles/${draft.id}`, { edit_revision: draft.edit_revision, reason, name: draft.name, description: draft.description, audience: draft.audience,
-      catalog_release_id: draft.catalog_release_id, selections: draft.selections, domain_limits: draft.domain_limits, prices: [{ cadence: monthly, amount: money(APP * 2) }] })
-    expect(edited.status, JSON.stringify(edited.body)).toBe(200)
-    const checked = await api('POST', `/bundles/${draft.id}/validate`, { edit_revision: edited.body.edit_revision, reason })
-    expect((await api('POST', `/bundles/${draft.id}/publish`, { edit_revision: checked.body.edit_revision, reason })).status).toBe(200)
+    await putGuidePrices(pool, { items: [{ item: 'app:projects', unit: 'month', guide_minor: APP * 2, floor_minor: APP * 2, included: 0, currency: 'SAR', exponent: 2 }], reason: 'Trial lifecycle' }, SALES)
     await issue()
     expect((await first(t.sub)).subtotal_minor).toBe(String(BASE + APP))
   })

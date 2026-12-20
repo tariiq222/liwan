@@ -3,7 +3,7 @@ import type { Pool } from 'pg'
 import { AI_TOPUP_CURRENCY, AI_TOPUP_EXPONENT, CommercialError, aiBillingSettingsInputSchema, aiBillingSettingsSchema, sarMinorToAiUnits,
   type AiBillingSettings, type AiBillingSettingsInput, type AiTopupCatalog } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { aiBillingSettings, pushAiEntitlement } from './ai-ledger.js'
 
 const COLUMNS = 'topup_amounts_minor,topup_minimum_minor,usd_rate,trial_allowance_minor,monthly_allowance_minor' as const

@@ -1,10 +1,11 @@
 import { Pool } from 'pg'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import type { Charge } from '@liwan/commercial-contracts'
 import { loadMigrations, migrate, transaction } from '../db.js'
 import { activateAgreement } from '../commercial/agreement-records.js'
 import { commercialHttp } from '../commercial/http.js'
-import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { CommercialHttpError } from '../commercial/http-error.js'
 import { paymentTokenKeyring } from '../config.js'
 import { sealPaymentToken } from '../commercial/payment-token.js'
 
@@ -12,7 +13,7 @@ export const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url) { const p = new URL(url); if (!['127.0.0.1', 'localhost', '::1'].includes(p.hostname) || !/^liwan_control_scratch_[a-z0-9]+$/.test(p.pathname.slice(1))) throw Error('scratch control DB required') }
 export const ALL = ['vendor.read', 'vendor.catalog.manage', 'vendor.pricing.manage'] as any[]
 /**
- * The engine's own fixture catalog: every application sellable, so a test can exercise a bundle on any of them.
+ * The engine's own fixture catalog: every application sellable, so a test can sell any of them.
  *
  * It is deliberately NOT a release file. Release composition (what release 1 actually sells) changes with an owner
  * decision, and an engine test that depended on it would fail every time the release changed for reasons that have
@@ -49,6 +50,14 @@ export async function seedCharge(db: Pick<Pool, 'query'>, subscriptionId: string
   await db.query("INSERT INTO charges(id,customer_id,payload,digest) SELECT $1,customer_id,$3::jsonb||jsonb_build_object('customer_id',customer_id),$4 FROM subscriptions WHERE id=$2 ON CONFLICT(id) DO NOTHING", [id, subscriptionId, JSON.stringify(charge), digest])
   return id
 }
+/** A charge of one month that asks for these lines, for an invoice a test issues by hand. `total` is their sum unless it is named. */
+export function chargeOfLines(source: string, lines: { kind: Charge['lines'][number]['kind']; minor: number; quantity?: number }[], total?: number): Charge {
+  const start = '2026-01-01', end = '2026-02-01'
+  const sum = (tax: boolean) => lines.reduce((all, l) => (l.kind === 'tax') === tax ? all + l.minor : all, 0)
+  return { id: randomUUID(), customer_id: randomUUID(), subscription_id: null, expected_subscription_revision: 0, currency: 'SAR', exponent: 2,
+    lines: lines.map(l => ({ key: l.kind, kind: l.kind, description: l.kind, quantity: l.quantity ?? 1, amount_minor: l.minor, period_start: start, period_end: end, source_id: source })),
+    subtotal_minor: sum(false), tax_minor: sum(true), total_minor: total ?? sum(false) + sum(true), effective_date: start, period: { start, end }, recurring_total_minor: sum(false) + sum(true), digest: '0'.repeat(64) }
+}
 /** The release every agreement and entitlement a test writes by hand names; the newest one, made when the database has none. */
 export async function seedRelease(db: Pick<Pool, 'query'>): Promise<string> {
   const found = (await db.query('SELECT id FROM catalog_releases ORDER BY created_at DESC,id LIMIT 1')).rows[0]
@@ -76,20 +85,6 @@ export async function settleAgreement(db: Pick<Pool, 'query'>, id: string): Prom
 export async function seedBranches(db: Pick<Pool, 'query'>, subscriptionId: string, { tenant = null, count, free, order = null }: { tenant?: string | null; count: number; free: number; order?: string | null }): Promise<void> {
   await db.query(`INSERT INTO commercial_branches(id,subscription_id,tenant_id,name,kind,billing,state,odoo_company_id,order_id)
     SELECT gen_random_uuid(),$1,$2,'Branch '||n,'extra',CASE WHEN n<=$4 THEN 'free_extra' ELSE 'paid' END,CASE WHEN $5::uuid IS NULL THEN 'active' ELSE 'pending' END,CASE WHEN $5::uuid IS NULL THEN 10+n END,$5 FROM generate_series(1,$3::int) n`, [subscriptionId, tenant, count, free, order])
-}
-/** The seeded plan every release since schema_025 has. */
-const SEEDED_PLAN = '00000000-0000-4000-8000-0000000000b1'
-/** What an order on schema_099 or older was sold on: its quote, stored, and the snapshot of the revision it made, on the newest seeded plan. `total` is due now and recurs; `quoted` and `sold` change what each of the two holds. */
-export async function seedQuotedSale(db: Pick<Pool, 'query'>, sale: { customer: string; subscription: string; total: number; quoted?: object; sold?: Record<string, unknown> }) {
-  const id = randomUUID(), digest = 'd'.repeat(64), start = '2026-12-01', end = '2027-01-01'
-  const line = { key: 'base', kind: 'base', timing: 'now', description: 'Plan', quantity: 1, amount: money(sale.total), period_start: start, period_end: end, source_revision_id: id }
-  await db.query("INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour')", [id, sale.customer, JSON.stringify({
-    id, customer_id: sale.customer, subscription_id: sale.subscription, expected_subscription_revision: 1, lines: [line], due_now: money(sale.total), next_renewal: money(sale.total),
-    next_renewal_at: end, effective_date: start, digest, ...sale.quoted }), digest])
-  const plan = (await db.query('SELECT id FROM plan_revisions WHERE plan_id=$1 AND available', [SEEDED_PLAN])).rows[0].id
-  return { quote: id, snapshot: { quote_id: id, plan_revision_id: plan, bundle_revision_ids: [], terms_revision_id: null, extra_branch_count: 0, included_extra_branches: 0, cadence: monthly,
-    period_start: start, period_end: end, term_start: start, term_end: '2027-12-01', pricing: { plan_revision_id: plan, bundle_revision_ids: [], base_minor: sale.total, bundle_minor: {}, paid_extra_branches: 0, branch_unit_minor: 0 },
-    entitlement: { catalog_release_id: await seedRelease(db), modules: ['liwan_core'], features: { 'users.limit': 3 }, digest: 'b'.repeat(64), compiler_version: 1 }, ...sale.sold } }
 }
 /** Brings a database that holds no card up to the schema of release `last` and no further, for what a later file changes. */
 export async function migrateThrough(pool: Pool, last: number) {
@@ -119,23 +114,13 @@ export function client(pool: Pool, caps: any[] = ALL, issuer = 'commercial-test'
       const r = await commercialHttp(pool, { method, pathname: `/v1/commercial${pathname}`, search: search ? `?${search}` : '', raw: body === undefined ? '' : JSON.stringify(body), issuer, actor: 7, capabilities: caps, stepUpFresh: true })
       return { status: r!.status, body: r!.data as any }
     } catch (e) {
-      if (e instanceof CommercialHttpError) return { status: e.status, body: { code: e.code, field: e.field, issues: e.issues } as any }
+      if (e instanceof CommercialHttpError) return { status: e.status, body: { code: e.code, field: e.field } as any }
       throw e
     }
   }
 }
 export const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 export const monthly = { unit: 'month' as const, count: 1 }
-
-/** Creates, validates and publishes one public monthly plan of 12 months. `body` holds its prices and what it includes. */
-export async function publishPlan(api: ReturnType<typeof client>, body: Record<string, unknown>) {
-  const reason = 'Plan fixture'
-  const created = await api('POST', '/plans', { name: `Plan ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', platform_limits: {}, included_bundle_revision_ids: [], extra_branches_limit: null,
-    storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, ...body })
-  if (created.status !== 201) throw new Error(`plan fixture refused: ${JSON.stringify(created.body)}`)
-  const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
-  return (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
-}
 
 /** A saved card for a customer, the way the renewal path reads it: the default active row. Display facts are fixed; only the token and status vary. */
 export async function seedPaymentMethod(pool: Pool, customerId: string, token: string, over: { id?: string; status?: 'active' | 'inactive' | 'removed'; is_default?: boolean; provider?: string; mode?: string; brand?: string; last_four?: string } = {}) {

@@ -5,7 +5,7 @@ import { transaction } from '../db.js'
 import { logCode } from '../log-text.js'
 import { lockTenantJobs } from '../shared/job-store.js'
 import { appliedDeliveryTarget, enqueueAiPush } from './delivery-target.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { claimOutbox, completeOutbox, deferOutbox, enqueueOutbox } from './outbox.js'
 import { storedCharge } from './stored-charge.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
@@ -29,7 +29,7 @@ export async function grantedUnits(db: Q, customerId: string): Promise<number> {
 /**
  * The three AI keys a tenant receives, computed from the live ledger and settings at the moment of delivery. They are
  * deliberately not part of the subscription snapshot: a snapshot is immutable and is re-delivered by renewals and
- * plan changes, so a value frozen in it would go stale (a later top-up) or regress the total. A ledger at or over the
+ * subscription changes, so a value frozen in it would go stale (a later top-up) or regress the total. A ledger at or over the
  * cap (a product decision still open) is delivered clamped and logged, never thrown: delivery must not stop.
  */
 export async function liveAiFeatures(client: Q, customerId: string): Promise<Record<string, number>> {

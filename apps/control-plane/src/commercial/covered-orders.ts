@@ -1,11 +1,12 @@
 import type { Pool, PoolClient } from 'pg'
-import { aiTopupRequestSchema, branchChangeRequestSchema, riyadhDate, type AppliedConfiguration, type Charge, type ChargeTarget, type Principal } from '@liwan/commercial-contracts'
+import { aiTopupRequestSchema, branchChangeRequestSchema, riyadhDate, type AppliedConfiguration, type Charge, type Principal } from '@liwan/commercial-contracts'
 import { sealEntitlement } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
 import { resolveTopupAmount } from './ai-topup.js'
 import { requireCapability } from './authorization.js'
 import { assertBranchesChangeable, assertWithinPlaces, branchPlaces, deliveredPlaces, liveBranchesAfter } from './branches.js'
-import { CommercialHttpError, digestOf } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
+import { digestOf } from './digest.js'
 import { acceptOrderOn, assertOrderable, findReplay, type OrderRequest } from './orders.js'
 import { currentPeriodOn } from './current-period.js'
 import { chargeOnApplied } from './stored-charge.js'
@@ -15,7 +16,7 @@ import { chargeOnApplied } from './stored-charge.js'
  * applied configuration, read under the lock the order holds, so neither moves what was bought, the terms or any price. Who may place each is asked here,
  * before its body is read, so no route can leave it out.
  */
-type Ground = { subscription: { id: string; customer_id: string; revision: number; applied_revision_id: string }; agreement_id: string; applied: AppliedConfiguration & Record<string, unknown>; period: { start: string; end: string }; effective: string }
+type Ground = { subscription: { id: string; customer_id: string; revision: number; applied_revision_id: string }; agreement_id: string; applied: AppliedConfiguration; period: { start: string; end: string }; effective: string }
 
 async function placeOnApplied(pool: Pool, principal: Principal, input: { expected_subscription_revision: number; idempotency_key: string }, now: Date,
   build: (client: PoolClient, ground: Ground) => Promise<OrderRequest>) {
@@ -38,14 +39,13 @@ async function placeOnApplied(pool: Pool, principal: Principal, input: { expecte
 }
 
 /** The applied configuration as an order delivers it again: the period that runs now, and the places as the branch limit. The branches its own order changed are done. */
-function targetOnApplied({ applied, period }: Ground): ChargeTarget {
-  const { entitlement, apps, users, storage_mb, limits, extra_branch_count, included_extra_branches, currency, exponent, recurring_minor, extra_branches_minor, trial_days,
-    cadence, term_start, term_end, sold_as, customer_id: _customer, tenant_id: _tenant, branch_archive_ids: _archived, branch_restore_ids: _restored, period_start: _start, period_end: _end, ...source } = applied
+function targetOnApplied({ applied, period }: Ground): AppliedConfiguration {
+  const { entitlement, apps, users, storage_mb, limits, extra_branch_count, included_extra_branches, currency, exponent, recurring_minor, extra_branches_minor, trial_days, cadence, term_start, term_end } = applied
   const places = deliveredPlaces(applied)
   return {
     entitlement: entitlement.features['branches.extra_limit'] === places ? entitlement : sealEntitlement({ ...entitlement, features: { ...entitlement.features, 'branches.extra_limit': places } }),
     apps, users, storage_mb, limits, extra_branch_count, included_extra_branches, currency, exponent, recurring_minor, extra_branches_minor, trial_days,
-    cadence, period_start: period.start, period_end: period.end, term_start, term_end, sold_as, source,
+    cadence, period_start: period.start, period_end: period.end, term_start, term_end,
   }
 }
 
@@ -61,7 +61,7 @@ export async function orderBranchChange(pool: Pool, principal: Principal, value:
     if (!archive.length) assertWithinPlaces(branchPlaces(applied), await liveBranchesAfter(client, { subscription_id: subscription.id, add: add.length, archive, restore }))
     return {
       charge: chargeOnApplied({ subscription, applied, effective, end }), branches: { adds: add, archive, restore },
-      topsUpOnly: async () => false, target: async () => targetOnApplied(ground), agreement: async () => ground.agreement_id,
+      topsUpOnly: async () => false, target: async () => targetOnApplied(ground), agreement_id: ground.agreement_id,
     }
   })
 }
@@ -76,6 +76,6 @@ export async function orderTopup(pool: Pool, principal: Principal, value: unknow
     const line: Charge['lines'][number] = { key: 'ai_topup', kind: 'ai_topup', description: 'AI balance top-up', quantity: 1, amount_minor: amount.minor,
       period_start: effective, period_end: end, source_id: subscription.applied_revision_id, ai_topup: { units, usd_rate } }
     return { charge: chargeOnApplied({ subscription, applied, effective, end, lines: [line] }), branches: null, topsUpOnly: async () => true, target: async () => targetOnApplied(ground),
-      agreement: async () => ground.agreement_id }
+      agreement_id: ground.agreement_id }
   })
 }

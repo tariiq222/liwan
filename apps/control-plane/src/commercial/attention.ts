@@ -106,7 +106,9 @@ const subjectsSql = `WITH latest AS (
   SELECT c.id AS customer_id, c.name, c.tenant_id, s.renewal_failed_at, s.renewal_failure FROM subscriptions s JOIN customers c ON c.id=s.customer_id
   WHERE s.renewal_failure IS NOT NULL
 ), approvals AS (
-  SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, a.created_at FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.id=ANY($4::uuid[])
+  -- A draft waits from the day it was written, or again from its last approval when an edit ended that.
+  SELECT a.id, c.id AS customer_id, c.name, c.tenant_id, COALESCE((SELECT max(e.created_at) FROM audit_events e
+    WHERE e.customer_id=a.customer_id AND e.step='agreement.approved' AND e.subject=a.id::text), a.created_at) AS created_at FROM agreements a JOIN customers c ON c.id=a.customer_id WHERE a.id=ANY($4::uuid[])
 ), deferred AS (
   -- A scheduled agreement that did not start on its renewal day, because the customer uses more than it allows or the workspace refused it: the old one renewed, and
   -- this one waits until it starts or is withdrawn. The detail is the limit, or the workspace's refusal when no limit is known.

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { paymentReceiptSchema, RECEIPT_MAX_BYTES, receiptMediaTypeSchema, type PaymentReceipt, type ReceiptMediaType } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { recordStep } from './process-log.js'
 import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
 

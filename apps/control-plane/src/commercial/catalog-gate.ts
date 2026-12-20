@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg'
 import { catalogApplicationsFromSolution, DERIVED_LIMIT_KEYS } from '@liwan/commercial-contracts/server'
 import type { CatalogApplication } from '@liwan/commercial-contracts'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { USAGE_MAX_AGE_MS } from './usage.js'
 
 export type CatalogGateCode =
@@ -15,7 +15,7 @@ export class CatalogGateError extends CommercialHttpError {
   readonly details?: Record<string, unknown>
 
   constructor(code: CatalogGateCode, affectedCount: number, details?: Record<string, unknown>, message = code) {
-    super(code, 409, undefined, [], { affected_count: String(affectedCount) })
+    super(code, 409, undefined, { affected_count: String(affectedCount) })
     this.name = 'CatalogGateError'
     this.message = message
     this.affected_count = affectedCount

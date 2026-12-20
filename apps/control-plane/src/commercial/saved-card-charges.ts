@@ -7,11 +7,11 @@ import { defaultPaymentMethod } from './payment-methods.js'
 import { openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable } from './payment-token.js'
 import { disableAutoRenew } from './auto-renew.js'
 import { billingSettings } from './billing-settings.js'
-import { enqueueBillingNotice, type SkipReason } from './billing-notices.js'
+import { BILLING_NOTICE_KIND, enqueueBillingNotice, type SkipReason } from './billing-notices.js'
 import { DUPLICATE_REFUSAL_CODE, failSavedCardAttempt, refuseSavedCardAttempt } from './saved-card-failure.js'
 import { LIVE_ATTEMPT_STATUSES, lockCustomerOf } from './form-payments.js'
 import { lookup, paymentReturnUrls } from './payments.js'
-import { FORM_PAYMENT_HOLD_HOURS, SAVED_CARD_CHARGE_DAYS, SAVED_CARD_REDRIVE_MINUTES, chargeDueOn } from './notice-timings.js'
+import { DEFERRED_NOTICE_HOLD_HOURS, FORM_PAYMENT_HOLD_HOURS, SAVED_CARD_CHARGE_DAYS, SAVED_CARD_REDRIVE_MINUTES, chargeDueOn } from './notice-timings.js'
 import { MIN_CHARGE_MINOR, PaymentError, type ChargeTokenOutcome, type PaymentAdapter } from './payment-adapter.js'
 import type { ReturnOrigin } from './return-origin.js'
 import { invoiceUnderReviewSql } from './invoice-due.js'
@@ -97,6 +97,8 @@ async function planCharge(client: PoolClient, input: { order_id: string; subscri
   if (!open) {
     const dueOn = chargeDueOn(riyadhDate(invoice.created_at), made)
     if (dueOn === null || today < dueOn) return { kind: 'skip' }
+    if ((await client.query(`SELECT 1 FROM commercial_outbox WHERE kind=$1 AND aggregate_id=$2 AND status='pending' AND payload->>'type'='agreement_deferred'
+      AND created_at > now() - make_interval(hours => $3)`, [BILLING_NOTICE_KIND, sub.id, DEFERRED_NOTICE_HOLD_HOURS])).rowCount) return { kind: 'skip' }
   }
   let token: string
   try { token = openPaymentToken(method.id, method.provider_token) } catch (error) {

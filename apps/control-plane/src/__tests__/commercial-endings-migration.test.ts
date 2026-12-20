@@ -8,7 +8,8 @@ import { generateRenewals } from '../commercial/renewals.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { expireTrials } from '../commercial/trial-expiry.js'
 import { syncTenantStatus } from '../commercial/suspension.js'
-import { seedQuotedSale, url } from './commercial-helpers.js'
+import { url } from './commercial-helpers.js'
+import { seedQuotedSale } from './helpers/quoted-sale.js'
 
 const suite = url ? describe : describe.skip
 

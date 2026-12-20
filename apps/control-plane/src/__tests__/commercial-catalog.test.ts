@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID, createHash } from 'node:crypto'
-import { url, setup, client, money, monthly } from './commercial-helpers.js'
+import { url, setup, client } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 suite('commercial catalog releases', () => {
@@ -36,16 +36,5 @@ suite('commercial catalog releases', () => {
     const missing = await api('POST', '/catalog/releases', { catalog_version: 'nope-' + randomUUID(), reason })
     expect(missing.status).toBe(422)
     expect((await client(pool, ['vendor.read'])('POST', '/catalog/releases', { catalog_version: version, reason })).status).toBe(403)
-  })
-  it('two concurrent publishes yield one 200 and one 409', async () => {
-    const rel = (await api('GET', '/catalog/releases')).body.items.find((r: any) => r.version === version)
-    const app = rel.applications.find((a: any) => a.selectable && a.features.some((f: any) => f.selectable))
-    const c = await api('POST', '/bundles', { name: `C ${randomUUID()}`, description: 'd', audience: { kind: 'public' }, catalog_release_id: rel.id,
-      selections: [{ app_id: app.id, feature_keys: [app.features.find((f: any) => f.selectable).key] }], domain_limits: {}, prices: [{ cadence: monthly, amount: money(1) }] })
-    const v = await api('POST', `/bundles/${c.body.id}/validate`, { edit_revision: 1, reason })
-    const body = { edit_revision: v.body.edit_revision, reason }
-    const results = await Promise.all([api('POST', `/bundles/${c.body.id}/publish`, body), api('POST', `/bundles/${c.body.id}/publish`, body)])
-    expect(results.map(r => r.status).sort()).toEqual([200, 409])
-    expect(results.find(r => r.status === 409)!.body.code).toBe('revision_conflict')
   })
 })

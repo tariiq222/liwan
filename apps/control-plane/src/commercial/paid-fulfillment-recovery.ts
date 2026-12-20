@@ -9,7 +9,7 @@ import { markTopupRefunded } from './ai-ledger.js'
 import { recordFulfillmentFailure } from './settlements.js'
 import { lockCustomerOf } from './form-payments.js'
 import { paymentUnderReviewSql } from './invoice-due.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { logText } from '../log-text.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
 import { withdrawAgreementOf } from './agreement-records.js'
@@ -48,7 +48,8 @@ export async function scheduleFulfillmentRecovery(client: PoolClient, order: Rec
 }
 
 // What owes nothing (a first trial, a change inside a trial or a covered one) recovers like a paid order. A catalog follow is not a purchase: the next release delivers it.
-const recoverable = `(o.payment_state='paid' OR (o.payment_state='not_required' AND o.idempotency_key NOT LIKE '${CATALOG_FOLLOW_KEY_PREFIX}%'))`
+// A change whose payment went back while it was delivered is not delivered again: it is closed.
+const recoverable = `(o.payment_state='paid' OR (o.payment_state='refunded' AND o.kind='change') OR (o.payment_state='not_required' AND o.idempotency_key NOT LIKE '${CATALOG_FOLLOW_KEY_PREFIX}%'))`
 
 type RecoveryJob = {
   id: string; state: string; control_tenant_id: string; payload: unknown
@@ -132,6 +133,27 @@ export async function closeUndelivered(client: PoolClient, order: Record<string,
   await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL WHERE id=$1", [job.id])
 }
 
+/** Closes an order whose whole payment went back before anything was delivered: it buys nothing, and its period is free. The caller holds the customer, the subscription and the order. */
+export async function closeReturned(client: PoolClient, order: Record<string, any>) {
+  await client.query('UPDATE orders SET cancelled=true,fulfillment_retry_at=NULL WHERE id=$1', [order.id])
+  await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
+  await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id, order.target_revision_id])
+}
+
+/**
+ * The same for a change of what a subscription runs: its agreement is withdrawn and the one in force goes on, so the next renewal waits for nobody. False
+ * while its delivery runs or may have written: recovery asks again once it ended.
+ */
+export async function releaseReturnedChange(client: PoolClient, order: Record<string, any>): Promise<boolean> {
+  try { await closeUndelivered(client, order) } catch (error) {
+    if (error instanceof CommercialHttpError && error.code === 'fulfillment_pending') return false
+    throw error
+  }
+  await closeReturned(client, order)
+  await withdrawAgreementOf(client, order.target_revision_id, { actor: 'system:billing', reason: 'recorded', metadata: { order_id: order.id, payment_state: 'refunded' } })
+  return true
+}
+
 export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
   const due = (await pool.query(`SELECT id,subscription_id FROM orders o WHERE ${recoverable} AND NOT cancelled
     AND fulfillment_state IN ('failed','needs_intervention') AND COALESCE(fulfillment_retry_at,created_at)<=$1 ORDER BY created_at,id LIMIT 20`, [now])).rows
@@ -146,6 +168,10 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         if (!order) return
         const { effect, jobId, job } = await deliveryOf(client, order.id)
         if (jobId && (!job || ['running','queued','verified'].includes(job.state))) return
+        if (order.payment_state === 'refunded') {
+          if (!await releaseReturnedChange(client, order)) await deferRecovery(client, order.id, now)
+          return
+        }
         const delivery = matchingJob(order, subscription, effect, job)
         // Nothing is delivered to a subscription that ended: what it paid for and did not get goes back.
         const ended = subscription.state === 'cancelled'

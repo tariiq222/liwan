@@ -6,7 +6,7 @@ import {
   bookAt, bookInHistory, DAY_MS, inForceAt, monthEnds, movementIn, notOnlyAiTopupSql, periodBounds, previousPeriod, ratio, recurringOf, riyadhDay, settleTrials, toTimelines,
   type AppliedOrder, type BookAt, type Departed, type Period, type Timelines,
 } from './analytics-model.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { creditedMinorSql } from './refund-credit.js'
 import { neverPaidTrialSql } from './first-period.js'
 import { invoiceDueSql } from './invoice-due.js'

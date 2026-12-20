@@ -63,7 +63,7 @@ describe('agreementTermsSchema', () => {
     }
   })
   it('refuses an unknown field, a bad currency and a bad start', () => {
-    expect(accepts({ plan_revision_id: id(9) })).toBe(false)
+    expect(accepts({ plan_id: id(9) })).toBe(false)
     expect(accepts({ currency: 'sar' })).toBe(false)
     expect(accepts({ exponent: 5 })).toBe(false)
     expect(accepts({ starts: 'later' })).toBe(false)

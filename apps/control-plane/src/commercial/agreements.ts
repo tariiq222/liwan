@@ -13,8 +13,11 @@ import {
 import { asRefusal, compileLatest, compileTerms, targetOfAgreement } from './agreement-target.js'
 import { getRelease } from './catalog-releases.js'
 import { priceBook, type PriceBook } from './guide-prices.js'
-import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
+import { digestOf } from './digest.js'
+import { iso } from './date-only.js'
 import { acceptOrderOn, assertOrderable, cancelOrder, hasReachableManager, orderView } from './orders.js'
+import { closeReturned } from './paid-fulfillment-recovery.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { currentPeriodOn } from './current-period.js'
 import { trialEndsAt } from './renewals.js'
@@ -187,7 +190,7 @@ async function placeOrder(client: PoolClient, { record, key, editRevision, princ
   const charge = applied ? chargeOfChange(record, at!, { from: applied.terms, today, period, in_trial: subscription!.state === 'trialing' })
     : trialEnd ? chargeOfTrial(record, at, period) : chargeOfAgreement(record, at, { period, setup: true })
   const { order } = await acceptOrderOn(client, { expected_subscription_revision: charge.expected_subscription_revision, idempotency_key: key }, digestOf({ agreement_id: record.id, edit_revision: editRevision }), {
-    charge, branches: null, topsUpOnly: async () => false, target: async () => targetOfAgreement(record, entitlement, period, today), agreement: async () => record.id,
+    charge, branches: null, topsUpOnly: async () => false, target: async () => targetOfAgreement(record.terms, entitlement, period, today), agreement_id: record.id,
   }, principal, now)
   if (trialEnd) {
     await client.query("UPDATE subscriptions SET state='trialing',trial_ends_at=$2,revision=revision+1 WHERE customer_id=$1", [record.customer_id, trialEnd])
@@ -266,9 +269,7 @@ async function releaseReturned(client: PoolClient, { id, subscription_id }: NonN
   await client.query('SELECT 1 FROM subscriptions WHERE id=$1 FOR UPDATE', [subscription_id])
   const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [id])).rows[0]
   assertWithdrawable(order)
-  await client.query('UPDATE orders SET cancelled=true,fulfillment_retry_at=NULL WHERE id=$1', [id])
-  await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [id])
-  await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [subscription_id, order.target_revision_id])
+  await closeReturned(client, order)
 }
 
 /** Takes back an issued agreement nobody paid, or whose money went back undelivered, through the cancellation of its order when it has one, which voids the invoice. */

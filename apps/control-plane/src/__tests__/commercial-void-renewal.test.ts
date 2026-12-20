@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { setup, client, money, monthly, seedPaymentMethod, url } from './commercial-helpers.js'
+import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { routesB } from '../commercial/routes-b.js'
-import { CommercialHttpError } from '../commercial/lifecycle.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { CommercialHttpError } from '../commercial/http-error.js'
 import { applyDunning, generateRenewals } from '../commercial/renewals.js'
 import { chargeSavedCards } from '../commercial/saved-card-charges.js'
 import { suspendSubscription, syncTenantStatus } from '../commercial/suspension.js'
@@ -20,20 +19,12 @@ import { fixedReturnOrigin } from '../commercial/return-origin.js'
 
 const suite = url ? describe : describe.skip
 suite('live PostgreSQL void of an unpaid renewal invoice', () => {
-  const pool = new Pool({ connectionString: url, max: 8 }), api = client(pool)
-  const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
+  const pool = new Pool({ connectionString: url, max: 8 })
   const now = new Date('2026-10-02T08:00:00Z')
-  let plan: any
+  let desk: DealDesk
 
   beforeAll(async () => {
-    const { version } = await setup(pool, { grace_days: 2 })
-    await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Void acceptance' })
-    const c = await api('POST', '/plans', { name: `Void ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {},
-      included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
-      included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
-    const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Void acceptance' })
-    plan = (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Void acceptance' })).body
+    desk = await dealDesk(pool, { grace_days: 2 })
   })
   beforeEach(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox') })
   afterAll(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await pool.end() })
@@ -47,8 +38,7 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Void','saas','shared_managed',$2,true)", [tenant, slug])
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenant, slug, `${slug}.test`, `liwan_scratch_${slug.slice(1)}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Void customer', tenant, 'Manager', `${customer}@example.test`])
-    const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
+    const { order } = await desk.sell(customer, { recurring_minor: 10000 })
     await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [order.id])
     await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [order.id])
     await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at='2026-10-01',revision=revision+1 WHERE id=$1", [order.subscription_id])

@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS, tenantDeletionRequestSchema, tenantDeletionRunSchema, tenantDeletionSchema, type TenantDeletion, type TenantDeletionRequest, type TenantDeletionRun } from '@liwan/commercial-contracts'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { deletionPrechecks, type DeletionPlan } from './tenant-deletion-plan.js'
 
 const iso = (value: Date | string | null): string | null => value === null ? null : value instanceof Date ? value.toISOString() : value

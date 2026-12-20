@@ -5,9 +5,8 @@ import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { url, setup, client, monthly, money, seedAgreement, seedBranches, seedCharge } from './commercial-helpers.js'
-import { startTrial } from '../commercial/trial.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { url, client, seedAgreement, seedBranches, seedCharge } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { activateBranches, listBranches } from '../commercial/branches.js'
 import { transaction } from '../db.js'
 import { applyReceipt, processFulfillmentOutbox } from '../commercial/fulfillment.js'
@@ -21,11 +20,11 @@ const suite = url ? describe : describe.skip
 suite('commercial first enrollment on scratch PostgreSQL', () => {
   const pool = new Pool({ connectionString: url, max: 8 })
   const actor = { issuer: `enroll-${randomUUID()}`, actorUid: 7 }
-  let config: any, release: string
+  let config: any, release: string, desk: DealDesk
   beforeAll(async () => {
     vi.stubEnv('LIWAN_TENANCY_MODE', 'shared')
-    const { version } = await setup(pool)
-    release = (await client(pool)('POST', '/catalog/releases', { catalog_version: version, reason: 'Enrollment regression' })).body.id
+    desk = await dealDesk(pool)
+    release = desk.release
     const root = await realpath(await mkdtemp(join(tmpdir(), 'liwan-enroll-')))
     const runtime = { schemaVersion: 1, projectName: 'liwan-saas-enroll', composeFile: join(root, 'compose.yml'), envFile: join(root, 'runtime.env'), stateDir: root, domainSuffix: 'enrollment.test' }
     await writeFile(runtime.composeFile, 'services: {}\n'); await writeFile(runtime.envFile, '')
@@ -127,33 +126,23 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     expect((await pool.query('SELECT count(*)::int AS n FROM invoice_adjustments a JOIN invoices i ON i.id=a.invoice_id WHERE i.order_id=$1', [s.order])).rows[0].n).toBe(0)
     expect((await pool.query('SELECT status FROM commercial_outbox WHERE aggregate_id=$1', [s.order])).rows[0].status).toBe('failed')
   })
-  /** A public 14-day trial plan with one free extra branch, published through the vendor API. */
-  async function publishTrialPlan() {
-    const api = client(pool)
-    const draft = await api('POST', '/plans', { name: `New branches ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: 8, included_users: 3, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 14 })
-    const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'New branches regression' })
-    const plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'New branches regression' })).body
-    return plan
-  }
   it('enrollment links every pending branch of a new customer without a tenant', async () => {
-    const plan = await publishTrialPlan()
     const customer = randomUUID()
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'New branches customer', 'Admin', `${customer}@example.test`])
-    const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.tenants.manage'] }
     // In shared mode a tenantless customer's first order is its trial (a paid first order is refused).
-    const { order } = await startTrial(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 3, requested_users: 3, requested_storage_mb: 0 }, principal: vendor })
+    const { order } = await desk.sell(customer, { trial_days: 14, extra_branches: 3 })
     expect(order).toMatchObject({ kind: 'new', payment_state: 'not_required' })
-    const quote = (await pool.query('SELECT payload FROM commercial_quotes WHERE id=$1', [order.charge_id])).rows[0].payload
-    await seedBranches(pool, order.subscription_id, { count: 3, free: 1, order: order.id })
+    const { entitlement } = (await desk.row('SELECT snapshot FROM subscription_revisions WHERE id=$1', order.target_revision_id)).snapshot
+    await seedBranches(pool, order.subscription_id, { count: 3, free: 0, order: order.id })
     const pending = (await pool.query('SELECT id,name,billing,state,tenant_id FROM commercial_branches WHERE subscription_id=$1 ORDER BY name', [order.subscription_id])).rows
     expect(pending.map(({ id, ...branch }) => branch)).toEqual([
-      { name: 'Branch 1', billing: 'free_extra', state: 'pending', tenant_id: null },
+      { name: 'Branch 1', billing: 'paid', state: 'pending', tenant_id: null },
       { name: 'Branch 2', billing: 'paid', state: 'pending', tenant_id: null },
       { name: 'Branch 3', billing: 'paid', state: 'pending', tenant_id: null },
     ])
-    expect(await listBranches(pool, order.subscription_id)).toMatchObject({ total: 3, hq: 1, free_extra_used: 1, free_extra_allowed: 1, paid: 2 })
+    expect(await listBranches(pool, order.subscription_id)).toMatchObject({ total: 3, hq: 1, free_extra_used: 0, free_extra_allowed: 0, paid: 3 })
     await expect(transaction(pool, c => activateBranches(c, { order_id: order.id, bindings: [{ branch_id: pending[0].id, odoo_company_id: 2 }] }))).rejects.toMatchObject({ code: 'branch_not_pending' })
-    await expect(applyReceipt(pool, { order_id: order.id, receipt: { order_id: order.id, tenant_id: customer, target_revision_id: order.target_revision_id, observed_entitlement_digest: quote.entitlement_digest, observed_at: new Date().toISOString(), branch_bindings: [] } })).rejects.toThrow('tenant_required')
+    await expect(applyReceipt(pool, { order_id: order.id, receipt: { order_id: order.id, tenant_id: customer, target_revision_id: order.target_revision_id, observed_entitlement_digest: entitlement.digest, observed_at: new Date().toISOString(), branch_bindings: [] } })).rejects.toThrow('tenant_required')
     expect(await process()).toContainEqual({ order_id: order.id, reason: 'enrollment_pending' })
     const tenant = (await pool.query('SELECT tenant_id FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0].tenant_id
     expect(tenant).toEqual(expect.any(String))
@@ -162,11 +151,9 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     expect((await pool.query('SELECT tenant_id FROM commercial_branches WHERE subscription_id=$1', [order.subscription_id])).rows).toEqual(Array.from({ length: 3 }, () => ({ tenant_id: tenant })))
   })
   it('recovers a first trial whose provisioning failed: one tenant, one invitation, one delay notice, 14 days from delivery', async () => {
-    const plan = await publishTrialPlan()
     const customer = randomUUID()
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Late workspace', 'Admin', `${customer}@example.test`])
-    const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.tenants.manage'] }
-    const { order } = await startTrial(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 0 }, principal: vendor })
+    const { order } = await desk.sell(customer, { trial_days: 14 })
     // The visitor signed up two days ago and provisioning was down since: the 14 days were counted from sign-up.
     await pool.query("UPDATE orders SET created_at=now()-interval '2 days' WHERE id=$1", [order.id])
     await pool.query("UPDATE subscriptions SET trial_ends_at=now()+interval '12 days',revision=revision+1 WHERE id=$1", [order.subscription_id])
@@ -229,11 +216,9 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     expect(notices()).toHaveLength(1)
   })
   it('an on-time first trial keeps the date set at sign-up and sends no delay notice', async () => {
-    const plan = await publishTrialPlan()
     const customer = randomUUID()
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Prompt workspace', 'Admin', `${customer}@example.test`])
-    const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.tenants.manage'] }
-    const { order } = await startTrial(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 0 }, principal: vendor })
+    const { order } = await desk.sell(customer, { trial_days: 14 })
     const mail = { send: vi.fn(async () => ({ accepted: true, provider_message_id: 'x' })) }
     const signedUp = (await pool.query('SELECT trial_ends_at FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0].trial_ends_at
     await sendWorkspaceDelayNotices(pool, { now: new Date(), mail })

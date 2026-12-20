@@ -114,7 +114,9 @@ export async function failFulfillmentOn(client: PoolClient, input: { order_id: s
   const order = found.rows[0]
   if (!order) throw new Error('order_not_found')
   if (['applied', 'needs_intervention'].includes(order.fulfillment_state)) return
-  const started = order.fulfillment_state === 'queued' ? nextOrderState(order, { type: 'fulfillment_started' }) : order
+  // A delivery refused because the payment went back meanwhile has ended too, so recovery can close what it left.
+  const started = order.fulfillment_state !== 'queued' ? order
+    : order.payment_state === 'refunded' && !order.cancelled ? { ...order, fulfillment_state: 'applying' } : nextOrderState(order, { type: 'fulfillment_started' })
   const type = INTERVENTION_CODES.includes(input.code) ? 'fulfillment_needs_intervention' : 'fulfillment_failed'
   const next = nextOrderState(started, { type })
   await client.query('UPDATE orders SET fulfillment_state=$2 WHERE id=$1', [order.id, next.fulfillment_state])
@@ -131,7 +133,7 @@ async function enrollNewOrder(pool: Pool, orderId: string, runtime?: EnrollmentR
   const reservation = await transaction(pool, async client => {
     const customerId = (await client.query('SELECT customer_id FROM orders WHERE id=$1', [orderId])).rows[0]?.customer_id
     if (!customerId) throw Error('order_not_found')
-    // Same customer -> subscription -> order lock ordering as quote acceptance.
+    // Same customer -> subscription -> order lock ordering as placing an order.
     const customer = (await client.query('SELECT * FROM customers WHERE id=$1 FOR UPDATE', [customerId])).rows[0]
     const sub = (await client.query('SELECT * FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [customerId])).rows[0]
     const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [orderId])).rows[0]

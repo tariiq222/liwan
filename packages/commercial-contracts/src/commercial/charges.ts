@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { cadenceSchema, capacityMapSchema, entitlementSnapshotSchema, quoteLineSchema } from './schemas.js'
+import { cadenceSchema, capacityMapSchema, chargeLineKindSchema, entitlementSnapshotSchema } from './schemas.js'
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
@@ -7,11 +7,12 @@ const periodSchema = z.strictObject({ start: isoDate, end: isoDate })
 
 /** One line charged now, in the minor units of the charge's currency. */
 const chargeLineSchema = z.strictObject({
-  key: z.string(), kind: quoteLineSchema.shape.kind, description: z.string(), quantity: count, amount_minor: count,
+  key: z.string(), kind: chargeLineKindSchema, description: z.string(), quantity: count, amount_minor: count,
   period_start: isoDate, period_end: isoDate,
   /** What priced the line: the record its invoice line names. */
   source_id: z.uuid(),
-  ai_topup: quoteLineSchema.shape.ai_topup,
+  /** On the `ai_topup` line only: what the customer was shown it buys, so payment grants exactly that whatever the rate does later. */
+  ai_topup: z.strictObject({ units: z.number().int().min(0).max(1_000_000_000), usd_rate: z.string().regex(/^\d{1,4}(?:\.\d{1,6})?$/) }).optional(),
 })
 
 /**
@@ -43,16 +44,7 @@ export const appliedConfigurationSchema = z.strictObject({
   recurring_minor: count, extra_branches_minor: count,
   trial_days: count,
   cadence: cadenceSchema, period_start: isoDate, period_end: isoDate, term_start: isoDate, term_end: isoDate,
-  /** What the vendor sold it as: the name reports and lists show, and the identity they group by. */
-  sold_as: z.strictObject({ id: z.uuid(), name: z.string().min(1) }),
 })
 
-/**
- * What an order delivers. `source` names the revisions and unit prices it was sold from; an order copies it into the snapshot without reading it, and
- * only the code that prices the next sale or renewal reads it there.
- */
-export const chargeTargetSchema = appliedConfigurationSchema.extend({ source: z.record(z.string(), z.unknown()) })
-
 export type Charge = z.infer<typeof chargeSchema>
-export type ChargeTarget = z.infer<typeof chargeTargetSchema>
 export type AppliedConfiguration = z.infer<typeof appliedConfigurationSchema>

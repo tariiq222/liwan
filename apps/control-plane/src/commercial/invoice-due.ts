@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import { collectsFirstPeriodSql } from './first-period.js'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { topupInvoiceSql, topupOrderSql } from './topup-order.js'
 
 /**

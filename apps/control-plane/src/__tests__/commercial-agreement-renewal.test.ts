@@ -12,7 +12,11 @@ import { getSubscription } from '../commercial/subscriptions.js'
 import { applyConfirmedEvent } from '../commercial/payments.js'
 import { processRefundOutbox } from '../commercial/settlements.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
-import { url } from './commercial-helpers.js'
+import { DEFERRED_NOTICE_HOLD_HOURS } from '../commercial/notice-timings.js'
+import { SimulatorAdapter } from '../commercial/payment-simulator.js'
+import { fixedReturnOrigin } from '../commercial/return-origin.js'
+import { chargeSavedCards } from '../commercial/saved-card-charges.js'
+import { seedPaymentMethod, url } from './commercial-helpers.js'
 import { agreementStage, type AgreementStage } from './helpers/agreements.js'
 
 vi.mock('../service-nonces.js', async original => ({ ...await original<typeof import('../service-nonces.js')>(), claimServiceNonce: async () => true }))
@@ -131,6 +135,34 @@ suite('agreements after the first day', () => {
       await s.pay(second.id); await s.rollOver()
       await s.day('2027-06-01')
       expect(await s.amounts((await s.renewed(c.id)).orders[2].id)).toEqual([{ kind: 'base', minor: 50000 }])
+    })
+
+    it('charges no card for the renewal that goes on before the customer was told, and waits for failing mail one day only', async () => {
+      /** A customer with a saved card whose new agreement did not start, so the old amount was billed in this run. */
+      async function deferred() {
+        await s.day('2027-03-01')
+        const c = await s.running({ recurring_minor: 80000, users: 5 }), token = `token_${randomUUID()}`, sub = (await s.subscription(c.id)).id
+        await seedPaymentMethod(pool, c.id, token)
+        await pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=now(),revision=revision+1 WHERE id=$1', [sub])
+        await uses(c.tenant, 3)
+        await s.sell(c.id, { recurring_minor: 50000, users: 3, starts: 'renewal' })
+        await s.day('2027-04-01'); await uses(c.tenant, 4)
+        const { orders: [order] } = await s.renewed(c.id), adapter = new SimulatorAdapter().addToken(token)
+        const charge = () => chargeSavedCards(pool, { now: new Date(), adapter, returnOrigin: fixedReturnOrigin('https://liwan.test'), subscription_id: sub })
+        const charged = async () => { await charge(); return (await pool.query("SELECT amount_minor::int AS minor FROM payment_attempts WHERE order_id=$1 AND kind='saved_card'", [order.id])).rows }
+        return { ...c, sub, charged }
+      }
+      const told = await deferred()
+      expect(await told.charged()).toEqual([])
+      expect(await mailed(told.id)).toHaveLength(1)
+      expect(await told.charged()).toEqual([{ minor: 80000 }])
+
+      const unreachable = await deferred()
+      const age = (hours: number) => pool.query("UPDATE commercial_outbox SET created_at=now()-make_interval(hours=>$2) WHERE aggregate_id=$1 AND payload->>'type'='agreement_deferred'", [unreachable.sub, hours])
+      await age(DEFERRED_NOTICE_HOLD_HOURS - 1)
+      expect(await unreachable.charged()).toEqual([])
+      await age(DEFERRED_NOTICE_HOLD_HOURS + 1)
+      expect(await unreachable.charged()).toEqual([{ minor: 80000 }])
     })
 
     /** A customer on its renewal day, whose lower agreement fits the last sample and was ordered. */
@@ -270,6 +302,8 @@ suite('agreements after the first day', () => {
       await s.pay(order.id)
       return { ...c, next: agreement, change: order, total: Number((await s.invoiceOf(order.id)).total_minor) }
     }
+    /** The log steps that took the new agreement back. */
+    const withdrawn = async (c: { id: string; next: { id: string } }) => (await pool.query("SELECT actor,reason,changes->'agreement_status' AS status FROM audit_events WHERE step='agreement.withdrawn' AND customer_id=$1 AND subject=$2", [c.id, c.next.id])).rows
     it('in part: a change stays paid, is delivered, and the next renewal bills the new amount', async () => {
       const c = await raisedDeal()
       await back(c.change.id, 20000)
@@ -283,16 +317,39 @@ suite('agreements after the first day', () => {
       expect(orders).toHaveLength(1)
       expect(await s.amounts(orders[0].id)).toEqual([{ kind: 'base', minor: 150000 }])
     })
-    it.each(WHOLE)('whole, %s: a change is withdrawn, and the renewal bills the agreement that runs', async (_, first) => {
+    it.each(WHOLE)('whole, %s: a change closes by itself, and the renewal bills the agreement that runs', async (_, first) => {
       const c = await raisedDeal()
       await back(c.change.id, ...figuresOf(first, c.total))
-      expect((await state(c.change.id)).payment_state).toBe('refunded')
+      expect(await state(c.change.id)).toEqual({ payment_state: 'refunded', cancelled: true })
       expect(await credits(c.change.id)).toEqual(creditsOf(first, c.total))
-      expect((await s.withdraw(c.next.id)).status).toBe(200)
+      expect(await withdrawn(c)).toEqual([{ actor: 'system:billing', reason: 'recorded', status: { from: 'issued', to: 'withdrawn' } }])
+      expect([await s.statusOf(c.agreement.id), await s.statusOf(c.next.id)]).toEqual(['active', 'withdrawn'])
+      expect(await s.withdraw(c.next.id)).toMatchObject({ status: 409, body: { code: 'agreement_not_issued' } })
+      await s.rollOver()
+      expect((await appliedAgreement(pool as never, (await s.subscription(c.id)).id))!.id).toBe(c.agreement.id)
       await s.day('2027-04-01')
+      await s.renewed(c.id)
       const { orders } = await s.renewed(c.id)
       expect(orders).toHaveLength(1)
       expect(await s.amounts(orders[0].id)).toEqual([{ kind: 'base', minor: 50000 }])
+    })
+    it.each([['wrote nothing: the change closes and the renewal bills the agreement that runs', false], ['may have written: the change stays for a person', true]] as const)('whole, during a delivery that %s', async (_, wrote) => {
+      const c = await raisedDeal()
+      const job = await failDelivery(c.change.id, c.tenant, 'runtime_unavailable', wrote)
+      await back(c.change.id, c.total)
+      expect(await state(c.change.id)).toEqual({ payment_state: 'refunded', cancelled: false })
+      expect(await s.statusOf(c.next.id)).toBe('issued')
+      // The worker takes the job again and is refused, because the order is paid no longer.
+      await pool.query(`UPDATE shared_jobs SET state='needs_intervention',journal=journal||'{"error_code":"order_not_released"}' WHERE id=$1`, [job])
+      await failFulfillment(pool, { order_id: c.change.id, code: 'order_not_released' })
+      for (let i = 0; i < 2; i++) await recoverPaidFulfillment(pool, new Date(Date.now() + 3_600_000))
+      expect(await state(c.change.id)).toEqual({ payment_state: 'refunded', cancelled: !wrote })
+      expect(await s.statusOf(c.next.id)).toBe(wrote ? 'issued' : 'withdrawn')
+      expect(await withdrawn(c)).toHaveLength(wrote ? 0 : 1)
+      expect(await credits(c.change.id)).toEqual([c.total])
+      await s.day('2027-04-01')
+      const { orders } = await s.renewed(c.id)
+      expect(await Promise.all(orders.map(o => s.amounts(o.id)))).toEqual(wrote ? [] : [[{ kind: 'base', minor: 50000 }]])
     })
 
     async function paidRenewal() {

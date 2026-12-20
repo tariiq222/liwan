@@ -6,27 +6,32 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNa
 
 export const AUDIT_PAGE_SIZE = 25
 
+/** Actions of what was sold before agreements. Nothing writes them any more; the rows that hold them stay, and the console still reads them out. */
+export const PAST_AUDIT_ACTIONS = [
+  'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
+  'customer_terms.created',
+  'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
+] as const
 /**
- * Every action the control plane writes to `audit_events`, except the operation events (`AUDIT_OPERATION_TYPES` by
+ * Every action `audit_events` may hold, the past ones included, except the operation events (`AUDIT_OPERATION_TYPES` by
  * `AUDIT_OPERATION_STATUSES`). The console has a text for each one; a control plane test fails when a source file writes an
  * action missing here, and a console test fails when one has no text in either language.
  */
 export const AUDIT_ACTIONS = [
+  ...PAST_AUDIT_ACTIONS,
   'account.dev_owner', 'account.disabled', 'account.enabled', 'account.enrolled', 'account.invited', 'account.reset_completed', 'account.reset_issued', 'account.roles_set',
   'agreement.activated', 'agreement.approved', 'agreement.created', 'agreement.deferred', 'agreement.ended', 'agreement.issued', 'agreement.scheduled', 'agreement.withdrawn',
   'ai.platform_provider.models_listed', 'ai.platform_provider.redelivered', 'ai.platform_provider.saved', 'ai.platform_provider.tested', 'ai_billing.settings_updated', 'ai_topup.refunded',
   'auth.failed', 'auth.locked', 'auth.passkey_registered', 'auth.signed_in', 'auth.signed_out', 'auth.step_up',
   'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated',
-  'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'catalog.imported', 'catalog.publish', 'catalog.sync_failed', 'catalog.validate', 'catalog_release.created', 'catalog_release.entitlement_incompatible',
-  'customer.admin_login_changed', 'customer_terms.created', 'invitation.reissued',
+  'customer.admin_login_changed', 'invitation.reissued',
   'guide_prices.updated', 'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported', 'lead.change_requested', 'lead.customer_linked', 'lead.updated', 'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
   'payment.form_attempt_closed', 'payment.form_attempt_needs_review', 'payment.form_declined', 'payment.form_hint_rejected', 'payment.form_payment_refunded', 'payment.form_payment_rejected',
   'payment.form_payment_searched', 'payment.form_rejection_suppressed', 'payment.form_search_rejected', 'payment.form_settled', 'payment.intervention', 'payment.refund_duplicate_closed', 'payment.refund_hold_released', 'payment.refund_rechecked', 'payment.refund_rejected',
   'payment.saved_card_charge_refused', 'payment.saved_card_declined', 'payment.saved_card_needs_customer_action', 'payment.saved_card_unusable', 'payment.token_orphan_deleted', 'payment.webhook_verification',
   'payment_method.removed', 'payment_method.saved', 'payment_token.delete_adapter_unavailable',
-  'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
   'receipt.uploaded', 'registry.recovery_requested', 'restore.approved',
   'shared_backup.verified', 'shared_job.abandon_refused', 'shared_job.abandon_requested', 'shared_job.abandoned', 'shared_job.enrollment_authority_invalid', 'shared_job.lease_expired',
   'shared_job.queued', 'shared_job.recovery_completed', 'shared_job.recovery_observed', 'shared_job.recovery_requested', 'shared_job.replayed',
@@ -42,7 +47,8 @@ export const AUDIT_ACTIONS = [
   'trial.extended', 'trial.reopened', 'trial.started',
   'workspace.lookup.mailed',
 ] as const
-export type AuditAction = (typeof AUDIT_ACTIONS)[number]
+/** An action a new row may have. */
+export type AuditAction = Exclude<(typeof AUDIT_ACTIONS)[number], (typeof PAST_AUDIT_ACTIONS)[number]>
 
 /** An operation event is `operation.<type>.<status>`: the status the worker settled the operation in, or `queued` when it was requested. */
 export const AUDIT_OPERATION_TYPES = ['tenant.create', 'tenant.inspect', 'tenant.entitle', 'health', 'backup', 'upgrade', 'restore'] as const
@@ -65,7 +71,7 @@ export const auditListQuerySchema = z.strictObject({
 }).refine(query => !query.from || !query.to || query.from <= query.to, { path: ['to'], message: 'The end day precedes the start day' })
 export type AuditListQuery = z.infer<typeof auditListQuerySchema>
 
-export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'lead', 'shared_job', 'agreement', 'plan', 'bundle', 'catalog', 'other'])
+export const auditSubjectKindSchema = z.enum(['account', 'customer', 'tenant', 'order', 'subscription', 'invoice', 'adjustment', 'lead', 'shared_job', 'agreement', 'catalog', 'other'])
 export type AuditSubjectKind = z.infer<typeof auditSubjectKindSchema>
 
 /** What the stored subject string refers to; `name` is resolved server-side and null when the record is gone or unnamed. */

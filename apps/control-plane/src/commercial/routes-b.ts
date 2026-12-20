@@ -1,17 +1,13 @@
-import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { actorName } from '../admin-auth/accounts.js'
 import type { Pool } from 'pg'
 import type { IncomingHttpHeaders } from 'node:http'
-import { quoteRequestSchema, acceptQuoteRequestSchema, customerTermsRevisionSchema, invoiceExportSchema, invoiceStatusSchema, recordReturnedRefundRequestSchema, refundCreditNoteRequestSchema, releaseRefundHoldRequestSchema, voidRenewalInvoiceRequestSchema, tenantDeletionStateSchema, type Principal } from '@liwan/commercial-contracts'
+import { invoiceExportSchema, invoiceStatusSchema, recordReturnedRefundRequestSchema, refundCreditNoteRequestSchema, releaseRefundHoldRequestSchema, voidRenewalInvoiceRequestSchema, tenantDeletionStateSchema, type Principal } from '@liwan/commercial-contracts'
 import { parseBody, need, needGrant, type CommercialInput } from './http.js'
-import { CommercialHttpError } from './lifecycle.js'
-import { appliedTermsOf, createCustomerTerms } from './customer-terms.js'
-import { buildQuote, createQuoteForCustomer } from './quotes.js'
+import { CommercialHttpError } from './http-error.js'
 import { transaction } from '../db.js'
 import { getSubscription } from './subscriptions.js'
 import { cancelOrder, cancelOrderBodySchema } from './orders.js'
-import { acceptQuote } from './quote-orders.js'
 import { createCustomer, listCustomers, customerView, parseCustomerCreate } from './customers.js'
 import { approveAgreement, createDraft, editDraft, getAgreement, issueAgreement, listAgreements, withdrawIssued } from './agreements.js'
 import { listGuidePrices, putGuidePrices } from './guide-prices.js'
@@ -22,10 +18,10 @@ import { analyticsFromQuery } from './analytics.js'
 import { listBranches } from './branches.js'
 import { getUsage } from './usage.js'
 import { needPayment, type PaymentRuntime } from './customer-http.js'
-import { extendTrial, startTrial } from './trial.js'
+import { extendTrial } from './trial.js'
 import { resumeSubscription, suspendSubscription } from './suspension.js'
 import { cancelAtPeriodEnd, cancelNow, resumeCancelled } from './cancellation.js'
-import { assertCustomerNotRetiring, assertOrderNotRetiring, assertSubscriptionNotRetiring } from './tenant-deletion-read.js'
+import { assertOrderNotRetiring, assertSubscriptionNotRetiring } from './tenant-deletion-read.js'
 import { latestTenantDeletionRequest, listTenantDeletionRequests, tenantDeletionRunOf } from './tenant-deletion-read.js'
 import { tenantDeletionMode } from './tenant-deletion-run.js'
 import { withdrawDeletion } from './tenant-deletion.js'
@@ -172,18 +168,6 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     if(subscription[2]==='usage')return {status:200,data:await getUsage(pool,{tenant_id:view.tenant_id!,limits:Object.fromEntries(Object.entries(view.applied?.entitlement.features??{}).filter(([,v])=>v===null||typeof v==='number')) as Record<string,number|null>})}
     return {status:200,data:view}
   }
-  const startTrialPath=/^\/customers\/([^/]+)\/trial$/.exec(path)
-  if(m==='POST'&&startTrialPath){
-    need(input,'vendor.subscriptions.manage')
-    if(!z.uuid().safeParse(startTrialPath[1]).success)throw new CommercialHttpError('not_found',404)
-    const owner=(await pool.query('SELECT tenant_id FROM customers WHERE id=$1',[startTrialPath[1]])).rows[0]
-    if(!owner)throw new CommercialHttpError('not_found',404)
-    await assertCustomerNotRetiring(pool,startTrialPath[1]!)
-    // The trial's order provisions the tenant of a customer that has none yet: that is tenant creation.
-    if(!owner.tenant_id)need(input,'vendor.tenants.manage')
-    const result=await startTrial(pool,{customer_id:startTrialPath[1],request:parseBody(input.raw,quoteRequestSchema.omit({subscription_id:true})),principal})
-    return {status:result.replay?200:201,data:result}
-  }
   const trial=/^\/trials\/([^/]+)\/extend$/.exec(path)
   if(m==='POST'&&trial){
     need(input,'vendor.subscriptions.manage')
@@ -249,29 +233,6 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
       return row as {customer_id:string}
     })
     return {status:200,data:await getSubscription(pool,owner.customer_id)}
-  }
-  if(m==='POST'&&path==='/customer-terms'){need(input,'vendor.pricing.manage','vendor.subscriptions.manage');return {status:201,data:await createCustomerTerms(pool,parseBody(input.raw,z.unknown()),principal)}}
-  if(m==='POST'&&path==='/customer-quotes'){
-    need(input,'vendor.subscriptions.manage')
-    const body=parseBody(input.raw,quoteRequestSchema.extend({customer_id:z.uuid(),terms:customerTermsRevisionSchema.omit({id:true,customer_id:true,reason:true}).optional(),preview:z.literal(true).optional()}));const {customer_id,terms,preview,...request}=body
-    await assertCustomerNotRetiring(pool,customer_id)
-    if(terms||preview){
-      if(request.terms_revision_id)throw new CommercialHttpError('invalid',422,'terms_revision_id')
-      // A draft prices its own terms; a plain preview prices the terms in force (none before the first order), never the newest saved ones.
-      const previewTerms=terms?customerTermsRevisionSchema.parse({...terms,id:randomUUID(),customer_id,reason:'Draft terms preview'}):await appliedTermsOf(pool,customer_id)
-      const quote=await buildQuote(pool,{customer_id,request,previewTerms})
-      return {status:200,data:{...quote,preview:true}}
-    }
-    return {status:201,data:await createQuoteForCustomer(pool,{customer_id,request})}
-  }
-  if(m==='POST'&&path==='/orders'){
-    need(input,'vendor.subscriptions.manage')
-    const body=parseBody(input.raw,acceptQuoteRequestSchema)
-    // An order for a customer without a tenant provisions one on fulfilment: that is tenant creation.
-    const owner=(await pool.query('SELECT c.tenant_id,q.customer_id FROM commercial_quotes q JOIN customers c ON c.id::text=q.customer_id WHERE q.id=$1',[body.quote_id])).rows[0]
-    if(owner)await assertCustomerNotRetiring(pool,owner.customer_id)
-    if(owner&&!owner.tenant_id)need(input,'vendor.tenants.manage')
-    const result=await acceptQuote(pool,body,principal);return {status:result.replay?200:201,data:result}
   }
   const cancel=/^\/orders\/([^/]+)\/cancel$/.exec(path)
   if(cancel&&m==='POST'){

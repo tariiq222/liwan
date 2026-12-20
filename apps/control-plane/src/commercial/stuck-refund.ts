@@ -2,7 +2,8 @@ import type { Pool, PoolClient } from 'pg'
 import { refundConflictSchema, stuckRefundSchema, type RecordReturnedRefundRequest, type RefundRecheck, type StuckRefund, type StuckRefundAction } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
-import { audit, CommercialHttpError, type CommercialActor } from './lifecycle.js'
+import { audit, type CommercialActor } from './audit.js'
+import { CommercialHttpError } from './http-error.js'
 import { getVendorInvoice, type VendorInvoiceView } from './invoices.js'
 import { completeOutbox, releaseOutbox } from './outbox.js'
 import type { PaymentAdapter, ProviderEvent } from './payment-adapter.js'
@@ -150,7 +151,7 @@ export function releaseRefundHold(pool: Pool, { adjustment_id, actor, adapter, r
     marks: ['attempted'],
     read: async ({ attempt, row }) => {
       if (!adapter) throw refused('provider_refund_unavailable')
-      if (!markStood(row, now)) throw new CommercialHttpError('refund_attempt_too_recent', 409, undefined, [],
+      if (!markStood(row, now)) throw new CommercialHttpError('refund_attempt_too_recent', 409, undefined,
         { release_from: new Date(releaseFromOf({ attempted_at: row.payload.attempted_at, created_at: row.created_at })).toISOString() })
       const provider = recheckOf(await readProviderPayment(adapter, attempt, row.payload))
       holdOutcome(provider, attempt)

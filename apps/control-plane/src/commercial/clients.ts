@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { CLIENT_LIST_PAGE_SIZE, clientListSchema, clientStateFilterSchema } from '@liwan/commercial-contracts'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 
 // One row per customer (with its workspace, when provisioned) plus one row per workspace without a customer.
 // The display state mirrors subscriptionDisplayState and the customers list, using the latest unresolved order.

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { routesB } from '../commercial/routes-b.js'
-import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { CommercialHttpError } from '../commercial/http-error.js'
 import { onRenewalPaid } from '../commercial/renewals.js'
 import { resumeSubscription, suspendSubscription, syncTenantStatus } from '../commercial/suspension.js'
 import { attention } from '../commercial/attention.js'

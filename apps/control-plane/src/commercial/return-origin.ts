@@ -1,5 +1,5 @@
 import type { Pool } from 'pg'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { assertReturnOrigin } from './payments.js'
 import { originAllowed } from './payment-adapter.js'
 import type { MailBlock } from './mail-layout.js'

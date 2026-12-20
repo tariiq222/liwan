@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Pool } from 'pg'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { enqueueOutbox, leaseOutboxRow, completeOutbox, deferOutbox } from './outbox.js'
 import { withTenantInvitationLock } from './invitations.js'
 import { invalidateDeletionCode } from './tenant-deletion.js'

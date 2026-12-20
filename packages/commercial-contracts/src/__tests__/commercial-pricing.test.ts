@@ -1,16 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { addCadence, daysBetween, periodBounds, remainingDays, vat, paidExtraBranches, paidUnits, prorateMinor, riyadhDate, CommercialError, planRevisionSchema, quoteRequestSchema } from '../commercial/index.js'
-import { M, plan, sar } from './fixtures.js'
+import { addCadence, daysBetween, periodBounds, remainingDays, prorateMinor, riyadhDate, CommercialError } from '../commercial/index.js'
 
 describe('commercial calendar and pricing math', () => {
-  it('computes paid extra branches (HQ free)', () => {
-    expect(paidExtraBranches(3, 1)).toBe(2)
-    expect(paidExtraBranches(0, 1)).toBe(0)
-    expect(paidExtraBranches(1, 5)).toBe(0)
-    expect(() => paidExtraBranches(-1, 1)).toThrow('invalid_quantity')
-    expect(() => paidExtraBranches(1.5, 1)).toThrow('invalid_quantity')
-    expect(() => paidExtraBranches(Number.MAX_SAFE_INTEGER + 1, 1)).toThrow('invalid_quantity')
-  })
   it('prorates half-up with exact rational math', () => {
     expect(prorateMinor({ cycleMinor: 50000, remainingDays: 15, cycleDays: 31 })).toBe(24194)
     expect(prorateMinor({ cycleMinor: 0, remainingDays: 15, cycleDays: 31 })).toBe(0)
@@ -47,43 +38,8 @@ describe('commercial calendar and pricing math', () => {
     expect(() => periodBounds('2028-03-01', m, '2028-02-01')).toThrow('invalid_billing_period')
     expect(() => addCadence('2028-13-40', m, 1)).toThrow('invalid_billing_period')
   })
-  it('computes VAT half-up', () => {
-    expect(vat(100000, 1500)).toBe(15000)
-    expect(vat(3, 1500)).toBe(0)
-    expect(vat(10, 1500)).toBe(2)
-    expect(vat(0, 1500)).toBe(0)
-  })
   it('maps instants to the Asia/Riyadh calendar day', () => {
     expect(riyadhDate('2027-10-16T21:00:00Z')).toBe('2027-10-17')
     expect(riyadhDate('2027-10-16T20:59:59Z')).toBe('2027-10-16')
-  })
-})
-
-describe('commercial metered pricing', () => {
-  it('prices paid units above the included minimum', () => {
-    expect(paidUnits(10, 3)).toBe(7)
-    expect(paidUnits(3, 3)).toBe(0)
-    expect(paidUnits(1, 3)).toBe(0)
-    expect(() => paidUnits(-1, 3)).toThrow('invalid_quantity')
-    expect(() => paidUnits(1.5, 3)).toThrow('invalid_quantity')
-  })
-})
-
-describe('commercial metering contracts', () => {
-  it('accepts the metered fields on a plan', () => {
-    const metered = plan({ included_users: 3, included_storage_mb: 5120, user_prices: [{ cadence: M, amount: sar(2500) }], storage_prices: [{ cadence: M, amount: sar(500) }] })
-    expect(planRevisionSchema.safeParse(metered).success).toBe(true)
-  })
-  it('rejects a negative included minimum', () => {
-    expect(planRevisionSchema.safeParse(plan({ included_users: -1 })).success).toBe(false)
-  })
-  it('rejects a non-integer unit price', () => {
-    const p = plan({ user_prices: [{ cadence: M, amount: { currency: 'SAR', exponent: 2, minor: 12.5 } }] })
-    expect(planRevisionSchema.safeParse(p).success).toBe(false)
-  })
-  it('accepts the requested quantities on a quote request and rejects a negative one', () => {
-    const request = { kind: 'new', plan_revision_id: '00000000-0000-4000-8000-000000000004', bundle_revision_ids: [], cadence: M, requested_extra_branches: 0, requested_users: 10, requested_storage_mb: 20480 }
-    expect(quoteRequestSchema.safeParse(request).success).toBe(true)
-    expect(quoteRequestSchema.safeParse({ ...request, requested_users: -1 }).success).toBe(false)
   })
 })

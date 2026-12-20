@@ -1,13 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { seedCharge, url, client, money, monthly } from './commercial-helpers.js'
-import { readFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
-import { migrate } from '../db.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { seedCharge, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { riyadhDate } from '@liwan/commercial-contracts'
-import { acceptQuote } from '../commercial/quote-orders.js'
 import { getVendorInvoice } from '../commercial/invoices.js'
 import { confirmBankTransfer, bankTransferInstructions } from '../commercial/bank-transfer.js'
 import { billingSettings, setBillingSettings } from '../commercial/billing-settings.js'
@@ -19,43 +15,18 @@ import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { routesB } from '../commercial/routes-b.js'
 
 const suite = url ? describe : describe.skip
-const AI_LIMITS = { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100, 'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 }
-const POLICY_NO_TAX = '6f1c3d8e-0000-4000-8000-000000000002'
-
 /** The one settings row is shared by every test in this file: start each from the release-1 defaults. */
 async function resetBillingSettings(pool: Pool) {
   await pool.query("UPDATE billing_settings SET refund_window_days=14,bank_account_name='',bank_account_number='',bank_iban='',bank_instructions_ar='',bank_instructions_en='' WHERE singleton")
 }
 
-/** Publishes the release-1 catalog, whose AI limits these plans carry. */
-async function publishRelease1(pool: Pool, api: ReturnType<typeof client>, reason: string) {
-  const version = `commercial-${randomUUID()}`
-  const raw = await readFile(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url))
-  await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
-    [randomUUID(), version, JSON.parse(raw.toString()), createHash('sha256').update(raw).digest('hex')])
-  const created = await api('POST', '/catalog/releases', { catalog_version: version, reason })
-  expect(created.status, JSON.stringify(created.body)).toBe(201)
-  return created.body
-}
-
 suite('bank transfer (W5)', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
-  const api = client(pool)
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.pricing.manage', 'vendor.billing.manage'] }
-  let plan: any
+  let desk: DealDesk
 
   beforeAll(async () => {
-    await migrate(pool)
-    await publishRelease1(pool, api, 'Bank acceptance')
-    const draft = await api('POST', '/plans', { name: `Bank ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(9900) }], platform_limits: AI_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
-      included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: POLICY_NO_TAX, trial_days: 0 })
-    expect(draft.status, JSON.stringify(draft.body)).toBe(201)
-    const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Bank acceptance' })
-    expect(validated.status, JSON.stringify(validated.body)).toBe(200)
-    plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Bank acceptance' })).body
+    desk = await dealDesk(pool)
   })
   beforeEach(async () => {
     await pool.query('TRUNCATE customers CASCADE')
@@ -70,9 +41,7 @@ suite('bank transfer (W5)', () => {
     const tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [id, 'Bank customer', tenant, 'Manager', 'bank@example.test'])
-    const quote = await createQuoteForCustomer(pool, { customer_id: id, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly,
-      requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480 } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
+    const { order } = await desk.sell(id, { recurring_minor: 9900 })
     const invoice = (await pool.query("SELECT * FROM invoices WHERE order_id=$1 AND status='issued'", [order.id])).rows[0]
     return { customer_id: id, order, invoice }
   }
@@ -476,21 +445,12 @@ suite('bank transfer (W5)', () => {
 
 suite('the 14-day refund window (W7)', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
-  const api = client(pool)
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.pricing.manage', 'vendor.billing.manage'] }
-  let plan: any
+  let desk: DealDesk
   const actor = { issuer: 'refund-test', actorUid: 7 }
 
   beforeAll(async () => {
-    await migrate(pool)
-    await publishRelease1(pool, api, 'Refund acceptance')
-    const draft = await api('POST', '/plans', { name: `Refund ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(9900) }], platform_limits: AI_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
-      included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: POLICY_NO_TAX, trial_days: 0 })
-    const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Refund acceptance' })
-    plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Refund acceptance' })).body
+    desk = await dealDesk(pool)
   })
   beforeEach(async () => {
     await pool.query('TRUNCATE customers CASCADE')
@@ -505,9 +465,7 @@ suite('the 14-day refund window (W7)', () => {
     const tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [id, 'Refund customer', tenant, 'Manager', 'refund@example.test'])
-    const quote = await createQuoteForCustomer(pool, { customer_id: id, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly,
-      requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480 } })
-    const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
+    const { order } = await desk.sell(id, { recurring_minor: 9900 })
     const invoice = (await pool.query("SELECT * FROM invoices WHERE order_id=$1 AND status='issued'", [order.id])).rows[0]
     const attemptId = randomUUID()
     await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,updated_at,succeeded_at,kind)

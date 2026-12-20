@@ -8,8 +8,8 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Pool } from 'pg'
 import { waitFor, run, writePrivate } from '../foundation_acceptance/lib.mjs'
-import { createQuoteForCustomer } from '../../apps/control-plane/src/commercial/quotes.ts'
-import { acceptQuote } from '../../apps/control-plane/src/commercial/orders.ts'
+import { approveAgreement, createDraft, issueAgreement } from '../../apps/control-plane/src/commercial/agreements.ts'
+import { appliedAgreement } from '../../apps/control-plane/src/commercial/agreement-records.ts'
 import { createPaymentAttempt, handleProviderEvent } from '../../apps/control-plane/src/commercial/payments.ts'
 import { SimulatorAdapter } from '../../apps/control-plane/src/commercial/payment-simulator.ts'
 
@@ -163,18 +163,14 @@ const principal = {
   capabilities: ['vendor.subscriptions.manage'],
 }
 async function createPaidChange(users) {
-  const { customer_id, id, snapshot } = await one(`SELECT s.id,s.customer_id,r.snapshot FROM subscriptions s
-    JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.tenant_id=$1 AND s.target_revision_id IS NULL`, [tenant.id])
-  const quote = await createQuoteForCustomer(pool, { customer_id, request: {
-    kind: 'change', subscription_id: id, plan_revision_id: snapshot.plan_revision_id,
-    bundle_revision_ids: snapshot.bundle_revision_ids, cadence: snapshot.cadence,
-    requested_extra_branches: snapshot.extra_branch_count, requested_users: users,
-    requested_storage_mb: snapshot.entitlement.features['storage.limit_mb'],
-  } })
-  assert.ok(quote.due_now.minor > 0, 'the change must require a simulated charge')
-  const { order } = await acceptQuote(pool, {
-    quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID(),
-  }, principal)
+  const { customer_id, id } = await one('SELECT id,customer_id FROM subscriptions WHERE tenant_id=$1 AND target_revision_id IS NULL', [tenant.id])
+  const { terms, seller } = await appliedAgreement(pool, id)
+  const by = { account: seller.id, principal }
+  const draft = await createDraft(pool, { customer_id, terms: { ...terms, users, recurring_minor: terms.recurring_minor + 2900 } }, by)
+  const ready = draft.needs_approval
+    ? await approveAgreement(pool, draft.id, { edit_revision: draft.edit_revision, digest: draft.digest, reason: 'E12 paid change' }, by) : draft
+  const { order } = await issueAgreement(pool, ready.id, { edit_revision: ready.edit_revision, idempotency_key: randomUUID() }, principal)
+  assert.equal(order.payment_state, 'awaiting_payment', 'the change must require a simulated charge')
   const attempt = await createPaymentAttempt(pool, {
     order_id: order.id, customer_id, adapter, returnOrigin: async () => `https://${tenant.host}`,
   })

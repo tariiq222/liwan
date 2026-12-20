@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { revisionIdSchema } from './schemas.js'
 
 /** `count` and `mebibytes` describe limit-keyed metrics (Phase 3); the first four stay for compatibility. */
 export const usageUnitSchema = z.enum(['users', 'projects', 'attachment_bytes', 'extra_branches', 'count', 'mebibytes'])
@@ -11,7 +10,7 @@ export const usageMetricSchema = z.strictObject({
   unit: usageUnitSchema, reason: usageUnavailableReasonSchema.nullable(),
 }).refine(m => (m.used === null) === (m.reason !== null), { path: ['reason'], message: 'reason iff used is null' })
 export const usageSnapshotSchema = z.strictObject({
-  tenant_id: z.string().min(1), observed_at: z.string().nullable(), policy_revision_id: revisionIdSchema,
+  tenant_id: z.string().min(1), observed_at: z.string().nullable(),
   freshness: usageFreshnessSchema, metrics: z.array(usageMetricSchema),
 }).refine(s => s.freshness !== 'unavailable' || s.metrics.every(m => m.used === null), { path: ['metrics'], message: 'Unavailable usage cannot carry values' })
   .refine(s => s.freshness === 'unavailable' || s.observed_at !== null, { path: ['observed_at'], message: 'observed_at required unless unavailable' })

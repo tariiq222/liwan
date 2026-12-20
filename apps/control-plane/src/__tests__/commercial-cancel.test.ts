@@ -2,13 +2,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { riyadhDate, type Principal } from '@liwan/commercial-contracts'
-import { settleAgreement, client, money, monthly, setup, url } from './commercial-helpers.js'
-import { startTrial } from '../commercial/trial.js'
+import { settleAgreement, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { listInvoices } from '../commercial/invoices.js'
 import { generateRenewals } from '../commercial/renewals.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuoteOn } from '../commercial/quote-orders.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
 import { recordUsage } from '../commercial/usage.js'
@@ -17,7 +15,6 @@ import { getSubscription } from '../commercial/subscriptions.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { transaction } from '../db.js'
-import { digestOf } from '../commercial/lifecycle.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { queueScheduledBillingNotices } from '../commercial/billing-notices.js'
 import { cancelAtPeriodEnd, cancelNow, processCancellations, resumeCancelled } from '../commercial/cancellation.js'
@@ -28,42 +25,21 @@ import type { MailAdapter } from '../commercial/mail-adapter.js'
 import { renderMail } from '../commercial/mail-layout.js'
 const cancellationNotice = (...args: Parameters<typeof cancellationContent>) => renderMail(cancellationContent(...args))
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const suite = url ? describe : describe.skip
 
 suite('a tenant cancels its paid subscription at the period end (owner decision 2026-11-13)', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
-  const api = client(pool)
-  const reason = 'Cancellation acceptance'
   const placed = new Date('2026-11-12T09:00:00Z')
   const asked = new Date('2026-11-20T09:00:00Z')
   const adapter = new SimulatorAdapter()
   const origin = fixedReturnOrigin('https://liwan.test')
-  let plan: any, bundle: any
+  let desk: DealDesk
 
-  beforeAll(async () => {
-    const { version } = await setup(pool)
-    const release = (await api('POST', '/catalog/releases', { catalog_version: version, reason })).body
-    const app = release.applications.find((a: any) => a.features.some((f: any) => f.key === 'projects.max_projects'))
-    const b = await api('POST', '/bundles', { name: `Cancel bundle ${randomUUID()}`, description: 'Test', audience: { kind: 'public' },
-      catalog_release_id: release.id, selections: [{ app_id: app.id, feature_keys: ['pmo.enabled'] }], domain_limits: { 'projects.max_projects': 10 },
-      prices: [{ cadence: monthly, amount: money(19900) }] })
-    const bv = await api('POST', `/bundles/${b.body.id}/validate`, { edit_revision: 1, reason })
-    bundle = (await api('POST', `/bundles/${b.body.id}/publish`, { edit_revision: bv.body.edit_revision, reason })).body
-    const p = await api('POST', '/plans', { name: `Cancel ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(0) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [bundle.id],
-      included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
-      user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: POLICY, trial_days: 14 })
-    expect(p.status, JSON.stringify(p.body)).toBe(201)
-    const pv = await api('POST', `/plans/${p.body.id}/validate`, { edit_revision: 1, reason })
-    plan = (await api('POST', `/plans/${p.body.id}/publish`, { edit_revision: pv.body.edit_revision, reason })).body
-  })
+  beforeAll(async () => { desk = await dealDesk(pool) })
   afterAll(async () => { await pool.query("UPDATE billing_settings SET transfer_activation='on_record' WHERE singleton"); await pool.end() })
 
-  const request = () => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [bundle.id], cadence: monthly,
-    requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480 })
+  /** What every customer here runs, and what a change sells it: two more users. */
+  const deal = { apps: ['projects'], recurring_minor: 19900, storage_mb: 20480 }, more = { ...deal, users: 5, recurring_minor: 25700 }
   const row = async (id: string) => (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [id])).rows[0]
   const audits = async (id: string, action: string) => (await pool.query('SELECT actor,reason,metadata FROM audit_events WHERE subject=$1 AND action=$2 ORDER BY created_at', [id, action])).rows
   const outbox = async (id: string, kind: string) => (await pool.query('SELECT payload,status FROM commercial_outbox WHERE aggregate_id=$1 AND kind=$2 ORDER BY created_at', [id, kind])).rows
@@ -80,9 +56,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
   /** A customer who bought the paid configuration outright: paid and delivered, renewing on `renewal_at`. */
   async function paidCustomer() {
     const f = await tenantFor('Paid')
-    const quote = await createQuoteForCustomer(pool, { customer_id: f.customer, request: request() }, placed)
-    const input = { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }
-    const { order } = await transaction(pool, tx => acceptQuoteOn(tx, input, digestOf(input), quote, f.principal, placed))
+    const { order } = await desk.sell(f.customer, deal, { now: placed })
     const attempt = await createPaymentAttempt(pool, { order_id: order.id, customer_id: f.customer, adapter, returnOrigin: origin })
     adapter.settle(attempt.provider_ref, 'succeeded')
     await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(attempt.provider_ref), headers: {}, adapter })
@@ -113,9 +87,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
   const endDue = (f: Fixture, when: Date) => processCancellations(pool, { now: when, subscription_id: f.subscription })
   async function changeOrder(f: Fixture, when = asked) {
     await freshUsage(f, when)
-    const quote = await createQuoteForCustomer(pool, { customer_id: f.customer, request: { ...request(), kind: 'change', subscription_id: f.subscription, requested_users: 5 } }, when)
-    const input = { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }
-    return (await transaction(pool, tx => acceptQuoteOn(tx, input, digestOf(input), quote, f.principal, when))).order
+    return (await desk.sell(f.customer, more, { now: when })).order
   }
   async function pay(f: Fixture, orderId: string) {
     const attempt = await createPaymentAttempt(pool, { order_id: orderId, customer_id: f.customer, adapter, returnOrigin: origin })
@@ -270,9 +242,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
   it('does not cancel now what never started, a paid change being delivered or an invoice under review', async () => {
     const now = (f: { subscription: string }) => cancelNow(pool, { subscription_id: f.subscription, actor: 'vendor:7', reason: 'Left', now: asked })
     const fresh = await tenantFor('Fresh')
-    const quote = await createQuoteForCustomer(pool, { customer_id: fresh.customer, request: request() }, placed)
-    const input = { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }
-    const { order } = await transaction(pool, tx => acceptQuoteOn(tx, input, digestOf(input), quote, fresh.principal, placed))
+    const { order } = await desk.sell(fresh.customer, deal, { now: placed })
     await expect(now({ subscription: order.subscription_id })).rejects.toMatchObject({ code: 'subscription_required', status: 409 })
 
     const changing = await paidCustomer()
@@ -299,7 +269,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
 
   it('refuses a trial, a manual suspension, an overdue or ended subscription and a change in flight', async () => {
     const trial = await tenantFor('Trial')
-    await startTrial(pool, { customer_id: trial.customer, request: request(), principal: trial.principal, now: placed })
+    await desk.sell(trial.customer, { ...deal, trial_days: 14 }, { now: placed })
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [trial.customer])
     await settleAgreement(pool, trial.customer)
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [trial.customer])
@@ -319,27 +289,16 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await expect(cancelAtPeriodEnd(pool, customerAsks(ended))).rejects.toMatchObject({ code: 'subscription_cancelled' })
 
     const pending = await paidCustomer()
-    await freshUsage(pending, asked)
-    const quote = await createQuoteForCustomer(pool, { customer_id: pending.customer,
-      request: { ...request(), kind: 'change', subscription_id: pending.subscription, requested_users: 5 } }, asked)
-    const input = { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }
-    await transaction(pool, tx => acceptQuoteOn(tx, input, digestOf(input), quote, pending.principal, asked))
+    await changeOrder(pending)
     await expect(cancelAtPeriodEnd(pool, customerAsks(pending))).rejects.toMatchObject({ code: 'subscription_change_pending' })
   })
 
   it('refuses a paid change while cancelled and accepts it again after resuming', async () => {
     const f = await paidCustomer()
     await cancelAtPeriodEnd(pool, customerAsks(f))
-    await freshUsage(f, asked)
-    const quote = await createQuoteForCustomer(pool, { customer_id: f.customer,
-      request: { ...request(), kind: 'change', subscription_id: f.subscription, requested_users: 5 } }, asked)
-    const input = { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }
-    await expect(transaction(pool, tx => acceptQuoteOn(tx, input, digestOf(input), quote, f.principal, asked))).rejects.toMatchObject({ code: 'subscription_cancelling', status: 409 })
+    await expect(changeOrder(f)).rejects.toMatchObject({ code: 'subscription_cancelling', status: 409 })
     await resumeCancelled(pool, customerAsks(f))
-    const fresh = await createQuoteForCustomer(pool, { customer_id: f.customer,
-      request: { ...request(), kind: 'change', subscription_id: f.subscription, requested_users: 5 } }, asked)
-    const again = { quote_id: fresh.id, expected_subscription_revision: fresh.expected_subscription_revision, idempotency_key: randomUUID() }
-    await expect(transaction(pool, tx => acceptQuoteOn(tx, again, digestOf(again), fresh, f.principal, asked))).resolves.toBeTruthy()
+    await expect(changeOrder(f)).resolves.toBeTruthy()
   })
 
   it('lets the vendor cancel and resume on the customer behalf, audited as the vendor', async () => {

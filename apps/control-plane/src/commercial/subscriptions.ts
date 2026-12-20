@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { riyadhDate, subscriptionViewSchema, subscriptionRevisionSchema, subscriptionDisplayState } from '@liwan/commercial-contracts'
-import { CommercialHttpError } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
 import { neverPaidTrialSql } from './first-period.js'
 import { firstInvoiceVoidSql } from './first-invoice-void.js'
 import { currentPeriodOf, currentPeriodSql } from './current-period.js'
@@ -40,9 +40,8 @@ export const subscriptionViewJoinsSql = `
 export function subscriptionView(row: Record<string, any>) {
   const revision = (r: Record<string, any> | null) => {
     if (!r) return null
-    // The snapshot also keeps what only this service reads, such as prices and limits. A revision sold by an agreement names no plan; the wire still asks
-    // for one until F2-3 removes those fields, so the agreement stands in their place.
-    return subscriptionRevisionSchema.strip().parse({ plan_revision_id: r.agreement_id, policy_revision_id: r.agreement_id, bundle_revision_ids: [], terms_revision_id: null, ...r.snapshot, id: r.id, subscription_id: r.subscription_id, revision: r.revision, charge_id: r.charge_id, agreement_id: r.agreement_id, created_at: iso(r.created_at) })
+    // The snapshot also keeps what only this service reads, such as the price and the limits.
+    return subscriptionRevisionSchema.strip().parse({ ...r.snapshot, id: r.id, subscription_id: r.subscription_id, revision: r.revision, charge_id: r.charge_id, agreement_id: r.agreement_id, created_at: iso(r.created_at) })
   }
   const pending = row.pending_order
   const deletion = row.deletion_row

@@ -31,7 +31,7 @@ export async function queueWorkspaceLookup(pool: Pool, i: { email: string; clien
   await enqueueOutbox(pool, { kind: WORKSPACE_LOOKUP_KIND, aggregate_id: id, dedupe_key: id, payload: { email: i.email, client_address: i.client_address } })
 }
 
-/** Workspaces a manager may be told about: delivered (a first plan applied) and bound to an enabled host. A suspended
+/** Workspaces a manager may be told about: delivered (a first subscription applied) and bound to an enabled host. A suspended
  *  subscription or a deletion request does not hide one: the manager must be able to reach it to pay or to withdraw. */
 const MATCHES = `SELECT c.id, c.name FROM customers c
   JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND b.enabled

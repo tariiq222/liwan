@@ -3,10 +3,10 @@ import type { Pool, PoolClient } from 'pg'
 import { riyadhDate, type AppliedConfiguration, type CapacityMap, type CatalogApplication, type CatalogRelease, type EntitlementSnapshot } from '@liwan/commercial-contracts'
 import { CommercialError, compileEntitlements, DERIVED_LIMIT_KEYS } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
-import { digestOf, CommercialHttpError } from './lifecycle.js'
-import { loadRelease } from './bundles.js'
+import { digestOf } from './digest.js'
+import { CommercialHttpError } from './http-error.js'
 import { deliveredPlaces } from './branches.js'
-import { latestPublishedRelease } from './catalog-releases.js'
+import { getRelease, latestPublishedRelease } from './catalog-releases.js'
 import { currentPeriodOn, currentPeriodSql } from './current-period.js'
 import { chargeOnApplied, storeCharge } from './stored-charge.js'
 import { assertDowngradeFitsUsage } from './usage.js'
@@ -107,7 +107,7 @@ export function ownedEntitlementKeys(release: Pick<CatalogRelease, 'applications
 
 /**
  * A catalog follow is not a change the customer bought. The order keeps this key prefix so `pendingChangeRefusal`
- * and quote acceptance ignore it; a paid `change` or `renewal` key does not match. `target_revision_id` stays null.
+ * and the placing of an order ignore it; a paid `change` or `renewal` key does not match. `target_revision_id` stays null.
  */
 export const CATALOG_FOLLOW_KEY_PREFIX = 'catalog-release:'
 
@@ -178,7 +178,7 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
           || !['active', 'past_due'].includes(sub.state)) return false
         const { snapshot, agreement_id } = (await client.query('SELECT snapshot,agreement_id FROM subscription_revisions WHERE id=$1', [sub.applied_revision_id])).rows[0]
         if (!snapshot.entitlement) throw new Error('applied_entitlement_missing')
-        const pinned = await loadRelease(client, snapshot.entitlement.catalog_release_id)
+        const pinned = await getRelease(client, snapshot.entitlement.catalog_release_id) as unknown as CatalogRelease
         const entitlement = await recompiledEntitlementOn(client, snapshot, pinned, sub.id, 'throw')
         // A compiler-version or release-id change alone is not a delivery: it would open a zero-due order and block cancel and renewal.
         if (!entitlementFeaturesChanged(snapshot.entitlement.features, entitlement.features)) return false

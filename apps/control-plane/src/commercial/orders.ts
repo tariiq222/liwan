@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
-import { orderSchema, initialOrderStates, type AcceptQuoteRequest, type Charge, type ChargeTarget, type Principal, type ProcessReason } from '@liwan/commercial-contracts'
+import { orderSchema, initialOrderStates, type AppliedConfiguration, type Charge, type Principal, type ProcessReason } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { moneyExpected, withdrawFirstInvoice } from './renewal-void.js'
 import { assertNotClaimed, assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { recordInvoiceVoided } from './process-log.js'
 import { endDunning } from './renewals.js'
 import { collectsFirstPeriodSql } from './first-period.js'
-import { CommercialHttpError, iso } from './lifecycle.js'
+import { CommercialHttpError } from './http-error.js'
+import { iso } from './date-only.js'
 import { requireCapability } from './authorization.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
 import { issueInvoiceFromCharge } from './invoices.js'
@@ -232,7 +233,7 @@ export async function findReplay(client: Pick<Pool, 'query'> | PoolClient, custo
   return { order: orderView(r.rows[0]), replay: true }
 }
 
-type OrderInput = Pick<AcceptQuoteRequest, 'expected_subscription_revision' | 'idempotency_key'>
+type OrderInput = { expected_subscription_revision: number; idempotency_key: string }
 type OrderKind = 'new' | 'change' | 'branch_add' | 'branch_restore' | 'branch_archive' | 'ai_topup'
 export type OrderContext = { kind: OrderKind; subscription: { id: string; state: string; trial_ends_at: Date | null }; applied: Record<string, any> | null }
 /** The branches a tenant's order adds, archives or restores inside its places. */
@@ -249,9 +250,9 @@ export type OrderRequest = {
    * targets the applied revision, stops no invoice, and paying it delivers the balance through the ledger.
    */
   topsUpOnly(applied: Record<string, any>): Promise<boolean>
-  target(context: OrderContext): Promise<ChargeTarget>
+  target(context: OrderContext): Promise<AppliedConfiguration>
   /** The agreement the delivered configuration runs on: the applied one, unless the order sells a new one. */
-  agreement(target: ChargeTarget): Promise<string>
+  agreement_id: string
 }
 
 /** Refuses an order the state of the account does not take, before anything about the order itself is judged. */
@@ -309,15 +310,14 @@ export async function acceptOrderOn(client: PoolClient, input: OrderInput, diges
     previous: previous.entitlement?.features ?? {}, target: target.entitlement.features, branchArchiveIds: branches?.archive, now,
     keepBranchLimit: branches !== null,
   })
-  const { source, ...delivered } = target
   const snapshot = {
-    ...source, ...delivered, customer_id: customer.id, tenant_id: customer.tenant_id ?? customer.id,
+    ...target, customer_id: customer.id, tenant_id: customer.tenant_id ?? customer.id,
     ...(branches ? { branch_archive_ids: branches.archive, ...(branches.restore.length ? { branch_restore_ids: branches.restore } : {}) } : {}),
   }
   await storeCharge(client, charge)
   if (!topup) {
     await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,charge_id,agreement_id) VALUES($1,$2,$3,$4,$5,$6)',
-      [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), charge.id, await request.agreement(target)])
+      [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), charge.id, request.agreement_id])
     const updated = await client.query('UPDATE subscriptions SET target_revision_id=$1,revision=revision+1 WHERE id=$2 RETURNING *', [revisionId, subscription.id])
     subscription = updated.rows[0]
   }

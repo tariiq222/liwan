@@ -220,7 +220,7 @@ else describe('tenant change request', () => {
 
   it('is the only way to ask for another configuration: the customer has no quote and no order route', async () => {
     const { tenant } = await tenantCustomer()
-    const body = { kind: 'change', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: { unit: 'month', count: 1 }, requested_extra_branches: 3, requested_users: 50, requested_storage_mb: 0 }
+    const body = { kind: 'change', cadence: { unit: 'month', count: 1 }, requested_extra_branches: 3, requested_users: 50, requested_storage_mb: 0 }
     for (const path of ['/v1/customer/quotes', '/v1/customer/orders', '/v1/customer/branch-quotes']) expect((await asTenant(tenant, body, { path })).status, path).toBe(404)
   })
 

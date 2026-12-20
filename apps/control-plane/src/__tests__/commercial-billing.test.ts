@@ -3,9 +3,8 @@ import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { migrate } from '../db.js'
 import { issueInvoiceFromCharge, getInvoice, listInvoices } from '../commercial/invoices.js'
-import { chargeOfQuote } from '../commercial/stored-charge.js'
 import { enqueueOutbox, claimOutbox, completeOutbox } from '../commercial/outbox.js'
-import { seedAgreement, seedCharge } from './commercial-helpers.js'
+import { chargeOfLines, seedAgreement, seedCharge } from './commercial-helpers.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url) { const p = new URL(url); if (!['127.0.0.1', 'localhost', '::1'].includes(p.hostname) || !/^liwan_control_scratch_[a-z0-9]+$/.test(p.pathname.slice(1))) throw Error('scratch control DB required') }
@@ -24,27 +23,16 @@ suite('commercial billing invoices + outbox', () => {
       VALUES($1,$2,$3,'new',$4,$5,'awaiting_payment','not_started',$6,'d',115000,'SAR',2)`, [order, customer, sub, await seedCharge(pool, sub, quote), rid, randomUUID()])
     return { order: { id: order, customer_id: customer, subscription_id: sub, kind: 'new' }, rid }
   }
-  const mkQuote = (rid: string, dueNow = 115000, tax = 15000): any => ({
-    effective_date: '2026-01-01', next_renewal_at: '2026-02-01', due_now: m(dueNow), next_renewal: m(dueNow),
-    lines: [
-      { key: 'base', kind: 'base', timing: 'now', description: 'Base', quantity: 1, amount: m(0), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: rid },
-      { key: 'branch', kind: 'branch', timing: 'now', description: 'Branches', quantity: 2, amount: m(100000), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: rid },
-      { key: 'tax', kind: 'tax', timing: 'now', description: 'VAT', quantity: 1, amount: m(tax), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: rid },
-      { key: 'next', kind: 'base', timing: 'renewal', description: 'Next', quantity: 1, amount: m(5), period_start: '2026-02-01', period_end: '2026-03-01', source_revision_id: rid },
-    ],
-  })
+  const billed = (rid: string, total?: number) => chargeOfLines(rid, [{ kind: 'base', minor: 0 }, { kind: 'branch', minor: 100000, quantity: 2 }, { kind: 'tax', minor: 15000 }], total)
   beforeAll(async () => { await migrate(pool) })
   afterAll(async () => { await pool.end() })
 
   it('keeps metered users and storage lines on the invoice payload', async () => {
     const a = await seed()
-    const quote = mkQuote(a.rid, 143750, 18750)
-    quote.lines.splice(1, 0,
-      { key: 'users', kind: 'users', timing: 'now', description: 'Users', quantity: 7, amount: m(17500), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: a.rid },
-      { key: 'storage', kind: 'storage', timing: 'now', description: 'Storage', quantity: 15, amount: m(7500), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: a.rid })
+    const charge = chargeOfLines(a.rid, [{ kind: 'base', minor: 0 }, { kind: 'users', minor: 17500, quantity: 7 }, { kind: 'storage', minor: 7500, quantity: 15 }, { kind: 'branch', minor: 100000, quantity: 2 }, { kind: 'tax', minor: 18750 }])
     const client = await pool.connect()
     let issued
-    try { await client.query('BEGIN'); issued = await issueInvoiceFromCharge(client, { order: a.order, charge: chargeOfQuote(quote) }); await client.query('COMMIT') } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
+    try { await client.query('BEGIN'); issued = await issueInvoiceFromCharge(client, { order: a.order, charge }); await client.query('COMMIT') } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
     expect(issued!.lines.map(l => l.kind)).toEqual(expect.arrayContaining(['users', 'storage']))
     const read = await getInvoice(pool, issued!.id, { customer_id: a.order.customer_id })
     expect(read!.lines.find(l => l.kind === 'users')).toMatchObject({ quantity: 7, unit_amount: m(2500) })
@@ -54,7 +42,7 @@ suite('commercial billing invoices + outbox', () => {
     const a = await seed(), b = await seed()
     const c = await pool.connect()
     let ia, ib
-    try { ia = await issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid)) }); ib = await issueInvoiceFromCharge(c, { order: b.order, charge: chargeOfQuote(mkQuote(b.rid)) }) } finally { c.release() }
+    try { ia = await issueInvoiceFromCharge(c, { order: a.order, charge: billed(a.rid) }); ib = await issueInvoiceFromCharge(c, { order: b.order, charge: billed(b.rid) }) } finally { c.release() }
     expect(ia!.number).toMatch(/^NSQ-\d{4}-\d{6}$/)
     expect(ia!.number).not.toBe(ib!.number)
     expect(ia).toMatchObject({ kind: 'initial', status: 'issued', official_tax_invoice: false, subtotal: m(100000), tax: m(15000), total: m(115000) })
@@ -67,15 +55,15 @@ suite('commercial billing invoices + outbox', () => {
     const a = await seed()
     const c = await pool.connect()
     try {
-      expect(await issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid, 0, 0)) })).toBeNull()
-      await expect(issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid, 999, 15000)) })).rejects.toThrow('invoice_total_mismatch')
+      expect(await issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfLines(a.rid, []) })).toBeNull()
+      await expect(issueInvoiceFromCharge(c, { order: a.order, charge: billed(a.rid, 999) })).rejects.toThrow('invoice_total_mismatch')
     } finally { c.release() }
   })
   it('customer-scoped getInvoice hides other customers', async () => {
     const a = await seed(), other = await seed()
     const c = await pool.connect()
     let inv
-    try { inv = await issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid)) }) } finally { c.release() }
+    try { inv = await issueInvoiceFromCharge(c, { order: a.order, charge: billed(a.rid) }) } finally { c.release() }
     expect(await getInvoice(pool, inv!.id, { customer_id: a.order.customer_id })).toMatchObject({ id: inv!.id })
     expect(await getInvoice(pool, inv!.id, { customer_id: other.order.customer_id })).toBeNull()
   })

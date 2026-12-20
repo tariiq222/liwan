@@ -7,7 +7,6 @@ import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
 
 const now = new Date('2026-10-05T10:00:00Z')
-const policy = '6f1c3d8e-0000-4000-8000-000000000002'
 const limits = { 'users.limit': 10, 'projects.max_projects': 5, 'storage.limit_mb': 10, 'branches.extra_limit': 3 }
 
 // Isolate the external PostgreSQL reads; exercise the real wire projection.
@@ -15,7 +14,6 @@ function source(metrics: Record<string, number | null>, freshness = 'fresh', obs
   return { query: async (sql: string, params: unknown[]) => {
     expect(params).toEqual(['tenant-a'])
     if (sql.includes('FROM usage_snapshots')) return { rows: [{ observed_at: observedAt, metrics, freshness }] }
-    if (sql.includes('FROM subscriptions')) return { rows: [{ policy_revision_id: policy }] }
     throw new Error('Unexpected usage read')
   } } as unknown as Pool
 }
@@ -29,7 +27,7 @@ describe('commercial usage wire projection', () => {
       { key: 'storage.limit_mb', used: 1048576, limit: 10485760, unit: 'attachment_bytes', reason: null },
       { key: 'branches.extra_limit', used: 1, limit: 3, unit: 'extra_branches', reason: null },
     ])
-    expect(usageSnapshotSchema.parse(result).policy_revision_id).toBe(policy)
+    expect(usageSnapshotSchema.safeParse(result).success).toBe(true)
   })
 
   it('preserves observed zero, unknown values, and unlimited storage', async () => {

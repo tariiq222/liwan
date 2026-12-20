@@ -1,52 +1,39 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
+import type { AgreementTerms } from '@liwan/commercial-contracts'
 import { sealEntitlement } from '@liwan/commercial-contracts/server'
-import { settleAgreement, client, money, monthly, publishPlan, setup, url } from './commercial-helpers.js'
+import { url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { orderTopup } from '../commercial/covered-orders.js'
+import { putGuidePrices } from '../commercial/guide-prices.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
-import { routesB } from '../commercial/routes-b.js'
 import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
-import { startTrial } from '../commercial/trial.js'
 import { recordUsage } from '../commercial/usage.js'
 
 /**
  * What every kind of order charges and delivers, pinned as a whole: the order, its invoice with each line, and the snapshot the subscription gets.
- * It goes through the routes and jobs a customer meets, so it says nothing about what stands between a quote and an invoice. The day is fixed, and
+ * It goes through the functions and jobs a customer meets, so it says nothing about what stands between a deal and an invoice. The day is fixed, and
  * ahead of the database's own clock, as money cannot be dated before its invoice; only dates the code works out are compared.
  */
 const START = new Date('2031-10-01T09:00:00.000Z'), CHANGE = new Date('2031-10-17T09:00:00.000Z'), RENEWAL = new Date('2031-11-01T09:00:00.000Z')
 const suite = url ? describe : describe.skip
 
 suite('what an order charges and delivers', () => {
-  const pool = new Pool({ connectionString: url, max: 10 }), api = client(pool), reason = 'Charge characterization'
-  const capabilities = ['vendor.read', 'vendor.tenants.manage', 'vendor.subscriptions.manage', 'vendor.billing.manage'] as any[]
-  const vendor = { actor_id: 'account:901', kind: 'vendor', customer_id: null, tenant_id: null, capabilities } as any
+  const pool = new Pool({ connectionString: url, max: 10 })
   const names = new Map<string, string>()
-  let limits: (readonly [string, string[]])[] = [], app: any, plan: any
+  let limits: (readonly [string, string[]])[] = [], desk: DealDesk
 
-  async function publishBundle(minor: number, from?: any) {
-    const body = { name: 'Projects', description: 'Test', audience: { kind: 'public' }, catalog_release_id: app.release, selections: [{ app_id: app.id, feature_keys: ['pmo.enabled'] }], domain_limits: { 'projects.max_projects': 10 }, prices: [{ cadence: monthly, amount: money(minor) }] }
-    let draft = from ? await api('POST', `/bundles/${from.id}/revisions`, { edit_revision: from.edit_revision, reason }) : await api('POST', '/bundles', body)
-    if (from) draft = await api('PATCH', `/bundles/${draft.body.id}`, { ...body, edit_revision: draft.body.edit_revision, reason })
-    const validated = await api('POST', `/bundles/${draft.body.id}/validate`, { edit_revision: draft.body.edit_revision, reason })
-    const published = await api('POST', `/bundles/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })
-    expect(published.status, JSON.stringify(published.body)).toBe(200)
-    return published.body
-  }
+  /** One application, 5 users, 30 GB and 3 branch places at 568.00 a month. */
+  const deal: Partial<AgreementTerms> = { apps: ['projects'], users: 5, storage_mb: 30720, extra_branches: 3, recurring_minor: 56800 }
   beforeAll(async () => {
-    const { version } = await setup(pool)
-    const release = (await api('POST', '/catalog/releases', { catalog_version: version, reason })).body
-    limits = release.applications.flatMap((a: any) => a.features.filter((f: any) => f.kind === 'limit').map((f: any) => [f.key, a.selectable ? a.features.filter((g: any) => g.kind === 'boolean').map((g: any) => g.key) : []] as const))
-    app = { id: release.applications.find((a: any) => a.features.some((f: any) => f.key === 'pmo.enabled')).id, release: release.id }
-    const bundle = await publishBundle(30000)
-    plan = await publishPlan(api, { name: 'Pinned plan', prices: [{ cadence: monthly, amount: money(10000) }], optional_bundle_revision_ids: [bundle.id], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }],
-      included_users: 3, included_storage_mb: 20480, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }], trial_days: 14 })
-    names.set(plan.id, 'PLAN').set(bundle.id, 'BUNDLE').set(bundle.bundle_id, 'BUNDLE-FAMILY').set(release.id, 'RELEASE')
-    app.bundle = bundle
+    desk = await dealDesk(pool)
+    const { applications } = await desk.row('SELECT applications FROM catalog_releases WHERE id=$1', desk.release)
+    limits = applications.flatMap((a: any) => a.features.filter((f: any) => f.kind === 'limit').map((f: any) => [f.key, a.selectable ? a.features.filter((g: any) => g.kind === 'boolean').map((g: any) => g.key) : []] as const))
+    names.set(desk.release, 'RELEASE')
   })
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: START })
@@ -67,44 +54,30 @@ suite('what an order charges and delivers', () => {
   type Customer = Awaited<ReturnType<typeof customer>>
   const observed = (c: Customer) => recordUsage(pool, { tenant_id: c.tenant, observed_at: new Date(), metrics: Object.fromEntries(limits.map(([key]) => [key, 0])), limit_gates: Object.fromEntries(limits), source: 'pinned' })
   const subscription = (c: Customer) => row('SELECT * FROM subscriptions WHERE customer_id=$1', c.id)
-  const asked = (over: Record<string, unknown> = {}) => ({ kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [app.bundle.id], cadence: monthly, requested_extra_branches: 3, requested_users: 5, requested_storage_mb: 30720, ...over })
-  async function place(quote: { id: string; expected_subscription_revision: number }): Promise<string> {
-    const answer = await routesB(pool, { method: 'POST', pathname: '/v1/commercial/orders', raw: JSON.stringify({ quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }), issuer: 'vendor-test', actor: 901, capabilities, stepUpFresh: true } as any, new URL('http://localhost/v1/commercial/orders'))
-    expect(answer!.status).toBe(201)
-    return (answer!.data as any).order.id
-  }
-  const ordered = async (c: Customer, request: unknown) => place(await createQuoteForCustomer(pool, { customer_id: c.id, request }))
+  const ordered = async (c: Customer, over: Partial<AgreementTerms> = {}): Promise<string> => (await desk.sell(c.id, { ...deal, ...over })).order.id
   const invoiceOf = (order: string) => row('SELECT * FROM invoices WHERE order_id=$1', order)
   async function pay(order: string) {
     const invoice = await invoiceOf(order)
     await confirmBankTransfer(pool, { invoice_id: invoice.id, operator: 'account:902', reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: new Date().toISOString().slice(0, 10) })
   }
-  /** What a delivery receipt leaves behind. */
-  async function deliver(c: Customer) {
-    const sub = await subscription(c)
-    await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=$1 AND NOT cancelled AND payment_state IN ('paid','not_required')", [sub.id])
-    await pool.query("UPDATE commercial_branches SET state='active' WHERE subscription_id=$1 AND state='pending'", [sub.id])
-    await pool.query("UPDATE subscriptions s SET applied_revision_id=s.target_revision_id,target_revision_id=NULL,state=CASE WHEN s.state='trialing' THEN s.state ELSE 'active' END,renewal_at=(r.snapshot->>'period_end')::date,revision=s.revision+1 FROM subscription_revisions r WHERE s.id=$1 AND r.id=s.target_revision_id", [sub.id])
-    await settleAgreement(pool, c.id)
-  }
-  /** A paid and delivered first order of the plan, its application, 2 extra users, 10 GB and 2 paid branches. */
+  /** A paid and delivered first order of the deal. */
   async function running() {
-    const c = await customer()
-    await pay(await ordered(c, asked())); await deliver(c); await observed(c)
+    const c = await customer(), order = await ordered(c)
+    await pay(order); await desk.settle(order); await observed(c)
     return c
   }
   async function facts(order: string) {
     const o = await row('SELECT o.*,r.snapshot,r.charge_id AS revision_charge,s.state AS subscription_state,s.target_revision_id AS in_flight FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1', order)
-    names.set((await row('SELECT agreement_id FROM subscription_revisions WHERE id=$1', o.target_revision_id)).agreement_id, 'AGREEMENT')
+    const agreement = await row('SELECT a.* FROM agreements a JOIN subscription_revisions r ON r.agreement_id=a.id WHERE r.id=$1', o.target_revision_id)
+    names.set(agreement.id, 'AGREEMENT').set(o.target_revision_id, 'REVISION')
     const i = await row('SELECT i.*,i.period_start::text AS starts,i.period_end::text AS ends,(i.due_at-i.created_at)::text AS after_issue FROM invoices i WHERE i.order_id=$1', order)
     // The database dates an invoice by its own clock: a due date counted from the issue is pinned as that count, and one the code worked out as the date.
     if (i) i.due = /^\d+ days?$/.test(i.after_issue) ? `${i.after_issue} after it is issued` : i.due_at
     const lines = i ? (await pool.query('SELECT l.*,l.period_start::text AS starts,l.period_end::text AS ends FROM invoice_lines l WHERE l.invoice_id=$1 ORDER BY l.position', [i.id])).rows : []
     const { entitlement, customer_id: _customer, tenant_id: _tenant, apps: _apps, limits: _limits, users, storage_mb, currency, exponent, recurring_minor, extra_branches_minor, trial_days: _trial, sold_as: _sold, ...snapshot } = o.snapshot
-    // What it runs and costs stands beside what it was sold from, and says the same.
-    const p = snapshot.pricing
-    expect({ users, storage_mb, currency, exponent, extra_branches_minor }).toEqual({ users: entitlement.features['users.limit'], storage_mb: entitlement.features['storage.limit_mb'], currency: 'SAR', exponent: 2, extra_branches_minor: p.paid_extra_branches * p.branch_unit_minor })
-    expect(recurring_minor).toBe(p.base_minor + Object.values<number>(p.bundle_minor).reduce((sum, minor) => sum + minor, 0) + extra_branches_minor + p.paid_users * p.user_unit_minor + p.paid_storage_gb * p.storage_unit_minor)
+    // What it runs and costs is what was agreed, and what the workspace is granted.
+    expect({ users, storage_mb, currency, exponent, extra_branches_minor }).toEqual({ users: entitlement.features['users.limit'], storage_mb: entitlement.features['storage.limit_mb'], currency: 'SAR', exponent: 2, extra_branches_minor: 0 })
+    expect([users, storage_mb, String(recurring_minor), snapshot.extra_branch_count]).toEqual([agreement.users, agreement.storage_mb, agreement.recurring_minor, agreement.extra_branches])
     expect(entitlement.digest).toBe(sealEntitlement(entitlement).digest)
     if (o.kind !== 'renewal' && o.target_revision_id !== o.expected_applied_revision_id) expect(o.revision_charge).toBe(o.charge_id)
     return named({
@@ -120,7 +93,7 @@ suite('what an order charges and delivers', () => {
 
   it('a first order', async () => {
     const c = await customer()
-    expect(await facts(await ordered(c, asked()))).toMatchInlineSnapshot(`
+    expect(await facts(await ordered(c))).toMatchInlineSnapshot(`
       {
         "capacity": {
           "branches": 3,
@@ -143,7 +116,7 @@ suite('what an order charges and delivers', () => {
           "storage_mb": 30720,
           "users": 5,
         },
-        "entitlement": "92297f70af98db722127d9da6c3d84c3cc0e1b6f93d5fc08acee1c3b473d9613",
+        "entitlement": "e485bc1e513d88fb61d364cfba72eb1cea16dff70e4b1edda99976a180d4cceb",
         "invoice": {
           "currency": "SAR/2",
           "due": "7 days after it is issued",
@@ -155,11 +128,7 @@ suite('what an order charges and delivers', () => {
           "total": 56800,
         },
         "lines": [
-          "base | base | now | Pinned plan | 1 x 10000 = 10000 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
-          "bundle:BUNDLE | bundle | now | Projects | 1 x 30000 = 30000 SAR/2 | 2031-10-01 2031-11-01 | BUNDLE",
-          "branch | branch | now | Extra branches | 2 x 5000 = 10000 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
-          "users | users | now | Users | 2 x 2900 = 5800 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
-          "storage | storage | now | Storage | 10 x 100 = 1000 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
+          "base | base | now | Subscription | 1 x 56800 = 56800 SAR/2 | 2031-10-01 2031-11-01 | AGREEMENT",
         ],
         "order": {
           "applied_before": false,
@@ -172,38 +141,16 @@ suite('what an order charges and delivers', () => {
           "targets_applied": false,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 3,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-11-01",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 2,
-            "paid_storage_gb": 10,
-            "paid_users": 2,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 100,
-            "user_unit_minor": 2900,
-          },
           "term_end": "2032-10-01",
           "term_start": "2031-10-01",
-          "terms_revision_id": null,
         },
       }
     `)
@@ -211,9 +158,10 @@ suite('what an order charges and delivers', () => {
 
   it('a change in the middle of the period', async () => {
     const c = await customer()
-    await pay(await ordered(c, asked({ bundle_revision_ids: [], requested_extra_branches: 1, requested_users: 3, requested_storage_mb: 20480 }))); await deliver(c)
+    const first = await ordered(c, { users: 3, storage_mb: 20480, extra_branches: 1, recurring_minor: 10000 })
+    await pay(first); await desk.settle(first)
     vi.setSystemTime(CHANGE); await observed(c)
-    expect(await facts(await ordered(c, asked({ kind: 'change' })))).toMatchInlineSnapshot(`
+    expect(await facts(await ordered(c))).toMatchInlineSnapshot(`
       {
         "capacity": {
           "branches": 3,
@@ -236,7 +184,7 @@ suite('what an order charges and delivers', () => {
           "storage_mb": 30720,
           "users": 5,
         },
-        "entitlement": "92297f70af98db722127d9da6c3d84c3cc0e1b6f93d5fc08acee1c3b473d9613",
+        "entitlement": "e485bc1e513d88fb61d364cfba72eb1cea16dff70e4b1edda99976a180d4cceb",
         "invoice": {
           "currency": "SAR/2",
           "due": "7 days after it is issued",
@@ -248,10 +196,7 @@ suite('what an order charges and delivers', () => {
           "total": 22645,
         },
         "lines": [
-          "bundle:BUNDLE:delta | bundle | now | Projects | 1 x 14516 = 14516 SAR/2 | 2031-10-17 2031-11-01 | BUNDLE",
-          "branch:delta | branch | now | Extra branches | 2 x 4839 = 4839 SAR/2 | 2031-10-17 2031-11-01 | PLAN",
-          "users:delta | users | now | Users | 2 x 1403 = 2806 SAR/2 | 2031-10-17 2031-11-01 | PLAN",
-          "storage:delta | storage | now | Storage | 10 x 484 = 484 SAR/2 | 2031-10-17 2031-11-01 | PLAN",
+          "base | base | now | Subscription | 1 x 22645 = 22645 SAR/2 | 2031-10-17 2031-11-01 | AGREEMENT",
         ],
         "order": {
           "applied_before": true,
@@ -264,38 +209,16 @@ suite('what an order charges and delivers', () => {
           "targets_applied": false,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 3,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-11-01",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 2,
-            "paid_storage_gb": 10,
-            "paid_users": 2,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 100,
-            "user_unit_minor": 2900,
-          },
-          "term_end": "2032-10-01",
-          "term_start": "2031-10-01",
-          "terms_revision_id": null,
+          "term_end": "2032-10-17",
+          "term_start": "2031-10-17",
         },
       }
     `)
@@ -304,7 +227,7 @@ suite('what an order charges and delivers', () => {
   it('a change that owes nothing now', async () => {
     const c = await running()
     vi.setSystemTime(CHANGE); await observed(c)
-    expect(await facts(await ordered(c, asked({ kind: 'change', requested_users: 3, requested_storage_mb: 20480 })))).toMatchInlineSnapshot(`
+    expect(await facts(await ordered(c, { users: 6 }))).toMatchInlineSnapshot(`
       {
         "capacity": {
           "branches": 3,
@@ -324,10 +247,10 @@ suite('what an order charges and delivers', () => {
             "liwan_pmo",
             "liwan_purchase",
           ],
-          "storage_mb": 20480,
-          "users": 3,
+          "storage_mb": 30720,
+          "users": 6,
         },
-        "entitlement": "e3b7d0c385f66b64989d8e029f130611395a3a97b5d9957b4e52ec02e91de998",
+        "entitlement": "57378d9360e8fa9f4a42eacf775544b20950d3f6fa1d4bdc2f5e542612b34770",
         "invoice": null,
         "lines": [],
         "order": {
@@ -341,38 +264,16 @@ suite('what an order charges and delivers', () => {
           "targets_applied": false,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 3,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-11-01",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 2,
-            "paid_storage_gb": 0,
-            "paid_users": 0,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 0,
-            "user_unit_minor": 0,
-          },
-          "term_end": "2032-10-01",
-          "term_start": "2031-10-01",
-          "terms_revision_id": null,
+          "term_end": "2032-10-17",
+          "term_start": "2031-10-17",
         },
       }
     `)
@@ -381,7 +282,8 @@ suite('what an order charges and delivers', () => {
   it('an AI balance top-up', async () => {
     const c = await running()
     vi.setSystemTime(CHANGE); await observed(c)
-    const order = await ordered(c, asked({ kind: 'change', ai_topup_minor: 2500 }))
+    const customer = { actor_id: 'customer:1', kind: 'customer', customer_id: c.id, tenant_id: c.tenant, capabilities: ['subscription.manage'] } as any
+    const order = (await orderTopup(pool, customer, { amount_minor: 2500, expected_subscription_revision: (await subscription(c)).revision, idempotency_key: randomUUID() })).order.id
     expect(await facts(order)).toMatchInlineSnapshot(`
       {
         "capacity": {
@@ -405,7 +307,7 @@ suite('what an order charges and delivers', () => {
           "storage_mb": 30720,
           "users": 5,
         },
-        "entitlement": "92297f70af98db722127d9da6c3d84c3cc0e1b6f93d5fc08acee1c3b473d9613",
+        "entitlement": "e485bc1e513d88fb61d364cfba72eb1cea16dff70e4b1edda99976a180d4cceb",
         "invoice": {
           "currency": "SAR/2",
           "due": "7 days after it is issued",
@@ -417,7 +319,7 @@ suite('what an order charges and delivers', () => {
           "total": 2500,
         },
         "lines": [
-          "ai_topup | ai_topup | now | AI balance top-up | 1 x 2500 = 2500 SAR/2 | 2031-10-17 2031-11-01 | PLAN",
+          "ai_topup | ai_topup | now | AI balance top-up | 1 x 2500 = 2500 SAR/2 | 2031-10-17 2031-11-01 | REVISION",
         ],
         "order": {
           "applied_before": true,
@@ -430,38 +332,16 @@ suite('what an order charges and delivers', () => {
           "targets_applied": true,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 3,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-11-01",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 2,
-            "paid_storage_gb": 10,
-            "paid_users": 2,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 100,
-            "user_unit_minor": 2900,
-          },
           "term_end": "2032-10-01",
           "term_start": "2031-10-01",
-          "terms_revision_id": null,
         },
       }
     `)
@@ -481,7 +361,7 @@ suite('what an order charges and delivers', () => {
   it('a branch place added by the vendor', async () => {
     const c = await running()
     vi.setSystemTime(CHANGE); await observed(c)
-    const order = await ordered(c, asked({ kind: 'change', requested_extra_branches: 4 }))
+    const order = await ordered(c, { extra_branches: 4, recurring_minor: 61800 })
     expect(await facts(order)).toMatchInlineSnapshot(`
       {
         "capacity": {
@@ -505,7 +385,7 @@ suite('what an order charges and delivers', () => {
           "storage_mb": 30720,
           "users": 5,
         },
-        "entitlement": "9c81d9e338cb6c625f333c196d594446d9bacd1a4b01d399a9a7ad18d2164a05",
+        "entitlement": "e4f7d9db5939572eee46b4ba5857e8a80d7adefcc54306fef7fc29d47f59423b",
         "invoice": {
           "currency": "SAR/2",
           "due": "7 days after it is issued",
@@ -517,7 +397,7 @@ suite('what an order charges and delivers', () => {
           "total": 2419,
         },
         "lines": [
-          "branch:delta | branch | now | Extra branches | 1 x 2419 = 2419 SAR/2 | 2031-10-17 2031-11-01 | PLAN",
+          "base | base | now | Subscription | 1 x 2419 = 2419 SAR/2 | 2031-10-17 2031-11-01 | AGREEMENT",
         ],
         "order": {
           "applied_before": true,
@@ -530,45 +410,23 @@ suite('what an order charges and delivers', () => {
           "targets_applied": false,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 4,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-11-01",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 3,
-            "paid_storage_gb": 10,
-            "paid_users": 2,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 100,
-            "user_unit_minor": 2900,
-          },
-          "term_end": "2032-10-01",
-          "term_start": "2031-10-01",
-          "terms_revision_id": null,
+          "term_end": "2032-10-17",
+          "term_start": "2031-10-17",
         },
       }
     `)
   })
 
   it('a transfer finance rejected: the replacement asks for the same', async () => {
-    const c = await customer(), order = await ordered(c, asked()), invoice = await invoiceOf(order)
+    const c = await customer(), order = await ordered(c), invoice = await invoiceOf(order)
     const { receipt } = await uploadReceipt(pool, { invoice_id: invoice.id, content: Buffer.from(`%PDF-1.7\n${randomUUID()}`), media_type: 'application/pdf', actor: 'account:901' })
     await recordSalesTransfer(pool, { invoice_id: invoice.id, actor: 'account:901', body: { receipt_id: receipt.id, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: '2031-10-01' } })
     const original = await facts(order)
@@ -580,19 +438,14 @@ suite('what an order charges and delivers', () => {
     expect({ ...replacement, order: null, invoice: null }).toEqual({ ...original, order: null, invoice: null })
     expect(replacement.lines).toMatchInlineSnapshot(`
       [
-        "base | base | now | Pinned plan | 1 x 10000 = 10000 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
-        "bundle:BUNDLE | bundle | now | Projects | 1 x 30000 = 30000 SAR/2 | 2031-10-01 2031-11-01 | BUNDLE",
-        "branch | branch | now | Extra branches | 2 x 5000 = 10000 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
-        "users | users | now | Users | 2 x 2900 = 5800 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
-        "storage | storage | now | Storage | 10 x 100 = 1000 SAR/2 | 2031-10-01 2031-11-01 | PLAN",
+        "base | base | now | Subscription | 1 x 56800 = 56800 SAR/2 | 2031-10-01 2031-11-01 | AGREEMENT",
       ]
     `)
   })
 
-  it('a renewal at the agreed amount after the price of an application rose', async () => {
+  it('a renewal at the agreed amount after the guide price of its application rose', async () => {
     const c = await running()
-    const raised = await publishBundle(35000, app.bundle)
-    names.set(raised.id, 'RAISED')
+    await putGuidePrices(pool, { items: [{ item: 'app:projects', unit: 'month', guide_minor: 90000, floor_minor: 90000, included: 0, currency: 'SAR', exponent: 2 }], reason: 'Charge characterization' }, 'account:901')
     vi.setSystemTime(RENEWAL); await observed(c)
     await generateRenewals(pool, { now: new Date(), returnOrigin: fixedReturnOrigin('https://liwan.test') })
     const sub = await subscription(c), order = (await row("SELECT id FROM orders WHERE subscription_id=$1 AND kind='renewal'", sub.id)).id
@@ -619,7 +472,7 @@ suite('what an order charges and delivers', () => {
           "storage_mb": 30720,
           "users": 5,
         },
-        "entitlement": "92297f70af98db722127d9da6c3d84c3cc0e1b6f93d5fc08acee1c3b473d9613",
+        "entitlement": "e485bc1e513d88fb61d364cfba72eb1cea16dff70e4b1edda99976a180d4cceb",
         "invoice": {
           "currency": "SAR/2",
           "due": "7 days after it is issued",
@@ -644,38 +497,16 @@ suite('what an order charges and delivers', () => {
           "targets_applied": true,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 3,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-11-01",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 2,
-            "paid_storage_gb": 10,
-            "paid_users": 2,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 100,
-            "user_unit_minor": 2900,
-          },
           "term_end": "2032-10-01",
           "term_start": "2031-10-01",
-          "terms_revision_id": null,
         },
       }
     `)
@@ -693,9 +524,8 @@ suite('what an order charges and delivers', () => {
 
   it('a trial, and the first invoice it ends with', async () => {
     const c = await customer()
-    await startTrial(pool, { customer_id: c.id, request: asked(), principal: vendor, now: new Date() })
-    const sub = await subscription(c)
-    expect(await facts((await row('SELECT id FROM orders WHERE subscription_id=$1', sub.id)).id)).toMatchInlineSnapshot(`
+    const started = await ordered(c, { trial_days: 14 }), sub = await subscription(c)
+    expect(await facts(started)).toMatchInlineSnapshot(`
       {
         "capacity": {
           "branches": 3,
@@ -718,7 +548,7 @@ suite('what an order charges and delivers', () => {
           "storage_mb": 30720,
           "users": 5,
         },
-        "entitlement": "92297f70af98db722127d9da6c3d84c3cc0e1b6f93d5fc08acee1c3b473d9613",
+        "entitlement": "e485bc1e513d88fb61d364cfba72eb1cea16dff70e4b1edda99976a180d4cceb",
         "invoice": null,
         "lines": [],
         "order": {
@@ -732,42 +562,20 @@ suite('what an order charges and delivers', () => {
           "targets_applied": false,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 3,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-10-15",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 2,
-            "paid_storage_gb": 10,
-            "paid_users": 2,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 100,
-            "user_unit_minor": 2900,
-          },
           "term_end": "2032-10-01",
           "term_start": "2031-10-01",
-          "terms_revision_id": null,
         },
       }
     `)
-    await deliver(c); await observed(c)
+    await desk.settle(started); await observed(c)
     vi.setSystemTime(new Date('2031-10-08T10:00:00.000Z'))
     await generateRenewals(pool, { now: new Date(), returnOrigin: fixedReturnOrigin('https://liwan.test') })
     const order = (await row("SELECT id FROM orders WHERE subscription_id=$1 AND kind='renewal'", sub.id)).id
@@ -794,7 +602,7 @@ suite('what an order charges and delivers', () => {
           "storage_mb": 30720,
           "users": 5,
         },
-        "entitlement": "92297f70af98db722127d9da6c3d84c3cc0e1b6f93d5fc08acee1c3b473d9613",
+        "entitlement": "e485bc1e513d88fb61d364cfba72eb1cea16dff70e4b1edda99976a180d4cceb",
         "invoice": {
           "currency": "SAR/2",
           "due": "2031-10-15T09:00:00.000Z",
@@ -819,38 +627,16 @@ suite('what an order charges and delivers', () => {
           "targets_applied": true,
         },
         "snapshot": {
-          "bundle_revision_ids": [
-            "BUNDLE",
-          ],
           "cadence": {
             "count": 1,
             "unit": "month",
           },
           "extra_branch_count": 3,
-          "included_extra_branches": 1,
+          "included_extra_branches": 0,
           "period_end": "2031-10-15",
           "period_start": "2031-10-01",
-          "plan_revision_id": "PLAN",
-          "policy_revision_id": "6f1c3d8e-0000-4000-8000-000000000002",
-          "pricing": {
-            "base_minor": 10000,
-            "branch_unit_minor": 5000,
-            "bundle_minor": {
-              "BUNDLE": 30000,
-            },
-            "bundle_revision_ids": [
-              "BUNDLE",
-            ],
-            "paid_extra_branches": 2,
-            "paid_storage_gb": 10,
-            "paid_users": 2,
-            "plan_revision_id": "PLAN",
-            "storage_unit_minor": 100,
-            "user_unit_minor": 2900,
-          },
           "term_end": "2032-10-01",
           "term_start": "2031-10-01",
-          "terms_revision_id": null,
         },
       }
     `)

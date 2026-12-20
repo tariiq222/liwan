@@ -3,15 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { TENANT_DELETION_WINDOW_DAYS, type Principal } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
-import { client, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
+import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
 import { redateAuditEvents } from './helpers/audit-events.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuoteOn } from '../commercial/quote-orders.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
-import { transaction } from '../db.js'
-import { digestOf } from '../commercial/lifecycle.js'
 import { customerHttp } from '../commercial/customer-http.js'
 import { routesB } from '../commercial/routes-b.js'
 import { attention } from '../commercial/attention.js'
@@ -23,45 +20,22 @@ import { processCancellations } from '../commercial/cancellation.js'
 import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from '../commercial/notice-timings.js'
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const suite = url ? describe : describe.skip
 const DAY = 86_400_000
 
 suite('a customer deletes its own workspace in two steps and the withdrawal window (owner decisions B8/O6 and 2026-11-13)', () => {
   const pool = new Pool({ connectionString: url, max: 8 })
-  const api = client(pool)
-  const reason = 'Tenant deletion acceptance'
   const placed = new Date('2026-11-12T09:00:00Z')
     const adapter = new SimulatorAdapter()
   const origin = fixedReturnOrigin('https://liwan.test')
   const config = { installationId: 'del-vendor', key: 'vendor-test-key-'.repeat(4), customerCommercialIssuer: 'del-customer', customerCommercialServiceKey: 'customer-test-key-'.repeat(4), inventoryPath: '', repositoryRoot: '', python: 'python3', stateDir: '' }
   const secret = 'deletion-secret-'.repeat(3)
-  let plan: any, bundle: any
+  let desk: DealDesk
 
-  beforeAll(async () => {
-    const { version } = await setup(pool)
-    const release = (await api('POST', '/catalog/releases', { catalog_version: version, reason })).body
-    const app = release.applications.find((a: any) => a.features.some((f: any) => f.key === 'projects.max_projects'))
-    const b = await api('POST', '/bundles', { name: `Deletion bundle ${randomUUID()}`, description: 'Test', audience: { kind: 'public' },
-      catalog_release_id: release.id, selections: [{ app_id: app.id, feature_keys: ['pmo.enabled'] }], domain_limits: { 'projects.max_projects': 10 },
-      prices: [{ cadence: monthly, amount: money(19900) }] })
-    const bv = await api('POST', `/bundles/${b.body.id}/validate`, { edit_revision: 1, reason })
-    bundle = (await api('POST', `/bundles/${b.body.id}/publish`, { edit_revision: bv.body.edit_revision, reason })).body
-    const p = await api('POST', '/plans', { name: `Deletion ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(0) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [bundle.id],
-      included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
-      user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: POLICY, trial_days: 14 })
-    expect(p.status, JSON.stringify(p.body)).toBe(201)
-    const pv = await api('POST', `/plans/${p.body.id}/validate`, { edit_revision: 1, reason })
-    plan = (await api('POST', `/plans/${p.body.id}/publish`, { edit_revision: pv.body.edit_revision, reason })).body
-  })
+  beforeAll(async () => { desk = await dealDesk(pool) })
   beforeEach(async () => { await pool.query('TRUNCATE commercial_outbox'); await pool.query('TRUNCATE tenant_deletion_steps, tenant_deletion_requests') })
   afterAll(async () => { await pool.end() })
 
-  const request = () => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [bundle.id], cadence: monthly,
-    requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 20480 })
   const mails: { to: string; subject: string; text: string }[] = []
   const mail = { send: async (m: any) => { mails.push(m); return { accepted: true, provider_message_id: 'p' } } }
   const mailsTo = (f: { customer: string }) => mails.filter(m => m.to === `${f.customer}@example.test`)
@@ -81,9 +55,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
   /** A customer who bought the paid configuration outright: paid and delivered, renewing on `renewal_at`. */
   async function paidCustomer(name = `Paid ${randomUUID().slice(0, 8)}`) {
     const f = await tenantFor(name)
-    const quote = await createQuoteForCustomer(pool, { customer_id: f.customer, request: request() }, placed)
-    const input = { quote_id: quote.id, expected_subscription_revision: quote.expected_subscription_revision, idempotency_key: randomUUID() }
-    const { order } = await transaction(pool, tx => acceptQuoteOn(tx, input, digestOf(input), quote, f.principal, placed))
+    const { order } = await desk.sell(f.customer, { apps: ['projects'], recurring_minor: 19900, storage_mb: 20480 }, { now: placed })
     const attempt = await createPaymentAttempt(pool, { order_id: order.id, customer_id: f.customer, adapter, returnOrigin: origin })
     adapter.settle(attempt.provider_ref, 'succeeded')
     await handleProviderEvent(pool, { provider: 'simulator', rawBody: adapter.webhookBody(attempt.provider_ref), headers: {}, adapter })

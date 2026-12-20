@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { setup, client, money, monthly, seedPaymentMethod, setBillingRules, url } from './commercial-helpers.js'
-import { acceptQuote } from '../commercial/quote-orders.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { seedPaymentMethod, setBillingRules, url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
+import { putGuidePrices } from '../commercial/guide-prices.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { generateRenewals, applyDunning, endDunning, trialEndsAt } from '../commercial/renewals.js'
 import { suspendSubscription } from '../commercial/suspension.js'
@@ -17,7 +17,7 @@ import { PaymentError } from '../commercial/payment-adapter.js'
 import { disableAutoRenew, disableAutoRenewIfForbidden } from '../commercial/auto-renew.js'
 import { removePaymentMethod } from '../commercial/payment-method-removal.js'
 import { attention } from '../commercial/attention.js'
-import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { CommercialHttpError } from '../commercial/http-error.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { claimBankTransfer } from '../commercial/bank-transfer.js'
 import { uploadReceipt } from '../commercial/receipts.js'
@@ -25,22 +25,11 @@ import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-revi
 
 const suite=url?describe:describe.skip
 suite('live PostgreSQL pinned subscription renewals',()=>{
-  const pool=new Pool({connectionString:url,max:8}),api=client(pool)
-  const vendor:any={actor_id:'7',kind:'vendor',customer_id:null,tenant_id:null,capabilities:['vendor.subscriptions.manage']}
+  const pool=new Pool({connectionString:url,max:8})
   const now=new Date('2026-10-02T08:00:00Z')
-  let suspend:any,keep:any,noRenew:any,tiny:any
-  async function plan(price=10000){
-    const c=await api('POST','/plans',{name:`Renewal ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(price)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0})
-    expect(c.status).toBe(201)
-    const v=await api('POST',`/plans/${c.body.id}/validate`,{edit_revision:1,reason:'Renewal acceptance'})
-    const p=await api('POST',`/plans/${c.body.id}/publish`,{edit_revision:v.body.edit_revision,reason:'Renewal acceptance'})
-    expect(p.status).toBe(200);return p.body
-  }
-  beforeAll(async()=>{
-    const {version}=await setup(pool)
-    await api('POST','/catalog/releases',{catalog_version:version,reason:'Renewal acceptance'})
-    suspend=await plan();keep=await plan();noRenew=await plan();tiny=await plan(50)
-  })
+  const suspend={minor:10000},keep={minor:10000},noRenew={minor:10000},tiny={minor:50}
+  let desk:DealDesk
+  beforeAll(async()=>{desk=await dealDesk(pool)})
   beforeEach(async()=>{await pool.query('TRUNCATE customers CASCADE');await pool.query('TRUNCATE commercial_outbox')})
   afterAll(async()=>{await pool.end()})
   /** `keep` goes with settings that never stop an account by themselves, `noRenew` with settings that keep no card. */
@@ -48,23 +37,16 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
   async function subscription(p=suspend){
     await rules(p)
     const customer=randomUUID();await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)',[customer,'Renewal customer','Manager','renewals@example.test'])
-    const quote=await createQuoteForCustomer(pool,{customer_id:customer,request:{kind:'new',plan_revision_id:p.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:0,requested_users:1,requested_storage_mb:0}})
-    const {order}=await acceptQuote(pool,{quote_id:quote.id,expected_subscription_revision:0,idempotency_key:randomUUID()},vendor)
+    const {order}=await desk.sell(customer,{recurring_minor:p.minor})
     await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1",[order.id])
     await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1",[order.id])
     await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at='2026-10-01',revision=revision+1 WHERE id=$1",[order.subscription_id])
     return {customer,id:order.subscription_id}
   }
   const args=()=>({now,returnOrigin: fixedReturnOrigin('https://liwan.test')})
-  it('invoices once across repeated and concurrent generation, uses pinned price despite newer revision',async()=>{
+  it('invoices once across repeated and concurrent generation, uses the agreed price whatever the guide price became',async()=>{
     const s=await subscription()
-    // Publish a new revision in the SAME plan family without changing the applied revision.
-    const revised=await api('POST',`/plans/${suspend.id}/revisions`,{edit_revision:suspend.edit_revision,reason:'New higher pricing'})
-    expect(revised.status).toBe(201)
-    const edited=await api('PATCH',`/plans/${revised.body.id}`,{edit_revision:revised.body.edit_revision,name:revised.body.name,audience:revised.body.audience,term_months:12,currency:'SAR',platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:revised.body.policy_revision_id,trial_days:0,reason:'New higher pricing',prices:[{cadence:monthly,amount:money(90000)}]})
-    expect(edited.status).toBe(200)
-    const valid=await api('POST',`/plans/${revised.body.id}/validate`,{edit_revision:edited.body.edit_revision,reason:'New higher pricing'})
-    suspend=(await api('POST',`/plans/${revised.body.id}/publish`,{edit_revision:valid.body.edit_revision,reason:'New higher pricing'})).body
+    await putGuidePrices(pool,{items:[{item:'app:crm',unit:'month',guide_minor:90000,floor_minor:90000,currency:'SAR',exponent:2,included:0}],reason:'New higher pricing'},'account:7')
     await Promise.all([generateRenewals(pool,args()),generateRenewals(pool,args())]);await generateRenewals(pool,args())
     const rows=(await pool.query('SELECT i.total_minor,o.target_revision_id,s.applied_revision_id FROM renewals r JOIN invoices i ON i.id=r.invoice_id JOIN orders o ON o.id=r.order_id JOIN subscriptions s ON s.id=r.subscription_id WHERE r.subscription_id=$1',[s.id])).rows
     expect(rows).toHaveLength(1);expect(rows[0].total_minor).toBe('10000');expect(rows[0].target_revision_id).toBe(rows[0].applied_revision_id)
@@ -644,6 +626,23 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
         expect(attempts.length).toBeLessThanOrEqual(1)
         expect(f.charge.mock.calls.length).toBeLessThanOrEqual(1)
       }
+    })
+  })
+  describe('an agreement that costs nothing',()=>{
+    it('activates without payment and issues no invoice',async()=>{
+      const customer=await desk.customer(),{order}=await desk.sell(customer.id,{recurring_minor:0})
+      expect(order).toMatchObject({payment_state:'not_required',fulfillment_state:'queued',due_now:{minor:0}})
+      expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE order_id=$1',[order.id])).rows[0].n).toBe(0)
+    })
+    it('renews with no invoice and never becomes past_due or suspended',async()=>{
+      const s=await subscription({minor:0})
+      const generated=await generateRenewals(pool,{...args(),subscription_id:s.id})
+      expect(generated).toHaveLength(1)
+      expect(generated[0]!.payment_state).toBe('not_required')
+      expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE subscription_id=$1',[s.id])).rows[0].n).toBe(0)
+      const dunning=await applyDunning(pool,{now:new Date('2027-01-01T08:00:00Z')})
+      expect(dunning.find((row:any)=>row.subscription_id===s.id)).toBeUndefined()
+      expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[s.id])).rows[0].state).toBe('active')
     })
   })
 })

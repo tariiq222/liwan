@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { daysBetween, riyadhDate, type Principal } from '@liwan/commercial-contracts'
-import { client, money, monthly, setup, url } from './commercial-helpers.js'
-import { extendTrial, startTrial } from '../commercial/trial.js'
+import { daysBetween, riyadhDate, type Agreement, type AgreementTerms } from '@liwan/commercial-contracts'
+import { url } from './commercial-helpers.js'
+import { dealDesk, type DealDesk } from './helpers/agreements.js'
+import { approveAgreement, issueAgreement } from '../commercial/agreements.js'
+import { extendTrial } from '../commercial/trial.js'
 import { routesB } from '../commercial/routes-b.js'
-import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { expireTrials } from '../commercial/trial-expiry.js'
 import { generateRenewals } from '../commercial/renewals.js'
@@ -15,12 +16,11 @@ import { fixedReturnOrigin } from '../commercial/return-origin.js'
 const suite = url ? describe : describe.skip
 suite('commercial trial', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
-  const api = client(pool)
-  const reason = 'Trial acceptance'
-  let plan: any, principal: Principal, tenant: string, customer: string
+  let desk: DealDesk, customer: string
   const now = new Date('2026-10-25T09:00:00Z')
-  const request = () => ({ kind: 'new' as const, plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly,
-    requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 5120 })
+  /** A 14-day trial of 300.00 a month. */
+  const TRIAL_DAYS = 14, trial: Partial<AgreementTerms> = { recurring_minor: 30000, trial_days: TRIAL_DAYS }
+  const start = (id: string, at = now) => desk.sell(id, trial, { now: at })
   const owned = new Set<string>() // customers this file created: the only rows it may write to, other files share the database
   async function newCustomer() {
     customer = randomUUID()
@@ -30,28 +30,15 @@ suite('commercial trial', () => {
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Trial customer', ownTenant, `${customer}@example.test`])
     const slug = `t${ownTenant.replaceAll('-', '')}`
     await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [ownTenant, slug, `${slug}.trial.test`, `liwan_scratch_${slug.slice(1)}`])
-    return { id: customer, principal: { ...principal, customer_id: customer, tenant_id: ownTenant } as Principal }
+    return { id: customer }
   }
-  beforeAll(async () => {
-    const { version } = await setup(pool)
-    await api('POST', '/catalog/releases', { catalog_version: version, reason })
-    const created = await api('POST', '/plans', { name: `Trial ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-      prices: [{ cadence: monthly, amount: money(30000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
-      included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-      included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 14 })
-    const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
-    plan = (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
-    tenant = randomUUID()
-    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Trial','saas','dedicated_managed',$2,true)", [tenant, `trial-${tenant}`])
-    principal = { actor_id: '7', kind: 'customer', customer_id: '', tenant_id: tenant, capabilities: ['subscription.manage'] } as Principal
-  })
+  beforeAll(async () => { desk = await dealDesk(pool) })
   afterAll(async () => { await pool.end() })
 
   it('creates a zero-due order and sets trialing with trial_ends_at', async () => {
     const c = await newCustomer()
     const customerId = c.id
-    const result = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    const result = await start(c.id)
     expect(result.order.due_now.minor).toBe(0)
     expect(result.order.payment_state).toBe('not_required')
     expect(result.order.fulfillment_state).toBe('queued')
@@ -60,36 +47,27 @@ suite('commercial trial', () => {
     expect(daysBetween(riyadhDate(now), riyadhDate(new Date(sub.trial_ends_at!)))).toBe(14)
     expect((await pool.query('SELECT count(*)::int AS n FROM invoices WHERE customer_id=$1', [customerId])).rows[0].n).toBe(0)
   })
-  it('records the trial once per customer', async () => {
-    const c = await newCustomer()
-    const first = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
-    const resent = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
-    expect(resent).toMatchObject({ replay: true, order: { id: first.order.id } })
-    await expect(startTrial(pool, { customer_id: c.id, request: { ...request(), requested_users: 4 }, principal: c.principal, now }))
-      .rejects.toMatchObject({ code: 'trial_already_used' })
-  })
   it('starts a trial for a customer whose subscription row has moved past revision 0 without applying anything', async () => {
     const c = await newCustomer()
     await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id,revision) SELECT $1,id,tenant_id,2 FROM customers WHERE id=$2', [randomUUID(), c.id])
-    const result = await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    const result = await start(c.id)
     expect(result.order.fulfillment_state).toBe('queued')
-    expect(result.subscription).toMatchObject({ state: 'trialing' })
+    expect((await getSubscription(pool, c.id)).state).toBe('trialing')
   })
-  it('refuses a trial for a customer with no administrator the fulfilment can reach, and does not use up the trial', async () => {
+  it('refuses a trial for a customer with no administrator the fulfilment can reach, and starts nothing', async () => {
     const lone = randomUUID()
     owned.add(lone)
     await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [lone, 'No administrator'])
-    await expect(startTrial(pool, { customer_id: lone, request: request(), principal: { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] } as unknown as Principal, now })).rejects.toMatchObject({ status: 409, code: 'admin_login_required' })
+    await expect(start(lone)).rejects.toMatchObject({ status: 422, code: 'admin_login_required' })
+    expect((await pool.query('SELECT 1 FROM orders WHERE customer_id=$1', [lone])).rowCount).toBe(0)
   })
-  it('replays a resent customer start after the trial order was fulfilled', async () => {
-    const c = await newCustomer()
-    // The customer page sends the revision it saw (0); the start itself moves the subscription past it.
-    const body = { ...request(), expected_subscription_revision: 0 }
-    const first = await startTrial(pool, { customer_id: c.id, request: body, principal: c.principal, now })
-    await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
-    await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [c.id])
-    const resent = await startTrial(pool, { customer_id: c.id, request: body, principal: c.principal, now })
-    expect(resent).toMatchObject({ replay: true, order: { id: first.order.id }, subscription: { state: 'trialing' } })
+  it('replays a resent start after the trial order was fulfilled', async () => {
+    const c = await newCustomer(), key = randomUUID()
+    const first = await desk.sell(c.id, trial, { now, key })
+    await desk.settle(first.order.id)
+    const resent = await issueAgreement(pool, first.agreement.id, { edit_revision: first.agreement.edit_revision, idempotency_key: key }, desk.sales, now)
+    expect(resent).toMatchObject({ replay: true, order: { id: first.order.id } })
+    expect((await getSubscription(pool, c.id)).state).toBe('trialing')
     expect((await pool.query('SELECT 1 FROM orders WHERE customer_id=$1', [c.id])).rowCount).toBe(1)
   })
   // The notice sender scans every trialing subscription and has no filter: park this file's earlier trials so only
@@ -99,8 +77,7 @@ suite('commercial trial', () => {
   }
   async function trialAt(at: Date, daysLeft: number) {
     const c = await newCustomer()
-    const start = new Date(at.getTime() - (plan.trial_days - daysLeft) * 86_400_000)
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now: start })
+    await start(c.id, new Date(at.getTime() - (TRIAL_DAYS - daysLeft) * 86_400_000))
     // Fulfillment is exercised by its own suite; here the trial is applied so expiry and renewals can see it.
     await pool.query('UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1', [c.id])
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE subscription_id=(SELECT id FROM subscriptions WHERE customer_id=$1)", [c.id])
@@ -268,14 +245,14 @@ suite('commercial trial', () => {
   })
   it('extends a trial whose workspace is still on its way', async () => {
     const c = await newCustomer()
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    await start(c.id)
     const sub = (await pool.query('SELECT id FROM subscriptions WHERE customer_id=$1', [c.id])).rows[0]
     const extended = await extendTrial(pool, { subscription_id: sub.id, days: 3, reason: 'pending', actor: 'vendor', now })
     expect(daysBetween(riyadhDate(now), riyadhDate(extended.trial_ends_at))).toBe(17)
   })
   it('does not grant a trial for an application the customer did not choose', async () => {
     const c = await newCustomer()
-    await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
+    await start(c.id)
     const sub = await getSubscription(pool, c.id)
     expect(sub.applied).toBeNull()
     const snapshot = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE subscription_id=$1', [sub.id])).rows[0].snapshot
@@ -287,33 +264,38 @@ suite('commercial trial', () => {
       await pool.query('INSERT INTO customers(id,name,admin_login) VALUES($1,$2,$3)', [id, 'Tenantless customer', `${id}@example.test`])
       return id
     }
-    const startAs = (id: string, capabilities: string[], body: Record<string, unknown> = request()) => routesB(pool,
-      { method: 'POST', pathname: `/v1/commercial/customers/${id}/trial`, raw: JSON.stringify(body), issuer: 'trial-test', actor: 1, capabilities: capabilities as any, stepUpFresh: true },
-      new URL(`http://localhost/v1/commercial/customers/${id}/trial`))
+    /** Sales drafts and issues the trial over the console's routes; the owner approves it in between when its price asks for it. */
+    async function startAs(id: string, capabilities: string[], over: Partial<AgreementTerms> = {}) {
+      const send = async (path: string, body: unknown) => (await routesB(pool, { method: 'POST', pathname: `/v1/commercial${path}`, raw: JSON.stringify(body), issuer: 'trial-test', actor: desk.seller, capabilities: capabilities as any, stepUpFresh: true },
+        new URL(`http://localhost/v1/commercial${path}`)))!
+      const draft = (await send('/agreements', { customer_id: id, terms: desk.terms({ ...trial, ...over }) })).data as Agreement, { edit_revision } = draft
+      if (draft.needs_approval) await approveAgreement(pool, draft.id, { edit_revision, digest: draft.digest, reason: 'Trial acceptance' }, { account: desk.seller, principal: desk.sales })
+      const answer = { edit_revision, idempotency_key: randomUUID() }
+      return { first: await send(`/agreements/${draft.id}/issue`, answer), resend: () => send(`/agreements/${draft.id}/issue`, answer) }
+    }
     afterEach(() => { vi.unstubAllEnvs() })
     it('starts a trial with a zero-due order queued for fulfilment', async () => {
       const id = await tenantless()
-      const response = await startAs(id, ['vendor.subscriptions.manage', 'vendor.tenants.manage'])
-      expect(response!.status).toBe(201)
+      const { first: response } = await startAs(id, ['vendor.subscriptions.manage', 'vendor.tenants.manage'])
+      expect(response.status).toBe(201)
       const sub = await getSubscription(pool, id)
       expect(sub.state).toBe('trialing')
       expect(sub.trial_ends_at).toBeTruthy()
       const order = (await pool.query('SELECT payment_state,fulfillment_state,due_now_minor FROM orders WHERE customer_id=$1', [id])).rows[0]
       expect(order).toMatchObject({ payment_state: 'not_required', fulfillment_state: 'queued' })
       expect(Number(order.due_now_minor)).toBe(0)
-      expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [response!.data.order.id])).rowCount).toBe(1)
-      expect((await pool.query("SELECT actor FROM audit_events WHERE action='trial.started' AND subject=$1", [id])).rows).toEqual([{ actor: 'account:1' }])
+      expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [(response.data as any).order.id])).rowCount).toBe(1)
+      expect((await pool.query("SELECT actor FROM audit_events WHERE action='trial.started' AND subject=$1", [id])).rows).toEqual([{ actor: `account:${desk.seller}` }])
     })
-    it('replays a resent start and refuses a different second trial', async () => {
+    it('replays a resent start and refuses a second trial beside it', async () => {
       const id = await tenantless()
       const caps = ['vendor.subscriptions.manage', 'vendor.tenants.manage']
-      const first = await startAs(id, caps)
-      const resent = await startAs(id, caps)
-      expect(resent!.status).toBe(200)
-      expect(resent!.data.order.id).toBe(first!.data.order.id)
-      expect(resent!.data.subscription.state).toBe('trialing')
+      const { first, resend } = await startAs(id, caps), resent = await resend()
+      expect(resent.status).toBe(200)
+      expect((resent.data as any).order.id).toBe((first.data as any).order.id)
+      expect((await getSubscription(pool, id)).state).toBe('trialing')
       expect((await pool.query('SELECT 1 FROM orders WHERE customer_id=$1', [id])).rowCount).toBe(1)
-      await expect(startAs(id, caps, { ...request(), requested_users: 4 })).rejects.toMatchObject({ code: 'trial_already_used' })
+      await expect(startAs(id, caps, { users: 4 })).rejects.toMatchObject({ code: 'agreement_open' })
     })
     it('requires the subscription capability, and the tenant capability while the customer has no tenant', async () => {
       const id = await tenantless()
@@ -324,56 +306,43 @@ suite('commercial trial', () => {
     it('answers 404 for an unknown customer', async () => {
       await expect(startAs(randomUUID(), ['vendor.subscriptions.manage', 'vendor.tenants.manage'])).rejects.toMatchObject({ status: 404 })
     })
-    async function paidFirstOrder(id: string, mode: string | undefined) {
-      const quote = await createQuoteForCustomer(pool, { customer_id: id, request: request() })
-      if (mode) vi.stubEnv('LIWAN_TENANCY_MODE', mode)
-      return routesB(pool, { method: 'POST', pathname: '/v1/commercial/orders', raw: JSON.stringify({ quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }),
-        issuer: 'trial-test', actor: 1, capabilities: ['vendor.subscriptions.manage', 'vendor.tenants.manage'], stepUpFresh: true }, new URL('http://localhost/v1/commercial/orders'))
+    async function paidFirstOrder(id: string, mode: string) {
+      vi.stubEnv('LIWAN_TENANCY_MODE', mode)
+      return (await startAs(id, ['vendor.subscriptions.manage', 'vendor.tenants.manage'], { trial_days: 0 })).first as { status: number; data: any }
     }
     it('accepts a paid first order in shared mode (release 1) and leaves the tenant decision to fulfilment', async () => {
       // Owner decision 2026-11-06: a vendor-added customer starts paid. Issue #143's invariant is kept in fulfilment:
       // a customer with no tenant never has its order applied, so a payment can never be stranded.
       const id = await tenantless()
       const response = await paidFirstOrder(id, 'shared')
-      expect(response!.status).toBe(201)
-      expect(response!.data.order.payment_state).toBe('awaiting_payment')
+      expect(response.status).toBe(201)
+      expect(response.data.order.payment_state).toBe('awaiting_payment')
     })
     it('allows the same paid first order in dedicated mode', async () => {
       const response = await paidFirstOrder(await tenantless(), 'dedicated')
-      expect(response!.status).toBe(201)
-      expect(response!.data.order.due_now.minor).toBeGreaterThan(0)
+      expect(response.status).toBe(201)
+      expect(response.data.order.due_now.minor).toBeGreaterThan(0)
     })
     it('allows a paid order in shared mode once the customer has an enabled tenant binding', async () => {
       const c = await newCustomer()
       const response = await paidFirstOrder(c.id, 'shared')
-      expect(response!.status).toBe(201)
+      expect(response.status).toBe(201)
     })
     it('does not treat a paid change of an applied subscription as a first order', async () => {
       // An applied subscription whose tenant has no enabled binding (e.g. during a restore) is not a first order.
       const c = await newCustomer()
       await pool.query('UPDATE shared_registry_bindings SET enabled=false,registry_revision=registry_revision+1 WHERE control_tenant_id=(SELECT tenant_id FROM customers WHERE id=$1)', [c.id])
-      await startTrial(pool, { customer_id: c.id, request: request(), principal: c.principal, now })
-      await pool.query("UPDATE subscriptions SET state='active',trial_ends_at=NULL,applied_revision_id=target_revision_id,target_revision_id=NULL,revision=revision+1 WHERE customer_id=$1", [c.id])
-      await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [c.id])
-      const draft = await api('POST', '/plans', { name: `Bigger ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
-        prices: [{ cadence: monthly, amount: money(90000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
-        included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
-        included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-        policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
-      const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason })
-      const bigger = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
-      const sub = await getSubscription(pool, c.id)
-      const quote = await createQuoteForCustomer(pool, { customer_id: c.id, request: { ...request(), kind: 'change', plan_revision_id: bigger.id, subscription_id: sub.id } }, now)
-      expect(quote.due_now.minor).toBeGreaterThan(0)
+      await desk.settle((await start(c.id)).order.id)
+      await pool.query("UPDATE subscriptions SET state='active',trial_ends_at=NULL,revision=revision+1 WHERE customer_id=$1", [c.id])
       vi.stubEnv('LIWAN_TENANCY_MODE', 'shared')
-      const attempt = routesB(pool, { method: 'POST', pathname: '/v1/commercial/orders', raw: JSON.stringify({ quote_id: quote.id, expected_subscription_revision: sub.revision, idempotency_key: randomUUID() }),
-        issuer: 'trial-test', actor: 1, capabilities: ['vendor.subscriptions.manage', 'vendor.tenants.manage'], stepUpFresh: true }, new URL('http://localhost/v1/commercial/orders'))
-      await expect(attempt.then(() => 'accepted', (e: { code?: string }) => e.code)).resolves.not.toBe('tenant_required')
+      const { order } = await desk.sell(c.id, { recurring_minor: 90000 }, { now })
+      expect(order).toMatchObject({ kind: 'change', payment_state: 'awaiting_payment' })
+      expect(order.due_now.minor).toBeGreaterThan(0)
     })
     it('allows the zero-due trial order in shared mode', async () => {
       vi.stubEnv('LIWAN_TENANCY_MODE', 'shared')
-      const response = await startAs(await tenantless(), ['vendor.subscriptions.manage', 'vendor.tenants.manage'])
-      expect(response!.status).toBe(201)
+      const { first: response } = await startAs(await tenantless(), ['vendor.subscriptions.manage', 'vendor.tenants.manage'])
+      expect(response.status).toBe(201)
     })
   })
 })
