@@ -85,18 +85,24 @@ CRM_SETTINGS = (
         ('«own» يجعل كل موظف مبيعات يرى فرصه فقط، و«all» يجعل الجميع يرون كل الفرص.',
          '"own" shows each salesperson only their own opportunities; "all" shows everyone every opportunity.'),
         options=list(VISIBILITIES),
+        option_labels={'own': {'ar': 'فرصه فقط', 'en': 'Own only'}, 'all': {'ar': 'الجميع', 'en': 'Everyone'}},
     ),
     _setting(
         'followup_attempts', 'integer', ('محاولات المتابعة', 'Follow-up attempts'),
         ('عدد مرات محاولة التواصل مع العميل قبل اتخاذ إجراء ما بعد المحاولات.',
          'How many times the customer is contacted before the after-attempts action applies.'),
         min=RANGES['followup_attempts'][0], max=RANGES['followup_attempts'][1],
+        display={'zero': {'ar': 'بلا متابعة تلقائية', 'en': 'no automatic follow-up'}},
     ),
     _setting(
         'after_attempts', 'selection', ('بعد استنفاد المحاولات', 'After the attempts run out'),
         ('«lost» يغلق الفرصة كخاسرة، و«manager» يحيلها إلى المدير ليقرر.',
          '"lost" closes the opportunity as lost; "manager" hands it to the manager to decide.'),
         options=list(AFTER_ATTEMPTS),
+        option_labels={
+            'lost': {'ar': 'إغلاقها خاسرة', 'en': 'Close it as lost'},
+            'manager': {'ar': 'تسليمها للمدير', 'en': 'Hand it to the manager'},
+        },
     ),
     _setting(
         'discount_allowed', 'boolean', ('السماح بالخصم', 'Allow discounts'),

@@ -22,3 +22,11 @@ class TestCrmAiAgent(AiAgentCase):
         before, after = registry._liwan_ai_apply(item, registry._liwan_ai_check_value(item, 5))
         self.assertEqual((before, after), (2, 5))
         self.assertEqual(self.env['liwan.crm.settings']._liwan_effective()['followup_attempts'], 5)
+
+    def test_each_selection_policy_names_every_option_in_both_languages(self):
+        settings = self.env['liwan.ai.setting.registry']._liwan_ai_setting_map()
+        selections = {key: item for key, item in settings.items() if key.startswith('crm.') and item['type'] == 'selection'}
+        self.assertEqual(set(selections), {'crm.visibility', 'crm.after_attempts'})
+        for key, item in selections.items():
+            self.assertEqual(set(item['option_labels']), set(item['options']), key)
+            self.assertTrue(all(label['ar'] and label['en'] for label in item['option_labels'].values()), key)

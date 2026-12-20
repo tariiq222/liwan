@@ -8,7 +8,7 @@ let odoo: http.Server, service: http.Server, deadService: http.Server, app: http
 let odooUrl: string, serviceUrl: string, url: string
 let odooCalls: { method: string; url: string; cookie?: string; authorization?: string; body?: string; company?: string }[] = []
 let serviceCalls: { method: string; url: string; headers: http.IncomingHttpHeaders; body: string; at: number }[] = []
-let scenario: 'read' | 'draft' | 'limit' | 'unknown' | 'draft_as_read' | 'write_light' | 'bogus_draft' | 'draft_wrong_kind' | 'abort' | 'read_slow_done' | 'error_only' | 'usage' | 'usage_cut' | 'usage_gone' | 'wrong_run' | 'malformed_usage' | 'echo' = 'read'
+let scenario: 'read' | 'draft' | 'limit' | 'unknown' | 'draft_as_read' | 'write_request' | 'write_light' | 'bogus_draft' | 'draft_wrong_kind' | 'abort' | 'read_slow_done' | 'error_only' | 'usage' | 'usage_cut' | 'usage_gone' | 'wrong_run' | 'malformed_usage' | 'echo' = 'read'
 let pending: Record<string, unknown> | null = null
 let odooToolsStatus = 200
 let deadServiceUrl = ''
@@ -45,6 +45,8 @@ let usageInvalid: string[] = []
 let companyAuthorizeStatus = 200
 let conversationModes: Record<string, string> = {}
 let taskName = 'تقرير'
+let previewMode: 'ok' | 'refused' | 'destroy' = 'ok'
+let draftInput: Record<string, unknown> = { name: 'بوابة' } // what the fake service's draft request carries
 
 const TOOLS = {
   items: [
@@ -97,6 +99,12 @@ beforeAll(async () => {
     const modeMatch = req.url?.match(/^\/api\/v1\/ai\/conversations\/([^/]+)\/mode$/)
     if (modeMatch) return res.end(JSON.stringify({ mode: conversationModes[decodeURIComponent(modeMatch[1]!)] ?? null }))
     if (req.url?.split('?')[0] === '/api/v1/ai/tools') { res.statusCode = odooToolsStatus; return res.end(JSON.stringify(odooToolsStatus === 200 ? { ...TOOLS, limits: { ...TOOLS.limits, policy: { ...TOOLS.limits.policy, provider_mode: policyProviderMode, read_only: policyReadOnly } } } : { code: 'feature_not_included', message: 'limit', details: { reason: 'limit', limit_key: 'ai.messages.monthly' } })) }
+    if (req.url === '/api/v1/ai/tools/preview') {
+      if (previewMode === 'destroy') return req.socket.destroy()
+      if (previewMode === 'refused') { res.statusCode = 404; return res.end(JSON.stringify({ code: 'not_found', message: 'no preview' })) }
+      const asked = JSON.parse(body) as { tool: string; input: unknown }
+      return res.end(JSON.stringify({ summary: { ar: `سأعالج ${asked.tool}: ${JSON.stringify(asked.input)}`, en: `I will handle ${asked.tool}` } }))
+    }
     if (req.url === '/api/v1/ai/audit') {
       if (auditFailKind && JSON.parse(body).kind === auditFailKind) { res.statusCode = 500; return res.end(JSON.stringify({ code: 'boom', message: 'secret detail from odoo' })) }
       // The approval payload is verified against a real record, as Odoo does (issue #556): only id 42 exists.
@@ -192,13 +200,13 @@ beforeAll(async () => {
       if (scenario === 'read_slow_done') {
         res.writeHead(200, { 'content-type': 'text/event-stream' })
         res.write(`event: run\ndata: {"run_id":"${runId}"}\n\n`)
-        res.write('event: tool_request\ndata: {"call_id":"c_1","tool":"pmo.list_my_tasks","kind":"read","input":{},"summary_ar":"س","summary_en":"s"}\n\n')
+        res.write('event: tool_request\ndata: {"call_id":"c_1","tool":"pmo.list_my_tasks","kind":"read","input":{}}\n\n')
         setTimeout(() => { doneSentAt = Date.now(); res.write('event: done\ndata: {"status":"waiting_tool"}\n\n'); res.end() }, 300)
         return
       }
       if (scenario === 'usage') {
         return sse(res, [['run', { run_id: runId }], ...MODEL_PLAN_RETRIED, ...MODEL_PLAN_OK,
-          ['tool_request', { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'سأقرأ', summary_en: 'read' }], ['done', { status: 'waiting_tool' }]])
+          ['tool_request', { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }], ['done', { status: 'waiting_tool' }]])
       }
       if (scenario === 'usage_cut') return sse(res, [['run', { run_id: runId }], modelCall(CALL_A)]) // the stream ends with no usage and no done
       if (scenario === 'usage_gone') {
@@ -219,12 +227,13 @@ beforeAll(async () => {
       if (scenario === 'wrong_run') return sse(res, [['run', { run_id: 'r_other' }], ['done', { status: 'done' }]])
       if (scenario === 'malformed_usage') return sse(res, [['run', { run_id: runId }], ['model_call', { call_id: 'nope' }], ['done', { status: 'done' }]])
       if (scenario === 'error_only') return sse(res, [['run', { run_id: runId }], ['error', { code: 'model_failed', message: 'boom' }]])
-      if (scenario === 'read') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'سأقرأ', summary_en: 'read' }], ['done', { status: 'waiting_tool' }]])
-      if (scenario === 'draft_as_read') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_4', tool: 'pmo.draft_project', kind: 'read', agent: 'pmo', requires_approval: false, input: { name: 'x' }, summary_ar: 'س', summary_en: 's' }], ['done', { status: 'waiting_tool' }]])
-      if (scenario === 'bogus_draft') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_7', tool: 'pmo.draft_nothing', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'x' }, summary_ar: 'س', summary_en: 's' }], ['done', { status: 'waiting_user' }]])
-      if (scenario === 'draft_wrong_kind') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_8', tool: 'pmo.list_my_tasks', kind: 'write_light', agent: 'pmo', requires_approval: true, input: {}, summary_ar: 'س', summary_en: 's' }], ['done', { status: 'waiting_user' }]])
-      if (scenario === 'unknown') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_9', tool: 'pmo.delete_all', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'س', summary_en: 's' }], ['done', { status: 'waiting_tool' }]])
-      return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_2', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' }, summary_ar: 'س', summary_en: 's' }], ['done', { status: 'waiting_user' }]])
+      if (scenario === 'read') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }], ['done', { status: 'waiting_tool' }]])
+      if (scenario === 'draft_as_read') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_4', tool: 'pmo.draft_project', kind: 'read', agent: 'pmo', requires_approval: false, input: { name: 'x' } }], ['done', { status: 'waiting_tool' }]])
+      if (scenario === 'write_request') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' } }], ['done', { status: 'waiting_user' }]])
+      if (scenario === 'bogus_draft') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_7', tool: 'pmo.draft_nothing', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'x' } }], ['done', { status: 'waiting_user' }]])
+      if (scenario === 'draft_wrong_kind') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_8', tool: 'pmo.list_my_tasks', kind: 'write_light', agent: 'pmo', requires_approval: true, input: {} }], ['done', { status: 'waiting_user' }]])
+      if (scenario === 'unknown') return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_9', tool: 'pmo.delete_all', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }], ['done', { status: 'waiting_tool' }]])
+      return sse(res, [['run', { run_id: runId }], ['tool_request', { call_id: 'c_2', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: draftInput }], ['done', { status: 'waiting_user' }]])
     }
     const resumeUsage = scenario === 'usage' ? [...MODEL_PLAN_OK_2] : []
     return sse(res, [['run', { run_id: runId }], ['token', { text: 'عندك' }], ...resumeUsage, ['answer', { text: 'عندك مهمة', records: [{ type: 'task', id: 5, label: 'تقرير' }] }], ...(scenario === 'usage' ? MODEL_TITLE : []), ['done', { status: 'done' }]])
@@ -281,7 +290,7 @@ beforeAll(async () => {
 afterAll(() => { odoo.close(); service.close(); deadService.close(); app.close() })
 const DRAFT_PENDING = { call_id: 'c_2', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } }
 const WRITE_PENDING = { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' } }
-beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; tokenKey = TOKEN_KEY; companyNoteList = { items: [], total: 0 }; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; runCompany = '1'; runBilling = 'platform'; sessionCompany = 1; switchCompanyOn = null; policyReadOnly = null; policyProviderMode = 'platform'; settingsProviderMode = 'platform'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير'; ME.platform.state = 'active' })
+beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; tokenKey = TOKEN_KEY; companyNoteList = { items: [], total: 0 }; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; runCompany = '1'; runBilling = 'platform'; sessionCompany = 1; switchCompanyOn = null; policyReadOnly = null; policyProviderMode = 'platform'; settingsProviderMode = 'platform'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير'; previewMode = 'ok'; draftInput = { name: 'بوابة' }; ME.platform.state = 'active' })
 
 const post = (path: string, body: unknown, cookie = 'session_id=s1') => fetch(`${url}${path}`, {
   method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: url, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify(body),
@@ -444,7 +453,7 @@ describe('POST /api/ai/runs', () => {
     scenario = 'unknown'
     await events(await post('/api/ai/runs', { message: 'هلا' }))
     expect(odooCalls.some(c => c.url.includes('delete'))).toBe(false)
-    expect(JSON.parse(serviceCalls.find(c => c.url === '/v1/runs/r_1/resume')!.body).result).toEqual({ ok: false, error: { code: 'unknown_tool', message: 'pmo.delete_all is not in the catalog' } })
+    expect(JSON.parse(serviceCalls.find(c => c.url === '/v1/runs/r_1/resume')!.body).result).toEqual({ ok: false, error: { code: 'unknown_tool', message: 'pmo.delete_all is not a read tool of the catalog' } })
   })
 
   it('passes a draft request through and stops at waiting_user', async () => {
@@ -935,6 +944,148 @@ describe('resume and status', () => {
     const response = await fetch(`${url}/api/ai/runs/r_1`, { headers: { cookie: 'session_id=s1' } })
     expect((await response.json()).pending.tool).toBe('pmo.draft_project')
     expect(serviceCalls.at(-1)!.headers['x-liwan-user']).toBe('42')
+  })
+})
+
+describe('the sentence an approval card shows', () => {
+  const previews = () => odooCalls.filter(c => c.url === '/api/v1/ai/tools/preview')
+  const pendingCall = async () => (await (await fetch(`${url}/api/ai/runs/r_1`, { headers: { cookie: 'session_id=s1' } })).json()).pending
+  /** Nothing the browser is told of a call may reach the service: no sentence of either language travels to it. */
+  const serviceHeardNoSentence = () => serviceCalls.every(c => !/summary_(ar|en)|"summary"/.test(c.body))
+
+  it('uses the catalog description for a read and makes no preview call', async () => {
+    const list = await events(await post('/api/ai/runs', { message: 'هلا' }))
+    expect(list[1]![1]).toMatchObject({ call_id: 'c_1', kind: 'read', summary_ar: 'م', summary_en: 'm' })
+    expect(previews()).toEqual([])
+    expect(serviceHeardNoSentence()).toBe(true)
+  })
+
+  it('uses the catalog description for a read the administrator set to approval, with no preview call', async () => {
+    const tool = TOOLS.items[0]!
+    tool.requires_approval = true
+    try {
+      const list = await events(await post('/api/ai/runs', { message: 'هلا' }))
+      expect(list[1]![1]).toMatchObject({ kind: 'read', requires_approval: true, summary_ar: 'م', summary_en: 'm' })
+      expect(previews()).toEqual([])
+    } finally {
+      tool.requires_approval = false
+    }
+  })
+
+  it('tells the browser a read finished without any sentence', async () => {
+    const list = await events(await post('/api/ai/runs', { message: 'هلا' }))
+    expect(list.find(([name]) => name === 'tool_result')![1]).toEqual({ call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: true })
+  })
+
+  it('asks Odoo to describe a write with the input it would run, and shows the browser what Odoo answered', async () => {
+    scenario = 'write_request'
+    const list = await events(await post('/api/ai/runs', { message: 'انقل المهمة' }))
+    expect(list.map(([n]) => n)).toEqual(['run', 'tool_request', 'done'])
+    expect(previews().map(c => [c.method, c.cookie, JSON.parse(c.body!)])).toEqual([['POST', 'session_id=s1', { tool: 'pmo.update_task_state', input: { task_id: 7, state: 'done' } }]])
+    expect(list[1]![1]).toMatchObject({ kind: 'write_light', summary_ar: 'سأعالج pmo.update_task_state: {"task_id":7,"state":"done"}', summary_en: 'I will handle pmo.update_task_state' })
+    expect(serviceHeardNoSentence()).toBe(true)
+  })
+
+  it('sends the real values the model only knew as tokens, and the conversation\'s own mode', async () => {
+    const { protectText, tokenKeyFrom } = await import('../outbound')
+    draftInput = { name: `بوابة ${protectText('0551234567', tokenKeyFrom(TOKEN_KEY, { tenant: 'x', user: '42' }))}` }
+    scenario = 'draft'
+    const list = await events(await post('/api/ai/runs', { message: 'سوّ مشروع', mode: 'setup' }))
+    expect(JSON.parse(previews()[0]!.body!)).toEqual({ tool: 'pmo.draft_project', input: { name: 'بوابة 0551234567' }, mode: 'setup' })
+    expect(list[1]![1].input).toEqual({ name: 'بوابة 0551234567' })
+    expect(serviceHeardNoSentence()).toBe(true)
+  })
+
+  it('describes a draft before it is audited as proposed', async () => {
+    scenario = 'draft'
+    await events(await post('/api/ai/runs', { message: 'سوّ مشروع' }))
+    const order = odooCalls.map(c => c.url).filter(url => url === '/api/v1/ai/tools/preview' || url === '/api/v1/ai/audit')
+    expect(order).toEqual(['/api/v1/ai/audit', '/api/v1/ai/tools/preview', '/api/v1/ai/audit'])
+    expect(odooCalls.filter(c => c.url === '/api/v1/ai/audit').map(c => JSON.parse(c.body!).result)).toEqual(['ok', 'proposed'])
+  })
+
+  it.each(['refused', 'destroy'] as const)('shows no card and answers the call preview_unavailable when the preview fails (%s)', async (mode) => {
+    previewMode = mode
+    scenario = 'draft'
+    const list = await events(await post('/api/ai/runs', { message: 'سوّ مشروع' }))
+    expect(list.map(([n]) => n)).toEqual(['run', 'token', 'answer', 'done'])
+    expect(odooCalls.filter(c => c.url === '/api/v1/ai/audit').map(c => JSON.parse(c.body!).kind)).toEqual(['message'])
+    expect(JSON.parse(serviceCalls.find(c => c.url === '/v1/runs/r_1/resume')!.body)).toEqual({ call_id: 'c_2', policy: POLICY, result: { ok: false, error: { code: 'preview_unavailable', message: 'the details of pmo.draft_project could not be shown' } } })
+    expect(serviceHeardNoSentence()).toBe(true)
+  })
+
+  it('shows no card for a write whose preview fails, and executes nothing', async () => {
+    previewMode = 'refused'
+    scenario = 'write_request'
+    const list = await events(await post('/api/ai/runs', { message: 'انقل المهمة' }))
+    expect(list.map(([n]) => n)).toEqual(['run', 'token', 'answer', 'done'])
+    expect(lastResume().result.error.code).toBe('preview_unavailable')
+    expect(odooCalls.some(c => c.url.includes('transition'))).toBe(false)
+  })
+
+  it('treats a session switched to another company during the preview like any failed preview', async () => {
+    switchCompanyOn = '/api/v1/ai/tools/preview'
+    scenario = 'draft'
+    const list = await events(await post('/api/ai/runs', { message: 'سوّ مشروع' }))
+    expect(list.map(([n]) => n)).toEqual(['run', 'token', 'answer', 'done'])
+    expect(odooCalls.filter(c => c.url === '/api/v1/ai/audit').map(c => JSON.parse(c.body!).kind)).toEqual(['message'])
+    expect(lastResume().result.error.code).toBe('preview_unavailable')
+  })
+
+  it('stops at the preview for a call that is not in the catalog: nothing is asked of Odoo', async () => {
+    scenario = 'bogus_draft'
+    await events(await post('/api/ai/runs', { message: 'سوّ مشروع' }))
+    expect(previews()).toEqual([])
+    expect(lastResume().result.error.code).toBe('unknown_tool')
+  })
+
+  describe('after a reload', () => {
+    it('carries the sentences Odoo built for the pending call, from its restored input', async () => {
+      const { protectText, tokenKeyFrom } = await import('../outbound')
+      pending = { ...DRAFT_PENDING, input: { name: `بوابة ${protectText('0551234567', tokenKeyFrom(TOKEN_KEY, { tenant: 'x', user: '42' }))}` } }
+      const call = await pendingCall()
+      expect(JSON.parse(previews()[0]!.body!)).toEqual({ tool: 'pmo.draft_project', input: { name: 'بوابة 0551234567' } })
+      expect(call).toMatchObject({ summary_ar: 'سأعالج pmo.draft_project: {"name":"بوابة 0551234567"}', summary_en: 'I will handle pmo.draft_project', input: { name: 'بوابة 0551234567' } })
+    })
+
+    it('describes a write in the run\'s own mode', async () => {
+      conversationModes = { r_1: 'setup' }
+      pending = WRITE_PENDING
+      await pendingCall()
+      expect(JSON.parse(previews()[0]!.body!)).toEqual({ tool: 'pmo.update_task_state', input: { task_id: 7, state: 'done' }, mode: 'setup' })
+    })
+
+    it.each(['refused', 'destroy'] as const)('gives null sentences when the preview fails (%s), never the tool name', async (mode) => {
+      previewMode = mode
+      pending = WRITE_PENDING
+      const call = await pendingCall()
+      expect([call.summary_ar, call.summary_en]).toEqual([null, null])
+      expect(call).toMatchObject({ call_id: 'c_3', tool: 'pmo.update_task_state' })
+    })
+
+    it('uses the catalog description for a pending read, with no preview call', async () => {
+      pending = { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }
+      expect(await pendingCall()).toMatchObject({ summary_ar: 'م', summary_en: 'm' })
+      expect(previews()).toEqual([])
+    })
+
+    it('gives null sentences for a pending call whose tool left the catalog', async () => {
+      pending = { call_id: 'c_1', tool: 'pmo.gone', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }
+      const call = await pendingCall()
+      expect([call.summary_ar, call.summary_en]).toEqual([null, null])
+      expect(previews()).toEqual([])
+    })
+
+    it('has no pending sentences for a run that waits for nothing', async () => {
+      pending = null
+      expect(await pendingCall()).toBeNull()
+    })
+  })
+
+  it('tells the browser an approved read finished without any sentence', async () => {
+    pending = { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: true, input: {} }
+    const list = await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_1', decision: 'approved' }))
+    expect(list[0]).toEqual(['tool_result', { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: true }])
   })
 })
 

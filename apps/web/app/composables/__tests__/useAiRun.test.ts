@@ -29,7 +29,7 @@ describe('applyEvent', () => {
   it('records read tools as traces and write/draft requests as pending cards', () => {
     let items = start()
     items = applyEvent(items, { event: 'tool_request', data: { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'سأقرأ مهامك', summary_en: 'read' } })
-    items = applyEvent(items, { event: 'tool_result', data: { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: false, summary_ar: 'سأقرأ مهامك', summary_en: 'read' } })
+    items = applyEvent(items, { event: 'tool_result', data: { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: false } })
     expect(items.at(-1)).toEqual({ kind: 'tool', callId: 'c_1', summaryAr: 'سأقرأ مهامك', summaryEn: 'read', state: 'denied' })
     items = applyEvent(items, { event: 'tool_request', data: { call_id: 'c_2', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' }, summary_ar: 'سأجهّز', summary_en: 'draft' } })
     expect(items.at(-1)).toMatchObject({ kind: 'draft', callId: 'c_2', tool: 'pmo.draft_project', payload: { name: 'بوابة' }, state: 'pending' })
@@ -38,7 +38,7 @@ describe('applyEvent', () => {
     let items = start()
     items = applyEvent(items, { event: 'tool_request', data: { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' }, summary_ar: 'سأغيّر', summary_en: 'change' } })
     items = applyEvent(items, { event: 'decided', data: { call_id: 'c_3', decision: 'approved' } })
-    expect(items.at(-1)).toMatchObject({ kind: 'confirm', state: 'approved' })
+    expect(items.at(-1)).toMatchObject({ kind: 'confirm', toolKind: 'write_light', state: 'approved' })
   })
   it('turns a stalled read back to running on retry and to stalled when the retry never reached the server', () => {
     let items: AiThreadItem[] = [{ kind: 'tool', callId: 'c_5', summaryAr: 'أ', summaryEn: 'a', state: 'stalled' }]
@@ -49,7 +49,7 @@ describe('applyEvent', () => {
   })
   it('asks the user before a read the administrator set to approval', () => {
     const items = applyEvent(start(), { event: 'tool_request', data: { call_id: 'c_6', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: true, input: {}, summary_ar: 'سأقرأ', summary_en: 'read' } })
-    expect(items.at(-1)).toMatchObject({ kind: 'confirm', callId: 'c_6', state: 'pending' })
+    expect(items.at(-1)).toMatchObject({ kind: 'confirm', callId: 'c_6', toolKind: 'read', state: 'pending' })
   })
   it('shows a hand-over to another agent and closes the text before it', () => {
     let items = applyEvent(start(), { event: 'token', data: { text: 'لحظة' } })
@@ -60,7 +60,7 @@ describe('applyEvent', () => {
   it('marks a successful read as ok', () => {
     let items = start()
     items = applyEvent(items, { event: 'tool_request', data: { call_id: 'c_4', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'أ', summary_en: 'a' } })
-    items = applyEvent(items, { event: 'tool_result', data: { call_id: 'c_4', tool: 'pmo.list_my_tasks', kind: 'read', ok: true, summary_ar: 'أ', summary_en: 'a' } })
+    items = applyEvent(items, { event: 'tool_result', data: { call_id: 'c_4', tool: 'pmo.list_my_tasks', kind: 'read', ok: true } })
     expect(items.at(-1)).toMatchObject({ kind: 'tool', state: 'ok' })
   })
 })
@@ -233,7 +233,7 @@ describe('useAiRun', () => {
     // A pending card keeps a run open, so a refused message can leave a renewal instant while the resume can still stream.
     fetchMock.mockResolvedValueOnce(jsonResponse(200, {
       mode: 'assistant', run_id: 'r_9', status: 'waiting_user', messages: [],
-      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } },
+      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' }, summary_ar: 'مسودة مشروع باسم «بوابة»', summary_en: 'Project draft named "بوابة"' },
     }))
     const ai = useAiRun()
     await ai.load('r_9')
@@ -339,24 +339,45 @@ describe('useAiRun', () => {
     })
   })
 
-  it('load() rebuilds messages and a pending card whose summary falls back to the tool name', async () => {
+  it('load() rebuilds messages and a pending card with the sentences Odoo built for it', async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, {
       mode: 'assistant', run_id: 'r_9', status: 'waiting_user',
       messages: [{ role: 'user', content: 'أنشئ مشروعًا' }, { role: 'assistant', content: 'جهزت' }],
-      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } },
+      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' }, summary_ar: 'مسودة مشروع باسم «بوابة»', summary_en: 'Project draft named "بوابة"' },
     }))
     const ai = useAiRun()
     await ai.load('r_9')
     expect(ai.runId.value).toBe('r_9')
     expect(ai.status.value).toBe('waiting_user')
     expect(ai.items.value).toHaveLength(3)
-    expect(ai.items.value.at(-1)).toMatchObject({ kind: 'draft', callId: 'c_7', summaryAr: 'pmo.draft_project', summaryEn: 'pmo.draft_project', state: 'pending' })
+    expect(ai.items.value.at(-1)).toMatchObject({ kind: 'draft', callId: 'c_7', summaryAr: 'مسودة مشروع باسم «بوابة»', summaryEn: 'Project draft named "بوابة"', state: 'pending' })
+  })
+
+  it('load() keeps null sentences as null: the raw tool name is never shown in their place', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      mode: 'assistant', run_id: 'r_9', status: 'waiting_user', messages: [],
+      pending: { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7 }, summary_ar: null, summary_en: null },
+    }))
+    const ai = useAiRun()
+    await ai.load('r_9')
+    expect(ai.items.value.at(-1)).toMatchObject({ kind: 'confirm', toolKind: 'write_light', summaryAr: null, summaryEn: null, state: 'pending' })
+  })
+
+  it('load() refuses a run detail whose pending call names no sentences at all', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      mode: 'assistant', run_id: 'r_9', status: 'waiting_user', messages: [],
+      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: {} },
+    }))
+    const ai = useAiRun()
+    await ai.load('r_9')
+    expect(ai.items.value).toEqual([])
+    expect(ai.status.value).toBe('failed')
   })
 
   it('decide() marks the card and posts the decision with data once', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, {
       mode: 'assistant', run_id: 'r_9', status: 'waiting_user', messages: [],
-      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } },
+      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' }, summary_ar: 'مسودة مشروع باسم «بوابة»', summary_en: 'Project draft named "بوابة"' },
     }))
     const ai = useAiRun()
     await ai.load('r_9')
@@ -441,7 +462,7 @@ describe('useAiRun', () => {
   describe('decide() failures', () => {
     const pendingRun = jsonResponse(200, {
       mode: 'assistant', run_id: 'r_9', status: 'waiting_user', messages: [],
-      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } },
+      pending: { call_id: 'c_7', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' }, summary_ar: 'مسودة مشروع باسم «بوابة»', summary_en: 'Project draft named "بوابة"' },
     })
 
     it.each([409, 503])('reverts the card to pending on a %s and shows a fixed error', async (status) => {
@@ -505,8 +526,8 @@ describe('useAiRun', () => {
 
   describe('load() of a run that is not simply waiting for the user', () => {
     const run = (status: string, pending: unknown) => jsonResponse(200, { mode: 'assistant', run_id: 'r_9', status, messages: [{ role: 'user', content: 'س' }], pending })
-    const read = { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }
-    const write = { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' } }
+    const read = { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {}, summary_ar: 'يعرض مهامي', summary_en: 'List my tasks' }
+    const write = { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' }, summary_ar: 'سأغيّر حالة المهمة «تقرير» (رقم 7، مشروع «بوابة») إلى «منجز»', summary_en: 'I will change the status of the task "تقرير" (#7, project "بوابة") to "Done"' }
 
     it('offers a stalled read (waiting_tool) as a retry, not a spinner', async () => {
       fetchMock.mockResolvedValueOnce(run('waiting_tool', read))
@@ -520,7 +541,7 @@ describe('useAiRun', () => {
       const ai = useAiRun()
       await ai.load('r_9')
       fetchMock.mockResolvedValueOnce(streamResponse(sse(
-        ['tool_result', { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: true, summary_ar: 'x', summary_en: 'x' }],
+        ['tool_result', { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', ok: true }],
         ['answer', { text: 'تم', records: [] }], ['done', { status: 'done' }],
       )))
       expect(await ai.decide('c_1', 'approved')).toBe(true)
@@ -579,7 +600,7 @@ describe('useAiRun', () => {
   describe('failures after the server accepted the decision', () => {
     const pendingWrite = () => jsonResponse(200, {
       mode: 'assistant', run_id: 'r_9', status: 'waiting_user', messages: [],
-      pending: { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7 } },
+      pending: { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7 }, summary_ar: 'سأغيّر حالة المهمة «تقرير» (رقم 7، مشروع «بوابة») إلى «منجز»', summary_en: 'I will change the status of the task "تقرير" (#7, project "بوابة") to "Done"' },
     })
     it('keeps the card approved and shows the resume_failed message when the write ran but the resume failed', async () => {
       fetchMock.mockResolvedValueOnce(pendingWrite())

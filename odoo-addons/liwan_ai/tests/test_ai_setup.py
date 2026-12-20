@@ -4,9 +4,15 @@ from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_ai.tests.common import AiProbe, configure_usage_root
+from odoo.addons.liwan_api.models.ai_tool_registry import ISOLATE_END, ISOLATE_START
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+
+
+def isolated(text):
+    return f'{ISOLATE_START}{text}{ISOLATE_END}'
+
 
 MESSAGE = {
     'conversation_id': 'r_setup_01', 'kind': 'setup', 'tool_name': None, 'input': None,
@@ -31,6 +37,48 @@ class TestAiSettingRegistry(AiProbe, LiwanApiCase):
         self._rejected(({**base, 'key': 'crm.external_send'},), 'prefix must match owner')
         self._rejected(({**base, 'scope': 'user'},), 'scope')
         self._rejected((base, base), 'duplicate')
+
+    def test_a_selection_declares_an_ar_and_en_label_for_every_option(self):
+        settings = self.env['liwan.ai.setting.registry']._liwan_ai_setting_map()
+        base, integer = dict(settings['ai.external_send']), dict(settings['ai.messages_per_user_monthly'])
+        labels = base['option_labels']
+        for broken in (
+            None, {}, {'draft_only': labels['draft_only']}, {**labels, 'shout': labels['approve']},
+            {**labels, 'approve': {'ar': 'x'}}, {**labels, 'approve': {'ar': 'x', 'en': ''}},
+            {**labels, 'approve': {'ar': 'x', 'en': 'y', 'fr': 'z'}}, {**labels, 'approve': 'send'},
+        ):
+            self._rejected(({**base, 'option_labels': broken},), 'option_labels')
+        without = {key: value for key, value in base.items() if key != 'option_labels'}
+        self._rejected((without,), 'option_labels')
+        self._rejected(({**integer, 'option_labels': labels},), 'only a selection setting')
+
+    def test_an_integer_setting_declares_its_unit_and_what_zero_means(self):
+        settings = self.env['liwan.ai.setting.registry']._liwan_ai_setting_map()
+        ceiling, per_user = dict(settings['ai.monthly_spend_ceiling']), dict(settings['ai.messages_per_user_monthly'])
+        label = {'ar': 'x', 'en': 'y'}
+        for broken in (
+            {'scale': 100_000}, {'unit': label}, {'scale': 100_000, 'unit': label, 'zero': None, 'extra': 1},
+            {'scale': 15, 'unit': label, 'zero': label}, {'scale': 1, 'unit': label, 'zero': label},
+            {'scale': 20, 'unit': label, 'zero': label}, {'scale': 200_000, 'unit': label, 'zero': label}, {'scale': 500, 'unit': label, 'zero': label},
+            {'scale': 100_000, 'unit': {'ar': 'x'}, 'zero': label}, {'zero': {'ar': 'x', 'en': ''}}, {'zero': 'none'}, {}, 'plain',
+        ):
+            self._rejected(({**ceiling, 'display': broken},), 'display' if broken else 'zero')
+        without = {key: value for key, value in per_user.items() if key != 'display'}
+        self._rejected((without,), 'what zero means')
+        self.patch(type(self.env['liwan.ai.setting.registry']), '_liwan_ai_setting_definitions', lambda model: ({**per_user, 'display': {'zero': 'plain'}},))
+        self.assertEqual(self.env['liwan.ai.setting.registry']._liwan_ai_setting_map()['ai.messages_per_user_monthly']['display'], {'zero': 'plain'})
+        selection = dict(settings['ai.external_send'])
+        self._rejected(({**selection, 'display': {'zero': 'plain'}},), 'only an integer setting')
+
+    def test_every_installed_integer_setting_that_may_be_zero_states_what_zero_means(self):
+        for key, item in self.env['liwan.ai.setting.registry']._liwan_ai_setting_map().items():
+            if item['type'] == 'integer' and item['min'] == 0:
+                self.assertIn('zero', item.get('display', {}), key)
+
+    def test_every_installed_selection_setting_labels_all_its_options(self):
+        for key, item in self.env['liwan.ai.setting.registry']._liwan_ai_setting_map().items():
+            if item['type'] == 'selection':
+                self.assertEqual(set(item['option_labels']), set(item['options']), key)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -83,6 +131,106 @@ class TestAiSetupAgent(AiProbe, LiwanApiCase):
         self.assertEqual((settings.external_send, settings.revision), ('approve', 2))
         entry = self.env['liwan.access.audit'].search([('action', '=', 'ai.setting.apply')], limit=1)
         self.assertEqual((entry.before['value'], entry.after['value'], entry.actor_id), ('draft_only', 'approve', self.manager))
+
+    def _card(self, key, value, expected=None):
+        response = self.api('POST', '/api/v1/ai/tools/preview', {
+            'tool': 'ai.apply_setting', 'mode': 'setup', 'input': {'key': key, 'value': value, 'expected': expected if expected is not None else value},
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()['summary']
+
+    def test_the_card_names_the_setting_its_real_value_now_and_the_new_one(self):
+        self._as('ai_setup_admin')
+        # The current value is read as the caller; the model's ``expected`` never reaches the sentence.
+        self.assertEqual(self._card('ai.external_send', 'approve', expected='approve'), {
+            'ar': 'سأغيّر إعداد «التواصل مع جهات خارجية» من «مسودة فقط» إلى «إرسال بعد موافقة الموظف»',
+            'en': 'I will change the setting "Contact with outside parties" from "Draft only" to "Send after the employee approves"',
+        })
+        self.env['liwan.ai.settings']._liwan_current().external_send = 'approve'
+        self.assertEqual(self._card('ai.external_send', 'draft_only')['en'],
+                         'I will change the setting "Contact with outside parties" from "Send after the employee approves" to "Draft only"')
+        self.assertEqual(self._card('ai.messages_per_user_monthly', 50), {
+            'ar': 'سأغيّر إعداد «رسائل كل موظف شهريًا» من «حد الباقة فقط» إلى «50»',
+            'en': 'I will change the setting "Messages per employee each month" from "the plan limit only" to "50"',
+        })
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(profile.features or {}), 'ai.knowledge': True}})
+        self.assertEqual(self._card('ai.knowledge_enabled', True), {
+            'ar': 'سأغيّر إعداد «البحث في سجلات الشركة» من «متوقف» إلى «مفعّل»',
+            'en': 'I will change the setting "Search the company\'s records" from "off" to "on"',
+        })
+        self.env['liwan.ai.settings']._liwan_current().knowledge_enabled = True
+        self.assertEqual(self._card('ai.knowledge_enabled', False)['ar'], 'سأغيّر إعداد «البحث في سجلات الشركة» من «مفعّل» إلى «متوقف»')
+
+    def test_an_integer_setting_states_its_unit_and_what_zero_means_without_rounding(self):
+        self._as('ai_setup_admin')
+        key = 'ai.monthly_spend_ceiling'
+        self.assertEqual(self._card(key, 500000), {
+            'ar': 'سأغيّر إعداد «سقف الإنفاق الشهري على المساعد» من «بلا سقف» إلى «5.00 دولار»',
+            'en': 'I will change the setting "Monthly spending ceiling for the assistant" from "no ceiling" to "5.00 USD"',
+        })
+        self.assertTrue(self._card(key, 12345)['en'].endswith('to "0.12345 USD"'))
+        self.assertTrue(self._card(key, 150)['ar'].endswith('إلى «0.0015 دولار»'))
+        self.assertTrue(self._card(key, 2147483647)['en'].endswith('to "21474.83647 USD"'))
+        self.assertTrue(self._card(key, 0)['ar'].endswith('إلى «بلا سقف»'))
+        self.env['liwan.ai.settings']._liwan_current().monthly_spend_ceiling = 12345
+        self.assertIn('من «0.12345 دولار» إلى «بلا سقف»', self._card(key, 0)['ar'])
+        self.assertIn('from "0.12345 USD" to "no ceiling"', self._card(key, 0)['en'])
+        self.assertTrue(self._card('ai.messages_per_user_monthly', 0)['en'].endswith('to "the plan limit only"'))
+
+    def test_a_setting_the_caller_may_not_manage_or_that_does_not_exist_is_named_by_its_key(self):
+        card = {
+            'ar': 'سأغيّر الإعداد «{key}» إلى «{value}» (لا يظهر لك هذا الإعداد وقد يُرفض التنفيذ)',
+            'en': 'I will change the setting "{key}" to "{value}" (this setting is not visible to you and the change may be refused)',
+        }
+        self._as('api_emp')
+        for key, value, shown_ar, shown_en in (
+            ('ai.external_send', 'approve', isolated('approve'), isolated('approve')),
+            ('ai.no_such_setting', 3, isolated('3'), isolated('3')),
+            ('ai.knowledge_enabled', True, 'مفعّل', 'on'),
+        ):
+            self.assertEqual(self._card(key, value), {
+                'ar': card['ar'].format(key=key, value=shown_ar), 'en': card['en'].format(key=key, value=shown_en),
+            })
+
+    def test_a_value_of_an_unknown_setting_cannot_alter_the_sentence(self):
+        self._as('api_emp')
+        for value, shown in (
+            ('x» إلى «y', 'x› إلى ‹y'), ('x" to "y', 'x″ to ″y'), ('\u202eab\u2067', 'ab'), ('a\u200bb', 'ab'),
+        ):
+            card = self._card('ai.no_such_setting', value)
+            self.assertIn(f'إلى «{isolated(shown)}» (', card['ar'], repr(value))
+            self.assertIn(f'to "{isolated(shown)}" (', card['en'], repr(value))
+            for hidden in ('\u202e', '\u2067', '\u200b'):
+                self.assertNotIn(hidden, card['ar'] + card['en'])
+        for value in ('\u200b', '\u202e\u2066', '  '):
+            card = self._card('ai.no_such_setting', value)
+            self.assertIn('إلى «قيمة فارغة» (', card['ar'])
+            self.assertIn('to "an empty value" (', card['en'])
+
+    def test_a_pattern_matches_the_whole_value_so_a_trailing_newline_is_refused(self):
+        self._as('ai_setup_admin')
+        body = {'tool': 'ai.apply_setting', 'mode': 'setup', 'input': {'key': 'ai.external_send\n', 'value': 'approve', 'expected': 'approve'}}
+        response = self.api('POST', '/api/v1/ai/tools/preview', body)
+        self.assertEqual((response.status_code, response.json()['field']), (422, 'input.key'))
+
+    def test_a_value_of_the_wrong_type_never_crashes_the_card(self):
+        self._as('ai_setup_admin')
+        for key, value, shown in (
+            ('ai.messages_per_user_monthly', 'many', isolated('many')),
+            ('ai.messages_per_user_monthly', True, 'مفعّل'),
+            ('ai.external_send', 'shout', isolated('shout')),
+            ('ai.external_send', 3, isolated('3')),
+            ('ai.knowledge_enabled', 'yes', isolated('yes')),
+        ):
+            self.assertTrue(self._card(key, value)['ar'].endswith(f'إلى «{shown}»'), (key, value))
+        long = self._card('ai.messages_per_user_monthly', 'x' * 300)['ar']
+        self.assertIn('«' + isolated('x' * 79 + '…') + '»', long)
+        self.assertIn('إلى «قيمة فارغة»', self._card('ai.messages_per_user_monthly', '\u200b')['ar'])
+        listed = self.api('POST', '/api/v1/ai/tools/preview', {
+            'tool': 'ai.apply_setting', 'mode': 'setup', 'input': {'key': 'ai.external_send', 'value': ['approve'], 'expected': 'draft_only'},
+        })
+        self.assertEqual((listed.status_code, listed.json()['field']), (422, 'input.value'))
 
     def test_the_setup_tools_live_only_in_a_setup_conversation(self):
         self._as('api_emp')

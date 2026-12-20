@@ -105,6 +105,13 @@ export const AiToolsResponseSchema = z.object({
 }).strict()
 export type AiToolsResponse = z.infer<typeof AiToolsResponseSchema>
 
+/**
+ * `POST /api/v1/ai/tools/preview`: the sentence the approval card shows for a write or draft call, built by Odoo from the
+ * caller's own records (never from the model's text). A read has no preview: its sentence is its catalog description.
+ */
+export const AiToolPreviewResponseSchema = z.object({ summary: AiTextSchema }).strict()
+export type AiToolPreviewResponse = z.infer<typeof AiToolPreviewResponseSchema>
+
 /** Whose account paid a call: the platform's, the tenant's own key, or the vendor's setup budget (the free setup agent). */
 export const AiBillingSchema = z.enum([...AiProviderModeSchema.options, 'setup'])
 /** `setup` and `help`: a user message of a free agent's conversation, counted against the assistance budget instead of the package. */
@@ -144,6 +151,7 @@ export type AiApprovedDraft = z.infer<typeof AiApprovedDraftSchema>
 
 export const AiRecordRefSchema = z.object({ type: z.string(), id: z.number().int(), label: z.string() }).strict()
 export type AiRecordRef = z.infer<typeof AiRecordRefSchema>
+/** What the browser hears of a call: the AI service sends none of the two sentences, the Nuxt server adds them (`utils/ai/summary.ts`). */
 export const AiToolRequestSchema = z.object({
   call_id: z.string(), tool: z.string(), kind: AiToolKindSchema, agent: AiAgentKeySchema, requires_approval: z.boolean(),
   input: z.record(z.string(), z.unknown()), summary_ar: z.string(), summary_en: z.string(),
@@ -160,7 +168,7 @@ export const AiEventSchema = z.discriminatedUnion('event', [
   /** The conversation was handed over to another specialist agent. */
   z.object({ event: z.literal('agent'), data: z.object({ agent: AiAgentKeySchema, name: AiTextSchema }).strict() }),
   z.object({ event: z.literal('tool_request'), data: AiToolRequestSchema }),
-  z.object({ event: z.literal('tool_result'), data: z.object({ call_id: z.string(), tool: z.string(), kind: AiToolKindSchema, ok: z.boolean(), summary_ar: z.string(), summary_en: z.string() }).strict() }),
+  z.object({ event: z.literal('tool_result'), data: z.object({ call_id: z.string(), tool: z.string(), kind: AiToolKindSchema, ok: z.boolean() }).strict() }),
   z.object({ event: z.literal('answer'), data: z.object({ text: z.string(), records: z.array(AiRecordRefSchema) }).strict() }),
   z.object({ event: z.literal('limit_reached'), data: z.object({ limit: z.enum(['max_tool_calls', 'max_steps', 'timeout', 'messages_monthly', 'output_tokens', 'input_tokens']) }).strict() }),
   z.object({ event: z.literal('error'), data: z.object({ code: z.string(), message: z.string() }).strict() }),
@@ -252,14 +260,15 @@ export type AiUsageRow = z.infer<typeof AiUsageRowSchema>
 export const AiUsageBatchResponseSchema = z.object({ items: z.array(AiUsageRowSchema), total: z.number().int().nonnegative() }).strict()
 export type AiUsageBatchResponse = z.infer<typeof AiUsageBatchResponseSchema>
 
+const AiPendingCallSchema = z.object({
+  call_id: z.string(), tool: z.string(), kind: AiToolKindSchema, input: z.record(z.string(), z.unknown()),
+  agent: AiAgentKeySchema, requires_approval: z.boolean(),
+}).strict()
 export const AiRunStatusSchema = z.object({
   run_id: z.string(),
   status: AiRunStatusValueSchema,
   messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() }).strict()),
-  pending: z.object({
-    call_id: z.string(), tool: z.string(), kind: AiToolKindSchema, input: z.record(z.string(), z.unknown()),
-    agent: AiAgentKeySchema, requires_approval: z.boolean(),
-  }).strict().nullable(),
+  pending: AiPendingCallSchema.nullable(),
   /** The company the run's latest message was admitted in; a resume continues there, so only a session in that company resumes it. */
   company: z.string().nullable(),
   /**
@@ -274,9 +283,13 @@ export const AiRunModeSchema = z.enum(['assistant', ...AiConversationModeSchema.
 export type AiRunMode = z.infer<typeof AiRunModeSchema>
 /**
  * `GET /api/ai/runs/{id}`: the service's run status plus the mode the conversation started in (decided by Odoo, never by the URL).
- * The run's company and billing stay on the server, where the resume checks them.
+ * The run's company and billing stay on the server, where the resume checks them. The pending call carries its two sentences,
+ * both null when Odoo could not build them: the card then shows no details and cannot be approved.
  */
-export const AiRunDetailSchema = AiRunStatusSchema.omit({ company: true, billing: true }).extend({ mode: AiRunModeSchema })
+export const AiRunDetailSchema = AiRunStatusSchema.omit({ company: true, billing: true, pending: true }).extend({
+  pending: AiPendingCallSchema.extend({ summary_ar: z.string().nullable(), summary_en: z.string().nullable() }).nullable(),
+  mode: AiRunModeSchema,
+})
 export type AiRunDetail = z.infer<typeof AiRunDetailSchema>
 
 /** One row of the caller's own conversation history (`GET /api/ai/runs`); `title` is null for a run started before titles existed. */

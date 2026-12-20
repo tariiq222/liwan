@@ -6,6 +6,7 @@ import { createUsageLedger, type UsageLedger } from './usage'
 import type { RunSession } from './session'
 import { runPolicy } from './policy'
 import { restoreValue, streamRestorer } from './outbound'
+import { toolSummary } from './summary'
 
 export type ExecutableKind = 'read' | 'write_light'
 export type ToolCall = { call_id: string; tool: string; agent: string; input: Record<string, unknown> }
@@ -93,8 +94,9 @@ export const doneEvent = (status: 'failed') => ({ event: 'done', data: JSON.stri
 const push = (stream: EventStream, name: string, data: unknown) => stream.push({ event: name, data: JSON.stringify(data) })
 
 type EventStream = ReturnType<typeof createEventStream>
-type ToolRequestEvent = ToolCall & { kind: 'read' | 'write_light' | 'draft'; requires_approval: boolean; summary_ar: string; summary_en: string }
-type Action = { kind: 'read'; call: ToolRequestEvent } | { kind: 'unknown'; call: ToolCall; message: string }
+type ToolRequestEvent = ToolCall & { kind: 'read' | 'write_light' | 'draft'; requires_approval: boolean }
+/** A call this server answers itself: `unknown_tool` for a call the catalog does not back, `preview_unavailable` when its card could not be described. */
+type Action = { kind: 'read'; call: ToolRequestEvent } | { kind: 'unknown'; call: ToolCall; code: 'unknown_tool' | 'preview_unavailable'; message: string }
 /** `runId`: the run this stream belongs to (named by this server for a new run, taken from the route for a resume); the service must echo it.
  * `shielded`: a claimed write was executed, so the service stream is read to its end even when the browser is gone (silently).
  * `preface`: one event the stream opens with (the result of a read the server ran again). */
@@ -161,21 +163,37 @@ export async function pumpRun(event: H3Event, session: RunSession, stream: Event
         if (!action) finalDone = upgraded && data.status === 'waiting_tool' ? { ...data, status: 'waiting_user' } : data
         break
       }
-      if (name === 'tool_request' && action) continue
-      if (name === 'tool_request' && data.kind === 'read' && !needsApproval(session, data)) {
-        action = { kind: 'read', call: data }
-      } else if (name === 'tool_request' && !inCatalogAs(session, data, data.kind)) {
-        // The browser never hears of it and nothing is audited; the service run is told and ends cleanly.
-        action = { kind: 'unknown', call: data, message: `${data.tool} is not a ${data.kind} tool of the catalog` }
+      if (name === 'tool_request') {
+        if (action) continue
+        if (!inCatalogAs(session, data, data.kind)) {
+          // The browser never hears of it and nothing is audited; the service run is told and ends cleanly.
+          action = { kind: 'unknown', call: data, code: 'unknown_tool', message: `${data.tool} is not a ${data.kind} tool of the catalog` }
+          continue
+        }
+        // The card's sentence comes from Odoo, never from the model or the service. Without it there is no card to consent to:
+        // the call is answered as a tool error, and a draft is not audited as proposed.
+        const summary = await toolSummary(event, session, data)
+        if (gone.aborted) {
+          if (options.shielded) continue
+          return
+        }
+        if (!summary) {
+          action = { kind: 'unknown', call: data, code: 'preview_unavailable', message: `the details of ${data.tool} could not be shown` }
+          continue
+        }
+        if (data.kind === 'read' && !needsApproval(session, data)) {
+          action = { kind: 'read', call: data }
+        } else if (data.kind === 'read') {
+          // The catalog asks for approval although the run's tool list did not (it changed since): the browser shows a card.
+          data.requires_approval = true
+          upgraded = true
+        } else if (data.kind === 'draft') {
+          const draft = restoreValue(data.input, session.tokenKey)
+          const recorded = await tryAudit(event, { conversation_id: runId, kind: 'draft', agent: data.agent, tool_name: data.tool, input: draft, result: 'proposed', http_status: null, draft, approved: null })
+          auditFailed ||= !recorded
+        }
+        await show(name, { ...data, summary_ar: summary.ar, summary_en: summary.en })
         continue
-      } else if (name === 'tool_request' && data.kind === 'read') {
-        // The catalog asks for approval although the run's tool list did not (it changed since): the browser shows a card.
-        data.requires_approval = true
-        upgraded = true
-      } else if (name === 'tool_request' && data.kind === 'draft') {
-        const draft = restoreValue(data.input, session.tokenKey)
-        const recorded = await tryAudit(event, { conversation_id: runId, kind: 'draft', agent: data.agent, tool_name: data.tool, input: draft, result: 'proposed', http_status: null, draft, approved: null })
-        auditFailed ||= !recorded
       }
       await show(name, data)
     }
@@ -186,9 +204,9 @@ export async function pumpRun(event: H3Event, session: RunSession, stream: Event
     if (action.kind === 'read') {
       result = await executeTool(event, session, runId, 'read', call, { onAuditFailed: () => { auditFailed = true } })
       if (gone.aborted) return
-      await show('tool_result', { call_id: call.call_id, tool: call.tool, kind: 'read', ok: result.ok, summary_ar: action.call.summary_ar, summary_en: action.call.summary_en })
+      await show('tool_result', { call_id: call.call_id, tool: call.tool, kind: 'read', ok: result.ok })
     } else {
-      result = toolError('unknown_tool', action.message)
+      result = toolError(action.code, action.message)
     }
     next = await serviceFetch(event, 'POST', `/v1/runs/${encodeURIComponent(runId)}/resume`, session.owner, { call_id: call.call_id, result, policy: runPolicy(session) })
   }

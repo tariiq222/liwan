@@ -53,12 +53,6 @@ def frame_record_text(text: str) -> str:
     return f"{RECORD_TEXT_OPEN}\n{_RECORD_TEXT_MARKER.sub('[record_text]', text)}\n{RECORD_TEXT_CLOSE}"
 
 
-KIND_VERB = {
-    "ar": {"read": "سأقرأ", "write_light": "سأغيّر", "draft": "سأجهّز مسودة"},
-    "en": {"read": "I will read", "write_light": "I will change", "draft": "I will prepare a draft"},
-}
-
-
 COORDINATOR = {
     "ar": (
         "أنت المنسّق. أجب بنفسك عن الأسئلة العامة وعن القراءات البسيطة بأدوات القراءة المتاحة لك، "
@@ -122,10 +116,3 @@ def system_prompt(locale: str, tools: list[ToolSpec], context: RunContext | None
         lines.append("")
         lines.append(f"The user is currently looking at: {where}" if locale == "en" else f"المستخدم ينظر الآن إلى: {where}")
     return "\n".join(lines)
-
-
-def tool_summary(tool: ToolSpec, args: dict, locale: str) -> str:
-    description = tool.description.ar if locale == "ar" else tool.description.en
-    verb = KIND_VERB[locale][tool.kind]
-    detail = ", ".join(f"{key}={value}" for key, value in args.items() if value not in (None, ""))
-    return f"{verb}: {description}" + (f" ({detail})" if detail else "")
