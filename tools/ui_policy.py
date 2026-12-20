@@ -46,14 +46,14 @@ COMPONENT_ROOTS = (COMPONENTS, UI_COMPONENTS, COMMERCIAL_COMPONENTS, VENDOR_ADMI
 # Presentational components that live in the @liwan/ui layer (relative to components/); every other
 # component listed below stays in apps/web.
 LAYER_COMPONENTS = frozenset(
-    ['shared/feedback/' + name + '.vue' for name in ('EmptyState', 'ErrorState', 'ForbiddenState', 'LoadingSkeleton', 'NotFoundState', 'PageState')]
+    ['shared/feedback/' + name + '.vue' for name in ('EmptyState', 'ErrorState', 'ForbiddenState', 'LoadingSkeleton', 'NotFoundState', 'PageState', 'SaduLoader')]
     + ['shared/layout/' + name + '.vue' for name in (
-        'BrandWordmark', 'ConversationLayout', 'CreatePanel', 'DashboardPage', 'FormSection', 'KpiStrip', 'KpiToggle', 'ListPage', 'PageContainer',
+        'BrandWordmark', 'ConversationLayout', 'CreatePanel', 'DashboardPage', 'FormSection', 'KpiStrip', 'KpiToggle', 'ListPage', 'PageContainer', 'SaduDivider',
         'PageHeader', 'ListCard', 'PropertiesPanel', 'PropertyRow', 'RecordHero', 'RecordPage', 'RecordSection', 'RecordWorkspace', 'RouteTabs', 'SettingRow', 'SettingsCard', 'SettingsSection', 'TimelineControls', 'SettingsList', 'SettingsListRow', 'SettingsPage',
         'SettingsSaveBar',
         'StandalonePage', 'SubCard', 'TimelineFrame', 'LinkCard', 'IdentityCard', 'HeaderTags')]
     + ['shared/data/' + name + '.vue' for name in (
-        'ChartPanel', 'DataTable', 'FilterBar', 'FilterChip', 'FilterChoice', 'FilterField', 'MetricTile', 'Pagination',
+        'ChartPanel', 'DataTable', 'FilterBar', 'FilterChip', 'FilterChoice', 'FilterField', 'FilterPopover', 'MetricTile', 'Pagination',
         'PersonAvatar', 'Progress', 'RecordNumber', 'RowActions', 'SegmentedControl', 'StatusBadge', 'ViewSwitch', 'ListFooter', 'FollowUpTasks')]
     + ['shared/form/' + name + '.vue' for name in ('DateField', 'ErrorSummary', 'FileField', 'FormActions', 'FormField', 'InlineConfirm', 'InlineText', 'MoneyField', 'MoneyListField', 'OptionCards', 'RichText', 'UnsavedChanges')]
     + ['shell/' + name + '.vue' for name in ('ShellAppTile', 'ShellBreadcrumb', 'ShellCallChip', 'ShellCoreApps', 'ShellFooterBar', 'ShellFrame', 'ShellNavRow', 'ShellNavSection', 'ShellOrgCard', 'ShellPanelRow', 'ShellPanelStatus', 'ShellSidebar', 'ShellSlideOver', 'ShellTabBar', 'ShellTip', 'ShellToolButton', 'ShellTopBar')]
@@ -156,6 +156,8 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'telephony/TelephonyQueueReportTable.vue',
     'telephony/TelephonyReportSchedulesCard.vue', 'telephony/TelephonyReportScheduleForm.vue',
     'shared/layout/SubCard.vue', 'shared/layout/KpiStrip.vue', 'shared/data/Progress.vue', 'shared/layout/LinkCard.vue', 'shared/layout/IdentityCard.vue', 'shared/layout/HeaderTags.vue',
+    'shared/data/FilterPopover.vue', 'shared/feedback/SaduLoader.vue', 'shared/layout/SaduDivider.vue', 'shared/layout/KpiToggle.vue',
+    'shared/form/LinesEditor.vue', 'shared/form/ProductPicker.vue', 'shared/form/CustomFieldsEditor.vue', 'shared/data/CustomFieldRows.vue',
 ))
 STORY_CONTEXT = re.compile(r'''\bstoryContext\(\s*(['"])([^'"]+)\1''')
 META_COMPONENT = re.compile(r'\bcomponent:\s*(\w+)')

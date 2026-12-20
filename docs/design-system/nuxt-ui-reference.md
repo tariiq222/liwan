@@ -99,7 +99,7 @@ Storybook في `apps/web` يعرض المكونات المتكررة وتوكن�
 - `#close` فيه زر الرجوع من عرض الاختصارات وزر الإغلاق.
 - `#footer` فيه تلميحات التنقل.
 
-`defineShortcuts` غير مستخدم، لأن نسخة 4.11.1 لا تناسب الاختصارات المطلوبة:
+`defineShortcuts` غير مستخدم، لأن الإصدار المثبّت (4.13.1، كما في `package.json` و`package-lock.json`) لا يناسب الاختصارات المطلوبة (مُتحقَّق من المصدر في `node_modules/@nuxt/ui/dist/runtime/composables/defineShortcuts.js`):
 
 - لا تطابق `/` و`?` و`[` في الوضع المستقل عن التخطيط.
 - لا تقرأ `isComposing`.
