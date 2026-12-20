@@ -27,7 +27,7 @@ test.describe('Plan 6a: finance', () => {
       await expectFrameOwnsH1(page)
       await expect(page.getByTestId('project-finance-page')).toBeVisible()
       await expect(page.locator('[data-template="list"]')).toHaveCount(1)
-      await expect(page.getByTestId('project-finance-summary')).toContainText('2500')
+      await expect(page.getByTestId('project-finance-summary')).toContainText('2,500.00')
       await expect(rows(page)).toHaveCount(4)
       await expect(page.getByTestId('finance-entry-row')).toHaveCount(4)
       const create = page.locator('[data-shortcut-create]')

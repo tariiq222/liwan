@@ -693,7 +693,7 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${USD_LINE_ID}`)
     await expect(page.getByTestId('finance-bank-reconcile-line')).toContainText(/100\.00\s*USD/)
     // Each item shows what it is worth on the line in USD and, when it is in another currency, its own remainder.
-    await expect(page.getByTestId('finance-bank-item-currency-911')).toContainText(/375\.00\s*SAR/)
+    await expect(page.getByTestId('finance-bank-item-currency-911')).toContainText(/375\.00\s*ر\.س/)
     await expect(page.getByTestId('finance-bank-item-currency-912')).toContainText(/90\.00\s*EUR/)
     await expect(page.getByTestId('finance-bank-item-currency-913')).toHaveCount(0)
     await page.getByRole('row').filter({ hasText: 'BILL/SAR' }).getByRole('checkbox').click()
@@ -723,7 +723,7 @@ test.describe('Finance B1 bank reconciliation rules (mocked)', () => {
     await page.goto(`${baseUrl}/finance/bank/statements/2/lines/${RATE_LINE_ID}`)
     await page.getByRole('row').filter({ hasText: 'BILL/RATE' }).getByRole('checkbox').click()
     await expect(page.getByTestId('finance-bank-difference-total')).toHaveText(/^\s*0\.00\s*USD\s*$/)
-    await expect(page.getByTestId('finance-bank-difference-company')).toContainText(/10\.00\s*SAR/)
+    await expect(page.getByTestId('finance-bank-difference-company')).toContainText(/10\.00\s*ر\.س/)
     await expect(page.getByTestId('finance-bank-writeoff')).toBeVisible()
     // no rule can clear money left in the company currency only: the account is the one choice offered
     await expect(page.getByTestId('finance-bank-writeoff-hint')).toContainText('بعملة الشركة فقط')
