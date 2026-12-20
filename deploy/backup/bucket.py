@@ -58,6 +58,7 @@ DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | NO_FOLLOW
 # How an attachment row names its object. In a filestore `store_fname` is the key itself;
 # in a bucket it is `<storage code>://<key>`. One source holds one shape, never both.
 BUCKET_REFERENCE_SEPARATOR = '://'
+TENANT_EXTERNAL_PREFIX = '@bucket'
 SHA1_RE = re.compile(r'^[0-9a-f]{40}$')
 
 
@@ -211,7 +212,7 @@ class S3BucketSource:
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:
                 self.get_file(key, target)
-            except s3_client.StorageError:
+            except s3_client.ObjectNotFound:
                 # Left absent on purpose: the capture counts it as a missing reference,
                 # retries with a new dump and refuses when it is still not there.
                 target.unlink(missing_ok=True)
@@ -221,6 +222,13 @@ class S3BucketSource:
         expected_size = self._store.head(key)
         self._store.get_file(key, target, expected_size=expected_size)
 
+    def require_empty(self) -> None:
+        try:
+            keys = self._store.list('')
+        except s3_client.StorageError:
+            raise BackupError('the destination attachment bucket could not be inspected') from None
+        require(not keys, 'the destination attachment bucket is not empty')
+
     def put_file(self, key: str, source: Path) -> None:
         object_key_parts(key)
         require(source.is_file() and not source.is_symlink(), f'source object must be a regular file: {key}')
@@ -228,6 +236,49 @@ class S3BucketSource:
             self._store.put(key, b'')
             return
         self._store.put_file(key, source)
+
+
+class TenantBucket:
+    """Artifact keys keep the local filestore and the tenant's external keys disjoint."""
+
+    def __init__(self, local: DirectoryBucket | None, remote: S3BucketSource, storage_code: str) -> None:
+        self.local = local
+        self.remote = remote
+        self.storage_code = storage_code
+
+    def reference_key(self, store_fname: str) -> str:
+        if BUCKET_REFERENCE_SEPARATOR not in store_fname:
+            return filestore_reference_key(store_fname)
+        code, _, _ = store_fname.partition(BUCKET_REFERENCE_SEPARATOR)
+        require(code == self.storage_code, 'attachment storage code does not match the trusted binding')
+        return f'{TENANT_EXTERNAL_PREFIX}/{code}/{bucket_reference_key(store_fname)}'
+
+    def remote_key(self, key: str) -> str:
+        parts = object_key_parts(key)
+        require(len(parts) >= 3 and parts[:2] == (TENANT_EXTERNAL_PREFIX, self.storage_code),
+                'artifact attachment storage code does not match the trusted binding')
+        return '/'.join(parts[2:])
+
+    def get_files(self, keys: Sequence[str], root: Path) -> None:
+        local = [key for key in keys if not is_external_key(key)]
+        remote = [self.remote_key(key) for key in keys if is_external_key(key)]
+        if local:
+            require(self.local is not None, 'a local filestore is required for local attachment files')
+            self.local.get_files(local, root)
+        if remote:
+            external_root = root / TENANT_EXTERNAL_PREFIX / self.storage_code
+            external_root.mkdir(mode=0o700, parents=True)
+            self.remote.get_files(remote, external_root)
+
+    def get_file(self, key: str, target: Path) -> None:
+        self.remote.get_file(self.remote_key(key), target)
+
+    def put_file(self, key: str, source: Path) -> None:
+        self.remote.put_file(self.remote_key(key), source)
+
+
+def is_external_key(key: str) -> bool:
+    return key.partition('/')[0] == TENANT_EXTERNAL_PREFIX
 
 
 def require_object_key(key: str) -> str:
@@ -267,7 +318,9 @@ def filestore_reference_key(store_fname: str) -> str:
     """The key of an attachment stored in a filestore: its ``store_fname`` as it is."""
     require(isinstance(store_fname, str) and BUCKET_REFERENCE_SEPARATOR not in store_fname,
             'an attachment of this filestore names a bucket object: one source holds one shape')
-    return require_object_key(store_fname)
+    key = require_object_key(store_fname)
+    require(not is_external_key(key), 'a filestore path uses the reserved external object namespace')
+    return key
 
 
 def bucket_reference_key(store_fname: str) -> str:
@@ -547,7 +600,9 @@ def parse_index(index: bytes) -> dict[str, str]:
     return digests
 
 
-def populate(source_root: Path, target: BucketSource, expected_sha256: str) -> None:
+def populate(
+    source_root: Path, target: BucketSource, expected_sha256: str, *, external_only: bool = False,
+) -> int:
     """Write an extracted artifact's objects into the bucket, then read each one back.
 
     The local half is checked first: ``objects.index`` must match ``expected_sha256`` from
@@ -578,9 +633,10 @@ def populate(source_root: Path, target: BucketSource, expected_sha256: str) -> N
         f'the artifact holds objects its index does not name: {", ".join(extra)}',
     )
     digests = parse_index(index)
+    keys = sorted(key for key in digests if not external_only or is_external_key(key))
     with tempfile.TemporaryDirectory(prefix='bucket-readback-') as scratch:
         readback = Path(scratch) / 'object'
-        for key in sorted(digests):
+        for key in keys:
             _put(target, key, objects_root.joinpath(*key.split('/')))
             _get(target, key, readback)
             require(
@@ -588,11 +644,14 @@ def populate(source_root: Path, target: BucketSource, expected_sha256: str) -> N
                 f'the object read back from the bucket is not the one written: {key}',
             )
             readback.unlink()
+    return len(keys)
 
 
 def _get_files(source: BucketSource, keys: Sequence[str], root: Path) -> None:
     try:
         source.get_files(keys, root)
+    except s3_client.TransientStorageError:
+        raise
     except (s3_client.StorageError, OSError) as error:
         raise BackupError(f'the referenced objects could not be read: {type(error).__name__}') from None
 

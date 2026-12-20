@@ -7,6 +7,8 @@ recorders, and the end-to-end cases drive the real ``alerts.dispatch`` with inje
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import hashlib
 import http.client
 import io
 import json
@@ -320,7 +322,7 @@ class TestNoChannelFailsLoudly(StateCase):
         memory = host_checks.Announcements.load_or_reset(self.state, NOW)
         memory.damaged = True
         self.quietly(lambda: host_checks.watch(WATCH, recorder, memory, probe=lambda url: None,
-                                               invoke=lambda argv: (0, '')))
+                                               invoke=lambda argv: (0, '{"age_seconds":60}')))
         self.assertEqual(recorder.calls[0][:3], ['check_failed', '--check', 'state_file'])
 
 
@@ -742,7 +744,7 @@ class TestTheWatcher(StateCase):
 
         code, stderr = self.quietly(lambda: host_checks.watch(
             config, recorder, self.memory(), probe=probe or default_probe,
-            invoke=invoke or (lambda argv: (0, ''))))
+            invoke=invoke or (lambda argv: (0, '{"age_seconds":60}'))))
         return code, recorder, probed, stderr
 
     def test_configuration_lists_addresses_and_sources_and_refuses_anything_else(self):
@@ -762,6 +764,61 @@ class TestTheWatcher(StateCase):
         code, recorder, probed, _ = self.watch()
         self.assertEqual((code, recorder.calls, probed), (host_checks.EXIT_OK, [], list(WATCH.urls)))
 
+    def test_a_new_published_source_not_on_the_monitoring_list_is_reported(self):
+        registry = Path('/operator/readonly/registry.json')
+        config = dataclasses.replace(WATCH, expected_registry=registry)
+        with mock.patch.object(host_checks, 'expected_backup_sources', return_value={'control-plane': None, 'acme': 'a' * 64, 'new': 'b' * 64}):
+            code, recorder, probed, _ = self.watch(config=config)
+        self.assertEqual((code, recorder.commands(), probed), (host_checks.EXIT_FAILED, ['check_failed'], list(WATCH.urls)))
+        self.assertEqual(recorder.calls[0][recorder.calls[0].index('--target') + 1], 'new')
+
+    def test_watch_evidence_has_current_binding_and_distinguishes_uncovered_and_stale(self):
+        directory = self.state.parent.resolve()
+        registry = directory / 'registry.json'
+        registry.write_text('{}')
+        config = host_checks.WatchConfig.from_environment({
+            **WATCH_ENV, 'LIWAN_HOST_WATCH_EXPECTED_REGISTRY_PATH': str(registry),
+            'LIWAN_HOST_WATCH_REPORT_DIR': str(directory),
+        })
+        rows = [
+            {'tenantId': 'acme', 'database': 'db_acme', 'filestore': 'db_acme'},
+            {'tenantId': 'new', 'database': 'db_new', 'filestore': 'db_new'},
+        ]
+        with mock.patch.object(cli, 'resolve_registry', return_value=(0, json.dumps(rows))):
+            code, recorder, _, _ = self.watch(config=config,
+                invoke=lambda argv: (3, STALE) if 'acme' in argv else (0, '{"age_seconds":60}'))
+        self.assertEqual((code, recorder.commands()), (host_checks.EXIT_FAILED, ['check_failed', 'backup_stale']))
+        for source, status, digest in (
+            ('control-plane', 'fresh', None),
+            ('acme', 'stale', hashlib.sha256(b'acme\ndb_acme\ndb_acme').hexdigest()),
+            ('new', 'uncovered', hashlib.sha256(b'new\ndb_new\ndb_new').hexdigest()),
+        ):
+            with self.subTest(source=source):
+                evidence = json.loads((directory / f'{source}.watch.json').read_text())
+                self.assertTrue(evidence.pop('checked_at').endswith('Z'))
+                self.assertEqual(evidence, {'version': 1, 'source': source, 'binding_sha256': digest, 'status': status})
+
+    def test_watch_evidence_does_not_associate_a_previous_probe_with_a_rebound_tenant(self):
+        directory = self.state.parent.resolve()
+        registry = directory / 'registry.json'
+        registry.write_text('{}')
+        config = host_checks.WatchConfig.from_environment({
+            **WATCH_ENV, 'LIWAN_HOST_WATCH_EXPECTED_REGISTRY_PATH': str(registry),
+            'LIWAN_HOST_WATCH_REPORT_DIR': str(directory),
+        })
+        rows = iter((['before'], ['after']))
+
+        def resolve(_args):
+            names = next(rows)
+            return 0, json.dumps([{'tenantId': 'acme', 'database': name, 'filestore': name} for name in names])
+
+        with mock.patch.object(cli, 'resolve_registry', side_effect=resolve):
+            code, _, _, _ = self.watch(config=config, invoke=lambda _argv: (2, ''))
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertFalse((directory / 'acme.watch.json').exists())
+        evidence = json.loads((directory / 'control-plane.watch.json').read_text())
+        self.assertEqual(evidence['status'], 'unknown')
+
     def test_a_dead_endpoint_alerts_by_label_without_the_address_and_the_rest_still_run(self):
         def probe(url):
             if 'app.' in url:
@@ -776,7 +833,7 @@ class TestTheWatcher(StateCase):
 
     def test_a_stale_backup_alerts_through_the_existing_backup_check(self):
         def invoke(argv):
-            return (3, STALE) if 'acme' in argv else (0, '')
+            return (3, STALE) if 'acme' in argv else (0, '{"age_seconds":60}')
 
         code, recorder, _, _ = self.watch(invoke=invoke)
         self.assertEqual(code, host_checks.EXIT_OK)
@@ -808,7 +865,7 @@ class TestTheWatcher(StateCase):
             if len(queried) == 1:
                 message = 'bucket'
                 raise RuntimeError(message)
-            return 0, ''
+            return 0, '{"age_seconds":60}'
 
         code, recorder, _, stderr = self.watch(probe=probe, invoke=invoke)
         self.assertEqual((probed, len(queried)), (list(WATCH.urls), 2))
@@ -860,13 +917,13 @@ class TestTheWatcher(StateCase):
                                      probe=lambda url: None, invoke=invoke)
 
         def stale(argv):
-            return (3, STALE) if 'acme' in argv else (0, '')
+            return (3, STALE) if 'acme' in argv else (0, '{"age_seconds":60}')
 
         self.assertEqual(run_once(NOW, stale), host_checks.EXIT_OK)
         self.assertEqual(len(sent), 1)
         run_once(NOW + timedelta(minutes=5), stale)
         self.assertEqual(len(sent), 1)
-        run_once(NOW + timedelta(minutes=10), lambda argv: (0, ''))
+        run_once(NOW + timedelta(minutes=10), lambda argv: (0, '{"age_seconds":60}'))
         self.assertEqual(json.loads(self.state.read_text(encoding='utf-8'))['announced'], {})
         run_once(NOW + timedelta(minutes=15), stale)
         self.assertEqual(len(sent), 2)

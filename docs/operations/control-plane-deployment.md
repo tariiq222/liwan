@@ -100,7 +100,7 @@ Health checks:
 - Console: `vendor-console` healthy; the admin host serves the sign-in page; sign in with the enrollment link.
 - Webhook: from outside, `POST` to another path of the control host answers 404; `GET` of the event path answers 404; a Moyasar test event reaches the log as an accepted or a named rejection (`signature_invalid`, `merchant_mismatch`, `mode_mismatch`).
 - Mail and alerts: no dry-run command exists. Use test recipients on a test customer, and one Telegram test event. Authentica SMS and Turnstile are exercised by one test sign-up on an authorized deployment.
-- Backup: `deploy/control-plane/backup-control-plane.sh check` (see `control-plane-backup-restore.md`).
+- Backup: `python3 -B -m deploy.backup.schedule control check` (see `control-plane-backup-restore.md`).
 
 ## Service health
 
@@ -214,7 +214,7 @@ check. Retain the old key in the operator's secret store for backups made before
 
 ## Upgrade
 
-1. Take a fresh control database backup (`backup-control-plane.sh daily`), and confirm it is complete.
+1. Take a fresh control database backup (`python3 -B -m deploy.backup.schedule control daily`), and confirm it is complete.
 2. Build and tag the new images; set `LIWAN_IMAGE_TAG`.
 3. Roles, then migrate first: `ensure-roles.sh` as in the first deployment, then `... --profile migrate run --rm control-migrate` (no empty-database declaration: this database is
    served and must sit on a version the new build knows, or be older than its newest migration). This order applies only

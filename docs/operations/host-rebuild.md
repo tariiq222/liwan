@@ -31,6 +31,12 @@ Related pages: [environment-bringup.md](environment-bringup.md) (row numbers suc
   host the panel is lost with it and no source for the tag is documented (gap 7). The host must run that release when
   tenants are restored (gap 1).
 
+## Recovery mode
+
+Follow steps 1 to 3 in either mode. For approved, pinned recovery, use [the journaled rebuild procedure](../../deploy/release/README.md#rebuild-from-pinned-approvals)
+in place of the manual calls in steps 4 to 10. The same finance review in step 6 and per-tenant inspection in step 9 apply.
+Continue at step 11 only after the verified release is serving. The rest of this guide describes the operator-managed procedure.
+
 ## Order of the steps
 
 ### 1. Bring up the new VM
@@ -189,8 +195,7 @@ A tenant with no record at that path makes the second call refuse with `tenant_r
 needs about four times the archive size free while the command runs. Exit codes (0, 2, 3, 4, 75) and what to do after each
 are in the OPERATIONS.md section above.
 
-A tenant whose artifact predates a release that added a module exits 3 (gap 1). A tenant that holds an attachment in a
-per-tenant bucket is reported in `bucket_references` and is not verified (gap 2).
+A tenant whose artifact predates a release that added a module exits 3 (gap 1). For external attachments, confirm the storage binding and compare the verified count with `bucket_references` (gap 2).
 
 ### 9. Check each record
 
@@ -269,8 +274,9 @@ first RTO measurement.
    fails and `restore-original` exits 3, and the second `rebuild` call refuses with `restored_version_refused` when a tenant
    has a module newer than, or missing from, the checkout. The host must run the release that took the artifact. A step that
    upgrades the restored database first does not exist (deploy/OPERATIONS.md, "Restore under the original name").
-2. Tenants whose attachments live in a per-tenant OCI bucket: capture refuses them today, so no artifact exists for them and
-   nothing in this page restores their files. The second call refuses a restored tenant with `bucket_references` other than 0.
+2. External attachments require [trusted storage bindings](../../deploy/OPERATIONS.md#registry-bound-external-attachments).
+   A missing original IAM credential, changed storage binding, or occupied bucket requires manual reconciliation.
+   Local tests do not verify the operator's OCI permissions, or prove that a complete offsite copy exists for a particular tenant.
 3. No tenant readiness route is documented. Steps 12 and 14 rely on health checks and the A8.5 and A9.1 requests.
 4. The contents of the state directory are lost with the host (`reservations/`, `tenant-storage/`, `credentials/` and the
    rest). It is not proven that no running tenant needs them.

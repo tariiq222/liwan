@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
     from deploy.backup.keyring import Keyring
 
+CONTROL_PLANE_SOURCE = 'control-plane'
 KIND_HOURLY = 'hourly'
 KIND_DAILY = 'daily'
 # The operator's one-off copy. It is a complete encrypted artifact like the other two,

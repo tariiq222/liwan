@@ -543,7 +543,7 @@ capture, and one that finds nobody holding it simply takes the hold itself. The 
 
 - **What protects `liwan_control`.** The same hold covers the control database only when the control-plane backup runs as root on the release
   host with the default lock directory (no `LIWAN_BACKUP_LOCK_DIR`): it then meets the hold, exits `75` and
-  `backup-control-plane.sh` skips that run without an alert. A control-plane backup scheduled from another host or as another user locks in
+  `python3 -B -m deploy.backup.schedule control` skips that run without an alert. A control-plane backup scheduled from another host or as another user locks in
   a directory the release cannot see and is not covered by the hold.
 
 The unit must be installed again by hand on a host that already runs the timer (`systemctl daemon-reload`), and the first release that
@@ -927,8 +927,10 @@ the control copy it just captured into a scratch database, `liwan_control_rehear
 path), and runs `control-migrate` of the candidate's own image on that copy. `upgrade` then runs the same migration on the
 served database, which the rehearsal has already proven.
 
-- The scratch database is dropped before the restore and again after the rehearsal, whatever its outcome, so no plaintext
-  copy of the billing database outlives the attempt. A run killed inside the rehearsal leaves it behind; the next run drops it first.
+- The capture receipt pins the exact control artifact across retries. An occupied rehearsal target stops the run.
+  Cleanup requires a verified restore and unchanged database identity. If the attempt stops before confirming the
+  target, investigate the retained scratch database and restrict access before resuming. A new attempt will not
+  remove an unidentified copy.
 - The scratch database is created for `liwan_control_owner` and restored in that role's session (`--owner-role`), so the copy is the owner's as a
   served database is. The candidate's control database URL is derived inside the container from `CONTROL_MIGRATION_DATABASE_URL` (the owner's); the password never
   reaches a command line, and a URL that cannot be pointed at another database refuses instead of migrating the served one.
@@ -1021,7 +1023,54 @@ until it is healthy.
 python3 -B /opt/liwan/current/deploy/release/release.py rebuild --environment <env> --tag release/19.0.X.Y.Z
 ```
 
-The same command line runs twice, with the operator's restores between the calls. The operator names the release with `--tag`
+### Rebuild from pinned approvals
+
+For an empty replacement host, use the same `rebuild` command with an approved recovery plan. Prepare and verify keys,
+passwords, provider configuration and the matching release as in [the host runbook](../../docs/operations/host-rebuild.md)
+before starting. Do not activate timers or the worker while a rebuild waits. The plan never grants access to a live host.
+
+Prepare the exact references using the matching installation's trusted backup read environment and keyring.
+Use `python3 -B -m deploy.backup pin --control-plane --kind hourly` and, per tenant,
+`python3 -B -m deploy.backup pin --tenant <id> --kind daily`. Choose the kind and optional
+`--captured-at YYYY-MM-DDTHHMMSSZ` from the incident window. Without a registry on a fresh machine, supply the
+independently known original database with `--source-db` and leave `LIWAN_TENANT_REGISTRY_PATH` unset for this
+preparation step. Where a registry is configured its binding must agree. A pin authenticates the outer manifest and
+records the expected scope. The restore checks the database inside the archive and revalidates the binding. Resolve
+ties by kind. A manual candidate cannot be used here.
+
+Use one private, regular, absolute, unlinked plan file (0600, owned by the executing operator). Its top-level fields are
+`version` (integer 1), `environment`, `tag` (exact release tag) and `targets`. Each target contains exactly `artifact_ref`
+(the complete object returned by `pin`, with `source`, `scope`, `kind`, `captured_at` and `manifest_sha256`) and
+`approved_until` (UTC, `YYYY-MM-DDTHH:MM:SSZ`). Include control and every non-retired tenant exactly once.
+No credentials, shell commands, arbitrary endpoints or target directories belong in the plan. The deployment sets
+`LIWAN_RELEASE_RECOVERY_CONTROL_ENV_FILE` and `LIWAN_RELEASE_RECOVERY_TENANT_ENV_FILE` if the private backup
+environment files differ from `/etc/liwan/control-backup.env` and `/etc/liwan/tenant-backup.env`. Supply a private
+`PGPASSFILE` in release configuration for the bootstrap connection. For external storage see
+[the attachment requirements](../OPERATIONS.md#registry-bound-external-attachments).
+
+Run the following calls separately on the replacement host. Stop and read the reason after every call. A waiting
+checkpoint exits 3. Do not chain these commands or acknowledge a check before performing it.
+
+1. After verifying the off-host keys, run `release.py rebuild --environment <env> --tag <tag> --restore-plan <path> --confirm-recovery-keys`.
+   The first call prepares the databases and saves the plan to the existing release journal.
+2. Run `release.py rebuild --environment <env> --tag <tag>`. This restores the pinned control database into the
+   expected empty bootstrap target. Inspect the receipt and reconcile payments, subscription and entitlement changes
+   while workers remain stopped. Stop on any ambiguous payment or data-loss decision.
+3. Only after reconciliation, append `--confirm-financial-reconciliation` to the command in step 2. The registry is
+   republished, checked against the planned set, then each tenant is restored and verified. Check each loss window
+   and any remaining manual configuration before authorizing service startup.
+4. At the service checkpoint append `--start-restored-services` to the command in step 2. The existing version checks,
+   upgrade and readiness probes still apply. Finish the timers, routing, DNS and external checks in the host runbook.
+
+To resume after a completed checkpoint use the same environment and tag. The journal retains exact references and
+target identities. Never replace the approved file with newer snapshots. A started mutation with no confirmed record,
+changed target, incomplete remote upload or expired unused authorization requires operator inspection. No automatic retry
+may overwrite an occupied database or filestore. These commands do not perform DNS cutover, financial reconciliation
+or recovery of external keys.
+
+### Operator-managed rebuild
+
+Without a plan the same command line runs twice, with the operator's restores between the calls. The operator names the release with `--tag`
 under any tag policy, because the highest tag is not necessarily the one the lost host served. The newest `release-...`
 catalog version in the restored control database and staging's job history name it. The staging proof is checked exactly as
 for `run`, before the document image is pulled, and nothing skips it.
@@ -1052,7 +1101,7 @@ exit 2, leaves the journal as it was and issues only reads and the version check
 | `restore_record_unreadable` | a record is not a JSON object |
 | `tenant_restore_record_missing` | a non-retired tenant has no record |
 | `tenant_restore_unverified` | the record lacks `restore_verified: true`, or its `tenant` or `database` is not the registry's, or `bucket_references` is not a number |
-| `tenant_restore_bucket_references` | `bucket_references` is not 0: the restored database points at objects in a bucket |
+| `tenant_restore_bucket_references` | the restored external references lack a verified storage binding or a matching count of verified objects |
 | `tenant_database_missing`, `tenant_filestore_missing` | the database is not in `pg_database`, or its filestore folder is missing |
 | `control_restore_missing`, `control_restore_unverified` | no control plane record, or it lacks `restore_verified: true` and `target_db` `liwan_control` (an empty `liwan_control` exists on every new host, so only the record tells it from a restored one) |
 | `canary_required`, `canary_unknown`, `canary_disabled` | the canary config of two or more tenants, as in "The canary tenant" |
@@ -1087,7 +1136,7 @@ log, leaves it migrated. Do this by hand before the second call:
 5. The second call. While a rebuild is unfinished `run` refuses with `rebuild_in_progress`, and `rollback`
 cancels a rebuild that waits in `restoring` or has not stopped anything yet.
 
-Still manual: choosing the tag, the control plane restore and its reconcile, the registry recovery, the `restore-original`
+In operator-managed mode the manual steps include choosing the tag, the control plane restore and its reconcile, the registry recovery, the `restore-original`
 loop, the backup timers, the Openship route and DNS, the credentials of outside providers and the loss report.
 
 ## Edge check (staging host)

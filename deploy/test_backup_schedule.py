@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import hashlib
 import io
 import json
 import os
@@ -16,15 +17,16 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from deploy.backup import cli, schedule
+from deploy.backup import cli, reports, schedule
 from deploy.backup.errors import BackupError
 from deploy.backup.lock import DEFAULT_LOCK_DIR, LOCK_DIR_ENV, LOCK_DIR_NAME
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
+BEFORE_DAILY = datetime(2026, 12, 8, 1, 15, tzinfo=timezone.utc)
 NOON = datetime(2026, 12, 8, 12, 15, tzinfo=timezone.utc)
 DAILY_HOUR = datetime(2026, 12, 8, schedule.DAILY_CAPTURE_HOUR_UTC, 15, tzinfo=timezone.utc)
 CONFIG = schedule.ScheduleConfig(
@@ -44,7 +46,7 @@ class Recorder:
         self.calls.append(argv)
         tenant = argv[argv.index('--tenant') + 1]
         key = (argv[0], tenant, argv[argv.index('--kind') + 1] if '--kind' in argv else None)
-        return self.replies.get(key, self.replies.get((argv[0], tenant), (cli.EXIT_OK, '{}')))
+        return self.replies.get(key, self.replies.get((argv[0], tenant), age_reply(60) if argv[0] == 'age' else (cli.EXIT_OK, '{}')))
 
     def commands(self):
         return [(call[0], call[call.index('--tenant') + 1]) for call in self.calls]
@@ -81,8 +83,18 @@ def age_reply(age):
     return (cli.EXIT_NOT_VERIFIED if stale else cli.EXIT_OK), json.dumps({'age_seconds': age, 'stale': stale})
 
 
+
+def age_reply_for(measured_at, *, daily_at):
+    return cli.EXIT_OK, json.dumps({
+        'measured_at': measured_at.isoformat(),
+        'newest_captured_at': (measured_at - timedelta(minutes=1)).isoformat(),
+        'newest_daily_captured_at': daily_at.isoformat(),
+        'age_seconds': 60, 'stale': False,
+    })
+
+
 class TestRun(unittest.TestCase):
-    def run_schedule(self, tenants, invoke, now=NOON, config=CONFIG, clock=None):
+    def run_schedule(self, tenants, invoke, now=BEFORE_DAILY, config=CONFIG, clock=None):
         alert_calls: list[list[str]] = []
         stderr = io.StringIO()
         extra = {'clock': clock} if clock else {}
@@ -141,7 +153,7 @@ class TestRun(unittest.TestCase):
         reasons = {call[call.index('--database') + 1]: call for call in alert_calls if call[2] != 'c'}
         self.assertEqual(sorted(reasons), ['a', 'b', 'd'])
         self.assertEqual(reasons['b'][:1], ['backup_stale'])  # 4000 s old: past the RPO
-        self.assertEqual(reasons['b'][reasons['b'].index('--age-seconds') + 1], '4000')
+        self.assertEqual(reasons['b'][reasons['b'].index('--age-seconds') + 1], '6400')
         for fresh in ('a', 'd'):  # still inside the RPO: backup_stale would raise nothing, so the failure alert is used
             self.assertEqual(reasons[fresh], ['backup_failed', '--database', fresh, '--reason', schedule.REASON_NOT_REACHED])
 
@@ -167,7 +179,6 @@ class TestRun(unittest.TestCase):
             self.assertEqual([call[call.index('--database') + 1] for call in alert_calls], ['b'])
             self.assertIn(('prune', 'a'), invoke.commands())
             self.assertEqual(schedule.runs.last_outcome(Path(work), 'a'), 'captured')
-            self.assertTrue(config.daily_marker('a').exists() and config.daily_marker('b').exists())
             later = Recorder()
             self.run_schedule(['a', 'b'], later, now=NOON, config=config)
             self.assertEqual(sorted(call[call.index('--tenant') + 1] for call in later.calls
@@ -205,12 +216,14 @@ class TestRun(unittest.TestCase):
             config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
             code = schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a', 'b', 'c'], invoke=swallowing,
                                 alert=lambda argv: alert_calls.append(argv) or 0, stop=stop)
-            owed = [config.daily_marker(t).exists() for t in ('a', 'b', 'c')]
+            later = Recorder()
+            self.run_schedule(['a', 'b', 'c'], later, now=NOON, config=config)
+            owed = [call[call.index('--tenant') + 1] for call in later.calls if '--kind' in call and 'daily' in call]
         self.assertEqual(code, schedule.EXIT_FAILED)
         self.assertEqual(self.captured(invoke), [])
         named = sorted(call[call.index('--database') + 1] for call in alert_calls)
         self.assertEqual(sorted(set(named)), ['a', 'b', 'c'])
-        self.assertEqual(owed, [True, True, True])
+        self.assertEqual(sorted(owed), ['a', 'b', 'c'])
 
     def test_the_stop_signal_handler_is_installed_by_main(self):
         with mock.patch.object(schedule.signal, 'signal') as install, mock.patch.object(schedule, 'run', return_value=0):
@@ -288,7 +301,7 @@ class TestRun(unittest.TestCase):
         self.assertEqual(code, schedule.EXIT_FAILED)
         self.assertEqual(alert_calls, [['backup_failed', '--database', 'a', '--reason', 'hourly capture failed']])
         self.assertIn(('age', 'b'), invoke.commands())
-        self.assertNotIn(('age', 'a'), invoke.commands()[2:])  # no freshness check after the failed capture
+        self.assertIn(('age', 'a'), invoke.commands()[2:])
 
     def test_a_capture_held_by_a_release_is_skipped_without_an_alert_or_a_failure(self):
         invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, '')})
@@ -297,6 +310,152 @@ class TestRun(unittest.TestCase):
         # The retention prune and the freshness check still run for the held tenant.
         self.assertEqual(invoke.commands()[2:], [('capture', 'a'), ('prune', 'a'), ('age', 'a'),
                                                  ('capture', 'b'), ('prune', 'b'), ('age', 'b')])
+
+    def test_a_transient_daily_failure_retries_once_on_the_next_tick(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = dataclasses.replace(CONFIG, work_root=Path(work))
+            for hours, expected in ((0, ['hourly', 'daily']), (1, ['hourly', 'daily']), (2, ['hourly'])):
+                invoke = Recorder({('capture', 'a', 'daily'): (cli.EXIT_TRANSIENT, '')})
+                self.run_schedule(['a'], invoke, now=DAILY_HOUR + timedelta(hours=hours), config=config)
+                self.assertEqual([call[call.index('--kind') + 1] for call in invoke.calls if call[0] == 'capture'], expected)
+
+    def test_an_hourly_failure_is_followed_by_freshness_check(self):
+        invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_REFUSED, ''), ('age', 'a'): age_reply(4000)})
+        code, alerts = self.run_schedule(['a'], invoke)
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        self.assertEqual([call[0] for call in alerts], ['backup_failed', 'backup_stale'])
+        self.assertEqual(invoke.commands()[-1], ('age', 'a'))
+
+    def test_multiple_daily_hour_ticks_produce_only_one_daily_per_utc_date(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = dataclasses.replace(CONFIG, work_root=Path(work))
+            first, second = Recorder(), Recorder()
+            self.run_schedule(['a'], first, now=DAILY_HOUR, config=config)
+            self.run_schedule(['a'], second, now=DAILY_HOUR + timedelta(minutes=30), config=config)
+            self.assertEqual([call[call.index('--kind') + 1] for call in second.calls if call[0] == 'capture'], ['hourly'])
+
+    def test_a_held_daily_is_not_captured_under_yesterdays_date(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = dataclasses.replace(CONFIG, work_root=Path(work))
+            held, next_day = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')}), Recorder()
+            self.run_schedule(['a'], held, now=DAILY_HOUR, config=config)
+            self.run_schedule(['a'], next_day, now=DAILY_HOUR + timedelta(hours=23), config=config)
+            self.assertEqual([call[call.index('--kind') + 1] for call in next_day.calls if call[0] == 'capture'], ['hourly'])
+
+    def test_upload_completion_reports_a_prior_gap_even_when_the_new_copy_is_fresh(self):
+        clock = Clock()
+        invoke = TimedRecorder(clock, {'capture': 121}, {('age', 'a'): age_reply(3500)})
+
+        def read_after_upload(argv):
+            if argv[0] == 'age' and clock.now:
+                return age_reply(121)
+            return invoke(argv)
+
+        code, alerts = self.run_schedule(['a'], read_after_upload, clock=clock)
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        self.assertEqual([(call[0], call[call.index('--age-seconds') + 1]) for call in alerts], [('backup_stale', '3621')])
+
+    def test_a_retired_source_reported_by_capture_is_neither_pruned_nor_alerted(self):
+        invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_OK, '{"status":"skipped","reason":"retired","source":"a"}')})
+        code, alerts = self.run_schedule(['a'], invoke)
+        self.assertEqual((code, alerts), (schedule.EXIT_OK, []))
+        self.assertEqual(invoke.commands(), [('age', 'a'), ('capture', 'a')])
+
+    def test_a_two_day_old_daily_without_a_ledger_is_already_failed_before_todays_due_time(self):
+        age = age_reply_for(BEFORE_DAILY, daily_at=BEFORE_DAILY - timedelta(days=2))
+        recorder = Recorder({('age', 'a'): age})
+        code, alerts = self.run_schedule(['a'], recorder)
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        self.assertIn(['backup_failed', '--database', 'a', '--reason', schedule.REASON_DAILY_FAILED], alerts)
+
+    def test_daily_success_requires_the_expected_date_in_final_inventory(self):
+        age = age_reply_for(DAILY_HOUR, daily_at=DAILY_HOUR - timedelta(days=1))
+        recorder = Recorder({('age', 'a'): age})
+        code, alerts = self.run_schedule(['a'], recorder, now=DAILY_HOUR)
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        self.assertIn(['backup_failed', '--database', 'a', '--reason', schedule.REASON_DAILY_FAILED], alerts)
+
+    def test_a_daily_left_out_by_the_budget_is_persisted_before_the_next_tick(self):
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as work:
+            config = dataclasses.replace(CONFIG, work_root=Path(work), start_deadline=10)
+            recorder = TimedRecorder(clock, {'capture': 10})
+            self.run_schedule(['a', 'b'], recorder, now=DAILY_HOUR, config=config, clock=clock)
+            for tenant in ('a', 'b'):
+                daily = schedule.daily.read(config.daily_path(tenant))
+                self.assertIsNotNone(daily)
+                self.assertEqual((daily.day, daily.state), (DAILY_HOUR.date(), 'owed'))
+
+    def test_capture_result_and_failed_list_produce_minimal_unknown_freshness_evidence(self):
+        binding = {'database': 'schema2', 'filestore': 'schema2', 'retired': False}
+        first_age = (cli.EXIT_OK, json.dumps({
+            'source': 'a', 'newest_captured_at': '2026-12-08T01:14:00+00:00', 'newest_daily_captured_at': None,
+            'measured_at': '2026-12-08T01:15:00+00:00', 'age_seconds': 60,
+        }))
+        ages = iter((first_age, (cli.EXIT_REFUSED, '')))
+        recorder = Recorder()
+
+        def invoke(argv):
+            return next(ages) if argv[0] == 'age' else recorder(argv)
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            root = Path(tmp).resolve()
+            config = dataclasses.replace(CONFIG, work_root=root / 'work', report_dir=root, store_root=root / 'backup')
+            status = schedule.run(config, now=BEFORE_DAILY, tenants=lambda: ['a'], invoke=invoke, alert=lambda _a: 0,
+                                  clock=Clock(), binding=lambda _a: binding)
+            document = root / 'a.json'
+            self.assertEqual(status, schedule.EXIT_FAILED)
+            self.assertEqual(json.loads(document.read_text()), {
+                'version': 1, 'source': 'a', 'reported_at': '2026-12-08T01:15:00Z', 'captured_at': None,
+                'binding_sha256': hashlib.sha256(b'a\nschema2\nschema2').hexdigest(),
+                'outcome': 'captured', 'daily': 'unknown', 'prune': 'ok', 'rpo_breached': None, 'storage': 'local',
+            })
+            self.assertEqual(document.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(list(root.glob('.*.tmp')), [])
+
+    def test_control_daily_is_deferred_when_hourly_run_owns_the_scheduler_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = dataclasses.replace(CONFIG, work_root=root / 'work', state_root=root / 'state',
+                                         data_dir=None, control_db='liwan_control')
+            calls = []
+
+            def invoke(argv):
+                self.assertIn('--control-plane', argv)
+                self.assertNotIn('--tenant', argv)
+                if argv[0] == 'age':
+                    return age_reply(60)
+                if argv[0] == 'capture':
+                    calls.append(argv[argv.index('--kind') + 1])
+                    self.assertEqual(argv[argv.index('--db-name') + 1], 'liwan_control')
+                    if calls == ['hourly']:
+                        reentrant = schedule.run(config, now=DAILY_HOUR, control_mode='daily',
+                                                 invoke=lambda args: self.fail(f'overlapping unit invoked {args[0]}'))
+                        self.assertEqual(reentrant, schedule.EXIT_OK)
+                return cli.EXIT_OK, '{}'
+
+            for mode in ('hourly', 'daily'):
+                self.assertEqual(schedule.run(config, now=DAILY_HOUR, control_mode=mode, invoke=invoke), schedule.EXIT_OK)
+            self.assertEqual(calls, ['hourly', 'daily'])
+
+    def test_independent_control_check_needs_neither_database_config_nor_write_commands(self):
+        environment = {'LIWAN_CONTROL_BACKUP_STORE_ROOT': '/local'}
+        with mock.patch.object(schedule, 'invoke_cli', return_value=age_reply(7200)) as invoke, \
+                mock.patch.object(schedule, 'send_alert', return_value=0) as alert, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(schedule.main(environment, ['control', 'check']), schedule.EXIT_FAILED)
+        invoke.assert_called_once_with(['age', '--control-plane', '--store-root', '/local'])
+        alert.assert_called_once_with(['backup_stale', '--database', 'control-plane', '--age-seconds', '7200',
+                                       '--rpo-seconds', '3600'])
+
+    def test_a_drill_report_cannot_write_through_a_linked_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            destination = root / 'linked'
+            destination.symlink_to(root, target_is_directory=True)
+            with self.assertRaises(BackupError):
+                reports.write_drill_report(destination, 'control-plane', binding_sha256=None, finished_at=NOON,
+                                           captured_at=None, verified=False, elapsed_seconds=None)
+            self.assertFalse((root / 'control-plane.drill.json').exists())
 
     def test_a_held_daily_capture_does_not_skip_the_hourly_one(self):
         invoke = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
@@ -310,9 +469,9 @@ class TestRun(unittest.TestCase):
     def test_a_daily_marker_that_cannot_be_written_is_an_alert_not_a_silent_loss(self):
         invoke = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
         with tempfile.TemporaryDirectory() as work:
-            blocked = Path(work) / 'file'
-            blocked.write_text('x', encoding='utf-8')  # the work root is a file: no directory can be made under it
-            config = schedule.ScheduleConfig(blocked, Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            blocked = Path(work) / 'daily'
+            blocked.write_text('x', encoding='utf-8')  # state cannot be read or written; hourly remains independent
+            config = dataclasses.replace(CONFIG, work_root=Path(work))
             code, alert_calls = self.run_schedule(['a'], invoke, now=DAILY_HOUR, config=config)
         self.assertEqual(code, schedule.EXIT_FAILED)
         self.assertEqual(alert_calls[0][-1], schedule.REASON_DAILY_MARKER)
@@ -323,12 +482,12 @@ class TestRun(unittest.TestCase):
             held = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
             code, alert_calls = self.run_schedule(['a'], held, now=DAILY_HOUR, config=config)
             self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
-            self.assertTrue(config.daily_marker('a').exists())
+            self.assertEqual(schedule.daily.read(config.daily_path('a')).state, 'owed')
             kinds = lambda recorder: [call[call.index('--kind') + 1] for call in recorder.calls if call[0] == 'capture']  # noqa: E731
             later = Recorder()
             self.run_schedule(['a'], later, now=NOON, config=config)  # still owed: the daily runs again with the hourly
             self.assertEqual(kinds(later), ['hourly', 'daily'])
-            self.assertFalse(config.daily_marker('a').exists())
+            self.assertEqual(schedule.daily.read(config.daily_path('a')).state, 'ok')
             after = Recorder()
             self.run_schedule(['a'], after, now=NOON, config=config)
             self.assertEqual(kinds(after), ['hourly'])
@@ -340,7 +499,7 @@ class TestRun(unittest.TestCase):
             for now in (DAILY_HOUR, NOON, NOON):
                 code, alert_calls = self.run_schedule(['a'], held, now=now, config=config)
                 self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
-            self.assertTrue(config.daily_marker('a').exists())
+            self.assertEqual(schedule.daily.read(config.daily_path('a')).state, 'owed')
 
     def test_a_tenant_held_past_the_rpo_is_still_reported_stale(self):
         invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, ''),
@@ -377,7 +536,7 @@ class TestRun(unittest.TestCase):
         invoke = Recorder()
         alert_calls: list[list[str]] = []
         with contextlib.redirect_stderr(io.StringIO()):
-            code = schedule.run(CONFIG, now=NOON, tenants=broken, invoke=invoke,
+            code = schedule.run(CONFIG, now=BEFORE_DAILY, tenants=broken, invoke=invoke,
                                 alert=lambda argv: alert_calls.append(argv) or 0)
         self.assertEqual((code, invoke.calls), (schedule.EXIT_FAILED, []))
         self.assertEqual(alert_calls[0][:3], ['backup_failed', '--database', schedule.REGISTRY_TARGET])
@@ -388,10 +547,9 @@ class TestRun(unittest.TestCase):
         self.assertEqual(invoke.calls, [])
 
     def test_a_filesystem_store_is_passed_to_every_command(self):
-        config = schedule.ScheduleConfig(Path('/w'), Path('/d'), Path('/pg_dump'), store_root=Path('/store'))
         invoke = Recorder()
-        with contextlib.redirect_stderr(io.StringIO()):
-            schedule.run(config, now=NOON, tenants=lambda: ['a'], invoke=invoke, alert=lambda _a: 0)
+        with tempfile.TemporaryDirectory() as work:
+            self.run_schedule(['a'], invoke, config=dataclasses.replace(CONFIG, work_root=Path(work), store_root=Path('/store')))
         for call in invoke.calls:
             self.assertEqual(call[call.index('--store-root') + 1], '/store')
 

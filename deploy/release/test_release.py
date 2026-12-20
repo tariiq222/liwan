@@ -327,6 +327,15 @@ class FakeRunner:
         joined = ' '.join(argv)
         if case.on_command:
             case.on_command(argv, stdin)
+        if argv[:5] == ['python3', '-B', '-m', 'deploy.backup', 'capture'] and '--control-plane' in argv:
+            return 0, json.dumps({'status': 'captured', 'artifact_ref': {
+                'source': 'control-plane', 'scope': 'liwan_control', 'kind': 'hourly',
+                'captured_at': '2026-11-29T123456Z', 'manifest_sha256': 'a' * 64,
+            }})
+        if len(argv) > 2 and argv[2].endswith('restore_control_plane.py') and '--target-db' in argv:
+            target = argv[argv.index('--target-db') + 1]
+            case.postgres.databases.add(target)
+            return 0, ''
         if argv[:4] == ['python3', '-B', '-m', 'deploy.stack.render']:  # the checkout's own renderer, really run
             self.renders.append((Path(self.cwds[-1]).name, argv, self.last_env['PYTHONPATH']))
             done = subprocess.run(argv, cwd=self.cwds[-1], env={**self.last_env, 'PATH': os.environ['PATH']}, text=True,
@@ -2200,12 +2209,16 @@ class ReleaseTest(unittest.TestCase):
     def test_the_control_migration_is_rehearsed_on_the_captured_backup_before_maintenance(self):
         self.assertEqual(self.main(), release.EXIT_OK)
         (restore,) = [call for call in self.runner.calls if any('restore_control_plane.py' in word for word in call)]
-        self.assertEqual(restore[2], str(self.paths.releases / NEW / 'deploy/control-plane/restore_control_plane.py'))
+        self.assertEqual(restore[2], str(release.ROOT / 'deploy/control-plane/restore_control_plane.py'))
+        self.assertEqual(json.loads(restore[restore.index('--artifact-ref') + 1]), {
+            'source': 'control-plane', 'scope': 'liwan_control', 'kind': 'hourly',
+            'captured_at': '2026-11-29T123456Z', 'manifest_sha256': 'a' * 64,
+        })
         self.assertEqual(restore[restore.index('--target-db') + 1], 'liwan_control_rehearsal')
         self.assertEqual(restore[restore.index('--pg-host') + 1], '127.0.0.1')
         self.assertEqual(restore[restore.index('--pg-port') + 1], '15432')
         self.assertEqual(restore[restore.index('--owner-role') + 1], 'liwan_control_owner')  # the copy is the owner's, as a served database is
-        self.assertEqual(self.runner.envs[self.runner.calls.index(restore)]['PYTHONPATH'], str(self.paths.releases / NEW))
+        self.assertEqual(self.runner.envs[self.runner.calls.index(restore)]['PYTHONPATH'], str(release.ROOT))
         rehearsal = next(call for call in self.runner.calls if call[-1] == release.REHEARSAL_MIGRATE_SCRIPT)
         self.assertEqual(rehearsal[-3:], ['control-migrate', '-c', release.REHEARSAL_MIGRATE_SCRIPT])
         # The scratch database is derived from the owner's URL inside the container, so the served database is never migrated.
@@ -2217,7 +2230,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertLess(self.runner.calls.index(restore), first_stop)
         self.assertLess(self.runner.calls.index(rehearsal), first_stop)
         drops = [sql for sql in self.sql if 'DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql]
-        self.assertEqual(len(drops), 2)  # before the restore, and again after the rehearsal
+        self.assertEqual(len(drops), 1)  # only a database known to have been created by this successful restore
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.pool.marker.exists())  # the rehearsal ran before maintenance, not inside it
 
@@ -2283,6 +2296,39 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.compose_stops() or self.pool.marker.exists())
         self.assertEqual(self.control_migrations(), [])  # production was never migrated
         self.assertTrue(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
+
+    def test_an_existing_rehearsal_database_is_not_replaced_or_dropped(self):
+        self.postgres.databases.add(release.CONTROL_REHEARSAL_DB)
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back control_rehearsal_target_occupied')
+        self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
+        self.assertFalse(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
+
+    def test_replaced_rehearsal_target_is_not_dropped_and_release_refuses_to_continue(self):
+        original = self.runner.answer
+
+        def replace_target(argv, stdin):
+            if argv[-1] == release.REHEARSAL_MIGRATE_SCRIPT:
+                self.postgres.oids.pop(release.CONTROL_REHEARSAL_DB)
+            return original(argv, stdin)
+
+        self.runner.answer = replace_target
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back control_rehearsal_cleanup_failed')
+        self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
+        self.assertEqual(self.control_migrations(), [])
+        self.assertFalse(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
+
+    def test_an_interrupted_capture_never_reuses_a_pin_while_ingress_kept_serving(self):
+        self.interrupted('captured')
+        journal = self.phase_record()
+        journal['controlBackup'] = {'source': 'control-plane', 'scope': 'liwan_control', 'kind': 'hourly',
+                                    'captured_at': '2026-11-29T123456Z', 'manifest_sha256': 'a' * 64}
+        release.write_json(self.state / 'run.json', journal)
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back control_capture_interrupted')
+        self.assertFalse(self.commands('capture'))
+        self.assertEqual(self.control_migrations(), [])
 
     def test_insufficient_disk_is_refused_before_anything_stops(self):
         self.two_tenants()

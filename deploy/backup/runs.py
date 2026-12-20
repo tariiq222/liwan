@@ -8,11 +8,11 @@ back, so the growth of a tenant's capture time is visible long before the run ce
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Collection
 from pathlib import Path
 
 from deploy.backup.errors import BackupError
+from deploy.backup.reports import atomic_json
 
 RUNS_DIRECTORY = 'tenant-runs'
 OUTCOME_CAPTURED = 'captured'
@@ -28,12 +28,7 @@ def write_run(work_root: Path, tenant: str, record: dict[str, object]) -> None:
     """Replace the tenant's record atomically; raises ``OSError`` when the work root cannot be written."""
     path = run_record_path(work_root, tenant)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix('.tmp')
-    with temporary.open('w', encoding='utf-8') as handle:
-        handle.write(json.dumps(record, sort_keys=True) + '\n')
-        handle.flush()
-        os.fsync(handle.fileno())
-    temporary.replace(path)
+    atomic_json(path, record)
 
 
 def last_outcome(work_root: Path, tenant: str) -> str | None:

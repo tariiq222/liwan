@@ -107,6 +107,8 @@ class Stack:
         return Completed(stdout=answer)
 
     def answer(self, stage: str, arguments: list[str], kwargs) -> str:
+        if stage == 'inspect-storage':
+            return '-- PostgreSQL database dump\n-- PostgreSQL database dump complete\n'
         if stage == 'exists-db':
             return '1\n' if self.database_exists else '0\n'
         if stage == 'exists-files':
@@ -389,7 +391,7 @@ class TestRestore(RestoreCase):
         code, stdout, stderr = self.run_main()
         self.assertEqual((code, stderr), (EXIT_OK, ''))
         self.assertEqual(self.stack.stages(), [
-            'container-check', 'exists-db', 'exists-files', 'container-check', 'exists-db', 'exists-files', 'create', 'restore-db', 'restore-ai', 'unpack',
+            'container-check', 'exists-db', 'exists-files', 'inspect-storage', 'container-check', 'exists-db', 'exists-files', 'create', 'restore-db', 'restore-ai', 'unpack',
             'verify-query', 'verify-query', 'verify-query', 'verify-query', 'check-files', 'container-check',
         ])
         self.assertNotIn('drop', self.stack.stages())

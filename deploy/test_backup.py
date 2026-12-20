@@ -1155,6 +1155,60 @@ class TestPrune(PipelineCase):
         report = prune(self.store, TENANT, self.now())
         self.assertEqual((report.kept, report.deleted), ((), ()))
 
+    def test_retention_uses_one_inventory_and_never_deletes_unknown_keys(self):
+        fresh = self.put_artifact('hourly', self.now() - timedelta(days=1))
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=8))
+        note = stale + 'operator-note.txt'
+        self.store.put(note, b'keep')
+        with mock.patch.object(self.store, 'list', wraps=self.store.list) as inventory:
+            result = prune(self.store, TENANT, self.now())
+            inventory.assert_called_once_with(f'{TENANT}/')
+        self.assertEqual(sorted(action.key for action in result.deleted), sorted([
+            stale + artifact.MANIFEST_NAME, stale + artifact.ARTIFACT_CIPHERTEXT_NAME, stale + artifact.CHECKSUMS_NAME,
+        ]))
+        self.assertEqual(self.store.list(stale), [note])
+        self.assertEqual(len(self.store.list(fresh)), 3)
+
+    def test_a_survivor_disappearing_after_listing_prevents_deletion(self):
+        fresh = self.put_artifact('hourly', self.now() - timedelta(days=1))
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=8))
+        listed = self.store.list(f'{TENANT}/')
+        self.store.delete(fresh + artifact.MANIFEST_NAME)
+        with mock.patch.object(self.store, 'list', return_value=listed):
+            with self.assertRaises((BackupError, StorageError)):
+                prune(self.store, TENANT, self.now())
+        self.assertEqual(len(self.store.list(stale)), 3)
+
+    def test_duplicate_inventory_keys_prevent_deletion(self):
+        self.put_artifact('hourly', self.now() - timedelta(days=1))
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=8))
+        listed = self.store.list(f'{TENANT}/')
+        with mock.patch.object(self.store, 'list', return_value=[*listed, listed[-1]]):
+            with self.assertRaises(BackupError):
+                prune(self.store, TENANT, self.now())
+        self.assertEqual(len(self.store.list(stale)), 3)
+
+    def test_noncanonical_artifact_stamp_cannot_displace_the_last_canonical_survivor(self):
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=11))
+        alias = f'{TENANT}/hourly/2026-11-1T000000Z/'
+        for name in (artifact.ARTIFACT_CIPHERTEXT_NAME, artifact.MANIFEST_NAME, artifact.CHECKSUMS_NAME):
+            self.store.put(alias + name, b'cannot be a canonical restore reference')
+        with self.assertRaises(BackupError):
+            prune(self.store, TENANT, self.now())
+        self.assertEqual(len(self.store.list(stale)), 3)
+
+    def test_missing_checksums_never_counts_as_fresh_or_justifies_pruning_complete_backup(self):
+        old = self.now() - timedelta(days=31)
+        complete = self.put_artifact('daily', old)
+        partial = artifact.artifact_prefix(TENANT, 'daily', self.now() - timedelta(minutes=10))
+        self.store.put(partial + artifact.ARTIFACT_CIPHERTEXT_NAME, b'dump')
+        self.store.put(partial + artifact.MANIFEST_NAME, b'manifest')
+        age = newest_age(self.store, TENANT, self.now())
+        self.assertEqual(age['newest_daily_captured_at'], old.isoformat())
+        self.assertTrue(age['stale'])
+        self.assertEqual(prune(self.store, TENANT, self.now()).deleted, ())
+        self.assertEqual(len(self.store.list(complete)), 3)
+
     def test_an_invalid_tenant_is_refused(self):
         with self.assertRaises(BackupError):
             prune(self.store, '../escape', self.now())

@@ -27,10 +27,11 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from deploy.backup import tenant_storage
 from deploy.backup.artifact import DATABASE_MEMBER, MANIFEST_NAME, sha256_file
 from deploy.backup.bucket import (
     BucketManifest,
@@ -38,6 +39,7 @@ from deploy.backup.bucket import (
     ObjectReference,
     ReferencedObjectsError,
     copy_out,
+    is_external_key,
 )
 from deploy.backup.dump import (
     build_pg_dump_argv,
@@ -53,6 +55,8 @@ from deploy.backup.manifest import CONSISTENCY_SNAPSHOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from deploy.s3_client import Credentials
 
 # The snapshot has no recovery claim of its own: only a restore proves a copy restores.
 RECOVERY_READY = False
@@ -129,6 +133,7 @@ class CaptureSource:
     pg_port: str | None = None
     pg_user: str | None = None
     transport: DatabaseTransport | None = None
+    attachment_storage: Credentials | None = field(default=None, repr=False)
 
 
 def validate_filestore(path_str: str | Path, db_name: str) -> Path:
@@ -234,6 +239,13 @@ def _copy_once(
         attachments = Path(scratch) / f'{ATTACHMENT_TABLE}.sql'
         transport.table_data(dump_path, ATTACHMENT_TABLE, attachments)
         references = _read_references(attachments, source.bucket)
+        if any(is_external_key(key) for key in references):
+            require(source.attachment_storage is not None, 'attachment storage binding is unavailable')
+            storage = Path(scratch) / 'fs_storage.sql'
+            transport.table_data(dump_path, 'fs_storage', storage)
+            tenant_storage.require_storage_record(
+                copy_rows(storage, 'fs_storage', tenant_storage.STORAGE_COLUMNS), source.attachment_storage,
+            )
     return copy_out(source.bucket, references, destination)
 
 

@@ -40,6 +40,7 @@ from deploy.backup.capture import RetentionPolicy, recovery_objectives
 from deploy.backup.errors import require
 from deploy.backup.manifest import as_utc
 from deploy.backup.recover import fetch_artifact, latest_artifact
+from deploy.backup.tenant_storage import TenantStorage
 from deploy.backup.verify import (
     PostgresConnection,
     RestoreTools,
@@ -82,6 +83,8 @@ def run_drill(
     record_path: Path | None = None,
     pg: PostgresConnection,
     clock: Callable[[], float] = time.monotonic,
+    source_db: str | None = None,
+    tenant_storage: TenantStorage | None = None,
 ) -> dict[str, object]:
     """Restore the newest artifact into a scratch database and record what happened.
 
@@ -95,13 +98,13 @@ def run_drill(
     require(not _target_filestore(scratch_root, database).exists(),
             'the target filestore already exists; a restore needs a fresh one')
     started_at = as_utc(now)
+    began = clock()
     active = policy or RetentionPolicy()
     binaries = tools or RestoreTools.from_environment(runner=runner)
     destination = record_path or drill_record_path(scratch_root)
     ref = latest_artifact(store, tenant)
     require(ref is not None, f'tenant {tenant!r} has no artifact to drill')
     scratch_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    began = clock()
     with tempfile.TemporaryDirectory(prefix='restore-', dir=scratch_root) as private:
         fetched = fetch_artifact(
             store, ref, Path(private) / BACKUP_DIR_NAME,
@@ -111,6 +114,8 @@ def run_drill(
             artifact=fetched.artifact_dir,
             target_db=database,
             target_filestore=_target_filestore(scratch_root, database),
+            source_db=source_db,
+            tenant_storage=tenant_storage,
             tools=binaries,
             pg=pg,
         )

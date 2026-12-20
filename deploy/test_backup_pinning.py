@@ -1,0 +1,66 @@
+"""Authenticated selection remains bound to exactly one source and copy."""
+import contextlib
+import io
+import json
+import os
+from unittest import mock
+
+from deploy.backup import cli, recover
+from deploy.backup.errors import BackupError
+from deploy.test_backup import PipelineCase, TENANT
+
+
+class BackupPinTest(PipelineCase):
+    def pin(self):
+        manifest = self.capture()
+        return recover.select_pinned(self.store, self.keyring, source=TENANT, scope='liwan_scratch',
+                                     kind=manifest.kind, captured_at=manifest.payload()['captured_at'])
+
+    def test_newer_backup_never_changes_a_pinned_restore(self):
+        pin = self.pin()
+        self.capture(captured_at='2026-12-24T12:00:00+00:00')
+        restored = recover.fetch_artifact(self.store, pin.ref, self.root / 'fetched', keyring=self.keyring,
+                                         expected_manifest_sha256=pin.manifest_sha256, runner=self.runner)
+        self.assertEqual(restored.ref.captured_at, pin.ref.captured_at)
+
+    def test_refuses_replaced_manifest_before_decrypting(self):
+        pin = self.pin()
+        manifest = self.store.get(pin.ref.manifest_key)
+        # Same authenticated fields; different bytes violate the operator's recorded digest.
+        self.store.delete(pin.ref.manifest_key)
+        self.store.put(pin.ref.manifest_key, manifest + b'\n')
+        destination = self.root / 'fetched'
+        with self.assertRaisesRegex(BackupError, 'pinned manifest digest differs'):
+            recover.fetch_artifact(self.store, pin.ref, destination, keyring=self.keyring,
+                                   expected_manifest_sha256=pin.manifest_sha256, runner=self.runner)
+        self.assertFalse(destination.exists())
+
+    def test_refuses_foreign_scope_candidate_and_missing_artifact(self):
+        pin = self.pin()
+        for changes in ({'scope': 'another_database'}, {'source': 'other'}, {'source': TENANT + '\n'},
+                        {'kind': 'candidate'}, {'captured_at': '2026-11-8T000000Z'}):
+            with self.subTest(changes=changes), self.assertRaises(BackupError):
+                recover.PinnedArtifact.from_payload({**pin.payload(), **changes}).require_binding(TENANT, 'liwan_scratch')
+        self.store.delete(pin.ref.artifact_key)
+        with self.assertRaises(BackupError):
+            recover.require_pinned(self.store, self.keyring, pin)
+
+    def test_json_approvals_reject_repeated_fields(self):
+        pin = self.pin()
+        repeated = json.dumps(pin.payload())[:-1] + ', "scope": "liwan_scratch"}'
+        with self.assertRaises(BackupError):
+            recover.PinnedArtifact.from_json(repeated)
+
+    def test_operator_can_pin_expected_tenant_scope_before_registry_recovery(self):
+        self.capture()
+        output = io.StringIO()
+        with (mock.patch.dict(os.environ, self.key_environment(), clear=True), contextlib.redirect_stdout(output)):
+            code = cli.main(['pin', '--tenant', TENANT, '--source-db', 'liwan_scratch',
+                             '--store-root', str(self.root / 'bucket')])
+        self.assertEqual(code, 0)
+        pin = recover.PinnedArtifact.from_json(output.getvalue())
+        pin.require_binding(TENANT, 'liwan_scratch')
+        self.assertEqual(pin.manifest_sha256, self.pin_from_existing().manifest_sha256)
+
+    def pin_from_existing(self):
+        return recover.select_pinned(self.store, self.keyring, source=TENANT, scope='liwan_scratch')

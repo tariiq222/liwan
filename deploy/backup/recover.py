@@ -16,9 +16,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from deploy import s3_client
 from deploy.backup import artifact
+from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import BackupError, require
-from deploy.backup.manifest import CAPTURE_KINDS, HALF_FIELDS, TENANT_RE, BackupManifest, declared_key_id
+from deploy.backup.manifest import (
+    BACKUP_KINDS, CAPTURE_KINDS, HALF_FIELDS, STAMP_FORMAT, TENANT_RE, BackupManifest, declared_key_id,
+    parse_stamp, require_backup_kind, require_half_digest, require_tenant,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -35,6 +40,115 @@ class FetchedArtifact:
     manifest: BackupManifest
     manifest_sha256: str
     artifact_dir: Path
+
+
+def strict_json(text: str | bytes) -> object:
+    """Reject repeated fields rather than silently replacing an approved value."""
+    def unique(pairs):
+        values = dict(pairs)
+        require(len(values) == len(pairs), 'restore JSON has repeated fields')
+        return values
+
+    try:
+        return json.loads(text, object_pairs_hook=unique)
+    except (ValueError, RecursionError) as error:
+        raise BackupError('restore JSON is invalid') from error
+
+
+@dataclass(frozen=True)
+class PinnedArtifact:
+    """Source, recovery scope and exact authenticated manifest bytes."""
+
+    source: str
+    scope: str
+    kind: str
+    captured_at: str
+    manifest_sha256: str
+
+    def __post_init__(self) -> None:
+        require(TENANT_RE.fullmatch(self.source) is not None, 'pinned backup source is invalid')
+        validate_db_name(self.scope)
+        require_backup_kind(self.kind)
+        require(parse_stamp(self.captured_at).strftime(STAMP_FORMAT) == self.captured_at,
+                'pinned capture time is not canonical')
+        require_half_digest(self.manifest_sha256, 'manifest_sha256')
+
+    @classmethod
+    def from_payload(cls, payload: object) -> PinnedArtifact:
+        fields = ('source', 'scope', 'kind', 'captured_at', 'manifest_sha256')
+        require(isinstance(payload, dict) and set(payload) == set(fields)
+                and all(isinstance(payload[key], str) for key in fields), 'invalid pinned artifact fields')
+        return cls(**payload)
+
+    @classmethod
+    def from_json(cls, text: str) -> PinnedArtifact:
+        return cls.from_payload(strict_json(text))
+
+    @classmethod
+    def from_capture(cls, manifest: BackupManifest, keyring: Keyring, scope: str) -> PinnedArtifact:
+        return cls(manifest.tenant, scope, manifest.kind, manifest.captured_at.strftime(STAMP_FORMAT),
+                   artifact.sha256_bytes(manifest.to_json(keyring).encode('utf-8')))
+
+    def payload(self) -> dict[str, str]:
+        return {'source': self.source, 'scope': self.scope, 'kind': self.kind, 'captured_at': self.captured_at,
+                'manifest_sha256': self.manifest_sha256}
+
+    @property
+    def ref(self) -> artifact.ArtifactRef:
+        moment = parse_stamp(self.captured_at)
+        prefix = artifact.artifact_prefix(self.source, self.kind, moment)
+        return artifact.ArtifactRef(self.source, self.kind, moment, prefix + artifact.ARTIFACT_CIPHERTEXT_NAME,
+                                    prefix + artifact.MANIFEST_NAME)
+
+    def require_binding(self, source: str, scope: str) -> None:
+        require((self.source, self.scope) == (source, scope), 'pinned artifact disagrees with the restore binding')
+
+
+def _authenticate(store: ObjectStore, keyring: Keyring, ref: artifact.ArtifactRef,
+                  expected_sha256: str | None = None) -> tuple[BackupManifest, str]:
+    manifest_bytes = store.get(ref.manifest_key)
+    digest = artifact.sha256_bytes(manifest_bytes)
+    require(expected_sha256 is None or expected_sha256 == digest, 'pinned manifest digest differs')
+    manifest = BackupManifest.from_json(manifest_bytes, keyring)
+    require(manifest.tenant == ref.tenant,
+            f'manifest identity does not match the artifact key: it does not name the tenant asked for ({ref.tenant})')
+    require((manifest.kind, manifest.captured_at) == (ref.kind, ref.captured_at),
+            f'manifest identity does not match the artifact key: {ref.artifact_key}')
+    return manifest, digest
+
+
+def _require_copy(store: ObjectStore, ref: artifact.ArtifactRef, manifest: BackupManifest) -> None:
+    require(store.head(ref.artifact_key) == manifest.ciphertext_bytes, 'pinned ciphertext size differs')
+    require(store.head(ref.prefix + artifact.CHECKSUMS_NAME) > 0, 'pinned checksum marker is missing')
+
+
+def require_pinned(store: ObjectStore, keyring: Keyring, pin: PinnedArtifact) -> None:
+    """Check the authenticated bytes and that the pinned ciphertext still exists."""
+    ref = pin.ref
+    try:
+        manifest, _digest = _authenticate(store, keyring, ref, pin.manifest_sha256)
+        _require_copy(store, ref, manifest)
+    except s3_client.StorageError as error:
+        raise BackupError('pinned artifact is unavailable') from error
+
+
+def pin_artifact(store: ObjectStore, keyring: Keyring, ref: artifact.ArtifactRef, scope: str) -> PinnedArtifact:
+    manifest, digest = _authenticate(store, keyring, ref)
+    _require_copy(store, ref, manifest)
+    return PinnedArtifact(ref.tenant, scope, ref.kind, ref.captured_at.strftime(STAMP_FORMAT), digest)
+
+
+def select_pinned(store: ObjectStore, keyring: Keyring, *, source: str, scope: str,
+                  kind: str | None = None, captured_at: str | None = None) -> PinnedArtifact:
+    """Choose once from complete retention copies; a tie requires an explicit kind."""
+    kinds = (require_backup_kind(kind),) if kind is not None else BACKUP_KINDS
+    refs = [ref for group in artifact.footprints(store, source, kinds=kinds).values() for ref in group]
+    moment = parse_stamp(captured_at) if captured_at is not None else max(
+        (ref.captured_at for ref in refs), default=None)
+    matches = [ref for ref in refs if ref.captured_at == moment]
+    require(bool(matches), f'source {source!r} has no complete retention artifact at the requested time')
+    require(len(matches) == 1, 'more than one artifact at the requested time; specify --kind')
+    return pin_artifact(store, keyring, matches[0], scope)
 
 
 def latest_artifact(store: ObjectStore, tenant: str) -> artifact.ArtifactRef | None:
@@ -92,6 +206,7 @@ def fetch_artifact(
     destination: Path,
     *,
     keyring: Keyring,
+    expected_manifest_sha256: str | None = None,
     runner: Callable[..., object] = subprocess.run,
 ) -> FetchedArtifact:
     """Fetch, verify, decrypt and extract one artifact into the new ``destination``.
@@ -102,10 +217,9 @@ def fetch_artifact(
     """
     require(destination.is_absolute(), 'the fetch destination must be an absolute path')
     require(not destination.exists(), f'the fetch destination already exists: {destination}')
-    manifest_bytes = store.get(ref.manifest_key)
-    manifest = BackupManifest.from_json(manifest_bytes, keyring)
-    require((manifest.tenant, manifest.kind, manifest.captured_at) == (ref.tenant, ref.kind, ref.captured_at),
-            f'manifest identity does not match the artifact key: {ref.artifact_key}')
+    manifest, digest = _authenticate(store, keyring, ref, expected_manifest_sha256)
+    if expected_manifest_sha256 is not None:
+        _require_copy(store, ref, manifest)
     destination.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(prefix='fetch-', dir=destination) as private:
         ciphertext = Path(private) / artifact.ARTIFACT_CIPHERTEXT_NAME
@@ -130,7 +244,7 @@ def fetch_artifact(
     return FetchedArtifact(
         ref=ref,
         manifest=manifest,
-        manifest_sha256=artifact.sha256_bytes(manifest_bytes),
+        manifest_sha256=digest,
         artifact_dir=destination,
     )
 
