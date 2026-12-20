@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import signal
 import stat
 import tempfile
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ from deploy.release.tenant_template import TemplateError
 from tools.shared_saas_lifecycle import demo_effect as effect
 from tools.shared_saas_lifecycle import tenant_drop_files
 from tools.shared_saas_lifecycle.demo_effect import DemoEffectError
-from tools.shared_saas_lifecycle.odoo_effect import GATE_NAME
+from tools.shared_saas_lifecycle.odoo_effect import GATE_NAME, MAX_OUTPUT
 
 HEX = '0123456789ab'
 DEMO_DB = f'liwan_demo_{HEX}'
@@ -65,6 +66,7 @@ class FakeRunner(effect.ComposeRunner):
         copy_error: Exception | None = None,
         verify_error: Exception | None = None,
         db_still_present_after_drop: bool = False,
+        on_ensure_template=None,
     ):
         super().__init__(config)
         self._db_exists = db_exists
@@ -76,10 +78,13 @@ class FakeRunner(effect.ComposeRunner):
         self._copy_error = copy_error
         self._verify_error = verify_error
         self._db_still_present_after_drop = db_still_present_after_drop
+        self._on_ensure_template = on_ensure_template
         self.events: list[tuple] = []
 
-    def ensure_demo_template(self) -> str:
-        self.events.append(('ensure_template',))
+    def ensure_demo_template(self, hex12: str) -> str:
+        self.events.append(('ensure_template', hex12))
+        if self._on_ensure_template:
+            self._on_ensure_template()
         if self._template_error:
             raise self._template_error
         return TEMPLATE_NAME
@@ -249,6 +254,15 @@ class ActionFlowTests(unittest.TestCase):
         ])
         self.assertEqual(runner.events[2][1], demo_template.demo_clone_sql(TEMPLATE_NAME, DEMO_DB))
 
+    def test_clone_rechecks_runtime_gate_after_lazy_template_ensure(self):
+        gate_path = self.state / GATE_NAME
+        runner = FakeRunner(self.config, db_exists=False, on_ensure_template=lambda: gate_path.mkdir())
+        req = {'action': 'clone', 'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': FUTURE_EXPIRY, 'config': self.config}
+        with self.assertRaisesRegex(DemoEffectError, '^runtime_busy$'):
+            effect.execute(req, runner)
+        self.assertEqual(runner.events, [('ensure_template', HEX)])
+        self.assertFalse((self.state / 'classifications' / f'{DEMO_DB}.json').exists())
+
     def test_clone_refuses_existing_database_without_dropping_it(self):
         classifications = self.state / 'classifications'
         classifications.mkdir()
@@ -351,6 +365,31 @@ class ActionFlowTests(unittest.TestCase):
             'database_allows_connections', 'psql_admin', 'database_exists', 'remove_filestore',
         ])
 
+    def test_drop_fails_when_database_still_present_after_drop(self):
+        classifications = self.state / 'classifications'
+        classifications.mkdir()
+        class_file = classifications / f'{DEMO_DB}.json'
+        class_file.write_text('{}', encoding='utf-8')
+        runner = FakeRunner(self.config, db_exists=True, conn_state='t', is_demo_count='1', db_still_present_after_drop=True)
+        with self.assertRaisesRegex(DemoEffectError, '^demo_command_failed$'):
+            effect.execute({'action': 'drop', 'database': DEMO_DB, 'config': self.config}, runner)
+        self.assertFalse(any(ev[0] == 'remove_filestore' for ev in runner.events))
+        self.assertTrue(class_file.exists())
+
+    def test_parse_clone_output_refuses_login_mismatch_and_duplicate_or_unknown_sentinels(self):
+        pwd = 'synthetic-demo-' + secrets.token_hex(8)
+        dev = 'synthetic-dev-' + secrets.token_hex(8)
+        good = _sentinel({
+            'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': FUTURE_EXPIRY,
+            'login': 'other@company.sa', 'password': pwd, 'device_token': dev,
+        })
+        with self.assertRaisesRegex(DemoEffectError, '^demo_script_failed$'):
+            effect.parse_clone_output(good, DEMO_DB, DEMO_HOST, FUTURE_EXPIRY, expected_login='visitor@company.sa')
+        with self.assertRaisesRegex(DemoEffectError, '^demo_script_failed$'):
+            effect.parse_clone_output(good + good, DEMO_DB, DEMO_HOST, FUTURE_EXPIRY)
+        with self.assertRaisesRegex(DemoEffectError, '^demo_script_failed$'):
+            effect.parse_clone_output(_sentinel({'error_code': 'private_unlisted_error'}), DEMO_DB, DEMO_HOST, FUTURE_EXPIRY)
+
 
 class ComposeTransportTests(unittest.TestCase):
     def setUp(self):
@@ -385,10 +424,31 @@ class ComposeTransportTests(unittest.TestCase):
         self.assertIn('-effect-', container)
         self.assertTrue(seen[1][3])  # stdout_only=True
 
-    def test_remove_filestore_runs_real_tenant_drop_files_protocol_with_uuid_request_id(self):
+    def test_verify_is_demo_database_fails_closed_on_zero_count_or_query_error(self):
+        runner = effect.ComposeRunner(self.config)
+        for behaviour in (
+            dict(return_value='0\n'),
+            dict(return_value='\n'),
+            dict(return_value='2\n'),
+            dict(side_effect=DemoEffectError('demo_command_failed')),
+        ):
+            with self.subTest(behaviour=behaviour):
+                with patch.object(runner, 'command', **behaviour):
+                    with self.assertRaisesRegex(DemoEffectError, '^demo_drop_refused_not_demo$'):
+                        runner.verify_is_demo_database(DEMO_DB)
+
+    def test_remove_filestore_uses_deterministic_uuid5_resumes_crash_and_refuses_errors(self):
+        first_id = effect.filestore_request_id(DEMO_DB)
+        second_id = effect.filestore_request_id(DEMO_DB)
+        other_id = effect.filestore_request_id('liwan_demo_fedcba987654')
+        self.assertEqual(first_id, second_id)
+        self.assertNotEqual(first_id, other_id)
+        self.assertRegex(first_id, tenant_drop_files.UUID_NAME.pattern)
+
         runner = effect.ComposeRunner(self.config)
         with tempfile.TemporaryDirectory() as fake_data:
-            store = Path(os.path.realpath(fake_data)) / 'filestore' / DEMO_DB
+            data_root = Path(os.path.realpath(fake_data))
+            store = data_root / 'filestore' / DEMO_DB
             store.mkdir(parents=True)
             (store / 'blob').write_text('x', encoding='utf-8')
 
@@ -396,14 +456,79 @@ class ComposeTransportTests(unittest.TestCase):
                 payload = json.loads(stdin)
                 self.assertEqual(payload['op'], 'remove_filestore')
                 self.assertEqual(payload['name'], DEMO_DB)
-                self.assertRegex(payload['requestId'], tenant_drop_files.UUID_NAME.pattern)
-                payload['dataDir'] = str(Path(os.path.realpath(fake_data)))
+                self.assertEqual(payload['requestId'], first_id)
+                payload['dataDir'] = str(data_root)
                 return json.dumps(tenant_drop_files.run(payload))
 
             with patch.object(runner, 'command', side_effect=exec_local):
                 outcome = runner.remove_filestore(DEMO_DB)
             self.assertEqual(outcome['state'], 'removed')
             self.assertFalse(store.exists())
+
+            # Simulate a crash after rename: a retry with the deterministic UUIDv5 resumes and cleans the leftover twin.
+            twin = data_root / 'filestore' / f'{DEMO_DB}.deleting-{first_id}'
+            twin.mkdir(parents=True)
+            (twin / 'leftover').write_text('y', encoding='utf-8')
+            with patch.object(runner, 'command', side_effect=exec_local):
+                resumed = runner.remove_filestore(DEMO_DB)
+            self.assertEqual(resumed['state'], 'resumed')
+            self.assertFalse(twin.exists())
+
+        for bad_output in (json.dumps({'refused': 'path_symlink'}), 'not-json', json.dumps({'state': 'would_remove'})):
+            with self.subTest(bad_output=bad_output), patch.object(runner, 'command', return_value=bad_output):
+                with self.assertRaisesRegex(DemoEffectError, '^demo_command_failed$'):
+                    runner.remove_filestore(DEMO_DB)
+
+    def test_ensure_demo_template_translates_template_error_and_tracks_effect_build_containers(self):
+        class FailingTemplates:
+            def __init__(self, compose, run):
+                pass
+
+            def ensure(self, modules, *, project, classification_dir, container_prefix=None):
+                raise TemplateError('demo_seed_script_missing')
+
+        failing = effect.ComposeRunner(
+            self.config, resolve_modules=lambda: ['liwan_core'], templates_cls=FailingTemplates,
+        )
+        with self.assertRaisesRegex(DemoEffectError, '^demo_template_failed$'):
+            failing.ensure_demo_template(HEX)
+
+        # Real DemoTemplates through ComposeRunner._template_run: every container carries `-effect-`,
+        # ends with `-template-build`, and is tracked on `runner.current_container` while executing.
+        image = 'sha256:' + 'a' * 64
+        tracked_containers = []
+        with tempfile.TemporaryDirectory() as seed_dir:
+            seed = Path(seed_dir) / 'seed_demo.py'
+            seed.write_text('# synthetic\n', encoding='utf-8')
+            runner = effect.ComposeRunner(self.config, resolve_modules=lambda: ['liwan_api', 'liwan_core'])
+
+            def fake_command(args, *, stdin='', timeout=90, stdout_only=True):
+                if 'run' in args and '--name' in args:
+                    tracked_containers.append((args[args.index('--name') + 1], runner.current_container))
+                if args[:3] == ['docker', 'image', 'inspect']:
+                    return image + '\n'
+                if 'config' in args:
+                    return json.dumps({'name': 'liwan-shared-test', 'services': {
+                        'odoo': {'image': 'liwan-odoo:' + 'c' * 40},
+                        'ai': {'environment': {'AI_DATABASE_URL': 'postgresql://liwan_ai@db/liwan_ai'}},
+                    }})
+                if '-At' in args:
+                    return '0\n'
+                if 'shell' in args:
+                    if 'template_build' in stdin:
+                        return tenant_template.BUILD_MARKER + '{"installed": true, "unlisted_tokens": [], "unlisted_parameters": []}\n'
+                    return demo_template.SEED_MARKER + '\n'
+                return ''
+
+            with patch.object(demo_template, 'SEED_SCRIPT_PATH', seed), patch.object(runner, 'command', side_effect=fake_command):
+                runner.ensure_demo_template(HEX)
+
+        self.assertEqual(len(tracked_containers), 6)
+        self.assertIsNone(runner.current_container)
+        for arg_name, active_name in tracked_containers:
+            self.assertEqual(arg_name, active_name)
+            self.assertIn(f'-effect-demo-tpl-{HEX}-', arg_name)
+            self.assertTrue(arg_name.endswith(tenant_template.BUILD_CONTAINER_SUFFIX))
 
 
 class OdooShellScriptTests(unittest.TestCase):
@@ -708,6 +833,40 @@ class MainProtocolTests(unittest.TestCase):
                 code2 = effect.main(io.StringIO(json.dumps(req) + '\n'), out2)
             self.assertEqual(code2, 1)
             self.assertEqual(json.loads(out2.getvalue()), {'error_code': 'demo_template_failed'})
+
+    def test_main_refuses_oversized_and_malformed_stdin(self):
+        out_big = io.StringIO()
+        self.assertEqual(effect.main(io.StringIO('x' * (MAX_OUTPUT + 2) + '\n'), out_big), 1)
+        self.assertEqual(json.loads(out_big.getvalue()), {'error_code': 'input_invalid'})
+
+        out_bad = io.StringIO()
+        self.assertEqual(effect.main(io.StringIO('{not-json\n'), out_bad), 1)
+        self.assertEqual(json.loads(out_bad.getvalue()), {'error_code': 'demo_script_failed'})
+
+    def test_main_termination_handler_is_non_reentrant_so_rollback_completes(self):
+        with tempfile.TemporaryDirectory() as raw:
+            cfg = _config(Path(os.path.realpath(raw)))
+            req = {'action': 'clone', 'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': FUTURE_EXPIRY, 'config': cfg}
+            events = []
+
+            def fake_execute(_request, runner):
+                with patch.object(runner, 'cancel', side_effect=lambda: events.append('cancel')):
+                    try:
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    except DemoEffectError as exc:
+                        events.append(f'caught:{exc}')
+                        # A second SIGTERM mid-rollback (systemd + effect_gate) must be ignored so cleanup completes.
+                        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        events.append('rollback_finished')
+                        raise
+
+            out = io.StringIO()
+            with patch.object(effect, 'execute', side_effect=fake_execute):
+                code = effect.main(io.StringIO(json.dumps(req) + '\n'), out)
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(out.getvalue()), {'error_code': 'authority_lost'})
+            self.assertEqual(events, ['cancel', 'caught:authority_lost', 'rollback_finished'])
 
 
 if __name__ == '__main__':

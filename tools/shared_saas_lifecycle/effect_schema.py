@@ -353,7 +353,6 @@ def tenant_deletion_arm_effect(request):
 
 
 # Disposable 24h demo lifecycle, strictly regex-locked to `liwan_demo_<12hex>` and matching `demo-<12hex>.<domain>`.
-DEMO_ACTIONS = ('clone', 'rotate_credentials', 'extend', 'drop')
 _DEMO_CLONE = shape(
     {'action': literal('clone'), 'database': DEMO_DATABASE, 'host': DEMO_HOST, 'expires_at': DEMO_EXPIRES_AT},
     {'login': _demo_email, 'admin_name': _demo_display_name, 'company_name': _demo_display_name},

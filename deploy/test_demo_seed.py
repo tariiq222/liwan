@@ -55,6 +55,7 @@ class TestDemoSeedMetadata(unittest.TestCase):
         self.assertNotIn('liwan_allow_operator_write', source)
         self.assertNotIn('liwan_platform.operator_policy', source)
         self.assertNotIn('set_param(', source)
+        self.assertEqual(seed_demo.FORBIDDEN_PARAM_KEYS, ('web.base.url.freeze', 'liwan.control.tenant_id'))
 
     def test_seed_marker_matches_contract(self):
         self.assertEqual(seed_demo.SEED_MARKER, 'LIWAN_DEMO_SEED:ok')

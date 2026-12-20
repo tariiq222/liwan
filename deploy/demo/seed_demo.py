@@ -37,7 +37,7 @@ SAUDI_IBAN_RE = re.compile(r'SA\d{22}')
 SAUDI_MOBILE_RE = re.compile(r'\+9665\d{8}')
 SAUDI_VAT_RE = re.compile(r'3\d{13}3')
 
-FORBIDDEN_PARAM_KEYS = ('web.base.url', 'web.base.url.freeze', 'liwan.control.tenant_id')
+FORBIDDEN_PARAM_KEYS = ('web.base.url.freeze', 'liwan.control.tenant_id')
 
 DEMO_AI_CAPS = {
     'ai.messages.monthly': 5,
@@ -2022,7 +2022,7 @@ def _step_chat_and_ai(env, root, users):
         })
 
 
-def _verify_seeded_state(env, profile, admin):
+def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
     entitlement = env['liwan.entitlement.service']
 
     assert profile.commercial_mode == 'saas', f'expected saas, got {profile.commercial_mode!r}'
@@ -2091,8 +2091,12 @@ def _verify_seeded_state(env, profile, admin):
     )
     assert env['account.edi.document'].search_count([]) == 0, 'leftover account.edi.document rows found after demo seed'
     params = env['ir.config_parameter']
-    assert not params.get_param('web.base.url.freeze'), 'web.base.url.freeze must not be set in demo template'
-    assert not params.get_param('liwan.control.tenant_id'), 'liwan.control.tenant_id must not be set in demo template'
+    for key in FORBIDDEN_PARAM_KEYS:
+        assert not params.get_param(key), f'{key} must not be set in demo template'
+    if initial_base_url is not None:
+        assert params.get_param('web.base.url') == initial_base_url, (
+            'web.base.url must not be mutated during demo seeding'
+        )
 
     # AI caps and consent verification.
     for key, expected in DEMO_AI_CAPS.items():
@@ -2110,6 +2114,7 @@ def seed_demo(env) -> dict[str, int]:
 
     validate_target_database(env.cr.dbname)
     senv = _seed_context(env)
+    initial_base_url = senv['ir.config_parameter'].get_param('web.base.url')
 
     profile = _step_policy(senv)
     root, branch = _step_companies(senv, profile)
@@ -2135,7 +2140,7 @@ def seed_demo(env) -> dict[str, int]:
     _step_chat_and_ai(senv, root, users)
 
     senv.flush_all()
-    return _verify_seeded_state(senv, profile, admin)
+    return _verify_seeded_state(senv, profile, admin, initial_base_url=initial_base_url)
 
 
 def _run_in_odoo_shell(env) -> None:

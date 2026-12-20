@@ -213,6 +213,31 @@ class StepTests(unittest.TestCase):
         # Final seal revokes both odoo and liwan_ai and renames to sealed demo name
         self.assertEqual(stack.sql()[-1], demo_template.demo_seal_sql(build_name, demo_name))
 
+    def test_container_prefix_applies_to_base_demo_and_ai_build_containers(self):
+        prefix = 'liwan-effect-demo-tpl-0123456789ab-deadbeef'
+        stack = FakeStack()
+        with tempfile.TemporaryDirectory() as raw:
+            raw_path = Path(raw)
+            seed = self.make_seed(raw_path)
+            DemoTemplates(COMPOSE, stack).ensure(
+                MODULES, project='liwan', classification_dir=raw_path, seed_script=seed, container_prefix=prefix,
+            )
+        names = [argv[argv.index('--name') + 1] for argv, _, _ in stack.calls if 'run' in argv and '--name' in argv]
+        self.assertEqual(
+            names,
+            [
+                prefix + tenant_template.BUILD_CONTAINER_SUFFIX,
+                prefix + tenant_template.BUILD_CONTAINER_SUFFIX,
+                prefix + demo_template.DEMO_BUILD_CONTAINER_SUFFIX,
+                prefix + demo_template.DEMO_BUILD_CONTAINER_SUFFIX,
+                prefix + demo_template.AI_CONTROL_CONTAINER_SUFFIX,
+                prefix + demo_template.AI_TENANT_CONTAINER_SUFFIX,
+            ],
+        )
+        for name in names:
+            self.assertIn('-effect-', name)
+            self.assertTrue(name.endswith(tenant_template.BUILD_CONTAINER_SUFFIX))
+
     def test_ensure_skips_ai_containers_when_ai_service_or_database_url_absent(self):
         base_name = tenant_template.template_name(IMAGE, MODULES)
         for ai_url in (None, ''):

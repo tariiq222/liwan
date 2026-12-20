@@ -158,13 +158,6 @@ class DemoTemplates:
     def name(self, modules: list[str]) -> str:
         return demo_template_name(self.base.image_id(self.base.odoo_image()), modules)
 
-    def exists(self, name: str) -> bool:
-        return self.base.exists(name)
-
-    def clone(self, name: str, database: str) -> None:
-        self.base._psql('postgres', demo_clone_sql(name, database), timeout=tenant_template.CLONE_TIMEOUT_SECONDS)
-        self.base._filestore(tenant_template.copy_filestore_script(name, database))
-
     def build(
         self,
         name: str,
@@ -174,12 +167,14 @@ class DemoTemplates:
         project: str,
         classification_dir: Path,
         seed_text: str,
+        container_prefix: str | None = None,
     ) -> None:
         """Clone ``base_name`` into ``<name>_build``, seed via stdin, verify, bootstrap AI schema, and seal."""
         build = name + tenant_template.BUILD_SUFFIX
+        prefix = container_prefix or project
         try:
             self.base._drop_build(build)
-            self._seed_and_seal(build, name, base_name, modules, project, Path(classification_dir), seed_text)
+            self._seed_and_seal(build, name, base_name, modules, prefix, Path(classification_dir), seed_text)
         except Exception as error:
             try:
                 self.base._drop_build(build)
@@ -196,7 +191,7 @@ class DemoTemplates:
         name: str,
         base_name: str,
         modules: list[str],
-        project: str,
+        container_prefix: str,
         classification_dir: Path,
         seed_text: str,
     ) -> None:
@@ -206,7 +201,7 @@ class DemoTemplates:
         temporary.write_text(json.dumps(tenant_template.classification(build)))
         temporary.chmod(0o644)
         os.replace(temporary, classification_file)
-        container = project + DEMO_BUILD_CONTAINER_SUFFIX
+        container = container_prefix + DEMO_BUILD_CONTAINER_SUFFIX
         try:
             seed_output = self.base._odoo(
                 container, build,
@@ -234,8 +229,8 @@ class DemoTemplates:
             timeout=tenant_template.COMMAND_TIMEOUT_SECONDS,
         )
         if self._ai_enabled():
-            self._ai(project + AI_CONTROL_CONTAINER_SUFFIX, ['python', '-m', 'liwan_ai_service.store', '--initialize-control'])
-            self._ai(project + AI_TENANT_CONTAINER_SUFFIX, ['python', '-m', 'liwan_ai_service.store', '--initialize-tenant', build])
+            self._ai(container_prefix + AI_CONTROL_CONTAINER_SUFFIX, ['python', '-m', 'liwan_ai_service.store', '--initialize-control'])
+            self._ai(container_prefix + AI_TENANT_CONTAINER_SUFFIX, ['python', '-m', 'liwan_ai_service.store', '--initialize-tenant', build])
         self.base._filestore(tenant_template.seal_filestore_script(build, name))
         self.base._psql('postgres', demo_seal_sql(build, name))
 
@@ -246,6 +241,7 @@ class DemoTemplates:
         project: str,
         classification_dir: Path,
         seed_script: Path | None = None,
+        container_prefix: str | None = None,
     ) -> tuple[str, bool]:
         """The sealed golden demo template for ``modules`` and whether this call had to build it."""
         name = self.name(modules)
@@ -255,12 +251,14 @@ class DemoTemplates:
         if not seed_file.is_file():
             raise TemplateError('demo_seed_script_missing')
         seed_text = seed_file.read_text(encoding='utf-8')
+        prefix = container_prefix or project
         base_name, _ = self.base.ensure(
-            modules, project + tenant_template.BUILD_CONTAINER_SUFFIX, Path(classification_dir),
+            modules, prefix + tenant_template.BUILD_CONTAINER_SUFFIX, Path(classification_dir),
         )
         self.build(
             name, base_name, modules,
             project=project, classification_dir=Path(classification_dir), seed_text=seed_text,
+            container_prefix=prefix,
         )
         return name, True
 

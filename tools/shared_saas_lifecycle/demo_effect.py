@@ -64,6 +64,7 @@ DEMO_VERIFY_SQL = 'SELECT count(*) FROM liwan_tenant_profile WHERE is_demo = tru
 SHELL_TIMEOUT_SECONDS = 180
 FILES_TIMEOUT_SECONDS = 300
 COMMAND_TIMEOUT_SECONDS = 90
+TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 ERROR_CODES = frozenset({
     'input_invalid',
@@ -190,6 +191,12 @@ def resolve_release_modules(root: Path = ROOT) -> list[str]:
     if current is None or not current[1]:
         raise DemoEffectError('demo_template_failed')
     return list(current[1])
+
+
+def filestore_request_id(database: str) -> str:
+    """Deterministic UUIDv5 per demo database so crash/retry resumes the same `<db>.deleting-<id>` rename."""
+    validate_demo_database(database)
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, f'liwan-demo-filestore:{database}'))
 
 
 def demo_drop_sql(database: str) -> str:
@@ -509,9 +516,24 @@ class ComposeRunner:
             '--env-file', self.config['envFile'], '--file', self.config['composeFile'],
         ]
         self.resolve_modules = resolve_modules
-        self.templates = templates_cls(self.base, self.command)
+        self.templates = templates_cls(self.base, self._template_run)
         self.current_container: str | None = None
         self.child: subprocess.Popen | None = None
+
+    def _template_run(self, args: list[str], *, stdin: str = '', timeout: int = COMMAND_TIMEOUT_SECONDS) -> str:
+        """Track any one-shot template-build container on ``self.current_container`` so ``cancel()`` kills it."""
+        container = None
+        if 'run' in args and '--name' in args:
+            idx = args.index('--name')
+            if idx + 1 < len(args):
+                container = args[idx + 1]
+        previous = self.current_container
+        if container is not None:
+            self.current_container = container
+        try:
+            return self.command(args, stdin=stdin, timeout=timeout, stdout_only=True)
+        finally:
+            self.current_container = previous
 
     def command(self, args: list[str], *, stdin: str = '', timeout: int = COMMAND_TIMEOUT_SECONDS, stdout_only: bool = True) -> str:
         tail = bytearray()
@@ -629,7 +651,7 @@ class ComposeRunner:
         validate_demo_database(database)
         source = Path(tenant_drop_files.__file__).read_text(encoding='utf-8')
         payload = tenant_drop_files.filestore_payload(
-            tenant_drop_files.CONTAINER_DATA_DIR, database, str(uuid.uuid4()), False,
+            tenant_drop_files.CONTAINER_DATA_DIR, database, filestore_request_id(database), False,
         )
         raw = self.command(
             self.base + ['exec', '-T', 'odoo', '/opt/venv/bin/python', '-c', source],
@@ -644,12 +666,13 @@ class ComposeRunner:
             raise DemoEffectError('demo_command_failed')
         return parsed
 
-    def ensure_demo_template(self) -> str:
+    def ensure_demo_template(self, hex12: str) -> str:
         modules = self.resolve_modules()
         classifications = self.ensure_classifications_dir()
+        prefix = f'{self.project}-effect-demo-tpl-{hex12}-{secrets.token_hex(4)}'
         try:
             template_name, _ = self.templates.ensure(
-                modules, project=self.project, classification_dir=classifications,
+                modules, project=self.project, classification_dir=classifications, container_prefix=prefix,
             )
         except TemplateError:
             raise DemoEffectError('demo_template_failed') from None
@@ -721,7 +744,9 @@ class DemoEffect:
         database, hex12 = validate_demo_database(request['database'])
         host = request['host']
         expires_at = request['expires_at']
-        template_name = self.runner.ensure_demo_template()
+        template_name = self.runner.ensure_demo_template(hex12)
+        # Re-check after lazy template build: another lifecycle effect may have acquired runtime-gate in between.
+        self.runner.check_runtime_gate()
         if self.runner.database_exists(database):
             raise DemoEffectError('demo_database_exists')
         self.runner.write_classification(database)
@@ -811,6 +836,7 @@ def classify_error(error: Exception) -> str:
 def main(stdin=None, stdout=None) -> int:
     out = stdout or sys.stdout
     previous_handlers = {}
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
     runner = None
     try:
         raw = (stdin or sys.stdin).readline(MAX_OUTPUT + 1)
@@ -820,10 +846,15 @@ def main(stdin=None, stdout=None) -> int:
         runner = ComposeRunner(request['config'])
 
         def terminate(_signum, _frame):
+            # Block and ignore subsequent termination signals (both effect_gate and systemd signal the group)
+            # so clone rollback and template-build cleanup always finish without being interrupted mid-flight.
+            signal.pthread_sigmask(signal.SIG_BLOCK, TERMINATION_SIGNALS)
+            for sig in TERMINATION_SIGNALS:
+                signal.signal(sig, signal.SIG_IGN)
             runner.cancel()
             raise DemoEffectError('authority_lost')
 
-        for signum in (signal.SIGTERM, signal.SIGINT):
+        for signum in TERMINATION_SIGNALS:
             previous_handlers[signum] = signal.signal(signum, terminate)
         payload = {'result': execute(request, runner)}
         status = 0
@@ -833,6 +864,7 @@ def main(stdin=None, stdout=None) -> int:
     finally:
         for signum, previous in previous_handlers.items():
             signal.signal(signum, previous)
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
     print(json.dumps(payload, separators=(',', ':')), file=out, flush=True)
     return status
 
