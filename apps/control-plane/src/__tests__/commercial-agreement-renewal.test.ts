@@ -11,13 +11,13 @@ import { cancelNow } from '../commercial/cancellation.js'
 import { failFulfillment } from '../commercial/fulfillment.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { applyConfirmedEvent } from '../commercial/payments.js'
-import { processRefundOutbox } from '../commercial/settlements.js'
+import { processRefundOutbox, refundCreditNote, refundEndingInvoices, requestInvoiceRefund } from '../commercial/settlements.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { DEFERRED_NOTICE_HOLD_HOURS } from '../commercial/notice-timings.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { chargeSavedCards } from '../commercial/saved-card-charges.js'
-import { seedPaymentMethod, url } from './commercial-helpers.js'
+import { seedCharge, seedPaymentMethod, url } from './commercial-helpers.js'
 import { agreementStage, type AgreementStage } from './helpers/agreements.js'
 
 vi.mock('../service-nonces.js', async original => ({ ...await original<typeof import('../service-nonces.js')>(), claimServiceNonce: async () => true }))
@@ -541,6 +541,53 @@ suite('agreements after the first day', () => {
       await s.withdraw(next.id); expect(await ending(c.id)).toHaveLength(1)
       await pool.query("UPDATE subscriptions SET cancel_requested_at=now(),cancel_requested_by='customer',revision=revision+1 WHERE customer_id=$1", [c.id])
       expect(await ending(c.id)).toEqual([])
+    })
+  })
+
+  describe('a staff refund', () => {
+    const STAFF = { issuer: 'vendor-test', actorUid: 7 }
+    const ends = async (invoice: string) => (await refundEndingInvoices(pool, [invoice])).has(invoice)
+    const refund = async (invoice: string) => {
+      const note = await requestInvoiceRefund(pool, { invoice_id: invoice, actor: STAFF, reason: 'Staff agreed to refund' })
+      return refundCreditNote(pool, { adjustment_id: note.id, actor: STAFF, request: { external_reference: `REF-${randomUUID()}`, reason: 'Refunded by transfer' } })
+    }
+    /** Paid on 1 March, renewed and paid on 1 April and 1 May, and seen on 10 May: three paid periods, the third running. */
+    async function threePeriods() {
+      await s.day('2027-03-01')
+      const c = await s.running({ recurring_minor: 80000 })
+      for (const day of ['2027-04-01', '2027-05-01']) { await s.day(day); await s.pay((await s.renewed(c.id)).orders.at(-1).id); await s.rollOver() }
+      await s.day('2027-05-10')
+      const invoices = (await pool.query("SELECT i.id FROM invoices i JOIN orders o ON o.id=i.order_id WHERE i.customer_id=$1 AND i.kind IN ('initial','renewal') ORDER BY i.period_start", [c.id])).rows.map(r => r.id as string)
+      expect(invoices).toHaveLength(3)
+      return { c, invoices }
+    }
+    it('of the period running now ends the subscription, and the console says so before it is asked', async () => {
+      const { c, invoices: [first, second, running] } = await threePeriods()
+      expect([await ends(first!), await ends(second!), await ends(running!)]).toEqual([false, false, true])
+      await refund(running!)
+      expect((await s.subscription(c.id)).state).toBe('cancelled')
+    })
+    it('of an older, finished period is money back only', async () => {
+      const { c, invoices: [, second] } = await threePeriods()
+      await refund(second!)
+      expect((await s.subscription(c.id)).state).toBe('active')
+    })
+    it('of a change invoice never ends a subscription, even one whose life paid nothing else', async () => {
+      await s.day('2027-03-01')
+      const c = await s.customer(), { order } = (await s.sell(c.id, { trial_days: 14 })).body
+      await s.deliver(order.id)
+      const sub = (await s.subscription(c.id)).id
+      await pool.query("UPDATE subscriptions SET state='active',revision=revision+1 WHERE id=$1", [sub])
+      const changeOrder = randomUUID(), invoice = randomUUID()
+      await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
+        SELECT $1,customer_id,subscription_id,'change',$3,target_revision_id,'paid','applied',now(),$4,'d',30000,currency,exponent FROM orders WHERE id=$2`, [changeOrder, order.id, await seedCharge(pool, sub), `k-${changeOrder}`])
+      await pool.query(`INSERT INTO invoices(id,number,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,paid_at,issued_at)
+        SELECT $1::uuid,'INV-C-'||left($1::text,8),customer_id,subscription_id,$2,'change','paid',currency,exponent,30000,0,30000,'2027-03-01','2027-04-01',now(),now() FROM orders WHERE id=$2`, [invoice, changeOrder])
+      await pool.query(`INSERT INTO invoice_lines(id,invoice_id,position,key,kind,timing,description,quantity,unit_minor,amount_minor,currency,exponent,period_start,period_end,source_revision_id)
+        SELECT $1,$2,0,'base','base','now','Change',1,30000,30000,'SAR',2,'2027-03-01','2027-04-01',target_revision_id FROM orders WHERE id=$3`, [randomUUID(), invoice, changeOrder])
+      await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
+        VALUES($1,$2,$3,'credit_note','Staff refund',30000,'SAR',2,'pending','vendor:7','vendor','vendor_refund')`, [randomUUID(), invoice, c.id])
+      expect(await ends(invoice)).toBe(false)
     })
   })
 

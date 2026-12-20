@@ -18,3 +18,6 @@ UPDATE subscriptions s SET left_service_at=gone.at FROM (
     AND NOT EXISTS (SELECT 1 FROM audit_events ran WHERE ran.subject=e.subject AND ran.created_at>e.created_at AND ran.changes#>>'{subscription_state,to}' IN ('trialing','active','past_due'))
   GROUP BY e.subject) gone
 WHERE s.left_service_at IS NULL AND s.state IN ('suspended','cancelled') AND gone.subject=s.id::text;
+
+-- No customer has a right to a refund any more (owner decision 2026-12-20): the window it was judged by goes. Staff refund by hand, with a reason.
+ALTER TABLE billing_settings DROP COLUMN refund_window_days;

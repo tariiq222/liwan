@@ -7,17 +7,18 @@ import { riyadhDate } from '@liwan/commercial-contracts'
 import { getVendorInvoice } from '../commercial/invoices.js'
 import { confirmBankTransfer, bankTransferInstructions } from '../commercial/bank-transfer.js'
 import { billingSettings, setBillingSettings } from '../commercial/billing-settings.js'
-import { refundEligibility, refundEligibilityForInvoices } from '../commercial/settlements.js'
 import { processRefundOutbox, refundCreditNote, requestInvoiceRefund } from '../commercial/settlements.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { routesB } from '../commercial/routes-b.js'
+import { customerHttp } from '../commercial/customer-http.js'
+import { signServiceRequest } from '@liwan/commercial-contracts/server'
 
 const suite = url ? describe : describe.skip
 /** The one settings row is shared by every test in this file: start each from the release-1 defaults. */
 async function resetBillingSettings(pool: Pool) {
-  await pool.query("UPDATE billing_settings SET refund_window_days=14,bank_account_name='',bank_account_number='',bank_iban='',bank_instructions_ar='',bank_instructions_en='' WHERE singleton")
+  await pool.query("UPDATE billing_settings SET bank_account_name='',bank_account_number='',bank_iban='',bank_instructions_ar='',bank_instructions_en='' WHERE singleton")
 }
 
 suite('bank transfer (W5)', () => {
@@ -285,33 +286,7 @@ suite('bank transfer (W5)', () => {
     expect(notes).toHaveLength(1)
     expect(notes[0]).toMatchObject({ kind: 'credit_note', status: 'pending', origin: 'system' })
     expect(Number(notes[0].amount_minor)).toBe(Number(invoice.total_minor))
-    // The first payment is still the customer's first: the duplicate is a second succeeded attempt, later in time.
-    const eligibility = await refundEligibility(pool, customer_id, invoice.id)
-    expect(eligibility).toMatchObject({ refundable: true, first_payment: true })
-  })
-
-  it('the paying transfer stays the customer\'s first payment even when a duplicate carries an earlier value date', async () => {
-    // The dangerous case: a duplicate transfer whose value date is EARLIER than the payment that bought the order. Read
-    // by value date alone it would become "the first payment" and the real one would stop being refundable.
-    const { customer_id, order, invoice } = await unpaidOrder()
-    const day = (ago: number) => riyadhDate(new Date(Date.now() - ago * 86_400_000))
-    const paying = await confirmBankTransfer(pool, { invoice_id: invoice.id, operator: 'vendor:7', ...transfer(invoice, { value_date: day(0) }) } as never)
-    // A paid invoice is immutable, so the route cannot record a value date before the invoice was issued; the earlier
-    // duplicate is written the way a second money-in with its own earlier success time is stored.
-    const duplicateId = randomUUID()
-    await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,value_date,succeeded_at,kind)
-      VALUES($1,$2,$3,'bank_transfer','live',$4,$5,$6,$7,'succeeded',$8::date,($8::timestamp + time '12:00') AT TIME ZONE 'Asia/Riyadh','bank_transfer')`,
-    [duplicateId, order.id, invoice.id, `TRF-dup-${duplicateId.slice(0, 8)}`, Number(invoice.total_minor), invoice.currency, Number(invoice.exponent), day(3)])
-    // By time the duplicate really is the earlier success...
-    const byTime = (await pool.query("SELECT id FROM payment_attempts WHERE order_id=$1 AND status='succeeded' ORDER BY succeeded_at,id", [order.id])).rows.map(r => r.id)
-    expect(byTime).toEqual([duplicateId, paying.attempt.id])
-    // ...yet the order was paid by the other one, and that one is what the rule treats as the first payment.
-    expect((await pool.query('SELECT paid_attempt_id FROM orders WHERE id=$1', [order.id])).rows[0].paid_attempt_id).toBe(paying.attempt.id)
-    const eligibility = await refundEligibility(pool, customer_id, invoice.id)
-    expect(eligibility).toMatchObject({ refundable: true, first_payment: true })
-    // The window runs from the paying transfer (today), not from the earlier duplicate (3 days ago).
-    const expectedUntil = new Date(Date.parse(`${day(0)}T12:00:00+03:00`) + 14 * 86_400_000).toISOString().slice(0, 10)
-    expect(eligibility.until).toBe(`${expectedUntil}T23:59:59+03:00`)
+    void customer_id
   })
 
   it('two concurrent transfers on a paid invoice record one payment and one duplicate', async () => {
@@ -402,7 +377,7 @@ suite('bank transfer (W5)', () => {
     await setBillingSettings(pool, { operator: 'vendor:7', reason: 'Release 1 billing settings', bank_account_name: 'شركة المثال', bank_account_number: '1234567890',
       bank_iban: 'SA4420000001234567891234', bank_instructions_ar: 'حوّل المبلغ ثم أرسل الإيصال.', bank_instructions_en: 'Transfer, then send the receipt.' })
     const settings = await billingSettings(pool)
-    expect(settings).toMatchObject({ bank_account_name: 'شركة المثال', bank_iban: 'SA4420000001234567891234', refund_window_days: 14 })
+    expect(settings).toMatchObject({ bank_account_name: 'شركة المثال', bank_iban: 'SA4420000001234567891234' })
     const { invoice } = await unpaidOrder()
     const instructions = await bankTransferInstructions(pool, { invoice_id: invoice.id })
     expect(instructions).toMatchObject({ invoice_id: invoice.id, status: 'issued', amount_minor: Number(invoice.total_minor) })
@@ -433,7 +408,7 @@ suite('bank transfer (W5)', () => {
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [order.id])
     const sub = (await pool.query('SELECT s.*,r.snapshot FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.customer_id=$1', [customer_id])).rows[0]
     const actor = { issuer: 'refund-test', actorUid: 7 }
-    const note = await requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Customer asked within 14 days' })
+    const note = await requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Staff agreed to refund' })
     expect((await getVendorInvoice(pool, invoice.id))!.refund.locks_subscription).toBe(true)
     await refundCreditNote(pool, { adjustment_id: note.id, actor, request: { external_reference: 'TRF-BACK-1', reason: 'Returned by bank transfer' } })
     expect((await pool.query('SELECT state,renewal_at,applied_revision_id FROM subscriptions WHERE id=$1', [sub.id])).rows[0]).toEqual({ state: 'cancelled', renewal_at: sub.renewal_at, applied_revision_id: sub.applied_revision_id })
@@ -443,7 +418,7 @@ suite('bank transfer (W5)', () => {
   })
 })
 
-suite('the 14-day refund window (W7)', () => {
+suite('the staff\'s manual refund (no customer right, owner decision 2026-12-20)', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.pricing.manage', 'vendor.billing.manage'] }
   let desk: DealDesk
@@ -479,33 +454,13 @@ suite('the 14-day refund window (W7)', () => {
       VALUES($1,$2,$3,'credit_note','Refund request',$4,$5,$6,'pending','vendor:7',$7,$8)`, [noteId, invoice.id, id, invoice.total_minor, invoice.currency, invoice.exponent, origin, origin === 'vendor' ? 'vendor_refund' : 'duplicate_payment'])
     return { customer_id: id, order, invoice, noteId }
   }
-  const ask = (noteId: string) => refundCreditNote(pool, { adjustment_id: noteId, actor, request: { external_reference: `MOY-${randomUUID().slice(0, 8)}`, reason: 'Customer asked within the window' } })
+  const ask = (noteId: string) => refundCreditNote(pool, { adjustment_id: noteId, actor, request: { external_reference: `MOY-${randomUUID().slice(0, 8)}`, reason: 'Staff agreed to refund' } })
 
-  it('accepts a refund request on day 14 and refuses it on day 15', async () => {
-    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
-    const day14 = await paidWithCreditNote(daysAgo(14), 'vendor', false)
-    await expect(requestRefund(day14.invoice.id)).resolves.toMatchObject({ status: 201 })
-    const day15 = await paidWithCreditNote(daysAgo(15), 'vendor', false)
-    await expect(requestRefund(day15.invoice.id)).rejects.toMatchObject({ status: 409, code: 'refund_window_closed' })
-    expect((await pool.query('SELECT count(*)::int AS n FROM invoice_adjustments WHERE invoice_id=$1', [day15.invoice.id])).rows[0].n).toBe(0)
-  })
-
-  it('records a vendor refund after the window closed, because the window was judged when the note was requested', async () => {
-    // The operator refunds at the provider and records the reference days later. Judging the window again at that point
-    // stranded the note: `refund_already_requested` blocked a second one and `refund_window_closed` blocked this one.
-    const paid = await paidWithCreditNote(new Date(Date.now() - 3 * 86_400_000).toISOString(), 'vendor', false, 'bank_transfer')
-    const requested = (await requestRefund(paid.invoice.id))!
-    expect(requested.status).toBe(201)
-    const noteId = (requested.data as { id: string }).id
-    // The window closes: the payment ages to day 20 and the vendor then also shortens the window to nothing.
-    const old = new Date(Date.now() - 20 * 86_400_000).toISOString()
-    await pool.query('UPDATE payment_attempts SET succeeded_at=$2,updated_at=$2 WHERE invoice_id=$1', [paid.invoice.id, old])
-    await setBillingSettings(pool, { operator: 'vendor:7', reason: 'Release 1 billing settings', refund_window_days: 0 })
-    expect(await refundEligibility(pool, paid.customer_id, paid.invoice.id)).toMatchObject({ refundable: false })
-    await expect(ask(noteId)).resolves.toMatchObject({ status: 'refunded', origin: 'vendor' })
-    // A request made now is still refused at creation, on another invoice (this one already has its note).
-    const late = await paidWithCreditNote(old, 'vendor', false)
-    await expect(requestRefund(late.invoice.id)).rejects.toMatchObject({ status: 409, code: 'refund_window_closed' })
+  it('refunds any paid invoice whatever the age of its payment: there is no window', async () => {
+    for (const ago of [0, 15, 400]) {
+      const paid = await paidWithCreditNote(new Date(Date.now() - ago * 86_400_000).toISOString(), 'vendor', false)
+      await expect(requestRefund(paid.invoice.id), `${ago} days`).resolves.toMatchObject({ status: 201 })
+    }
   })
 
   it('records a vendor note whatever the age of the payment: recording is structural only', async () => {
@@ -524,14 +479,9 @@ suite('the 14-day refund window (W7)', () => {
     expect((await pool.query("SELECT count(*)::int AS n FROM invoice_adjustments WHERE invoice_id=$1 AND origin='vendor' AND status='pending'", [paid.invoice.id])).rows[0].n).toBe(1)
   })
 
-  it('never refunds a refund already made, and keeps the window length a vendor-editable value', async () => {
-    const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false)
-    await requestRefund(paid.invoice.id)
-    const settings = await billingSettings(pool)
-    expect(settings.refund_window_days).toBe(14)
-    await setBillingSettings(pool, { operator: 'vendor:7', reason: 'Release 1 billing settings', refund_window_days: 0 })
-    const closed = await paidWithCreditNote(new Date().toISOString(), 'vendor', false)
-    await expect(requestRefund(closed.invoice.id)).rejects.toMatchObject({ code: 'refund_window_closed' })
+  it('keeps no refund window among the billing settings', async () => {
+    expect(Object.keys(await billingSettings(pool))).not.toContain('refund_window_days')
+    expect((await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='billing_settings' AND column_name='refund_window_days'")).rowCount).toBe(0)
   })
 
   it('refuses a partial credit note: only a full refund of the invoice is recorded', async () => {
@@ -557,30 +507,19 @@ suite('the 14-day refund window (W7)', () => {
     await expect(ask(systemNote)).resolves.toMatchObject({ status: 'refunded' })
   })
 
-  it('lets a system-created credit note be refunded outside the window', async () => {
-    // A5: a duplicate charge on day 20 is money the customer never planned to spend; the window must not strand it.
+  it('lets a system-created credit note be refunded whatever the age of the payment', async () => {
+    // A5: a duplicate charge on day 20 is money the customer never planned to spend.
     const old = await paidWithCreditNote(new Date(Date.now() - 20 * 86_400_000).toISOString(), 'system')
     await expect(ask(old.noteId!)).resolves.toMatchObject({ status: 'refunded', origin: 'system' })
-    // The same age as a customer REQUEST is refused, at creation: that is the owner's rule.
-    const requested = await paidWithCreditNote(new Date(Date.now() - 20 * 86_400_000).toISOString(), 'vendor', false)
-    await expect(requestRefund(requested.invoice.id)).rejects.toMatchObject({ code: 'refund_window_closed' })
-  })
-
-  it('measures the window from the immutable success time, not from a later touch', async () => {
-    const paid = await paidWithCreditNote(new Date(Date.now() - 3 * 86_400_000).toISOString())
-    // Reconciliation and sibling cancellation rewrite updated_at; succeeded_at must not move with it.
-    await pool.query("UPDATE payment_attempts SET updated_at=now() + interval '30 days' WHERE order_id=$1", [paid.order.id])
-    const eligibility = await refundEligibility(pool, paid.customer_id, paid.invoice.id)
-    expect(eligibility).toMatchObject({ refundable: true, first_payment: true })
   })
 
   /** A2: the route itself, exercised the way the proxy calls it — never by inserting a note. */
   const requestRefund = (invoiceId: string, over: Record<string, unknown> = {}) => routesB(pool,
-    { method: 'POST', pathname: `/v1/commercial/invoices/${invoiceId}/refund-request`, raw: JSON.stringify({ reason: 'Customer asked within the window', ...over }),
+    { method: 'POST', pathname: `/v1/commercial/invoices/${invoiceId}/refund-request`, raw: JSON.stringify({ reason: 'Staff agreed to refund', ...over }),
       issuer: 'refund-route-test', actor: 7, capabilities: ['vendor.billing.manage'], stepUpFresh: true },
     new URL('http://localhost/v1/commercial'))
 
-  it('the refund route creates the pending vendor note for the full total of an eligible invoice', async () => {
+  it('the refund route creates the pending vendor note for the full total of a paid invoice', async () => {
     const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false, 'bank_transfer')
     const answer = (await requestRefund(paid.invoice.id))!
     expect(answer.status).toBe(201)
@@ -594,21 +533,17 @@ suite('the 14-day refund window (W7)', () => {
     expect(recorded).toMatchObject({ status: 'refunded' })
   })
 
-  it('judges the window by the day the customer asked, logs it, and refuses a day after today or before the payment', async () => {
-    const day = (ago: number) => riyadhDate(new Date(Date.now() - ago * 86_400_000))
+  it('takes no day the customer asked: the body refuses it and the audit keeps none', async () => {
     const paid = await paidWithCreditNote(new Date(Date.now() - 20 * 86_400_000).toISOString(), 'vendor', false, 'bank_transfer')
-    for (const requested_on of [day(-1), day(21), '2026-02-30', 'yesterday']) await expect(requestRefund(paid.invoice.id, { requested_on }), requested_on).rejects.toMatchObject({ status: 422 })
-    await expect(requestRefund(paid.invoice.id, { requested_on: day(5) })).rejects.toMatchObject({ status: 409, code: 'refund_window_closed' })
+    await expect(requestRefund(paid.invoice.id, { requested_on: riyadhDate(new Date()) })).rejects.toMatchObject({ status: 422 })
     expect((await pool.query('SELECT 1 FROM invoice_adjustments WHERE invoice_id=$1', [paid.invoice.id])).rowCount).toBe(0)
-    expect((await requestRefund(paid.invoice.id, { requested_on: day(6) }))!.status).toBe(201)
-    expect((await pool.query("SELECT metadata FROM audit_events WHERE action='invoice.refund_requested' AND subject=$1", [paid.invoice.id])).rows[0].metadata).toMatchObject({ requested_on: day(6) })
-    // Without one, the customer asks today.
-    const today = await paidWithCreditNote(new Date().toISOString(), 'vendor', false, 'bank_transfer')
-    await requestRefund(today.invoice.id)
-    expect((await pool.query("SELECT metadata FROM audit_events WHERE action='invoice.refund_requested' AND subject=$1", [today.invoice.id])).rows[0].metadata).toMatchObject({ requested_on: day(0) })
+    expect((await requestRefund(paid.invoice.id))!.status).toBe(201)
+    const metadata = (await pool.query("SELECT metadata FROM audit_events WHERE action='invoice.refund_requested' AND subject=$1", [paid.invoice.id])).rows[0].metadata
+    expect(metadata).not.toHaveProperty('requested_on')
+    expect(metadata).toMatchObject({ amount_minor: Number(paid.invoice.total_minor) })
   })
 
-  it('a top-up paid before the subscription never takes its first payment, in either reading of the rule', async () => {
+  it('refunds a top-up invoice and the subscription invoice alike, each once', async () => {
     const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false, 'bank_transfer')
     const order = randomUUID(), invoice = randomUUID(), attempt = randomUUID()
     await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
@@ -621,22 +556,13 @@ suite('the 14-day refund window (W7)', () => {
     await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,succeeded_at,kind)
       VALUES($1,$2,$3,'moyasar','live',$4,5000,$5,$6,'succeeded',now()-interval '2 days','hosted_invoice')`, [attempt, order, invoice, `moy-${attempt}`, paid.invoice.currency, paid.invoice.exponent])
     await pool.query('UPDATE orders SET paid_attempt_id=$2 WHERE id=$1', [order, attempt])
-    expect(await refundEligibility(pool, paid.customer_id, paid.invoice.id)).toMatchObject({ first_payment: true, refundable: true })
-    expect(await refundEligibility(pool, paid.customer_id, invoice)).toMatchObject({ first_payment: false, refundable: false })
-    const all = await refundEligibilityForInvoices(pool, [paid.invoice.id, invoice])
-    expect([all.get(paid.invoice.id)!.first_payment, all.get(invoice)!.first_payment]).toEqual([true, false])
+    expect((await requestRefund(invoice))!.status).toBe(201)
     expect((await requestRefund(paid.invoice.id))!.status).toBe(201)
+    await expect(requestRefund(invoice)).rejects.toMatchObject({ status: 409, code: 'refund_already_requested' })
   })
 
-  it('the refund route refuses a closed window with its own code', async () => {
-    const paid = await paidWithCreditNote(new Date(Date.now() - 15 * 86_400_000).toISOString(), 'vendor', false)
-    await expect(requestRefund(paid.invoice.id)).rejects.toMatchObject({ status: 409, code: 'refund_window_closed' })
-    expect((await pool.query('SELECT count(*)::int AS n FROM invoice_adjustments WHERE invoice_id=$1', [paid.invoice.id])).rows[0].n).toBe(0)
-  })
-
-  it('the refund route refuses a payment that is not the customer\'s first', async () => {
-    // The customer's first payment paid `paid`'s invoice; the renewal invoice below is a later payment, so it is never
-    // refundable — the owner's rule is first payment only.
+  it('the refund route takes a later payment too, and refunding it leaves the subscription running', async () => {
+    // The customer's first payment paid `paid`'s invoice; the renewal invoice below is a later payment. Staff may refund either.
     const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false)
     const laterOrder = randomUUID()
     await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
@@ -649,10 +575,10 @@ suite('the 14-day refund window (W7)', () => {
     await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,succeeded_at,kind)
       SELECT $1,$2,$3,'moyasar','live',$4,total_minor,currency,exponent,'succeeded',now()+interval '30 days','hosted_invoice' FROM invoices WHERE id=$3`,
       [randomUUID(), laterOrder, laterInvoice, `moy-${laterOrder.slice(0, 8)}`])
-    await expect(requestRefund(laterInvoice)).rejects.toMatchObject({ status: 409, code: 'refund_not_first_payment' })
-    // The first invoice is still refundable, so the refusal is about which payment, not about the customer.
     // The route answers `{status, data}`, so the note's own state is in `data`.
-    await expect(requestRefund(paid.invoice.id)).resolves.toMatchObject({ status: 201, data: { status: 'pending' } })
+    await expect(requestRefund(laterInvoice)).resolves.toMatchObject({ status: 201, data: { status: 'pending' } })
+    // The first payment still buys a period of this life, so recording the later one does not end the subscription.
+    expect((await getVendorInvoice(pool, laterInvoice))!.refund.locks_subscription).toBe(false)
   })
 
   it('the refund route refuses a second note for the same invoice and an unpaid invoice', async () => {
@@ -674,7 +600,7 @@ suite('the 14-day refund window (W7)', () => {
     const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false)
     const call = (caps: any[], stepUpFresh: boolean) => routesB(pool,
       { method: 'POST', pathname: `/v1/commercial/invoices/${paid.invoice.id}/refund-request`,
-        raw: JSON.stringify({ reason: 'Customer asked within the window' }), issuer: 'refund-route-test', actor: 7, capabilities: caps, stepUpFresh },
+        raw: JSON.stringify({ reason: 'Staff agreed to refund' }), issuer: 'refund-route-test', actor: 7, capabilities: caps, stepUpFresh },
       new URL('http://localhost/v1/commercial'))
     await expect(call(['vendor.subscriptions.manage'], true)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
     await expect(call(['vendor.billing.manage'], false)).rejects.toMatchObject({ status: 403, code: 'step_up_required' })
@@ -706,10 +632,9 @@ suite('the 14-day refund window (W7)', () => {
     await expect(ask(second)).rejects.toMatchObject({ status: 409, code: 'invoice_already_refunded' })
   })
 
-  it('the system-origin paths still refund outside the window through the route\'s own note', async () => {
-    // The route is the vendor path; a duplicate charge recorded by the system on the same old invoice still refunds.
+  it('the system-origin paths refund an old invoice through their own note', async () => {
+    // A duplicate charge recorded by the system on an old invoice refunds with no staff request.
     const old = await paidWithCreditNote(new Date(Date.now() - 20 * 86_400_000).toISOString(), 'vendor', false)
-    await expect(requestRefund(old.invoice.id)).rejects.toMatchObject({ code: 'refund_window_closed' })
     const system = randomUUID()
     await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
       VALUES($1,$2,$3,'credit_note','duplicate payment — manual review',$4,$5,$6,'pending','system','system','duplicate_payment')`,
@@ -717,14 +642,23 @@ suite('the 14-day refund window (W7)', () => {
     await expect(ask(system)).resolves.toMatchObject({ status: 'refunded' })
   })
 
-  it('tells the vendor whether a payment is still refundable and until when', async () => {
-    const paid = await paidWithCreditNote(new Date(Date.now() - 3 * 86_400_000).toISOString())
-    const view = await getVendorInvoice(pool, paid.invoice.id)
-    expect(view).toBeTruthy()
-    expect(view!.refund).toMatchObject({ refundable: true, first_payment: true })
-    expect(view!.refund.until).toBeTruthy()
-    const old = await paidWithCreditNote(new Date(Date.now() - 30 * 86_400_000).toISOString())
-    const closed = await getVendorInvoice(pool, old.invoice.id)
-    expect(closed!.refund).toMatchObject({ refundable: false, first_payment: true })
+  it('gives the customer no refund route of any kind: each answers 404 and opens no note', async () => {
+    const paid = await paidWithCreditNote(new Date().toISOString(), 'vendor', false)
+    const tenant = (await pool.query('SELECT tenant_id FROM customers WHERE id=$1', [paid.customer_id])).rows[0].tenant_id
+    const config = { customerCommercialIssuer: 'refund-customer', customerCommercialServiceKey: 'synthetic-customer-key-'.repeat(3), key: 'synthetic-vendor-key-'.repeat(3), installationId: 'refund' } as unknown as Parameters<typeof customerHttp>[1]
+    const header = Buffer.from(JSON.stringify({ actor_id: '7', kind: 'customer', tenant_id: tenant, capabilities: ['subscription.manage', 'subscription.read'] })).toString('base64')
+    const post = (route: string) => {
+      const path = `/v1/customer${route}`, raw = JSON.stringify({ reason: 'I want my money back' })
+      const signed = signServiceRequest({ method: 'POST', path, body: `liwan-principal:${header}\n${raw}`, actor: 7, issuer: 'refund-customer', key: config.customerCommercialServiceKey! })
+      return customerHttp(pool, config, { method: 'POST', path, raw, headers: { ...signed, 'x-liwan-principal': header } })
+    }
+    for (const route of [`/invoices/${paid.invoice.id}/refund-request`, `/invoices/${paid.invoice.id}/refund`, `/orders/${paid.order.id}/refund`, `/ai-topups/${paid.order.id}/refund`, '/refunds'])
+      await expect(post(route), route).rejects.toMatchObject({ status: 404, code: 'not_found' })
+    expect((await pool.query('SELECT count(*)::int AS n FROM invoice_adjustments WHERE invoice_id=$1', [paid.invoice.id])).rows[0].n).toBe(0)
+  })
+
+  it('tells the vendor only whether recording the refund ends the subscription, never a window or a first payment', async () => {
+    const paid = await paidWithCreditNote(new Date(Date.now() - 30 * 86_400_000).toISOString())
+    expect(Object.keys((await getVendorInvoice(pool, paid.invoice.id))!.refund)).toEqual(['locks_subscription'])
   })
 })

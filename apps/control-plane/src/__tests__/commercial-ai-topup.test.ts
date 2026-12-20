@@ -43,7 +43,6 @@ suite('AI balance top-up: order, payment, ledger, delivery, refund', () => {
     await pool.query('TRUNCATE customers CASCADE')
     await pool.query('TRUNCATE commercial_outbox')
     await pool.query("UPDATE ai_billing_settings SET topup_amounts_minor='{2500,5000,10000,25000,50000}',topup_minimum_minor=2500,usd_rate=3.75,trial_allowance_minor=500,monthly_allowance_minor=0")
-    await pool.query('UPDATE billing_settings SET refund_window_days=14 WHERE singleton')
   })
   afterAll(async () => {
     // The scratch database is shared with the next file: leave the vendor settings as the migration seeded them.
@@ -228,9 +227,13 @@ suite('AI balance top-up: order, payment, ledger, delivery, refund', () => {
   })
 
   describe('refund', () => {
+    // A top-up has no refund of its own and the customer no right to one (owner decision 2026-12-20): staff refund its invoice like any other.
     const refund = async (order_id: string, body: unknown) => { const result = await asked(order_id, body); await processAiPushes(pool); return result }
-    const asked = (order_id: string, body: unknown) => routesB(pool, { method: 'POST', pathname: `/v1/commercial/ai-topups/${order_id}/refund`, raw: JSON.stringify(body), issuer: 't', actor: 7, capabilities: caps, stepUpFresh: true },
-      new URL(`http://localhost/v1/commercial/ai-topups/${order_id}/refund`), runtime)
+    const asked = async (order_id: string, body: unknown) => {
+      const invoice = (await pool.query('SELECT id FROM invoices WHERE order_id=$1', [order_id])).rows[0].id
+      return routesB(pool, { method: 'POST', pathname: `/v1/commercial/invoices/${invoice}/refund-request`, raw: JSON.stringify(body), issuer: 't', actor: 7, capabilities: caps, stepUpFresh: true },
+        new URL(`http://localhost/v1/commercial/invoices/${invoice}/refund-request`), runtime)
+    }
     async function paidTopup(amount = 2500, applied = false) {
       const id = await running()
       const o = await topUp(id, amount)
@@ -258,23 +261,16 @@ suite('AI balance top-up: order, payment, ledger, delivery, refund', () => {
     const actor = { issuer: 't', actorUid: 7 }
     const lastJobGranted = async (id: string) => (await jobs(id)).at(-1).authority.entitlement.features['ai.balance.granted']
 
-    it('inside the window and unused: lowers the total, opens one credit note and reaches the tenant without any other order', async () => {
+    it('unused: the staff refund lowers the total, opens one credit note and reaches the tenant without any other order', async () => {
       const { id, o } = await paidTopup(2500, true)
       expect(await lastJobGranted(id)).toBe(666_666)
-      const r = await refund(o.id, { reason: 'Customer asked', units_used: 0 })
-      expect(r!.data).toMatchObject({ units: 666_666, granted_units: 0 })
+      const r = await refund(o.id, { reason: 'Staff agreed', units_used: 0 })
+      expect(r!.status).toBe(201)
       expect(await grantedUnits(pool, id)).toBe(0)
       expect((await pool.query("SELECT amount_minor,origin,status FROM invoice_adjustments WHERE customer_id=$1", [id])).rows).toEqual([{ amount_minor: '2500', origin: 'vendor', status: 'pending' }])
       expect(await lastJobGranted(id)).toBe(0)
       expect((await jobs(id))).toHaveLength(2)
       await expect(refund(o.id, { reason: 'Again', units_used: 0 })).rejects.toMatchObject({ code: 'refund_already_requested' })
-    })
-    it('a top-up alone is not the first payment of the subscription, so only the top-up refund gives it back', async () => {
-      const { id, o } = await paidTopup(2500, true)
-      const invoice = (await pool.query('SELECT id FROM invoices WHERE order_id=$1', [o.id])).rows[0]
-      await expect(requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Generic refund', units_used: 0 })).rejects.toMatchObject({ code: 'refund_not_first_payment', status: 409 })
-      expect(await grantedUnits(pool, id)).toBe(666_666)
-      expect((await refund(o.id, { reason: 'Top-up refund', units_used: 0 }))!.data).toMatchObject({ granted_units: 0 })
     })
     it('the generic invoice refund lowers the ledger too, and a second refund of either kind is refused', async () => {
       const { id, o } = await paidMixedOrder()
@@ -302,11 +298,12 @@ suite('AI balance top-up: order, payment, ledger, delivery, refund', () => {
       await expect(call({ reason: 'Used some', units_used: 3 })).rejects.toMatchObject({ code: 'ai_topup_used' })
       expect((await call({ reason: 'Unused', units_used: 0 }))!.status).toBe(201)
     })
-    it('the top-up refund refuses when a credit note already exists on the invoice', async () => {
+    it('a provider refund already on the invoice is the one note: the staff refund attaches to it instead of opening a second', async () => {
       const { o } = await paidTopup()
-      const invoice = (await pool.query('SELECT id,customer_id FROM invoices WHERE order_id=$1', [o.id])).rows[0]
-      await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause) VALUES($1,$2,$3,'credit_note','Provider refund',2500,'SAR',2,'pending','system','system','provider_refund')`, [randomUUID(), invoice.id, invoice.customer_id])
-      await expect(refund(o.id, { reason: 'Over a note', units_used: 0 })).rejects.toMatchObject({ code: 'refund_already_requested' })
+      const invoice = (await pool.query('SELECT id,customer_id FROM invoices WHERE order_id=$1', [o.id])).rows[0], providerNote = randomUUID()
+      await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause) VALUES($1,$2,$3,'credit_note','Provider refund',2500,'SAR',2,'pending','system','system','provider_refund')`, [providerNote, invoice.id, invoice.customer_id])
+      expect((await refund(o.id, { reason: 'Over a note', units_used: 0 }))!.data).toMatchObject({ id: providerNote })
+      expect((await pool.query("SELECT count(*)::int AS n FROM invoice_adjustments WHERE invoice_id=$1", [invoice.id])).rows[0].n).toBe(1)
     })
     it('a provider refund or chargeback of the top-up order lowers the ledger and the tenant hears of it', async () => {
       const { id, o } = await paidTopup(2500, true)
@@ -317,7 +314,7 @@ suite('AI balance top-up: order, payment, ledger, delivery, refund', () => {
       expect(await grantedUnits(pool, id)).toBe(0)
       expect(await lastJobGranted(id)).toBe(0)
     })
-    /** A later top-up of a customer who already paid once: the general invoice refund refuses it (`refund_not_first_payment`). */
+    /** A later top-up of a customer who already paid once. */
     async function laterTopup(amount = 5000) {
       const { id } = await paidTopup(2500, true)
       const o = await topUp(id, amount)
@@ -327,16 +324,15 @@ suite('AI balance top-up: order, payment, ledger, delivery, refund', () => {
       return { id, o, invoice }
     }
     const refundRows = async (order_id: string) => (await pool.query("SELECT payload FROM commercial_outbox WHERE kind='reconcile.refund' AND aggregate_id=$1", [order_id])).rows
-    it('a later unused top-up is returned through the provider once, which the general invoice refund would refuse', async () => {
+    it('a later unused top-up is returned through the provider once', async () => {
       const { id, o, invoice } = await laterTopup()
-      await expect(requestInvoiceRefund(pool, { invoice_id: invoice.id, actor, reason: 'Generic refund', units_used: 0 })).rejects.toMatchObject({ code: 'refund_not_first_payment' })
       const asked = vi.spyOn(adapter, 'refund')
       try {
-        const r = await refund(o.id, { reason: 'Customer asked', units_used: 0 })
-        expect(r!.data).toMatchObject({ units: 1_333_333, granted_units: 666_666 })
+        const r = await refund(o.id, { reason: 'Staff agreed', units_used: 0 })
+        expect(await grantedUnits(pool, id)).toBe(666_666)
         const rows = await refundRows(o.id)
         expect(rows).toHaveLength(1)
-        expect(rows[0].payload).toMatchObject({ adjustment_id: (r!.data as any).adjustment_id, automatic: true })
+        expect(rows[0].payload).toMatchObject({ adjustment_id: (r!.data as any).id, automatic: true })
         expect(await processRefundOutbox(pool, adapter)).toBe(1)
         expect(asked).toHaveBeenCalledTimes(1)
         expect(await processRefundOutbox(pool, adapter)).toBe(0)
@@ -362,27 +358,22 @@ suite('AI balance top-up: order, payment, ledger, delivery, refund', () => {
     it('a refused top-up refund queues nothing', async () => {
       const used = await laterTopup()
       await expect(refund(used.o.id, { reason: 'Used some', units_used: 5 })).rejects.toMatchObject({ code: 'ai_topup_used' })
-      const late = await laterTopup()
-      await pool.query("UPDATE payment_attempts SET succeeded_at=now()-interval '20 days' WHERE order_id=$1", [late.o.id])
-      await expect(refund(late.o.id, { reason: 'Too late', units_used: 0 })).rejects.toMatchObject({ code: 'refund_window_closed' })
       expect(await refundRows(used.o.id)).toHaveLength(0)
-      expect(await refundRows(late.o.id)).toHaveLength(0)
     })
     it('refuses once any of it was used', async () => {
       const { id, o } = await paidTopup()
       await expect(refund(o.id, { reason: 'Used some', units_used: 5 })).rejects.toMatchObject({ code: 'ai_topup_used', status: 409 })
       expect(await grantedUnits(pool, id)).toBe(666_666)
     })
-    it('refuses outside the window', async () => {
+    it('has no window: staff may refund an unused top-up whatever its age', async () => {
       const { id, o } = await paidTopup()
-      await pool.query("UPDATE payment_attempts SET succeeded_at=now()-interval '20 days' WHERE order_id=$1", [o.id])
-      await expect(refund(o.id, { reason: 'Too late', units_used: 0 })).rejects.toMatchObject({ code: 'refund_window_closed' })
-      expect(await grantedUnits(pool, id)).toBe(666_666)
+      await pool.query("UPDATE payment_attempts SET succeeded_at=now()-interval '400 days' WHERE order_id=$1", [o.id])
+      expect((await refund(o.id, { reason: 'Old but unused', units_used: 0 }))!.status).toBe(201)
+      expect(await grantedUnits(pool, id)).toBe(0)
     })
-    it('refuses an order that bought more than the top-up, and a body without the used units', async () => {
+    it('refuses a body without the used units', async () => {
       const { o } = await paidMixedOrder()
-      await expect(refund(o.id, { reason: 'Mixed', units_used: 0 })).rejects.toMatchObject({ code: 'ai_topup_refund_mixed_order' })
-      await expect(refund(o.id, { reason: 'No units' })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(refund(o.id, { reason: 'No units' })).rejects.toMatchObject({ code: 'units_used_required', status: 422 })
     })
   })
 

@@ -21,7 +21,7 @@ async function serve(page: Page, patch: Patch, invoices?: Record<string, unknown
 const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const invoice = (over: Record<string, unknown> = {}) => ({ id: 'inv-open', number: 'INV-0042', customer_id: '00000000-0000-4000-8000-00000000c001', customer_name: 'شركة ألفا', subscription_id: 'sub-alpha', order_id: null, kind: 'renewal', status: 'issued', currency: 'SAR', lines: [],
   subtotal: money(300000), tax: money(45000), total: money(345000), period_start: '2027-01-15', period_end: '2027-02-15', issued_at: '2027-01-08T08:00:00.000Z', due_at: '2027-01-14T21:00:00.000Z', paid_at: null, tax_label: null, official_tax_invoice: false,
-  adjustments: [], bank_transfer_claim: null, transfer_review: null, refund: { refundable: false, first_payment: false, until: null, window_days: 14, locks_subscription: false }, voidable: true, void_block: null, ...over })
+  adjustments: [], bank_transfer_claim: null, transfer_review: null, refund: { locks_subscription: false }, voidable: true, void_block: null, ...over })
 const TRIAL_END = '2027-02-01T09:00:00.000Z'
 
 async function customerPage(page: Page, patch: Patch, invoices?: Record<string, unknown>[]) {
@@ -97,27 +97,26 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await shot(page, 'vendor-suspension-beside-state')
     })
 
-    test('a refund after the window closed asks for the day the customer asked, not after today', async ({ page }) => {
+    test('staff refund an old payment with a reason alone: no window and no day the customer asked', async ({ page }) => {
       await page.route('**/api/vendor/v1/commercial/invoices/inv-2', async (route) => {
         const response = await route.fetch(); const body = await response.json()
-        await route.fulfill({ response, json: { ...body, paid_at: '2026-01-05T09:00:00.000Z', refund: { ...body.refund, refundable: false, first_payment: true, until: '2026-01-19T23:59:59+03:00' } } })
+        await route.fulfill({ response, json: { ...body, paid_at: '2026-01-05T09:00:00.000Z' } })
       })
       await open(page, '/invoices')
       await navigateClient(page, '/invoices/inv-2')
       const action = page.getByTestId('request-refund-action')
       await expect(action).toBeEnabled()
       await action.click()
-      const date = page.getByTestId('request-refund-date')
-      await expect(date).toBeVisible()
-      await date.fill('2026-01-10')
-      await page.getByLabel('السبب').last().fill('العميل طلب الاسترداد داخل المهلة')
-      await shot(page, 'vendor-refund-request-day')
+      await expect(page.getByTestId('request-refund-date')).toHaveCount(0)
+      await page.getByLabel('السبب').last().fill('وافق الفريق على الاسترداد استثناءً')
+      await shot(page, 'vendor-refund-request')
       let sent: Record<string, unknown> | undefined
-      await page.route('**/api/vendor/v1/commercial/invoices/inv-2/refund-request', async (route) => { sent = route.request().postDataJSON(); await route.fulfill({ status: 422, json: { code: 'refund_request_date_invalid', message: 'x', field: 'requested_on' } }) })
+      await page.route('**/api/vendor/v1/commercial/invoices/inv-2/refund-request', async (route) => { sent = route.request().postDataJSON(); await route.fulfill({ status: 409, json: { code: 'fulfillment_pending', message: 'x' } }) })
       await page.getByTestId('inline-confirm-action').last().click()
-      await expect.poll(() => sent).toMatchObject({ requested_on: '2026-01-10', reason: 'العميل طلب الاسترداد داخل المهلة' })
-      await expect(page.getByTestId('request-refund-failure')).toContainText('يوم طلب العميل')
+      await expect.poll(() => sent).toEqual({ reason: 'وافق الفريق على الاسترداد استثناءً' })
+      await expect(page.getByTestId('request-refund-failure')).toBeVisible()
     })
+
 
     test('finance dismisses a customer\'s transfer claim with a reason', async ({ page }) => {
       await page.route('**/api/vendor/v1/commercial/invoices/inv-1', async (route) => {

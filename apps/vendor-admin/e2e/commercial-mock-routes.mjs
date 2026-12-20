@@ -38,22 +38,16 @@ const q = (url, name) => url.searchParams.get(name) ?? ''
 const byId = (collection, id) => collection.items.find(item => item.id === id)
 
 /**
- * The vendor invoice view: the contract invoice plus its adjustments and the server's refund verdict (a paid invoice is the
- * customer's first payment, inside the 14 days). A `change` invoice stands for a later payment: not the first, so the general
- * refund refuses it; it is paid just now so its window is open whenever the spec runs.
+ * The vendor invoice view: the contract invoice plus its adjustments and whether recording a refund ends the subscription. Staff may
+ * refund any paid invoice; there is no window and no first payment.
  */
-const REFUND_WINDOW_DAYS = 14
 function vendorInvoice(invoice) {
   if (!invoice) return invoice
-  const paid = invoice.status === 'paid' && invoice.paid_at
-  const later = invoice.kind === 'change'
-  const paidAt = later ? Date.now() : Date.parse(invoice.paid_at)
-  const until = paid ? `${new Date(paidAt + REFUND_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10)}T23:59:59+03:00` : null
   // An unpaid renewal invoice can be voided unless a customer transfer claim stands in the way (the server's word, never the page's).
   const unpaidRenewal = invoice.kind === 'renewal' && invoice.status === 'issued'
   const claimed = invoice.id === CLAIMED_RENEWAL_INVOICE_ID
   return { ...invoice, adjustments: [], transfer_review: invoice.transfer_review ?? null, voidable: unpaidRenewal && !claimed, void_block: unpaidRenewal && claimed ? 'transfer_claimed' : null,
-    refund: { refundable: Boolean(paid) && !later, first_payment: Boolean(paid) && !later, until, window_days: REFUND_WINDOW_DAYS, locks_subscription: false } }
+    refund: { locks_subscription: false } }
 }
 /**
  * Not in the list: invoices carrying a transfer sales recorded with its receipt. `activated` ones are paid (the account activated when sales
@@ -208,7 +202,7 @@ export function handleCommercial(req, res, url, /** @type {{ capabilities?: stri
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)\/(branches|usage)$/.exec(path))) send(fixtures.subscriptionParts[`${m[1]}:${m[2]}`])
   else if (path === '/v1/commercial/invoices') { const listed = page(fixtures.invoices, url, i => (!q(url, 'status') || i.status === q(url, 'status')) && (!q(url, 'customer_id') || i.customer_id === q(url, 'customer_id'))); send({ ...listed, items: listed.items.map(vendorInvoice), summary: invoiceSummary(q(url, 'customer_id')) }) }
   else if ((m = /^\/v1\/commercial\/invoices\/([^/]+)\/document$/.exec(path))) send(invoiceDocument(m[1]))
-  else if (path === '/v1/commercial/billing-settings') send({ refund_window_days: 14, bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
+  else if (path === '/v1/commercial/billing-settings') send({ bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
     seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record', grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
   else if ((m = /^\/v1\/commercial\/customers\/([^/]+)\/process-log$/.exec(path))) send(processLog(m[1], Number(q(url, 'page')) || 1))
   else if ((m = /^\/v1\/commercial\/receipts\/([^/]+)$/.exec(path))) {

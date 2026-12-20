@@ -6,8 +6,12 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => !Number.isNa
 
 export const AUDIT_PAGE_SIZE = 25
 
-/** Actions of what was sold before agreements. Nothing writes them any more; the rows that hold them stay, and the console still reads them out. */
+/**
+ * Actions nothing writes any more: what was sold before agreements, and the AI top-up's own refund, gone with the customer's refund right
+ * (owner decision 2026-12-20). The rows that hold them stay, and the console still reads them out.
+ */
 export const PAST_AUDIT_ACTIONS = [
+  'ai_topup.refunded',
   'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'customer_terms.created',
   'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
@@ -21,7 +25,7 @@ export const AUDIT_ACTIONS = [
   ...PAST_AUDIT_ACTIONS,
   'account.dev_owner', 'account.disabled', 'account.enabled', 'account.enrolled', 'account.invited', 'account.reset_completed', 'account.reset_issued', 'account.roles_set',
   'agreement.activated', 'agreement.approved', 'agreement.created', 'agreement.deferred', 'agreement.discarded', 'agreement.ended', 'agreement.issued', 'agreement.returned', 'agreement.scheduled', 'agreement.withdrawn',
-  'ai.platform_provider.models_listed', 'ai.platform_provider.redelivered', 'ai.platform_provider.saved', 'ai.platform_provider.tested', 'ai_billing.settings_updated', 'ai_topup.refunded',
+  'ai.platform_provider.models_listed', 'ai.platform_provider.redelivered', 'ai.platform_provider.saved', 'ai.platform_provider.tested', 'ai_billing.settings_updated',
   'auth.failed', 'auth.locked', 'auth.passkey_registered', 'auth.signed_in', 'auth.signed_out', 'auth.step_up',
   'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated',
   'catalog.imported', 'catalog.publish', 'catalog.sync_failed', 'catalog.validate', 'catalog_release.created', 'catalog_release.entitlement_incompatible',

@@ -65,8 +65,7 @@ function assertValueDate(value: string, today: string) {
  * read, so a malformed date is refused without touching the row.
  *
  * A date before the invoice was issued is refused (`value_date_before_invoice`): money cannot have arrived for an invoice
- * that did not exist yet, and the refund window reads `succeeded_at`, which the value date sets, so an earlier date
- * would shorten the customer's window.
+ * that did not exist yet.
  */
 export function assertValueDateForInvoice(value: string, today: string, issuedAt: Date | null) {
   assertValueDate(value, today)
@@ -223,8 +222,8 @@ const isPaid = (order: Record<string, any>) => ['paid', 'refund_pending', 'refun
  * A3: a transfer that arrived on an already-paid order. It is stored as its own succeeded attempt with its own
  * provider_ref (the reference index keeps the two apart), audited as `payment.bank_transfer_duplicate`, and queued on
  * the same `reconcile.refund` path a second provider charge takes, so `processRefundOutbox` writes the one system credit
- * note for it. Nothing about the first payment, the order or the invoice moves — which is exactly how the duplicate
- * provider charge behaves, and why the first payment stays the customer's first.
+ * note for it. Nothing about the paying attempt, the order or the invoice moves, which is exactly how the duplicate
+ * provider charge behaves.
  */
 async function recordDuplicateTransfer(client: PoolClient, input: { invoice: Record<string, any>; order: Record<string, any>; parsed: BankTransferInput; operator: string; recording?: SalesRecording }) {
   const { invoice, order, parsed, operator, recording } = input

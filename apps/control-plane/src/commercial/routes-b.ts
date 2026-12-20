@@ -40,7 +40,6 @@ import { receiptFile, uploadReceipt, type ReceiptFile } from './receipts.js'
 import { dismissTransferClaim, recordSalesTransfer, reviewTransfer } from './transfer-review.js'
 import { processLog } from './process-log.js'
 import { billingSettings, billingSettingsInputSchema, setBillingSettings } from './billing-settings.js'
-import { refundTopup, topupRefundBodySchema } from './ai-topup.js'
 import { aiBillingSettings } from './ai-ledger.js'
 import { setAiBillingSettings } from './ai-billing-settings.js'
 import { agreementApproveRequestSchema, agreementDiscardRequestSchema, agreementDraftSchema, agreementEditSchema, agreementIssueRequestSchema, agreementListQuerySchema, agreementReturnRequestSchema, agreementWithdrawRequestSchema, aiBillingSettingsInputSchema, guidePricePutSchema, dismissTransferClaimRequestSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '@liwan/commercial-contracts'
@@ -311,7 +310,7 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     const body=parseBody(input.raw,voidRenewalInvoiceRequestSchema)
     return {status:200,data:await voidRenewalInvoice(pool,{invoice_id:voidInvoice[1]!,actor:principal.actor_id,...body})}
   }
-  // Vendor-editable billing settings: the refund window and the bank account customers transfer to.
+  // Vendor-editable billing settings: the bank account customers transfer to, unpaid invoices and renewal.
   if(path==='/billing-settings'){
     need(input,'vendor.read')
     if(m==='GET')return {status:200,data:await billingSettings(pool)}
@@ -328,14 +327,6 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     need(input,'vendor.billing.manage')
     if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
     return {status:200,data:await setAiBillingSettings(pool,{...parseBody(input.raw,aiBillingSettingsInputSchema),operator:principal.actor_id})}
-  }
-  // Refund of an AI top-up order: inside the refund window and only if none of it was used (the operator states the used units).
-  const topupRefund=/^\/ai-topups\/([^/]+)\/refund$/.exec(path)
-  if(topupRefund&&m==='POST'){
-    need(input,'vendor.billing.manage')
-    if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
-    if(!z.uuid().safeParse(topupRefund[1]).success)throw new CommercialHttpError('not_found',404)
-    return {status:200,data:await refundTopup(pool,{order_id:topupRefund[1]!,actor:{issuer:input.issuer,actorUid:input.actor},...parseBody(input.raw,topupRefundBodySchema)})}
   }
   const payment=/^\/orders\/([^/]+)\/payment-attempts$/.exec(path)
   if(payment&&(m==='POST'||m==='GET')){
@@ -363,15 +354,15 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     if(action==='release')return {status:200,data:await releaseRefundHold(pool,{adjustment_id:id!,actor,adapter,...parseBody(input.raw,releaseRefundHoldRequestSchema)})}
     return {status:200,data:await recordReturnedRefund(pool,{adjustment_id:id!,actor,...parseBody(input.raw,recordReturnedRefundRequestSchema)})}
   }
-  // A2: the customer asked for their money back inside the window and there is no note yet. Creates the pending
-  // vendor credit note for the full invoice; recording the provider reference is the existing refund route above.
+  // The staff's manual refund of a paid invoice, an exception and no customer right (owner decision 2026-12-20). Creates the pending vendor credit note for
+  // the full invoice; recording the provider reference is the existing refund route above. An AI top-up on it states the units already spent.
   const refundRequest=/^\/invoices\/([^/]+)\/refund-request$/.exec(path)
   if(refundRequest&&m==='POST'){
     need(input,'vendor.billing.manage')
     if(!input.stepUpFresh)throw new CommercialHttpError('step_up_required',403)
     if(!z.uuid().safeParse(refundRequest[1]).success)throw new CommercialHttpError('not_found',404)
-    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000),units_used:topupRefundBodySchema.shape.units_used.optional(),requested_on:z.iso.date().optional()}))
-    return {status:201,data:await requestInvoiceRefund(pool,{invoice_id:refundRequest[1]!,actor:{issuer:input.issuer,actorUid:input.actor},reason:body.reason,units_used:body.units_used,requested_on:body.requested_on})}
+    const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().min(3).max(1000),units_used:z.number().int().min(0).optional()}))
+    return {status:201,data:await requestInvoiceRefund(pool,{invoice_id:refundRequest[1]!,actor:{issuer:input.issuer,actorUid:input.actor},reason:body.reason,units_used:body.units_used})}
   }
   const settle=/^\/payment-simulator\/([^/]+)\/settle$/.exec(path)
   if(settle){

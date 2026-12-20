@@ -20,7 +20,7 @@ const note = (over: Record<string, unknown> = {}) => ({ id: 'note1', invoice_id:
   automatic_refund: { state: 'provider_unverified', reason: null, stuck }, ...over })
 const invoice = (adjustments: unknown[]) => ({ id: 'inv1', number: 'INV-1', order_id: 'o1', customer_id: 'c1', customer_name: 'x', kind: 'initial', status: 'paid', currency: 'SAR', lines: [], subtotal: sar(11500), tax: sar(0), total: sar(11500),
   period_start: '2026-10-02', period_end: '2026-11-02', issued_at: null, due_at: null, paid_at: null, tax_label: null, adjustments, bank_transfer_claim: null,
-  refund: { refundable: false, first_payment: true, until: null, window_days: 14, locks_subscription: false } })
+  refund: { locks_subscription: false } })
 
 async function invoicePage(adjustments: unknown[], grants = ['vendor.read', 'vendor.billing.manage']) {
   const api = { invoice: vi.fn(async () => invoice(adjustments)), paymentAttempts: vi.fn(async () => ({ items: [], total: 0 })) }

@@ -14,7 +14,7 @@ const RELEASE1_BILLING_CODES = [
   'transfer_amount_mismatch', 'transfer_reference_in_use', 'invoice_not_payable', 'order_not_payable',
   'bank_account_unavailable', 'invalid_value_date',
   // step-up, refunds and settlements
-  'step_up_required', 'refund_window_closed', 'refund_not_first_payment', 'refund_not_full', 'invoice_already_refunded',
+  'step_up_required', 'refund_not_full', 'invoice_already_refunded',
   // first-order and catalog rules
   'admin_login_required', 
   'catalog_source_not_publishable', 'tenant_required',

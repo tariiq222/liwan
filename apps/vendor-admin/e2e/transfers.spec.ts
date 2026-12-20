@@ -108,7 +108,7 @@ test('while a transfer waits for finance the invoice offers no refund, no direct
   for (const id of [TRANSFER_INVOICES.activated, TRANSFER_INVOICES.held]) {
     await open(page, `/invoices/${id}`)
     await expect(page.getByTestId('transfer-review')).toBeVisible()
-    for (const testid of ['request-refund-action', 'refund-window', 'bank-transfer-action', 'record-transfer-action', 'bank-transfer-section']) await expect(page.getByTestId(testid), `${id} ${testid}`).toHaveCount(0)
+    for (const testid of ['request-refund-action', 'bank-transfer-action', 'record-transfer-action', 'bank-transfer-section']) await expect(page.getByTestId(testid), `${id} ${testid}`).toHaveCount(0)
   }
 })
 

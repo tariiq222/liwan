@@ -10,7 +10,7 @@ import { endAgreements } from './agreement-records.js'
 import { enqueueOutbox } from './outbox.js'
 
 export const CANCELLATION_NOTICE_KIND = 'cancellation.notice'
-/** Why a subscription ended: cancelled at once, its cancelled period ran out, its renewal invoice was voided to end it, its first payment was refunded, its first invoice after the trial stayed unpaid, or the workspace never got the trial a cancelled customer returned with. */
+/** Why a subscription ended: cancelled at once, its cancelled period ran out, its renewal invoice was voided to end it, the period it stood on was refunded, its first invoice after the trial stayed unpaid, or the workspace never got the trial a cancelled customer returned with. */
 export type EndCause = 'cancelled_now' | 'period_end' | 'renewal_voided' | 'refund' | 'first_invoice_unpaid' | 'return_undelivered'
 export type CancellationNoticePayload = { subscription_id: string; effective_on: string } & ({ type: 'cancelled' | 'resumed' | 'ending_soon' } | { type: 'ended'; cause: EndCause })
 

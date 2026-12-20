@@ -30,13 +30,14 @@ const makeInvoice = (tax_label: string | null = null) => ({ id: 'invoice1', orde
   tax_label, period_start: '2026-10-01', period_end: '2026-11-01', lines: [], adjustments: [] })
 const invoice = makeInvoice()
 const { tax_label: _taxLabel, ...withoutTaxLabel } = invoice
-const refundable = { refundable: true, first_payment: true, until: '2026-11-20T23:59:59+03:00', window_days: 14, locks_subscription: false }
-/** A refund the vendor requested because the customer asked inside the window. */
+/** What the server says of a paid invoice: only whether recording its refund ends the subscription. There is no window and no first payment. */
+const refundable = { locks_subscription: false }
+/** A refund staff requested as an exception. */
 const creditNote = { id: 'note1', invoice_id: invoice.id, customer_id: 'customer1', kind: 'credit_note', origin: 'vendor', reason: 'Customer asked for the refund on day 3', amount: money, status: 'pending', created_at: '2026-10-04T12:34:00Z', created_by: 'account:7', refund_reference: null, refunded_at: null, refunded_by: null, automatic_refund: null, manual_record_allowed: true }
-/** A duplicate payment the system found: it has no window, so it must be recordable at any date. */
+/** A duplicate payment the system found: recordable at any date. */
 const systemNote = { ...creditNote, id: 'note2', origin: 'system', reason: 'Duplicate charge for the same invoice', created_by: 'system' }
 
-type Refundability = { refundable: boolean; first_payment: boolean; until: string | null; window_days: number; locks_subscription: boolean }
+type Refundability = { locks_subscription: boolean }
 
 type Options = {
   overrides?: Partial<typeof invoice>
@@ -60,7 +61,6 @@ async function page(options: Options = {}) {
     paymentAttempts: vi.fn(async () => ({ items: [], total: 0 })),
     refundCreditNote: vi.fn(async () => ({ ...creditNote, status: 'refunded' })),
     requestRefund: vi.fn(async () => creditNote),
-    refundAiTopup: vi.fn(async () => ({ adjustment_id: 'note1' })),
     recordBankTransfer: vi.fn(async () => ({})),
     voidRenewalInvoice: vi.fn(async () => ({})),
     dismissTransferClaim: vi.fn(async () => ({ invoice_id: 'invoice1' })),
@@ -99,17 +99,14 @@ async function page(options: Options = {}) {
 }
 
 describe('invoice refund eligibility', () => {
-  it('enables the refund action of the customer’s first payment and states the deadline', async () => {
+  it('enables the record action of a pending vendor note and states no window or first payment', async () => {
     const p = await page({ adjustments: [creditNote], refund: refundable })
     const { html, captured } = await p.rendered()
-    expect(html).toContain('vendor.invoices.refund.firstPayment')
-    expect(html).toContain('vendor.invoices.refund.eligibilityRefundable')
-    expect(captured.some(c => c.name === 'UAlert' && c.props['data-testid'] === 'refund-window' && c.props.description === 'vendor.invoices.refund.eligibilityRefundable')).toBe(true)
-    expect(p.state.refundUntil.value).toBe(formatBusinessDate(refundable.until))
+    for (const key of ['firstPayment', 'firstPaymentNo', 'eligibilityRefundable', 'windowClosed', 'notFirstPayment']) expect(html).not.toContain(`vendor.invoices.refund.${key}`)
+    expect(captured.some(c => c.props['data-testid'] === 'refund-window')).toBe(false)
     const button = captured.find(c => c.name === 'UButton' && c.props['data-testid'] === 'record-refund-action')
     expect(button?.props.disabled).toBe(false)
     expect(html).toContain('vendor.invoices.refund.action')
-    expect(captured.some(c => c.props['data-testid'] === 'refund-ineligible')).toBe(false)
   })
 
   it('shows the refund the system makes through the provider, and offers the manual form only when the server allows it', async () => {
@@ -139,19 +136,20 @@ describe('invoice refund eligibility', () => {
     }
     expect(await confirmation({ ...refundable, locks_subscription: true })).toBe('vendor.invoices.refund.description vendor.invoices.refund.endsSubscription')
     expect(await confirmation(refundable)).toBe('vendor.invoices.refund.description')
+    // A system note never ends it, whatever the server says of a full refund.
+    const system = await page({ adjustments: [systemNote], refund: { locks_subscription: true } })
+    system.state.openRefund(systemNote.id)
+    expect((await system.rendered()).captured.find(c => c.name === 'SharedInlineConfirm')?.props.description).toBe('vendor.invoices.refund.description')
   })
 
-  it('states the refund eligibility even when the invoice has no adjustments', async () => {
-    const { captured } = await (await page({ refund: refundable })).rendered()
-    expect(captured.some(c => c.props['data-testid'] === 'refund-window')).toBe(true)
-    expect(captured.find(c => c.props['data-testid'] === 'refund-window')?.props.description).toBe('vendor.invoices.refund.eligibilityRefundable')
-  })
-
-  it('states no refund eligibility on an invoice that has not been paid', async () => {
-    // An unpaid invoice has no payment to judge, so "not the customer's first payment" would be a false statement.
-    const unpaid = await page({ taxLabel: null, overrides: { status: 'issued' } })
-    const { captured } = await unpaid.rendered()
-    expect(captured.some(c => c.props['data-testid'] === 'refund-window')).toBe(false)
+  it('says before staff ask for the refund that it ends the subscription, only when the server says so', async () => {
+    const request = async (refund: Refundability) => {
+      const p = await page({ refund })
+      p.state.openRequest()
+      return (await p.rendered()).captured.find(c => c.name === 'SharedInlineConfirm')?.props.description
+    }
+    expect(await request({ locks_subscription: true })).toBe('vendor.invoices.refund.request.confirmHint vendor.invoices.refund.endsSubscription')
+    expect(await request(refundable)).toBe('vendor.invoices.refund.request.confirmHint')
   })
 
   it('offers the bank-transfer action on an unpaid invoice and not on a paid one', async () => {
@@ -191,12 +189,10 @@ describe('invoice refund eligibility', () => {
 
 type Captured = { name: string; props: Record<string, unknown> }[]
 const byTestId = (captured: Captured, id: string) => captured.find(c => c.props['data-testid'] === id)
-const closed: Refundability = { refundable: false, first_payment: true, until: '2026-01-02T23:59:59+03:00', window_days: 14, locks_subscription: false }
-const later: Refundability = { refundable: false, first_payment: false, until: null, window_days: 14, locks_subscription: false }
 const refundedVendorNote = { ...creditNote, status: 'refunded', refund_reference: 'MOY-REFUND-77', refunded_at: '2026-10-05T08:00:00Z', refunded_by: 'account:7', manual_record_allowed: false }
 
 describe('requesting the refund of a paid invoice', () => {
-  it('offers «طلب استرداد» on a paid invoice that is refundable, enabled and without a reason line', async () => {
+  it('offers «طلب استرداد» on any paid invoice, enabled and without a reason line', async () => {
     const { html, captured } = await (await page({ refund: refundable })).rendered()
     const button = byTestId(captured, 'request-refund-action')
     expect(button?.props.disabled).toBe(false)
@@ -205,28 +201,17 @@ describe('requesting the refund of a paid invoice', () => {
     expect(byTestId(captured, 'refund-request-blocked')).toBeUndefined()
   })
 
-  it('offers the request after the window closed as of today, because the request may have arrived inside it, and shows the day it asks for', async () => {
-    const p = await page({ refund: closed, overrides: { paid_at: '2026-01-01T09:00:00.000Z' } as never })
-    const { html, captured } = await p.rendered()
+  it('offers the request however old the payment is, and asks for no day', async () => {
+    const p = await page({ refund: refundable, overrides: { paid_at: '2020-01-01T09:00:00.000Z', kind: 'renewal' } as never })
+    const { captured } = await p.rendered()
     expect(byTestId(captured, 'request-refund-action')?.props.disabled).toBe(false)
-    expect(byTestId(captured, 'refund-request-blocked')).toBeUndefined()
-    // The window-closed sentence stays as the eligibility note.
-    expect(html).toContain('vendor.invoices.refund.windowClosed')
     p.state.openRequest()
-    const open = await p.rendered()
-    expect(byTestId(open.captured, 'request-refund-date')?.props.type).toBe('date')
-    // The day opens on today, and may not be after today nor before the payment day.
-    expect(p.state.requestedOn.value).toBe(p.state.requestDays.value.max)
-    p.state.requestReason.value = 'Customer asked inside the window'
+    expect(byTestId((await p.rendered()).captured, 'request-refund-date')).toBeUndefined()
+    p.state.requestReason.value = 'Staff agreed to refund'
     expect(p.state.requestValid.value).toBe(true)
-    p.state.requestedOn.value = '2999-01-01'
-    expect(p.state.requestValid.value).toBe(false)
-    p.state.requestedOn.value = '2000-01-01'
-    expect(p.state.requestValid.value).toBe(false)
   })
 
   it.each([
-    ['the payment is not the first one', later, [], 'vendor.invoices.refund.notFirstPayment'],
     ['the invoice is already refunded', refundable, [refundedVendorNote], 'vendor.invoices.refund.alreadyRequested'],
     ['a refund was already requested and is pending', refundable, [creditNote], 'vendor.invoices.refund.alreadyRequested'],
   ])('disables the request and says why when %s', async (_name, refund, adjustments, reasonKey) => {
@@ -256,15 +241,6 @@ describe('requesting the refund of a paid invoice', () => {
     expect(noBilling.html).not.toContain('vendor.invoices.refund.request.title')
   })
 
-  it('states the eligibility alert only for a paid invoice', async () => {
-    expect(byTestId((await (await page({ refund: refundable })).rendered()).captured, 'refund-window')).toBeDefined()
-    for (const status of ['issued', 'draft', 'void'])
-      expect(byTestId((await (await page({ refund: later, overrides: { status } })).rendered()).captured, 'refund-window'), status).toBeUndefined()
-    const closedAlert = byTestId((await (await page({ refund: closed })).rendered()).captured, 'refund-window')
-    expect(closedAlert?.props.description).toBe('vendor.invoices.refund.windowClosed')
-    expect(byTestId((await (await page({ refund: later })).rendered()).captured, 'refund-window')?.props.description).toBe('vendor.invoices.refund.notFirstPayment')
-  })
-
   it('opens one inline confirmation with a reason field, never a dialog, and sends one request on a double click', async () => {
     const p = await page({ refund: refundable })
     const open = byTestId((await p.rendered()).captured, 'request-refund-action')!
@@ -285,7 +261,7 @@ describe('requesting the refund of a paid invoice', () => {
     expect((await p.rendered()).captured.find(c => c.name === 'SharedInlineConfirm')?.props.pending).toBe(true)
     answer(); await Promise.all([first, second])
     expect(p.api.requestRefund).toHaveBeenCalledTimes(1)
-    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: '  Customer asked for the refund on day 3  ', requested_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
+    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: '  Customer asked for the refund on day 3  ' })
   })
 
   it('refreshes the invoice, its adjustments and the payment attempts after success, and closes the form', async () => {
@@ -301,14 +277,14 @@ describe('requesting the refund of a paid invoice', () => {
   it('shows the structured server refusal through the known-code mapping, keeps the draft and still reloads', async () => {
     const p = await page({ refund: refundable })
     p.state.openRequest(); p.state.requestReason.value = 'Customer asked for the refund on day 3'
-    p.api.requestRefund.mockRejectedValueOnce({ statusCode: 409, data: { code: 'refund_window_closed', message: 'closed' } })
+    p.api.requestRefund.mockRejectedValueOnce({ statusCode: 409, data: { code: 'fulfillment_pending', message: 'delivering' } })
     const invoiceCalls = p.api.invoice.mock.calls.length
     await p.state.requestRefund()
-    expect(p.state.requestFailure.value).toBe('vendor.invoices.refund.errors.refund_window_closed')
+    expect(p.state.requestFailure.value).toBe('vendor.invoices.refund.errors.fulfillment_pending')
     expect(p.state.requestReason.value).toBe('Customer asked for the refund on day 3')
     expect(p.api.invoice.mock.calls.length).toBe(invoiceCalls + 1)
     const shown = byTestId((await p.rendered()).captured, 'request-refund-failure')
-    expect(shown?.props.title).toBe('vendor.invoices.refund.errors.refund_window_closed')
+    expect(shown?.props.title).toBe('vendor.invoices.refund.errors.fulfillment_pending')
     // A code outside the refund wording still reads through the shared mapping, and an unknown one never leaks.
     p.api.requestRefund.mockRejectedValueOnce({ statusCode: 409, data: { code: 'refund_already_requested' } })
     await p.state.requestRefund()
@@ -335,7 +311,7 @@ describe('requesting the refund of a paid invoice', () => {
     ;({ captured } = await p.rendered())
     expect(captured.find(c => c.name === 'SharedInlineConfirm')?.props.disabled).toBe(false)
     await p.state.requestRefund()
-    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3', requested_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), units_used: 0 })
+    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3', units_used: 0 })
   })
 
   it('sends no units_used and shows no units field on an invoice without a top-up', async () => {
@@ -343,7 +319,7 @@ describe('requesting the refund of a paid invoice', () => {
     p.state.openRequest(); p.state.requestReason.value = 'Customer asked for the refund on day 3'
     expect(byTestId((await p.rendered()).captured, 'request-units-used')).toBeUndefined()
     await p.state.requestRefund()
-    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3', requested_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
+    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: 'Customer asked for the refund on day 3' })
   })
 
   it('names the top-up refusals', async () => {
@@ -359,15 +335,15 @@ describe('requesting the refund of a paid invoice', () => {
   })
 })
 
-describe('recording a refund follows the origin of the note, not today’s date', () => {
+describe('recording a refund', () => {
   const recordButton = (captured: Captured) => captured.filter(c => c.name === 'UButton' && c.props['data-testid'] === 'record-refund-action')
   const record = async (p: Awaited<ReturnType<typeof page>>, id: string) => {
     p.state.openRefund(id); p.state.refundReference.value = 'MOY-REFUND-77'; p.state.refundReason.value = 'Refunded in the dashboard'
     await p.state.recordRefund()
   }
 
-  it.each([['a window that has closed', closed], ['a payment that is not the first', later]])('records a system note (duplicate payment) outside the window: %s', async (_name, refund) => {
-    const p = await page({ refund, adjustments: [systemNote] })
+  it('records a system note (duplicate payment)', async () => {
+    const p = await page({ refund: refundable, adjustments: [systemNote] })
     const buttons = recordButton((await p.rendered()).captured)
     expect(buttons).toHaveLength(1)
     expect(buttons[0]!.props.disabled).toBe(false)
@@ -375,15 +351,15 @@ describe('recording a refund follows the origin of the note, not today’s date'
     expect(p.api.refundCreditNote).toHaveBeenCalledWith('note2', { external_reference: 'MOY-REFUND-77', reason: 'Refunded in the dashboard' })
   })
 
-  it('still records a pending vendor note after the window closed: the server judged it when the note was created', async () => {
-    const p = await page({ refund: closed, adjustments: [creditNote] })
+  it('records a pending vendor note', async () => {
+    const p = await page({ refund: refundable, adjustments: [creditNote] })
     expect(recordButton((await p.rendered()).captured)[0]!.props.disabled).toBe(false)
     await record(p, 'note1')
     expect(p.api.refundCreditNote).toHaveBeenCalledTimes(1)
   })
 
   it('names who raised each note and offers no record action on a refunded one', async () => {
-    const { html, captured } = await (await page({ refund: closed, adjustments: [creditNote, systemNote, refundedVendorNote].map((n, i) => ({ ...n, id: `n${i}` })) })).rendered()
+    const { html, captured } = await (await page({ refund: refundable, adjustments: [creditNote, systemNote, refundedVendorNote].map((n, i) => ({ ...n, id: `n${i}` })) })).rendered()
     expect(html).toContain('vendor.invoices.adjustmentOrigin.vendor')
     expect(html).toContain('vendor.invoices.adjustmentOrigin.system')
     expect(recordButton(captured)).toHaveLength(2)
@@ -460,68 +436,23 @@ describe('dismissing the transfer a customer says it sent', () => {
   })
 })
 
-describe('refunding a later AI top-up', () => {
+describe('refunding an AI top-up invoice', () => {
   const topupLine = { key: 'ai_topup', kind: 'ai_topup', description: 'AI top-up', quantity: 1, free_quantity: null, unit_amount: money, amount: money, period_start: '2026-10-01', period_end: '2026-11-01' }
-  const later = { ...refundable, refundable: false, first_payment: false, until: '2999-01-01T23:59:59+03:00' }
-  const laterTopup = (options: Options = {}) => page({ refund: later, overrides: { kind: 'change', lines: [topupLine] } as never, ...options })
 
-  it('offers the top-up refund, never the general request, and sends the units and reason to the top-up route', async () => {
-    const p = await laterTopup()
-    expect(p.state.topupMode.value).toBe(true)
-    p.state.openRequest(); p.state.requestReason.value = '  Customer asked  '; p.state.requestUnitsUsed.value = '0'
-    const { html, captured } = await p.rendered()
-    expect(html).toContain('vendor.invoices.refund.topup.confirmTitle')
-    expect(p.state.requestBlock.value).toBeNull()
-    expect(byTestId(captured, 'request-units-used')).toBeDefined()
+  it('goes through the one staff request with the units used: there is no top-up route', async () => {
+    const p = await page({ refund: refundable, overrides: { kind: 'change', lines: [topupLine] } as never })
+    const { html } = await p.rendered()
+    expect(html).not.toContain('vendor.invoices.refund.topup')
+    p.state.openRequest(); p.state.requestReason.value = '  Staff agreed  '; p.state.requestUnitsUsed.value = '0'
     await p.state.requestRefund()
-    expect(p.api.refundAiTopup).toHaveBeenCalledWith('order/1', { reason: '  Customer asked  ', units_used: 0 })
-    expect(p.api.requestRefund).not.toHaveBeenCalled()
-    expect(p.state.requestOpen.value).toBe(false)
-  })
-  it('shows the action as the top-up one, enabled, and keeps the units and reason required', async () => {
-    const p = await laterTopup()
-    const button = byTestId((await p.rendered()).captured, 'request-refund-action')
-    expect(button?.props['data-refund-kind']).toBe('ai-topup'); expect(button?.props.disabled).toBe(false)
-    p.state.openRequest(); p.state.requestReason.value = 'Customer asked'
-    await p.state.requestRefund(); expect(p.api.refundAiTopup).not.toHaveBeenCalled()
-  })
-  it('offers the general request for a first payment, and no top-up route', async () => {
-    const p = await page({ refund: refundable, overrides: { lines: [topupLine] } as never })
-    expect(p.state.topupMode.value).toBe(false)
-    expect(byTestId((await p.rendered()).captured, 'request-refund-action')?.props['data-refund-kind']).toBe('invoice')
-  })
-  it('is not offered once the window has passed, and keeps the general block text', async () => {
-    const p = await laterTopup({ refund: { ...later, until: '2020-01-01T23:59:59+03:00' } })
-    expect(p.state.topupMode.value).toBe(false)
-    const { captured, html } = await p.rendered()
-    expect(byTestId(captured, 'request-refund-action')?.props.disabled).toBe(true)
-    expect(html).toContain('vendor.invoices.refund.notFirstPayment')
-  })
-  it('does nothing before hydration or without the billing grant', async () => {
-    const cold = await laterTopup({ hydrated: false })
-    cold.state.openRequest(); cold.state.requestReason.value = 'Customer asked'; cold.state.requestUnitsUsed.value = '0'
-    await cold.state.requestRefund(); expect(cold.api.refundAiTopup).not.toHaveBeenCalled()
-    const viewer = await laterTopup({ grants: ['vendor.read'] })
-    viewer.state.openRequest(); viewer.state.requestReason.value = 'Customer asked'; viewer.state.requestUnitsUsed.value = '0'
-    await viewer.state.requestRefund(); expect(viewer.api.refundAiTopup).not.toHaveBeenCalled()
-    expect(byTestId((await viewer.rendered()).captured, 'request-refund-action')).toBeUndefined()
-  })
-  it('maps the top-up refusals through the refund wording and keeps the draft', async () => {
-    const p = await laterTopup()
-    p.state.openRequest(); p.state.requestReason.value = 'Customer asked'; p.state.requestUnitsUsed.value = '5'
-    for (const [code, key] of [['ai_topup_used', 'vendor.invoices.refund.errors.ai_topup_used'], ['ai_topup_refund_mixed_order', 'vendor.invoices.refund.errors.ai_topup_refund_mixed_order'], ['refund_already_requested', 'vendor.commercialErrors.refund_already_requested']]) {
-      p.api.refundAiTopup.mockRejectedValueOnce({ statusCode: 409, data: { code } })
-      await p.state.requestRefund()
-      expect(p.state.requestFailure.value).toBe(key)
-    }
-    expect(p.state.requestReason.value).toBe('Customer asked')
+    expect(p.api.requestRefund).toHaveBeenCalledWith('invoice1', { reason: '  Staff agreed  ', units_used: 0 })
   })
 })
 
 describe('voiding an unpaid renewal invoice', () => {
   const GRANTS = ['vendor.read', 'vendor.billing.manage', 'vendor.subscriptions.manage']
   const unpaidRenewal = { status: 'issued', kind: 'renewal', voidable: true, void_block: null }
-  const voidPage = (over: Partial<Options> & { invoice?: Record<string, unknown> } = {}) => page({ taxLabel: null, refund: later, grants: GRANTS, ...over, overrides: { ...unpaidRenewal, ...over.invoice } as never })
+  const voidPage = (over: Partial<Options> & { invoice?: Record<string, unknown> } = {}) => page({ taxLabel: null, refund: refundable, grants: GRANTS, ...over, overrides: { ...unpaidRenewal, ...over.invoice } as never })
   const draft = (p: Awaited<ReturnType<typeof page>>, outcome = 'end') => { p.state.openVoid(); p.state.voidOutcome.value = outcome; p.state.voidReason.value = 'Customer will not pay' }
 
   it('offers the action on a voidable unpaid renewal invoice, enabled, with no reason line', async () => {
@@ -576,13 +507,13 @@ describe('voiding an unpaid renewal invoice', () => {
   it('never offers the void beside a refund action, whatever the invoice state', async () => {
     const statuses = ['draft', 'issued', 'paid', 'void', 'credit_pending']
     const notes = [[], [creditNote], [{ ...creditNote, status: 'refunded' }], [systemNote]]
-    const refunds = [refundable, later]
+    const refunds = [refundable, { locks_subscription: true }]
     for (const status of statuses) for (const adjustments of notes) for (const refund of refunds) {
       // The server's word is taken as given (voidable): the page must still keep the two apart.
       const { captured } = await (await voidPage({ refund, adjustments, invoice: { status, voidable: true } })).rendered()
       const voidOffered = byTestId(captured, 'void-action') !== undefined
       const refundOffered = byTestId(captured, 'request-refund-action') !== undefined || byTestId(captured, 'record-refund-action') !== undefined
-      expect(voidOffered && refundOffered, `${status} ${adjustments.length} ${refund.refundable}`).toBe(false)
+      expect(voidOffered && refundOffered, `${status} ${adjustments.length} ${refund.locks_subscription}`).toBe(false)
     }
   })
 

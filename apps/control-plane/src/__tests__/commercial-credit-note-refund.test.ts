@@ -328,13 +328,14 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await recordRef(rest.id, 'MOY-REST-1')
     expect(await stateOf(f.sub)).toBe('cancelled')
   })
-  it('never ends for a top-up-only invoice, a system note, a trialing subscription or a later payment', async () => {
+  it('never ends for a top-up-only invoice, a system note, a trialing subscription or a change invoice', async () => {
     const topup = await deliveredFirstPayment({ lines: [['ai_topup', 5000]] })
     await recordRef(await pendingNote(topup.invoice), 'MOY-TOPUP-1')
     expect(await stateOf(topup.sub)).toBe('active')
     for (const cause of ['fulfillment_failure', 'payment_after_cancellation', 'duplicate_payment', 'automatic_refund']) {
       const f = await deliveredFirstPayment()
-      expect((await getVendorInvoice(pool, f.invoice))!.refund.locks_subscription).toBe(false)
+      // A full staff refund of it would end the subscription, and the console says so; a system note never does.
+      expect((await getVendorInvoice(pool, f.invoice))!.refund.locks_subscription).toBe(true)
       await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
         SELECT $1,id,customer_id,'credit_note','System note',total_minor,currency,exponent,'pending','system','system',$2 FROM invoices WHERE id=$3`, [randomUUID(), cause, f.invoice])
       const [note] = await notesOf(f.invoice)
@@ -344,7 +345,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     const trialing = await deliveredFirstPayment({ state: 'trialing' })
     await recordRef(await pendingNote(trialing.invoice), 'MOY-TRIAL-1')
     expect(await stateOf(trialing.sub)).toBe('trialing')
-    // A second payment on the same subscription is not the first: its refund stays with manual review.
+    // A change invoice never ends a subscription: its refund is money back only.
     const f = await deliveredFirstPayment()
     const second = randomUUID(), secondOrder = randomUUID(), secondAttempt = randomUUID()
     await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
@@ -521,7 +522,7 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await expect(recordRef(note.id, 'TRF-RETURN-1')).resolves.toMatchObject({ status: 'refunded' })
   })
 
-  it('still refuses a payment that is not the customer\'s first, and queues nothing for it', async () => {
+  it('refunds a later payment through the provider too: staff may refund any paid invoice', async () => {
     const f = await simulatorPaid()
     const second = randomUUID(), secondOrder = randomUUID(), secondAttempt = randomUUID()
     await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
@@ -531,8 +532,8 @@ suite('operator refund of a pending credit note on PostgreSQL', () => {
     await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,succeeded_at,kind)
       VALUES($1,$2,$3,'moyasar','live',$4,5000,'SAR',2,'succeeded',now() + interval '1 day','hosted_invoice')`, [secondAttempt, secondOrder, second, `moy-${secondAttempt}`])
     await pool.query('UPDATE orders SET paid_attempt_id=$2 WHERE id=$1', [secondOrder, secondAttempt])
-    await expect(askRefund(second)).rejects.toMatchObject({ status: 409, code: 'refund_not_first_payment' })
-    expect(await refundRows(secondOrder)).toHaveLength(0)
+    await expect(askRefund(second)).resolves.toMatchObject({ status: 'pending', origin: 'vendor' })
+    expect(await refundRows(secondOrder)).toHaveLength(1)
   })
   it('makes no provider call when the note was voided or recorded by hand before the worker ran', async () => {
     const voided = await simulatorPaid()

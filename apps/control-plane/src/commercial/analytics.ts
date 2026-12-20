@@ -65,7 +65,7 @@ async function loadBook(db: Ask): Promise<Book> {
       WHERE o.fulfillment_state = 'applied' AND NOT o.cancelled
         -- A trial that ended without a paid period never billed.
         AND NOT CASE WHEN past.id IS NULL THEN s.state IN ('suspended', 'cancelled') AND ${neverPaidTrialSql('s')} ELSE past.trial_ends_at IS NOT NULL AND bought.first_day IS NULL END
-        -- A refunded first payment bought nothing: what its life had applied before the refund ended it is not revenue.
+        -- A refund that ended its life bought nothing: what that life had applied before the refund ended it is not revenue.
         AND NOT EXISTS (SELECT 1 FROM audit_events e LEFT JOIN invoices ri ON ri.id::text = e.metadata->>'invoice_id' LEFT JOIN orders ro ON ro.id = ri.order_id WHERE e.action = 'subscription.cancellation_effective' AND e.subject = o.subscription_id::text
           AND e.metadata->>'cause' = 'refund' AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= e.created_at
           AND ${sameLifeSql('COALESCE(ro.created_at, e.created_at)', 'o.created_at', 's.id')})

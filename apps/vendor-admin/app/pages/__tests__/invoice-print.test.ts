@@ -62,7 +62,7 @@ describe('vendor invoice print route', () => {
 
 describe('invoice page print action', () => {
   async function invoicePage(overrides: Record<string, unknown>) {
-    const invoice = { ...document, customer_name: 'x', refund: { refundable: false, first_payment: false, until: null, window_days: 0, locks_subscription: false }, adjustments: [], bank_transfer_claim: null, ...overrides }
+    const invoice = { ...document, customer_name: 'x', refund: { locks_subscription: false }, adjustments: [], bank_transfer_claim: null, ...overrides }
     const api = { invoice: vi.fn(async () => invoice), paymentAttempts: vi.fn(async () => ({ items: [], total: 0 })) }
     const page = await mountPage('invoices/[id].vue', {
     ...transferBindings,

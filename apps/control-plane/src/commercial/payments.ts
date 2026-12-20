@@ -108,8 +108,7 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     // A confirmed charge for an attempt that did not pay an order that is already paid (or refund-bound, or reversed) is a
     // second charge: record it, and queue a credit note for the operator instead of silently ignoring money.
     if (event.status === 'succeeded' && attempt.status !== 'succeeded' && ['paid', 'refund_pending', 'refunded', 'reversed'].includes(order.payment_state)) {
-      // A5: the duplicate is money that arrived now, so it gets the same immutable success time a first payment gets;
-      // left NULL it would read as 1970 to the refund window and every duplicate would look long out of it.
+      // A5: the duplicate is money that arrived now, so it gets the same immutable success time a first payment gets.
       await client.query("UPDATE payment_attempts SET status='succeeded',succeeded_at=COALESCE(succeeded_at,now()),updated_at=now() WHERE id=$1", [attempt.id])
       const reason = 'Duplicate payment on an already paid order — manual refund'
       const inserted = await enqueueOutbox(client, { kind: 'reconcile.refund', aggregate_id: order.id, dedupe_key: event.event_id,
@@ -123,8 +122,8 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
   const delivered = next.payment_state === 'paid' && await alreadyDelivered(client, order)
   await client.query('UPDATE orders SET payment_state=$2,fulfillment_state=$3 WHERE id=$1', [order.id, next.payment_state, delivered ? 'applied' : next.fulfillment_state])
   if (event.status === 'succeeded') {
-    // succeeded_at is the immutable moment the money arrived: the first value wins, and later updates never move the
-    // refund window. A bank transfer arrives with it already set to its value date.
+    // succeeded_at is the immutable moment the money arrived: the first value wins, and later updates never move it. A bank
+    // transfer arrives with it already set to its value date.
     await client.query("UPDATE payment_attempts SET status='succeeded',succeeded_at=COALESCE(succeeded_at,now()),updated_at=now() WHERE id=$1", [attempt.id])
     await client.query('UPDATE orders SET paid_attempt_id=$2 WHERE id=$1 AND paid_attempt_id IS NULL', [order.id, attempt.id])
     await client.query("UPDATE invoices SET status='paid',paid_at=COALESCE(paid_at,now()) WHERE id=$1 AND status='issued'", [attempt.invoice_id])

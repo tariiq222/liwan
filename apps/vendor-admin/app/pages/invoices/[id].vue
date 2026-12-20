@@ -5,7 +5,7 @@ import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial
 import { commercialErrorKey } from '@/utils/vendorCommercial'
 import { ownerOnlyAccess } from '@/utils/ownerOnly'
 import { showsStuckRefund } from '@/utils/stuckRefund'
-import { aiTopupRefundable, invoiceHasAiTopup, invoicePrintable, invoicesReturnTo, isNotAvailable, parseTransferAmount, parseUnitsUsed, refundErrorKey, refundRequestBlock, refundRequestDays, transferFormDefaults, validRefundDraft, validRefundReason, validVoidDraft, vendorInvoiceLineViews, voidAction, voidErrorKey, voidReasonKey } from '@/utils/vendorSubscriptions'
+import { invoiceHasAiTopup, invoicePrintable, invoicesReturnTo, isNotAvailable, parseTransferAmount, parseUnitsUsed, refundErrorKey, refundRequestBlock, transferFormDefaults, validRefundDraft, validRefundReason, validVoidDraft, vendorInvoiceLineViews, voidAction, voidErrorKey, voidReasonKey } from '@/utils/vendorSubscriptions'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 import { useCopyLink } from '@/composables/useCopyLink'
 import { useReceiptDownload } from '@/composables/useReceiptDownload'
@@ -48,53 +48,34 @@ const totals = computed(() => {
   ]
 })
 const date = (v: string | null) => (v ? formatBusinessDate(v) : null)
-const refundUntil = computed(() => (data.value?.refund?.until ? formatBusinessDate(data.value.refund.until) : ''))
 /**
  * Recording a refund needs only the billing grant. The window is judged once, by the server, when a vendor note is
  * created; a pending note is recordable afterwards whatever the date, and a system note (duplicate charge, payment after
  * cancellation, failed fulfilment) is always recordable.
  */
 const canRecordRefund = computed(() => canBilling.value && !unavailable.value)
-/** The stated eligibility of the customer's payment: first payment or not, and the deadline or the closed window. */
-// Only a paid invoice can be refunded, so the eligibility alert is about a paid one; on an unpaid invoice it would
-// claim "this is not the customer's first payment" about a payment that does not exist yet.
-const refundEligibility = computed(() => {
-  const refund = data.value?.refund
-  if (!refund || data.value?.status !== 'paid' || reviewPending.value) return null
-  const label = refund.refundable ? t('vendor.invoices.refund.eligibilityRefundable', { date: refundUntil.value })
-    : refund.first_payment ? t('vendor.invoices.refund.windowClosed', { days: refund.window_days })
-      : t('vendor.invoices.refund.notFirstPayment')
-  return { firstPayment: refund.first_payment, refundable: refund.refundable, label }
-})
-// Asking for the refund of a paid invoice: the server decides whether it is allowed; the page states why it is not.
+// The staff's refund of a paid invoice, an exception and no customer right: the server decides whether it is allowed; the page states why it is not.
 const requestOpen = ref(false)
 const requestReason = ref('')
 const requestUnitsUsed = ref('')
-// The day the customer asked: the window is judged on it, because the request may have reached us inside the window and been recorded after it closed.
-const requestedOn = ref('')
-const requestDays = computed(() => refundRequestDays(data.value?.paid_at ?? null))
-const requestedOnValid = computed(() => topupMode.value || (/^\d{4}-\d{2}-\d{2}$/.test(requestedOn.value) && requestedOn.value <= requestDays.value.max && (requestDays.value.min === null || requestedOn.value >= requestDays.value.min)))
 const requestBusy = ref(false)
 const requestFailure = ref<string | undefined>()
-// A later AI top-up is refunded through its own route; the form below serves whichever of the two the invoice qualifies for, never both.
-const topupMode = computed(() => (data.value ? aiTopupRefundable(data.value) : false))
-const requestKey = computed(() => (topupMode.value ? 'vendor.invoices.refund.topup' : 'vendor.invoices.refund.request'))
-const requestBlock = computed(() => (data.value && !topupMode.value ? refundRequestBlock(data.value) : null))
+const requestKey = 'vendor.invoices.refund.request'
+const requestBlock = computed(() => (data.value ? refundRequestBlock(data.value) : null))
 const requestBlockText = computed(() => (requestBlock.value ? t(`vendor.invoices.refund.${requestBlock.value}`) : ''))
 const canRequestRefund = computed(() => canBilling.value && !unavailable.value && data.value?.status === 'paid' && requestBlock.value === null)
 const requestNeedsUnits = computed(() => (data.value ? invoiceHasAiTopup(data.value) : false))
 const requestUnits = computed(() => parseUnitsUsed(requestUnitsUsed.value))
 const requestUnitsError = computed(() => (requestNeedsUnits.value && requestUnitsUsed.value.trim() && requestUnits.value === null ? t('vendor.invoices.refund.request.unitsUsedInvalid') : undefined))
-const requestValid = computed(() => validRefundReason(requestReason.value) && requestedOnValid.value && (!requestNeedsUnits.value || requestUnits.value !== null))
-function openRequest() { begin(() => { requestOpen.value = true; requestReason.value = ''; requestUnitsUsed.value = ''; requestedOn.value = requestDays.value.max; requestFailure.value = undefined }) }
-function resetRequest() { requestOpen.value = false; requestReason.value = ''; requestUnitsUsed.value = ''; requestedOn.value = '' }
+const requestValid = computed(() => validRefundReason(requestReason.value) && (!requestNeedsUnits.value || requestUnits.value !== null))
+function openRequest() { begin(() => { requestOpen.value = true; requestReason.value = ''; requestUnitsUsed.value = ''; requestFailure.value = undefined }) }
+function resetRequest() { requestOpen.value = false; requestReason.value = ''; requestUnitsUsed.value = '' }
 function closeRequest() { resetRequest(); requestFailure.value = undefined }
 async function requestRefund() {
   if (!hydrated.value || requestBusy.value || !canRequestRefund.value || !requestValid.value || !data.value) return
   requestBusy.value = true; requestFailure.value = undefined
   try {
-    if (topupMode.value && data.value.order_id && requestUnits.value !== null) await api.refundAiTopup(data.value.order_id, { reason: requestReason.value, units_used: requestUnits.value })
-    else await api.requestRefund(data.value.id, { reason: requestReason.value, requested_on: requestedOn.value, ...(requestNeedsUnits.value && requestUnits.value !== null ? { units_used: requestUnits.value } : {}) })
+    await api.requestRefund(data.value.id, { reason: requestReason.value, ...(requestNeedsUnits.value && requestUnits.value !== null ? { units_used: requestUnits.value } : {}) })
     closeRequest()
   } catch (cause) {
     requestFailure.value = t(refundErrorKey(cause))
@@ -111,9 +92,15 @@ const refundReason = ref('')
 const refundBusy = ref(false)
 const refundFailure = ref<string | undefined>()
 const refundValid = computed(() => validRefundDraft({ reference: refundReference.value, reason: refundReason.value }))
-// The server says whether recording this refund ends the subscription (the customer's first payment).
-const recordRefundDescription = computed(() => data.value?.refund.locks_subscription
-  ? `${t('vendor.invoices.refund.description')} ${t('vendor.invoices.refund.endsSubscription')}` : t('vendor.invoices.refund.description'))
+// The server says whether a full refund of this invoice ends the subscription (it takes back the period the subscription stands on). Recording the
+// staff's own note says so; a system note (a duplicate charge, a failed delivery) never ends it.
+const endsWith = (text: string, ends: boolean) => (ends ? `${text} ${t('vendor.invoices.refund.endsSubscription')}` : text)
+const recordRefundDescription = computed(() => {
+  const note = data.value?.adjustments.find(n => n.id === refundNoteId.value)
+  return endsWith(t('vendor.invoices.refund.description'), Boolean(data.value?.refund.locks_subscription && note?.origin === 'vendor'))
+})
+// Said before staff ask for the refund: what it will do to the subscription.
+const requestRefundDescription = computed(() => endsWith(t(`${requestKey}.confirmHint`), Boolean(data.value?.refund.locks_subscription)))
 // A bank transfer the vendor saw arrive: reference, the exact amount and the day the money reached the account.
 const transferOpen = ref(false)
 const transferReference = ref('')
@@ -352,25 +339,18 @@ const badge = computed(() => (data.value ? invoiceStatusBadge(data.value.status,
     <UAlert color="neutral" variant="subtle" icon="i-lucide-info" :title="t('vendor.invoices.notOfficial')" :description="t('vendor.invoices.notOfficialHint')" data-testid="not-official" />
     <SharedRecordSection :title="t('vendor.invoices.lines')"><SharedInvoiceLines :lines="vendorInvoiceLineViews(data.lines, t, locale)" :totals="totals" /></SharedRecordSection>
 
-    <UAlert v-if="refundEligibility" color="neutral" variant="subtle" icon="i-lucide-info" data-testid="refund-window"
-      :title="refundEligibility.firstPayment ? t('vendor.invoices.refund.firstPayment') : t('vendor.invoices.refund.firstPaymentNo')"
-      :description="refundEligibility.label" />
-
-    <!-- Only a paid invoice can be refunded; the server judges the window, the first payment and a note already made. -->
+    <!-- Staff may refund a paid invoice by hand, an exception and no customer right; the server judges a note already made and what is still being delivered. -->
     <SharedRecordSection v-if="canBilling && data.status === 'paid' && !reviewPending" :title="t(`${requestKey}.title`)">
       <p class="text-sm text-muted">{{ t(`${requestKey}.hint`) }}</p>
-      <SharedInlineConfirm v-if="requestOpen && canRequestRefund" :title="t(`${requestKey}.confirmTitle`)" :description="t(`${requestKey}.confirmHint`)"
+      <SharedInlineConfirm v-if="requestOpen && canRequestRefund" :title="t(`${requestKey}.confirmTitle`)" :description="requestRefundDescription"
         :confirm-label="t(`${requestKey}.confirm`)" :pending="requestBusy" :disabled="!hydrated || requestBusy || !requestValid" @confirm="requestRefund" @cancel="closeRequest">
         <div class="mt-3 space-y-4">
           <UFormField v-if="requestNeedsUnits" :label="t('vendor.invoices.refund.request.unitsUsed')" :help="t('vendor.invoices.refund.request.unitsUsedHint')" :error="requestUnitsError" required><UInput v-model="requestUnitsUsed" inputmode="numeric" dir="ltr" :disabled="!hydrated || requestBusy" class="w-full" data-testid="request-units-used" /></UFormField>
-          <UFormField v-if="!topupMode" :label="t('vendor.invoices.refund.request.requestedOn')" :help="t('vendor.invoices.refund.request.requestedOnHint')" :error="requestedOnValid ? undefined : t('vendor.invoices.refund.errors.refund_request_date_invalid')" required>
-            <UInput v-model="requestedOn" type="date" :min="requestDays.min ?? undefined" :max="requestDays.max" dir="ltr" :disabled="!hydrated || requestBusy" class="w-full sm:w-48" data-testid="request-refund-date" />
-          </UFormField>
           <UFormField :label="t('vendor.invoices.refund.reason')" required><UTextarea v-model="requestReason" :maxlength="1000" :disabled="!hydrated || requestBusy" class="w-full" /></UFormField>
         </div>
       </SharedInlineConfirm>
       <div v-else class="flex flex-wrap items-center gap-3">
-        <UButton color="primary" variant="soft" size="sm" :disabled="!hydrated || requestBusy || !canRequestRefund" :aria-describedby="requestBlock ? 'refund-request-blocked' : undefined" data-testid="request-refund-action" :data-refund-kind="topupMode ? 'ai-topup' : 'invoice'" @click="openRequest">{{ t(`${requestKey}.action`) }}</UButton>
+        <UButton color="primary" variant="soft" size="sm" :disabled="!hydrated || requestBusy || !canRequestRefund" :aria-describedby="requestBlock ? 'refund-request-blocked' : undefined" data-testid="request-refund-action" @click="openRequest">{{ t(`${requestKey}.action`) }}</UButton>
         <p v-if="requestBlock" id="refund-request-blocked" class="text-sm text-muted" data-testid="refund-request-blocked">{{ requestBlockText }}</p>
       </div>
     </SharedRecordSection>

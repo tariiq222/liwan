@@ -13,7 +13,7 @@ import { customerHttp } from '../commercial/customer-http.js'
 import { routesB } from '../commercial/routes-b.js'
 import { attention } from '../commercial/attention.js'
 import { getSubscription } from '../commercial/subscriptions.js'
-import { sendVendorAlerts } from '../commercial/vendor-alerts.js'
+import { sendVendorAlerts, VENDOR_ALERT_KIND } from '../commercial/vendor-alerts.js'
 import { confirmDeletion, expireDeletionCodes, markDueDeletions, requestDeletion, withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { processCancellations } from '../commercial/cancellation.js'
@@ -283,8 +283,9 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     await confirmed(ended)
     expect(await row(ended.customer)).toMatchObject({ renewal_outcome: 'not_cancellable', renewal_refusal: 'subscription_cancelled' })
 
-    // The customer's notice and the owner's alert both say the renewal was not stopped and why, in words.
-    await send()
+    // The customer's notice and the owner's alert both say the renewal was not stopped and why, in words. Every notice still queued
+    // goes out, however many there are.
+    while (await send() > 0) { /* the next batch */ }
     const endedMail = mailsTo(ended).find(m => m.subject.includes('جدولنا'))!
     expect(endedMail.text).toContain('اشتراكك منتهٍ، فلا شيء يتجدد')
     expect(endedMail.text).toContain('Your subscription has ended, so nothing renews.')
@@ -292,13 +293,16 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     expect(confirmedMail.text).toContain('لم نوقف تجديد اشتراكك المدفوع لأن عليك فاتورة متأخرة')
     expect(confirmedMail.text).toContain('did not stop your paid subscription from renewing because an invoice is overdue')
     expect(confirmedMail.text).not.toContain('subscription_past_due')
-    const alerts: string[] = []
     await sendVendorAlerts(pool, { now: new Date(), env: { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }, mail: { send: async () => ({ accepted: true, provider_message_id: 'p' }) },
-      telegram: { send: async (t: string) => { alerts.push(t) } }, consoleOrigin: 'https://admin.example.test', log: () => {} } as never)
-    const alert = alerts.find(t => t.includes(blocked.name) && t.includes('أكّد حذف'))!
+      telegram: { send: async () => {} }, consoleOrigin: 'https://admin.example.test', log: () => {} } as never)
+    // The customers other files left behind queue alerts of their own, and one delivery batch need not reach these: read each customer's own queued alert.
+    const confirmedAlert = async (f: { customer: string }) => (await pool.query("SELECT payload FROM commercial_outbox WHERE kind=$1 AND payload->>'customer_id'=$2 AND payload->>'event'='deletion_confirmed'",
+      [VENDOR_ALERT_KIND, f.customer])).rows.map(({ payload }) => [payload.title, ...payload.lines].join('\n'))
+    const [alert] = await confirmedAlert(blocked)
     expect(alert).toContain('لم يُوقف تجديد الاشتراك لأن عليك فاتورة متأخرة')
     expect(alert).not.toContain('subscription_past_due')
-    const calm = alerts.find(t => t.includes(stopped.name) && t.includes('أكّد حذف'))!
+    const [calm] = await confirmedAlert(stopped)
+    expect(calm).toContain('أكّد حذف')
     expect(calm).not.toContain('لم يُوقف تجديد')
   })
 

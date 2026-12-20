@@ -27,7 +27,7 @@ export function cancellationNotice(payload: CancellationNoticePayload, daysLeft:
       p('لإبقاء اشتراكك استأنفه من صفحة الاشتراك.', 'To keep your subscription, resume it from Subscription.')] },
     ended: { title: { ar: 'انتهى اشتراكك', en: 'Your subscription ended' }, blocks: [
       payload.type === 'ended' && payload.cause === 'refund'
-        ? p(`سجّلنا استرداد دفعتك الأولى، فانتهى اشتراكك في ${on}.`, `Your first payment was refunded, so your subscription ended on ${on}.`)
+        ? p(`سجّلنا استرداد دفعتك، فانتهى اشتراكك في ${on}.`, `Your payment was refunded, so your subscription ended on ${on}.`)
         : payload.type === 'ended' && payload.cause === 'first_invoice_unpaid'
         ? p(`بقيت فاتورتك الأولى بعد التجربة دون سداد ${daysText(FIRST_INVOICE_VOID_DAYS, 'ar')} بعد استحقاقها، فألغيناها وانتهى اشتراكك في ${on}.`,
             `Your first invoice after the trial stayed unpaid for ${daysText(FIRST_INVOICE_VOID_DAYS, 'en')} after it was due, so we cancelled it and your subscription ended on ${on}.`)

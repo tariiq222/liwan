@@ -20,7 +20,6 @@ import { chargeSavedCards } from '../commercial/saved-card-charges.js'
 import { processRefundOutbox, requestInvoiceRefund, refundCreditNote } from '../commercial/settlements.js'
 import { recordStep } from '../commercial/process-log.js'
 import { uploadReceipt } from '../commercial/receipts.js'
-import { refundTopup } from '../commercial/ai-topup.js'
 import { processCancellations } from '../commercial/cancellation.js'
 import { endSubscriptionOn } from '../commercial/subscription-end.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
@@ -555,7 +554,7 @@ suite('receipts, recorded transfers, their review and the process log', () => {
       it('a top-up refund waits for finance', async () => {
         const deal = await activated()
         await pool.query("INSERT INTO ai_topups(id,customer_id,order_id,amount_minor,currency,usd_rate,units) VALUES($1,$2,$3,2500,'SAR',3.75,1000)", [randomUUID(), deal.customer, deal.order.id])
-        await expect(refundTopup(pool, { order_id: deal.order.id, actor: operator, reason: 'Refund it', units_used: 0 })).rejects.toMatchObject(pending)
+        await expect(requestInvoiceRefund(pool, { invoice_id: deal.invoice.id, actor: operator, reason: 'Refund it', units_used: 0 })).rejects.toMatchObject(pending)
         expect(await notes(deal.invoice.id)).toEqual([])
       })
       it('a pending credit note of it is not recorded as refunded', async () => {

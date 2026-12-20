@@ -5,7 +5,6 @@ import { transferActivationSchema, type SellerIdentity, type TransferActivation 
 import { transaction } from '../db.js'
 
 export type BillingSettings = {
-  refund_window_days: number
   bank_account_name: string
   bank_account_number: string
   bank_iban: string
@@ -34,7 +33,6 @@ const text = (max: number) => z.string().trim().max(max)
 
 /** Vendor input for the one settings row. Every field is optional: an omitted one keeps its stored value. */
 export const billingSettingsInputSchema = z.strictObject({
-  refund_window_days: z.number().int().min(0).max(365).optional(),
   bank_account_name: text(200).optional(),
   bank_account_number: text(64).optional(),
   // An IBAN is the only account form Liwan shows a customer today; empty means bank transfer is not offered yet.
@@ -57,11 +55,10 @@ export const billingSettingsInputSchema = z.strictObject({
 })
 export type BillingSettingsInput = z.infer<typeof billingSettingsInputSchema>
 
-const COLUMNS = 'refund_window_days,bank_account_name,bank_account_number,bank_iban,bank_instructions_ar,bank_instructions_en,seller_legal_name_ar,seller_legal_name_en,seller_commercial_registration,seller_address,seller_city,seller_country,seller_email,seller_phone,transfer_activation,grace_days,auto_suspend,auto_renew_allowed' as const
+const COLUMNS = 'bank_account_name,bank_account_number,bank_iban,bank_instructions_ar,bank_instructions_en,seller_legal_name_ar,seller_legal_name_en,seller_commercial_registration,seller_address,seller_city,seller_country,seller_email,seller_phone,transfer_activation,grace_days,auto_suspend,auto_renew_allowed' as const
 function view(row: Record<string, any>): BillingSettings {
   return {
-    refund_window_days: Number(row.refund_window_days),
-          bank_account_name: row.bank_account_name as string,
+    bank_account_name: row.bank_account_name as string,
     bank_account_number: row.bank_account_number as string,
     bank_iban: row.bank_iban as string,
     bank_instructions_ar: row.bank_instructions_ar as string,
@@ -117,14 +114,9 @@ export async function setBillingSettings(pool: Pool, input: BillingSettingsInput
     const before = (await client.query(`SELECT ${COLUMNS} FROM billing_settings WHERE singleton FOR UPDATE`)).rows[0]
     if (!before) throw new Error('billing_settings_missing')
     const next = { ...view(before), ...Object.fromEntries(Object.entries(parsed).filter(([key, value]) => key !== 'reason' && value !== undefined)) }
-    const updated = (await client.query(`UPDATE billing_settings SET refund_window_days=$1,
-      bank_account_name=$2,bank_account_number=$3,bank_iban=$4,bank_instructions_ar=$5,bank_instructions_en=$6,
-      seller_legal_name_ar=$8,seller_legal_name_en=$9,seller_commercial_registration=$10,seller_address=$11,seller_city=$12,seller_country=$13,seller_email=$14,seller_phone=$15,transfer_activation=$16,grace_days=$17,auto_suspend=$18,auto_renew_allowed=$19,
-      updated_by=$7,updated_at=now() WHERE singleton RETURNING ${COLUMNS}`,
-    [next.refund_window_days,
-      next.bank_account_name, next.bank_account_number, next.bank_iban, next.bank_instructions_ar, next.bank_instructions_en, operator,
-      next.seller_legal_name_ar, next.seller_legal_name_en, next.seller_commercial_registration, next.seller_address, next.seller_city,
-      next.seller_country, next.seller_email, next.seller_phone, next.transfer_activation, next.grace_days, next.auto_suspend, next.auto_renew_allowed])).rows[0]
+    const updated = (await client.query(`UPDATE billing_settings SET bank_account_name=$1,bank_account_number=$2,bank_iban=$3,bank_instructions_ar=$4,bank_instructions_en=$5,seller_legal_name_ar=$6,seller_legal_name_en=$7,seller_commercial_registration=$8,seller_address=$9,seller_city=$10,seller_country=$11,seller_email=$12,seller_phone=$13,transfer_activation=$14,grace_days=$15,auto_suspend=$16,auto_renew_allowed=$17,
+      updated_by=$18,updated_at=now() WHERE singleton RETURNING ${COLUMNS}`,
+    [next.bank_account_name, next.bank_account_number, next.bank_iban, next.bank_instructions_ar, next.bank_instructions_en, next.seller_legal_name_ar, next.seller_legal_name_en, next.seller_commercial_registration, next.seller_address, next.seller_city, next.seller_country, next.seller_email, next.seller_phone, next.transfer_activation, next.grace_days, next.auto_suspend, next.auto_renew_allowed, operator])).rows[0]
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
       [randomUUID(), operator, 'billing.settings_updated', 'billing_settings', reason, JSON.stringify({ before: view(before), after: view(updated) })])
     return view(updated)

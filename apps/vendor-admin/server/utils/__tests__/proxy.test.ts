@@ -210,15 +210,11 @@ describe('vendor API proxy', () => {
     expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual([`POST /v1${link}`])
   })
 
-  it('forwards the AI top-up refund with POST only, and refuses near misses', async () => {
+  it('forwards no AI top-up refund: a top-up is refunded by the staff refund of its invoice', async () => {
     const calls = stubUpstream(() => json(200, {}))
     const topup = '00000000-0000-4000-8000-000000000001'
-    expect((await post(`/commercial/ai-topups/${topup}/refund`)).status).toBe(200)
-    expect(calls.map(c => `${c.method} ${c.url.pathname}`)).toEqual([`POST /v1/commercial/ai-topups/${topup}/refund`])
-    expect((await get(`/commercial/ai-topups/${topup}/refund`)).status).toBe(405)
-    expect((await patch(`/commercial/ai-topups/${topup}/refund`)).status).toBe(405)
-    for (const path of [`/commercial/ai-topups/${topup}`, `/commercial/ai-topups/${topup}/refund/extra`, '/commercial/ai-topups/refund']) expect((await post(path)).status, path).toBe(404)
-    expect(calls).toHaveLength(1)
+    for (const path of [`/commercial/ai-topups/${topup}/refund`, `/commercial/ai-topups/${topup}`, '/commercial/ai-topups/refund']) expect((await post(path)).status, path).toBe(404)
+    expect(calls).toHaveLength(0)
   })
 
   it('binds the method of the two release 1 billing routes', async () => {

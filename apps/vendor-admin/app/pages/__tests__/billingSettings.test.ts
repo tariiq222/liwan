@@ -16,7 +16,6 @@ const scopes: Vue.EffectScope[] = []
 afterEach(() => scopes.splice(0).forEach(s => s.stop()))
 
 const settings = {
-  refund_window_days: 14,
   bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
   seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record' as 'on_record' | 'on_finance_confirm',
   grace_days: 7, auto_suspend: true, auto_renew_allowed: true,
@@ -75,19 +74,19 @@ async function page(options: Options = {}) {
   return { state, request, patches, sent, ready, rendered }
 }
 
-describe('billing settings refund window and reload', () => {
-  it('accepts Arabic-Indic digits in the refund days', async () => {
+describe('billing settings without a refund window, and reload', () => {
+  it('offers no refund window: a refund is no customer right, and the page sends none', async () => {
     const p = await page(); p.ready()
-    p.state.draft.refund_window_days = '٣٠'
-    expect(p.state.errors.value).toEqual({})
+    expect(p.state.draft).not.toHaveProperty('refund_window_days')
+    p.state.draft.bank_account_name = 'Liwan'
     await p.state.submit()
-    expect(p.sent()).toMatchObject({ refund_window_days: 30 })
+    expect(p.sent()).not.toHaveProperty('refund_window_days')
   })
 
-  it.each(['٣٦٦', '-1', '1.5', '', 'abc'])('refuses %j as the refund days', async value => {
+  it.each(['٣٦٥١', '-1', '1.5', '', 'abc'])('refuses %j as the grace days', async value => {
     const p = await page(); p.ready()
-    p.state.draft.refund_window_days = value
-    expect(p.state.errors.value.window).toBe('vendor.billingSettings.errors.window')
+    p.state.draft.grace_days = value
+    expect(p.state.errors.value.graceDays).toBe('vendor.billingSettings.errors.graceDays')
     await p.state.submit()
     expect(p.patches()).toEqual([])
   })

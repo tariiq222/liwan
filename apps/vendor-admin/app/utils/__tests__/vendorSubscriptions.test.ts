@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Adjustment, Invoice, Order, SubscriptionView } from '@liwan/commercial-contracts'
 import {
-  customersReturnTo, invoicePrintable, invoicesReturnTo, daysUntilDate, invoiceListQuery, isNotAvailable, isStalled, targetStatus, usageDisplay, usageMetricLabel, lineQuantities, vendorInvoiceLineViews, parseTransferAmount, refundRequestBlock, refundRequestDays, trialEndAfter, reopensTrial, cancelNowVoids, voidAction, voidErrorKey, voidReasonKey, validVoidDraft, aiTopupRefundable, transferFormDefaults, validRefundDraft, validRefundReason,
+  customersReturnTo, invoicePrintable, invoicesReturnTo, daysUntilDate, invoiceListQuery, isNotAvailable, isStalled, targetStatus, usageDisplay, usageMetricLabel, lineQuantities, vendorInvoiceLineViews, parseTransferAmount, refundRequestBlock, trialEndAfter, reopensTrial, cancelNowVoids, voidAction, voidErrorKey, voidReasonKey, validVoidDraft, transferFormDefaults, validRefundDraft, validRefundReason,
   type VendorCustomer, type VendorInvoice, adminLoginErrorKey, cardActionErrorKey, deletionErrorKey,
 } from '../vendorSubscriptions'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
@@ -111,99 +111,21 @@ describe('customer glance helpers', () => {
 })
 
 describe('refund request', () => {
-  const refund = (o: Partial<VendorInvoice['refund']> = {}) => ({ refundable: true, first_payment: true, until: '2026-11-20T23:59:59+03:00', window_days: 14, locks_subscription: false, ...o })
   const note = (o: Partial<Adjustment> = {}) => ({ id: 'n', kind: 'credit_note', origin: 'vendor', status: 'pending', ...o }) as Adjustment
-  it('is open only for a refundable payment with no vendor note yet', () => {
-    expect(refundRequestBlock({ refund: refund(), adjustments: [] })).toBeNull()
-    expect(refundRequestBlock({ refund: refund(), adjustments: [note({ origin: 'system' })] })).toBeNull()
-    expect(refundRequestBlock({ refund: refund(), adjustments: [note({ status: 'void' })] })).toBeNull()
-    expect(refundRequestBlock({ refund: refund(), adjustments: [note({ kind: 'debit_note' })] })).toBeNull()
+  it('is open for any paid invoice with no vendor note yet: the staff refund knows no window and no first payment', () => {
+    expect(refundRequestBlock({ adjustments: [] })).toBeNull()
+    expect(refundRequestBlock({ adjustments: [note({ origin: 'system' })] })).toBeNull()
+    expect(refundRequestBlock({ adjustments: [note({ status: 'void' })] })).toBeNull()
+    expect(refundRequestBlock({ adjustments: [note({ kind: 'debit_note' })] })).toBeNull()
   })
-  it('names the one reason it is closed: a vendor note or a later payment, never the window (the request may have arrived inside it)', () => {
-    expect(refundRequestBlock({ refund: refund(), adjustments: [note()] })).toBe('alreadyRequested')
-    expect(refundRequestBlock({ refund: refund(), adjustments: [note({ status: 'refunded' })] })).toBe('alreadyRequested')
-    // An existing request wins over the date: it is the more useful thing to tell the vendor.
-    expect(refundRequestBlock({ refund: refund({ refundable: false }), adjustments: [note()] })).toBe('alreadyRequested')
-    // The window is judged on the day the customer asked, so a closed window as of today still allows the request.
-    expect(refundRequestBlock({ refund: refund({ refundable: false }), adjustments: [] })).toBeNull()
-    expect(refundRequestBlock({ refund: refund({ refundable: false, first_payment: false, until: null }), adjustments: [] })).toBe('notFirstPayment')
+  it('names the one reason it is closed: a vendor note already made', () => {
+    expect(refundRequestBlock({ adjustments: [note()] })).toBe('alreadyRequested')
+    expect(refundRequestBlock({ adjustments: [note({ status: 'refunded' })] })).toBe('alreadyRequested')
   })
   it('bounds the reason like the server: 3 to 1000 characters after trimming', () => {
     expect(validRefundReason('ab')).toBe(false); expect(validRefundReason('  ab  ')).toBe(false)
     expect(validRefundReason('abc')).toBe(true); expect(validRefundReason('x'.repeat(1000))).toBe(true); expect(validRefundReason('x'.repeat(1001))).toBe(false)
     expect(validRefundDraft({ reference: 'MOY-1', reason: 'done' })).toBe(true); expect(validRefundDraft({ reference: 'MO', reason: 'done' })).toBe(false)
-  })
-})
-
-describe('bank transfer form values', () => {
-  it('opens on the invoice total and on the Riyadh calendar day, not the UTC one', () => {
-    const total = sar(12345)
-    expect(transferFormDefaults(total, new Date('2026-11-07T20:59:59Z'))).toEqual({ amount: '123.45', valueDate: '2026-11-07', reference: '' })
-    expect(transferFormDefaults(total, new Date('2026-11-07T21:00:00Z'))).toEqual({ amount: '123.45', valueDate: '2026-11-08', reference: '' })
-    expect(transferFormDefaults(sar(10000), new Date('2026-11-07T12:00:00Z')).amount).toBe('100.00')
-  })
-  it('reads riyals exactly, with Arabic-Indic digits, and never rounds', () => {
-    expect(parseTransferAmount('123.45', 2)).toEqual({ minor: 12345 })
-    expect(parseTransferAmount('١٢٣٫٤٥', 2)).toEqual({ minor: 12345 })
-    expect(parseTransferAmount(' 100 ', 2)).toEqual({ minor: 10000 })
-    expect(parseTransferAmount('0.29', 2)).toEqual({ minor: 29 })
-    expect(parseTransferAmount('123.456', 2)).toEqual({ issue: 'decimals' })
-    expect(parseTransferAmount('١٢٣٫٤٥٦', 2)).toEqual({ issue: 'decimals' })
-    for (const text of ['', 'abc', '-5', '1e3', '12.3.4']) expect(parseTransferAmount(text, 2), text).toEqual({ issue: 'invalid' })
-  })
-})
-
-describe('deletionErrorKey', () => {
-  it('names the closed window and leaves every other failure to the shared message', () => {
-    expect(deletionErrorKey({ status: 409, data: { code: 'deletion_in_progress' } })).toBe('vendor.customers.deletion.errors.deletion_in_progress')
-    expect(deletionErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.commercialErrors.not_found')
-  })
-})
-
-describe('cardActionErrorKey', () => {
-  it('says the card stays when the provider cannot delete it, and falls back to the shared message otherwise', () => {
-    expect(cardActionErrorKey({ status: 503, data: { code: 'provider_unavailable' } })).toBe('vendor.customers.cardActions.errors.provider_unavailable')
-    expect(cardActionErrorKey({ status: 409, data: { code: 'provider_mismatch' } })).toBe('vendor.customers.cardActions.errors.provider_mismatch')
-    expect(cardActionErrorKey({ status: 403, data: { code: 'step_up_required' } })).toBe('vendor.commercialErrors.step_up_required')
-  })
-})
-
-describe('adminLoginErrorKey', () => {
-  it('names the refusals of an address change and leaves every other failure to the shared message', () => {
-    expect(adminLoginErrorKey({ status: 409, data: { code: 'admin_login_unchanged' } })).toBe('vendor.customers.adminLogin.errors.admin_login_unchanged')
-    expect(adminLoginErrorKey({ status: 409, data: { code: 'workspace_not_activated' } })).toBe('vendor.customers.adminLogin.errors.workspace_not_activated')
-    expect(adminLoginErrorKey({ status: 409, data: { code: 'no_workspace' } })).toBe('vendor.customers.adminLogin.errors.no_workspace')
-    expect(adminLoginErrorKey({ status: 404, data: { code: 'not_found' } })).toBe('vendor.commercialErrors.not_found')
-  })
-})
-
-describe('AI top-up refund offer', () => {
-  const money = { minor: 2500, exponent: 2, currency: 'SAR' }
-  const line = (kind: string, minor = 2500) => ({ key: kind, kind, amount: { ...money, minor } })
-  const later = (o: Record<string, unknown> = {}) => ({ status: 'paid', order_id: 'order-1', lines: [line('ai_topup'), line('tax', 375)], adjustments: [] as Adjustment[],
-    refund: { refundable: false, first_payment: false, until: '2026-11-20T23:59:59+03:00', window_days: 14, locks_subscription: false }, ...o }) as never
-  const inside = new Date('2026-11-20T20:00:00Z'), after = new Date('2026-11-21T00:00:00Z')
-  it('is offered for a paid, later, in-window invoice that bought only an AI top-up (tax aside)', () => {
-    expect(aiTopupRefundable(later(), inside)).toBe(true)
-  })
-  it('is withheld otherwise: unpaid, first payment, window over or unknown, mixed lines, no top-up, no order, or any credit note', () => {
-    expect(aiTopupRefundable(later({ status: 'issued' }), inside)).toBe(false)
-    expect(aiTopupRefundable(later({ refund: { refundable: true, first_payment: true, until: '2026-11-20T23:59:59+03:00', window_days: 14, locks_subscription: false } }), inside)).toBe(false)
-    expect(aiTopupRefundable(later(), after)).toBe(false)
-    expect(aiTopupRefundable(later({ refund: { refundable: false, first_payment: false, until: null, window_days: 14, locks_subscription: false } }), inside)).toBe(false)
-    expect(aiTopupRefundable(later({ lines: [line('ai_topup'), line('base', 9900)] }), inside)).toBe(false)
-    expect(aiTopupRefundable(later({ lines: [line('base', 9900)] }), inside)).toBe(false)
-    expect(aiTopupRefundable(later({ order_id: null }), inside)).toBe(false)
-    for (const status of ['pending', 'refunded']) expect(aiTopupRefundable(later({ adjustments: [{ kind: 'credit_note', origin: 'system', status }] }), inside)).toBe(false)
-    expect(aiTopupRefundable(later({ adjustments: [{ kind: 'credit_note', origin: 'vendor', status: 'void' }] }), inside)).toBe(true)
-  })
-  it('never holds together with an open general refund request', () => {
-    for (const first_payment of [true, false]) for (const refundable of [true, false]) for (const open of [true, false]) {
-      const invoice = later({ refund: { refundable: refundable && first_payment, first_payment, until: '2026-11-20T23:59:59+03:00', window_days: 14, locks_subscription: false } }) as never
-      const topup = aiTopupRefundable(invoice, open ? inside : after)
-      const general = refundRequestBlock(invoice) === null
-      expect(topup && general, `${first_payment}/${refundable}/${open}`).toBe(false)
-    }
   })
 })
 
@@ -294,12 +216,5 @@ describe('what ending a subscription now voids', () => {
     // An ordinary unpaid invoice, or a rejection that never opened the account, is not a used period.
     expect(cancelNowVoids([invoice()]).used).toBeNull()
     expect(cancelNowVoids([{ ...rejected, transfer_review: { state: 'rejected', activated: false, replacement_invoice_id: null } }, invoice({ id: 'new' })]).used).toBeNull()
-  })
-})
-
-describe('the day the customer asked for a refund', () => {
-  it('runs from the Riyadh day of the payment to today on the Riyadh calendar', () => {
-    expect(refundRequestDays('2027-01-14T22:30:00.000Z', new Date('2027-01-20T21:30:00Z'))).toEqual({ min: '2027-01-15', max: '2027-01-21' })
-    expect(refundRequestDays(null, new Date('2027-01-20T10:00:00Z'))).toEqual({ min: null, max: '2027-01-20' })
   })
 })

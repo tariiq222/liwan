@@ -9,7 +9,7 @@ import { closeAttemptsForDeletion, createPaymentAttempt, handleProviderEvent } f
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { processLog } from '../commercial/process-log.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
-import { refundCreditNote, refundEligibility, requestInvoiceRefund } from '../commercial/settlements.js'
+import { refundCreditNote, requestInvoiceRefund } from '../commercial/settlements.js'
 import { tenantStatusSql } from '../commercial/suspension.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { extendTrial } from '../commercial/trial.js'
@@ -246,18 +246,18 @@ suite('the return of a cancelled customer', () => {
       expect((await s.subscription(c.id)).state).toBe(state)
       expect(await s.row("SELECT count(*)::int AS n FROM audit_events WHERE action='subscription.cancellation_effective' AND metadata->>'cause'='refund' AND subject=$1", (await s.subscription(c.id)).id)).toEqual({ n: 1 })
     })
-    it('counts the refund window from the new first payment, and ends the new life when it is returned', async () => {
+    it('ends the new life when the staff refund its first payment', async () => {
       const c = await cancelled()
       await s.day('2027-03-15')
       const { order } = (await s.sell(c.id)).body
       await s.pay(order.id); await s.deliver(order.id)
       const invoice = (await s.invoiceOf(order.id)).id
-      expect(await refundEligibility(pool, c.id, invoice)).toMatchObject({ refundable: true, first_payment: true })
-      expect(await refundEligibility(pool, c.id, (await s.invoiceOf(c.order.id)).id)).toMatchObject({ refundable: false, first_payment: true })
-      expect((await getVendorInvoice(pool, invoice))!.refund).toMatchObject({ refundable: true, locks_subscription: false })
+      // This payment pays the period the new life stands on, so the console says before the request that its refund ends it.
+      expect((await getVendorInvoice(pool, invoice))!.refund).toEqual({ locks_subscription: true })
       await refund(order.id)
       expect((await s.subscription(c.id)).state).toBe('cancelled')
     })
+
     it('cancels, returns, cancels and returns again', async () => {
       const c = await cancelled()
       for (const [back, gone, renews] of [['2027-03-15', '2027-03-20', '2027-04-15'], ['2027-05-01', '2027-05-05', '2027-06-01'], ['2027-05-10', null, '2027-06-10']] as const) {
@@ -414,14 +414,7 @@ suite('the return of a cancelled customer', () => {
       await s.deliver(order.id)
       expect(await s.subscription(c.id)).toMatchObject({ state: 'active', auto_renew_enabled: false })
     })
-    it('lets the first payment of a return that was not delivered be refunded, as its own life', async () => {
-      const { c, order } = await paidReturn()
-      await pool.query("UPDATE orders SET fulfillment_state='failed',fulfillment_failure_code='workspace_unavailable' WHERE id=$1", [order.id])
-      const invoice = (await s.invoiceOf(order.id)).id
-      expect(await refundEligibility(pool, c.id, invoice)).toMatchObject({ refundable: true, first_payment: true })
-      expect(await refundEligibility(pool, c.id, (await s.invoiceOf(c.order.id)).id)).toMatchObject({ first_payment: true })
-      expect((await getVendorInvoice(pool, invoice))!.refund).toMatchObject({ refundable: true })
-    })
+
     it('closes the open payment of a return once a deletion is confirmed, and sends back what is paid all the same', async () => {
       const c = await cancelled(), { order } = (await s.sell(c.id)).body
       const adapter = new SimulatorAdapter()

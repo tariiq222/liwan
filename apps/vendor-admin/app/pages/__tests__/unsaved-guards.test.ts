@@ -27,12 +27,12 @@ function recordableNote(over: Record<string, unknown> = {}) {
     created_by: 'v:1', refund_reference: null, refunded_at: null, refunded_by: null, manual_record_allowed: true, automatic_refund: null, ...over }
 }
 const invoice = { id: 'invoice1', order_id: 'order1', customer_id: 'customer1', status: 'paid', kind: 'initial', total: money, subtotal: money, tax: { ...money, minor: 0 }, tax_label: null, due_at: null,
-  period_start: '2026-10-01', period_end: '2026-11-01', lines: [], adjustments: [] as Record<string, unknown>[], refund: { refundable: true, first_payment: true, until: '2026-12-20T23:59:59+03:00', window_days: 14, locks_subscription: false } }
+  period_start: '2026-10-01', period_end: '2026-11-01', lines: [], adjustments: [] as Record<string, unknown>[], refund: { locks_subscription: false } }
 
 async function invoicePage() {
   const api = {
     invoice: vi.fn(async () => invoice), paymentAttempts: vi.fn(async () => ({ items: [], total: 0 })),
-    requestRefund: vi.fn(async () => ({})), refundCreditNote: vi.fn(async () => ({})), recordBankTransfer: vi.fn(async () => ({})), voidRenewalInvoice: vi.fn(async () => ({})), refundAiTopup: vi.fn(async () => ({})),
+    requestRefund: vi.fn(async () => ({})), refundCreditNote: vi.fn(async () => ({})), recordBankTransfer: vi.fn(async () => ({})), voidRenewalInvoice: vi.fn(async () => ({})),
   }
   const page = await mountPage('invoices/[id].vue', {
     ...transferBindings,

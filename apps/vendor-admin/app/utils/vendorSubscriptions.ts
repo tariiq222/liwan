@@ -11,9 +11,8 @@ export { subscriptionDisplayState }
 export type VendorCustomer = { id: string; name: string; tenant_id: string | null; admin_login: string | null; commercial_setup_required: boolean; signup_acceptance: SignupAcceptance | null; subscription: SubscriptionView | null }
 export type VendorCustomerList = { items: VendorCustomer[]; total: number }
 /** Vendor invoice views carry the customer's name (joined server-side); the customer-facing invoice contract does not. */
-/** Whether the owner may still refund this invoice's payment (only the customer's first payment, inside the window), and
- * whether recording its pending refund ends the subscription. */
-export type VendorRefundability = { refundable: boolean; first_payment: boolean; until: string | null; window_days: number; locks_subscription: boolean }
+/** Whether a full refund of the invoice ends the subscription: it takes back the period the subscription stands on. */
+export type VendorRefundability = { locks_subscription: boolean }
 /** The refund the system makes through the payment provider for a note the vendor requested; the server sets it only for a card payment. `stuck` is set only while the refund row holds a mark (`refunded_recording`, `provider_unverified`): what the operator needs and the actions the server allows. */
 export type VendorAutomaticRefund = { state: 'in_progress' | 'refunded_recording' | 'provider_unverified' | 'done' | 'failed'; reason: string | null; stuck: StuckRefund | null }
 /** A credit note with what the server allows: `manual_record_allowed` is true only with no automatic refund, or one that failed with no money returned. */
@@ -129,30 +128,12 @@ export const validRefundReason = (reason: string) => reason.trim().length >= 3 &
 export const validRefundDraft = (d: { reference: string; reason: string }) =>
   d.reference.trim().length >= 3 && d.reference.trim().length <= 200 && validRefundReason(d.reason)
 
-export type RefundRequestBlock = 'alreadyRequested' | 'notFirstPayment'
 /**
- * Why the vendor cannot ask for this paid invoice's refund now, or null when they can. The customer's first payment can be asked for
- * after the window closed as of today, because the request may have reached the vendor inside it: the server judges the window on the
- * day the customer asked (`requested_on`). A vendor credit note that is not void means the request was already made, or already
- * recorded, and the server refuses a second one. A system note never blocks it.
+ * Why staff cannot ask for this paid invoice's refund now, or null when they can. The refund is an exception staff make, not a customer right (owner decision
+ * 2026-12-20): any paid invoice may be refunded once. A vendor credit note that is not void means it was already asked for, or recorded.
  */
-export function refundRequestBlock(invoice: Pick<VendorInvoice, 'refund'> & { adjustments: Adjustment[] }): RefundRequestBlock | null {
-  if (invoice.adjustments.some(note => note.origin === 'vendor' && note.kind === 'credit_note' && note.status !== 'void')) return 'alreadyRequested'
-  return invoice.refund.first_payment ? null : 'notFirstPayment'
-}
-/** The latest day the customer's request can carry: today on the Riyadh calendar. The earliest is the day the payment was made. */
-export const refundRequestDays = (paidAt: string | null, now: Date = new Date()): { min: string | null; max: string } => ({ min: paidAt ? riyadhDate(paidAt) : null, max: riyadhDate(now) })
-/**
- * Whether the invoice is refunded through the AI top-up route instead of the general refund request: a paid invoice that bought
- * only an AI top-up (tax aside), whose payment is NOT the customer's first (the general refund refuses those) and is still inside
- * the window, with no credit note of any kind yet. Whether the units are unused is the operator's statement, judged by the server.
- * `first_payment` is false here by definition, so this and a refundable invoice (always a first payment) never both hold.
- */
-export function aiTopupRefundable(invoice: Pick<VendorInvoice, 'status' | 'order_id' | 'lines' | 'refund'> & { adjustments: Adjustment[] }, now: Date = new Date()): boolean {
-  if (invoice.status !== 'paid' || !invoice.order_id || invoice.refund.first_payment || !invoice.refund.until) return false
-  if (!invoiceHasAiTopup(invoice) || invoice.lines.some(line => line.kind !== 'ai_topup' && line.kind !== 'tax' && line.amount.minor > 0)) return false
-  if (invoice.adjustments.some(note => note.kind === 'credit_note' && note.status !== 'void')) return false
-  return now.getTime() <= Date.parse(invoice.refund.until)
+export function refundRequestBlock(invoice: { adjustments: Adjustment[] }): 'alreadyRequested' | null {
+  return invoice.adjustments.some(note => note.origin === 'vendor' && note.kind === 'credit_note' && note.status !== 'void') ? 'alreadyRequested' : null
 }
 /** An invoice whose order carries an AI top-up: the control plane then needs the units already spent before it opens the refund. */
 export const invoiceHasAiTopup = (invoice: Pick<VendorInvoice, 'lines'>) => invoice.lines.some(line => line.kind === 'ai_topup')
@@ -165,8 +146,8 @@ export function parseUnitsUsed(text: string): number | null {
 }
 export function refundErrorKey(cause: unknown): string {
   const code = commercialFailure(cause).code
-  // The release-1 window rules have their own words: the vendor needs to know which one stopped the refund.
-  return ['credit_note_not_pending', 'refund_reference_in_use', 'refund_window_closed', 'refund_not_first_payment', 'units_used_required', 'ai_topup_used', 'refund_request_date_invalid', 'fulfillment_pending', 'refund_in_progress', 'ai_topup_refund_mixed_order',
+  // The refusals of a refund have their own words: the vendor needs to know which one stopped it.
+  return ['credit_note_not_pending', 'refund_reference_in_use', 'units_used_required', 'ai_topup_used', 'fulfillment_pending', 'refund_in_progress',
     'refund_not_stuck', 'provider_status_unverified', 'provider_refund_unavailable', 'provider_refund_amount_unverified', 'provider_refund_partial', 'refund_attempt_too_recent', 'refund_attempt_unavailable',
     'refund_over_credit', 'refund_not_duplicate', 'refund_note_unavailable'].includes(code)
     ? `vendor.invoices.refund.errors.${code}` : commercialErrorKey(cause)

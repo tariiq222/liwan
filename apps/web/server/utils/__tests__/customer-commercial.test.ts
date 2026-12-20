@@ -182,6 +182,8 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('POST', 'change-request')).toEqual({ upstream: '/v1/customer/change-request', needs: ['subscription.manage'], readOnlyOk: true })
     expect(customerRoute('GET', 'change-request')).toBeNull()
     expect(customerRoute('POST', 'change-request/1')).toBeNull()
+    // A refund is no customer right (owner decision 2026-12-20): staff decide it in the console, so no refund route is the customer's.
+    for (const rest of ['invoices/inv-1/refund-request', 'invoices/inv-1/refund', 'orders/abc/refund', 'ai-topups/abc/refund', 'refunds']) for (const method of ['GET', 'POST']) expect(customerRoute(method, rest), `${method} ${rest}`).toBeNull()
     // A trial is the vendor's: sales starts, extends and reopens it, so no trial route is the customer's.
     for (const rest of ['trial', 'trial/activation', 'trial/convert', 'trial/retry', 'trial/end-preview']) for (const method of ['GET', 'POST']) expect(customerRoute(method, rest), `${method} ${rest}`).toBeNull()
     expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toEqual(['subscription.manage'])

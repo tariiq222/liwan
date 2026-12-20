@@ -49,7 +49,7 @@ export const sameLifeSql = (one: string, other: string, subscriptionId: string) 
  * Both arguments are aliases of `orders`.
  */
 export const sameOrderLifeSql = (one: string, other: string, subscriptionId: string) => `(${orderLifeSql(one, subscriptionId)} IS NOT DISTINCT FROM ${orderLifeSql(other, subscriptionId)})`
-export const orderLifeSql = (order: string, subscriptionId: string) =>
+const orderLifeSql = (order: string, subscriptionId: string) =>
   `(CASE WHEN ${order}.kind='new' AND ${order}.fulfillment_state<>'applied' THEN ${order}.id ELSE (SELECT l.id FROM ${nextLifeSql(`${order}.created_at`, subscriptionId)} l) END)`
 
 /**

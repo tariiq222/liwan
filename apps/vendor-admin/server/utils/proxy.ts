@@ -51,8 +51,6 @@ const ALLOWED = [
   new RegExp(`^/v1/commercial/invoices/${SEGMENT}/void$`),
   // The invoice as the customer prints it (the console's print route reads it).
   new RegExp(`^/v1/commercial/invoices/${SEGMENT}/document$`),
-  // D8: the refund of a later AI top-up, which the general refund request refuses (not the customer's first payment).
-  new RegExp(`^/v1/commercial/ai-topups/${SEGMENT}/refund$`),
   new RegExp(`^/v1/commercial/customers/${SEGMENT}/invitations$`),
   // Workspace deletions are the customer's own: the console reads every request and its run (plan, pre-checks, step ledger) and withdraws one on the customer's behalf. It cannot ask for or confirm one, or drive the run.
   /^\/v1\/commercial\/deletion-requests$/,
@@ -120,7 +118,6 @@ const METHOD_BOUND = [
   // The audit record of an invoice export (the file itself is built in the browser).
   { pattern: /^\/v1\/commercial\/invoices\/export$/, methods: ['POST'] },
   { pattern: new RegExp(`^/v1/commercial/invoice-adjustments/${SEGMENT}/automatic-refund/(check|release|record)$`), methods: ['POST'] },
-  { pattern: new RegExp(`^/v1/commercial/ai-topups/${SEGMENT}/refund$`), methods: ['POST'] },
   { pattern: /^\/v1\/commercial\/deletion-requests$/, methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion$`), methods: ['GET'] },
   { pattern: new RegExp(`^/v1/commercial/customers/${SEGMENT}/deletion/run$`), methods: ['GET'] },

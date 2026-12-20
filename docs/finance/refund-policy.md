@@ -1,13 +1,10 @@
 # Refund policy (launch)
 
-Status: **operator-approved refunds for launch, with the system refunds named below**. Owner decision 9 in section 2 of
-[the self-service pricing and trial design](../superpowers/specs/2026-10-24-self-service-pricing-and-trial-design.md)
-(2026-10-24): the refund policy is written text plus a documented manual procedure, with no field. Since
-2026-11-13 the 14-day refund of a card payment is made by the system through the payment provider when the vendor
-requests it (see "Refund of the first payment"), and by the owner's decision of 2026-11-30 a card payment for an order
-that was never delivered is refunded by the system without a request while the provider's refund adapter is available
-(see "What triggers a refund"); every other refund is still
-returned by the operator, who records the reference. Recording the refund of a first payment changes the subscription.
+Status: **no customer refund right; the system returns money when the fault is ours, and staff refund by hand as an exception**
+(owner decision 2026-12-20, which replaces the 14-day guarantee of 2026-11-06). A customer has no right to a refund after a
+trial, or after paying without one. Money goes back by itself in the cases below; every other refund is the staff's decision,
+made in the vendor console with a reason, and recorded. A card payment is returned by the system through the payment provider;
+a bank transfer is returned by the operator, who records the reference.
 
 ## What triggers a refund
 
@@ -39,25 +36,24 @@ returned by the operator, who records the reference. Recording the refund of a f
   reason and a `payment.refund_rejected` audit event, and it shows in the vendor "today" list (billing access) as `refund_rejected` when it came from a provider refund event (the money has left) and as `refund_not_sent` when it is a failed worker refund (no refund was ever asked of the provider), until the invoice's credit covers it, by the same definition the worker uses (any non-void credit note, any origin, duplicate-charge notes excluded): a vendor-recorded refund clears it, voiding that note shows it again, and a later processed refund event for the attempt clears it too. A row with no attempt has no invoice to be covered on and stays; there is no operator action that dismisses it. It never blocks the other rows.
 - `needs_intervention` orders get no credit note automatically; the operator decides after reading Odoo back.
 
-## Refund of the first payment (14-day guarantee)
+## The staff's manual refund (an exception, no customer right)
 
-Owner decision 2026-11-06 (the window). The refund ends the subscription. The tenant has no refund button:
-the customer asks by message, and the vendor acts in the vendor console.
+Owner decision 2026-12-20. The tenant has no refund button and no route for one; the customer asks by message, and staff decide.
 
-- Only the customer's first payment is refundable, and only through the end of the Riyadh day that is
-  `refund_window_days` (default 14) after the day it was paid. A renewal or any later payment is not refundable.
-- An AI top-up bought alone is never the first payment of the subscription, whenever it was paid; it has its own refund.
-- The window is judged on the day the customer asked (`requested_on`, a Riyadh day, today when it is not given). It is
-  neither after today nor before the payment (`refund_request_date_invalid`, 422) and is kept in the audit event.
-- The vendor opens the paid invoice and chooses "Request refund". This creates one pending `vendor_refund` credit
-  note for the whole invoice. The window and the first-payment rule are judged here, once. A paid order whose delivery
-  has not ended is refused with `fulfillment_pending` (409) until it ends.
+- Who: `vendor.billing.manage`, with a fresh passkey (step-up) and a reason of 3 to 1000 characters, both kept in the audit event
+  `invoice.refund_requested`.
+- What: any paid invoice, whichever payment it was (a first payment, a renewal, a change or an AI top-up), once. It creates one
+  pending `vendor_refund` credit note for the whole invoice; there is no partial manual refund. An invoice whose order carries an
+  AI top-up states the units already spent (`units_used_required`, 422); a top-up with any use is refused (`ai_topup_used`, 409).
+  A paid order whose delivery has not ended is refused with `fulfillment_pending` (409), and money finance is still reviewing with
+  `transfer_review_pending`. An order paid to open a workspace and never set up is refunded through the automatic path at once
+  instead (see "What triggers a refund").
 - A payment made through the payment provider (a card) is refunded by the system: requesting the refund also queues one
   `reconcile.refund` outbox row for the exact invoice amount. The refund worker confirms the original payment, asks the
   provider only for what it has not returned yet (under an advisory lock per order, so a retry, a double click, two
   operators or a restart never refunds twice), and when the provider confirms it records the note as `refunded` with the
   provider's reference. The audit trail names the operator who requested it as the actor and `system` as the executor,
-  and the same code that the manual form runs ends the subscription. While the system owns the refund, recording by
+  and the same code that the manual form runs ends the subscription when it should. While the system owns the refund, recording by
   hand is refused (`refund_in_progress`, 409) and the console does not offer it.
 - If the provider cannot refund (an error retrying does not change, or the six attempts are used), the note stays
   `pending`, the vendor "today" list shows `refund_not_sent` and the invoice page shows the reason. Only then the
@@ -67,14 +63,18 @@ the customer asks by message, and the vendor acts in the vendor console.
 - A payment made by bank transfer has no provider payment to refund: the operator returns the money by transfer and
   records the reference on the note (step 4 below).
 - Recording the refund (by the system or by hand) ends the subscription in the same transaction (`cancelled`: read-only,
-  with export), because the owner gives no paid value without payment. This happens when the refunded `vendor_refund`
-  and `provider_refund` notes cover the whole invoice, the invoice bought something other than an AI top-up or tax, its
-  order was delivered, it is the customer's first payment for the subscription and the subscription is past its trial
-  (`active`, `past_due` or `suspended`). Every unpaid invoice is voided, a `subscription.cancellation_effective` audit
-  event with the cause `refund` is written, and the customer gets an email.
+  with export) when it takes back the period the subscription stands on: the refunded `vendor_refund` and `provider_refund` notes
+  cover the whole invoice, it is an initial or renewal invoice that bought something other than an AI top-up or tax, its order was
+  delivered, the subscription is past its trial (`active`, `past_due` or `suspended`), and the invoice pays the period running now (or
+  one still to come) or the latest paid period of its life. Every unpaid invoice is voided, a `subscription.cancellation_effective`
+  audit event with the cause `refund` is written, and the customer gets an email. Refunding an older, finished period while a later
+  one stands is money back only. A `change` invoice never ends a subscription: refunding it returns the money and nothing it bought is
+  taken back (a top-up on it leaves the AI balance). The console says before staff ask for the refund whether it will end the subscription.
+- An AI balance is the customer's until it is used up: it never expires while the subscription runs, stays (unusable) while the
+  customer is cancelled, and is usable again on a return. It is never paid out; staff may refund an unused top-up by the path above.
 - While finance reviews a bank transfer, recording is refused with `transfer_review_pending` (409); record it again once
   that is settled.
-- A partial provider refund, a provider refund of a later payment, and the system notes (`fulfillment_failure`,
+- A partial provider refund and the system notes (`fulfillment_failure`,
   `payment_after_cancellation`, `duplicate_payment`, `automatic_refund`) never end the subscription. They stay with the
   manual review above.
 

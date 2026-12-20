@@ -17,7 +17,7 @@ afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const base = { id: 'inv1', number: 'INV-1', order_id: 'o1', customer_id: 'c1', customer_name: 'x', kind: 'initial', currency: 'SAR', lines: [], subtotal: sar(100), tax: sar(0), total: sar(100),
   period_start: '2026-10-02', period_end: '2026-11-02', issued_at: null, due_at: null, paid_at: null, tax_label: null, adjustments: [], bank_transfer_claim: null,
-  refund: { refundable: false, first_payment: false, until: null, window_days: 14, locks_subscription: false }, voidable: false, void_block: null, transfer_review: null }
+  refund: { locks_subscription: false }, voidable: false, void_block: null, transfer_review: null }
 const review = (over: Record<string, unknown> = {}) => ({ state: 'pending', activated: true, receipt_id: 'r1', reference: 'REF', value_date: '2026-12-18', recorded_by: 'account:9', recorded_by_name: 'Sales',
   reviewed_by: null, reviewed_by_name: null, reviewed_at: null, reason_code: null, replacement_invoice_id: null, ...over })
 const refuse = (code: string) => Object.assign(new Error(code), { statusCode: 409, data: { code } })

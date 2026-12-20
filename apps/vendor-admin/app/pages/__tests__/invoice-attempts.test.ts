@@ -15,7 +15,7 @@ afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 
 const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const invoice = { id: 'inv1', number: 'INV-1', order_id: 'o1', customer_id: 'c1', customer_name: 'x', kind: 'renewal', status: 'paid', currency: 'SAR', lines: [], subtotal: sar(100), tax: sar(0), total: sar(100),
-  period_start: '2026-10-02', period_end: '2026-11-02', issued_at: null, due_at: null, paid_at: null, tax_label: null, adjustments: [], bank_transfer_claim: null, refund: { refundable: false, first_payment: false, until: null, window_days: 0, locks_subscription: false } }
+  period_start: '2026-10-02', period_end: '2026-11-02', issued_at: null, due_at: null, paid_at: null, tax_label: null, adjustments: [], bank_transfer_claim: null, refund: { locks_subscription: false } }
 const attempt = (n: number, kind: string, providerRef: string | null) => ({ id: `a${n}`, order_id: 'o1', invoice_id: 'inv1', provider: 'moyasar', mode: 'test', kind, provider_ref: providerRef, amount: sar(100), status: 'succeeded', redirect_url: null, created_at: '2026-10-03T08:00:00Z', updated_at: '2026-10-03T08:00:00Z' })
 
 async function invoicePage(attempts: unknown[]) {
