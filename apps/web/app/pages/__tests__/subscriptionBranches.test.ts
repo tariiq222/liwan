@@ -44,6 +44,9 @@ describe('the subscription branches pages', () => {
     expect(locale('ar').branches.room).toContain('في اتفاقك')
   })
   it('names the refusal that sends the customer to sales, in both languages', () => {
+    // A change still being processed is worded by the shared refusal (Arabic and English), on the list page and the add panel.
+    expect(list).toContain("'subscription_change_pending'"); expect(created).toContain('refusalKey(failureCode.value)')
+    for (const name of ['ar', 'en'] as const) expect(locale(name).cancel.refusals.subscription_change_pending, name).toBeTruthy()
     expect(list).toContain("'self_change_disabled'"); expect(created).toContain("'self_change_disabled'")
     for (const name of ['ar', 'en'] as const) {
       const strings = locale(name).branches

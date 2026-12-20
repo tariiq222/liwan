@@ -21,7 +21,7 @@ const needsSales = computed(() => failed.value === 'self_change_disabled' || fai
 const trialBlock = computed(() => failed.value === 'lock_pending' || failed.value === 'trial_ending')
 function failureKey(cause: unknown): string {
   const code = refusalCode(cause)
-  return code && (REFUSALS.includes(code) || code === 'root_company_required' || code === 'lock_pending' || code === 'trial_ending') ? code : 'failed'
+  return code && (REFUSALS.includes(code) || code === 'root_company_required' || code === 'lock_pending' || code === 'trial_ending' || code === 'subscription_change_pending') ? code : 'failed'
 }
 function close() { busy.value = false; changing.value = null; failed.value = null }
 // One step for the customer: quote the change and place it. The quote is free by the control plane's rule, so nothing is shown or paid.

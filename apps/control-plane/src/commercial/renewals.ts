@@ -97,9 +97,6 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
   // target revision: cancel and void treat that as a paid change in flight. A trial checkout still advances, as before.
   const recomputed = await recompiledEntitlementOn(client, sources, quantities, extraBranches, snapshot.entitlement, `subscription ${sub.id}`)
   const entitlement = trialCheckout ? recomputed : snapshot.entitlement
-  // A trial checkout always opens a revision of its own, even when the purchased entitlement equals the trial's: the checkout is payable only while the
-  // subscription's target is the order's, and the host applies the whole purchased policy again. (It used to differ by the branch limit, the plan ceiling.)
-  const entitlementMoved = trialCheckout
   const quote = computeQuote({ ...sources,kind:'new',cadence:snapshot.cadence,catalog_prices:catalogPrices,billed_bundle_minor:billed,
     requested_extra_branches: extraBranches, requested_users: quantities.users, requested_storage_mb: quantities.storage_mb,
     paid_through: paidThrough,
@@ -108,10 +105,12 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
   await client.query('INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,$5)', [quote.id,sub.customer_id,JSON.stringify(quote),quote.digest,quote.expires_at])
   // Odoo may already have materialized the restricted policy for the trial revision. A paid
   // conversion advances the revision, so the host applies the whole purchased policy again.
-  const targetRevision = entitlementMoved ? randomUUID() : sub.applied_revision_id
-  if (entitlementMoved) {
+  // A trial checkout always opens a revision of its own, even when the purchased entitlement equals the trial's: the checkout is payable only while the
+  // subscription's target is the order's, and the host applies the whole purchased policy again.
+  const targetRevision = trialCheckout ? randomUUID() : sub.applied_revision_id
+  if (trialCheckout) {
     const { branch_archive_ids: _archive, branch_restore_ids: _restore, ...applied } = snapshot
-    const converted = { ...applied, period_start: start, period_end: end, entitlement, quote_id: quote.id, ...(trialCheckout ? { trial_end: true } : {}) }
+    const converted = { ...applied, period_start: start, period_end: end, entitlement, quote_id: quote.id, trial_end: true }
     await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)',
       [targetRevision, sub.id, sub.revision + 1, JSON.stringify(converted), quote.id])
     await client.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [sub.id, targetRevision])

@@ -301,6 +301,17 @@ suite('a customer fills the branch places of its agreement', () => {
       expect(top.terms_revision_id).toBeNull()
       expect(top.next_renewal.minor).toBe(s.firstQuote.next_renewal.minor)
     })
+    it('lets a plain top-up through on a snapshot that still holds the plan ceiling as its branch limit, and still refuses a changed count', async () => {
+      const s = await scenario(1)
+      // An older snapshot delivered the plan's ceiling (8) where the places (2) are delivered now: the recompiled limit differs, the count does not.
+      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER subscription_revisions_guard')
+      try {
+        await pool.query(`UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{entitlement,features,branches.extra_limit}','8') WHERE id=(SELECT applied_revision_id FROM subscriptions WHERE id=$1)`, [s.subscription])
+      } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER subscription_revisions_guard') }
+      expect((await appliedSnapshot(s)).entitlement.features['branches.extra_limit']).toBe(8)
+      expect((await topupQuote(s)).lines.some(line => line.kind === 'ai_topup')).toBe(true)
+      await refused(createQuoteForCustomer(pool, { customer_id: s.customer, topupOnly: true, pinTerms: true, request: { ...topup(s), requested_extra_branches: 2, expected_subscription_revision: (await pool.query('SELECT revision FROM subscriptions WHERE id=$1', [s.subscription])).rows[0].revision } }))
+    })
     it('keeps the terms applied when newer ones were saved, and refuses a quote that carries other terms at acceptance', async () => {
       const s = await scenario(1, base(8000))
       const applied = (await appliedSnapshot(s)).terms_revision_id

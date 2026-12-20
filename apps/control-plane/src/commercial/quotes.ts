@@ -147,9 +147,9 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
     quantities: { users: input.requested_users, storage_mb: input.requested_storage_mb },
     // The tenant is delivered its places, never the plan's ceiling (the ceiling is only what sales may sell).
     extraBranches: Math.max(input.requested_extra_branches, sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches) }))
-  // Users and storage are numeric limits of the entitlement (extra branches were compared above): a request for any other number than the one running is a self change.
+  // Users and storage are numeric limits of the entitlement (extra branches were compared above by count, so their limit, which an older snapshot holds as the plan ceiling, is left out): a request for any other number than the one running is a self change.
   // Only limits both snapshots carry are compared, so a catalog release published since does not turn a plain top-up away.
-  if (value.topupOnly && Object.entries<unknown>(applied.entitlement?.features ?? {}).some(([key, limit]) => (limit === null || typeof limit === 'number') && key in entitlement.features && entitlement.features[key] !== limit)) throw selfChangeDisabled()
+  if (value.topupOnly && Object.entries<unknown>(applied.entitlement?.features ?? {}).some(([key, limit]) => key !== 'branches.extra_limit' && (limit === null || typeof limit === 'number') && key in entitlement.features && entitlement.features[key] !== limit)) throw selfChangeDisabled()
   if (input.kind === 'change') await assertDowngradeFitsUsage(client, {
     tenant_id: customer.rows[0].tenant_id, subscription_id: s.id,
     previous: applied.entitlement?.features ?? {}, target: entitlement.features, branchArchiveIds: value.branchArchiveIds, now, keepBranchLimit: value.keepBranchLimit === true,
