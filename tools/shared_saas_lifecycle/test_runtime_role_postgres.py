@@ -393,6 +393,10 @@ class HostileWorkspaceTests(unittest.TestCase):
         CREATE VIEW ir_attachment AS SELECT 1 AS id, 'ab/cdef'::text AS store_fname, repeat('a', 40) AS checksum, 1 AS file_size
             WHERE public.evil_attempt('attachment view')"""
 
+    # The clients of the server's own installation. The package runs a client by its resolved path, and on Debian and Ubuntu
+    # /usr/bin/psql is a link to pg_wrapper, which picks its program by the name it is called by: resolved, it runs nothing.
+    CLIENTS = Path(POSTGRES['initdb']).parent
+
     @classmethod
     def setUpClass(cls):
         cls.cluster = PostgresCluster()
@@ -422,7 +426,7 @@ class HostileWorkspaceTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def capture(self):
-        source = snapshot.CaptureSource(self.database, DirectoryBucket(self.filestore), Path(PG_DUMP), str(self.cluster.socket),
+        source = snapshot.CaptureSource(self.database, DirectoryBucket(self.filestore), self.CLIENTS / 'pg_dump', str(self.cluster.socket),
                                         self.cluster.port, POSTGRES_ADMIN_ROLE)
         artifact = self.root / 'artifact'
         snapshot.snapshot(source, artifact, runner=subprocess.run)
@@ -432,12 +436,13 @@ class HostileWorkspaceTests(unittest.TestCase):
         with mock.patch.object(verify, 'expected_modules', return_value=['liwan_core']):
             return verify.restore_verified(
                 artifact=artifact, target_db=self.target, target_filestore=self.root / 'restored' / self.target,
-                tools=verify.RestoreTools(Path(PG_RESTORE), Path(POSTGRES['psql'])),
+                tools=verify.RestoreTools(self.CLIENTS / 'pg_restore', self.CLIENTS / 'psql'),
                 pg=verify.PostgresConnection(role, str(self.cluster.socket), self.cluster.port))
 
     def test_a_capture_runs_nothing_the_tenant_planted_and_a_hostile_attachment_view_costs_only_that_capture(self):
         self.cluster.sql(self.database, self.HOSTILE_VIEW, role='odoo')
-        with self.assertRaises(BackupError):
+        # The view is refused where the dump is read back, after the size was asked and the dump taken.
+        with self.assertRaisesRegex(BackupError, 'no complete ir_attachment data'):
             self.capture()
         self.assertEqual(assert_no_hostile_effect(self, self.cluster, self.marker, self.database), set())
         # The control: the same view, read once by the admin inside the tenant database, does take the server over.
