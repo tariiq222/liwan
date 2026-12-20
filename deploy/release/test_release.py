@@ -815,8 +815,19 @@ class ReleaseTest(unittest.TestCase):
     def alert_events(self):
         return [call[3] for call in self.alerts]
 
+    @staticmethod
+    def served_database_statements(sql):
+        rehearsal = release.CONTROL_REHEARSAL_DB
+        parked = f'"{rehearsal}_drop_'
+        scratch_only = (f'ALTER DATABASE "{rehearsal}" RENAME TO {parked}', f'ALTER DATABASE {parked}')
+        return (statement for statement in (sql or '').splitlines() if not statement.startswith(scratch_only))
+
+    @classmethod
+    def renames_served_database(cls, sql):
+        return any('RENAME TO' in statement for statement in cls.served_database_statements(sql))
+
     def renames(self):
-        return [sql for sql in self.sql if 'RENAME TO' in sql]
+        return [sql for sql in self.sql if self.renames_served_database(sql)]
 
     def product_pulls(self):
         return [call[-1] for call in self.runner.calls if call[:2] == ['docker', 'pull'] and 'liwan-release' not in call[-1]]
@@ -1842,7 +1853,7 @@ class ReleaseTest(unittest.TestCase):
                          {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},
                           'odoo': {('CREATE', False), ('TEMPORARY', False), ('CONNECT', False)}})
         migrated = [index for index, call in enumerate(self.runner.calls) if call[-1] == 'control-migrate']
-        first_swap = next(index for index, sql in enumerate(self.runner.stdins) if 'RENAME TO' in (sql or ''))
+        first_swap = next(index for index, sql in enumerate(self.runner.stdins) if self.renames_served_database(sql))
         # The canary step migrated the control plane once, ahead of the second tenant; the rollback never migrated the restored one.
         self.assertEqual(len(migrated), 1)
         self.assertLess(migrated[0], first_swap)
@@ -2019,7 +2030,8 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual([call for call, stdin in zip(self.runner.calls, self.runner.stdins)
                                   if 'shell' in call and release.CANARY_MARKER in (stdin or '')], [])
                 self.assertEqual([call[call.index('-d') + 1] for call in self.commands('-u')], names)
-                self.assertFalse([sql for sql in self.sql if 'ALLOW_CONNECTIONS false' in sql and 'CREATE DATABASE' not in sql])
+                self.assertFalse([statement for sql in self.sql for statement in self.served_database_statements(sql)
+                                  if 'ALLOW_CONNECTIONS false' in statement and 'CREATE DATABASE' not in statement])
 
     def test_a_crash_during_the_canary_step_resumes_into_a_rollback(self):
         for crash in ('probe', 'rest'):
