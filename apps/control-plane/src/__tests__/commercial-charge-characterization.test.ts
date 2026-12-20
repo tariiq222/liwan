@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import type { AgreementTerms } from '@liwan/commercial-contracts'
+import { riyadhDate, type AgreementTerms } from '@liwan/commercial-contracts'
 import { sealEntitlement } from '@liwan/commercial-contracts/server'
 import { url } from './commercial-helpers.js'
 import { dealDesk, type DealDesk } from './helpers/agreements.js'
@@ -58,7 +58,7 @@ suite('what an order charges and delivers', () => {
   const invoiceOf = (order: string) => row('SELECT * FROM invoices WHERE order_id=$1', order)
   async function pay(order: string) {
     const invoice = await invoiceOf(order)
-    await confirmBankTransfer(pool, { invoice_id: invoice.id, operator: 'account:902', reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: new Date().toISOString().slice(0, 10) })
+    await confirmBankTransfer(pool, { invoice_id: invoice.id, operator: 'account:902', reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: riyadhDate(new Date()) })
   }
   /** A paid and delivered first order of the deal. */
   async function running() {

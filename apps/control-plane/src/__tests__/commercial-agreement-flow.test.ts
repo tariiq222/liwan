@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { agreementSchema, customerAgreementAnswerSchema, type AgreementFlow, type CustomerAgreementFlow } from '@liwan/commercial-contracts'
+import { agreementSchema, customerAgreementAnswerSchema, riyadhDate, type AgreementFlow, type CustomerAgreementFlow } from '@liwan/commercial-contracts'
 import { attention } from '../commercial/attention.js'
 import { claimBankTransfer } from '../commercial/bank-transfer.js'
 import { cancelAtPeriodEnd, resumeCancelled } from '../commercial/cancellation.js'
@@ -57,7 +57,7 @@ suite('the flow of an agreement', () => {
     await pool.query('UPDATE billing_settings SET transfer_activation=$1', [activation])
     const invoice = await s.invoiceOf(orderId)
     const { receipt } = await uploadReceipt(pool, { invoice_id: invoice.id, content: Buffer.from(`%PDF-1.7\n${randomUUID()}`), media_type: 'application/pdf', actor: 'account:901' })
-    await recordSalesTransfer(pool, { invoice_id: invoice.id, actor: 'account:901', body: { receipt_id: receipt.id, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: new Date().toISOString().slice(0, 10) } })
+    await recordSalesTransfer(pool, { invoice_id: invoice.id, actor: 'account:901', body: { receipt_id: receipt.id, reference: `TRF-${randomUUID().slice(0, 12)}`, amount: Number(invoice.total_minor), value_date: riyadhDate(new Date()) } })
     return invoice.id as string
   }
   /** A customer that pays 800.00 for 5 users and agreed on 500.00 for 3 from 2027-04-01, ten days ahead. */
@@ -151,7 +151,7 @@ suite('the flow of an agreement', () => {
     ['the agreement in force beside it', async () => { const c = await increased(); await returned(c.order.id, 'applying'); return { ...c, agreement: c.running, since: await appliedAt(c.first) } },
       row('active', 'system', 'none', null, '2027-04-01'), told('none', 'none')],
     ['a transfer the customer reported', async () => { const c = await sold(), invoice = await s.invoiceOf(c.order.id)
-      await claimBankTransfer(pool, { invoice_id: invoice.id, customer_id: c.customer, body: { value_date: new Date().toISOString().slice(0, 10) } })
+      await claimBankTransfer(pool, { invoice_id: invoice.id, customer_id: c.customer, body: { value_date: riyadhDate(new Date()) } })
       return { ...c, since: await at('SELECT claimed_at AS at FROM bank_transfer_claims WHERE invoice_id=$1', invoice.id) } }, row('issued', 'finance', 'review_transfer', 'transfer_under_review'), told('vendor', 'wait', 'under_review')],
     ['a transfer sales recorded', async () => { const c = await sold(), invoice = await recorded(c.order.id)
       return { ...c, since: await at('SELECT recorded_at AS at FROM bank_transfer_claims WHERE invoice_id=$1', invoice) } }, row('issued', 'finance', 'review_transfer', 'transfer_under_review'), told('vendor', 'wait', 'under_review')],

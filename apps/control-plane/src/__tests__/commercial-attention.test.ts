@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { attentionSchema } from '@liwan/commercial-contracts'
+import { attentionSchema, riyadhDate } from '@liwan/commercial-contracts'
 import { routesB } from '../commercial/routes-b.js'
 import { migrate } from '../db.js'
 import { url, seedAgreement, seedCharge } from './commercial-helpers.js'
@@ -71,21 +71,21 @@ suite('vendor attention list on PostgreSQL', () => {
       [randomUUID(), id.overdue, overdue.sub])
     await pool.query("INSERT INTO invoices(id,customer_id,subscription_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,issued_at,due_at) VALUES($1,$2,$3,'renewal','issued','SAR',2,100,15,115,'2026-02-01','2026-03-01',now() - interval '5 days',now() - interval '2 days')",
       [randomUUID(), id.overdue, overdue.sub])
-    const rejected = await subscription(id.rejected, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10))
+    const rejected = await subscription(id.rejected, 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)))
     await order(id.rejected, rejected, 'applied', 1)
     rejectedFixture = await refundFixture(id.rejected, rejected)
-    const blocked = await subscription(id.blocked, 'past_due', new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10))
+    const blocked = await subscription(id.blocked, 'past_due', riyadhDate(new Date(Date.now() - 3 * 86_400_000)))
     await pool.query("UPDATE subscriptions SET billing_blocked_at=now() - interval '2 days' WHERE id=$1", [blocked.sub])
     await order(id.stalled, await subscription(id.stalled, 'pending', null), 'applying', 48)
-    await subscription(id.renewing, 'active', new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10))
-    await subscription(id.missed, 'active', new Date(Date.now() - 4 * 86_400_000).toISOString().slice(0, 10))
-    const calm = await subscription(id.calm, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10))
+    await subscription(id.renewing, 'active', riyadhDate(new Date(Date.now() + 3 * 86_400_000)))
+    await subscription(id.missed, 'active', riyadhDate(new Date(Date.now() - 4 * 86_400_000)))
+    const calm = await subscription(id.calm, 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)))
     await order(id.calm, calm, 'applying', 1)
     await operation(tenants.failedOp, 'failed', operationId)
     for (const key of ['inviteFailed', 'inviteReissued'] as const) {
       await tenant(tenants[key], `${tag} ${key}`)
       await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3)', [id[key], `${tag} ${key}`, tenants[key]])
-      await subscription(id[key], 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10), tenants[key])
+      await subscription(id[key], 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)), tenants[key])
     }
     // A re-issue revokes the older row. Failed for good after an earlier delivered one: listed. Failed, then re-issued and pending: cleared.
     await invitation(id.inviteFailed, tenants.inviteFailed, 'sent', 30, true); await invitation(id.inviteFailed, tenants.inviteFailed, 'failed', 1)
@@ -94,7 +94,7 @@ suite('vendor attention list on PostgreSQL', () => {
     for (const key of ['issueFailed', 'issueRecovered'] as const) {
       await tenant(tenants[key], `${tag} ${key}`)
       await pool.query('INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,$2,$3,$4)', [id[key], `${tag} ${key}`, tenants[key], 'admin@example.test'])
-      const { sub } = await subscription(id[key], 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10), tenants[key])
+      const { sub } = await subscription(id[key], 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)), tenants[key])
       await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'invitation.issue',$2,'first-activation',$3,'failed',now())",
         [randomUUID(), sub, JSON.stringify({ subscription_id: sub, error: 'issue_failed' })])
     }
@@ -198,7 +198,7 @@ suite('vendor attention list on PostgreSQL', () => {
     const rejectedCustomer = async () => {
       const customer = randomUUID()
       await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, `${tag} rejected-extra`])
-      const s = await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10))
+      const s = await subscription(customer, 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)))
       return { customer, s }
     }
 
@@ -278,7 +278,7 @@ suite('vendor attention list on PostgreSQL', () => {
     async function pending(providerRefund: string | null, ageHours: number, error = 'record_blocked') {
       const customer = randomUUID()
       await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, `${tag} unrecorded-${providerRefund}-${ageHours}`])
-      const s = await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10))
+      const s = await subscription(customer, 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)))
       const fixture = await refundFixture(customer, s)
       await pool.query("DELETE FROM commercial_outbox WHERE kind='payment.intervention' AND aggregate_id=$1", [fixture.order])
       await pool.query(`INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,created_at) VALUES($1,'reconcile.refund',$2,$3,$4,'pending',now() - make_interval(hours => $5))`,
@@ -308,7 +308,7 @@ suite('vendor attention list on PostgreSQL', () => {
     async function fixtures() {
       const customer = randomUUID(), orderId = randomUUID()
       await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, `${tag} card-review`])
-      const s = await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10))
+      const s = await subscription(customer, 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)))
       await pool.query("INSERT INTO orders(id,customer_id,subscription_id,kind,charge_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent) VALUES($1,$2,$3,'renewal',$4,$5,'awaiting_payment','not_started',$6,'d',11500,'SAR',2)", [orderId, customer, s.sub, await seedCharge(pool, s.sub), s.rev, randomUUID()])
       const audit = (action: string, subject: string, metadata: object) => pool.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'system',$2,$3,'fixture',$4)", [randomUUID(), action, subject, JSON.stringify(metadata)])
       await audit('payment.form_attempt_needs_review', orderId, { attempt_id: randomUUID() })
@@ -330,7 +330,7 @@ suite('vendor attention list on PostgreSQL', () => {
       const name = `${tag} onboarding ${hex.slice(0, 6)}`
       await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,status) VALUES($1,$2,'saas','shared_managed',$3,true,'provisioning')", [tenantId, name, `inv-${tenantId}`])
       await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3)', [customer, name, tenantId])
-      await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10), tenantId)
+      await subscription(customer, 'active', riyadhDate(new Date(Date.now() + 60 * 86_400_000)), tenantId)
       await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,false,1)', [tenantId, slug, `${slug}.h.test`, `liwan_scratch_${hex}`])
       const jobId = randomUUID(), digest = 'a'.repeat(64)
       await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'attention-test',7,'fixture',$5)", [jobId, tenantId, { operation: 'provision' }, digest, jobState])
