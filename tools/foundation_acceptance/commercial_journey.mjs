@@ -49,7 +49,7 @@ export async function commercialJourney({ send, stepUp, version, readOrder, edge
   await waitFor(async () => {
     const response = await fetch(new URL('/api/v1/messages', mailOrigin), { signal: AbortSignal.timeout(3000) })
     assert.equal(response.status, 200)
-    mail = (await response.json()).messages.find(message => message.Subject.includes('Invitation to join') && message.To.some(to => to.Address === login))
+    mail = (await response.json()).messages.find(message => message.Subject.includes('Invitation to administer') && message.To.some(to => to.Address === login))
     return Boolean(mail)
   }, 'first administrator invitation')
   const message = await fetch(new URL(`/api/v1/message/${mail.ID}`, mailOrigin), { signal: AbortSignal.timeout(3000) })

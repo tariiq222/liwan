@@ -41,8 +41,9 @@ directory. A new private per-run directory is always created below it, and its
 parent and every ancestor must belong to the operator's account or root and not
 be group- or world-writable: `effect_gate.py` enforces that trust on the runtime
 paths inside the run directory, so the macOS default under `/private/var/folders`
-qualifies while `/tmp` on Linux does not, and there `FOUNDATION_OUTPUT_DIR` must
-name a private parent.
+qualifies while `/tmp` (`/private/tmp` on macOS) does not, and there
+`FOUNDATION_OUTPUT_DIR` must name a private parent. The harness checks this before it
+starts anything.
 
 Four free high loopback ports are chosen automatically. To pin reserved values,
 set `FOUNDATION_HTTPS_PORT`, `FOUNDATION_HTTP_PORT`, `FOUNDATION_CONTROL_PORT` and

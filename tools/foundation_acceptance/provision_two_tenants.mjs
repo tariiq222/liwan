@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { commercialJourney } from './commercial_journey.mjs'
 import { commercialRestoreJourney } from './commercial_restore_journey.mjs'
-import { availablePort, assertTenantIdentity, cookieHeader, edgeRequest, isBoundaryDenial, run, sleep, stopRetainingData, validatePorts, waitFor, writePrivate } from './lib.mjs'
+import { availablePort, assertTenantIdentity, cookieHeader, edgeRequest, isBoundaryDenial, run, sleep, stopRetainingData, validateOutputParent, validatePorts, waitFor, writePrivate } from './lib.mjs'
 
 const toolDir = dirname(fileURLToPath(import.meta.url))
 const sourceRoot = realpathSync(process.env.FOUNDATION_SOURCE_ROOT ?? join(toolDir, '..', '..'))
@@ -39,6 +39,7 @@ for (const image of ['liwan-odoo', 'liwan-web', 'liwan-guard', 'liwan-caddy', 'l
   if (!run('docker', ['image', 'inspect', image]).ok) throw new Error(`required local image is absent: ${image}`)
 }
 const outputParent = realpathSync(process.env.FOUNDATION_OUTPUT_DIR ?? tmpdir())
+validateOutputParent(outputParent)
 const runDir = realpathSync(mkdtempSync(join(outputParent, 'liwan-foundation-')))
 chmodSync(runDir, 0o700)
 const project = `liwan-shared-found-${randomBytes(8).toString('hex')}`

@@ -320,12 +320,12 @@ async function interruptAt(stage) {
   await killWorker()
 }
 
-async function checkCompensation() {
+async function checkRetryAfterRollback() {
   const before = physical()
-  const { order, attempt, deliver } = await createPaidChange(before.users + 1)
+  const { order, deliver } = await createPaidChange(before.users + 1)
   assert.match(order.target_revision_id, /^[0-9a-f-]{36}$/u)
   // Force a rollback of this one Odoo write. The real effect runner classifies
-  // the refusal, and only the product worker can transition the invoice.
+  // the refusal; the payment stays and only the product worker delivers the order again.
   odoo(`CREATE FUNCTION e12_refuse_revision() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       IF NEW.commercial_revision_id = '${order.target_revision_id}' THEN
@@ -335,6 +335,7 @@ async function checkCompensation() {
     END $$;
     CREATE TRIGGER e12_refuse_revision BEFORE UPDATE OF commercial_revision_id ON liwan_tenant_profile
       FOR EACH ROW EXECUTE FUNCTION e12_refuse_revision()`)
+  let operationId
   try {
     startWorker()
     await observe(async () => {
@@ -342,37 +343,53 @@ async function checkCompensation() {
       return state.fulfillment_state === 'failed' && state.job_state === 'needs_intervention'
     }, 'paid Odoo rollback was classified as failed', 90_000)
     const failed = await control(order.id)
+    operationId = failed.operation_id
     assert.equal(failed.journal.error_code, 'subscription_script_failed')
     assert.equal(failed.payment_state, 'paid')
-    assert.equal(failed.invoice_status, 'credit_pending')
+    assert.equal(failed.invoice_status, 'paid')
     assert.equal(failed.applied_revision_id, before.revision)
     assert.equal(failed.receipt, null)
     assert.equal(failed.job_receipt, null)
     assert.equal(failed.charges, 1)
-    assert.equal(failed.adjustments, 1)
+    assert.equal(failed.adjustments, 0)
     assert.equal(failed.applied_at, null)
-    const credit = await one(`SELECT kind, status, origin, reason, amount_minor::int, currency, refund_reference, refunded_at
-      FROM invoice_adjustments WHERE invoice_id=$1`, [attempt.invoice_id])
-    assert.deepEqual(credit, {
-      kind: 'credit_note', status: 'pending', origin: 'system', reason: 'subscription_script_failed',
-      amount_minor: attempt.amount.minor, currency: attempt.amount.currency,
-      refund_reference: null, refunded_at: null,
-    })
+    const { waiting } = await one('SELECT fulfillment_retry_at > now() AS waiting FROM orders WHERE id=$1', [order.id])
+    assert.equal(waiting, true, 'the first retry waits its backoff')
     assert.deepEqual(physical(), before)
     await killWorker()
     // Model a separate crash gap before the refusal journal is persisted.
-    // Keep the already committed failed order and credit note intact.
+    // The order keeps its backoff: neither a restart nor a redelivery sends it to Odoo early.
     await pool.query('UPDATE shared_jobs SET journal=NULL WHERE id=$1', [failed.job_id])
     const missingJournal = await control(order.id)
     startWorker()
-    await observe(() => workerTicks() > 0, 'shared worker completed a reconciliation tick after compensation')
+    await observe(() => workerTicks() > 0, 'shared worker completed a reconciliation tick during the backoff')
     assert.equal((await deliver()).outcome, 'duplicate')
     assert.deepEqual(await control(order.id), missingJournal)
     assert.deepEqual(physical(), before)
-    record('paid rollback left exactly one full pending credit note after restart and redelivery', { credit, control: failed, physical: before })
+    record('paid rollback kept the payment and waited for its retry after restart and redelivery', { control: failed, physical: before })
+  } finally {
+    odoo('DROP TRIGGER e12_refuse_revision ON liwan_tenant_profile; DROP FUNCTION e12_refuse_revision()')
+  }
+  try {
+    await pool.query('UPDATE orders SET fulfillment_retry_at=now() WHERE id=$1', [order.id])
+    await observe(async () => {
+      assertWorker()
+      const state = await control(order.id)
+      return state.fulfillment_state === 'applied' && state.job_state === 'verified'
+    }, 'the due retry delivered the paid order', 90_000)
+    const delivered = await control(order.id)
+    const after = physical()
+    assert.equal(after.revision, order.target_revision_id)
+    assert.equal(after.users, before.users + 1)
+    assert.equal(after.policy_revision, before.policy_revision + 1)
+    assert.equal(delivered.operation_id, operationId)
+    assert.equal(delivered.payment_state, 'paid')
+    assert.equal(delivered.invoice_status, 'paid')
+    assert.equal(delivered.charges, 1)
+    assert.equal(delivered.adjustments, 0)
+    record('the retry delivered the same operation with one physical effect and charge', { control: delivered, physical: after })
   } finally {
     await killWorker()
-    odoo(`DROP TRIGGER e12_refuse_revision ON liwan_tenant_profile; DROP FUNCTION e12_refuse_revision()`)
   }
 }
 
@@ -389,7 +406,7 @@ try {
   await installGate()
   await interruptAt('applied')
   await interruptAt('applying')
-  await checkCompensation()
+  await checkRetryAfterRollback()
   passed = true
 } finally {
   try {

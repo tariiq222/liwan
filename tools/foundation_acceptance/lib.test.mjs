@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -12,6 +12,17 @@ test('unsafe or duplicate published ports are refused before provisioning', () =
   assert.equal(typeof library.validatePorts, 'function')
   for (const ports of [[80, 45002, 45003, 45004], [45001, 45001, 45003, 45004], [3000, 45002, 45003, 45004], [8069, 45002, 45003, 45004], [45001, 5432, 45003, 45004], [45001, 45002, 65536, 45004]]) assert.throws(() => library.validatePorts(ports))
   assert.doesNotThrow(() => library.validatePorts([45001, 45002, 45003, 45004]))
+})
+
+test('an output directory the effect gate would refuse stops the run before provisioning', () => {
+  const open = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-foundation-open-')))
+  try {
+    mkdirSync(join(open, 'private'), { mode: 0o700 })
+    chmodSync(open, 0o1777)
+    assert.throws(() => library.validateOutputParent(open), /effect gate refuses/)
+    assert.throws(() => library.validateOutputParent(join(open, 'private')), /effect gate refuses/)
+    assert.doesNotThrow(() => library.validateOutputParent(realpathSync('/usr')))
+  } finally { rmSync(open, { recursive: true }) }
 })
 
 test('results require independent tenant resources and exact own identities', () => {

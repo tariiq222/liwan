@@ -34,14 +34,15 @@ because it waits for the two real worker leases.
   must recover the same operation, write one policy revision and commit one
   receipt.
 - A final paid change deliberately rolls back its target Odoo write. The test
-  requires one full pending credit note and no successful application after
-  restarting the worker and redelivering the simulated payment. The restart
-  uses a deliberately missing journal to check that the already committed
-  failed order is never sent back to Odoo.
+  requires the payment to stay, with no credit note and no successful application,
+  while the order waits for its first retry, also after restarting the worker and
+  redelivering the simulated payment. The restart uses a deliberately missing
+  journal to check that nothing is sent to Odoo before the retry is due. The rollback
+  is then lifted and the retry made due: it must deliver the same operation once,
+  on the same charge.
 
 The tool stops the shared worker and its Compose services and keeps the
 databases and private evidence. Find `result.json` and worker logs in the
 reported `e12-*` directory. These local cases cover paid user quota changes and
-one injected rollback. A pending note is evidence of a compensation decision.
-Recording a manual refund and transferring money through a payment provider
-are separate checks.
+one injected rollback. A refund and a transfer through a payment provider are
+separate checks.

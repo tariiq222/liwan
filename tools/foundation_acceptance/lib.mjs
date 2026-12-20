@@ -1,10 +1,19 @@
 import { spawnSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { statSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
 import { createServer } from 'node:net'
+import { dirname } from 'node:path'
 
 export function validatePorts(ports) {
   if (ports.length !== 4 || new Set(ports).size !== 4 || ports.some(port => !Number.isInteger(port) || port < 1024 || port > 65535 || [3000, 3100, 3103, 5432, 8069, 8072, 8080].includes(port))) throw new Error('four distinct non-development ports above 1023 are required')
+}
+/** The trust rule of `effect_gate.py` on a real path: below an untrusted directory every effect is refused and the paid order is refunded. */
+export function validateOutputParent(path) {
+  for (let directory = path; ; directory = dirname(directory)) {
+    const { mode, uid } = statSync(directory)
+    if (mode & 0o022 || ![0, process.getuid()].includes(uid)) throw new Error(`the effect gate refuses a runtime below ${directory}: set FOUNDATION_OUTPUT_DIR to a directory whose parents only you or root can write`)
+    if (directory === dirname(directory)) return
+  }
 }
 export function assertTenantIdentity(tenants, profiles) {
   for (const key of ['id', 'host', 'database', 'filestore']) {

@@ -34,6 +34,23 @@ function effect(request: Record<string, unknown>) {
 function odooShell(script: string) {
   return spawnSync(process.env.LIWAN_SCRATCH_ODOO_SHELL!, [DB!], { input: script, encoding: 'utf8', timeout: 900_000 }).stdout
 }
+/** The administrator step of shared provisioning (odoo_effect.py): the install seeds admin as vendor support, which no role opens
+ * applications for; the customer's first administrator leaves that group and holds the roles the first policy opens. */
+function becomeCustomerAdmin() {
+  const done = odooShell(`
+admin = env.ref('base.user_admin')
+root = env['liwan.tenant.profile'].search([]).root_company_id
+for key in env['liwan.entitlement.service']._liwan_entitled_admin_roles():
+    role = env['liwan.access.role'].search([('key', '=', key)], limit=1)
+    env['liwan.access.assignment'].create({'user_id': admin.id, 'role_id': role.id, 'company_id': root.id})
+admin._liwan_access_write({'group_ids': [(3, env.ref('liwan_core.group_vendor_support').id, 0)]}, 'access.users.assign_roles')
+admin._liwan_sync_capability_groups()
+env.cr.commit()
+env.registry.signal_changes()
+print('ACCEPT_ADMIN', not admin.has_group('liwan_core.group_vendor_support'))
+`)
+  expect(done).toContain('ACCEPT_ADMIN True')
+}
 async function session() {
   const seeded = odooShell(`
 admin = env.ref('base.user_admin')
@@ -93,7 +110,8 @@ describe('spec 3.6 acceptance: agreements flip keys and limits on a tenant with 
     const e = o.snapshot.entitlement
     const out = effect({ action: 'reconfigure', tenant: { database: DB, host: HOST }, order_id: o.order.id, operation_id: randomUUID(),
       previous_revision_id: state.applied ?? null, target_revision_id: o.order.target_revision_id,
-      entitlement: { modules: e.modules, features: e.features, digest: e.digest, compiler_version: e.compiler_version }, branches: { apply: [], archive: [] } })
+      entitlement: { modules: e.modules, features: e.features, digest: e.digest, compiler_version: e.compiler_version }, branches: { apply: [], archive: [] },
+      admin_login: 'admin' })
     expect(out.error_code, JSON.stringify(out)).toBeUndefined()
     // Fulfilment is outside this proof: the control plane hears by hand that it was applied.
     await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE id=$1", [o.order.id])
@@ -135,6 +153,7 @@ describe('spec 3.6 acceptance: agreements flip keys and limits on a tenant with 
     const provisioned = effect({ action: 'provision', tenant: { database: DB, host: HOST }, policy })
     expect(provisioned.error_code, JSON.stringify(provisioned)).toBeUndefined()
     expect(provisioned.result.policy_revision).toBe(1)
+    becomeCustomerAdmin()
     state.tenant = randomUUID(); state.customer = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Acceptance','saas','shared_managed',$2,true)", [state.tenant, `inv-${state.tenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [state.customer, 'Acceptance', state.tenant, 'Manager', 'manager@agreements.test'])
