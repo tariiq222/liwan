@@ -89,22 +89,22 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^deletion$/ },
   { method: 'POST', pattern: /^deletion\/(request|confirm|withdraw)$/ },
 ]
-/** Capability each route needs; the control plane repeats this check, and the root-company rule below lives only here. */
-const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
-  [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
-  [/^orders|^ai-topups$|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
-  [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
-  [/^branches$/, 'POST', 'branches.manage'],
-  [/^ai-topups$/, 'GET', 'subscription.manage'],
-  [/^invoices|^payment-methods$/, 'GET', 'billing.read'],
-  [/./, 'GET', 'subscription.read'],
+/** The capabilities each route needs, all of them; the control plane repeats this check, and the root-company rule below lives only here. */
+const NEEDS: Array<[RegExp, string, readonly CustomerCommercialCapability[]]> = [
+  [/^deletion\/(request|confirm|withdraw)$/, 'POST', ['tenant.delete']],
+  [/^orders|^ai-topups$|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^payment-methods\/[^/]+\/remove$/, 'POST', ['subscription.manage']],
+  [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', ['subscription.manage']],
+  [/^branches$/, 'POST', ['branches.manage', 'subscription.manage']],
+  [/^ai-topups$/, 'GET', ['subscription.manage']],
+  [/^invoices|^payment-methods$/, 'GET', ['billing.read']],
+  [/./, 'GET', ['subscription.read']],
 ]
 
 /** The one write a read-only account (trial ended, unpaid, cancelled) may still send: the request for a change is its way back to sales. */
 const READ_ONLY_WRITES = /^change-request$/
 
 /** Returns the control-plane path (without query) for an allowed route, or null. Path traversal and unknown routes are null. */
-export function customerRoute(method: string, rest: string): { upstream: string; needs: CustomerCommercialCapability; readOnlyOk?: true } | null {
+export function customerRoute(method: string, rest: string): { upstream: string; needs: readonly CustomerCommercialCapability[]; readOnlyOk?: true } | null {
   const m = method.toUpperCase()
   const clean = rest.replace(/^\/+|\/+$/g, '')
   if (clean.includes('..') || clean.includes('//') || clean.includes('%')) return null
@@ -221,7 +221,7 @@ function boundTenantId(tenant: ReturnType<typeof tenantRequest>, config: Custome
 /** Workspace deletion and every subscription write are the root company's: a branch session is refused here, not only hidden in the UI. */
 const ROOT_COMPANY_CAPABILITIES: ReadonlySet<CustomerCommercialCapability> = new Set(['tenant.delete', 'subscription.manage'])
 
-export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability; readOnlyOk?: boolean } = {}): Promise<CustomerPrincipal> {
+export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: readonly CustomerCommercialCapability[]; readOnlyOk?: boolean } = {}): Promise<CustomerPrincipal> {
   const { write = false, needs, readOnlyOk = false } = options
   const cookie = getHeader(event, 'cookie')
   if (!cookie) fail(401, 'unauthorized', 'A signed-in company session is required')
@@ -244,7 +244,7 @@ export async function customerPrincipal(event: H3Event, config: CustomerConfig, 
   const parsed = MeSchema.safeParse(me)
   if (!parsed.success) fail(401, 'unauthorized', 'The company session is not valid')
   if (write && parsed.data.read_only && !readOnlyOk) fail(403, 'user_read_only', 'This account has read-only access')
-  if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !parsed.data.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
+  if (write && needs?.some(capability => ROOT_COMPANY_CAPABILITIES.has(capability)) && !parsed.data.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
   return { actor_id: String(parsed.data.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(parsed.data.capabilities) }
 }
 
@@ -263,7 +263,7 @@ export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {
   else ensureCsrfCookie(event)
 
   const principal = await customerPrincipal(event, config, { write: isMutation, needs: route.needs, readOnlyOk: route.readOnlyOk })
-  if (!principal.capabilities.includes(route.needs)) fail(403, 'forbidden', 'You do not have access to this subscription action')
+  if (!route.needs.every(capability => principal.capabilities.includes(capability))) fail(403, 'forbidden', 'You do not have access to this subscription action')
 
   let rawBody: string | undefined
   if (isMutation) {

@@ -2,11 +2,10 @@
 import type { Branch } from '@liwan/commercial-contracts'
 import { branchChangeAction, branchRefusalKey, branchRoom, changeRequestTo, refusalCode } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t } = useI18n(); const api = useSubscriptionApi(); const { can, canRequest, canManageBranches, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
 // The places the agreement gives for extra branches are the root company's manager's own to fill, free and refill, with no price and no payment;
 // more places are asked of the sales team. The control plane refuses going over them (403 `self_change_disabled`).
-const canManage = computed(() => can('branches.manage') && can('subscription.manage'))
 const { data, error, pending, refresh } = await useAsyncData('subscription:branches', async () => ({ subscription: await api.subscription(), branches: await api.branches() }), { immediate: allowed.value })
 definePageMeta({ middleware: 'customer-commercial' })
 
@@ -21,7 +20,7 @@ function close() { busy.value = false; changing.value = null; failed.value = nul
 // One step for the customer: the change is placed at once. It is free by the control plane's rule, so nothing is shown or paid.
 async function apply() {
   const change = changing.value
-  if (!hydrated.value || !canManage.value || busy.value || !change || !data.value) return
+  if (!hydrated.value || !canManageBranches.value || busy.value || !change || !data.value) return
   busy.value = true; failed.value = null
   const action = branchChangeAction(change.kind, change.branch.id, data.value.subscription.revision)
   try {
@@ -40,14 +39,14 @@ async function apply() {
   <SharedSettingsPage>
     <SharedPageHeader :title="t('subscription.branches.title')" back-to="/subscription">
       <template #actions>
-        <UButton v-if="canManage && room > 0" to="/subscription/branches/new" icon="i-lucide-plus" data-shortcut-create :disabled="!hydrated" data-testid="branches-add">{{ t('subscription.branches.add') }}</UButton>
+        <UButton v-if="canManageBranches && room > 0" to="/subscription/branches/new" icon="i-lucide-plus" data-shortcut-create :disabled="!hydrated" data-testid="branches-add">{{ t('subscription.branches.add') }}</UButton>
         <UButton v-else-if="canRequest" :to="requestTo" icon="i-lucide-message-square-plus" :disabled="!hydrated" data-testid="branches-request">{{ t('subscription.branches.request') }}</UButton>
       </template>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
       <p v-if="!canRequest" class="text-sm text-muted" data-testid="branches-ask">{{ t(rootCompany ? 'subscription.request.askManager' : 'subscription.change.rootCompanyRequired') }}</p>
-      <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data.branches" :actions="canManage && hydrated && !busy" @archive="changing = { kind: 'archive', branch: $event }; failed = null" @restore="changing = { kind: 'restore', branch: $event }; failed = null" /></SharedRecordSection></SharedPageState>
+      <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data.branches" :actions="canManageBranches && hydrated && !busy" @archive="changing = { kind: 'archive', branch: $event }; failed = null" @restore="changing = { kind: 'restore', branch: $event }; failed = null" /></SharedRecordSection></SharedPageState>
       <SharedInlineConfirm v-if="changing" :title="t(`subscription.branches.${changing.kind}.title`, { name: changing.branch.name })" :description="t(`subscription.branches.${changing.kind}.description`)" :confirm-label="t(`subscription.branches.${changing.kind}.action`)" :color="changing.kind === 'archive' ? 'error' : 'primary'" :pending="busy" @confirm="apply" @cancel="close">
         <div v-if="failed" class="mt-3 flex flex-wrap items-center gap-2">
           <p class="text-sm text-error" role="alert">{{ failureMessage }}</p>

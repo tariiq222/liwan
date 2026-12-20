@@ -4,7 +4,7 @@ import { claimServiceNonce, type SignedNonce } from '../service-nonces.js'
 import { isIP } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
-import { aiTopupRequestSchema, branchChangeRequestSchema, changeRequestBodySchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
+import { changeRequestBodySchema, tenantDeletionCodeSchema, paymentAttemptRequestSchema, autoRenewRequestSchema, cardExpired, isAcceptedConsentTextVersion } from '@liwan/commercial-contracts'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
@@ -131,7 +131,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
   }
   // The tenant only buys an AI balance here, on its applied configuration; any other change is asked of sales through `/change-request`.
   if (m==='GET' && path==='/ai-topups') {requireCapability(principal,'subscription.manage');return {status:200,data:await aiTopupCatalog(pool)}}
-  if (m==='POST' && path==='/ai-topups') {requireCapability(principal,'subscription.manage');const result=await orderTopup(pool,principal,parseBody(input.raw,aiTopupRequestSchema));return {status:result.replay?200:201,data:result}}
+  if (m==='POST' && path==='/ai-topups') {const result=await orderTopup(pool,principal,parseBody(input.raw,z.unknown()));return {status:result.replay?200:201,data:result}}
   if (m==='POST' && path==='/change-request') {
     requireCapability(principal,'subscription.manage')
     return storeChangeRequest(pool,{customerId,actor:principal.actor_id,body:parseBody(input.raw,changeRequestBodySchema)})
@@ -181,7 +181,7 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     return {status:200,data:await claimBankTransfer(pool,{invoice_id:transferClaim[1]!,customer_id:customerId,body:parseBody(input.raw,z.unknown())})}
   }
   if(m==='GET'&&path==='/branches'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);return {status:200,data:await listBranches(pool,view.id)}}
-  if(m==='POST'&&path==='/branches'){requireCapability(principal,'branches.manage');const result=await orderBranchChange(pool,principal,parseBody(input.raw,branchChangeRequestSchema));return {status:result.replay?200:201,data:result}}
+  if(m==='POST'&&path==='/branches'){const result=await orderBranchChange(pool,principal,parseBody(input.raw,z.unknown()));return {status:result.replay?200:201,data:result}}
   if(m==='GET'&&path==='/usage'){requireCapability(principal,'subscription.read');const view=await getSubscription(pool,customerId);const features=view.applied?.entitlement.features??{};const limits=Object.fromEntries(Object.entries(features).filter(([,v])=>v===null||typeof v==='number')) as Record<string,number|null>;return {status:200,data:await getUsage(pool,{tenant_id:principal.tenant_id!,limits})}}
   if(m==='GET'&&path==='/payment-methods'){requireCapability(principal,'billing.read');const items=await listPaymentMethods(pool,customerId);return {status:200,data:{items,total:items.length}}}
   const removal=/^\/payment-methods\/([^/]+)\/remove$/.exec(path)

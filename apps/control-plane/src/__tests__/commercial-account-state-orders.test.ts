@@ -73,7 +73,7 @@ suite('orders against the state of the account', () => {
   /** The tenant adds a branch inside its places. */
   const addBranch = async (s: { id: string; customer: string }) => {
     const { revision, tenant_id } = await sub(s.id)
-    return orderBranchChange(pool, { actor_id: '8', kind: 'customer', customer_id: s.customer, tenant_id, capabilities: ['branches.manage'] },
+    return orderBranchChange(pool, { actor_id: '8', kind: 'customer', customer_id: s.customer, tenant_id, capabilities: ['subscription.manage', 'branches.manage'] },
       { expected_subscription_revision: revision, idempotency_key: randomUUID(), add: [{ name: 'Second' }] })
   }
 

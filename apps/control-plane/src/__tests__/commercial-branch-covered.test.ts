@@ -59,7 +59,7 @@ suite('a customer fills the branch places of its agreement', () => {
   const branchesOf = async (s: Scenario) => (await listBranches(pool, s.subscription)).items.filter(b => b.kind === 'extra')
   const appliedSnapshot = async (s: Scenario) => (await pool.query('SELECT r.snapshot FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.id=$1', [s.subscription])).rows[0].snapshot
   /** The signed customer route, as the web server calls it. */
-  async function route(s: { tenant: string }, path: string, body: unknown, capabilities = ['branches.manage']) {
+  async function route(s: { tenant: string }, path: string, body: unknown, capabilities = ['subscription.manage', 'branches.manage']) {
     const raw = JSON.stringify(body)
     const header = Buffer.from(JSON.stringify({ actor_id: '7', kind: 'customer', tenant_id: s.tenant, capabilities })).toString('base64')
     const signed = signServiceRequest({ method: 'POST', path, body: `liwan-principal:${header}\n${raw}`, actor: 7, issuer: 'covered-customer', key: 'customer-test-key-'.repeat(4) })
@@ -275,14 +275,27 @@ suite('a customer fills the branch places of its agreement', () => {
   it('takes the customer from the signed session, never from the body, and has no quote or order route', async () => {
     const s = await scenario(1), other = await scenario(1)
     const body = { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), add: [{ name: 'X' }] }
-    for (const named of [{ customer_id: other.customer }, { tenant_id: other.tenant }, { subscription_id: other.subscription }]) await expect(route(s, '/v1/customer/branches', { ...body, ...named })).rejects.toMatchObject({ code: expect.any(String) })
+    for (const named of [{ customer_id: other.customer }, { tenant_id: other.tenant }]) await expect(route(s, '/v1/customer/branches', { ...body, ...named })).rejects.toMatchObject({ status: 400, code: 'forbidden_field' })
+    // The server answers a body outside the contract with 422 `invalid`.
+    await expect(route(s, '/v1/customer/branches', { ...body, subscription_id: other.subscription })).rejects.toMatchObject({ name: 'ZodError' })
     expect(await branchesOf(other)).toHaveLength(1)
     for (const path of ['quotes', 'orders', 'branch-quotes']) await expect(route(s, `/v1/customer/${path}`, {}, ['subscription.manage', 'branches.manage'])).rejects.toMatchObject({ status: 404 })
   })
 
-  it('still needs the branches capability, and has no route to start a trial', async () => {
+  it.each([['branches.manage'], ['subscription.manage']])('refuses whoever holds only %s every branch change, before its body is read, and places nothing', async only => {
+    const s = await scenario(2), before = await chargeCount(s), [first, second] = await branchesOf(s)
+    await settle(s, (await place(s, { archive: [second!.id] })).id, [second!.id])
+    for (const change of [{ add: [{ name: 'X' }] }, { archive: [first!.id] }, { restore: [second!.id] }, { unknown: true }]) {
+      const body = { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), ...change }
+      await expect(route(s, '/v1/customer/branches', body, [only]), JSON.stringify(change)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+      await expect(orderBranchChange(pool, { ...s.principal, capabilities: [only] } as Principal, body), JSON.stringify(change)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    }
+    expect(await chargeCount(s)).toBe(before + 1)
+    expect(await place(s, { restore: [second!.id] })).toMatchObject({ kind: 'branch_restore' })
+  })
+
+  it('has no route to start a trial', async () => {
     const s = await scenario(1)
-    await expect(route(s, '/v1/customer/branches', { expected_subscription_revision: await revisionOf(s), idempotency_key: randomUUID(), add: [{ name: 'X' }] }, ['subscription.manage'])).rejects.toMatchObject({ status: 403 })
     await expect(route(s, '/v1/customer/trial', { kind: 'new', plan_revision_id: plan.id }, ['subscription.manage'])).rejects.toMatchObject({ status: 404 })
   })
 

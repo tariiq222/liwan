@@ -45,7 +45,7 @@ describe('usage never shows unknown as 0', () => {
 describe('permission gating', () => {
   it('pages gate on customer capabilities and use hydration', () => {
     expect(page('requests/new.vue')).toContain('canRequest'); expect(page('requests/new.vue')).toContain('useHydrated')
-    expect(page('branches.vue')).toContain('canRequest'); expect(page('branches/new.vue')).toContain("can('branches.manage')"); expect(page('invoices/index.vue')).toContain("can('billing.read')")
+    expect(page('branches.vue')).toContain('canRequest'); for (const file of ['branches.vue', 'branches/new.vue']) expect(page(file)).toContain('canManageBranches'); expect(page('invoices/index.vue')).toContain("can('billing.read')")
     expect(read('app/components/subscription/AutoRenewControl.vue')).toContain('consent')
     expect(deriveCustomerCapabilities(['access.users.read'])).not.toContain('subscription.manage')
   })

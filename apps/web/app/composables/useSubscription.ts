@@ -102,5 +102,8 @@ export function useCustomerCapabilities() {
   const rootCompany = computed(() => isRootCompanySession(me.value))
   const caps = computed(() => sessionCustomerCapabilities(me.value))
   const canRequest = computed(() => canRequestChange(me.value))
-  return { caps, readOnly, rootCompany, canRequest, can: (c: string) => (caps.value as string[]).includes(c) }
+  const can = (c: string) => (caps.value as string[]).includes(c)
+  /** Adding, archiving or restoring a branch places an order, so it needs both; the relay and the control plane repeat the check. */
+  const canManageBranches = computed(() => can('branches.manage') && can('subscription.manage'))
+  return { caps, readOnly, rootCompany, canRequest, canManageBranches, can }
 }

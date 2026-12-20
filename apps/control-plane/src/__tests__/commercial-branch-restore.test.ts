@@ -54,7 +54,7 @@ suite('restoring an archived branch is a free order of the tenant, end to end', 
     return { tenant, customer, subscription: order.subscription_id as string, active: branches.find(b => b.name === 'Branch 1')!, archived: branches.find(b => b.name === 'Branch 2')! }
   }
   /** The signed customer route, as the web server calls it. */
-  async function route(s: { tenant: string }, path: string, body: unknown, capabilities = ['branches.manage']) {
+  async function route(s: { tenant: string }, path: string, body: unknown, capabilities = ['subscription.manage', 'branches.manage']) {
     const raw = JSON.stringify(body)
     const header = Buffer.from(JSON.stringify({ actor_id: '7', kind: 'customer', tenant_id: s.tenant, capabilities })).toString('base64')
     const signed = signServiceRequest({ method: 'POST', path, body: `liwan-principal:${header}\n${raw}`, actor: 7, issuer: 'restore-customer', key: 'customer-test-key-'.repeat(4) })

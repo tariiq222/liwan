@@ -48,8 +48,8 @@ describe('tenant.delete in the customer BFF', () => {
   })
 
   it('allows only the four deletion routes and ties each write to tenant.delete', () => {
-    expect(customerRoute('GET', 'deletion')).toEqual({ upstream: '/v1/customer/deletion', needs: 'subscription.read' })
-    for (const step of ['request', 'confirm', 'withdraw']) expect(customerRoute('POST', `deletion/${step}`)).toEqual({ upstream: `/v1/customer/deletion/${step}`, needs: 'tenant.delete' })
+    expect(customerRoute('GET', 'deletion')).toEqual({ upstream: '/v1/customer/deletion', needs: ['subscription.read'] })
+    for (const step of ['request', 'confirm', 'withdraw']) expect(customerRoute('POST', `deletion/${step}`)).toEqual({ upstream: `/v1/customer/deletion/${step}`, needs: ['tenant.delete'] })
     for (const [method, rest] of [['POST', 'deletion'], ['GET', 'deletion/request'], ['DELETE', 'deletion'], ['PUT', 'deletion/confirm'], ['POST', 'deletion/shorten'], ['POST', 'deletion/confirm/../request']] as const)
       expect(customerRoute(method, rest)).toBeNull()
   })
