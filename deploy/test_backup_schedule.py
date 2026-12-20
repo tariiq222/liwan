@@ -400,6 +400,38 @@ class TestRun(unittest.TestCase):
                                  [(f'{schedule.REASON_DAILY_FAILED} ({closed} UTC)', closed)])
                 self.assertEqual(uploaded, observed == DAILY_HOUR)
 
+    def test_failed_missed_daily_alert_is_retried_alongside_a_new_gap(self):
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stderr(io.StringIO()):
+            config = dataclasses.replace(CONFIG, work_root=Path(work))
+            now = DAILY_HOUR
+            latest = now - timedelta(days=2)
+            taken, notices = [], []
+            sent = False
+
+            def invoke(argv):
+                nonlocal latest
+                if argv[0] == 'age':
+                    return age_reply_for(now, daily_at=latest)
+                if argv[0] == 'capture' and argv[argv.index('--kind') + 1] == 'daily':
+                    latest = now - timedelta(minutes=2)
+                    taken.append(now.date())
+                return cli.EXIT_OK, '{}'
+
+            def alert(argv):
+                notices.append(argv[-1])
+                return 0 if sent else 1
+
+            schedule.run(config, now=now, tenants=lambda: ['a'], invoke=invoke, alert=alert)
+            first_missed = (now - timedelta(days=1)).date()
+            sent = True
+            now += timedelta(days=2)
+            next_missed = (now - timedelta(days=1)).date()
+            schedule.run(config, now=now, tenants=lambda: ['a'], invoke=invoke, alert=alert)
+            schedule.run(config, now=now, tenants=lambda: ['a'], invoke=invoke, alert=alert)
+            self.assertEqual(notices, [f'{schedule.REASON_DAILY_FAILED} ({day} UTC)'
+                                       for day in (first_missed, first_missed, next_missed)])
+            self.assertEqual(taken, [DAILY_HOUR.date(), now.date()])
+
     def test_interruption_during_a_missed_daily_alert_leaves_a_readable_checkpoint(self):
         with tempfile.TemporaryDirectory() as work, contextlib.redirect_stderr(io.StringIO()):
             config = dataclasses.replace(CONFIG, work_root=Path(work))
@@ -418,11 +450,12 @@ class TestRun(unittest.TestCase):
 
             with self.assertRaises(KeyboardInterrupt):
                 schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a'], invoke=recorder, alert=interrupt)
-            self.assertEqual(checkpoint, [schedule.daily.Daily(missed, 'failed', missed_day=missed)])
+            self.assertEqual(checkpoint, [schedule.daily.Daily(missed, 'failed', missed_day=missed, pending_missed_days=(missed,))])
             seen = []
             schedule.run(config, now=DAILY_HOUR, tenants=lambda: ['a'], invoke=recorder,
                          alert=lambda argv: seen.append(argv[-1]) or 0)
-            self.assertFalse(any(missed.isoformat() in reason for reason in seen))
+            self.assertEqual([reason for reason in seen if missed.isoformat() in reason],
+                             [f'{schedule.REASON_DAILY_FAILED} ({missed.isoformat()} UTC)'])
 
     def test_prior_age_gap_does_not_include_the_already_counted_inventory_time(self):
         clock = Clock()

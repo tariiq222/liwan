@@ -819,7 +819,7 @@ class ReleaseTest(unittest.TestCase):
     def served_database_statements(sql):
         rehearsal = re.escape(release.CONTROL_REHEARSAL_DB)
         parked = rf'"{rehearsal}_drop_[a-f0-9]{{32}}"'
-        scratch_only = rf'ALTER DATABASE ("{rehearsal}" RENAME TO {parked}|{parked} ALLOW_CONNECTIONS false);'
+        scratch_only = rf'ALTER DATABASE ("{rehearsal}_[a-f0-9]{{32}}" RENAME TO {parked}|{parked} ALLOW_CONNECTIONS false);'
         return (statement for statement in (sql or '').splitlines() if not re.fullmatch(scratch_only, statement))
 
     @classmethod
@@ -2239,15 +2239,16 @@ class ReleaseTest(unittest.TestCase):
             'source': 'control-plane', 'scope': 'liwan_control', 'kind': 'hourly',
             'captured_at': '2026-11-29T123456Z', 'manifest_sha256': 'a' * 64,
         })
-        self.assertEqual(restore[restore.index('--target-db') + 1], 'liwan_control_rehearsal')
+        target = restore[restore.index('--target-db') + 1]
+        self.assertRegex(target, r'^liwan_control_rehearsal_[a-f0-9]{32}$')
+        self.assertLessEqual(len(target), 63)
         self.assertEqual(restore[restore.index('--pg-host') + 1], '127.0.0.1')
         self.assertEqual(restore[restore.index('--pg-port') + 1], '15432')
         self.assertEqual(restore[restore.index('--owner-role') + 1], 'liwan_control_owner')  # the copy is the owner's, as a served database is
         self.assertEqual(self.runner.envs[self.runner.calls.index(restore)]['PYTHONPATH'], str(release.ROOT))
-        rehearsal = next(call for call in self.runner.calls if call[-1] == release.REHEARSAL_MIGRATE_SCRIPT)
-        self.assertEqual(rehearsal[-3:], ['control-migrate', '-c', release.REHEARSAL_MIGRATE_SCRIPT])
-        # The scratch database is derived from the owner's URL inside the container, so the served database is never migrated.
-        self.assertIn(f'CONTROL_MIGRATION_DATABASE_URL%/*}}/{release.CONTROL_REHEARSAL_DB}', release.REHEARSAL_MIGRATE_SCRIPT)
+        rehearsal = next(call for call in self.runner.calls if release.REHEARSAL_MIGRATE_SCRIPT in call)
+        self.assertEqual(rehearsal[-5:], ['control-migrate', '-c', release.REHEARSAL_MIGRATE_SCRIPT, 'sh', target])
+        self.assertNotIn('CONTROL_MIGRATION_DATABASE_URL', self.runner.envs[self.runner.calls.index(rehearsal)])
         candidate = str(self.state / f'runs/{NEW}/rehearsal.env')
         self.assertIn(candidate, rehearsal)  # the candidate's image tag, not the served release.env
         self.assertNotIn(str(self.state / 'release.env'), rehearsal)
@@ -2256,6 +2257,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertLess(self.runner.calls.index(rehearsal), first_stop)
         drops = [sql for sql in self.sql if 'DROP DATABASE "liwan_control_rehearsal_drop_' in sql]
         self.assertEqual(len(drops), 1)  # only a database known to have been created by this successful restore
+        parked = re.search(r'DROP DATABASE "([a-z0-9_]+)"', drops[0]).group(1)
+        self.assertLessEqual(len(parked), 63)
+        self.assertIn(f'ALTER DATABASE "{target}" RENAME TO "{parked}"', drops[0])
+        self.assertNotIn(target, self.postgres.databases)
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.pool.marker.exists())  # the rehearsal ran before maintenance, not inside it
 
@@ -2293,7 +2298,7 @@ class ReleaseTest(unittest.TestCase):
         original = self.runner.answer
 
         def report_the_versions(argv, stdin):
-            if argv[-1] == release.REHEARSAL_MIGRATE_SCRIPT:
+            if release.REHEARSAL_MIGRATE_SCRIPT in argv:
                 return 0, '[control-plane] schema_migrations 82 -> 83\n'
             if argv[-1] == 'control-migrate':
                 return 0, '[control-plane] schema_migrations 83 -> 84\n'
@@ -2310,7 +2315,7 @@ class ReleaseTest(unittest.TestCase):
 
         def fail_the_rehearsal(argv, stdin):
             # Only the rehearsal's own command fails: the production migration spells the service without the shell override.
-            if argv[-1] == release.REHEARSAL_MIGRATE_SCRIPT:
+            if release.REHEARSAL_MIGRATE_SCRIPT in argv:
                 return 1, 'refusing to migrate schema version 85: it is newer than this build'
             return original(argv, stdin)
 
@@ -2333,51 +2338,73 @@ class ReleaseTest(unittest.TestCase):
         original = self.runner.answer
 
         def replace_target(argv, stdin):
-            if argv[-1] == release.REHEARSAL_MIGRATE_SCRIPT:
-                self.postgres.oids.pop(release.CONTROL_REHEARSAL_DB)
+            if release.REHEARSAL_MIGRATE_SCRIPT in argv:
+                self.postgres.oids.pop(argv[-1])
             return original(argv, stdin)
 
         self.runner.answer = replace_target
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back control_rehearsal_cleanup_failed')
-        self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
+        rehearsal = next(call for call in self.runner.calls if release.REHEARSAL_MIGRATE_SCRIPT in call)
+        self.assertIn(rehearsal[-1], self.postgres.databases)
         self.assertEqual(self.control_migrations(), [])
         self.assertFalse(any('_rehearsal_drop_' in name for name in self.postgres.databases))
 
+    def test_rehearsal_refuses_collision_with_its_generated_target(self):
+        original = self.runner.answer
+        collision = None
+
+        def occupy_selected_name(argv, stdin):
+            nonlocal collision
+            found = re.fullmatch(r"SELECT oid FROM pg_database WHERE datname = '(liwan_control_rehearsal_[a-f0-9]{32})';",
+                                 stdin.strip())
+            if found:
+                collision = found.group(1)
+                self.postgres.databases.add(collision)
+            return original(argv, stdin)
+
+        self.runner.answer = occupy_selected_name
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back control_rehearsal_target_occupied')
+        self.assertIn(collision, self.postgres.databases)
+        self.assertFalse(any('restore_control_plane.py' in word for call in self.runner.calls for word in call))
+
     def test_database_replaced_as_restore_returns_is_never_migrated_or_dropped(self):
         original = self.runner.answer
-        replacement = None
+        target, replacement = None, None
 
         def replace_on_exit(argv, stdin):
-            nonlocal replacement
+            nonlocal target, replacement
             result = original(argv, stdin)
             if any(word.endswith('restore_control_plane.py') for word in argv):
-                self.postgres.oids.pop(release.CONTROL_REHEARSAL_DB)
-                replacement = self.postgres.oid(release.CONTROL_REHEARSAL_DB)
+                target = argv[argv.index('--target-db') + 1]
+                self.postgres.oids.pop(target)
+                replacement = self.postgres.oid(target)
             return result
 
         self.runner.answer = replace_on_exit
         self.assertEqual(self.main(), release.EXIT_FAILED)
-        self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
-        self.assertEqual(self.postgres.oids[release.CONTROL_REHEARSAL_DB], replacement)
-        self.assertFalse(any(call[-1] == release.REHEARSAL_MIGRATE_SCRIPT for call in self.runner.calls))
+        self.assertIn(target, self.postgres.databases)
+        self.assertEqual(self.postgres.oids[target], replacement)
+        self.assertFalse(any(release.REHEARSAL_MIGRATE_SCRIPT in call for call in self.runner.calls))
 
     def test_database_replaced_as_cleanup_starts_is_never_dropped(self):
         original = self.runner.answer
-        replacement = None
+        target, replacement = None, None
 
         def replace_before_mutation(argv, stdin):
-            nonlocal replacement
-            target = release.CONTROL_REHEARSAL_DB
-            if ('RENAME TO' in stdin or 'DROP DATABASE' in stdin) and f'DATABASE "{target}"' in stdin:
+            nonlocal target, replacement
+            if any(word.endswith('restore_control_plane.py') for word in argv):
+                target = argv[argv.index('--target-db') + 1]
+            if 'RENAME TO' in stdin and f'DATABASE "{target}"' in stdin:
                 self.postgres.oids.pop(target)
                 replacement = self.postgres.oid(target)
             return original(argv, stdin)
 
         self.runner.answer = replace_before_mutation
         self.assertEqual(self.main(), release.EXIT_FAILED)
-        self.assertIn(release.CONTROL_REHEARSAL_DB, self.postgres.databases)
-        self.assertEqual(self.postgres.oids[release.CONTROL_REHEARSAL_DB], replacement)
+        self.assertIn(target, self.postgres.databases)
+        self.assertEqual(self.postgres.oids[target], replacement)
 
     def test_an_interrupted_capture_never_reuses_a_pin_while_ingress_kept_serving(self):
         self.interrupted('captured')

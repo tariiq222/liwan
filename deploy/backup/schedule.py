@@ -244,7 +244,7 @@ def check_freshness(config, source: str, invoke: Invoke, fail: Callable[..., Non
 class Run:
     config: ScheduleConfig
     invoke: Invoke
-    fail: Callable[..., None]
+    fail: Callable[..., bool]
     now: Callable[[], datetime]
     clock: Clock
     expired: Callable[[], bool]
@@ -282,19 +282,26 @@ class Run:
                 return None
         return None
 
-    def due_daily(self, source: str, prior: Age, instant: datetime) -> tuple[daily.Daily | None, str]:
+    def due_daily(self, source: str, prior: Age, instant: datetime, *, notify: bool = True) -> tuple[daily.Daily | None, str]:
         try:
             path = self.config.daily_path(source)
             old = daily.read(path)
             owed = daily.obligation(instant, old, prior.daily_at)
             missed = daily.missed_day(instant, old, prior.daily_at) if prior.known else None
             if missed is not None:
-                old = (replace(old, missed_day=missed) if old and old.day >= missed
-                       else daily.Daily(missed, 'failed', missed_day=missed))
+                pending = (*old.pending_missed_days, missed) if old else (missed,)
+                checkpoint = old if old and old.day >= missed else daily.Daily(missed, 'failed')
+                old = replace(checkpoint, missed_day=missed, pending_missed_days=pending)
                 daily.write(path, old)
-                self.fail(source, f'{REASON_DAILY_FAILED} ({missed.isoformat()} UTC)')
+            while notify and old and old.pending_missed_days:
+                missed, *remaining = old.pending_missed_days
+                if not self.fail(source, f'{REASON_DAILY_FAILED} ({missed.isoformat()} UTC)'):
+                    break
+                old = replace(old, pending_missed_days=tuple(remaining))
+                daily.write(path, old)
             if owed is not None:
-                owed = replace(owed, missed_day=old.missed_day if old else None)
+                if old is not None:
+                    owed = replace(owed, missed_day=old.missed_day, pending_missed_days=old.pending_missed_days)
                 if owed.state == 'owed' and owed != old:
                     daily.write(path, owed)
         except (OSError, BackupError):
@@ -440,12 +447,14 @@ def run(
     def current() -> datetime:
         return now.astimezone(timezone.utc) + timedelta(seconds=clock() - started) if now else datetime.now(timezone.utc)
 
-    def fail(target: str, reason: str, alert_arguments: list[str] | None = None) -> None:
+    def fail(target: str, reason: str, alert_arguments: list[str] | None = None) -> bool:
         nonlocal failures
         failures += 1
         sys.stderr.write(f'backup-schedule: {target}: {reason}\n')
-        if alert(alert_arguments or ['backup_failed', '--database', target, '--reason', reason]) != alerts.EXIT_OK:
+        delivered = alert(alert_arguments or ['backup_failed', '--database', target, '--reason', reason]) == alerts.EXIT_OK
+        if not delivered:
             sys.stderr.write('backup-schedule: the alert was not delivered\n')
+        return delivered
 
     try:
         active = [CONTROL_PLANE_SOURCE] if control_mode else tenants()
@@ -519,7 +528,7 @@ def run(
                 else:
                     fail(source, REASON_NOT_REACHED)
                 if locked:
-                    _, daily_status = runner.due_daily(source, age, current())
+                    _, daily_status = runner.due_daily(source, age, current(), notify=False)
                     runner.publish(source, runner.digest(source), age=Age(), outcome=OUTCOME_UNKNOWN,
                                    daily_status=daily_status, prune=OUTCOME_UNKNOWN, gap=gap)
         finally:

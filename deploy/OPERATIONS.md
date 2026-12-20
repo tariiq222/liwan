@@ -729,7 +729,7 @@ the schedule. Retirement removes it. A failed source does not prevent work on th
 
 Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
 temporary storage failure permits one retry on a later tick that day. A permanent error, unclear interrupted attempt or
-exhausted retry requires inspection. The next day's capture does not repair a missed day. Keep the state directory
+exhausted retry requires inspection. A missed UTC date is recorded separately. If delivery fails or is interrupted, a later run retries the dated notification. The next day's capture does not repair a missed day. Keep the state directory
 between invocations. The remote daily timestamp is checked so a second tick need not take a duplicate. A cleanup failure
 is reported separately. Freshness is measured after an attempt even when capture fails, within the service's time budget.
 

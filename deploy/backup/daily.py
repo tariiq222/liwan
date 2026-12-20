@@ -22,6 +22,7 @@ class Daily:
     state: str
     attempts: int = 0
     missed_day: date | None = None
+    pending_missed_days: tuple[date, ...] = ()
 
     @property
     def report_state(self) -> str:
@@ -40,7 +41,13 @@ def read(path: Path) -> Daily | None:
         require(state in STATES and type(attempts) is int and 0 <= attempts <= 2, 'invalid daily state')
         missed = date.fromisoformat(payload['missed_day']) if 'missed_day' in payload else None
         require(missed is None or missed <= day, 'invalid missed daily date')
-        return Daily(day, state, attempts, missed)
+        # An older marker recorded detection without confirming delivery.
+        pending_raw = payload.get('pending_missed_days', [missed.isoformat()] if missed is not None else [])
+        require(isinstance(pending_raw, list), 'invalid missed daily notifications')
+        pending = tuple(date.fromisoformat(value) for value in pending_raw)
+        require(tuple(sorted(set(pending))) == pending and (not pending or (missed is not None and pending[-1] <= missed)),
+                'invalid missed daily notifications')
+        return Daily(day, state, attempts, missed, pending)
     except (KeyError, TypeError, ValueError) as error:
         raise BackupError('invalid daily state') from error
 
@@ -50,6 +57,7 @@ def write(path: Path, state: Daily) -> None:
     data = {'day': state.day.isoformat(), 'state': state.state, 'attempts': state.attempts}
     if state.missed_day is not None:
         data['missed_day'] = state.missed_day.isoformat()
+        data['pending_missed_days'] = [day.isoformat() for day in state.pending_missed_days]
     atomic_json(path, data)
 
 

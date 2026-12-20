@@ -159,7 +159,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list` and every bound database, retired tenants included, with `--databases`. With two or
    more tenants the canary is resolved from it ("The canary tenant"); a missing or unknown one is refused here.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
-   control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
+   control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into a private scratch database with a fresh random name for this attempt and the candidate's own `control-migrate` is run on it (below,
    "Rehearsal of the control migration"): a migration that refuses that database, fails or waits too long stops the release here, before maintenance. The first act of the
    step, after the role check, is the backup hold ("The backup fence"): every tenant database and `liwan_control`, taken before the
    captures and kept until `opened` is written or a rollback ends. The release's own captures inherit it. A first deploy takes none.
@@ -922,13 +922,13 @@ pipeline like every other key of the config.
 
 The migration of the control database normally runs inside the maintenance window, after the stop and the snapshots, so a
 night would be spent on a database the new build turns out to refuse. Before anything stops, the release therefore restores
-the control copy it just captured into a scratch database, `liwan_control_rehearsal`, with
+the control copy it just captured into a uniquely named scratch database with
 `deploy/control-plane/restore_control_plane.py restore` (the disaster-drill tool and its verification, so there is one restore
 path), and runs `control-migrate` of the candidate's own image on that copy. `upgrade` then runs the same migration on the
 served database, which the rehearsal has already proven.
 
 - The capture receipt pins the exact control artifact across retries. An occupied rehearsal target stops the run.
-  Cleanup requires a verified restore and unchanged database identity. If the attempt stops before confirming the
+  The restore, migration and cleanup use the same unique name. Cleanup checks the database identity returned by the restore and parks the name inside a transaction before dropping the verified scratch target. If the attempt stops before confirming the
   target, investigate the retained scratch database and restrict access before resuming. A new attempt will not
   remove an unidentified copy.
 - The scratch database is created for `liwan_control_owner` and restored in that role's session (`--owner-role`), so the copy is the owner's as a

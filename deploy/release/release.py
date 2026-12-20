@@ -109,7 +109,7 @@ CONTROL_MIGRATE_SERVICE = 'control-migrate'
 ENSURE_ROLES_SCRIPT = 'deploy/control-plane/ensure-roles.sh'
 CONTROL_PRIVATE_DIR_KEY = 'LIWAN_CONTROL_PRIVATE_DIR'
 OWNER_PASSWORD_FILE, APP_PASSWORD_FILE = 'control-db-owner-password', 'control-db-app-password'
-# The scratch database a release restores the control backup into, to migrate that copy before the maintenance window.
+# Prefix for a new rehearsal database and the old fixed name we still refuse to overwrite.
 CONTROL_REHEARSAL_DB = 'liwan_control_rehearsal'
 # The migration gate refuses an empty database unless its creator declares it fresh (apps/control-plane/src/db.ts). Only a
 # host's first deploy may declare it: it has no control database yet, so an empty one is what that release must migrate.
@@ -118,9 +118,16 @@ CONTROL_ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
 # derived from it there, so the password never reaches a command line, and a URL that cannot be pointed at another database
 # refuses instead of migrating production.
 REHEARSAL_MIGRATE_SCRIPT = (
-    'set -e; rehearsal="${CONTROL_MIGRATION_DATABASE_URL%/*}/' + CONTROL_REHEARSAL_DB + '"; '
-    '[ "$rehearsal" != "$CONTROL_MIGRATION_DATABASE_URL" ] || { echo "CONTROL_MIGRATION_DATABASE_URL names no database; refusing" >&2; exit 2; }; '
-    'CONTROL_MIGRATION_DATABASE_URL="$rehearsal" exec node --import tsx src/migrate.ts')
+    'set -e; CONTROL_MIGRATION_DATABASE_URL="$(node -e \''
+    'try { '
+    'const url = new URL(process.env.CONTROL_MIGRATION_DATABASE_URL); '
+    'const target = process.argv[1]; '
+    f'if (!["postgres:", "postgresql:"].includes(url.protocol) || url.pathname !== "/{CONTROL_DB}" || '
+    f'!/^{CONTROL_REHEARSAL_DB}_[a-f0-9]{{32}}$/.test(target) || '
+    'url.searchParams.has("database") || url.searchParams.has("dbname")) throw new Error(); '
+    'url.pathname = "/" + target; process.stdout.write(url.href); '
+    '} catch { console.error("Could not address the rehearsal database"); process.exitCode = 2; }'
+    '\' "$1")"; export CONTROL_MIGRATION_DATABASE_URL; exec node --import tsx src/migrate.ts')
 SHARED_WORKER_UNIT = 'liwan-shared-worker.service'
 APP_SERVICES = ('odoo', 'web', 'ai')
 PROXY_SERVICE = 'proxy'
@@ -1041,37 +1048,41 @@ class Releaser:
         scratch_root = self.file(f'runs/{run["commit"]}/backup')
         sync_mkdir(scratch_root)
         local_store = self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT')
+        # The name is private to this attempt, including the interval between CREATE
+        # DATABASE and the restore tool's first catalog read.
+        target = f'{CONTROL_REHEARSAL_DB}_{uuid.uuid4().hex}'
         # The candidate's image, not the served one: compose takes the image tag from this file for interpolation.
         candidate = self.file(f'runs/{run["commit"]}/rehearsal.env')
         write_atomic(candidate, release_env_text(run['commit'], run['document']['release']['odooCommit']))
         migrate = self.control_compose(checkout, candidate) + [
             '--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T', '--entrypoint', 'sh', CONTROL_MIGRATE_SERVICE,
-            '-c', REHEARSAL_MIGRATE_SCRIPT]
-        self.log(f'rehearsing the control migration on the captured backup in {CONTROL_REHEARSAL_DB}')
+            '-c', REHEARSAL_MIGRATE_SCRIPT, 'sh', target]
         environment = {**self.child_env, 'PYTHONPATH': str(ROOT)}
         environment.pop(REPORT_DIR_ENV, None)
         with (tempfile.TemporaryDirectory(prefix='rehearsal-', dir=scratch_root) as temporary,
               control_exercise(self.child_env, enabled=not local_store) as attempt):
             attempt.captured_at = pin.ref.captured_at
-            restore = self.control_restore_command(CONTROL_REHEARSAL_DB, Path(temporary) / 'restore', pin)
+            restore = self.control_restore_command(target, Path(temporary) / 'restore', pin)
             if local_store:
                 restore += ['--store-root', local_store]
             created_oid = None
             try:
                 try:
-                    if self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) is not None:
+                    if (self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) is not None
+                            or self.database_oid(checkout, target, True) is not None):
                         raise ReleaseError('control_rehearsal_target_occupied', detail='inspect the existing rehearsal database')
+                    self.log('rehearsing the control migration on the captured backup')
                     _code, output = self.run_command(restore, env=environment)
                     try:
                         record = strict_json(output)
                     except BackupError:
                         raise ReleaseError('control_migration_rehearsal_failed') from None
                     if (not isinstance(record, dict) or record.get('restore_verified') is not True
-                            or record.get('target_db') != CONTROL_REHEARSAL_DB
+                            or record.get('target_db') != target
                             or not valid_database_oid(record.get('target_db_oid'))):
                         raise ReleaseError('control_migration_rehearsal_failed')
                     created_oid = record['target_db_oid']
-                    if self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) != created_oid:
+                    if self.database_oid(checkout, target, True) != created_oid:
                         raise ReleaseError('control_rehearsal_target_changed')
                     self.log_schema_versions(self.run_command(migrate)[1])
                     attempt.verified = True
@@ -1081,20 +1092,20 @@ class Releaser:
                 candidate.unlink(missing_ok=True)
                 if created_oid is not None:
                     try:
-                        self.drop_control_rehearsal(checkout, created_oid)
+                        self.drop_control_rehearsal(checkout, target, created_oid)
                     except (CommandFailed, ReleaseError):
                         attempt.verified = False
                         raise ReleaseError('control_rehearsal_cleanup_failed',
-                                           detail=f'{CONTROL_REHEARSAL_DB} cleanup was not verified; inspect it before retrying') from None
+                                           detail=f'{target} cleanup was not verified; inspect it before retrying') from None
 
-    def drop_control_rehearsal(self, checkout: Path, created_oid: int) -> None:
+    def drop_control_rehearsal(self, checkout: Path, target: str, created_oid: int) -> None:
         """Park the identified database under the release lock before dropping it."""
         parked = f'{CONTROL_REHEARSAL_DB}_drop_{uuid.uuid4().hex}'
         name = identifier(parked)
         # RENAME locks the database until commit. A mismatch aborts the transaction, so a
         # replacement keeps its original name and never reaches the final DROP (no FORCE).
         self.psql(checkout,
-                  f'BEGIN;\nALTER DATABASE {identifier(CONTROL_REHEARSAL_DB)} RENAME TO {name};\n'
+                  f'BEGIN;\nALTER DATABASE {identifier(target)} RENAME TO {name};\n'
                   f'SELECT 1 / count(*) FROM pg_database WHERE datname = {databases.literal(parked)} AND oid = {created_oid};\n'
                   f'ALTER DATABASE {name} ALLOW_CONNECTIONS false;\nCOMMIT;\nDROP DATABASE {name};\n',
                   control=True)
