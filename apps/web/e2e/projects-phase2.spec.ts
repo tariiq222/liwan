@@ -246,9 +246,9 @@ test('budget pages create, refresh, edit and return to the filtered ledger', asy
   const entry = FinanceEntrySchema.parse(await created.json())
   // Creating opens the record, and the record keeps the filtered ledger as its way back.
   await expect.poll(() => new URL(page.url()).pathname).toBe(`/projects/${project.id}/finance/${entry.id}`)
-  await expect(page.getByTestId('finance-entry-detail')).toContainText('1000.00')
+  await expect(page.getByTestId('finance-entry-detail')).toContainText('1,000.00')
   await page.reload()
-  await expect(page.getByTestId('finance-entry-detail')).toContainText('1000.00')
+  await expect(page.getByTestId('finance-entry-detail')).toContainText('1,000.00')
   await page.getByRole('link', { name: 'تعديل', exact: true }).click()
   await expect.poll(() => new URL(page.url()).pathname).toBe(`/projects/${project.id}/finance/${entry.id}/edit`)
   await expect(form.locator('#finance-title')).toHaveValue('UI-budget provision')
@@ -257,14 +257,14 @@ test('budget pages create, refresh, edit and return to the filtered ledger', asy
   await page.getByRole('button', { name: 'حفظ', exact: true }).click()
   expect((await savedResponse).status()).toBe(200)
   await expect.poll(() => new URL(page.url()).pathname).toBe(`/projects/${project.id}/finance/${entry.id}`)
-  await expect(page.getByTestId('finance-entry-detail')).toContainText('1200.00')
+  await expect(page.getByTestId('finance-entry-detail')).toContainText('1,200.00')
   await page.getByRole('link', { name: 'العودة إلى المالية', exact: true }).click()
   await expect.poll(() => new URL(page.url()).pathname).toBe(`/projects/${project.id}/finance`)
   const returned = new URL(page.url()).searchParams
   expect(returned.get('kind')).toBe('budget')
   expect(returned.get('q')).toBe('UI-budget')
   await expect(page.getByTestId('finance-entry-row')).toHaveCount(1)
-  await expect(page.getByTestId('project-finance-summary')).toContainText('1200.00')
+  await expect(page.getByTestId('project-finance-summary')).toContainText('1,200.00')
   // `reports-row` / `reports-totals` no longer exist, so the former report half of this journey is dropped: the ledger's totals are pinned by the
   // analytics contract in the first test, and the dashboard by the phone journey below.
 })
@@ -399,7 +399,7 @@ test('the ledger and the project dashboard stay usable at a phone viewport', asy
   await expect(page.getByTestId('recent-project-card')).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
   await page.goto(`/projects/${project.id}/finance`)
-  await expect(page.getByTestId('project-finance-summary')).toContainText('10000.00')
+  await expect(page.getByTestId('project-finance-summary')).toContainText('10,000.00')
   await expect(page.getByTestId('finance-entry-card')).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
   if (process.env.E2E_PHASE2_SCREENSHOTS_DIR) await page.screenshot({ path: `${process.env.E2E_PHASE2_SCREENSHOTS_DIR}/finance-mobile.png`, fullPage: true })

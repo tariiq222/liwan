@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { ProjectEvm } from '@liwan/contracts'
-import { formatEvmMoney, formatIndex, indexBadgeTone, indexBandKey, indexTone } from './evm'
+import { formatMoney } from '@/utils/projectFinance'
+import { formatIndex, indexBadgeTone, indexBandKey, indexTone } from './evm'
 
 // CPI and SPI as headline tiles (colour bands), then the amounts and the forecasts. A null figure reads "not enough data".
 const props = defineProps<{ evm: ProjectEvm }>()
 const { t, locale } = useI18n()
 const unknown = computed(() => t('projects.evm.notEnough'))
-const money = (value: number | null) => value === null || !props.evm.currency ? unknown.value : formatEvmMoney(value, props.evm.currency, locale.value)
+const money = (value: number | null) => value === null || !props.evm.currency ? unknown.value : formatMoney(value, props.evm.currency, locale.value)
 const rows = computed(() => [
   ['bac', props.evm.bac], ['pv', props.evm.pv], ['ev', props.evm.ev], ['ac', props.evm.ac], ['sv', props.evm.sv], ['cv', props.evm.cv],
   ['eac', props.evm.eac], ['etc', props.evm.etc], ['vac', props.evm.vac], ['tcpi', props.evm.tcpi],
@@ -16,7 +17,7 @@ const isIndex = (key: string) => key === 'tcpi'
 
 <template>
   <div class="space-y-(--liwan-gap-card)">
-    <div class="grid grid-cols-1 gap-(--liwan-gap-card) sm:grid-cols-2">
+    <div class="liwan-kpi-grid">
       <SharedMetricTile
         v-for="[key, icon, value] in ([['spi', 'i-lucide-calendar-clock', evm.spi], ['cpi', 'i-lucide-wallet', evm.cpi]] as const)"
         :key="key"

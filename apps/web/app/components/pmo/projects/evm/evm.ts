@@ -2,7 +2,6 @@
 import type { ProjectEvm } from '@liwan/contracts'
 import type { DashboardLineChart } from '@/utils/projectChartData'
 import type { StateTone } from '@/composables/taskState'
-import { currencyLabel, isSarCurrency } from '../../../../utils/formatCurrency'
 
 export type IndexTone = 'neutral' | 'success' | 'warning' | 'danger'
 export type EvmIndexKind = 'spi' | 'cpi'
@@ -28,22 +27,6 @@ export function formatIndex(value: number | null, unknown: string, locale = 'en'
   return value === null ? unknown : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 }
 
-/** An EVM monetary amount with thousands separators and typographic minus (`−`) for negative variances. */
-export function formatEvmMoney(
-  value: number,
-  currency: { name: string; symbol: string; decimal_places: number } | null | undefined,
-  locale: string,
-): string {
-  const places = Math.max(currency?.decimal_places ?? 2, 0)
-  const formatted = new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: places,
-    maximumFractionDigits: places,
-  }).format(Math.abs(value))
-  const signed = value < 0 ? `\u2212${formatted}` : formatted
-  const unit = currency && isSarCurrency(currency.name) ? currencyLabel(currency.name, locale) : currency?.symbol
-  return unit ? `${signed} ${unit}` : signed
-}
-
 /** Whole days since the epoch for an ISO calendar date, so the time axis is linear and free of time zones. */
 export const dayNumber = (date: string): number => Math.round(Date.parse(`${date}T00:00:00Z`) / 86_400_000)
 
@@ -59,6 +42,7 @@ export function evmLineChart(evm: ProjectEvm, labels: { pv: string; ev: string; 
     kind: 'line',
     series: { key: 'pv', label: labels.pv },
     seriesDisplay: money(evm.pv),
+    formatValue: money,
     data: points,
     markers: [
       { key: 'ev', label: labels.ev, display: money(evm.ev), x: today, y: evm.ev, tone: 'success' },

@@ -86,7 +86,7 @@ const tooltipLabel = computed(() => {
               </span>
             </div>
             <span v-if="value !== undefined && value !== null" class="text-highlighted font-medium tabular-nums">
-              {{ typeof value === 'number' ? numberFormatter.format(value) : value }}
+              <bdi dir="ltr">{{ typeof value === 'number' ? numberFormatter.format(value) : value }}</bdi>
             </span>
           </div>
         </div>

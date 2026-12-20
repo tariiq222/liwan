@@ -112,6 +112,8 @@ export type DashboardLineChart = {
   series: DashboardBarSeries
   /** The line's value as shown in the legend. */
   seriesDisplay: string
+  /** Formats the line's value (with its unit) for the tooltip. */
+  formatValue: (value: number) => string
   data: readonly { x: number; y: number }[]
   markers: readonly DashboardLineMarker[]
 }

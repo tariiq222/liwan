@@ -487,6 +487,7 @@ describe('DashboardChart donut center label and EVM line RTL', () => {
       kind: 'line',
       series: { key: 'pv', label: 'PV' },
       seriesDisplay: '100',
+      formatValue: String,
       data: [{ x: 20000, y: 10 }, { x: 20010, y: 50 }, { x: 20020, y: 100 }],
       markers: [
         { key: 'ev', label: 'EV', display: '40', x: 20010, y: 40, tone: 'success' },
@@ -510,6 +511,43 @@ describe('DashboardChart donut center label and EVM line RTL', () => {
     expect(template).toContain('rounded-none rotate-45')
   })
 
+  it('formats the line value in the tooltip with the chart value formatter, like the markers', () => {
+    const lineChart = {
+      kind: 'line',
+      series: { key: 'pv', label: 'PV' },
+      seriesDisplay: '60,000 SAR',
+      formatValue: (value: number) => `${value.toLocaleString('en-US')} SAR`,
+      data: [{ x: 20000, y: 60000 }],
+      markers: [{ key: 'ev', label: 'EV', display: '42,000 SAR', x: 20000, y: 42000, tone: 'success' }],
+    }
+    const payload = evalProduction<Record<string, unknown> | undefined>(
+      ['lineTooltip'],
+      'const line = { value: lineChart }; const dayFormatter = { value: { format: () => "day" } }; function tooltipContent(_label, payload) { return payload }',
+      'lineTooltip({ x: 20000, pv: 60000, ev: 42000 })',
+      { lineChart },
+    )
+    expect(payload).toEqual({ pv: '60,000 SAR', ev: '42,000 SAR' })
+  })
+
+  it('puts whole unique days on the X axis: one tick for a one-point curve, at most six for a long one, signed in RTL', () => {
+    const ticks = (domain: [number, number]) => evalProduction<number[]>(
+      ['MAX_X_TICKS', 'wholeDayTicks'],
+      '',
+      `wholeDayTicks(${JSON.stringify(domain)})`,
+    )
+    expect(ticks([19999.6, 20000.4])).toEqual([20000])
+    expect(ticks([-20000.4, -19999.6])).toEqual([-20000])
+    expect(ticks([20000.2, 20000.6])).toEqual([20000])
+    expect(ticks([20000, 20003])).toEqual([20000, 20001, 20002, 20003])
+    const long = ticks([20000, 20120])
+    expect(long.length).toBeLessThanOrEqual(6)
+    expect(long[0]).toBe(20000)
+    expect(new Set(long).size).toBe(long.length)
+    expect(long.every((day, index) => index === 0 || day - long[index - 1]! === long[1]! - long[0]!)).toBe(true)
+    expect(long.every(day => Number.isInteger(day) && day >= 20000 && day <= 20120)).toBe(true)
+    expect(ticks([-20120, -20000]).every(day => day <= -20000 && day >= -20120)).toBe(true)
+  })
+
   it('keeps 3 and 4 same-day markers evenly spaced within 0.45 day so rounding recovers the true date', () => {
     const baseData = [{ x: 20000, y: 10 }, { x: 20020, y: 100 }]
     for (const count of [3, 4]) {
@@ -521,7 +559,7 @@ describe('DashboardChart donut center label and EVM line RTL', () => {
         y: (index + 1) * 10,
         tone: 'success',
       }))
-      const lineChart = { kind: 'line', series: { key: 'pv', label: 'PV' }, seriesDisplay: '100', data: baseData, markers }
+      const lineChart = { kind: 'line', series: { key: 'pv', label: 'PV' }, seriesDisplay: '100', formatValue: String, data: baseData, markers }
       const rows = evalProduction<Array<{ x: number }>>(
         ['lineRows'],
         'const isRtl = { value: false }; const line = { value: lineChart }',

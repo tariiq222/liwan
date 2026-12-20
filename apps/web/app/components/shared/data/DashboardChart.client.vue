@@ -243,6 +243,16 @@ const lineXDomain = computed<[number, number]>(() => {
   const xs = lineRows.value.map(row => row.x)
   return [Math.min(...xs), Math.max(...xs)]
 })
+const MAX_X_TICKS = 6
+/** Unique whole days inside the domain, evenly stepped to at most MAX_X_TICKS, and never none (a sub-day span gets its middle day). */
+function wholeDayTicks([low, high]: [number, number]): number[] {
+  const first = Math.ceil(low)
+  const count = Math.floor(high) - first + 1
+  if (count < 1) return [Math.round((low + high) / 2)]
+  const step = Math.ceil((count - 1) / (MAX_X_TICKS - 1)) || 1
+  return Array.from({ length: Math.floor((count - 1) / step) + 1 }, (_, index) => first + index * step)
+}
+const lineXTicks = computed(() => wholeDayTicks(lineXDomain.value))
 // The plot spans zero, the highest value and, for a net refund, the lowest (negative) marker, on clean nice ticks.
 const lineYScale = computed<{ domain: [number, number]; ticks: number[] }>(() => {
   const values = lineRows.value.flatMap(row => Object.entries(row).filter(([key]) => key !== 'x').map(([, value]) => value ?? 0))
@@ -440,10 +450,10 @@ function lineTooltip(raw: unknown) {
   const payload: Record<string, unknown> = {}
   const linePoint = line.value.data.find(point => point.x === day)
   if (linePoint) {
-    payload[line.value.series.key] = linePoint.y
+    payload[line.value.series.key] = line.value.formatValue(linePoint.y)
   }
   else if (typeof datum[line.value.series.key] === 'number') {
-    payload[line.value.series.key] = datum[line.value.series.key]
+    payload[line.value.series.key] = line.value.formatValue(datum[line.value.series.key] as number)
   }
   for (const marker of line.value.markers) {
     if (marker.x === day || typeof datum[marker.key] === 'number') {
@@ -504,7 +514,7 @@ watch([mode, fontSize], () => { void nextTick(readTokens) }, { flush: 'post' })
             :stroke-width="2"
             :duration="0"
           />
-          <VisAxis type="x" :num-ticks="5" :tick-format="(day: number) => dayFormatter.format(Math.round(Math.abs(day)) * 86_400_000)" :grid-line="false" :domain-line="false" :duration="0" />
+          <VisAxis type="x" :tick-values="lineXTicks" :tick-format="(day: number) => dayFormatter.format(Math.round(Math.abs(day)) * 86_400_000)" :grid-line="false" :domain-line="false" :duration="0" />
           <VisAxis type="y" :position="axisSide" :tick-values="lineYTickValues" :tick-format="(value: number) => compactFormatter.format(value)" :grid-line="true" :domain-line="false" :tick-line="false" :duration="0" />
           <VisCrosshair :x="(row: LineRow) => row.x" :y="(row: LineRow) => row[lineKey]" :color="lineColor" :template="lineTooltip" />
           <VisTooltip :triggers="lineTooltipTriggers" />
