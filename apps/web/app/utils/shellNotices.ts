@@ -27,10 +27,12 @@ export interface NoticeSubscription {
   cancellation?: { effective_on: string } | null
   /** The tenant's open workspace-deletion request: `confirmed` runs the withdrawal window, `due` is the final hold; `deleting` has stopped access. */
   deletion?: { state: string, due_at: string | null, hold_until: string | null } | null
-  /** A receipt the sales team recorded for an open invoice waits for finance (read by the shell while the subscription is trialing, overdue or suspended). */
+  /** A receipt the sales team recorded for an open invoice waits for finance (read by the shell while the subscription is trialing, overdue or suspended, or an ended one has an agreement to pay). */
   transfer_under_review?: boolean
   /** Whether an unpaid subscription invoice is open, read by the shell with the review (billing readers only); undefined when it could not be read. */
   has_open_invoice?: boolean
+  /** The open order: an ended subscription's unpaid one is the new agreement it can come back with. */
+  pending_order?: { payment_state: string } | null
   /** The due day of the first invoice after a trial, when a rejected transfer moved it past the trial end. */
   first_invoice_due_at?: string | null
   used_period_unpaid?: boolean
@@ -109,11 +111,14 @@ function candidates(input: ShellNoticeInputs): ShellNotice[] {
   const { subscription: sub, canManage, now } = input
   const list: ShellNotice[] = []
   if (input.platformState === 'payment_suspended' && sub?.state === 'cancelled') {
-    // An ended subscription has nothing to pay: the way back is the sales team. Odoo holds one read-only state for it and for non-payment.
+    // An ended subscription owes nothing: the way back is the new agreement it was offered, else the sales team. Odoo holds one read-only state for it and for non-payment.
+    // A workspace scheduled for deletion takes no payment, so nothing is offered until the request is withdrawn.
+    const offered = sub.pending_order?.payment_state === 'awaiting_payment' && !deletionNotice(sub.deletion)
+    const review = offered && sub.transfer_under_review === true
     list.push({
       key: 'subscription_ended', severity: 'error', params: {}, dismissible: false,
-      messageKey: canManage ? 'subscription.notice.ended.manager' : 'subscription.notice.ended.member',
-      ...(canManage ? { action: REQUEST_ACCESS } : {}),
+      messageKey: review ? REVIEW_MESSAGE : `subscription.notice.ended.${offered ? 'offer.' : ''}${canManage ? 'manager' : 'member'}`,
+      ...(canManage && !review ? { action: offered ? PAY : REQUEST_ACCESS } : {}),
     })
   } else if (input.platformState === 'payment_suspended') {
     // While a recorded transfer waits for finance there is nothing to pay: the notice says so and offers no action.

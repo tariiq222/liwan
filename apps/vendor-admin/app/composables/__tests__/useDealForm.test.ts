@@ -14,7 +14,7 @@ it('stands for the terms typed, knows when they changed, and lists errors only a
   f.draft.users = ''
   expect(f.dirty.value).toBe(true); expect(f.valid()).toBe(false); expect(f.summary.value).toEqual([])
   f.attempted.value = true
-  expect(f.summary.value).toEqual([{ field: 'users', message: 'vendor.agreements.invalid.users' }])
+  expect(f.summary.value).toEqual([{ field: 'users', message: 'vendor.agreements.fields.users: vendor.agreements.invalid.users' }])
 })
 
 it('shows a refusal at its field until the deal is edited, and in the alert when no field is its own', async () => {

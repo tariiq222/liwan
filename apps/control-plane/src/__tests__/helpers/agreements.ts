@@ -90,11 +90,12 @@ export async function agreementStage(pool: Pool) {
     }
     return Object.assign(send, { account: session.accountId })
   }
-  /** The tenant's own signed call. */
-  async function tenant(tenantId: string, path: string, capabilities = ['subscription.read']) {
+  /** The tenant's own signed call; a read unless `body` is given, which is posted. */
+  async function tenant(tenantId: string, path: string, capabilities = ['subscription.read'], body?: unknown) {
     const header = Buffer.from(JSON.stringify({ actor_id: '7', kind: 'customer', tenant_id: tenantId, capabilities })).toString('base64')
-    const signed = signServiceRequest({ method: 'GET', path, body: `liwan-principal:${header}\n`, actor: 7, issuer: 'agreement-customer', key: CUSTOMER_KEY })
-    return answerOf(await fetch(origin + path, { headers: { ...signed, 'x-liwan-principal': header } }))
+    const raw = body === undefined ? '' : JSON.stringify(body), method = body === undefined ? 'GET' : 'POST'
+    const signed = signServiceRequest({ method, path, body: `liwan-principal:${header}\n${raw}`, actor: 7, issuer: 'agreement-customer', key: CUSTOMER_KEY })
+    return answerOf(await fetch(origin + path, { method, headers: { ...signed, 'x-liwan-principal': header, ...(raw ? { 'content-type': 'application/json' } : {}) }, body: raw || undefined }))
   }
 
   /** Guide prices under which `terms()` costs 60000 a month and needs no approval from 40000. */

@@ -15,6 +15,8 @@ import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
 import { withdrawAgreementOf } from './agreement-records.js'
 import { isScheduledStart, releaseScheduled } from './scheduled-agreement.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
+import { releasePeriodsOf, reopensSql } from './customer-return.js'
+import { endSubscriptionOn } from './subscription-end.js'
 
 const RETRY_MINUTES = [5, 15, 60]
 /** A first trial keeps retrying after the backoff above is used up: one retry this often, until the window below closes. */
@@ -24,7 +26,7 @@ export const FIRST_TRIAL_RETRY_WINDOW_HOURS = 72
 export const AI_BALANCE_LIMIT_EXCEEDED = 'ai_balance_limit_exceeded'
 const PERMANENT = ['stale_target', AI_BALANCE_LIMIT_EXCEEDED, 'provision_needs_intervention', 'order_not_released', ...UNRETRYABLE_ENQUEUE_REFUSALS]
 
-/** A zero-due `new` order is a first trial: the customer was promised a workspace and there is no money to refund. */
+/** A zero-due `new` order is a first trial, or the one a customer returns with: a workspace was promised and there is no money to refund. */
 const isFirstTrial = (order: Record<string, any>) => order.kind === 'new' && order.payment_state === 'not_required'
 
 const withinFirstTrialWindow = (order: Record<string, any>, now: Date) =>
@@ -144,7 +146,7 @@ const releaseBranches = (client: PoolClient, orderId: string) => client.query(`U
 /** Closes an order whose whole payment went back before anything was delivered: it buys nothing, and its period is free. The caller holds the customer, the subscription and the order. */
 export async function closeReturned(client: PoolClient, order: Record<string, any>) {
   await client.query('UPDATE orders SET cancelled=true,fulfillment_retry_at=NULL WHERE id=$1', [order.id])
-  await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
+  await releasePeriodsOf(client, order.id)
   await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [order.subscription_id, order.target_revision_id])
   await releaseBranches(client, order.id)
 }
@@ -172,7 +174,7 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         if (!await lockCustomerOf(client, candidate.subscription_id, { skip: true })) return
         const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE SKIP LOCKED', [candidate.subscription_id])).rows[0]
         if (!subscription) return
-        const order = (await client.query(`SELECT o.* FROM orders o WHERE id=$1 AND ${recoverable} AND NOT cancelled
+        const order = (await client.query(`SELECT o.*,(SELECT ${reopensSql('o', 's')} FROM subscriptions s WHERE s.id=o.subscription_id) AS reopens FROM orders o WHERE id=$1 AND ${recoverable} AND NOT cancelled
           AND fulfillment_state IN ('failed','needs_intervention') AND COALESCE(fulfillment_retry_at,created_at)<=$2 FOR UPDATE SKIP LOCKED`, [candidate.id, now])).rows[0]
         if (!order) return
         const { effect, jobId, job } = await deliveryOf(client, order.id)
@@ -182,10 +184,18 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
           return
         }
         const delivery = matchingJob(order, subscription, effect, job)
-        // Nothing is delivered to a subscription that ended: what it paid for and did not get goes back.
-        const ended = subscription.state === 'cancelled'
+        // Nothing is delivered to a subscription that ended: what it paid for and did not get goes back. A new agreement that opens it again is delivered.
+        const ended = subscription.state === 'cancelled' && !order.reopens
         const currentTarget = !ended && (subscription.target_revision_id === order.target_revision_id
           || order.kind === 'renewal' && subscription.applied_revision_id === order.target_revision_id)
+        // A return's trial opened the account at its issue, on what the earlier life ran. Never delivered in the window, it ends read-only again and the next pass closes its order.
+        // A delivery that may have written stays with the operator: its receipt would be refused once the end let go of it.
+        const nothingWritten = !jobId || Boolean(job && delivery && provenPreWrite(job, delivery))
+        if (currentTarget && nothingWritten && isFirstTrial(order) && subscription.state === 'trialing' && subscription.restarted_at && !withinFirstTrialWindow(order, now)) {
+          await endSubscriptionOn(client, subscription as Parameters<typeof endSubscriptionOn>[1], { cause: 'return_undelivered', by: 'system', actor: 'commercial-fulfillment',
+            reason: `The returning trial was not delivered within ${FIRST_TRIAL_RETRY_WINDOW_HOURS} hours`, now, metadata: { order_id: order.id } })
+          return
+        }
         // The operator repaired the quarantine: a first trial blocked on it rejoins the retries instead of waiting for a re-queue by hand.
         const repaired = currentTarget && isFirstTrial(order) && order.fulfillment_failure_code === PROVISION_STUCK && withinFirstTrialWindow(order, now)
           && (await client.query(`SELECT 1 FROM shared_onboardings o LEFT JOIN shared_jobs j ON j.id=o.job_id
@@ -199,8 +209,8 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
             payload: { order_id: order.id, subscription_id: subscription.id, target_revision_id: order.target_revision_id } })
           return
         }
-        if (isFirstTrial(order)) {
-          // A first trial has no money to refund and nothing to release: once the retry window closes or the code is permanent it stays failed, in the
+        if (isFirstTrial(order) && !ended) {
+          // A first trial, like any deal that owes nothing, has no money to refund and nothing to release: once the retry window closes or the code is permanent it stays failed, in the
           // vendor attention list as a stalled activation, instead of being cancelled out of sight.
           await deferRecovery(client, order.id, now)
           return
@@ -236,7 +246,7 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
             payload: { attempt_id: order.paid_attempt_id, automatic: true } })
         }
         // The renewal period this order was to buy is not bought: free it so the next run invoices it again.
-        await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1", [order.id])
+        await releasePeriodsOf(client, order.id)
         await client.query("UPDATE orders SET fulfillment_state='failed',cancelled=true,fulfillment_retry_at=NULL WHERE id=$1", [order.id])
         await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [subscription.id, order.target_revision_id])
         await withdrawAgreementOf(client, order.target_revision_id, { actor: 'commercial-fulfillment', reason: 'vendor_decision' })

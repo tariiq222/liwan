@@ -19,7 +19,7 @@ import { billingSettings } from './billing-settings.js'
 import { invoiceDueSql, invoiceGraceSql, invoiceOverdueSql, invoiceStopsSql, replacesHeldSql, transferRejectedSql } from './invoice-due.js'
 import { lockCustomerOf } from './form-payments.js'
 import { topupInvoiceSql } from './topup-order.js'
-import { collectsFirstPeriodSql, FIRST_INVOICE_DAYS, LATE_FIRST_INVOICE_DAYS, neverPaidTrialSql } from './first-period.js'
+import { collectsFirstPeriodSql, FIRST_INVOICE_DAYS, inThisLifeSql, LATE_FIRST_INVOICE_DAYS, neverPaidTrialSql } from './first-period.js'
 
 const date = (v: any): string => dateOnly(v)
 
@@ -126,7 +126,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
   // `has_renewal`: the period already has its renewal (an unpaid invoice may be waiting); nothing is left to generate for it.
   // `owes`: what its next invoice asks for is not nothing; a trial's first one includes the setup fee. A renewal that owes nothing needs no return origin and is never billing-blocked.
   const candidates = (await pool.query(`SELECT c.* FROM (SELECT s.id,s.customer_id,${inTrialSql('s')} AS in_trial,EXISTS (SELECT 1 FROM renewals r WHERE r.subscription_id=s.id
-      AND (${inTrialSql('s')} OR r.period_start=s.renewal_at) AND r.kind='renewal' AND r.status<>'superseded') AS has_renewal,CASE WHEN ${inTrialSql('s')} THEN ${firstPeriodOwesSql('sr')} ELSE (sr.snapshot->'recurring_minor')::bigint>0 END AS owes
+      AND (${inTrialSql('s')} OR r.period_start=s.renewal_at) AND r.kind='renewal' AND r.status<>'superseded' AND ${inThisLifeSql('r.created_at', 's')}) AS has_renewal,CASE WHEN ${inTrialSql('s')} THEN ${firstPeriodOwesSql('sr')} ELSE (sr.snapshot->'recurring_minor')::bigint>0 END AS owes
     FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
     WHERE ${renewalDueSql('s')} AND ($3::uuid IS NULL OR s.id=$3)
     AND s.cancel_requested_at IS NULL AND NOT ${deletionClockRunningSql('s.customer_id')}) c ORDER BY c.id`, [today, now, subscription_id ?? null])).rows
@@ -162,7 +162,7 @@ export async function generateRenewals(pool: Pool, { now = new Date(), returnOri
       let sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [candidate.id])).rows[0]
       if ((await client.query(`SELECT ${deletionClockRunningSql('$1')} AS running`, [sub.customer_id])).rows[0].running) return null
       const { due, in_trial, has_first } = (await client.query(`SELECT ${renewalDueSql('s')} AS due,${inTrialSql('s')} AS in_trial,
-        EXISTS (SELECT 1 FROM renewals r WHERE r.subscription_id=s.id AND r.status<>'superseded') AS has_first FROM subscriptions s WHERE s.id=$3`, [today, now, sub.id])).rows[0]
+        EXISTS (SELECT 1 FROM renewals r WHERE r.subscription_id=s.id AND r.status<>'superseded' AND ${inThisLifeSql('r.created_at', 's')}) AS has_first FROM subscriptions s WHERE s.id=$3`, [today, now, sub.id])).rows[0]
       if (!due || (in_trial && has_first) || sub.cancel_requested_at || !sub.applied_revision_id) return null
       if (sub.target_revision_id) {
         if (!await clearUnpaidChange(client, sub, now)) {

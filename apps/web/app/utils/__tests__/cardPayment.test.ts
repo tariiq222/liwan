@@ -140,6 +140,7 @@ describe('refusals and the session clock', () => {
     expect(payRefusal(refusal('payment_in_progress'))).toBe('in_progress')
     expect(payRefusal(refusal('payment_not_awaiting'))).toBe('not_awaiting')
     expect(payRefusal(refusal('transfer_review_pending'))).toBe('under_review')
+    expect(payRefusal(refusal('deletion_pending'))).toBe('deletion_pending')
     expect(payRefusal(refusal('card_form_unavailable'))).toBe('form_unavailable')
     expect(payRefusal(refusal('auto_renew_not_allowed'))).toBe('auto_renew_not_allowed')
     expect(payRefusal({ statusCode: 403, data: {} })).toBe('forbidden')

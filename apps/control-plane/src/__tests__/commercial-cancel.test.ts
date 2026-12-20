@@ -17,6 +17,7 @@ import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { transaction } from '../db.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { queueScheduledBillingNotices } from '../commercial/billing-notices.js'
+import { orderBranchChange } from '../commercial/covered-orders.js'
 import { cancelAtPeriodEnd, cancelNow, processCancellations, resumeCancelled } from '../commercial/cancellation.js'
 import { endSubscriptionOn } from '../commercial/subscription-end.js'
 import * as cancellationRules from '../commercial/cancellation-rules.js'
@@ -157,10 +158,10 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     expect(await getSubscription(pool, f.customer)).toMatchObject({ state: 'cancelled', cancellation: null, cancellable: false })
     expect(await audits(f.subscription, 'subscription.cancellation_effective')).toMatchObject([{ metadata: { cause: 'period_end', by: 'customer', previous_state: 'active' } }])
     expect((await outbox(f.subscription, 'cancellation.notice')).map(r => r.payload)).toContainEqual({ type: 'ended', cause: 'period_end', subscription_id: f.subscription, effective_on: f.renewalOn })
-    // Ended is ended: it cannot be resumed, cancelled again, changed or renewed, and the next pass does nothing.
+    // Ended is ended: it cannot be resumed, cancelled again, changed by the tenant or renewed, and the next pass does nothing.
     await expect(resumeCancelled(pool, customerAsks(f))).rejects.toMatchObject({ code: 'cancel_already_effective' })
     await expect(cancelAtPeriodEnd(pool, customerAsks(f))).rejects.toMatchObject({ code: 'subscription_cancelled', status: 409 })
-    await expect(changeOrder(f, at(f.renewalOn))).rejects.toMatchObject({ status: 409 })
+    await expect(orderBranchChange(pool, { ...f.principal, capabilities: ['subscription.manage', 'branches.manage'] }, { expected_subscription_revision: after.revision, idempotency_key: randomUUID(), add: [{ name: 'Second' }] })).rejects.toMatchObject({ code: 'subscription_cancelled', status: 409 })
     await generateRenewals(pool, { now: at(f.renewalOn), returnOrigin: origin, subscription_id: f.subscription })
     await endDue(f, at(f.renewalOn))
     expect((await row(f.subscription)).revision).toBe(after.revision)

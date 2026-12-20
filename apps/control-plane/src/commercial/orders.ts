@@ -155,6 +155,13 @@ export async function clearUnpaidOrder(client: PoolClient, orderId: string, now:
   return true
 }
 
+/** A card payment arrived for a return whose workspace its customer is deleting: the order ends unpaid and the payment goes back by itself. The caller holds the customer, the subscription and the order. */
+export async function closeReturnForDeletion(client: PoolClient, orderId: string, now: Date): Promise<Record<string, any>> {
+  const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [orderId])).rows[0]
+  await settleCancellation(client, order, { actor: 'system:billing', decision: 'customer_decision', now }, 'Paid while the workspace is being deleted', true)
+  return (await client.query('SELECT * FROM orders WHERE id=$1', [orderId])).rows[0]
+}
+
 /**
  * Three steps, so a provider call never holds a database transaction open:
  * 1. reserve: lock, check, and park every live attempt as `unknown` (an order with none cancels right here);
@@ -253,13 +260,15 @@ export type OrderRequest = {
   target(context: OrderContext): Promise<AppliedConfiguration>
   /** The agreement the delivered configuration runs on: the applied one, unless the order sells a new one. */
   agreement_id: string
+  /** Whether it opens a cancelled subscription again (`customer-return.ts`): an order with the terms of a first one. Only the issue of an agreement asks for it. */
+  returning?: boolean
 }
 
-/** Refuses an order the state of the account does not take, before anything about the order itself is judged. */
-export function assertOrderable(subscription: Record<string, any>, now: Date) {
+/** Refuses an order the state of the account does not take, before anything about the order itself is judged. `returning` is the new agreement of a cancelled customer. */
+export function assertOrderable(subscription: Record<string, any>, now: Date, returning = false) {
   if (subscription.manual_suspension) throw new CommercialHttpError('subscription_suspended', 409)
   // A stopped account buys nothing new: an unpaid one settles its invoice first, and a cancelled one has no period to change.
-  if (['suspended', 'cancelled'].includes(subscription.state)) throw new CommercialHttpError(`subscription_${subscription.state}`, 409)
+  if (['suspended', 'cancelled'].includes(subscription.state) && !(returning && subscription.state === 'cancelled')) throw new CommercialHttpError(`subscription_${subscription.state}`, 409)
   // A cancelled subscription takes no paid change: it would be prorated for a period the customer is leaving and dropped, unrefunded, at the
   // period end. Refusing keeps the customer from paying for something that ends; resuming the subscription reopens changes.
   if (subscription.cancel_requested_at) throw new CommercialHttpError('subscription_cancelling', 409)
@@ -268,7 +277,7 @@ export function assertOrderable(subscription: Record<string, any>, now: Date) {
 
 /** Places one order and its invoice inside the caller's transaction. A trial's order takes this path too, so both build one snapshot shape. */
 export async function acceptOrderOn(client: PoolClient, input: OrderInput, digest: string, request: OrderRequest, principal: Principal, now: Date) {
-  const { charge, branches } = request
+  const { charge, branches, returning } = request
   // Lock the existing customer first: it serializes first-subscription creation too.
   const customerResult = await client.query('SELECT * FROM customers WHERE id=$1 FOR UPDATE', [charge.customer_id])
   if (!customerResult.rowCount) throw new CommercialHttpError('not_found', 404)
@@ -289,7 +298,7 @@ export async function acceptOrderOn(client: PoolClient, input: OrderInput, diges
     if (charge.subscription_id || input.expected_subscription_revision !== 0) throw new CommercialHttpError('revision_conflict', 409)
     subscription = (await client.query('INSERT INTO subscriptions(id,customer_id,tenant_id) VALUES($1,$2,$3) RETURNING *', [randomUUID(), customer.id, customer.tenant_id])).rows[0]
   }
-  assertOrderable(subscription, now)
+  assertOrderable(subscription, now, returning)
   if (subscription.revision !== input.expected_subscription_revision || charge.expected_subscription_revision !== subscription.revision || (charge.subscription_id && charge.subscription_id !== subscription.id)) throw new CommercialHttpError('revision_conflict', 409)
   const previous = subscription.applied_revision_id ? (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0]?.snapshot : null
   const topup = Boolean(previous) && await request.topsUpOnly(previous)
@@ -302,7 +311,7 @@ export async function acceptOrderOn(client: PoolClient, input: OrderInput, diges
   const pending = await client.query(`SELECT 1 FROM orders WHERE subscription_id=$1 AND NOT cancelled AND fulfillment_state<>'applied' AND idempotency_key NOT LIKE $2
     AND NOT ($3 AND kind='renewal' AND payment_state='awaiting_payment') LIMIT 1`, [subscription.id, `${CATALOG_FOLLOW_KEY_PREFIX}%`, topup])
   if (subscription.target_revision_id || pending.rowCount) throw new CommercialHttpError('subscription_change_pending', 409)
-  const kind = topup ? 'ai_topup' : branches ? (branches.adds.length ? 'branch_add' : branches.restore.length ? 'branch_restore' : 'branch_archive') : charge.subscription_id && subscription.applied_revision_id ? 'change' : 'new'
+  const kind = topup ? 'ai_topup' : branches ? (branches.adds.length ? 'branch_add' : branches.restore.length ? 'branch_restore' : 'branch_archive') : charge.subscription_id && subscription.applied_revision_id && !returning ? 'change' : 'new'
   const target = await request.target({ kind, subscription, applied: previous })
   const revisionId = topup ? subscription.applied_revision_id as string : randomUUID()
   if (previous) await assertDowngradeFitsUsage(client, {

@@ -83,16 +83,20 @@ const { data: tenant, error: tenantError, pending: tenantPending, refresh: refre
 const { data: recentOperations, error: recentError, refresh: refreshRecent } = await useTenantRecentOperations(tenantId)
 const workspaceUnreadable = computed(() => hasWorkspace.value && Boolean(tenantError.value || recentError.value || progress.error))
 const UNKNOWN_WORKSPACE_BADGE: StatusBadgeEntry = { tone: 'neutral', labelKey: 'vendor.customers.workspaceUnknown' }
+const READ_ONLY_WORKSPACE_BADGE: StatusBadgeEntry = { tone: 'warning', labelKey: 'vendor.customers.workspaceReadOnly' }
 const workspaceStatus = computed(() => progress.provisioning?.status ?? tenant.value?.status)
 const workspaceBadge = computed(() => {
   if (!hasWorkspace.value) return null
+  // A workspace whose subscription stopped or ended is read-only with export, whatever its registry says: the status sync closes it.
+  if (workspaceStatus.value === 'active' && view.value && (['suspended', 'cancelled'].includes(view.value.state) || view.value.vendor_suspended)) return READ_ONLY_WORKSPACE_BADGE
   if (workspaceStatus.value) return operationStatusBadge(workspaceStatus.value)
   return workspaceUnreadable.value ? UNKNOWN_WORKSPACE_BADGE : operationStatusBadge('registered')
 })
 const retryWorkspaceState = () => Promise.all([refreshTenant(), refreshRecent(), progress.refreshNow()])
 const operationFailed = computed(() => Boolean(recentOperations.value?.some(op => op.status === 'failed' || op.status === 'needs_intervention')))
 // One agreement is in progress at a time, and an order being paid or delivered comes first. A first deal creates the workspace, which needs the tenants grant.
-const canStartDeal = computed(() => canDeal.value && Boolean(extra.value?.agreements.value) && !openDeal.value && !view.value?.pending_order && !workspaceRetiring.value && view.value?.state !== 'cancelled' && (hasWorkspace.value || can('vendor.tenants.manage')))
+// A cancelled customer comes back with a new deal on the same workspace, unless it asked to delete it.
+const canStartDeal = computed(() => canDeal.value && Boolean(extra.value?.agreements.value) && !openDeal.value && !view.value?.pending_order && !workspaceRetiring.value && !(view.value?.state === 'cancelled' && view.value.deletion) && (hasWorkspace.value || can('vendor.tenants.manage')))
 // A transfer sales recorded for this order's invoice waits for finance: the order can be neither cancelled nor paid by link meanwhile (the control plane refuses both with 409 transfer_review_pending).
 const orderUnderReview = computed(() => {
   const orderId = view.value?.pending_order?.id
@@ -170,7 +174,7 @@ const suspensionAction = ref<'suspend' | 'resume' | null>(null)
 const suspensionReason = ref('')
 const suspensionBusy = ref(false)
 const suspensionFailure = ref<string | undefined>()
-const canSuspend = computed(() => can('vendor.subscriptions.manage') && !error.value && Boolean(view.value) && view.value?.state !== 'pending' && !view.value?.vendor_suspended)
+const canSuspend = computed(() => can('vendor.subscriptions.manage') && !error.value && Boolean(view.value) && !['pending', 'cancelled'].includes(view.value?.state ?? '') && !view.value?.vendor_suspended)
 const canResume = computed(() => can('vendor.subscriptions.manage') && !error.value && view.value?.vendor_suspended === true)
 // Ending now needs an applied subscription that has not ended; a workspace being deleted takes no vendor action.
 const canCancelNow = computed(() => can('vendor.subscriptions.manage') && !error.value && !workspaceRetiring.value && Boolean(view.value?.applied) && view.value?.state !== 'cancelled')

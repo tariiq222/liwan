@@ -1,6 +1,6 @@
 import type { CatalogRelease } from '@liwan/commercial-contracts'
 import type { ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
-import { dealRefusal, draftTerms, type ChangeBase, type DealDraft, type DealFormField, type DealRefusal } from '../utils/vendorAgreements'
+import { dealRefusal, draftTerms, FIELD_LABEL, type ChangeBase, type DealDraft, type DealFormField, type DealRefusal } from '../utils/vendorAgreements'
 
 /**
  * The state every deal form shares (a new customer, an existing one, an open draft): the typed draft, the terms it stands for, and every message at its
@@ -26,7 +26,8 @@ export function useDealForm(input: { initial: DealDraft; release: () => CatalogR
     if (refusedField.value) found[refusedField.value] ??= refusalText.value
     return found
   })
-  const summary = computed<ErrorSummaryItem[]>(() => (attempted.value ? Object.entries(errors.value).map(([field, message]) => ({ field, message })) : []))
+  // The list names each field, as its message stands away from it.
+  const summary = computed<ErrorSummaryItem[]>(() => (attempted.value ? Object.entries(errors.value).map(([field, message]) => ({ field, message: `${t(FIELD_LABEL[field as DealFormField])}: ${message}` })) : []))
   const dirty = computed(() => JSON.stringify(draft) !== saved.value)
   // An answer about a field is about the value it was sent with: it goes as soon as the deal is edited. A conflict stays until the newer version is loaded.
   watch(draft, () => { if (refusal.value && !refusal.value.movedOn) refusal.value = null })
@@ -35,7 +36,8 @@ export function useDealForm(input: { initial: DealDraft; release: () => CatalogR
     terms: computed(() => result.value.terms),
     alert: computed(() => (refusal.value && !refusedField.value ? refusalText.value : null)),
     valid: () => Object.keys(errors.value).length === 0 && result.value.terms !== null,
-    refuse: (cause: unknown) => { refusal.value = dealRefusal(cause) },
+    /** A refused request shows at its field and in the list at once, whichever button sent it. */
+    refuse: (cause: unknown) => { refusal.value = dealRefusal(cause); attempted.value = true },
     /** The stored deal the form is compared with; with `replace` the fields take its values too. */
     rebase: (stored: DealDraft, replace: boolean) => { saved.value = JSON.stringify(stored); if (replace) { Object.assign(draft, structuredClone(stored)); attempted.value = false } refusal.value = null },
   }

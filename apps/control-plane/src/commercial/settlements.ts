@@ -5,6 +5,8 @@ import { z } from 'zod'
 import { transaction } from '../db.js'
 import { daysBetween, riyadhDate, type RefundCreditNoteRequest } from '@liwan/commercial-contracts'
 import { audit, type CommercialActor } from './audit.js'
+import { orderLifeSql, sameOrderLifeSql } from './customer-return.js'
+import { inThisLifeSql } from './first-period.js'
 import { CommercialHttpError } from './http-error.js'
 import { adjustmentView } from './invoices.js'
 import { isDirectPayment, PaymentError, type PaymentAdapter, type ProviderEvent } from './payment-adapter.js'
@@ -18,7 +20,7 @@ import { endSubscriptionOn, recordEnding } from './subscription-end.js'
 import { notOnlyAiTopupSql } from './analytics-model.js'
 
 /** The `payment_attempts.provider` of money received by bank transfer: there is no provider payment to refund. */
-const BANK_TRANSFER_PROVIDER = 'bank_transfer'
+export const BANK_TRANSFER_PROVIDER = 'bank_transfer'
 /** Refunds the provider cannot do for this payment: retrying changes nothing, so the row goes to the operator at once. */
 const NON_RETRYABLE_REFUND = ['provider_refund_unavailable', 'provider_refund_payment_mismatch', 'refund_note_unavailable']
 /** Tries of one automatic provider refund (1, 2, 4, 8, 16 minute backoff between them) before the operator takes over. */
@@ -438,8 +440,8 @@ export async function recordRefundIn(client: PoolClient, { adjustment_id, actor,
   if (CUSTOMER_REFUND_CAUSES.includes(updated.cause) && (await refundedPurchases(client, [note.invoice_id], ['refunded'])).has(note.invoice_id)) {
     const subscription = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [invoice.subscription_id])).rows[0]
     const ending = { cause: 'refund', by: 'vendor', actor: actorLabel(actor), reason: request.reason, metadata: { invoice_id: note.invoice_id, adjustment_id: note.id } } as const
-    // One that was over already has nothing left to end; the figures still need to know that its purchase was returned.
-    if (subscription.state === 'cancelled') await recordEnding(client, subscription, ending, [])
+    // One that was over already, whether or not the customer returned since, has nothing left to end; the figures still need to know that its purchase was returned.
+    if (subscription.state === 'cancelled' || !await ofThisLife(client, note.invoice_id)) await recordEnding(client, { ...subscription, state: 'cancelled' }, ending, [])
     else await endSubscriptionOn(client, subscription, { ...ending, now: new Date() })
   }
   return adjustmentView(updated)
@@ -489,22 +491,25 @@ const CUSTOMER_REFUND_CAUSES: string[] = ['vendor_refund', 'provider_refund'] sa
 /** The invoices whose refund ends a subscription that is still running: the vendor console's warning before recording one, with the pending notes counted as recorded. */
 export async function refundEndingInvoices(client: Pick<Pool, 'query'>, invoiceIds: string[]): Promise<Set<string>> {
   const purchases = [...await refundedPurchases(client, invoiceIds, ['refunded', 'pending'])]
-  return new Set((await client.query("SELECT i.id FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE i.id=ANY($1::uuid[]) AND s.state<>'cancelled'", [purchases])).rows.map(row => row.id as string))
+  return new Set((await client.query(`SELECT i.id FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id JOIN orders o ON o.id=i.order_id WHERE i.id=ANY($1::uuid[]) AND s.state<>'cancelled' AND ${inThisLifeSql('o.created_at', 's')}`, [purchases])).rows.map(row => row.id as string))
 }
+
+const ofThisLife = async (client: Pick<Pool, 'query'>, invoiceId: string): Promise<boolean> =>
+  (await client.query(`SELECT 1 FROM invoices i JOIN orders o ON o.id=i.order_id JOIN subscriptions s ON s.id=o.subscription_id WHERE i.id=$1 AND ${inThisLifeSql('o.created_at', 's')}`, [invoiceId])).rowCount === 1
 
 /**
  * The invoices whose refund returns a subscription's whole purchase, counting the notes in the states `counted`. All must hold: the customer-refund notes cover the whole invoice; it bought something other
  * than an AI top-up or tax; its order was delivered and not cancelled; it is the customer's first payment (the window
- * is never judged again here); the subscription is past its trial (`active`, `past_due`, `suspended` or `cancelled`); and no other
- * initial or renewal invoice of the subscription is paid and unrefunded, since that payment bought the configuration for
+ * is never judged again here); the subscription is past its trial (`active`, `past_due`, `suspended` or `cancelled`), or that life is over; and no other
+ * initial or renewal invoice of the same life of the subscription is paid and unrefunded, since that payment bought the configuration for
  * its period. A partial provider refund, or the refund of a later payment, stays with the vendor's manual review.
  */
 async function refundedPurchases(client: Pick<Pool, 'query'>, invoiceIds: string[], counted: ('refunded' | 'pending')[]): Promise<Set<string>> {
   if (!invoiceIds.length) return new Set()
   const rows = (await client.query(`SELECT i.id FROM invoices i JOIN orders o ON o.id=i.order_id JOIN subscriptions s ON s.id=i.subscription_id
-    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND s.state IN ('active','past_due','suspended','cancelled')
+    WHERE i.id=ANY($1::uuid[]) AND o.fulfillment_state='applied' AND NOT o.cancelled AND (s.state IN ('active','past_due','suspended','cancelled') OR NOT ${inThisLifeSql('o.created_at', 's')})
       AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id=i.id AND l.kind NOT IN ('ai_topup','tax') AND l.amount_minor>0)
-      AND NOT EXISTS (SELECT 1 FROM invoices paid WHERE paid.subscription_id=i.subscription_id AND paid.id<>i.id
+      AND NOT EXISTS (SELECT 1 FROM invoices paid JOIN orders po ON po.id=paid.order_id WHERE paid.subscription_id=i.subscription_id AND paid.id<>i.id AND ${sameOrderLifeSql('po', 'o', 's.id')}
         AND paid.kind IN ('initial','renewal') AND paid.status IN ('paid','credit_pending') AND paid.total_minor>${creditedMinorSql('paid.id')})
       AND (SELECT COALESCE(sum(ia.amount_minor),0) FROM invoice_adjustments ia WHERE ia.invoice_id=i.id AND ia.kind='credit_note'
         AND ia.cause=ANY($2::text[]) AND ia.status=ANY($3::text[])) >= i.total_minor`, [invoiceIds, CUSTOMER_REFUND_CAUSES, counted])).rows
@@ -616,8 +621,8 @@ async function payingAttempt(client: Pick<Pool, 'query'>, invoiceId: string) {
 }
 
 /**
- * Whether refunding one invoice is allowed: its payment must be the customer's first, and that first payment must
- * still be inside the window. A renewal, a later invoice or a second payment is never refundable. An AI top-up alone is not
+ * Whether refunding one invoice is allowed: its payment must be the customer's first, of the life it belongs to when the customer was cancelled and
+ * returned, and that first payment must still be inside the window. A renewal, a later invoice or a second payment is never refundable. An AI top-up alone is not
  * the first payment of the subscription: it has its own refund.
  */
 export async function refundEligibility(client: Pick<Pool, 'query'>, customerId: string, invoiceId: string, requestedOn?: string): Promise<Refundability> {
@@ -629,9 +634,11 @@ export async function refundEligibility(client: Pick<Pool, 'query'>, customerId:
   // provider charge on an already-paid order, is succeeded money that bought nothing, so it must never displace the
   // payment the customer made. Without this a duplicate carrying an earlier value date would become "the first payment"
   // and the real one would stop being refundable.
-  const first = (await client.query(`SELECT a.id FROM payment_attempts a JOIN orders o ON o.id=a.order_id
+  const first = (await client.query(`SELECT a.id FROM payment_attempts a JOIN orders o ON o.id=a.order_id JOIN subscriptions s ON s.id=o.subscription_id
+      JOIN invoices asked ON asked.id=$2 JOIN orders ao ON ao.id=asked.order_id
     WHERE o.customer_id=$1 AND a.status='succeeded' AND o.paid_attempt_id=a.id AND ${notOnlyAiTopupSql('a.invoice_id')}
-    ORDER BY a.succeeded_at NULLS LAST,a.id LIMIT 1`, [customerId])).rows[0]
+      AND ${sameOrderLifeSql('o', 'ao', 's.id')}
+    ORDER BY a.succeeded_at NULLS LAST,a.id LIMIT 1`, [customerId, invoiceId])).rows[0]
   if (!first || first.id !== paying.id) return { refundable: false, first_payment: false, until: null, window_days: days }
   if (!paying.succeeded_at) return { refundable: false, first_payment: false, until: null, window_days: days }
   const window = refundWindow(new Date(paying.succeeded_at), days, requestedOn)
@@ -653,7 +660,7 @@ export async function refundEligibilityForInvoices(client: Pick<Pool, 'query'>, 
   const { refund_window_days: days } = await billingSettings(client)
   const rows = (await client.query(`
     WITH paid AS (
-      SELECT i.id AS invoice_id, i.customer_id, a.succeeded_at, a.id AS attempt_id,
+      SELECT i.id AS invoice_id, i.customer_id, ${orderLifeSql('o', 'o.subscription_id')} AS life, a.succeeded_at, a.id AS attempt_id,
              row_number() OVER (PARTITION BY i.id ORDER BY a.succeeded_at, a.id) AS rn
       FROM invoices i JOIN payment_attempts a ON a.invoice_id = i.id AND a.status = 'succeeded'
       JOIN orders o ON o.id = a.order_id AND o.paid_attempt_id = a.id
@@ -661,13 +668,13 @@ export async function refundEligibilityForInvoices(client: Pick<Pool, 'query'>, 
     ), asked AS (
       SELECT DISTINCT customer_id FROM paid
     ), firsts AS (
-      SELECT DISTINCT ON (o.customer_id) o.customer_id, a.id AS attempt_id
-      FROM payment_attempts a JOIN orders o ON o.id = a.order_id
+      SELECT DISTINCT ON (o.customer_id, life.id) o.customer_id, life.id AS life, a.id AS attempt_id
+      FROM payment_attempts a JOIN orders o ON o.id = a.order_id CROSS JOIN LATERAL (SELECT ${orderLifeSql('o', 'o.subscription_id')} AS id) life
       WHERE a.status = 'succeeded' AND o.paid_attempt_id = a.id AND o.customer_id IN (SELECT customer_id FROM asked) AND ${notOnlyAiTopupSql('a.invoice_id')}
-      ORDER BY o.customer_id, a.succeeded_at, a.id
+      ORDER BY o.customer_id, life.id, a.succeeded_at, a.id
     )
     SELECT p.invoice_id, p.customer_id, p.succeeded_at, (f.attempt_id = p.attempt_id) AS is_first
-    FROM paid p LEFT JOIN firsts f ON f.customer_id = p.customer_id
+    FROM paid p LEFT JOIN firsts f ON f.customer_id = p.customer_id AND f.life IS NOT DISTINCT FROM p.life
     WHERE p.rn = 1`, [invoiceIds])).rows
   for (const row of rows) {
     if (!row.succeeded_at) continue // never a 1970 window

@@ -17,14 +17,14 @@ export type AgreementRecord = {
   /** Who sent the draft back to sales, when and why. */
   returned: { by: { id: number; display_name: string }; at: Date; reason: string } | null
   /** The order an issued agreement waits on; null while it waits for the renewal day, and once it was delivered. */
-  order: { id: string; payment_state: string; fulfillment_state: string; subscription_id: string } | null
+  order: { id: string; payment_state: string; fulfillment_state: string; subscription_id: string; kind: string } | null
   terms: AgreementTerms
 }
 
 const account = (alias: string) => `CASE WHEN ${alias}.id IS NOT NULL THEN jsonb_build_object('id',${alias}.id,'display_name',${alias}.display_name) END`
 const RECORD_SQL = `SELECT a.*,a.end_date::text AS end_on,${account('seller')} AS seller,${account('approver')} AS approver,${account('returner')} AS returner,
     ARRAY(SELECT app_id FROM agreement_applications p WHERE p.agreement_id=a.id ORDER BY app_id) AS apps,
-    CASE WHEN a.status='issued' THEN (SELECT jsonb_build_object('id',o.id,'payment_state',o.payment_state,'fulfillment_state',o.fulfillment_state,'subscription_id',o.subscription_id)
+    CASE WHEN a.status='issued' THEN (SELECT jsonb_build_object('id',o.id,'payment_state',o.payment_state,'fulfillment_state',o.fulfillment_state,'subscription_id',o.subscription_id,'kind',o.kind)
       FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE r.agreement_id=a.id AND NOT o.cancelled ORDER BY o.created_at DESC LIMIT 1) END AS live_order
   FROM agreements a LEFT JOIN vendor_accounts seller ON seller.id=a.seller_account_id LEFT JOIN vendor_accounts approver ON approver.id=a.approver_account_id
     LEFT JOIN vendor_accounts returner ON returner.id=a.returned_by_account_id`

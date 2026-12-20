@@ -50,3 +50,13 @@ describe('SubscriptionSummary state and vendor suspension', () => {
     }
   })
 })
+
+describe('SubscriptionSummary of an ended subscription', () => {
+  it('says the day it ended, not a period or a renewal', async () => {
+    const ended = await sfc.html({ subscription: { ...view(null), state: 'cancelled', renewal_at: '2027-04-01', current_period: { start: '2027-03-01', end: '2027-04-01' }, ended_on: '2027-03-10' } })
+    expect(ended).toContain('vendor.customers.sub.endedOn')
+    expect(ended).not.toContain('vendor.customers.sub.period'); expect(ended).not.toContain('vendor.customers.renewal')
+    const running = await sfc.html({ subscription: view(null) })
+    expect(running).not.toContain('vendor.customers.sub.endedOn'); expect(running).toContain('vendor.customers.renewal')
+  })
+})

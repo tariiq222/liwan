@@ -115,6 +115,25 @@ test('a transfer under review is the vendor\'s turn: no payment, the invoice to 
   await expect(page.getByTestId('agreement-flow-invoice')).toHaveAttribute('href', /\/subscription\/invoices\/inv-1$/)
 })
 
+test('an ended subscription says what it is offered and how to pay, and stays read-only with export', async ({ page }) => {
+  const ended = { ...subscription, state: 'cancelled', renewal_at: null, cancellable: false }
+  const notice = page.locator('[data-slot="standing-notice"]')
+  // One amount everywhere: the agreement asks 345.00 a month and its first invoice is that.
+  await reopenSubscription(page, { active: null, pending: waiting({ recurring_minor: OPEN.minor, flow: customerAgreementFlow({ ...FLOWS.pay, amount: OPEN }) }) }, ended)
+  await expect(notice).toHaveAttribute('data-kind', 'ended')
+  await expect(notice).toContainText('اتفاقك الجديد جاهز'); await expect(notice).toContainText('345.00'); await expect(notice).toContainText('للقراءة فقط، وبياناتك محفوظة ويمكنك تصديرها')
+  await expect(notice.getByTestId('standing-pay')).toHaveAttribute('href', /\/subscription\/pay\/order-pay-1$/)
+  await expect(page.getByTestId('agreement')).toHaveCount(0)
+  await expect(page.getByTestId('pending-agreement').getByTestId('agreement-amount')).toContainText('345.00')
+  await expect(page.getByTestId('pending-agreement').getByTestId('agreement-users')).toContainText('10')
+  await expect(page.locator('[data-slot="auto-renew"]')).toHaveCount(0)
+  await reopenSubscription(page, { active: null, pending: waiting({ flow: FLOWS.under_review }) }, ended)
+  await expect(notice).toContainText('وصلنا تحويلك'); await expect(page.getByTestId('standing-pay')).toHaveCount(0)
+  // With nothing offered the way back is the sales team.
+  await reopenSubscription(page, { active: null, pending: null }, ended)
+  await expect(notice).toContainText('انتهى الاشتراك'); await expect(notice.getByTestId('standing-contact')).toBeVisible()
+})
+
 test('a paid first deal that is being delivered shows no action', async ({ page }) => {
   await reopenSubscription(page, { active: null, pending: waiting({ version: 1, flow: FLOWS.preparing }) }, FIRST_DEAL_VIEW)
   await expect(page.getByTestId('pending-agreement').locator('[data-slot="agreement-card"]')).toHaveAttribute('data-turn', 'vendor')

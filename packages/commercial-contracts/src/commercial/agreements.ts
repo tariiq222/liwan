@@ -143,7 +143,7 @@ export const AGREEMENT_REFUSALS = {
   forbidden: 403, step_up_required: 403, not_found: 404, invalid: 422,
   revision_conflict: 409, approval_required: 409, approval_not_required: 409, agreement_open: 409, agreement_not_draft: 409, agreement_not_issued: 409, agreement_paid: 409,
   idempotency_conflict: 409, subscription_change_pending: 409, subscription_suspended: 409, subscription_cancelled: 409, subscription_cancelling: 409,
-  tenant_retiring: 409, trial_ending: 409, usage_unavailable: 409, workspace_slug_unavailable: 409,
+  tenant_retiring: 409, deletion_pending: 409, trial_ending: 409, usage_unavailable: 409, workspace_slug_unavailable: 409,
   change_starts_at_renewal: 422, admin_login_required: 422, downgrade_below_usage: 422, release_missing: 422, unknown_app: 422, app_not_sellable: 422,
   dependency_missing: 422, app_conflict: 422, currency_mismatch: 422, invalid_billing_period: 422, agreement_end_too_early: 422, workspace_slug_invalid: 422, workspace_slug_reserved: 422,
 } as const

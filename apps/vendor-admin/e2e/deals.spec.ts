@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { expectNoSecondH1, fitsWidth, hydrated, login, open, RESTRICTED_EMAIL } from './commercial-helpers'
-import { CONVERTED_CUSTOMER_ID, INCREASE_AGREEMENT_ID, INCREASE_CUSTOMER_ID, ISSUED_AGREEMENT_ID, ISSUED_CUSTOMER_ID, PAID_AGREEMENT_ID, PAID_CUSTOMER_ID, SCHEDULED_AGREEMENT_ID, SCHEDULED_CUSTOMER_ID, TRIAL_AGREEMENT_ID, TRIAL_CUSTOMER_ID, WAITING_AGREEMENT_ID } from './agreements-mock.mjs'
+import { CANCELLED_CUSTOMER_ID, CANCELLED_USERS, CONVERTED_CUSTOMER_ID, INCREASE_AGREEMENT_ID, INCREASE_CUSTOMER_ID, ISSUED_AGREEMENT_ID, ISSUED_CUSTOMER_ID, PAID_AGREEMENT_ID, PAID_CUSTOMER_ID, SCHEDULED_AGREEMENT_ID, SCHEDULED_CUSTOMER_ID, TRIAL_AGREEMENT_ID, TRIAL_CUSTOMER_ID, WAITING_AGREEMENT_ID } from './agreements-mock.mjs'
 import { addVirtualAuthenticator, ageStepUp, emptyGuidePrices, issueKeys, loseIssueAnswer, moveDeal, requireStepUp, touchAgreement } from './support'
 import { AGREEMENT_FLOWS } from '@liwan/commercial-contracts/testing'
 
@@ -216,6 +216,34 @@ test('the owner approves a deal that was sent back by mistake', async ({ page, c
   await expect(page.getByTestId('agreement-failure')).toHaveCount(0)
   await expect(page.getByTestId('agreement-returned')).toHaveCount(0)
   await expect(page.getByTestId('agreement-issue')).toBeVisible()
+})
+
+test('a cancelled customer comes back with a new agreement, never below the users its workspace holds', async ({ page }) => {
+  await openReady(page, `/customers/${CANCELLED_CUSTOMER_ID}?tab=subscription`)
+  await expect(page.getByTestId('new-deal')).toHaveText('اتفاق جديد')
+  // What ended is not stopped again, has no renewal, and its workspace reads as read-only.
+  await expect(page.getByTestId('suspend-subscription')).toHaveCount(0)
+  await expect(page.locator('[data-slot="ended-on"]')).toBeVisible()
+  await expect(page.getByTestId('customer-badges')).toContainText('للقراءة فقط')
+  await page.getByTestId('new-deal').click()
+  await page.getByTestId('deal-apps').getByText('المشاريع').click()
+  await page.getByTestId('deal-users').fill(String(CANCELLED_USERS - 2))
+  await page.getByLabel('المبلغ المتكرر').fill('400')
+  // It is priced as a first deal: the whole first period, with no credit for the old one.
+  await expect(figures(page)).toHaveAttribute('data-kind', 'first')
+  await page.getByTestId('deal-save').click()
+  await expect(page).toHaveURL(AGREEMENT_URL)
+  await page.getByTestId('agreement-issue').click()
+  await confirm(page, 'إصدار الفاتورة').click()
+  // The list of errors names the field it is about.
+  await expect(page.getByRole('main')).toContainText(`المستخدمون: العميل يستخدم الآن ${CANCELLED_USERS}`)
+  await expect(page.getByTestId('agreement-state')).toHaveText('مسودة')
+  await page.getByTestId('deal-users').fill(String(CANCELLED_USERS))
+  await page.getByLabel('المبلغ المتكرر').fill('600')
+  await page.getByTestId('deal-save').click()
+  await page.getByTestId('agreement-issue').click()
+  await confirm(page, 'إصدار الفاتورة').click()
+  await expect(page.getByTestId('agreement-state')).toHaveText('صادرة')
 })
 
 test('a draft is discarded after a confirmation, and another deal can start', async ({ page }) => {

@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { cancelBlockedBy, subscriptionStanding } from '../subscriptionStanding'
 import { isFirstInvoice } from '../subscription'
+import { CUSTOMER_AGREEMENT_FLOWS as FLOWS } from '@liwan/commercial-contracts/testing'
 
 const NOW = new Date('2027-01-10T08:00:00.000Z')
 // The trial ends on the Riyadh day 2027-01-15 (21:00 UTC on the 14th is already the 15th there), so the first invoice starts that day.
@@ -11,6 +12,7 @@ const money = { currency: 'SAR', exponent: 2, minor: 345_000 }
 const invoice = (over: Record<string, unknown> = {}) => ({ id: 'inv-1', order_id: 'order-1', kind: 'renewal' as const, status: 'issued' as const, total: money, period_start: '2027-01-15', due_at: TRIAL_END, ...over })
 const stand = (state: 'trialing' | 'suspended' | 'cancelled' | 'active' | 'past_due', trialEndsAt: string | null, invoices: ReturnType<typeof invoice>[] | null, underReview = false, extra: Record<string, unknown> = {}) =>
   subscriptionStanding({ sub: { state, trial_ends_at: trialEndsAt, ...extra }, invoices, underReview, now: NOW })
+const back = (offer: typeof FLOWS[keyof typeof FLOWS]) => subscriptionStanding({ sub: { state: 'cancelled', trial_ends_at: null }, invoices: [], underReview: false, offer, now: NOW })!
 
 describe('which invoice is the first one after a trial', () => {
   it('is the renewal whose period starts on the Riyadh day the trial ended', () => {
@@ -85,6 +87,13 @@ describe('the standing of the subscription, one state at a time', () => {
   it('cancelled: read-only with export, and sales to come back, whatever an old invoice says', () => {
     expect(stand('cancelled', TRIAL_END, [invoice({ status: 'void' })])).toMatchObject({ kind: 'ended', group: 'ended', actions: ['contact', 'export'] })
   })
+  it('cancelled with a new agreement: what to pay, by when and with what button, then what is on its way', () => {
+    expect(back(FLOWS.pay)).toMatchObject({ kind: 'ended', titleKey: 'titleOffer', bodyKey: 'bodyOffer', amount: FLOWS.pay.amount, due: FLOWS.pay.on, invoice: { id: FLOWS.pay.invoice_id, order_id: FLOWS.pay.order_id }, actions: ['pay', 'invoice', 'export'] })
+    expect(back(FLOWS.under_review)).toMatchObject({ kind: 'ended', bodyKey: 'bodyReview', actions: ['invoice', 'export'] })
+    expect(back(FLOWS.preparing)).toMatchObject({ kind: 'ended', bodyKey: 'bodyPreparing', actions: ['export'] })
+    // Money given back, or a workspace scheduled for deletion, leaves the sales team as the way back.
+    for (const flow of [FLOWS.refunded, FLOWS.ending]) expect(back(flow)).toMatchObject({ kind: 'ended', bodyKey: 'body', actions: ['contact', 'export'] })
+  })
   it('an active subscription has nothing to say', () => {
     expect(stand('active', null, [])).toBeNull()
   })
@@ -110,6 +119,9 @@ describe('the texts of every state are whole', () => {
     ['stopped renewal', () => stand('suspended', null, [invoice({ period_start: '2027-02-15' })])],
     ['stopped, nothing to pay', () => stand('suspended', TRIAL_END, [])],
     ['ended', () => stand('cancelled', null, [])],
+    ['ended, new agreement to pay', () => back(FLOWS.pay)],
+    ['ended, transfer under review', () => back(FLOWS.under_review)],
+    ['ended, new agreement on its way', () => back(FLOWS.preparing)],
   ] as const
   for (const lang of ['ar', 'en'] as const) {
     const texts = JSON.parse(readFileSync(resolve(import.meta.dirname, `../../../i18n/locales/${lang}/subscription.json`), 'utf8')).subscription.standing

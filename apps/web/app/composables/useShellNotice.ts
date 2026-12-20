@@ -34,11 +34,12 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
   const canRead = computed(() => capabilities.value.includes('subscription.read'))
   const canManage = computed(() => capabilities.value.includes('subscription.manage'))
   // What the banner needs of the invoices, read with the subscription for a billing reader: whether a receipt waits for finance (an overdue, stopped or trialing
-  // subscription asks to pay, and while finance reviews there is nothing to pay), whether any subscription invoice is open at all (a stopped account with none
+  // subscription, or an ended one with a new agreement, asks to pay, and while finance reviews there is nothing to pay), whether any subscription invoice is open at all (a stopped account with none
   // is not told to "pay"), and the due day of the first invoice (a rejected transfer moves it past the trial end). A top-up beside them counts as none of it.
   // Not known (no billing right, a failed read) leaves the usual notice.
   async function withInvoiceFacts(sub: NoticeSubscription): Promise<NoticeSubscription> {
-    if (sub.state !== 'past_due' && sub.state !== 'suspended' && sub.state !== 'trialing') return sub
+    const offered = sub.state === 'cancelled' && sub.pending_order?.payment_state === 'awaiting_payment'
+    if (!offered && sub.state !== 'past_due' && sub.state !== 'suspended' && sub.state !== 'trialing') return sub
     try {
       const own = (await api.invoices()).items.filter(invoice => invoice.status === 'issued' && !isTopupOnly(invoice))
       const facts: NoticeSubscription = { ...sub, has_open_invoice: own.length > 0, first_invoice_due_at: sub.state === 'trialing' ? openSubscriptionInvoice(own)?.due_at ?? null : null }

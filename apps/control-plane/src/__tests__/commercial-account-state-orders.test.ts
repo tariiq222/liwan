@@ -81,10 +81,11 @@ suite('orders against the state of the account', () => {
     expect([target.period_start, target.period_end]).toEqual([renewal.start, renewal.end])
   })
 
-  it.each(['suspended', 'cancelled'])('accepts no order of a %s account, whoever places it', async state => {
+  // The one order a cancelled account takes is the vendor's new agreement: commercial-customer-return.test.ts.
+  it.each([['suspended', [change, addBranch]], ['cancelled', [addBranch]]] as const)('accepts no order of a %s account', async (state, orders) => {
     const s = await paying(1)
     await move(s.id, state)
-    for (const place of [() => change(s), () => addBranch(s)]) await expect(place()).rejects.toMatchObject({ status: 409, code: `subscription_${state}` })
+    for (const place of orders.map(order => () => order(s))) await expect(place()).rejects.toMatchObject({ status: 409, code: `subscription_${state}` })
     expect((await pool.query('SELECT count(*)::int AS n FROM orders WHERE subscription_id=$1', [s.id])).rows[0].n).toBe(1)
   })
 

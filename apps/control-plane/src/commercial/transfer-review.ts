@@ -9,6 +9,7 @@ import { assertNoSavedCardCharge, assertValueDateForInvoice, confirmBankTransfer
 import { billingSettings } from './billing-settings.js'
 import { lockSettlement } from './form-payments.js'
 import { issueInvoiceFromCharge } from './invoices.js'
+import { releasePeriodsOf } from './customer-return.js'
 import { clearCustomerClaim, clearRecordedClaim, invoiceDueSql, transferRejectedSql } from './invoice-due.js'
 import { CommercialHttpError } from './http-error.js'
 import { closeUndelivered } from './paid-fulfillment-recovery.js'
@@ -217,5 +218,7 @@ async function issueReplacement(client: PoolClient, { order, dueAt }: { order: R
   const period = (await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1 RETURNING subscription_id,period_start::text,period_end::text,kind", [order.id])).rows[0]
   if (period && order.kind === 'renewal') await client.query(`INSERT INTO renewals(id,subscription_id,period_start,period_end,kind,status,order_id,invoice_id) VALUES($1,$2,$3,$4,$5,'invoiced',$6,$7)`,
     [randomUUID(), period.subscription_id, period.period_start, period.period_end, period.kind, next.id, invoice.id])
+  // What a return set aside waits for its money again. One already delivered keeps its days.
+  if (order.fulfillment_state !== 'applied') await releasePeriodsOf(client, order.id)
   return invoice
 }

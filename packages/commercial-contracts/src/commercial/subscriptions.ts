@@ -44,6 +44,8 @@ export const subscriptionViewSchema = z.strictObject({
   auto_renew: z.strictObject({ enabled: z.boolean(), consent_at: z.string().nullable(), payment_method: paymentMethodViewSchema.nullable() }),
   // When the trial ends or ended. It stays after the trial as a fact; `state` alone says whether a trial runs.
   trial_ends_at: z.string().nullable(), grace_ends_at: z.string().nullable(),
+  // The Riyadh day an ended subscription stopped; null while it runs, or when the day is not known.
+  ended_on: isoDate.nullable().optional(),
   // Whether the vendor can give this account trial time again: it had a trial, never paid a period, and the trial is over.
   trial_reopenable: z.boolean().optional(),
   // Whether it owes money for a period it already used: only paying it, or the vendor ending the subscription, settles that.

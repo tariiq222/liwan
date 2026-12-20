@@ -457,7 +457,7 @@ export type FormPaymentSearch = (row: Row) => Promise<'settled' | 'declined' | '
  * with `payment.form_attempt_needs_review` and the vendor looks the payment up at the provider, unless a search by the attempt id (when the caller
  * passes one) finds the payment first.
  */
-export async function closeUnpaidFormAttempt(pool: Pool, adapter: PaymentAdapter, row: Row, reason: 'expired' | 'method_changed' | 'order_paid', search?: FormPaymentSearch) {
+export async function closeUnpaidFormAttempt(pool: Pool, adapter: PaymentAdapter, row: Row, reason: 'expired' | 'method_changed' | 'order_paid' | 'workspace_deletion', search?: FormPaymentSearch) {
   const intent = reason === 'expired' ? await readIntent(adapter, row.provider_intent_ref) : null
   let current = row
   // The payment may be findable: one last search by the attempt id (never from a request path, so only a caller that passes `search`). A payment
@@ -476,7 +476,7 @@ export async function closeUnpaidFormAttempt(pool: Pool, adapter: PaymentAdapter
  * The local closing of a form attempt, inside the caller's transaction. A closed attempt whose intent may hold a payment (`review`) keeps the
  * saved card from being charged for the same invoice while that payment may still arrive. Returns whether this call closed it.
  */
-export async function closeFormAttemptIn(client: PoolClient, row: Row, reason: 'expired' | 'method_changed' | 'order_paid', review: boolean, intent: PaymentIntent | null = null): Promise<boolean> {
+export async function closeFormAttemptIn(client: PoolClient, row: Row, reason: 'expired' | 'method_changed' | 'order_paid' | 'workspace_deletion', review: boolean, intent: PaymentIntent | null = null): Promise<boolean> {
   const closed = await client.query(`UPDATE payment_attempts SET status='canceled',updated_at=now(),
       payment_hold_until=CASE WHEN $3 THEN now() + make_interval(hours => $4) END WHERE id=$1 AND provider_ref IS NULL AND status = ANY($2::text[]) RETURNING order_id`,
   [row.id, LIVE_ATTEMPT_STATUSES, review, FORM_PAYMENT_HOLD_HOURS])

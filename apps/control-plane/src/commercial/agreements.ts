@@ -21,8 +21,10 @@ import { acceptOrderOn, assertOrderable, cancelOrder, hasReachableManager, order
 import { closeReturned } from './paid-fulfillment-recovery.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { currentPeriodOn } from './current-period.js'
+import { restartSubscription } from './customer-return.js'
 import { trialEndsAt } from './renewals.js'
-import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
+import { lockCustomerDeletion } from './tenant-deletion.js'
+import { assertCustomerNotRetiring, tenantDeletionOf } from './tenant-deletion-read.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 
 /**
@@ -98,10 +100,10 @@ export async function customerAgreements(pool: Pool, customerId: string, now = n
   return { active: shown('active'), pending: shown('issued') }
 }
 
-/** The subscription the terms change, and what it runs; null for a first deal. */
+/** The subscription the terms change, and what it runs; null for a first deal, and for a customer who was cancelled, whose next deal is a first one again. */
 async function runningOf(client: PoolClient, customerId: string, lock = false) {
   const subscription = (await client.query(`SELECT *,renewal_at::text AS renewal_on FROM subscriptions WHERE customer_id=$1${lock ? ' FOR UPDATE' : ''}`, [customerId])).rows[0] as Record<string, any> | undefined
-  return { subscription, applied: subscription ? await appliedAgreement(client, subscription.id) : null }
+  return { subscription, applied: subscription && subscription.state !== 'cancelled' ? await appliedAgreement(client, subscription.id) : null }
 }
 
 async function releaseOf(client: PoolClient, { catalog_release_id }: AgreementTerms): Promise<CatalogRelease> {
@@ -220,19 +222,24 @@ export async function discardDraft(pool: Pool, id: string, { edit_revision }: Ag
 type Issue = { record: AgreementRecord; key: string; editRevision: number; principal: Principal; now: Date }
 type Running = { subscription: Record<string, any> | undefined; applied: AgreementRecord | null; snapshot: Record<string, any> | null }
 
-/** Places the one order of an agreement that starts now: a first deal, a trial, or a change of what runs. */
+/** Which trial of the customer this one is: the orders that started one, whatever came of it. */
+const trialNumber = async (client: PoolClient, customerId: string): Promise<number> => (await client.query(`SELECT count(*)::int AS n FROM orders o JOIN subscription_revisions r ON r.id=o.target_revision_id
+  WHERE o.customer_id=$1 AND o.kind='new' AND o.payment_state='not_required' AND (r.snapshot->>'trial_days')::int>0`, [customerId])).rows[0].n
+
+/** Places the one order of an agreement that starts now: a first deal, a trial, a change of what runs, or the return of a cancelled customer. */
 async function placeOrder(client: PoolClient, { record, key, editRevision, principal, now }: Issue, { subscription, applied, snapshot }: Running, entitlement: EntitlementSnapshot) {
-  const { terms } = record, today = riyadhDate(now), trialEnd = !applied && terms.trial_days ? trialEndsAt(terms.trial_days, now) : null
+  const { terms } = record, today = riyadhDate(now), returning = subscription?.state === 'cancelled', trialEnd = !applied && terms.trial_days ? trialEndsAt(terms.trial_days, now) : null
   const at = subscription ? { id: subscription.id as string, revision: subscription.revision as number } : null
   const period = applied ? await currentPeriodOn(client, subscription as Parameters<typeof currentPeriodOn>[1], snapshot!)
     : { start: today, end: trialEnd ? riyadhDate(new Date(trialEnd)) : addCadence(today, terms.cadence, 1) }
   const charge = applied ? chargeOfChange(record, at!, { from: applied.terms, today, period, in_trial: subscription!.state === 'trialing' })
     : trialEnd ? chargeOfTrial(record, at, period) : chargeOfAgreement(record, at, { period, setup: true })
   const { order } = await acceptOrderOn(client, { expected_subscription_revision: charge.expected_subscription_revision, idempotency_key: key }, digestOf({ agreement_id: record.id, edit_revision: editRevision }), {
-    charge, branches: null, topsUpOnly: async () => false, target: async () => targetOfAgreement(record.terms, entitlement, period, today), agreement_id: record.id,
+    charge, branches: null, topsUpOnly: async () => false, target: async () => targetOfAgreement(record.terms, entitlement, period, today), agreement_id: record.id, returning,
   }, principal, now)
   if (trialEnd) {
-    await client.query("UPDATE subscriptions SET state='trialing',trial_ends_at=$2,revision=revision+1 WHERE customer_id=$1", [record.customer_id, trialEnd])
+    if (returning) await restartSubscription(client, order, { to: 'trialing', today, trial_ends_at: trialEnd, renewal_at: period.end, actor: principal.actor_id, reason: 'vendor_decision' })
+    else await client.query("UPDATE subscriptions SET state='trialing',trial_ends_at=$2,revision=revision+1 WHERE customer_id=$1", [record.customer_id, trialEnd])
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
       [randomUUID(), principal.actor_id, 'trial.started', record.customer_id, `Trial started by ${principal.kind}`, JSON.stringify({ agreement_id: record.id, trial_days: terms.trial_days })])
   }
@@ -257,10 +264,19 @@ async function issuedBefore(client: PoolClient, { record, key, editRevision }: I
   return { agreement: await viewOf(client, record.id), order: order ? orderView(order) : null, replay: true }
 }
 
+/** What a customer asked to delete does not open again: the request is withdrawn first. Asking for one takes the lock this issue holds, so the two follow each other. */
+async function assertNoDeletionAsked(client: PoolClient, customerId: string) {
+  if (await tenantDeletionOf(client, customerId)) throw refusal('deletion_pending', 409)
+}
+
 /**
- * Issues a draft, with its charge, its order and its invoice, in one transaction that holds the customer. */
+ * Issues a draft, with its charge, its order and its invoice, in one transaction that holds the customer. For a cancelled customer it is the way back, which only
+ * this route opens.
+ */
 export async function issueAgreement(pool: Pool, id: string, { edit_revision: editRevision, idempotency_key: key }: AgreementIssueRequest, principal: Principal, now = new Date()): Promise<AgreementIssueAnswer> {
   return transaction(pool, async client => {
+    const owner = (await client.query('SELECT customer_id FROM agreements WHERE id=$1', [id])).rows[0]
+    if (owner) await lockCustomerDeletion(client, owner.customer_id)
     const record = await locked(client, id), { customer_id, terms } = record
     const issue: Issue = { record, key, editRevision, principal, now }
     const before = await issuedBefore(client, issue)
@@ -271,7 +287,9 @@ export async function issueAgreement(pool: Pool, id: string, { edit_revision: ed
     await assertTerms(client, customer_id, terms, book, now)
     if (record.approved_digest !== record.digest && approvalNeeded(terms, book)) throw refusal('approval_required', 409)
     const { subscription, applied } = await runningOf(client, customer_id, true)
-    if (subscription) assertOrderable(subscription, now)
+    const returning = subscription?.state === 'cancelled'
+    if (returning) await assertNoDeletionAsked(client, customer_id)
+    if (subscription) assertOrderable(subscription, now, returning)
     const snapshot = applied ? (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription!.applied_revision_id])).rows[0].snapshot : null
     const running: Running = { subscription, applied, snapshot }
     // The first delivery makes the workspace and invites its manager, whether a trial or a payment opens it.
@@ -282,8 +300,9 @@ export async function issueAgreement(pool: Pool, id: string, { edit_revision: ed
     await client.query(`UPDATE agreements SET status='issued',issued_at=now(),issue_key=$2,${NOT_RETURNED} WHERE id=$1`, [id, key])
     if (scheduled) await assertSchedulable(client, running, entitlement, now)
     const order = scheduled ? null : await placeOrder(client, issue, running, entitlement)
+    const trials = order && !applied && terms.trial_days ? await trialNumber(client, customer_id) : 1
     await recordAgreementStep(client, scheduled ? 'agreement.scheduled' : 'agreement.issued', { ...record, status: 'issued' }, 'draft', { actor: principal.actor_id, reason: 'vendor_decision' },
-      scheduled ? { starts_on: { from: null, to: subscription!.renewal_on } } : {})
+      { ...(scheduled ? { starts_on: { from: null, to: subscription!.renewal_on } } : {}), ...(trials > 1 ? { trial_number: { from: null, to: trials } } : {}) })
     return { agreement: await viewOf(client, id, now), order, replay: false }
   })
 }

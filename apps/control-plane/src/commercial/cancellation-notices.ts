@@ -31,6 +31,8 @@ export function cancellationNotice(payload: CancellationNoticePayload, daysLeft:
         : payload.type === 'ended' && payload.cause === 'first_invoice_unpaid'
         ? p(`بقيت فاتورتك الأولى بعد التجربة دون سداد ${daysText(FIRST_INVOICE_VOID_DAYS, 'ar')} بعد استحقاقها، فألغيناها وانتهى اشتراكك في ${on}.`,
             `Your first invoice after the trial stayed unpaid for ${daysText(FIRST_INVOICE_VOID_DAYS, 'en')} after it was due, so we cancelled it and your subscription ended on ${on}.`)
+        : payload.type === 'ended' && payload.cause === 'return_undelivered'
+        ? p(`لم نتمكن من تجهيز تجربتك الجديدة في وقتها، فأوقفناها في ${on}. سيتواصل معك فريق المبيعات.`, `We could not get your new trial ready in time, so we stopped it on ${on}. The sales team will contact you.`)
         : p(`انتهى اشتراكك في ${on}.`, `Your subscription ended on ${on}.`),
       p('بياناتك محفوظة، ومساحة عملك الآن للقراءة والتصدير فقط، ولا فواتير مستحقة عليك.', 'Your data is kept, your workspace is now read-only, with export, and you owe nothing.')] },
   }

@@ -8,7 +8,7 @@ import { closeOtherAttempts, settleAttemptIn } from './payments.js'
 import { enqueueOutbox } from './outbox.js'
 import { cancelIntentQuietly, closeFormAttemptIn, LIVE_ATTEMPT_STATUSES, lockSettlement } from './form-payments.js'
 import { recordStep } from './process-log.js'
-import { collectsFirstPeriodSql } from './first-period.js'
+import { collectsFirstPeriodSql, inThisLifeSql } from './first-period.js'
 import { assertReceiptUsable } from './receipts.js'
 import { assertNotUnderReview, claimUnderReviewSql, clearRecordedClaim } from './invoice-due.js'
 import { claimView } from './invoices.js'
@@ -77,7 +77,7 @@ export function assertValueDateForInvoice(value: string, today: string, issuedAt
 /** When the purchase was first invoiced. A replacement invoice, or a trial's first invoice issued again after a change, asks for the same money, so a transfer made for the one before still counts. */
 export async function firstIssuedAt(client: Pick<PoolClient, 'query'>, invoice: Record<string, any>): Promise<Date | null> {
   return (await client.query(`SELECT min(i.issued_at) AS at FROM invoices i WHERE i.id=$1 OR (i.status='void' AND ${collectsFirstPeriodSql('$2')} AND i.order_id IN (
-    SELECT r.order_id FROM renewals r JOIN orders own ON own.subscription_id=r.subscription_id WHERE own.id=$2)) OR i.order_id IN (
+    SELECT r.order_id FROM renewals r JOIN orders own ON own.subscription_id=r.subscription_id JOIN subscriptions s ON s.id=r.subscription_id WHERE own.id=$2 AND ${inThisLifeSql('r.created_at', 's')})) OR i.order_id IN (
     SELECT o.id FROM orders o JOIN orders own ON own.charge_id=o.charge_id AND own.customer_id=o.customer_id WHERE own.id=$2 AND own.replaces_order_id IS NOT NULL)`, [invoice.id, invoice.order_id])).rows[0].at
 }
 

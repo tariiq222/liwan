@@ -4,21 +4,21 @@ import { sendMail, type MailContent } from './mail-layout.js'
 import { completeOutbox, enqueueOutbox, failOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
 import { logText } from '../log-text.js'
 
-/** A first workspace not delivered this long after the order was created is late: the customer is told once. */
+/** A first workspace, or the one a customer returns to, not delivered this long after the order was created is late: the customer is told once. */
 export const WORKSPACE_DELAY_MINUTES = 10
 export const WORKSPACE_DELAY_MS = WORKSPACE_DELAY_MINUTES * 60_000
 /** The resolution window the delay notice promises; the vendor sees the same order as a stalled activation in attention. */
 export const WORKSPACE_RESOLUTION_WINDOW = { ar: 'خلال يوم عمل', en: 'within one business day' } as const
 
 /**
- * One email per customer when the first workspace is still not delivered WORKSPACE_DELAY_MINUTES after the order was created. A terminal provisioning failure is covered by the same row (it does not depend on the order state). Recovery retries
+ * One email per order that opens a workspace at no cost, a first one or a return, when it is still not delivered WORKSPACE_DELAY_MINUTES after the order was created. A terminal provisioning failure is covered by the same row (it does not depend on the order state). Recovery retries
  * stay silent; the customer's administrator is invited by email once the workspace is delivered. A row that failed or was
  * interrupted is retried on the next run, a completed row is never sent again, and a row is sent by the one worker that leases it.
  */
 export async function sendWorkspaceDelayNotices(pool: Pool, input: { now: Date; mail: MailAdapter; signal?: AbortSignal }): Promise<number> {
-  const late = (await pool.query(`SELECT c.id AS customer_id,c.admin_login FROM orders o
+  const late = (await pool.query(`SELECT o.id AS order_id,c.id AS customer_id,c.admin_login,s.restarted_at IS NOT NULL OR o.expected_applied_revision_id IS NOT NULL AS returning FROM orders o
     JOIN subscriptions s ON s.id=o.subscription_id JOIN customers c ON c.id=o.customer_id
-    WHERE o.kind='new' AND o.payment_state='not_required' AND NOT o.cancelled AND s.applied_revision_id IS NULL
+    WHERE o.kind='new' AND o.payment_state='not_required' AND NOT o.cancelled AND o.fulfillment_state<>'applied' AND o.target_revision_id=s.target_revision_id
       AND c.admin_login IS NOT NULL AND o.created_at <= $1::timestamptz - make_interval(mins => $2::int) ORDER BY o.created_at,o.id`,
   [input.now, WORKSPACE_DELAY_MINUTES])).rows
   let sent = 0
@@ -30,19 +30,20 @@ export async function sendWorkspaceDelayNotices(pool: Pool, input: { now: Date; 
   return sent
 }
 
-/** The customer is told the workspace is late and that the invitation to set a password follows once it is ready. */
-export function workspaceDelayContent(): MailContent {
+/** The customer is told the workspace is late, and what follows once it is ready: the invitation to set a password, or for one who returns the sign-in there is. */
+export function workspaceDelayContent(returning: boolean): MailContent {
   return { title: { ar: 'مساحة عملك تحتاج وقتًا أطول', en: 'Your workspace is taking longer' }, tag: { ar: 'مساحة العمل', en: 'Workspace' },
     blocks: [
       { type: 'p', ar: `تجهيز مساحة عملك يستغرق أكثر من المتوقع. فريقنا يعمل عليها الآن ونتوقع حل المشكلة ${WORKSPACE_RESOLUTION_WINDOW.ar}. لا تحتاج إلى أي إجراء الآن.`,
         en: `Setting up your workspace is taking longer than expected. Our team is working on it and we expect to resolve it ${WORKSPACE_RESOLUTION_WINDOW.en}. You do not need to do anything now.` },
-      { type: 'p', ar: 'عندما تجهز المساحة سيصلك بريد دعوة لتعيين كلمة مرورك والدخول.',
+      returning ? { type: 'p', ar: 'بياناتك محفوظة كما هي، وتدخل بحسابك المعتاد.', en: 'Your data is kept as it is, and you sign in with your usual account.' }
+        : { type: 'p', ar: 'عندما تجهز المساحة سيصلك بريد دعوة لتعيين كلمة مرورك والدخول.',
         en: 'Once the workspace is ready you will receive an invitation email to set your password and sign in.' },
     ] }
 }
 
-async function noticeOf(pool: Pool, row: { customer_id: string; admin_login: string }, input: { mail: MailAdapter; signal?: AbortSignal }): Promise<number> {
-  const dedupe = `workspace-delay:${row.customer_id}`
+async function noticeOf(pool: Pool, row: { order_id: string; customer_id: string; admin_login: string; returning: boolean }, input: { mail: MailAdapter; signal?: AbortSignal }): Promise<number> {
+  const dedupe = `workspace-delay:${row.order_id}`
   const inserted = await enqueueOutbox(pool, { kind: 'workspace.delay_notice', aggregate_id: row.customer_id, dedupe_key: dedupe, payload: { customer_id: row.customer_id } })
   const existing = (await pool.query("SELECT id,status FROM commercial_outbox WHERE kind='workspace.delay_notice' AND aggregate_id=$1 AND dedupe_key=$2", [row.customer_id, dedupe])).rows[0]
   if (!inserted && (!existing || !['failed', 'pending'].includes(existing.status))) return 0
@@ -50,9 +51,9 @@ async function noticeOf(pool: Pool, row: { customer_id: string; admin_login: str
   const leaseUntil = await leaseOutboxRow(pool, existing.id)
   if (!leaseUntil) return 0
   if (input.signal?.aborted) { await releaseOutbox(pool, existing.id, leaseUntil); return 0 }
-  const content = workspaceDelayContent()
+  const content = workspaceDelayContent(row.returning)
   try {
-    await sendMail(input.mail, { to: row.admin_login, message_id: `workspace-delay-${row.customer_id}@liwan`, content })
+    await sendMail(input.mail, { to: row.admin_login, message_id: `workspace-delay-${row.order_id}@liwan`, content })
     await completeOutbox(pool, existing.id)
   } catch (error) {
     await failOutbox(pool, existing.id, error instanceof Error ? error.message.slice(0, 200) : 'workspace_delay_notice_failed')

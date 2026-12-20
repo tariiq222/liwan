@@ -42,7 +42,7 @@ const MONEY_SQL = `SELECT * FROM (SELECT mi.id AS invoice_id,mo.id AS order_id,m
       LEAST((SELECT COALESCE(k.recorded_at,k.claimed_at) FROM bank_transfer_claims k WHERE k.invoice_id=mi.id AND (mi.status='issued' OR k.receipt_id IS NOT NULL)),
         (SELECT min(p.created_at) FROM payment_attempts p WHERE p.invoice_id=mi.id AND p.review_state='pending')) AS review_since,
       CASE WHEN ${transferRejectedSql('mi.id')} THEN GREATEST(mo.created_at,(SELECT x.created_at FROM invoice_due_extensions x WHERE x.invoice_id=mi.id)) END AS rejected_at
-    FROM invoices mi JOIN orders mo ON mo.id=mi.order_id JOIN subscription_revisions mr ON mr.id=mo.target_revision_id JOIN agreements ma ON ma.id=mr.agreement_id
+    FROM invoices mi JOIN orders mo ON mo.id=mi.order_id AND mo.subscription_id=s.id JOIN subscription_revisions mr ON mr.id=mo.target_revision_id JOIN agreements ma ON ma.id=mr.agreement_id
     WHERE mi.subscription_id=s.id AND NOT ${topupOrderSql('mo')} AND (mi.status='issued' OR (mi.status='paid' AND ${invoiceUnderReviewSql('mi.id')}))
       AND CASE a.status WHEN 'issued' THEN ma.id=a.id WHEN 'active' THEN ma.status<>'issued' ELSE false END) open_money
   ORDER BY review_since IS NOT NULL,due_on LIMIT 1`
@@ -134,8 +134,9 @@ async function flowOf(db: Q, record: AgreementRecord, facts: Facts, book: PriceB
   }
   if (status !== 'issued' && status !== 'active') return answer(status, { turn: 'none', next: 'none', reason: null, since: facts.closed_at ?? record.issued_at ?? record.created_at })
   const scheduled = status === 'issued' && terms.starts === 'renewal', stage = scheduled ? 'scheduled' : status
-  // Once the deletion runs the server takes no payment either.
-  const first = (facts.retiring ? ending : null) ?? moneyTurn(facts, status === 'active' && facts.trial_ends_at ? 'trial' : null)
+  // Once the deletion runs the server takes no payment either, and none for a return from the moment the customer confirms it.
+  const unpaidReturn = status === 'issued' && record.order?.kind === 'new' && record.order.payment_state === 'awaiting_payment'
+  const first = (facts.retiring || unpaidReturn ? ending : null) ?? moneyTurn(facts, status === 'active' && facts.trial_ends_at ? 'trial' : null)
   if (first) return answer(stage, first)
   const on = status === 'active' && facts.trial_ends_at ? riyadhDate(facts.trial_ends_at) : facts.renews_on
   if (status === 'issued' && (record.order || !scheduled)) return answer(stage, { on: scheduled ? on : null, ...orderTurn(record, facts) })

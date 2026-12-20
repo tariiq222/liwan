@@ -130,6 +130,7 @@ describe('a refusal of the control plane', () => {
   })
   it('says how much is used when the deal asks for less', () => {
     expect(refused('downgrade_below_usage', { field: 'users.limit', detail: { used: '12' } })).toMatchObject({ field: 'users', key: 'vendor.agreements.belowUsage', params: { used: '12' } })
+    expect(refused('downgrade_below_usage', { field: 'storage.limit_mb', detail: { used: '10280' } })).toMatchObject({ field: 'storage_mb', key: 'vendor.agreements.belowUsage', params: { used: '11 GB' } })
     expect(refused('downgrade_below_usage', { field: 'storage.limit_mb' })).toMatchObject({ field: 'storage_mb', key: 'vendor.commercialErrors.downgrade_below_usage' })
   })
   it('marks an agreement that moved on, which offers the newer version', () => {

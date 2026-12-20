@@ -80,6 +80,16 @@ describe('selectNotice rules', () => {
     const member = selectNotice(inputs({ platformState: 'payment_suspended', canManage: false, subscription: sub({ state: 'cancelled' }) }))!
     expect(member).toMatchObject({ key: 'subscription_ended', messageKey: 'subscription.notice.ended.member' })
     expect(member.action).toBeUndefined()
+    const offered = { state: 'cancelled', pending_order: { payment_state: 'awaiting_payment' } }
+    const read = (over: Record<string, unknown>, canManage = true) => selectNotice(inputs({ platformState: 'payment_suspended', canManage, subscription: sub({ ...offered, ...over }) }))!
+    expect(read({})).toMatchObject({ key: 'subscription_ended', messageKey: 'subscription.notice.ended.offer.manager', action: { to: '/subscription' } })
+    expect(read({}, false)).toMatchObject({ messageKey: 'subscription.notice.ended.offer.member' }); expect(read({}, false).action).toBeUndefined()
+    expect(read({ transfer_under_review: true }).messageKey).toBe('subscription.bankTransfer.review.pending'); expect(read({ transfer_under_review: true }).action).toBeUndefined()
+    expect(read({ pending_order: { payment_state: 'paid' } }).messageKey).toBe('subscription.notice.ended.manager')
+    // Scheduled for deletion it takes no payment: the deletion leads, and once dismissed the sales team is the way back.
+    const deleting = inputs({ platformState: 'payment_suspended', subscription: sub({ ...offered, deletion: { state: 'confirmed', due_at: day(5), hold_until: null } }) })
+    expect(selectNotice(deleting)!.key).toBe('workspace_deletion')
+    expect(selectNotice({ ...deleting, isDismissed: notice => notice.key === 'workspace_deletion' })!.messageKey).toBe('subscription.notice.ended.manager')
     // An unpaid stop still asks for payment, and a workspace whose subscription is not known yet keeps that reading.
     expect(selectNotice(inputs({ platformState: 'payment_suspended', subscription: sub({ state: 'suspended' }) }))).toMatchObject({ key: 'payment_suspended', action: { to: '/subscription' } })
     expect(key({ platformState: 'payment_suspended', subscription: null })).toBe('payment_suspended')

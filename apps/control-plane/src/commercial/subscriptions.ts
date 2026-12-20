@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { riyadhDate, subscriptionViewSchema, subscriptionRevisionSchema, subscriptionDisplayState } from '@liwan/commercial-contracts'
 import { CommercialHttpError } from './http-error.js'
 import { neverPaidTrialSql } from './first-period.js'
+import { returnUnderWaySql } from './customer-return.js'
 import { firstInvoiceVoidSql } from './first-invoice-void.js'
 import { currentPeriodOf, currentPeriodSql } from './current-period.js'
 import { dateOnly } from './date-only.js'
@@ -24,7 +25,7 @@ export const cancelledFirstOrderSql = (subscription: string) => `(${subscription
 export const subscriptionViewColumnsSql = `s.*, s.renewal_at::text AS renewal_on,
   to_jsonb(applied) AS applied_row, to_jsonb(current_period) AS current_period_row, to_jsonb(target) AS target_row, to_jsonb(pending) AS pending_order,
   ${cancelledFirstOrderSql('s')} AS order_cancelled, to_jsonb(card) AS payment_method,
-  ${neverPaidTrialSql('s')} AS never_paid_trial, (SELECT min(v.void_at) FROM (${firstInvoiceVoidSql('s')}) v) AS first_invoice_void_at, to_jsonb(deletion) AS deletion_row, ${cancellationBlockersSql('s.id')}`
+  (${neverPaidTrialSql('s')} AND NOT ${returnUnderWaySql('s')}) AS never_paid_trial, (SELECT min(v.void_at) FROM (${firstInvoiceVoidSql('s')}) v) AS first_invoice_void_at, to_jsonb(deletion) AS deletion_row, ${cancellationBlockersSql('s.id')}`
 
 export const subscriptionViewJoinsSql = `
   LEFT JOIN subscription_revisions applied ON applied.id=s.applied_revision_id
@@ -61,6 +62,7 @@ export function subscriptionView(row: Record<string, any>) {
     }) === null,
     cancellation: row.cancel_requested_at ? { requested_at: iso(row.cancel_requested_at), requested_by: row.cancel_requested_by, effective_on: row.renewal_on } : null,
     trial_ends_at: iso(row.trial_ends_at), grace_ends_at: iso(row.grace_ends_at),
+    ended_on: row.state === 'cancelled' && row.left_service_at ? riyadhDate(new Date(row.left_service_at)) : null,
   })
   // Consumers derive the display state without confusing paid with applied.
   subscriptionDisplayState(view)

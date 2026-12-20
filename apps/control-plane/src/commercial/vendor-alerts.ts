@@ -179,10 +179,10 @@ async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candi
   const add = (key: string, event: AlertEvent, row: { customer_id: string; name: string }, extra: Partial<Candidate> = {}) =>
     out.push({ key, event, customerId: row.customer_id, name: row.name, lines: [], ...extra })
 
-  for (const row of (await pool.query(`SELECT c.id AS customer_id,c.name FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN customers c ON c.id=o.customer_id
-    WHERE o.kind='new' AND o.payment_state='not_required' AND NOT o.cancelled AND s.applied_revision_id IS NULL
+  for (const row of (await pool.query(`SELECT o.id,c.id AS customer_id,c.name,s.restarted_at IS NOT NULL OR o.expected_applied_revision_id IS NOT NULL AS returning FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN customers c ON c.id=o.customer_id
+    WHERE o.kind='new' AND o.payment_state='not_required' AND NOT o.cancelled AND o.fulfillment_state<>'applied' AND o.target_revision_id=s.target_revision_id
       AND o.created_at >= $1 AND o.created_at <= $2::timestamptz - make_interval(mins => $3::int)`, [since, now, WORKSPACE_LATE_MINUTES])).rows)
-    add(`workspace-late:${row.customer_id}`, 'workspace_late', row, { lines: ['لم تُسلَّم مساحة العمل الأولى بعد.'] })
+    add(`workspace-late:${row.id}`, 'workspace_late', row, { lines: [row.returning ? 'لم يصل الاتفاق الجديد إلى مساحة العميل العائد بعد.' : 'لم تُسلَّم مساحة العمل الأولى بعد.'] })
 
   // The billing notice is queued in the transaction that changes the state, so its row is the one durable record of these three facts.
   const noticeEvent = { payment_received: 'payment_received', overdue: 'payment_overdue', suspended: 'subscription_suspended' } as const

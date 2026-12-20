@@ -10,8 +10,8 @@ const composable = read('app/composables/useVendorSubscriptions.ts')
 const locale = (name: 'ar' | 'en') => JSON.parse(read(`i18n/locales/${name}/vendor.json`)).vendor
 
 describe('vendor suspend and resume on the customer page', () => {
-  it('offers suspend for any started subscription not suspended by us, and resume only for one we suspended, to a subscriptions manager', () => {
-    expect(page).toContain("const canSuspend = computed(() => can('vendor.subscriptions.manage') && !error.value && Boolean(view.value) && view.value?.state !== 'pending' && !view.value?.vendor_suspended)")
+  it('offers suspend for any started subscription that has not ended and is not suspended by us, and resume only for one we suspended, to a subscriptions manager', () => {
+    expect(page).toContain("const canSuspend = computed(() => can('vendor.subscriptions.manage') && !error.value && Boolean(view.value) && !['pending', 'cancelled'].includes(view.value?.state ?? '') && !view.value?.vendor_suspended)")
     expect(page).toContain("const canResume = computed(() => can('vendor.subscriptions.manage') && !error.value && view.value?.vendor_suspended === true)")
   })
   it('shows our suspension beside the subscription state, never in place of it', () => {

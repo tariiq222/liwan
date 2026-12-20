@@ -28,7 +28,8 @@ import { defaultPaymentMethod, listPaymentMethods } from './payment-methods.js'
 import { removePaymentMethod } from './payment-method-removal.js'
 import { disableAutoRenew } from './auto-renew.js'
 import { assertAutoRenewAllowed, isPaymentHint } from './form-payments.js'
-import { createPaymentAttempt, verifyReturnedAttempt } from './payments.js'
+import { logCode } from '../log-text.js'
+import { closeAttemptsForDeletion, createPaymentAttempt, verifyReturnedAttempt } from './payments.js'
 import { aiTopupCatalog } from './ai-billing-settings.js'
 import { storeChangeRequest } from '../leads/change-requests.js'
 import type { PaymentAdapter } from './payment-adapter.js'
@@ -125,7 +126,10 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
     if (step==='request') {parseBody(input.raw,z.strictObject({}));return {status:200,data:{deletion:await requestDeletion(pool,{...who,customer_id:customerId,secret:config.key})}}}
     if (step==='confirm') {
       const body=parseBody(input.raw,z.strictObject({code:tenantDeletionCodeSchema,company_name:z.string().min(1).max(200)}))
-      return {status:200,data:{deletion:await confirmDeletion(pool,{...who,customer_id:customerId,code:body.code,company_name:body.company_name,secret:config.key})}}
+      const confirmed=await confirmDeletion(pool,{...who,customer_id:customerId,code:body.code,company_name:body.company_name,secret:config.key})
+      // A return being paid for takes no money now: its open card forms close. One that cannot, and is paid all the same, is refunded at its settlement.
+      if(runtime?.adapter)await closeAttemptsForDeletion(pool,runtime.adapter,customerId).catch(error=>console.error('[customer-http] open payments of a return stay open: %s',logCode(error)))
+      return {status:200,data:{deletion:confirmed}}
     }
     const body=parseBody(input.raw,z.strictObject({reason:z.string().trim().max(1000).optional()}))
     await withdrawDeletion(pool,{...who,customer_id:customerId,by:'customer',reason:body.reason||null})
@@ -203,6 +207,8 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
       const s=r.rows[0]
       if(!body.enabled){await disableAutoRenew(client,s.id,{actor:principal.actor_id,reason:'The customer turned automatic renewal off'});return}
       if(s.auto_renew_enabled)return
+      // What ended renews nothing. A return asks for the consent again, with its payment or once it runs.
+      if(s.state==='cancelled')throw new CommercialHttpError('subscription_cancelled',409)
       // Switching on needs a card that can be charged now, settings that allow it, and the customer's consent to the text they saw.
       if(!(s.applied_revision_id??s.target_revision_id))throw new CommercialHttpError('subscription_required',409)
       await assertAutoRenewAllowed(client)

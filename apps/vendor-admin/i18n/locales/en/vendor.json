@@ -1095,6 +1095,7 @@
       "cancel_already_effective": "The period has already ended, so the cancellation cannot be withdrawn.",
       "subscription_required": "No subscription is applied for this customer yet.",
       "renewal_in_progress": "A paid renewal is still being delivered. Wait for it to finish, then try again.",
+      "deletion_pending": "The customer asked to delete its workspace, so no new agreement can be issued until the request is withdrawn.",
       "subscription_change_pending": "A paid change is still being delivered. Wait for it to finish, then try again.",
       "transfer_claim_missing": "No transfer claim is recorded on this invoice. Reload the page.",
       "transfer_claimed": "The customer reported a transfer. Finance settles it first, then the agreement can be withdrawn.",
@@ -1124,7 +1125,7 @@
       "number": "Agreement {version}",
       "none": "This customer has no agreement yet.",
       "loadFailed": "The agreements could not be loaded.",
-      "newTitle": "New deal",
+      "newTitle": "New agreement",
       "changeTitle": "Change the agreement",
       "termsTitle": "What was agreed",
       "separator": ", ",
@@ -1514,7 +1515,8 @@
           "suspended": "Stopped for non-payment (read-only)",
           "cancelled": "Ended (read-only)"
         },
-        "vendorSuspended": "Suspended by LiwanOS"
+        "vendorSuspended": "Suspended by LiwanOS",
+        "endedOn": "Ended on"
       },
       "target": {
         "target_pending": "Requested change not applied yet",
@@ -1824,6 +1826,7 @@
       "modeHosting": "Mode and hosting",
       "noWorkspace": "No workspace",
       "workspaceUnknown": "Unknown",
+      "workspaceReadOnly": "Read-only",
       "noCommercial": "No commercial record",
       "noWorkspaceYet": "No workspace has been set up yet",
       "openWorkspace": "Open workspace",
@@ -2509,6 +2512,7 @@
         "app_count": "Number of applications",
         "ai_allowance_units": "AI balance for each cycle",
         "trial_days": "Trial days",
+        "trial_number": "Trial number of this customer",
         "starts_on": "Start day",
         "limit_key": "Limit exceeded",
         "limit_used": "In use",
@@ -2548,6 +2552,7 @@
           "cancelled_now": "Ended by us now",
           "period_end": "The customer cancelled the renewal and the paid period ran out",
           "renewal_voided": "The renewal invoice was voided to end it",
+          "return_undelivered": "The returning trial was not ready within 72 hours",
           "refund": "The first payment was refunded",
           "first_invoice_unpaid": "The first invoice after the trial was not paid"
         },

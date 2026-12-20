@@ -1,7 +1,9 @@
-import { isFirstInvoice, openSubscriptionInvoice, riyadhDay, trialDaysRemaining } from './subscription'
+import { customerFlowText, isFirstInvoice, openSubscriptionInvoice, riyadhDay, trialDaysRemaining } from './subscription'
 
 /** The fields of the commercial views this file reads, declared here so it imports no commercial contract (the subscription helpers own that import). */
 type Money = { currency: string; exponent: number; minor: number }
+/** The flow of the agreement waiting to start, as far as an ended subscription's way back needs it. */
+type Offer = Parameters<typeof customerFlowText>[0]
 
 /** The first invoice is issued this many days before the trial ends (apps/control-plane `FIRST_INVOICE_DAYS`); it is only said in text. */
 export const FIRST_INVOICE_DAYS = 7
@@ -36,10 +38,11 @@ const base = (over: Partial<Standing> & Pick<Standing, 'kind' | 'tone' | 'group'
 /**
  * What a company owner must understand at a glance about the subscription now, with its one clear action: the trial running, the first invoice
  * open, an overdue payment, the stop for non-payment, a debt for a period already used, the end, and a transfer under review.
+ * `offer` is the flow of the agreement waiting to start: after the end it is the customer's way back.
  * `invoices` is null when they could not be read, and `unreadReason` says whether the reader may not read billing or the read failed.
  * A vendor suspension is not here: it locks everyone out of the workspace.
  */
-export function subscriptionStanding(input: { sub: StandingSubscription; invoices: readonly StandingInvoice[] | null; underReview: boolean; unreadReason?: 'forbidden' | 'failed'; now?: Date }): Standing | null {
+export function subscriptionStanding(input: { sub: StandingSubscription; invoices: readonly StandingInvoice[] | null; underReview: boolean; unreadReason?: 'forbidden' | 'failed'; offer?: Offer | null; now?: Date }): Standing | null {
   const { sub, invoices, underReview } = input
   const now = input.now ?? new Date()
   const today = riyadhDay(now.toISOString())
@@ -90,8 +93,18 @@ export function subscriptionStanding(input: { sub: StandingSubscription; invoice
       invoice, amount: open.total, due: open.due_at, voidOn, actions: ['pay', 'invoice', 'export'],
     })
   }
-  if (sub.state === 'cancelled') return base({ kind: 'ended', tone: 'neutral', group: 'ended', actions: ['contact', 'export'] })
+  if (sub.state === 'cancelled') return endedStanding(input.offer ?? null)
   return null
+}
+
+/** The end, and the way back from it: the new agreement to pay, the one on its way, or the sales team. */
+function endedStanding(offer: Offer | null): Standing {
+  const step = offer && customerFlowText(offer)
+  const invoice = offer?.invoice_id ? { id: offer.invoice_id, order_id: offer.order_id } : null
+  if (step === 'pay' && invoice) return base({ kind: 'ended', tone: 'info', group: 'ended', titleKey: 'titleOffer', bodyKey: 'bodyOffer', amount: offer!.amount, due: offer!.on, invoice, actions: ['pay', 'invoice', 'export'] })
+  if (step === 'review') return base({ kind: 'ended', tone: 'info', group: 'ended', bodyKey: 'bodyReview', invoice, actions: [...(invoice ? ['invoice' as const] : []), 'export'] })
+  if (step === 'preparing') return base({ kind: 'ended', tone: 'info', group: 'ended', bodyKey: 'bodyPreparing', actions: ['export'] })
+  return base({ kind: 'ended', tone: 'neutral', group: 'ended', actions: ['contact', 'export'] })
 }
 
 /**

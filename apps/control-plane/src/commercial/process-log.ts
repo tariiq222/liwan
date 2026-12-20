@@ -4,7 +4,7 @@ import { AUDIT_PAGE_SIZE, processChangesSchema, processLogListSchema, processRea
 import { actorNames } from '../audit-feed.js'
 
 /** What an agreement's steps say of it. Never a guide price or a floor: those stay between sales and the owner. */
-const AGREEMENT_FIELDS = ['agreement_id', 'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'ai_allowance_units', 'trial_days', 'starts_on'] as const
+const AGREEMENT_FIELDS = ['agreement_id', 'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'ai_allowance_units', 'trial_days', 'trial_number', 'starts_on'] as const
 
 /** What each step may say about the record it changed. A field outside its step's list is a programming error and refuses the whole write. */
 const STEP_FIELDS: Record<ProcessStep, readonly ProcessChangeField[]> = {

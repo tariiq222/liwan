@@ -51,7 +51,7 @@ const canBuyAiBalance = computed(() => can('subscription.manage') && ['active', 
 // The one notice of where the subscription stands: the trial, the first invoice, a stop for non-payment, or the end.
 // Invoices that could not be read are not "no invoices": the reader may not read billing, or the read failed (and can be tried again).
 const unreadReason = computed<'forbidden' | 'failed'>(() => (data.value?.failed.has('invoices') ? 'failed' : 'forbidden'))
-const standing = computed(() => (data.value?.sub ? subscriptionStanding({ sub: data.value.sub, invoices: data.value.invoices?.items ?? null, underReview: data.value.underReview, unreadReason: unreadReason.value }) : null))
+const standing = computed(() => (data.value?.sub ? subscriptionStanding({ sub: data.value.sub, invoices: data.value.invoices?.items ?? null, underReview: data.value.underReview, unreadReason: unreadReason.value, offer: waiting.value?.flow }) : null))
 const requestButton = computed(() => headerRequestButton(standing.value))
 // A scheduled deletion shows, with its date and the withdraw button, in whatever state the subscription is, to whoever may withdraw it. A stopped or
 // ended workspace is not offered a NEW deletion request here: the panel opens only for one that is already open.
@@ -151,7 +151,8 @@ async function setAutoRenew(enabled: boolean) {
       </SharedRecordSection>
       <SharedRecordSection variant="panel" :title="t('subscription.paymentMethod.title')" data-testid="payment-method">
         <SubscriptionPaymentMethodPanel :card="data.sub.auto_renew.payment_method" :auto-renew="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :pending="removeBusy" :hydrated="hydrated" :remove-failure="removeFailure" @remove="removeCard">
-          <SubscriptionAutoRenewControl :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
+          <!-- What ended renews nothing: a return asks for the consent with its payment. -->
+          <SubscriptionAutoRenewControl v-if="data.sub.state !== 'cancelled'" :enabled="data.sub.auto_renew.enabled" :can-manage="can('subscription.manage')" :needs-card="!data.sub.auto_renew.payment_method" :pending="arBusy" :hydrated="hydrated" @change="setAutoRenew" />
           <UAlert v-if="arError" color="error" variant="subtle" :title="t('errors.generic')" />
         </SubscriptionPaymentMethodPanel>
       </SharedRecordSection>

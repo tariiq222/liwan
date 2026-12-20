@@ -8,7 +8,8 @@ import {
 } from './analytics-model.js'
 import { CommercialHttpError } from './http-error.js'
 import { creditedMinorSql } from './refund-credit.js'
-import { neverPaidTrialSql } from './first-period.js'
+import { nextLifeSql, sameLifeSql } from './customer-return.js'
+import { inThisLifeSql, neverPaidTrialSql } from './first-period.js'
 import { invoiceDueSql } from './invoice-due.js'
 import { usageOf, type SnapshotRow } from './usage.js'
 
@@ -43,21 +44,31 @@ async function liveSubscriptions(db: Ask): Promise<Live[]> {
   return rows
 }
 
-/** Every applied order of every subscription, whatever its state today, priced from its revision. Orders in other currencies than the book's are dropped and counted. */
+/**
+ * Every applied order of every subscription, whatever its state today, priced from its revision. A customer who was cancelled and returned has a timeline for each
+ * life, so it left once and is new again; an earlier life is read from the step that started the next one. Orders in other currencies than the book's are dropped and counted.
+ */
 async function loadBook(db: Ask): Promise<Book> {
   const rows = (await db.query(
-    `SELECT o.subscription_id, ${BOOK_STATE_SQL} AS state, s.left_service_at, CASE WHEN s.trial_ends_at IS NOT NULL THEN GREATEST(s.trial_ends_at, (SELECT min(pr.period_start)::timestamp AT TIME ZONE $1 FROM renewals pr WHERE pr.subscription_id = s.id AND pr.status = 'paid')) END AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
+    `SELECT CASE WHEN past.id IS NULL THEN o.subscription_id::text ELSE o.subscription_id || ':' || past.id END AS life, o.subscription_id, life.state, life.left_service_at,
+            CASE WHEN life.trial_ends_at IS NOT NULL THEN GREATEST(life.trial_ends_at, bought.first_day) END AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
             r.snapshot->'recurring_minor' AS recurring_minor, r.snapshot->'extra_branches_minor' AS extra_branches_minor, r.snapshot->'cadence' AS cadence
        FROM orders o
        JOIN subscriptions s ON s.id = o.subscription_id
        JOIN subscription_revisions r ON r.id = o.target_revision_id
        LEFT JOIN fulfillment_effects fe ON fe.order_id = o.id
+       LEFT JOIN LATERAL ${nextLifeSql('o.created_at', 's.id')} past ON true
+       CROSS JOIN LATERAL (SELECT CASE WHEN past.id IS NULL THEN ${BOOK_STATE_SQL} ELSE 'cancelled' END AS state, CASE WHEN past.id IS NULL THEN s.left_service_at ELSE past.left_service_at END AS left_service_at,
+         CASE WHEN past.id IS NULL THEN s.trial_ends_at ELSE past.trial_ends_at END AS trial_ends_at) life
+       LEFT JOIN LATERAL (SELECT min(pr.period_start)::timestamp AT TIME ZONE $1 AS first_day FROM renewals pr LEFT JOIN invoices pi ON pi.id = pr.invoice_id WHERE pr.subscription_id = s.id AND CASE WHEN past.id IS NULL
+         THEN pr.status = 'paid' AND ${inThisLifeSql('pr.created_at', 's')} ELSE pi.status = 'paid' AND pr.created_at < past.restarted_at AND pr.created_at >= COALESCE(past.started_at, '-infinity') END) bought ON true
       WHERE o.fulfillment_state = 'applied' AND NOT o.cancelled
         -- A trial that ended without a paid period never billed.
-        AND NOT (s.state IN ('suspended', 'cancelled') AND ${neverPaidTrialSql('s')})
-        -- A refunded first payment bought nothing: what was applied before the refund ended the subscription is not revenue.
-        AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.action = 'subscription.cancellation_effective' AND e.subject = o.subscription_id::text
-          AND e.metadata->>'cause' = 'refund' AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= e.created_at)
+        AND NOT CASE WHEN past.id IS NULL THEN s.state IN ('suspended', 'cancelled') AND ${neverPaidTrialSql('s')} ELSE past.trial_ends_at IS NOT NULL AND bought.first_day IS NULL END
+        -- A refunded first payment bought nothing: what its life had applied before the refund ended it is not revenue.
+        AND NOT EXISTS (SELECT 1 FROM audit_events e LEFT JOIN invoices ri ON ri.id::text = e.metadata->>'invoice_id' LEFT JOIN orders ro ON ro.id = ri.order_id WHERE e.action = 'subscription.cancellation_effective' AND e.subject = o.subscription_id::text
+          AND e.metadata->>'cause' = 'refund' AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= e.created_at
+          AND ${sameLifeSql('COALESCE(ro.created_at, e.created_at)', 'o.created_at', 's.id')})
       ORDER BY o.subscription_id, r.revision`, [BUSINESS_TIME_ZONE])).rows
   const tally = new Map<string, { n: number, exponent: number }>()
   for (const row of rows) tally.set(row.currency, { n: (tally.get(row.currency)?.n ?? 0) + 1, exponent: row.exponent })
@@ -65,12 +76,12 @@ async function loadBook(db: Ask): Promise<Book> {
     ?? [FALLBACK_CURRENCY.currency, { exponent: FALLBACK_CURRENCY.exponent }]
   const kept = rows.filter(row => row.currency === currency)
   const orders = kept.map((row): AppliedOrder => ({
-    subscription_id: row.subscription_id, applied_at: new Date(row.applied_at).getTime(),
+    life: row.life, applied_at: new Date(row.applied_at).getTime(),
     ...recurringOf(row, row.cadence as Cadence), paying: row.recurring_minor > 0,
   }))
-  const trialEnds = new Map<string, number>(kept.filter(row => row.trial_ends_at).map(row => [row.subscription_id, new Date(row.trial_ends_at).getTime()]))
-  const departed: Departed = new Map(kept.filter(row => DEPARTED_STATES.includes(row.state)).map(row => [row.subscription_id, row.left_service_at ? new Date(row.left_service_at).getTime() : null]))
-  const ended = new Map<string, number>(kept.filter(row => row.state === 'cancelled' && row.left_service_at).map(row => [row.subscription_id, new Date(row.left_service_at).getTime()]))
+  const trialEnds = new Map<string, number>(kept.filter(row => row.trial_ends_at).map(row => [row.life, new Date(row.trial_ends_at).getTime()]))
+  const departed: Departed = new Map(kept.filter(row => DEPARTED_STATES.includes(row.state)).map(row => [row.life, row.left_service_at ? new Date(row.left_service_at).getTime() : null]))
+  const ended = new Map<string, number>(kept.filter(row => row.state === 'cancelled' && row.left_service_at).map(row => [row.life, new Date(row.left_service_at).getTime()]))
   // What reached a subscription after it ended, or would have billed only from a trial end it never saw, never billed.
   const timelines: Timelines = new Map([...settleTrials(toTimelines(orders), trialEnds)]
     .map(([id, timeline]): [string, AppliedOrder[]] => [id, timeline.filter(order => order.applied_at < (ended.get(id) ?? Infinity))]).filter(([, timeline]) => timeline.length))
@@ -118,8 +129,11 @@ async function trialConversion(db: Ask, period: Period, now: Date) {
   const row = (await db.query(
     `SELECT count(*) AS ended,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=t.id AND i.status='paid'
-         AND i.subtotal_minor>0 AND i.kind='renewal' AND i.total_minor>${creditedMinorSql('i.id')} AND ${notOnlyAiTopupSql('i.id')})) AS paid
-     FROM subscriptions t WHERE t.state<>'pending' AND t.trial_ends_at >= $1 AND t.trial_ends_at < LEAST($2::timestamptz,$3::timestamptz)`,
+         AND i.created_at>=COALESCE(t.started_at,'-infinity') AND i.created_at<COALESCE(t.restarted_at,'infinity') AND i.subtotal_minor>0 AND i.kind='renewal' AND i.total_minor>${creditedMinorSql('i.id')} AND ${notOnlyAiTopupSql('i.id')})) AS paid
+     FROM (SELECT id,trial_ends_at,restarted_at AS started_at,NULL::timestamptz AS restarted_at FROM subscriptions WHERE state<>'pending'
+       UNION ALL SELECT s.id,past.trial_ends_at,past.started_at,past.restarted_at FROM subscriptions s JOIN audit_events e ON e.subject=s.id::text AND e.step='subscription.resumed' AND e.metadata ? 'restarted_at'
+         CROSS JOIN LATERAL (SELECT (e.metadata->>'restarted_at')::timestamptz AS restarted_at,(e.metadata#>>'{earlier_life,started_at}')::timestamptz AS started_at,(e.metadata#>>'{earlier_life,trial_ends_at}')::timestamptz AS trial_ends_at) past) t
+     WHERE t.trial_ends_at >= $1 AND t.trial_ends_at < LEAST($2::timestamptz,$3::timestamptz)`,
     [new Date(start), new Date(end), now])).rows[0]
   return { trial_conversion_rate: orNoData(ratio(num(row.paid), num(row.ended))) }
 }
@@ -129,7 +143,7 @@ async function hoursToReady(db: Ask, period: Period): Promise<AnalyticsFigure<nu
   const row = (await db.query(
     `SELECT AVG(EXTRACT(EPOCH FROM fe.applied_at - i.paid_at)) AS seconds
        FROM orders o JOIN fulfillment_effects fe ON fe.order_id = o.id JOIN invoices i ON i.order_id = o.id
-      WHERE o.kind = 'new' AND o.fulfillment_state = 'applied' AND NOT o.cancelled AND i.status = 'paid'
+      WHERE o.kind = 'new' AND o.expected_applied_revision_id IS NULL AND o.fulfillment_state = 'applied' AND NOT o.cancelled AND i.status = 'paid'
         AND i.paid_at <= fe.applied_at AND fe.applied_at >= $1 AND fe.applied_at < $2`, [new Date(start), new Date(end)])).rows[0]
   return orNoData(row.seconds === null ? null : num(row.seconds) / 3600)
 }

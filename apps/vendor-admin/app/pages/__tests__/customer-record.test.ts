@@ -21,7 +21,7 @@ afterEach(() => mounted.splice(0).forEach(page => page.stop()))
 
 const customer = { id: 'c1', name: 'Acme', tenant_id: 't1', subscription: null }
 
-async function customerPage(path: string, query: Record<string, string> = {}, options: { grants?: string[], subscription?: unknown, agreements?: Agreement[], deletion?: object } = {}) {
+async function customerPage(path: string, query: Record<string, string> = {}, options: { grants?: string[], subscription?: unknown, agreements?: Agreement[], deletion?: object, workspace?: string } = {}) {
   const route = reactive({ path, query, params: { id: 'c1' }, fullPath: path })
   const api = {
     customer: vi.fn(async () => ({ ...customer, subscription: options.subscription ?? null })), subscription: vi.fn(async () => null), branches: vi.fn(async () => null), usage: vi.fn(async () => null),
@@ -34,7 +34,7 @@ async function customerPage(path: string, query: Record<string, string> = {}, op
     ...subscriptions, ...ownerOnly, ...commercial, ...deletion, ...clients, ...agreementUtils, attentionTab, entitledSelections, customerDisplayBadge, operationStatusBadge, invoiceStatusBadge, formatCommercialMoney, formatBusinessDate, formatBusinessDateTime, formatLastServiceDay,
     useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => (params?.date || params?.due ? `${key} ${params.date ?? params.due}` : key), locale: ref('en') }),
     createError: (e: unknown) => e, useCopyLink: () => ({}),
-    useVendorTenant: (id: { value: string }) => { tenantId.value = id.value; return { data: ref(null), error: ref(null), pending: ref(false), refresh: vi.fn() } },
+    useVendorTenant: (id: { value: string }) => { tenantId.value = id.value; return { data: ref(options.workspace ? { status: options.workspace } : null), error: ref(null), pending: ref(false), refresh: vi.fn() } },
     useTenantRecentOperations: () => ({ data: ref([]), error: ref(null), refresh: vi.fn() }),
     useWorkspaceProvisioning: () => ({ error: null, provisioning: null, loginUrl: null, refreshNow: vi.fn() }),
     useRoute: () => route, useVendorContext: () => ({ can: (grant: string) => !options.grants || options.grants.includes(grant) }),
@@ -123,6 +123,19 @@ it('lists the agreements newest first and offers a new one only to a seller, and
   expect(await startsDeal(page)).toBe(true)
   const open = await customerPage('/customers/c1', { tab: 'subscription' }, { subscription: ownSubscription, agreements: [dealAgreement()] })
   expect(await startsDeal(open.page)).toBe(false)
+  // A cancelled customer comes back with a new agreement, unless it asked to delete its workspace.
+  const back = async (deletion: object | null) => (await customerPage('/customers/c1', { tab: 'subscription' }, { subscription: { ...ownSubscription, state: 'cancelled', deletion }, agreements: [dealAgreement({ status: 'ended' })] })).page
+  const returning = await back(null)
+  expect(await startsDeal(returning)).toBe(true); expect((await returning.rendered()).html).toContain('vendor.agreements.newTitle')
+  // Its workspace reads as read-only, whatever the registry says; a running one as the registry says.
+  const badge = async (state: string) => (await (await customerPage('/customers/c1', {}, { subscription: { ...ownSubscription, state }, workspace: 'active' })).page.rendered()).captured.map(node => String(node.props.label ?? ''))
+  expect(await badge('cancelled')).toContain('vendor.customers.workspaceReadOnly')
+  expect(await badge('active')).not.toContain('vendor.customers.workspaceReadOnly')
+  // What ended is not stopped again.
+  const running = (await customerPage('/customers/c1', { tab: 'subscription' }, { subscription: { ...ownSubscription, state: 'active' }, agreements })).page
+  expect((await running.rendered()).captured.some(node => node.props['data-testid'] === 'suspend-subscription')).toBe(true)
+  expect((await returning.rendered()).captured.some(node => node.props['data-testid'] === 'suspend-subscription')).toBe(false)
+  expect(await startsDeal(await back({ state: 'requested', requested_at: '2027-03-10T08:00:00Z', confirmed_at: null, due_at: null, hold_until: null }))).toBe(false)
   const reader = await customerPage('/customers/c1', { tab: 'subscription' }, { grants: ['vendor.read'], subscription: ownSubscription, agreements })
   expect(reader.deals.listAll).not.toHaveBeenCalled(); expect(await startsDeal(reader.page)).toBe(false)
 })

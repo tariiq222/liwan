@@ -6,7 +6,8 @@ const RIYADH_OFFSET_MS = 3 * 3_600_000
 
 /** One applied order: from `applied_at` on, its revision is what the subscription is billed for. */
 export interface AppliedOrder {
-  subscription_id: string, applied_at: number
+  /** The subscription, or one of its earlier lives when the customer was cancelled and returned. */
+  life: string, applied_at: number
   mrr_minor: number, branch_mrr_minor: number, cycle_minor: number, arr_minor: number
   /** The revision costs something each period; a deal that costs nothing is a customer but not a paying one. */
   paying: boolean
@@ -36,9 +37,9 @@ export function recurringOf({ recurring_minor, extra_branches_minor }: Pick<Appl
 export function toTimelines(orders: readonly AppliedOrder[]): Timelines {
   const timelines: Timelines = new Map()
   for (const order of [...orders].sort((a, b) => a.applied_at - b.applied_at)) {
-    const list = timelines.get(order.subscription_id)
+    const list = timelines.get(order.life)
     if (list) list.push(order)
-    else timelines.set(order.subscription_id, [order])
+    else timelines.set(order.life, [order])
   }
   return timelines
 }

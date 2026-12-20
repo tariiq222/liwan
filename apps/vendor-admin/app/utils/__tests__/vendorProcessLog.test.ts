@@ -37,6 +37,11 @@ describe('process log change rows', () => {
     expect(voided[0]!.text).not.toContain(' to ')
     expect(rows({ amount_minor: { from: 34500, to: 0 } })[0]!.labelKey).toBe('vendor.processLog.fields.amount_minor')
   })
+  it('says which trial of the customer an agreement gave, from the second one on', () => {
+    expect(rows({ trial_days: { from: null, to: 14 }, trial_number: { from: null, to: 2 } })).toEqual([
+      { field: 'trial_days', labelKey: 'vendor.processLog.fields.trial_days', text: '14' }, { field: 'trial_number', labelKey: 'vendor.processLog.fields.trial_number', text: '2' },
+    ])
+  })
   it('says in words why a subscription ended', () => {
     const t2 = (key: string) => (key.startsWith('vendor.processLog.values.end_cause.') ? `cause:${key.split('.').pop()}` : (messages[key] ?? key))
     const ended = changeRows({ subscription_state: { from: 'active', to: 'cancelled' }, end_cause: { from: null, to: 'first_invoice_unpaid' } }, 'en', t2, key => key.startsWith('vendor.processLog.values.end_cause.') || key in messages)

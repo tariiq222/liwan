@@ -19,18 +19,19 @@ import { hasReachableManager } from './orders.js'
 import { deliveredEntitlement, queueAiPush } from './ai-ledger.js'
 import { activateAgreement } from './agreement-records.js'
 import { trialEndsAt } from './renewals.js'
+import { reopensSql, restartSubscription } from './customer-return.js'
 import { WORKSPACE_DELAY_MS } from './workspace-delay-notice.js'
 import { logText } from '../log-text.js'
 
 /**
- * A trial counts from the day the workspace is delivered. A first activation that waited longer than the delay notice
+ * A trial counts from the day the workspace is delivered. An activation that waited longer than the delay notice
  * (provisioning was down) restarts the 14 days when its job is built, in the transaction that builds the job, so the
  * first invoice and the subscription agree on the end. An on-time delivery keeps the date set at sign-up.
  */
 async function startTrialAtDelivery(client: PoolClient, order: Record<string, any>, now: Date): Promise<void> {
   const current = order.trial_ends_at ? new Date(order.trial_ends_at) : null
-  const firstTrial = order.kind === 'new' && order.payment_state === 'not_required' && !order.applied_revision_id && order.subscription_state === 'trialing'
-  if (!current || !firstTrial || now.getTime() - new Date(order.created_at).getTime() < WORKSPACE_DELAY_MS) return
+  const startsTrial = order.kind === 'new' && order.payment_state === 'not_required' && order.subscription_state === 'trialing'
+  if (!current || !startsTrial || now.getTime() - new Date(order.created_at).getTime() < WORKSPACE_DELAY_MS) return
   const restarted = new Date(trialEndsAt(order.snapshot.trial_days, now))
   if (restarted <= current) return
   await client.query('UPDATE subscriptions SET trial_ends_at=$2,revision=revision+1 WHERE id=$1', [order.subscription_id, restarted])
@@ -48,13 +49,13 @@ const PERMANENT_CODES = [...UNRETRYABLE_ENQUEUE_REFUSALS, 'order_not_found']
 export const FULFILLMENT_MAX_ATTEMPTS = 10
 
 /**
- * Receipt application is atomic with branch activation and the commercial revision. Only a first order activates a subscription: every
+ * Receipt application is atomic with branch activation and the commercial revision. Only a first order, and the return of a cancelled customer, activates a subscription: every
  * later receipt changes what is applied and leaves the state to what decides it (the trial's end, a payment, dunning, a cancellation), so
  * delivering a covered change or a catalog release never reopens an account that is stopped, nor turns a trial into a paid subscription.
  */
 export async function applyReceipt(pool: Pool, input: { order_id: string; receipt: SubscriptionReceipt; verifiedDigest?: string }) {
   try { return await transaction(pool, async client => {
-    const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,s.state AS subscription_state,s.trial_ends_at,
+    const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,s.state AS subscription_state,s.trial_ends_at,${reopensSql('o', 's')} AS reopens,
       r.snapshot,r.agreement_id,(SELECT n.period_end::text FROM renewals n WHERE n.order_id=o.id AND n.status='paid') AS paid_until FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
       JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF o,s`, [input.order_id])
     const order = result.rows[0]
@@ -72,8 +73,10 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
     const firstRenewalAt = order.subscription_state === 'trialing' && order.trial_ends_at ? riyadhDate(new Date(order.trial_ends_at)) : order.paid_until ?? order.snapshot.period_end ?? null
     await client.query(`UPDATE subscriptions SET applied_revision_id=$2,target_revision_id=NULL,
       state=CASE WHEN state='pending' AND applied_revision_id IS NULL THEN 'active' ELSE state END,
-      renewal_at=CASE WHEN applied_revision_id IS NULL THEN COALESCE($3::date,renewal_at) ELSE renewal_at END,
-      revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, firstRenewalAt])
+      renewal_at=CASE WHEN $4 THEN COALESCE($3::date,renewal_at) ELSE renewal_at END,
+      revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, firstRenewalAt, !order.applied_revision_id || order.kind === 'new'])
+    if (order.reopens) await restartSubscription(client, order, { to: 'active', today: riyadhDate(new Date()), trial_ends_at: null, renewal_at: firstRenewalAt, actor: 'system:billing',
+      reason: order.payment_state === 'paid' ? 'payment_received' : 'vendor_decision' })
     if (await activateAgreement(client, order.agreement_id, order.payment_state === 'paid' ? 'payment_received' : 'vendor_decision')) await queueAiPush(client, order.customer_id, `agreement:${order.agreement_id}`)
     // Automatic renewal the settings no longer allow ends with the next configuration applied; the saved card stays.
     await disableAutoRenewIfForbidden(client, order.subscription_id)

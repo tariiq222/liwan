@@ -105,3 +105,17 @@ it('B8: the deletion banner of a stopped workspace stays on a subscription page 
   const without = await mount({ capabilities: ['settings.branding.manage'], platform: { state: 'active' } }, stopped, '/subscription')
   expect(without.notice.value).toMatchObject({ key: 'workspace_deletion' })
 })
+
+it('an ended subscription with a new agreement asks to pay it, and for nothing while its transfer is reviewed', async () => {
+  const ended = (order: unknown) => vi.fn(async () => view({ state: 'cancelled', trial_ends_at: null, pending_order: order }))
+  const unpaid = { payment_state: 'awaiting_payment' }
+  const billing = (underReview: boolean) => ({ invoices: vi.fn(async () => ({ items: [{ id: 'inv-2', status: 'issued' }] })), bankTransfer: vi.fn(async () => ({ transfer_under_review: underReview })) })
+  const me = { capabilities: ['settings.branding.manage'], platform: { state: 'payment_suspended' } }
+  expect((await mount(me, ended(unpaid), '/crm', billing(false))).notice.value).toMatchObject({ messageKey: 'subscription.notice.ended.offer.manager', action: { to: '/subscription' } })
+  const reviewed = await mount(me, ended(unpaid), '/crm', billing(true))
+  expect(reviewed.notice.value).toMatchObject({ key: 'subscription_ended', messageKey: 'subscription.bankTransfer.review.pending' }); expect(reviewed.notice.value?.action).toBeUndefined()
+  // With no new agreement the invoices of the ended subscription are not read at all.
+  const old = billing(false)
+  expect((await mount(me, ended(null), '/crm', old)).notice.value).toMatchObject({ messageKey: 'subscription.notice.ended.manager' })
+  expect(old.invoices).not.toHaveBeenCalled()
+})

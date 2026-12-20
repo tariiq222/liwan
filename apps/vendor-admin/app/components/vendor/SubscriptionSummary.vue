@@ -17,6 +17,7 @@ const card = computed(() => props.subscription.auto_renew.payment_method)
 const cardState = computed(() => (card.value ? savedCardState(card.value, new Date()) : null))
 const CARD_TONE = { active: 'success', inactive: 'warning', expired: 'destructive' } as const
 const order = computed(() => props.subscription.pending_order)
+const ended = computed(() => props.subscription.state === 'cancelled')
 </script>
 <template>
   <div class="space-y-4" data-slot="subscription-summary">
@@ -30,8 +31,12 @@ const order = computed(() => props.subscription.pending_order)
       <SharedPropertyRow :label="t('vendor.customers.sub.ownState')">{{ t(`vendor.customers.sub.ownStates.${subscription.state}`) }}</SharedPropertyRow>
       <SharedPropertyRow v-if="agreed" :label="t('vendor.agreements.fields.recurring')" data-slot="agreed-amount"><bdi dir="ltr" class="tabular-nums">{{ formatCommercialMoney(sar(agreed.recurring_minor), locale) }}</bdi></SharedPropertyRow>
       <SharedPropertyRow :label="t('vendor.agreements.fields.cadence')" :value="subscription.applied ? cadenceLabel(subscription.applied.cadence, t) : null" />
-      <SharedPropertyRow :label="t('vendor.customers.sub.period')" :value="subscription.current_period ? t('vendor.customers.sub.periodRange', { from: date(subscription.current_period.start), to: date(subscription.current_period.end) }) : null" />
-      <SharedPropertyRow :label="t('vendor.customers.renewal')" :value="date(subscription.renewal_at)" />
+      <!-- What ended has no period and no renewal: the day it stopped instead. -->
+      <SharedPropertyRow v-if="ended" :label="t('vendor.customers.sub.endedOn')" :value="date(subscription.ended_on) ?? t('vendor.common.unknown')" data-slot="ended-on" />
+      <template v-else>
+        <SharedPropertyRow :label="t('vendor.customers.sub.period')" :value="subscription.current_period ? t('vendor.customers.sub.periodRange', { from: date(subscription.current_period.start), to: date(subscription.current_period.end) }) : null" />
+        <SharedPropertyRow :label="t('vendor.customers.renewal')" :value="date(subscription.renewal_at)" />
+      </template>
       <SharedPropertyRow :label="t('vendor.customers.sub.autoRenew')" :value="subscription.auto_renew.enabled ? t('vendor.common.yes') : t('vendor.common.no')" />
       <SharedPropertyRow :label="t('vendor.customers.sub.card')" data-slot="saved-card">
         <template v-if="card && cardState">

@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { daysBetween, riyadhDate } from '@liwan/commercial-contracts'
 import { firstPeriodOwesSql } from './agreement-records.js'
+import { returnUnderWaySql } from './customer-return.js'
 import { invoiceHeldSql } from './invoice-due.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
@@ -25,7 +26,7 @@ export async function sendTrialNotices(pool: Pool, input: { now: Date; mail: Mai
     JOIN customers c ON c.id=s.customer_id
     LEFT JOIN LATERAL (SELECT fi.* FROM invoices fi JOIN renewals r ON r.invoice_id=fi.id
       WHERE fi.subscription_id=s.id AND fi.status='issued' AND r.status<>'superseded' ORDER BY r.period_start LIMIT 1) i ON true
-    WHERE s.state='trialing' AND NOT s.manual_suspension AND s.trial_ends_at IS NOT NULL AND NOT COALESCE(${invoiceHeldSql('i.id')},false) ORDER BY s.id`)).rows
+    WHERE s.state='trialing' AND NOT s.manual_suspension AND s.trial_ends_at IS NOT NULL AND NOT ${returnUnderWaySql('s')} AND NOT COALESCE(${invoiceHeldSql('i.id')},false) ORDER BY s.id`)).rows
   let sent = 0
   for (const row of rows) {
     if (input.signal?.aborted) return sent

@@ -89,7 +89,7 @@ suite('schema 101: every subscription revision becomes an agreement', () => {
     FROM agreements a JOIN subscription_revisions r ON r.agreement_id=a.id WHERE r.id=$1`, [revision])).rows[0]
   const money = async () => [
     (await pool.query('SELECT * FROM invoices ORDER BY id')).rows, (await pool.query('SELECT * FROM charges ORDER BY id')).rows, (await pool.query('SELECT * FROM orders ORDER BY id')).rows,
-    (await pool.query('SELECT * FROM renewals ORDER BY id')).rows, (await pool.query("SELECT to_jsonb(s)-'usage_awaited_since' AS subscription FROM subscriptions s ORDER BY id")).rows,
+    (await pool.query("SELECT to_jsonb(r)-'set_aside_by' AS renewal FROM renewals r ORDER BY id")).rows, (await pool.query("SELECT to_jsonb(s)-'usage_awaited_since'-'restarted_at' AS subscription FROM subscriptions s ORDER BY id")).rows,
     (await pool.query("SELECT id,snapshot->'entitlement' AS entitlement,snapshot-'recurring_minor'-$1::text[] AS rest FROM subscription_revisions ORDER BY id", [SOLD_FROM])).rows,
   ]
 

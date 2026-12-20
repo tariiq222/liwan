@@ -36,7 +36,7 @@ describe('analytics model', () => {
     expect(riyadhDay(Date.parse('2026-10-15T20:59:00Z'))).toBe('2026-10-15')
   })
   it('starts billing at the end of the trial, with only the last order inside the trial kept', () => {
-    const order = (applied: string, mrr: number): AppliedOrder => ({ subscription_id: 's', applied_at: Date.parse(applied), mrr_minor: mrr, branch_mrr_minor: 0, cycle_minor: mrr, arr_minor: mrr * 12, paying: true })
+    const order = (applied: string, mrr: number): AppliedOrder => ({ life: 's', applied_at: Date.parse(applied), mrr_minor: mrr, branch_mrr_minor: 0, cycle_minor: mrr, arr_minor: mrr * 12, paying: true })
     const trialEnd = Date.parse('2026-10-08T00:00:00Z')
     const timelines = settleTrials(toTimelines([order('2026-09-20T00:00:00Z', 100), order('2026-09-25T00:00:00Z', 200)]), new Map([['s', trialEnd]]))
     expect(timelines.get('s')!.map(o => [o.applied_at, o.mrr_minor])).toEqual([[trialEnd, 200]])

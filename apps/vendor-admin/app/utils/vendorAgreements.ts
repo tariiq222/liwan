@@ -4,6 +4,7 @@ import {
 } from '@liwan/commercial-contracts'
 import type { StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 import { commercialErrorKey, commercialFailure, CURRENCY, dependencyHints, EXPONENT, minorToInput, parseCount, parseVendorMoneyInput } from './vendorCommercial'
+import { formatAgreedStorage } from './storage'
 import { trialEndAfter } from './vendorSubscriptions'
 
 export const agreementPath = (customerId: string, agreementId: string): string => `/customers/${encodeURIComponent(customerId)}/agreements/${encodeURIComponent(agreementId)}`
@@ -138,11 +139,20 @@ const CODE_FIELD: Record<string, DealField | 'slug' | 'admin_login'> = {
 export const LIMIT_FIELD: Record<string, DealField> = { 'users.limit': 'users', 'storage.limit_mb': 'storage_mb', 'branches.extra_limit': 'extra_branches' }
 const CUSTOMER_FIELDS = ['name', 'admin_name', 'admin_login', 'slug'] as const
 export type DealFormField = DealField | (typeof CUSTOMER_FIELDS)[number]
+/** The label each field of a deal is drawn with, so a message away from its field can name it. */
+export const FIELD_LABEL: Record<DealFormField, string> = {
+  apps: 'vendor.agreements.fields.apps', users: 'vendor.agreements.fields.users', storage_mb: 'vendor.agreements.fields.storage', extra_branches: 'vendor.agreements.fields.branches',
+  ai_allowance_units: 'vendor.agreements.fields.ai', recurring_minor: 'vendor.agreements.fields.recurring', setup_fee_minor: 'vendor.agreements.fields.setupFee', cadence: 'vendor.agreements.fields.cadence',
+  term_months: 'vendor.agreements.fields.termMonths', end_date: 'vendor.agreements.fields.endDate', trial_days: 'vendor.agreements.fields.trialDays', starts: 'vendor.agreements.fields.starts',
+  name: 'vendor.customers.newPage.company', admin_name: 'vendor.customers.newPage.adminName', admin_login: 'vendor.customers.newPage.adminLogin', slug: 'vendor.customers.newPage.slug',
+}
 
 /** Refusals that say the agreement moved on since it was read: the way on is to load it as it stands. */
 const MOVED_ON = new Set(['revision_conflict', 'approval_not_required', 'agreement_not_draft', 'agreement_not_issued', 'agreement_paid'])
 /** A refused request as the form shows it: the words, and the field they belong to when there is one. */
 export type DealRefusal = { key: string; params: Record<string, string>; field?: DealFormField; movedOn: boolean }
+/** Storage in use as a deal can hold it: a started gigabyte counts whole, so agreeing on the number shown is enough. */
+const wholeGigabytes = (mb: number): string => formatAgreedStorage(Math.ceil(mb / AGREEMENT_STORAGE_UNIT_MB) * AGREEMENT_STORAGE_UNIT_MB)
 export function dealRefusal(cause: unknown): DealRefusal {
   const failure = commercialFailure(cause)
   const named = failure.field?.replace(/^terms\./, '').split(/[.[]/, 1)[0] ?? ''
@@ -151,6 +161,6 @@ export function dealRefusal(cause: unknown): DealRefusal {
   const invalidTerm = failure.code === 'invalid' && field && isDealField(field)
   return {
     key: used !== undefined ? 'vendor.agreements.belowUsage' : invalidTerm ? `vendor.agreements.invalid.${field}` : commercialErrorKey(cause),
-    params: used !== undefined ? { used } : {}, ...(field ? { field } : {}), movedOn: MOVED_ON.has(failure.code),
+    params: used !== undefined ? { used: field === 'storage_mb' ? wholeGigabytes(Number(used)) : used } : {}, ...(field ? { field } : {}), movedOn: MOVED_ON.has(failure.code),
   }
 }

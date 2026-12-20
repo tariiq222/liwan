@@ -11,7 +11,7 @@ type Exists = (key: string) => boolean
 
 /** The facts a step may show, in reading order. Record ids other than the replacement invoice are technical and never listed. */
 const SHOWN: readonly ProcessChangeField[] = ['amount_minor', 'value_date', 'due_at', 'trial_ends_at', 'size_bytes', 'review_state', 'payment_state', 'invoice_status', 'subscription_state', 'end_cause',
-  'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'ai_allowance_units', 'trial_days', 'starts_on', 'limit_key', 'limit_used', 'limit_agreed']
+  'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'ai_allowance_units', 'trial_days', 'trial_number', 'starts_on', 'limit_key', 'limit_used', 'limit_agreed']
 const STATE_FIELDS: readonly ProcessChangeField[] = ['review_state', 'payment_state', 'invoice_status', 'subscription_state', 'end_cause', 'agreement_status']
 const MONEY_FIELDS: readonly ProcessChangeField[] = ['amount_minor', 'recurring_minor', 'setup_fee_minor']
 const LIMIT_AMOUNT_FIELDS: readonly ProcessChangeField[] = ['limit_used', 'limit_agreed']

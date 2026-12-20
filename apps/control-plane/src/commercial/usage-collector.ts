@@ -124,7 +124,8 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
           FROM subscriptions s
           JOIN tenants t ON t.id=s.tenant_id AND t.operations_enabled=true AND t.status NOT IN ('deleting','deleted')
           JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
-          WHERE s.applied_revision_id IS NOT NULL AND ${tenantStatusSql('s')}='active'
+          WHERE s.applied_revision_id IS NOT NULL AND (${tenantStatusSql('s')}='active'
+            OR (s.state='cancelled' AND NOT s.manual_suspension AND EXISTS (SELECT 1 FROM agreements d WHERE d.customer_id=s.customer_id AND d.status='draft')))
           ORDER BY b.control_tenant_id, s.id) x
         LEFT JOIN usage_collection_attempts a ON a.tenant_id=x.tenant_id
         ORDER BY a.attempted_at ASC NULLS FIRST, x.tenant_id LIMIT $1`, [input.limit ?? DEFAULT_LIMIT])).rows as Array<{ tenant_id: string; database_name: string; registry_revision: string }>

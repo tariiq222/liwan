@@ -110,6 +110,8 @@ export const processChangeFieldSchema = z.enum([
   'order_id', 'attempt_id', 'credit_note_id', 'replacement_order_id', 'replacement_invoice_id',
   // An agreement step: the deal's version, amounts, quantities and dates, never its guide price, floor or the people's names.
   'agreement_id', 'agreement_version', 'agreement_status', 'recurring_minor', 'setup_fee_minor', 'users', 'storage_mb', 'extra_branches', 'app_count', 'ai_allowance_units', 'trial_days', 'starts_on',
+  // Which trial of the customer it starts, from the second one on.
+  'trial_number',
   // Why a scheduled agreement did not start on its day: the limit the customer is above, what it uses and what was agreed.
   'limit_key', 'limit_used', 'limit_agreed',
 ])

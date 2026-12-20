@@ -10,8 +10,8 @@ import { endAgreements } from './agreement-records.js'
 import { enqueueOutbox } from './outbox.js'
 
 export const CANCELLATION_NOTICE_KIND = 'cancellation.notice'
-/** Why a subscription ended: cancelled at once, its cancelled period ran out, its renewal invoice was voided to end it, its first payment was refunded, or its first invoice after the trial stayed unpaid. */
-export type EndCause = 'cancelled_now' | 'period_end' | 'renewal_voided' | 'refund' | 'first_invoice_unpaid'
+/** Why a subscription ended: cancelled at once, its cancelled period ran out, its renewal invoice was voided to end it, its first payment was refunded, its first invoice after the trial stayed unpaid, or the workspace never got the trial a cancelled customer returned with. */
+export type EndCause = 'cancelled_now' | 'period_end' | 'renewal_voided' | 'refund' | 'first_invoice_unpaid' | 'return_undelivered'
 export type CancellationNoticePayload = { subscription_id: string; effective_on: string } & ({ type: 'cancelled' | 'resumed' | 'ending_soon' } | { type: 'ended'; cause: EndCause })
 
 const END_REASON: Record<Ending['by'], ProcessReason> = { customer: 'customer_decision', vendor: 'vendor_decision', system: 'payment_overdue' }
@@ -48,18 +48,20 @@ export async function recordEnding(client: PoolClient, sub: Record<string, any> 
 
 /**
  * Ends a subscription now, whatever ends it: the one way into `cancelled`. Nothing is owed any more, nothing is charged, and the workspace goes
- * read-only with export (the status sync delivers it). What the customer already paid for is not touched; a change it paid for that failed to arrive is released at the next recovery pass, which refunds it. The caller holds the subscription lock,
+ * read-only with export (the status sync delivers it). What the customer already paid for is not touched; a change it paid for that failed to arrive is released at the next recovery pass, which refunds it. An undelivered order that was to open the subscription
+ * is waited for no more, and the trial a return never got is none. The caller holds the subscription lock,
  * and has judged whether it may end. Refused while finance reviews a transfer, or the customer says it sent one. A vendor suspension stands beside the state
  * and stays.
  */
 export async function endSubscriptionOn(client: PoolClient, sub: Record<string, any> & { id: string }, ending: Ending): Promise<void> {
   if (sub.state === 'cancelled') return
-  const { actor, now } = ending, reason = END_REASON[ending.by]
+  const { actor, now } = ending, reason = ending.cause === 'return_undelivered' ? 'recorded' : END_REASON[ending.by]
   const voided = await voidUnpaidInvoices(client, sub, actor, reason)
   await client.query(`UPDATE orders SET fulfillment_retry_at=$2 WHERE subscription_id=$1 AND NOT cancelled AND fulfillment_state IN ('failed','needs_intervention') AND payment_state IN ('paid','not_required')`, [sub.id, now])
   await disableAutoRenew(client, sub.id, { actor, reason: 'The subscription ended' })
   await client.query(`UPDATE subscriptions SET state='cancelled',grace_ends_at=NULL,cancel_requested_at=NULL,cancel_requested_by=NULL,cancel_reason=NULL,
-    target_revision_id=CASE WHEN EXISTS (SELECT 1 FROM orders o WHERE o.id=ANY($2::uuid[]) AND o.target_revision_id=subscriptions.target_revision_id) THEN NULL ELSE target_revision_id END,
+    target_revision_id=CASE WHEN EXISTS (SELECT 1 FROM orders o WHERE o.target_revision_id=subscriptions.target_revision_id AND (o.id=ANY($2::uuid[]) OR o.kind='new')) THEN NULL ELSE target_revision_id END,
+    trial_ends_at=CASE WHEN restarted_at IS NOT NULL AND EXISTS (SELECT 1 FROM orders o WHERE o.target_revision_id=subscriptions.target_revision_id AND o.kind='new') THEN NULL ELSE trial_ends_at END,
     revision=revision+1 WHERE id=$1`, [sub.id, voided])
   await endAgreements(client, { id: sub.id, customer_id: sub.customer_id }, { actor, reason: 'vendor_decision' })
   await recordStep(client, { step: 'subscription.ended', actor, customer_id: sub.customer_id, subject: sub.id, reason,

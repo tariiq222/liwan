@@ -13,14 +13,16 @@ import { SAVED_CARD_MISSING_MINUTES } from './notice-timings.js'
 import { enqueueBillingNotice } from './billing-notices.js'
 import { markTopupRefunded, queueAiPush, recordPaidTopup } from './ai-ledger.js'
 import { isTopupOrder } from './topup-order.js'
-import { recordFulfillmentFailure } from './settlements.js'
+import { BANK_TRANSFER_PROVIDER, recordFulfillmentFailure } from './settlements.js'
 import { AI_BALANCE_LIMIT_EXCEEDED, closeReturned, isSubscriptionChange, releaseReturnedChange, scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import type { ReturnOrigin } from './return-origin.js'
+import { reopensSql } from './customer-return.js'
 import { startFirstPaidPeriod } from './first-period.js'
+import { deletionClockRunningSql } from './tenant-deletion-read.js'
 import { endDunning, onRenewalPaid } from './renewals.js'
 import { failSavedCardAttempt } from './saved-card-failure.js'
 import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
-import { isPaidFirstOrder, requireReachableManager } from './orders.js'
+import { closeReturnForDeletion, isPaidFirstOrder, requireReachableManager } from './orders.js'
 import { searchUnreportedFormPayment, FORM_SEARCH_MIN_AGE_MS } from './form-payment-search.js'
 import { FORM_ATTEMPT_LIFETIME_MS, LIVE_ATTEMPT_STATUSES, lockSettlement, assertAutoRenewAllowed, callbackWithSecret, cancelIntentQuietly, closeUnpaidFormAttempt, formSession, intentMayHoldPayment,
   intentUsable, isPaymentHint, newCallbackSecret, readIntent, rejectFormPayment, resolveFormPayment, retireLiveFormAttempt } from './form-payments.js'
@@ -57,11 +59,15 @@ const matches = (a: any, e: ProviderEvent) => a.provider === e.provider && a.pro
   && (!e.attempt_id || e.attempt_id === a.id) && Number(a.amount_minor) === e.amount.minor
   && a.currency === e.amount.currency && a.exponent === e.amount.exponent && (a.mode === 'live') === e.live
 
+/** Whether the order opens a cancelled subscription whose workspace its customer confirmed to delete: it takes no money. */
+const returnIsDeleting = async (client: PoolClient, orderId: string): Promise<boolean> =>
+  (await client.query(`SELECT 1 FROM orders o JOIN subscriptions s ON s.id=o.subscription_id WHERE o.id=$1 AND ${reopensSql('o', 's')} AND ${deletionClockRunningSql('s.customer_id')}`, [orderId])).rowCount === 1
+
 async function apply(client: PoolClient, event: ProviderEvent, now = new Date()): Promise<'accepted' | 'ignored' | 'rejected'> {
   const found = (await client.query(`SELECT order_id FROM payment_attempts WHERE ${BY_PROVIDER_REF}`, [event.provider, event.provider_ref])).rows[0]
   if (!found) return 'rejected'
   // Order-first lock order matches attempt creation and serializes separate attempts.
-  const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [found.order_id])).rows[0]
+  let order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [found.order_id])).rows[0]
   const attempt = (await client.query(`SELECT * FROM payment_attempts WHERE ${BY_PROVIDER_REF} FOR UPDATE`, [event.provider, event.provider_ref])).rows[0]
   if (!matches(attempt, event)) return 'rejected'
   // A provider cancel, expiry or decline closes the attempt and nothing else: nobody was charged, so the order stays `awaiting_payment`
@@ -90,6 +96,11 @@ async function apply(client: PoolClient, event: ProviderEvent, now = new Date())
     await flagProviderRefundForCredit(client, order, attempt, event)
     await noticeRefund(client, order, attempt, event)
     return 'accepted'
+  }
+  if (event.status === 'succeeded' && order.payment_state === 'awaiting_payment' && !order.cancelled && await returnIsDeleting(client, order.id)) {
+    // Money in the bank, or taken by the provider all the same, is recorded and goes back, as for any order closed before its money came. A transfer nobody confirmed yet is refused.
+    if (attempt.provider === BANK_TRANSFER_PROVIDER && attempt.review_state === 'pending') throw new CommercialHttpError('deletion_pending', 409)
+    order = await closeReturnForDeletion(client, order.id, now)
   }
   const type = event.status === 'succeeded' ? 'payment_succeeded' : event.status === 'refunded' ? 'payment_refunded' : 'payment_pending'
   const next = nextOrderState(order as OrderStateInput, { type })
@@ -312,7 +323,17 @@ export async function closeAttemptsForReview(pool: Pool, adapter: PaymentAdapter
   await closeAttempts(pool, adapter, open, 'method_changed')
 }
 
-async function closeAttempts(pool: Pool, adapter: PaymentAdapter, attempts: any[], reason: 'order_paid' | 'method_changed') {
+/**
+ * The customer confirmed the deletion of its workspace: the card forms and links still open for its return are closed. One that cannot be closed, or is paid
+ * meanwhile, opens nothing: its settlement sends the money back.
+ */
+export async function closeAttemptsForDeletion(pool: Pool, adapter: PaymentAdapter, customerId: string) {
+  const open = (await pool.query(`SELECT a.* FROM payment_attempts a JOIN orders o ON o.id=a.order_id JOIN subscriptions s ON s.id=o.subscription_id
+    WHERE s.customer_id=$1 AND ${reopensSql('o', 's')} AND a.kind IN ('form','hosted_invoice') AND a.status = ANY($2::text[])`, [customerId, LIVE_ATTEMPT_STATUSES])).rows
+  await closeAttempts(pool, adapter, open, 'workspace_deletion')
+}
+
+async function closeAttempts(pool: Pool, adapter: PaymentAdapter, attempts: any[], reason: 'order_paid' | 'method_changed' | 'workspace_deletion') {
   for (const attempt of attempts) {
     if (attempt.kind === 'form') { await closeUnpaidFormAttempt(pool, adapter, attempt, reason); continue }
     if (!attempt.provider_ref || attempt.provider !== adapter.provider || attempt.mode !== adapter.mode || !adapter.cancelAttempt) continue
@@ -423,6 +444,8 @@ function reserveAttempt(pool: Pool, input: AttemptInput, attemptId: string, spec
     const order = (await client.query('SELECT * FROM orders WHERE id=$1 AND customer_id=$2 FOR UPDATE', [input.order_id,input.customer_id])).rows[0]
     if (!order) throw new CommercialHttpError('not_found', 404)
     if (order.payment_state !== 'awaiting_payment' || order.cancelled) throw new CommercialHttpError('payment_not_awaiting', 409)
+    // Paying a return opens the workspace again, which a deletion under way would then take: the customer withdraws it first.
+    if (await returnIsDeleting(client, order.id)) throw new CommercialHttpError('deletion_pending', 409)
     await assertNotUnderReview(client, { order_id: order.id })
     // A4/A7: never open a charge for a paid first order whose workspace could never invite anyone — the same predicate
     // fulfilment uses, with the subscription it will fulfil.

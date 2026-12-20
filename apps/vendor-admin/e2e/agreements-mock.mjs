@@ -26,6 +26,9 @@ export const SCHEDULED_AGREEMENT_ID = uuid('a0009')
 export const INCREASE_CUSTOMER_ID = uuid('c009')
 export const INCREASE_AGREEMENT_ID = uuid('a0011')
 export const INCREASE_DUE_MINOR = 15000
+/** A cancelled customer: its workspace still holds more users than a small deal allows. */
+export const CANCELLED_CUSTOMER_ID = uuid('c010')
+export const CANCELLED_USERS = 7
 /** The agreements in force of the customers opened by their link. */
 export const PAID_AGREEMENT_ID = uuid('a0004')
 export const TRIAL_AGREEMENT_ID = uuid('a0005')
@@ -50,10 +53,12 @@ const seedGuidePrices = () => [['month', 1], ['year', 10]].flatMap(([unit, times
 
 const sar = minor => ({ currency: 'SAR', exponent: 2, minor })
 const customerOf = (deals, id) => [...fixtures.customers.items, ...deals.customers].find(c => c.id === id)
+/** A first deal, and the next one of a cancelled customer, change nothing that runs. */
+const runs = subscription => Boolean(subscription?.applied) && subscription.state !== 'cancelled'
 /** What the order of these terms asks on the day it is placed. Nothing is owed while a trial runs. */
 function orderDue(deals, { customer_id, terms: to }) {
   const { subscription } = customerOf(deals, customer_id)
-  if (!subscription?.applied) return to.trial_days ? 0 : contracts.firstInvoiceTotalMinor(to)
+  if (!runs(subscription)) return to.trial_days ? 0 : contracts.firstInvoiceTotalMinor(to)
   const from = deals.agreements.find(a => a.customer_id === customer_id && a.status === 'active').terms
   return contracts.changeDueMinor({ from, to, effective_date: riyadhDay(0), period: subscription.current_period, in_trial: subscription.state === 'trialing' })
 }
@@ -72,7 +77,7 @@ function flowOf(deals, row, waitsFor, approval) {
     return agreementFlow({ reason: approval ? 'approved' : null, since: approval?.at ?? since })
   }
   // Nothing is owed while a trial runs, so it goes straight to the workspace.
-  if (row.status === 'issued' && row.terms.starts === 'now' && (subscription?.applied ? subscription.state === 'trialing' : row.terms.trial_days > 0)) return agreementFlow({ stage: 'issued', turn: 'system', next: 'deliver', ...asked(row), since })
+  if (row.status === 'issued' && row.terms.starts === 'now' && (runs(subscription) ? subscription.state === 'trialing' : row.terms.trial_days > 0)) return agreementFlow({ stage: 'issued', turn: 'system', next: 'deliver', ...asked(row), since })
   if (row.status === 'issued') return row.terms.starts === 'renewal' ? agreementFlow({ stage: 'scheduled', turn: 'system', next: 'start_at_renewal', on, since }) : agreementFlow({ stage: 'issued', turn: 'customer', next: 'pay', on: riyadhDay(7), ...asked(row), since })
   if (row.status !== 'active') return agreementFlow({ stage: row.status, turn: 'none', next: 'none', since })
   return subscription?.state === 'trialing'
@@ -105,7 +110,7 @@ function liveCustomer(id, name, state, agreementId) {
   const revision = { ...base.applied, subscription_id: `sub-${id}`, customer_id: id, agreement_id: agreementId, period_start: start, period_end: end, term_start: start, term_end: riyadhDay(370) }
   return {
     id, name, tenant_id: 'tenant-1', commercial_setup_required: false,
-    subscription: { ...base, id: `sub-${id}`, customer_id: id, state, applied: revision, current_period: { start, end: trial ? riyadhDay(9) : end }, target: revision, renewal_at: end, trial_ends_at: trial ? new Date(Date.now() + 9 * DAY).toISOString() : null },
+    subscription: { ...base, id: `sub-${id}`, customer_id: id, state, ended_on: state === 'cancelled' ? riyadhDay(-5) : null, applied: revision, current_period: { start, end: trial ? riyadhDay(9) : end }, target: revision, renewal_at: end, trial_ends_at: trial ? new Date(Date.now() + 9 * DAY).toISOString() : null },
   }
 }
 
@@ -130,6 +135,7 @@ export const seedDeals = () => ({
     newCustomer(ISSUED_CUSTOMER_ID, 'شركة البيان للتوريد', ISSUED_AGREEMENT_ID, terms({ setup_fee_minor: 50000 })),
     liveCustomer(SCHEDULED_CUSTOMER_ID, 'شركة السدرة للخدمات', 'active', uuid('a0008')),
     increasedCustomer(INCREASE_CUSTOMER_ID, 'شركة الرواد للصيانة'),
+    liveCustomer(CANCELLED_CUSTOMER_ID, 'مؤسسة الساحل للتشغيل', 'cancelled', uuid('a0012')),
   ],
   guidePrices: seedGuidePrices(),
   agreements: [
@@ -144,6 +150,7 @@ export const seedDeals = () => ({
     row(SCHEDULED_AGREEMENT_ID, SCHEDULED_CUSTOMER_ID, 'issued', { version: 2, terms: terms({ users: 5, recurring_minor: 40000, setup_fee_minor: 25000, starts: 'renewal' }) }),
     row(uuid('a0010'), INCREASE_CUSTOMER_ID, 'active'),
     row(INCREASE_AGREEMENT_ID, INCREASE_CUSTOMER_ID, 'issued', { version: 2, due: sar(INCREASE_DUE_MINOR), terms: terms({ users: 15, recurring_minor: 75000 }), issued_at: new Date(Date.now() - 10 * DAY).toISOString() }),
+    row(uuid('a0012'), CANCELLED_CUSTOMER_ID, 'ended'),
   ],
   slugs: new Set(['taken-address']), requests: new Map(), issued: new Map(),
   /** The next issue is carried out and its answer lost; `issueKeys` is every key the console sent. */
@@ -194,7 +201,7 @@ function appsRefusal({ catalog_release_id: releaseId, apps }) {
 /** Whether a fixed end leaves less than one cycle after billing starts. */
 function endRefused({ subscription }, deal) {
   const trialEnd = subscription?.state === 'trialing' ? contracts.riyadhDate(new Date(subscription.trial_ends_at)) : null
-  const starts = deal.starts === 'renewal' ? subscription.renewal_at : subscription?.applied ? trialEnd ?? riyadhDay(0) : riyadhDay(deal.trial_days)
+  const starts = deal.starts === 'renewal' ? subscription.renewal_at : runs(subscription) ? trialEnd ?? riyadhDay(0) : riyadhDay(deal.trial_days)
   return contracts.endsTooEarly(deal, starts)
 }
 
@@ -303,6 +310,7 @@ export function handleDeals(req, res, url, body, deals, who, json) {
   } else {
     const shown = view(deals, found)
     if (shown.needs_approval && !shown.approval) return refuse('approval_required')
+    if (found.customer_id === CANCELLED_CUSTOMER_ID && found.terms.users < CANCELLED_USERS) return refuse('downgrade_below_usage', { field: 'users.limit', detail: { used: String(CANCELLED_USERS) } })
     Object.assign(found, { status: 'issued', issued_at: new Date().toISOString(), moved_at: new Date().toISOString(), edit_revision: found.edit_revision + 1 })
     if (found.terms.starts === 'now') found.due = sar(orderDue(deals, found))
     const order = found.terms.starts === 'renewal' ? null : { ...fixtures.customers.items[1].subscription.pending_order, id: `order-${found.id}`, customer_id: found.customer_id, due_now: found.due, created_at: found.issued_at }

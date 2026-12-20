@@ -45,7 +45,7 @@ const saveCard = ref(false)
 const autoRenewDenied = ref(false)
 const session = ref<CardFormSession | null>(null)
 const sessionSavesCard = ref(false)
-const failed = ref(false); const forbidden = ref(false); const refusedRootOnly = ref(false); const reviewRefused = ref(false)
+const failed = ref(false); const forbidden = ref(false); const refusedRootOnly = ref(false); const reviewRefused = ref(false); const deletionRefused = ref(false)
 const underReview = computed(() => loaded.value?.underReview === true || reviewRefused.value)
 const lastAttemptOpened = ref(false)
 function startedBefore() { return import.meta.client && paymentWasStarted(window.sessionStorage, orderId.value) }
@@ -54,7 +54,7 @@ onMounted(() => { lastAttemptOpened.value = startedBefore() })
 // One function opens the form for a given choice. The entry point guards against a second click; the retry after
 // `auto_renew_not_allowed` calls this function directly with `saving = false`, so it is never stopped by that guard.
 async function openForm(saving: boolean): Promise<void> {
-  phase.value = 'starting'; failed.value = false; forbidden.value = false; refusedRootOnly.value = false
+  phase.value = 'starting'; failed.value = false; forbidden.value = false; refusedRootOnly.value = false; deletionRefused.value = false
   try {
     session.value = await api.startCardPayment(orderId.value, saving)
     sessionSavesCard.value = saving
@@ -67,6 +67,7 @@ async function openForm(saving: boolean): Promise<void> {
     if (refusal === 'not_awaiting') { await refresh(); phase.value = 'choose'; return }
     if (refusal === 'form_unavailable') { phase.value = 'unavailable'; return }
     if (refusal === 'under_review') { reviewRefused.value = true; phase.value = 'choose'; return }
+    if (refusal === 'deletion_pending') { deletionRefused.value = true; phase.value = 'choose'; return }
     if (refusal === 'root_company_required') { refusedRootOnly.value = true; phase.value = 'choose'; return }
     forbidden.value = refusal === 'forbidden'; failed.value = refusal !== 'forbidden'; phase.value = 'choose'
   }
@@ -134,6 +135,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
           <UAlert v-if="lastAttemptOpened && phase === 'choose'" color="warning" variant="subtle" role="status" data-testid="pay-not-completed" :title="t('subscription.status.notCompleted.title')" :description="t('subscription.status.notCompleted.description')" />
           <UAlert v-if="forbidden" color="error" variant="subtle" role="alert" :title="t('subscription.pay.forbidden')" />
           <UAlert v-if="refusedRootOnly" color="warning" variant="subtle" role="alert" data-testid="pay-root-company-refused" :title="t('subscription.change.rootCompanyRequired')" />
+          <UAlert v-if="deletionRefused" color="warning" variant="subtle" role="alert" data-testid="pay-deletion-pending" :title="t('subscription.pay.deletionPending')" />
           <UAlert v-if="failed" color="error" variant="subtle" role="alert" data-testid="pay-failed" :title="t('subscription.pay.failed')" />
 
           <SharedRecordSection variant="panel" :title="t('subscription.pay.card.title')" data-testid="pay-by-card">

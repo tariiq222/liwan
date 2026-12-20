@@ -162,6 +162,13 @@ describe('the pay page opened', () => {
     const html = await page.html()
     expect(html).toContain('data-testid="pay-under-review"'); expect(html).not.toContain('pay-continue'); expect(html).not.toContain('pay-failed')
   })
+  it('a workspace scheduled for deletion says to withdraw the request first, not that the card form failed', async () => {
+    const page = await mountPage()
+    page.api.startCardPayment.mockRejectedValueOnce(refused('deletion_pending'))
+    await page.state.start()
+    const html = await page.html()
+    expect(html).toContain('data-testid="pay-deletion-pending"'); expect(html).not.toContain('pay-failed')
+  })
   it('a forbidden order itself stays the forbidden state', async () => {
     const page = await mountPage()
     page.api.order.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { statusCode: 403 }))

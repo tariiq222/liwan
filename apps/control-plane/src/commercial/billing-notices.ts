@@ -263,13 +263,14 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
 const graceHeldSql = (subscriptionId: string) => `(SELECT COALESCE(bool_and(${invoiceHeldSql('gi.id')}),false) FROM invoices gi WHERE gi.subscription_id=${subscriptionId} AND gi.status='issued' AND ${invoiceDueSql('gi')} < now() AND NOT ${topupInvoiceSql('gi.id')})`
 
 type Context = { customer_id: string; customer_name: string; invoice: { number: string | null; period_start: string; period_end: string; subtotal_minor: string; tax_minor: string; total_minor: string; currency: string; exponent: number } | null; admin_login: string | null; state: string; manual_suspension: boolean; renewal_on: string | null; grace_ends_at: Date | null
-  outlook: RenewalOutlook | null; auto_suspend: boolean; auto_renew_allowed: boolean; held: boolean; topup: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null; invoice_stops_at: Date | null; transfer_rejected: boolean
+  outlook: RenewalOutlook | null; auto_suspend: boolean; auto_renew_allowed: boolean; held: boolean; never_opened: boolean; topup: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null; invoice_stops_at: Date | null; transfer_rejected: boolean
   saved_attempts: number; auto_renew: boolean; charges_invoice: boolean
   card_id: string | null; card_provider: string | null; card_mode: string | null; card_brand: string | null; card_last_four: string | null; card_exp_month: number | null; card_exp_year: number | null }
 
 async function contextOf(pool: Pool, payload: Payload, now: Date): Promise<Context | undefined> {
   const row = (await pool.query(`SELECT c.id AS customer_id,c.name AS customer_name,c.admin_login,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,
       b.auto_suspend,b.auto_renew_allowed,CASE WHEN $2::uuid IS NULL THEN ${graceHeldSql('s.id')} ELSE ${invoiceHeldSql('$2::uuid')} END AS held,
+      EXISTS (SELECT 1 FROM invoices ri JOIN orders ro ON ro.id=ri.order_id WHERE ri.id=$2::uuid AND ro.kind='new' AND ro.fulfillment_state<>'applied') AS never_opened,
       ${topupInvoiceSql('$2::uuid')} AS topup,(SELECT i.status FROM invoices i WHERE i.id=$2::uuid) AS invoice_status,(SELECT i.created_at FROM invoices i WHERE i.id=$2::uuid) AS invoice_issued_at,
       (SELECT ${invoiceDueSql('i')} FROM invoices i WHERE i.id=$2::uuid) AS invoice_due_at,
       (SELECT ${invoiceStopsSql('i', 's')} FROM invoices i WHERE i.id=$2::uuid) AS invoice_stops_at,${transferRejectedSql('$2::uuid')} AS transfer_rejected,
@@ -329,9 +330,10 @@ function stillTrue(payload: Payload, ctx: Context, today: string): boolean {
   switch (payload.type) {
     case 'card_charge_failed': case 'card_charge_skipped': return ['active', 'past_due'].includes(ctx.state) && !ctx.manual_suspension && ctx.invoice_status === 'issued'
     case 'card_expiring': return ctx.state !== 'cancelled' && ctx.auto_renew && ctx.card_id === payload.payment_method_id && daysBetween(today, payload.expires_on!) >= 0
-    case 'transfer_rejected': return ctx.state !== 'cancelled' && ctx.invoice_status === 'issued'
+    case 'transfer_rejected': return ctx.invoice_status === 'issued'
     case 'payment_received': return ctx.invoice_status === 'paid'
-    case 'payment_refunded': return ctx.state !== 'cancelled'
+    // The end of a subscription has its own notice. A return that went back undelivered ended nothing.
+    case 'payment_refunded': return ctx.state !== 'cancelled' || ctx.never_opened
     case 'agreement_deferred': return ctx.state !== 'cancelled' && !!ctx.outlook?.waiting
     case 'suspended': return ctx.state === 'suspended' && !ctx.manual_suspension
     case 'overdue': return ctx.state === 'past_due' && !ctx.held && !ctx.manual_suspension && ctx.invoice_status === 'issued'

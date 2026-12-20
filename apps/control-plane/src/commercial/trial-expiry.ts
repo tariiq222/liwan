@@ -2,6 +2,7 @@ import { riyadhDate } from '@liwan/commercial-contracts'
 import type { Pool, PoolClient } from 'pg'
 import { transaction } from '../db.js'
 import { enqueueBillingNotice } from './billing-notices.js'
+import { returnUnderWaySql } from './customer-return.js'
 import { FIRST_INVOICE_VOID_DAYS } from './first-period.js'
 import { firstInvoiceVoidSql } from './first-invoice-void.js'
 import { lockCustomerOf } from './form-payments.js'
@@ -26,10 +27,10 @@ export async function eachSubscription(pool: Pool, ids: string[], step: (client:
   return done
 }
 
-/** Ends every trial whose end has passed. A paid one is active already; a vendor suspension does not stop the clock. */
+/** Ends every trial whose end has passed. A paid one is active already; a vendor suspension does not stop the clock. One not delivered yet has not begun: its delivery sets its end. */
 export async function expireTrials(pool: Pool, input: { now: Date; subscription_id?: string }) {
   const due = (await pool.query(`SELECT s.id FROM subscriptions s WHERE s.state='trialing' AND s.applied_revision_id IS NOT NULL AND s.trial_ends_at <= $1
-    AND NOT ${tenantRetiringSql('s.customer_id')} AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [input.now, input.subscription_id ?? null])).rows
+    AND NOT ${tenantRetiringSql('s.customer_id')} AND NOT ${returnUnderWaySql('s')} AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.id`, [input.now, input.subscription_id ?? null])).rows
   return { ended: await eachSubscription(pool, due.map(row => row.id), (client, id) => endTrialOn(client, id, input.now)) }
 }
 

@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg'
-import { collectsFirstPeriodSql } from './first-period.js'
+import { collectsFirstPeriodSql, inThisLifeSql } from './first-period.js'
 import { CommercialHttpError } from './http-error.js'
 import { topupInvoiceSql, topupOrderSql } from './topup-order.js'
 
@@ -72,7 +72,8 @@ export async function clearCustomerClaim(client: Pick<PoolClient, 'query'>, invo
  */
 export const transferRejectedSql = (invoiceId: string) => `EXISTS (SELECT 1 FROM invoices hi JOIN orders ho ON ho.id=hi.order_id
   WHERE (hi.id=${invoiceId} OR (${collectsFirstPeriodSql(`(SELECT hc.order_id FROM invoices hc WHERE hc.id=${invoiceId})`)}
-      AND hi.id IN (SELECT he.invoice_id FROM renewals he JOIN invoices hc ON hc.subscription_id=he.subscription_id WHERE hc.id=${invoiceId} AND he.status='superseded')))
+      AND hi.id IN (SELECT he.invoice_id FROM renewals he JOIN invoices hc ON hc.subscription_id=he.subscription_id JOIN subscriptions hs ON hs.id=he.subscription_id
+        WHERE hc.id=${invoiceId} AND he.status='superseded' AND ${inThisLifeSql('he.created_at', 'hs')})))
     AND (ho.replaces_order_id IS NOT NULL OR EXISTS (SELECT 1 FROM invoice_due_extensions hx WHERE hx.invoice_id=hi.id)))`
 
 /** Whether the customer still has what the replaced order delivered. The replacement is then a debt: it is not cancelled, and paying it delivers nothing again. A rejected top-up gave its balance back. */
