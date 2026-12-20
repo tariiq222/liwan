@@ -19,11 +19,11 @@ const template = compileTemplate({ source: descriptor.template!.content, filenam
 const render = new Function('Vue', transpile(template.code))(Vue)
 
 const money = { minor: 34_500, currency: 'SAR', exponent: 2 }
-const unpaid = { id: 'order-1', kind: 'new', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false, due_now: money, created_at: '2026-11-14T08:00:00.000Z' }
+const unpaid = { id: 'order-1', kind: 'new', payment_state: 'awaiting_payment', fulfillment_state: 'not_started', cancelled: false, customer_cancellable: true, due_now: money, created_at: '2026-11-14T08:00:00.000Z' }
 const invoice = { id: 'inv-1', number: 'INV-0001', order_id: 'order-1', status: 'issued', total: money }
 const subscription = { state: 'pending', pending_order: unpaid, trial_ends_at: null, grace_ends_at: null }
 
-async function html(options: { underReview?: boolean; bankTransferFails?: boolean; invoicesFail?: boolean; canBill?: boolean; order?: Record<string, unknown> } = {}) {
+async function html(options: { underReview?: boolean; bankTransferFails?: boolean; invoicesFail?: boolean; canBill?: boolean; order?: Record<string, unknown>; cancelOpen?: boolean } = {}) {
   const api = {
     subscription: vi.fn(async () => subscription),
     order: vi.fn(async () => ({ ...(options.order ?? unpaid) })),
@@ -48,6 +48,7 @@ async function html(options: { underReview?: boolean; bankTransferFails?: boolea
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
   const state = await Vue.effectScope().run(() => component.setup({}, { expose: () => {} }))
+  if (options.cancelOpen) state.cancelOpen.value = true
   const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => Object.fromEntries(Object.entries(state).filter(([key]) => !key.startsWith('$'))), render }))
   for (const name of new Set([...descriptor.template!.content.matchAll(/<([A-Z]\w*)/g)].map(match => match[1]!))) {
     app.component(name, Vue.defineComponent({ name, inheritAttrs: false, setup(_, { attrs, slots }) {
@@ -83,5 +84,28 @@ describe('the order status page while a recorded transfer waits for finance', ()
   it('reads nothing for an order that is not waiting for payment', async () => {
     const { page, api } = await html({ order: { ...unpaid, payment_state: 'paid', fulfillment_state: 'applied' }, underReview: true })
     expect(api.invoices).not.toHaveBeenCalled(); expect(page).not.toContain('order-under-review')
+  })
+})
+
+describe('B8: the control plane says which unpaid orders a customer may cancel', () => {
+  it('offers the cancel for an unpaid top-up it allows, not by the order kind', async () => {
+    const topup = { ...unpaid, kind: 'change', customer_cancellable: true }
+    expect((await html({ order: topup })).page).toContain('subscription.status.cancel.action')
+    expect((await html({ order: { ...unpaid, customer_cancellable: false } })).page).not.toContain('subscription.status.cancel.action')
+  })
+  it('words the refusals a cancel can answer: a payment being checked, an order that is no longer cancellable', () => {
+    expect(subscriptionUtils.refusalKey('payment_reconciliation_required')).toBe('subscription.status.cancelRefusals.payment_reconciliation_required')
+    expect(subscriptionUtils.refusalKey('order_not_cancellable')).toBe('subscription.status.cancelRefusals.order_not_cancellable')
+    expect(subscriptionUtils.refusalKey('transfer_review_pending')).toBe('subscription.bankTransfer.review.pending')
+  })
+})
+
+describe('B8: cancelling an unpaid top-up is worded as a top-up, not as a first order', () => {
+  it('names the balance order, and keeps the first-order wording for a first order', async () => {
+    const topup = (await html({ order: { ...unpaid, kind: 'change' }, cancelOpen: true })).page
+    expect(topup).toContain('subscription.status.cancelTopup.title'); expect(topup).toContain('subscription.status.cancelTopup.description')
+    expect(topup).not.toContain('subscription.status.cancel.description')
+    const first = (await html({ cancelOpen: true })).page
+    expect(first).toContain('subscription.status.cancel.description'); expect(first).not.toContain('cancelTopup')
   })
 })

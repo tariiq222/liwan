@@ -106,7 +106,6 @@ const DELETION_CHECKS = [
   'binding_found',
   'due_notice_delivered',
   'no_charging_renewal',
-  'no_free_base_lock',
   'no_payment_after_due',
   'no_payment_in_flight',
   'no_restore_pending',

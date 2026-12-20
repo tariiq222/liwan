@@ -11,10 +11,6 @@ let calls: { path: string; body: string }[] = []
 let seen: http.IncomingHttpHeaders = {}
 const KEY = 'k'.repeat(40)
 const LIVE = 'live-token-'.repeat(3)
-const FOUNDER_DRAFT = 'founder-draft-token-'.repeat(2)
-const FOUNDER_PLAIN = 'founder-plain-token-'.repeat(2)
-const INVITE_MODE = 'invite-mode-token-'.repeat(2)
-const BAD_MODE = 'bad-mode-token-'.repeat(2)
 
 beforeAll(async () => {
   for (const [name, value] of Object.entries({ createError, defineEventHandler, getHeader, readRawBody, setResponseHeader })) vi.stubGlobal(name, value)
@@ -33,12 +29,8 @@ beforeAll(async () => {
     const token = JSON.parse(body).token as string
     res.setHeader('content-type', 'application/json')
     if (token === 'boom') { res.writeHead(500); res.end('{}'); return }
-    if (token === FOUNDER_DRAFT) { res.end(JSON.stringify({ usable: true, mode: 'founder', has_setup_draft: true, extra: 'ignored' })); return }
-    if (token === FOUNDER_PLAIN) { res.end(JSON.stringify({ usable: true, mode: 'founder', has_setup_draft: false })); return }
-    if (token === INVITE_MODE) { res.end(JSON.stringify({ usable: true, mode: 'invite', has_setup_draft: false })); return }
-    if (token === BAD_MODE) { res.end(JSON.stringify({ usable: true, mode: 'owner', has_setup_draft: 'yes' })); return }
     // Extra fields a careless upstream might add must never reach the browser.
-    res.end(JSON.stringify({ usable: token === LIVE, mode: token === LIVE ? undefined : 'founder', has_setup_draft: token === LIVE ? undefined : true, reason: token === LIVE ? undefined : 'expired' }))
+    res.end(JSON.stringify({ usable: token === LIVE, reason: token === LIVE ? undefined : 'expired' }))
   })
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
   controlUrl = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`
@@ -66,12 +58,6 @@ describe('POST /api/invitations/check', () => {
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(await res.json()).toEqual({ usable: true })
     expect(calls).toEqual([{ path: '/v1/invitations/check', body: JSON.stringify({ token: LIVE }) }])
-  })
-  it('forwards mode and has_setup_draft when usable and strips unexpected fields', async () => {
-    expect(await (await post({ token: FOUNDER_DRAFT })).json()).toEqual({ usable: true, mode: 'founder', has_setup_draft: true })
-    expect(await (await post({ token: FOUNDER_PLAIN })).json()).toEqual({ usable: true, mode: 'founder' })
-    expect(await (await post({ token: INVITE_MODE })).json()).toEqual({ usable: true, mode: 'invite' })
-    expect(await (await post({ token: BAD_MODE })).json()).toEqual({ usable: true })
   })
   it('gives the identical answer for expired, used, revoked, unknown and malformed tokens', async () => {
     const answers = []

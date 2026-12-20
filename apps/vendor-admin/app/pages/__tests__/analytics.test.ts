@@ -25,51 +25,40 @@ const figures: AnalyticsFigures = {
   customers: { active: none, new: none, churned: none, churn_rate_by_count: none, churn_rate_by_revenue: none, trial_conversion_rate: none },
   operations: { avg_hours_to_ready: none },
 }
-const analytics = (signup_funnel: Analytics['signup_funnel']): Analytics => ({
+const analytics = (): Analytics => ({
   period: { from: '2026-10-01', to: '2026-10-15' }, previous_period: { from: '2026-09-16', to: '2026-09-30' },
   currency: 'SAR', exponent: 2, excluded_subscriptions: 0, generated_at: '2026-10-15T12:00:00Z',
-  current: figures, previous: figures, trend: [], signup_funnel,
+  current: figures, previous: figures, trend: [],
   snapshot: { states: [], plans: [], plan_changes: [], upsell: [], low_usage: [], usage_unavailable: 0, renewals: [], stalled_fulfillments: { count: 0, items: [] } },
 })
 
-/** The page answered with `signup_funnel`, reading the English messages its labels come from. */
-async function analyticsPage(signup_funnel: Analytics['signup_funnel']) {
+/** The page answered with the analytics of the period, reading the English messages its labels come from. */
+async function analyticsPage() {
   const text = Object.fromEntries([...entries(JSON.parse(read('i18n/locales/en/analytics.json'))), ...entries(JSON.parse(read('i18n/locales/en/vendor.json')))])
   const page = await mountPage('analytics.vue', {
     ...vendorAnalytics, formatCommercialMoney, usageMetricLabel, downloadCsv: vi.fn(),
     useRoute: () => ({ query: {}, path: '/analytics' }), useRouter: () => ({ push: vi.fn() }),
-    useVendorAnalytics: () => ({ load: async () => analytics(signup_funnel) }),
+    useVendorAnalytics: () => ({ load: async () => analytics() }),
     useI18n: () => ({ t: (key: string) => text[key] ?? key, te: (key: string) => key in text, locale: Vue.ref('en') }),
   })
   mounted.push(page)
   return page
 }
-const labels = (html: string) => [...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map(match => match[1]!)
 
-describe('vendor analytics page: dynamic signup funnel', () => {
-  it('renders one block per selection, labelled by its apps, once any selection has a registration', async () => {
-    const page = await analyticsPage([
-      { selection: 'base', apps: [], registered: 3, started: 2, conversion_eligible: 1, converted: 1, renewal_eligible: 1, renewed: 1 },
-      { selection: 'crm+inbox', apps: ['crm', 'inbox'], registered: 5, started: 4, conversion_eligible: 2, converted: 1, renewal_eligible: 1, renewed: 1 },
-      { selection: 'people', apps: ['people'], registered: 0, started: 0, conversion_eligible: 0, converted: 0, renewal_eligible: 0, renewed: 0 },
-    ])
+describe('vendor analytics page', () => {
+  it('shows the commercial figures and no self-service sign-up funnel', async () => {
+    const page = await analyticsPage()
     const { html } = await page.rendered()
-    expect(labels(html)).toEqual(['Base only', 'Customer management + Customer inbox', 'People'])
+    expect(html).toContain('analytics-disclaimer')
+    expect(html).toContain('analytics-revenue')
+    expect(html).not.toContain('analytics-signup-funnel')
+    expect(html).not.toContain('signupFunnel')
   })
 
-  it('hides the section when no selection has a registration', async () => {
-    const page = await analyticsPage([
-      { selection: 'base', apps: [], registered: 0, started: 0, conversion_eligible: 0, converted: 0, renewal_eligible: 0, renewed: 0 },
-    ])
-    const { html, captured } = await page.rendered()
-    expect(captured.some(node => node.name === 'SharedRecordSection')).toBe(false)
-    expect(html).not.toContain('Self-service signup through renewal')
-  })
-
-  it('keeps exact AR/EN key parity for analytics.json and only defines the base-only funnel label', () => {
+  it('keeps exact AR/EN key parity for analytics.json and carries no sign-up funnel messages', () => {
     const ar = analyticsLocale('ar'), en = analyticsLocale('en')
     expect(entries(ar).map(([key]) => key).sort()).toEqual(entries(en).map(([key]) => key).sort())
-    expect(Object.keys(ar.signupFunnel.apps)).toEqual(['base'])
-    expect(Object.keys(en.signupFunnel.apps)).toEqual(['base'])
+    expect(ar.signupFunnel).toBeUndefined()
+    expect(en.signupFunnel).toBeUndefined()
   })
 })

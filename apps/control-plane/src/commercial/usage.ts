@@ -24,10 +24,10 @@ function closed(gates: string[], features: Features): boolean {
  * subscription owns, so a new closed key of an application it does not own is not a downgrade.
  * Metrics are keyed by limit key, in the limit's own unit (Odoo's _liwan_count_usage).
  * The branch limit is the exception, as in Python: it is ALWAYS checked against the active plus pending extra
- * branches (never skipped by gates, lowered or not) and needs no usage sample. */
+ * branches (never skipped by gates, lowered or not) and needs no usage sample; only `keepBranchLimit` leaves an unchanged limit alone. */
 export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>, input: {
   tenant_id: string | null; subscription_id: string; previous: Features; target: Features
-  branchArchiveIds?: string[]; now?: Date; ownedKeys?: readonly string[]
+  branchArchiveIds?: string[]; now?: Date; ownedKeys?: readonly string[]; keepBranchLimit?: boolean
 }) {
   if (input.tenant_id) await client.query('SELECT id FROM tenants WHERE id=$1 FOR SHARE', [input.tenant_id])
   const row = input.tenant_id ? (await client.query('SELECT observed_at,metrics,freshness,limit_gates FROM usage_snapshots WHERE tenant_id=$1 ORDER BY observed_at DESC,id DESC LIMIT 1 FOR SHARE', [input.tenant_id])).rows[0] : null
@@ -51,7 +51,11 @@ export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>
     return lowered || reopened
   })
   const branchLimit = inScope(BRANCH_LIMIT) ? targetOf(BRANCH_LIMIT) : undefined
-  if (typeof branchLimit === 'number') {
+  // `keepBranchLimit` is the tenant's own archive, add or restore under its places: the limit is not touched, so a tenant already over it (the places
+  // are the limit it is delivered) can still archive down. Everyone else, sales included, is held to the live branches on every change.
+  const previousBranchLimit = input.previous[BRANCH_LIMIT]
+  const untouched = input.keepBranchLimit === true && typeof previousBranchLimit === 'number' && branchLimit === previousBranchLimit
+  if (typeof branchLimit === 'number' && !untouched) {
     const count = (await client.query(`SELECT count(*)::int AS n FROM commercial_branches
       WHERE subscription_id=$1 AND kind='extra' AND state IN ('active','pending') AND NOT read_only AND NOT (id=ANY($2::uuid[]))`,
     [input.subscription_id, input.branchArchiveIds ?? []])).rows[0].n

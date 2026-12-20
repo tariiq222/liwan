@@ -81,10 +81,10 @@ describe('subscription navigation', () => {
       const branch = { ...settingsAdmin, is_root_company: false }
       const root = useNav({ ...settingsAdmin, is_root_company: true }).map(i => i.to)
       const paths = useNav(branch).map(i => i.to)
-      // The root company buys; the branch reads the plan, its invoices and its branches, and quotes branch changes.
-      expect(root).toEqual(expect.arrayContaining(['/subscription', '/subscription/change', '/subscription/branches']))
+      // The root company buys; the branch reads the plan, its invoices and its branches, and quotes branch changes. A request to sales is no sidebar entry.
+      expect(root).toEqual(expect.arrayContaining(['/subscription', '/subscription/branches']))
       expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches']))
-      expect(paths).not.toContain('/subscription/change')
+      expect(paths).not.toContain('/subscription/requests/new')
     } finally { vi.unstubAllGlobals() }
   })
 })
@@ -214,7 +214,7 @@ describe('contextual module links', () => {
     vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
     try {
       const links = contextLinksForModule('settings', settingsAdmin, '/subscription/status')
-      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-billing', 'subscription', 'subscription-change', 'subscription-status', 'subscription-branches', 'subscription-invoices'])
+      expect(links.map(link => link.id)).toEqual(['settings-company', 'settings-billing', 'subscription', 'subscription-status', 'subscription-branches', 'subscription-invoices'])
       expect(links.find(link => link.id === 'subscription')).toMatchObject({ exact: true, section: 'settings.sections.billing.title' })
       expect(links.find(link => link.id === 'subscription-status')?.exact).toBeUndefined()
       expect(activeShellModule('/subscription/invoices')).toBe('settings')

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Adjustment, Invoice, Order, SubscriptionView } from '@liwan/commercial-contracts'
 import {
-  customersReturnTo, invoicePrintable, invoicesReturnTo, customerQuoteBody, normalizeQuoteResponse, withoutDraftTerms, emptyTermsDraft, daysUntilDate, invoiceListQuery, isNotAvailable, isStalled, targetStatus, termsPayload, usageDisplay, usageMetricLabel, lineQuantities, vendorInvoiceLineViews, parseTransferAmount, refundRequestBlock, voidAction, voidErrorKey, voidReasonKey, validVoidDraft, aiTopupRefundable, transferFormDefaults, validRefundDraft, validRefundReason,
+  customersReturnTo, invoicePrintable, invoicesReturnTo, customerQuoteBody, normalizeQuoteResponse, withoutDraftTerms, emptyTermsDraft, daysUntilDate, invoiceListQuery, isNotAvailable, isStalled, targetStatus, termsPayload, usageDisplay, usageMetricLabel, lineQuantities, vendorInvoiceLineViews, parseTransferAmount, refundRequestBlock, refundRequestDays, trialEndAfter, reopensTrial, cancelNowVoids, voidAction, voidErrorKey, voidReasonKey, validVoidDraft, aiTopupRefundable, transferFormDefaults, validRefundDraft, validRefundReason,
   planBundleIds, requestedQuantities, currentPaidQuantities, orderOutcomeUnknown,
   type VendorCustomer, type VendorInvoice, adminLoginErrorKey, cardActionErrorKey, deletionErrorKey,
 } from '../vendorSubscriptions'
@@ -179,12 +179,13 @@ describe('refund request', () => {
     expect(refundRequestBlock({ refund: refund(), adjustments: [note({ status: 'void' })] })).toBeNull()
     expect(refundRequestBlock({ refund: refund(), adjustments: [note({ kind: 'debit_note' })] })).toBeNull()
   })
-  it('names the one reason it is closed: a vendor note, the window, or a later payment', () => {
+  it('names the one reason it is closed: a vendor note or a later payment, never the window (the request may have arrived inside it)', () => {
     expect(refundRequestBlock({ refund: refund(), adjustments: [note()] })).toBe('alreadyRequested')
     expect(refundRequestBlock({ refund: refund(), adjustments: [note({ status: 'refunded' })] })).toBe('alreadyRequested')
     // An existing request wins over the date: it is the more useful thing to tell the vendor.
     expect(refundRequestBlock({ refund: refund({ refundable: false }), adjustments: [note()] })).toBe('alreadyRequested')
-    expect(refundRequestBlock({ refund: refund({ refundable: false }), adjustments: [] })).toBe('windowClosed')
+    // The window is judged on the day the customer asked, so a closed window as of today still allows the request.
+    expect(refundRequestBlock({ refund: refund({ refundable: false }), adjustments: [] })).toBeNull()
     expect(refundRequestBlock({ refund: refund({ refundable: false, first_payment: false, until: null }), adjustments: [] })).toBe('notFirstPayment')
   })
   it('bounds the reason like the server: 3 to 1000 characters after trimming', () => {
@@ -274,13 +275,13 @@ describe('void of an unpaid renewal invoice', () => {
   })
   it('tells an account holding only one of the two grants that the platform owner voids, where the action would apply', () => {
     expect(voidAction(invoice(), 'partial')).toEqual({ kind: 'ownerOnly' })
-    expect(voidAction(invoice({ voidable: false, void_block: 'lock_pending' }), 'partial')).toEqual({ kind: 'ownerOnly' })
+    expect(voidAction(invoice({ voidable: false, void_block: 'tenant_retiring' }), 'partial')).toEqual({ kind: 'ownerOnly' })
     expect(voidAction(invoice({ voidable: false }), 'partial')).toEqual({ kind: 'hidden' })
     expect(voidAction(invoice({ status: 'paid' }), 'partial')).toEqual({ kind: 'hidden' })
     expect(voidAction(invoice({ adjustments: [{ kind: 'credit_note', status: 'applied' }] }), 'partial')).toEqual({ kind: 'hidden' })
   })
   it('names the block the server gives when the invoice cannot be voided now', () => {
-    for (const block of ['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'lock_pending', 'tenant_retiring'] as const)
+    for (const block of ['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'tenant_retiring'] as const)
       expect(voidAction(invoice({ voidable: false, void_block: block }), 'granted')).toEqual({ kind: 'blocked', block })
   })
   it('is hidden when the server says it does not apply, whatever the status of the invoice', () => {
@@ -299,7 +300,7 @@ describe('void of an unpaid renewal invoice', () => {
       expect(validVoidDraft(draft), JSON.stringify(draft)).toBe(false)
   })
   it('words every block and refusal itself, and leaves other codes to the shared mapping', () => {
-    for (const code of ['invoice_not_voidable', 'payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'lock_pending', 'tenant_retiring', 'subscription_suspended', 'subscription_change_pending', 'invoice_void_retry']) {
+    for (const code of ['invoice_not_voidable', 'payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'tenant_retiring', 'subscription_suspended', 'subscription_change_pending', 'invoice_void_retry']) {
       expect(voidReasonKey(code)).toBe(`vendor.invoices.void.reason.${code}`)
       expect(voidErrorKey({ statusCode: 409, data: { code } })).toBe(`vendor.invoices.void.reason.${code}`)
     }
@@ -315,5 +316,50 @@ describe('invoicePrintable', () => {
     expect(invoicePrintable({ status: 'draft', number: null })).toBe(false)
     expect(invoicePrintable({ status: 'draft', number: 'INV-3' })).toBe(false)
     expect(invoicePrintable({ status: 'issued', number: null })).toBe(false)
+  })
+})
+
+describe('trial time', () => {
+  const NOW = new Date('2027-01-10T08:00:00Z')
+  it('counts the days from the current end of a running trial, as the control plane does', () => {
+    expect(trialEndAfter('2027-01-14T21:00:00.000Z', 7, NOW)).toBe('2027-01-21T21:00:00.000Z')
+  })
+  it('counts from now when the trial is over, or has no end', () => {
+    expect(trialEndAfter('2027-01-01T21:00:00.000Z', 7, NOW)).toBe('2027-01-17T08:00:00.000Z')
+    expect(trialEndAfter(null, 3, NOW)).toBe('2027-01-13T08:00:00.000Z')
+  })
+  it('gives no end for days the control plane refuses', () => {
+    for (const days of [0, -1, 1.5, Number.NaN]) expect(trialEndAfter('2027-01-14T21:00:00.000Z', days, NOW), String(days)).toBeNull()
+  })
+  it('reopens a stopped or ended trial that never paid, and only extends a running one', () => {
+    expect(reopensTrial({ state: 'trialing', trial_reopenable: false })).toBe(false)
+    expect(reopensTrial({ state: 'suspended', trial_reopenable: true })).toBe(true)
+    expect(reopensTrial({ state: 'cancelled', trial_reopenable: true })).toBe(true)
+    expect(reopensTrial({ state: 'active', trial_reopenable: false })).toBe(false)
+  })
+})
+
+describe('what ending a subscription now voids', () => {
+  const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
+  const invoice = (over: Record<string, unknown> = {}) => ({ id: 'i1', status: 'issued' as const, total: money(34500), period_start: '2027-02-15', period_end: '2027-03-15', ...over })
+  it('totals the unpaid invoices only and names none when there is none', () => {
+    expect(cancelNowVoids([invoice(), invoice({ id: 'i2', total: money(10000) }), invoice({ id: 'i3', status: 'paid' }), invoice({ id: 'i4', status: 'void' })])).toMatchObject({ count: 2, total: money(44500) })
+    expect(cancelNowVoids([invoice({ status: 'paid' })])).toEqual({ count: 0, total: null, used: null })
+    expect(cancelNowVoids([]).count).toBe(0)
+  })
+  it('points to the unpaid replacement of a transfer that opened the account and was then rejected, as a period the customer already used', () => {
+    const rejected = invoice({ id: 'old', status: 'void', transfer_review: { state: 'rejected', activated: true, replacement_invoice_id: 'new' } })
+    const replacement = invoice({ id: 'new', period_start: '2027-01-10', period_end: '2027-02-10' })
+    expect(cancelNowVoids([rejected, replacement]).used).toEqual({ period_start: '2027-01-10', period_end: '2027-02-10', total: money(34500) })
+    // An ordinary unpaid invoice, or a rejection that never opened the account, is not a used period.
+    expect(cancelNowVoids([invoice()]).used).toBeNull()
+    expect(cancelNowVoids([{ ...rejected, transfer_review: { state: 'rejected', activated: false, replacement_invoice_id: null } }, invoice({ id: 'new' })]).used).toBeNull()
+  })
+})
+
+describe('the day the customer asked for a refund', () => {
+  it('runs from the Riyadh day of the payment to today on the Riyadh calendar', () => {
+    expect(refundRequestDays('2027-01-14T22:30:00.000Z', new Date('2027-01-20T21:30:00Z'))).toEqual({ min: '2027-01-15', max: '2027-01-21' })
+    expect(refundRequestDays(null, new Date('2027-01-20T10:00:00Z'))).toEqual({ min: null, max: '2027-01-20' })
   })
 })

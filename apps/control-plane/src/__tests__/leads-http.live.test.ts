@@ -81,7 +81,7 @@ else describe('leads inbox', () => {
       const forbidden: [string, string, unknown][] = [
         ['POST', `/v1/commercial/invoices/${id}/bank-transfer`, { reference: 'R1', amount: 1, value_date: '2026-12-01' }],
         ['POST', `/v1/commercial/invoices/${id}/refund-request`, { reason: 'because' }],
-        ['POST', `/v1/commercial/invoices/${id}/void`, { reason: 'because', outcome: 'free_base' }],
+        ['POST', `/v1/commercial/invoices/${id}/void`, { reason: 'because', outcome: 'forgive' }],
         ['PATCH', '/v1/commercial/billing-settings', {}],
       ]
       for (const [method, path, body] of forbidden) expect((await call('sales_manager', method, path, body)).status, `${method} ${path}`).toBe(403)

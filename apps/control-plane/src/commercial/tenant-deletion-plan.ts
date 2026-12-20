@@ -38,7 +38,6 @@ const CHECKS: { code: string; sql: string }[] = [
   { code: 'no_charging_renewal', sql: `NOT EXISTS (SELECT 1 FROM renewals r JOIN orders o ON o.id=r.order_id WHERE o.customer_id=$1 AND r.status='charging')` },
   { code: 'no_unfulfilled_order', sql: `NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id=$1 AND NOT o.cancelled AND o.payment_state='paid'
       AND o.fulfillment_state IN ('queued','applying','failed','needs_intervention'))` },
-  { code: 'no_free_base_lock', sql: `NOT EXISTS (SELECT 1 FROM free_base_locks f JOIN subscriptions s ON s.id=f.subscription_id WHERE s.customer_id=$1 AND f.state IN ('pending','ordered'))` },
   { code: 'no_shared_job', sql: `NOT EXISTS (SELECT 1 FROM shared_jobs WHERE control_tenant_id=$2 AND state IN ('queued','running','needs_intervention'))` },
   { code: 'no_restore_pending', sql: `NOT EXISTS (SELECT 1 FROM shared_restore_approvals WHERE control_tenant_id=$2 AND consumed_at IS NULL AND expires_at > now())
       AND NOT EXISTS (SELECT 1 FROM shared_restore_publications WHERE control_tenant_id=$2 AND status='queued')` },

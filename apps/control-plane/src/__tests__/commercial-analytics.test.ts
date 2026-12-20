@@ -1,13 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { signupFunnelRowSchema } from '@liwan/commercial-contracts'
 import { setup, client, money, monthly } from './commercial-helpers.js'
-import { seedAttempt, seedCustomer, seedInvoice, seedSignup, type SignupInput } from './analytics-fixtures.js'
+import { seedAttempt, seedCustomer, seedInvoice } from './analytics-fixtures.js'
 import { routesB } from '../commercial/routes-b.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { getAnalytics } from '../commercial/analytics.js'
-import { signupFunnel } from '../commercial/signup-funnel.js'
 import { bookAt, monthEnds, periodBounds, previousPeriod, recurringOf, riyadhDay, settleTrials, toTimelines, type AppliedOrder } from '../commercial/analytics-model.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
@@ -104,6 +102,12 @@ suite('live PostgreSQL vendor analytics', () => {
   })
   afterAll(async () => { await pool.end() })
 
+  /** Ends the subscription at `at`, with the audit row every ending writes. */
+  async function leave(db: Pool, subscription_id: string, at: string, cause: string) {
+    await db.query("UPDATE subscriptions SET state='cancelled',revision=revision+1 WHERE id=$1", [subscription_id])
+    await db.query('UPDATE subscriptions SET left_service_at=$2 WHERE id=$1', [subscription_id, at])
+    await db.query("INSERT INTO audit_events(id,actor,action,subject,reason,metadata,created_at) VALUES($1,'vendor-test','subscription.cancellation_effective',$2,'Test',$3,$4)", [randomUUID(), subscription_id, JSON.stringify({ cause }), at])
+  }
   const minor = (figure: any) => (figure.available ? figure.value.minor : figure)
 
   it('computes revenue and movement for the period, from every subscription', async () => {
@@ -171,11 +175,11 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await solo.end() }
   })
 
-  it('leaves free-base customers out of ARPC and of the renewal count and value, but not out of the customer totals', async () => {
+  it('leaves customers who pay nothing out of ARPC and of the renewal count and value, but not out of the customer totals', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
-      await seedCustomer(solo, { name: 'L free base', state: 'active', renewal_at: '2026-10-25', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
+      await seedCustomer(solo, { name: 'L zero price', state: 'active', renewal_at: '2026-10-25', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
       const data = await getAnalytics(solo, period, now)
       expect(data.current.customers.active).toEqual({ available: true, value: 5 })
       expect(minor(data.current.revenue.mrr)).toBe(45100)
@@ -201,33 +205,44 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await solo.end() }
   })
 
-  it('books a lapsed trial from its boundary with only what the lock keeps, not the trial apps a paid upgrade carried', async () => {
+  it('books a subscription that never had a trial from its first order, whatever it renewed since', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      await solo.query("UPDATE subscriptions SET state='active', revision=revision+1 WHERE state='suspended'")
+      const before = await getAnalytics(solo, period, now)
+      const direct = await seedCustomer(solo, { name: 'K direct', state: 'active', steps: [{ at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
+      await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-10-05','2026-11-05','paid')", [direct.subscription_id])
+      const after = await getAnalytics(solo, period, now)
+      expect(minor(after.previous.revenue.new_mrr) - minor(before.previous.revenue.new_mrr)).toBe(2900)
+      expect(minor(after.current.revenue.new_mrr)).toBe(minor(before.current.revenue.new_mrr))
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  })
+
+  it('books a trial that was paid late from its first paid period, not from what was configured inside it', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
       const before = await getAnalytics(solo, period, now)
-      const lapsed = await seedCustomer(solo, { name: 'K lapsed', state: 'active', steps: [
-        { at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 0 },
-        // One user bought while a 19,900 bundle was only being trialed: the upgrade's snapshot still prices that bundle.
-        { at: '2026-09-25T09:00:00Z', plan_revision_id: p1, base_minor: 2900, bundle_minor: { trialed: 19900 } },
-        { at: '2026-10-09T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
-      const trialRevision = (await solo.query('SELECT target_revision_id FROM orders WHERE id=$1', [lapsed.orders[0]!.id])).rows[0].target_revision_id
-      await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,state)
-        VALUES($1,$2,'2026-10-05','2026-10-05T00:05:00Z','2026-10-05T00:00:00Z','trial_end','done')`, [lapsed.subscription_id, trialRevision])
+      const late = await seedCustomer(solo, { name: 'K paid late', state: 'active', trial_ends_at: '2026-09-24T09:00:00Z', steps: [
+        { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 2900, bundle_minor: { dropped: 19900 } },
+        { at: '2026-09-20T09:00:00Z', plan_revision_id: p1, base_minor: 2900 }] })
+      await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-10-05','2026-11-05','paid')", [late.subscription_id])
       const after = await getAnalytics(solo, period, now)
-      // Only the lock's 2,900 is recurring, and it is booked at the trial boundary (October 5), inside the period, as new revenue.
+      // The last configuration of the trial is what recurs, booked as new revenue on the day the first payment started the period.
       expect(minor(after.current.revenue.mrr) - minor(before.current.revenue.mrr)).toBe(2900)
       expect(minor(after.current.revenue.new_mrr) - minor(before.current.revenue.new_mrr)).toBe(2900)
       expect(minor(after.current.revenue.expansion_mrr)).toBe(minor(before.current.revenue.expansion_mrr))
       expect(minor(after.current.revenue.contraction_mrr)).toBe(minor(before.current.revenue.contraction_mrr))
-      // Nothing was booked on the upgrade date (September 25) from the unpaid bundle.
+      // Nothing was booked while the trial ran, nor while the account was read-only.
       expect(minor(after.previous.revenue.new_mrr)).toBe(minor(before.previous.revenue.new_mrr))
       expect(minor(after.trend[11]!.mrr) - minor(before.trend[11]!.mrr)).toBe(2900)
       await solo.query('ROLLBACK')
     } finally { await solo.end() }
   })
 
-  it('takes a refunded order out of MRR from the moment its free-base lock was armed', async () => {
+  it('takes a subscription whose first payment was refunded out of the book, past included', async () => {
     const solo = new Pool({ connectionString: url, max: 1 })
     try {
       await solo.query('BEGIN')
@@ -235,11 +250,9 @@ suite('live PostgreSQL vendor analytics', () => {
       const paid = await seedCustomer(solo, { name: 'M refunded', state: 'active', steps: [{ at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 5000 }] })
       const booked = await getAnalytics(solo, period, now)
       expect(minor(booked.current.revenue.mrr) - minor(before.current.revenue.mrr)).toBe(5000)
-      const revision = (await solo.query('SELECT target_revision_id FROM orders WHERE id=$1', [paid.orders[0]!.id])).rows[0].target_revision_id
-      await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state)
-        VALUES($1,$2,'2026-10-02','2026-10-08T09:00:00Z','refund','pending')`, [paid.subscription_id, revision])
+      await leave(solo, paid.subscription_id, '2026-10-08T09:00:00Z', 'refund')
       const after = await getAnalytics(solo, period, now)
-      expect(minor(after.current.revenue.mrr)).toBe(minor(before.current.revenue.mrr))
+      for (const figure of ['mrr', 'new_mrr', 'churned_mrr', 'contraction_mrr'] as const) expect(minor(after.current.revenue[figure]), figure).toBe(minor(before.current.revenue[figure]))
       await solo.query('ROLLBACK')
     } finally { await solo.end() }
   })
@@ -354,38 +367,72 @@ suite('live PostgreSQL vendor analytics', () => {
     } finally { await empty.end() }
   })
 
-  it('counts a cancelled subscription that dropped to the free base as churn on its effective date, and keeps the paid history it dropped from', async () => {
-    const before = await getAnalytics(pool, period, now)
-    const k = await seedCustomer(pool, { name: 'K cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
-      { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 30000, paid_at: '2026-09-10T08:00:00Z' },
-      { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
-    const first = (await pool.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [k.subscription_id])).rows[0].id
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state,order_id,next_attempt_at)
-      VALUES($1,$2,'2026-10-12','2026-10-12T00:00:00Z','cancelled','done',$3,'2026-10-12T00:00:00Z')`, [k.subscription_id, first, k.orders[1]!.id])
-    const after = await getAnalytics(pool, period, now)
-    expect(minor(after.current.revenue.churned_mrr)).toBe(minor(before.current.revenue.churned_mrr) + 30000)
-    expect(minor(after.current.revenue.contraction_mrr)).toBe(minor(before.current.revenue.contraction_mrr))
-    expect(after.current.customers.churned).toEqual({ available: true, value: 1 })
-    expect(after.current.customers.churn_rate_by_count).toMatchObject({ available: true })
-    expect(minor(after.current.revenue.mrr)).toBe(minor(before.current.revenue.mrr))
+  it('counts a cancelled subscription as churn on the day it left service, and keeps the paid history before it', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const september = { from: '2026-09-15', to: '2026-09-30' }
+      const before = await getAnalytics(solo, period, now), past = await getAnalytics(solo, september, now)
+      const k = await seedCustomer(solo, { name: 'K cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
+        { at: '2026-09-10T09:00:00Z', plan_revision_id: p1, base_minor: 30000, paid_at: '2026-09-10T08:00:00Z' },
+        // Paid before the end and delivered after it: the account was already stopped, so it never billed this.
+        { at: '2026-10-13T00:00:00Z', plan_revision_id: p1, base_minor: 50000 }] })
+      await leave(solo, k.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
+      const after = await getAnalytics(solo, period, now)
+      expect(minor(after.current.revenue.churned_mrr)).toBe(minor(before.current.revenue.churned_mrr) + 30000)
+      for (const figure of ['mrr', 'contraction_mrr', 'expansion_mrr'] as const) expect(minor(after.current.revenue[figure]), figure).toBe(minor(before.current.revenue[figure]))
+      expect(after.current.customers.churned).toEqual({ available: true, value: 1 })
+      expect(minor((await getAnalytics(solo, september, now)).current.revenue.mrr)).toBe(minor(past.current.revenue.mrr) + 30000)
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
   })
 
-  it('keeps the history a trial-end lock excluded after the same row is rewritten for a cancellation', async () => {
-    const august = { from: '2026-08-01', to: '2026-08-15' }
-    const before = await getAnalytics(pool, august, now)
-    const l = await seedCustomer(pool, { name: 'L trialled then cancelled', state: 'active', renewal_at: '2026-11-12', steps: [
-      { at: '2026-08-01T09:00:00Z', plan_revision_id: p1, base_minor: 20000 },
-      { at: '2026-08-12T09:00:00Z', plan_revision_id: p1, base_minor: 0 },
-      { at: '2026-09-05T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-09-05T08:00:00Z' },
-      { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
-    const first = (await pool.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [l.subscription_id])).rows[0].id
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state,order_id,next_attempt_at,excluded_until)
-      VALUES($1,$2,'2026-10-12','2026-10-12T00:00:00Z','cancelled','done',$3,'2026-10-12T00:00:00Z','2026-08-10T00:00:00Z')`, [l.subscription_id, first, l.orders[3]!.id])
-    const after = await getAnalytics(pool, august, now)
-    // The unbilled trial-era order (20000, before the trial-end cutoff) is still not revenue.
-    expect(minor(after.current.revenue.new_mrr)).toBe(minor(before.current.revenue.new_mrr))
-    const autumn = await getAnalytics(pool, { from: '2026-10-01', to: '2026-10-15' }, now)
-    expect(minor(autumn.current.revenue.churned_mrr)).toBeGreaterThanOrEqual(10000)
+  it('never books a trial that was cancelled before it ended', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const before = await getAnalytics(solo, period, now)
+      const trial = await seedCustomer(solo, { name: 'T cancelled in the trial', state: 'trialing', trial_ends_at: '2026-10-10T00:00:00Z', steps: [{ at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 20000 }] })
+      await leave(solo, trial.subscription_id, '2026-10-05T00:00:00Z', 'cancelled_now')
+      const after = await getAnalytics(solo, period, now)
+      expect(after.current.revenue).toEqual(before.current.revenue)
+      expect([after.current.customers.new, after.current.customers.churned]).toEqual([before.current.customers.new, before.current.customers.churned])
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  })
+
+  it('leaves a subscription the vendor suspended out of the billable book, whatever its own state is, without calling it churn', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const before = await getAnalytics(solo, period, now)
+      await solo.query('UPDATE subscriptions SET manual_suspension=true,revision=revision+1 WHERE id=$1', [b.subscription_id])
+      const after = await getAnalytics(solo, period, now)
+      expect(minor(after.current.revenue.mrr)).toBe(minor(before.current.revenue.mrr) - 10000)
+      expect(after.current.customers.churned).toEqual({ available: true, value: 0 })
+      expect(after.snapshot.low_usage).toEqual([])
+      const count = (data: typeof after, state: string) => data.snapshot.states.find(s => s.state === state)?.count ?? 0
+      expect([count(after, 'suspended'), count(after, 'active')]).toEqual([count(before, 'suspended') + 1, count(before, 'active') - 1])
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
+  })
+
+  it('keeps what was configured inside a trial out of the history of a subscription cancelled later', async () => {
+    const solo = new Pool({ connectionString: url, max: 1 })
+    try {
+      await solo.query('BEGIN')
+      const august = { from: '2026-08-01', to: '2026-08-15' }
+      const before = await getAnalytics(solo, august, now)
+      const l = await seedCustomer(solo, { name: 'L trialled then cancelled', state: 'active', renewal_at: '2026-11-12', trial_ends_at: '2026-08-20T09:00:00Z', steps: [
+        { at: '2026-08-01T09:00:00Z', plan_revision_id: p1, base_minor: 20000 },
+        { at: '2026-08-12T09:00:00Z', plan_revision_id: p1, base_minor: 10000, paid_at: '2026-08-20T08:00:00Z' }] })
+      await solo.query("INSERT INTO renewals(id,subscription_id,period_start,period_end,status) VALUES(gen_random_uuid(),$1,'2026-08-20','2026-09-20','paid')", [l.subscription_id])
+      await leave(solo, l.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
+      // What the trial started with (20000) was never billed, so it is not revenue.
+      expect(minor((await getAnalytics(solo, august, now)).current.revenue.new_mrr)).toBe(minor(before.current.revenue.new_mrr))
+      expect(minor((await getAnalytics(solo, period, now)).current.revenue.churned_mrr)).toBe(10000)
+      await solo.query('ROLLBACK')
+    } finally { await solo.end() }
   })
 
   it('counts paid users and paid storage in the book, not only base, bundles and branches', async () => {
@@ -407,17 +454,16 @@ suite('live PostgreSQL vendor analytics', () => {
       await solo.query('TRUNCATE customers CASCADE')
       await seedCustomer(solo, { name: 'Opening and staying', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }] })
       const opening = await seedCustomer(solo, { name: 'Opening and leaving', state: 'active', steps: [
-        { at: '2026-09-02T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }, { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })
+        { at: '2026-09-02T09:00:00Z', plan_revision_id: p1, base_minor: 10000 }] })
       const joiners = [
         await seedCustomer(solo, { name: 'Joined then left 1', state: 'active', steps: [
-          { at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }, { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] }),
+          { at: '2026-10-02T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }] }),
         await seedCustomer(solo, { name: 'Joined then left 2', state: 'active', steps: [
-          { at: '2026-10-03T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }, { at: '2026-10-12T00:00:00Z', plan_revision_id: p1, base_minor: 0 }] })]
-      for (const seeded of [opening, ...joiners]) {
-        const first = (await solo.query('SELECT id FROM subscription_revisions WHERE subscription_id=$1 ORDER BY revision LIMIT 1', [seeded.subscription_id])).rows[0].id
-        await solo.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,cause,state,order_id,next_attempt_at)
-          VALUES($1,$2,'2026-10-12','2026-10-12T00:00:00Z','cancelled','done',$3,'2026-10-12T00:00:00Z')`, [seeded.subscription_id, first, seeded.orders[1]!.id])
-      }
+          { at: '2026-10-03T09:00:00Z', plan_revision_id: p1, base_minor: 30000 }] })]
+      for (const seeded of [opening, ...joiners]) await leave(solo, seeded.subscription_id, '2026-10-12T00:00:00Z', 'period_end')
+      // Left before the period opened: in neither side of the rate.
+      const earlier = await seedCustomer(solo, { name: 'Left in September', state: 'active', steps: [{ at: '2026-09-01T09:00:00Z', plan_revision_id: p1, base_minor: 40000 }] })
+      await leave(solo, earlier.subscription_id, '2026-09-20T00:00:00Z', 'cancelled_now')
       const { current } = await getAnalytics(solo, period, now)
       // Every churn is still reported as a movement; the rate only asks how much of the opening book left.
       expect(current.customers.churned).toEqual({ available: true, value: 3 })
@@ -426,193 +472,5 @@ suite('live PostgreSQL vendor analytics', () => {
       expect(current.customers.churn_rate_by_revenue).toEqual({ available: true, value: 0.5 })
       await solo.query('ROLLBACK')
     } finally { await solo.end() }
-  })
-
-  describe('signup funnel', () => {
-    /** Runs the seeding and the funnel inside one rolled-back transaction, so no signup outlives its test. */
-    async function funnelRows(seed: (db: Pool, base: Pick<SignupInput, 'plan_revision_id'>) => Promise<void>) {
-      const solo = new Pool({ connectionString: url, max: 1 })
-      try {
-        await solo.query('BEGIN')
-        await seed(solo, { plan_revision_id: p1 })
-        const rows = await signupFunnel(solo, period, now)
-        await solo.query('ROLLBACK')
-        return rows
-      } finally { await solo.end() }
-    }
-    async function funnel(seed: (db: Pool, base: Pick<SignupInput, 'plan_revision_id'>) => Promise<void>) {
-      const rows = await funnelRows(seed)
-      return Object.fromEntries(rows.map(row => [row.selection, row]))
-    }
-    async function seedBundle(db: Pool, appIds: string[]) {
-      const bundleId = randomUUID(), revId = randomUUID()
-      await db.query('INSERT INTO commercial_bundles(id) VALUES($1)', [bundleId])
-      await db.query(
-        `INSERT INTO bundle_revisions(id,bundle_id,version,name,description,audience,catalog_release_id,selections,domain_limits,prices,content_digest)
-         VALUES($1,$2,1,$3,'Fixture',$4,$5,$6,'{}','[]',$7)`,
-        [revId, bundleId, `Bundle ${appIds.join('+')}`, JSON.stringify({ kind: 'public' }), releaseId,
-          JSON.stringify(appIds.map(app_id => ({ app_id, feature_keys: [] }))), `digest-${revId}`],
-      )
-      return revId
-    }
-    const zero = { registered: 0, started: 0, conversion_eligible: 0, converted: 0, renewal_eligible: 0, renewed: 0 }
-    const creditNote = (db: Pool, where: string, params: unknown[], amount: string, reference: string) => db.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause,refund_reference,refunded_at,refunded_by)
-      SELECT $1,i.id,i.customer_id,'credit_note','Fixture refund',${amount},'SAR',2,'refunded','vendor-test','vendor','vendor_refund','${reference}',now(),'vendor-test' FROM invoices i WHERE ${where}`, [randomUUID(), ...params])
-
-    it('returns an empty array when no public signups occurred in the period', async () => {
-      const rows = await funnelRows(async () => {})
-      expect(rows).toEqual([])
-    })
-
-    it('files every public signup under the sorted apps of its bundle revisions, including base-only signups', async () => {
-      const rows = await funnelRows(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        const inboxBundle = await seedBundle(db, ['inbox'])
-        await seedSignup(db, { ...base, name: 'none', bundle_revision_ids: [], registered_at: '2026-10-04T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'crm only', bundle_revision_ids: [crmBundle], registered_at: '2026-10-02T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'inbox only', bundle_revision_ids: [inboxBundle], registered_at: '2026-10-02T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'inbox two', bundle_revision_ids: [inboxBundle], registered_at: '2026-10-03T09:00:00Z' })
-        // The revisions are listed unsorted.
-        await seedSignup(db, { ...base, name: 'both', bundle_revision_ids: [inboxBundle, crmBundle], registered_at: '2026-10-04T09:00:00Z' })
-        // One bundle selects two apps.
-        await seedSignup(db, { ...base, name: 'pair bundle', bundle_revision_ids: [await seedBundle(db, ['people', 'finance'])], registered_at: '2026-10-04T09:00:00Z' })
-        // Two listed bundles select the same app.
-        await seedSignup(db, { ...base, name: 'crm twice', bundle_revision_ids: [crmBundle, await seedBundle(db, ['crm', 'inbox'])], registered_at: '2026-10-04T09:00:00Z' })
-      })
-      expect(rows).toEqual([
-        { selection: 'base', apps: [], ...zero, registered: 1 },
-        { selection: 'crm', apps: ['crm'], ...zero, registered: 1 },
-        { selection: 'crm+inbox', apps: ['crm', 'inbox'], ...zero, registered: 2 },
-        { selection: 'finance+people', apps: ['finance', 'people'], ...zero, registered: 1 },
-        { selection: 'inbox', apps: ['inbox'], ...zero, registered: 2 },
-      ])
-      // getAnalytics parses its answer with the contract, so every row must satisfy it.
-      for (const row of rows) expect(signupFunnelRowSchema.parse(row)).toEqual(row)
-    })
-
-    it('sorts apps by code point, not by the database collation, which puts a digit before an underscore', async () => {
-      const rows = await funnelRows(async (db, base) => {
-        await seedSignup(db, { ...base, name: 'digit and underscore', bundle_revision_ids: [await seedBundle(db, ['a_', 'a0'])], registered_at: '2026-10-02T09:00:00Z' })
-      })
-      expect(rows).toEqual([{ selection: 'a0+a_', apps: ['a0', 'a_'], ...zero, registered: 1 }])
-    })
-
-    it('keeps counting a signup whose listed bundles no longer exist or select nothing, under the base plan', async () => {
-      const rows = await funnelRows(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        await seedSignup(db, { ...base, name: 'gone', bundle_revision_ids: [randomUUID()], registered_at: '2026-10-02T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'empty', bundle_revision_ids: [await seedBundle(db, [])], registered_at: '2026-10-02T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'one of two left', bundle_revision_ids: [randomUUID(), crmBundle], registered_at: '2026-10-02T09:00:00Z' })
-      })
-      expect(rows).toEqual([
-        { selection: 'base', apps: [], ...zero, registered: 2 },
-        { selection: 'crm', apps: ['crm'], ...zero, registered: 1 },
-      ])
-    })
-
-    it('tracks conversion, renewal, and credit-note exclusion on non-CRM/non-Inbox cohorts', async () => {
-      const rows = await funnel(async (db, base) => {
-        const projectsBundle = await seedBundle(db, ['projects'])
-        await seedSignup(db, {
-          ...base, name: 'projects renewed', bundle_revision_ids: [projectsBundle],
-          registered_at: '2026-10-01T09:00:00Z', trial_ends_at: '2026-10-02T09:00:00Z',
-          first_paid_at: '2026-10-03T09:00:00Z', renewal: { due_at: '2026-10-04T00:00:00Z', paid_at: '2026-10-08T00:00:00Z' },
-        })
-        const refunded = await seedSignup(db, {
-          ...base, name: 'projects renewal refunded', bundle_revision_ids: [projectsBundle],
-          registered_at: '2026-10-01T09:00:00Z', trial_ends_at: '2026-10-02T09:00:00Z',
-          first_paid_at: '2026-10-03T09:00:00Z', renewal: { due_at: '2026-10-04T00:00:00Z', paid_at: '2026-10-05T00:00:00Z' },
-        })
-        await creditNote(db, "i.subscription_id=$2 AND i.paid_at='2026-10-05T00:00:00Z'", [refunded.subscription_id], 'i.total_minor', 'MOY-PROJ-REN')
-      })
-      expect(rows.projects).toEqual({
-        selection: 'projects', apps: ['projects'],
-        registered: 2, started: 2, conversion_eligible: 2, converted: 2, renewal_eligible: 2, renewed: 1,
-      })
-    })
-
-    it('counts a trial as started only once the first sign-in recorded its deadline', async () => {
-      const rows = await funnel(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        await seedSignup(db, { ...base, name: 'signed in', bundle_revision_ids: [crmBundle], registered_at: '2026-10-02T09:00:00Z', trial_ends_at: '2026-10-16T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'never signed in', bundle_revision_ids: [crmBundle], registered_at: '2026-10-02T09:00:00Z' })
-      })
-      expect(rows.crm).toEqual({ selection: 'crm', apps: ['crm'], ...zero, registered: 2, started: 1 })
-    })
-
-    it('counts conversion only after the trial deadline plus seven days, and only when paid inside that window', async () => {
-      const rows = await funnel(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        const trial = (name: string, trial_ends_at: string, first_paid_at?: string) =>
-          seedSignup(db, { ...base, name, bundle_revision_ids: [crmBundle], registered_at: '2026-10-01T09:00:00Z', trial_ends_at, first_paid_at })
-        await trial('paid in window', '2026-10-02T09:00:00Z', '2026-10-06T09:00:00Z')
-        await trial('paid at the edge', '2026-10-02T09:00:00Z', '2026-10-09T09:00:00Z')
-        await trial('paid too late', '2026-10-02T09:00:00Z', '2026-10-12T09:00:00Z')
-        await trial('never paid', '2026-10-02T09:00:00Z')
-        await trial('window still open', '2026-10-12T09:00:00Z', '2026-10-13T09:00:00Z')
-      })
-      expect(rows.crm).toMatchObject({ registered: 5, started: 5, conversion_eligible: 4, converted: 2 })
-    })
-
-    it('does not count an AI top-up paid during the trial as the first paid conversion', async () => {
-      const topup = (db: Pool, seeded: { customer_id: string, subscription_id: string }, paid_at: string) => seedInvoice(db, { ...seeded, status: 'paid', total_minor: 5000, issued_at: paid_at, due_at: paid_at, paid_at })
-        .then(id => db.query(`INSERT INTO invoice_lines(id,invoice_id,position,key,kind,timing,description,quantity,unit_minor,amount_minor,currency,exponent,period_start,period_end,source_revision_id)
-          VALUES($1,$2,0,'ai_topup','ai_topup','now','AI top-up',1,5000,5000,'SAR',2,$3,$3,$1)`, [randomUUID(), id, paid_at.slice(0, 10)]))
-      const rows = await funnel(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        const trial = (name: string) => seedSignup(db, { ...base, name, bundle_revision_ids: [crmBundle], registered_at: '2026-10-01T09:00:00Z', trial_ends_at: '2026-10-02T09:00:00Z' })
-        await topup(db, await trial('only a top-up'), '2026-10-01T12:00:00Z')
-        const both = await trial('top-up then plan')
-        await topup(db, both, '2026-10-01T12:00:00Z')
-        await seedInvoice(db, { ...both, status: 'paid', total_minor: 11500, issued_at: '2026-10-05T09:00:00Z', due_at: '2026-10-05T09:00:00Z', paid_at: '2026-10-05T09:00:00Z' })
-      })
-      expect(rows.crm).toMatchObject({ registered: 2, started: 2, conversion_eligible: 2, converted: 1 })
-    })
-
-    it('does not count a first invoice that was credited in full, but counts one credited in part', async () => {
-      const rows = await funnel(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        const trial = (name: string) => seedSignup(db, { ...base, name, bundle_revision_ids: [crmBundle], registered_at: '2026-10-01T09:00:00Z', trial_ends_at: '2026-10-02T09:00:00Z', first_paid_at: '2026-10-05T09:00:00Z' })
-        await creditNote(db, 'i.subscription_id=$2', [(await trial('refunded in full')).subscription_id], '11500', 'MOY-FULL')
-        await creditNote(db, 'i.subscription_id=$2', [(await trial('refunded in part')).subscription_id], '1500', 'MOY-PART')
-      })
-      expect(rows.crm).toMatchObject({ conversion_eligible: 2, converted: 1 })
-    })
-
-    it('makes the first renewal eligible after its due date plus the plan grace days, and renewed only when paid by then', async () => {
-      const rows = await funnel(async (db, base) => {
-        const inboxBundle = await seedBundle(db, ['inbox'])
-        const renewal = (name: string, due_at: string, paid_at?: string) => seedSignup(db, { ...base, name, bundle_revision_ids: [inboxBundle], registered_at: '2026-10-01T09:00:00Z',
-          trial_ends_at: '2026-10-02T09:00:00Z', first_paid_at: '2026-10-03T09:00:00Z', renewal: { due_at, paid_at } })
-        // The plan fixture grants five grace days, so a renewal due October 4 is measured from October 9.
-        await renewal('paid inside grace', '2026-10-04T00:00:00Z', '2026-10-08T00:00:00Z')
-        await renewal('paid after grace', '2026-10-04T00:00:00Z', '2026-10-10T00:00:00Z')
-        await renewal('unpaid', '2026-10-04T00:00:00Z')
-        await renewal('grace still running', '2026-10-12T00:00:00Z', '2026-10-13T00:00:00Z')
-      })
-      expect(rows.inbox).toMatchObject({ registered: 4, renewal_eligible: 3, renewed: 1 })
-    })
-
-    it('does not count a first renewal invoice that was credited in full as renewed', async () => {
-      const rows = await funnel(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        const inboxBundle = await seedBundle(db, ['inbox'])
-        const seeded = await seedSignup(db, { ...base, name: 'renewal refunded', bundle_revision_ids: [crmBundle, inboxBundle], registered_at: '2026-10-01T09:00:00Z',
-          trial_ends_at: '2026-10-02T09:00:00Z', first_paid_at: '2026-10-03T09:00:00Z', renewal: { due_at: '2026-10-04T00:00:00Z', paid_at: '2026-10-05T00:00:00Z' } })
-        await creditNote(db, "i.subscription_id=$2 AND i.paid_at='2026-10-05T00:00:00Z'", [seeded.subscription_id], 'i.total_minor', 'MOY-RENEWAL')
-      })
-      expect(rows['crm+inbox']).toMatchObject({ selection: 'crm+inbox', apps: ['crm', 'inbox'], renewal_eligible: 1, renewed: 0 })
-    })
-
-    it('leaves out signups outside the period and trials that are not public first-login signups', async () => {
-      const rows = await funnel(async (db, base) => {
-        const crmBundle = await seedBundle(db, ['crm'])
-        await seedSignup(db, { ...base, name: 'before the period', bundle_revision_ids: [crmBundle], registered_at: '2026-09-20T09:00:00Z', trial_ends_at: '2026-09-21T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'after now', bundle_revision_ids: [crmBundle], registered_at: '2026-10-16T09:00:00Z' })
-        await seedSignup(db, { ...base, name: 'vendor started', bundle_revision_ids: [crmBundle], registered_at: '2026-10-02T09:00:00Z', trial_ends_at: '2026-10-03T09:00:00Z', requires_first_login: false })
-        await seedSignup(db, { ...base, name: 'counted', bundle_revision_ids: [crmBundle], registered_at: '2026-10-02T09:00:00Z' })
-      })
-      expect(rows.crm).toEqual({ selection: 'crm', apps: ['crm'], ...zero, registered: 1 })
-    })
   })
 })

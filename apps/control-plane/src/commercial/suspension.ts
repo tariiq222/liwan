@@ -1,64 +1,49 @@
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 import type { Pool } from 'pg'
 import { transaction } from '../db.js'
+import { lockCustomerOf } from './form-payments.js'
 import { CommercialHttpError } from './lifecycle.js'
-import { recordSubscriptionState } from './process-log.js'
-import { commercialExpiryDate } from './fulfillment.js'
-import { invoiceDueSql } from './invoice-due.js'
-import { pushCommercialExpiry } from './expiry-push.js'
+import { recordStep, recordSubscriptionState } from './process-log.js'
 
 export type TenantStatus = 'active' | 'suspended'
-/** The tenant status a subscription asks for: only `suspended` stops the tenant; every other state (cancelled included) lets it in. */
-export const tenantStatusSql = (alias: string) => `CASE WHEN (${alias}.state='suspended' OR ${alias}.manual_suspension) THEN 'suspended' ELSE 'active' END`
+/** The tenant status a subscription asks for: an unpaid or a cancelled subscription and a vendor suspension stop the tenant; everything else lets it in. The triggers and the index of schema_098 hold the same rule. */
+export const tenantStatusSql = (alias: string) => `CASE WHEN (${alias}.state IN ('suspended','cancelled') OR ${alias}.manual_suspension) THEN 'suspended' ELSE 'active' END`
 /**
- * Why a tenant is suspended: `non_payment` (the dunning grace period ended) keeps sign-in and reads open in Odoo and
- * refuses every write until the invoice is paid; `vendor` (a manual suspension) is the full lockout.
+ * Why a tenant is suspended: `non_payment` (nothing pays for it: the dunning grace period ended, or the subscription was cancelled) keeps
+ * sign-in, reads and export open in Odoo and refuses every write; `vendor` (a manual suspension) is the full lockout.
  */
 export type SuspensionReason = 'non_payment' | 'vendor'
-/** The reason of a suspended subscription, or NULL while the tenant is active. A manual suspension wins over dunning. */
-export const suspensionReasonSql = (alias: string) => `CASE WHEN ${alias}.manual_suspension THEN 'vendor' WHEN ${alias}.state='suspended' THEN 'non_payment' END`
-/** True while Odoo has not confirmed the wanted status and reason (a reason change alone is a change to push). Wrapped in CASE so PostgreSQL matches the partial index and extended statistics (schema_089) even without a SQL LIMIT. */
+/** The reason of a suspended subscription, or NULL while the tenant is active. A manual suspension wins over the subscription's own state. */
+export const suspensionReasonSql = (alias: string) => `CASE WHEN ${alias}.manual_suspension THEN 'vendor' WHEN ${alias}.state IN ('suspended','cancelled') THEN 'non_payment' END`
+/** True while Odoo has not confirmed the wanted status and reason (a reason change alone is a change to push). Wrapped in CASE so PostgreSQL matches the partial index and extended statistics (schema_098) even without a SQL LIMIT. */
 const tenantStatusUndelivered = (alias: string) => `(CASE WHEN (${alias}.tenant_status_pushed IS DISTINCT FROM ${tenantStatusSql(alias)} OR ${alias}.tenant_suspension_reason_pushed IS DISTINCT FROM ${suspensionReasonSql(alias)}) THEN true ELSE false END)`
 /** Writes the tenant's Odoo profile status and suspension reason (the shared worker's Odoo adapter); resolves once Odoo confirmed it. */
 export type TenantStatusRunner = (input: { tenant_id: string; status: TenantStatus; suspension_reason: SuspensionReason | null }) => Promise<unknown>
 
-/** States a vendor may suspend: the tenant is in use and not already stopped. */
-const SUSPENDABLE = ['active', 'past_due', 'trialing']
-
-/** Vendor action: stop the tenant now. A payment does not lift it; only `resumeSubscription` does. */
+/**
+ * Vendor action: stop the tenant now. The suspension stands beside the subscription's own state, which goes on (it may be paid, fall
+ * overdue or be cancelled meanwhile), so a payment does not lift it; only `resumeSubscription` does. A subscription that never started has
+ * nothing to stop.
+ */
 export async function suspendSubscription(pool: Pool, input: { subscription_id: string; reason: string; actor: string }) {
   await transaction(pool, async client => {
-    const row = (await client.query('SELECT id,customer_id,state FROM subscriptions WHERE id=$1 AND state = ANY($2::text[]) FOR UPDATE', [input.subscription_id, SUSPENDABLE])).rows[0]
+    await lockCustomerOf(client, input.subscription_id)
+    const row = (await client.query("SELECT id,customer_id,state FROM subscriptions WHERE id=$1 AND state<>'pending' AND NOT manual_suspension FOR UPDATE", [input.subscription_id])).rows[0]
     if (!row) throw new CommercialHttpError('subscription_not_suspendable', 409)
-    await client.query("UPDATE subscriptions SET suspended_from=state,state='suspended',manual_suspension=true,revision=revision+1 WHERE id=$1", [row.id])
+    await client.query('UPDATE subscriptions SET manual_suspension=true,revision=revision+1 WHERE id=$1', [row.id])
     await recordSubscriptionState(client, { actor: input.actor, subscription: row, to: 'suspended', reason: 'vendor_decision', metadata: { operator_reason: input.reason } })
   })
 }
 
-/**
- * Vendor action: let the tenant work again. A subscription that still owes an overdue invoice goes back to past due
- * with a fresh grace period (the plan's, at least one day), so the next dunning run does not stop it again at once.
- */
+/** Vendor action: lift the vendor's suspension. The account returns to whatever its own state is now, which may still be read-only. */
 export async function resumeSubscription(pool: Pool, input: { subscription_id: string; reason: string; actor: string }) {
   await transaction(pool, async client => {
-    const row = (await client.query(`SELECT s.id,s.customer_id,s.state,p.grace_days,s.suspended_from,s.trial_ends_at IS NOT NULL AND s.trial_outcome IS NULL AS has_expiry,EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=s.id AND i.status='issued' AND ${invoiceDueSql('i')} < now()) AS overdue
-      FROM subscriptions s LEFT JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
-      LEFT JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
-      WHERE s.id=$1 AND s.state='suspended' FOR UPDATE OF s`, [input.subscription_id])).rows[0]
+    await lockCustomerOf(client, input.subscription_id)
+    const row = (await client.query('SELECT id,customer_id,state FROM subscriptions WHERE id=$1 AND manual_suspension FOR UPDATE', [input.subscription_id])).rows[0]
     if (!row) throw new CommercialHttpError('subscription_not_suspended', 409)
-    const graceDays = Math.max(1, Number(row.grace_days ?? 0))
-    // A suspended trial keeps its original clock and goes through the ordinary expiry transition.
-    const next = row.suspended_from === 'trialing' ? 'trialing' : row.overdue ? 'past_due' : 'active'
-    await client.query(`UPDATE subscriptions SET state=$2,manual_suspension=false,suspended_from=NULL,
-      grace_ends_at=CASE WHEN $2='past_due' THEN now() + make_interval(days => $3::int) ELSE NULL END,revision=revision+1 WHERE id=$1`,
-    [input.subscription_id, next, graceDays])
-    // A trial's Odoo expiry (trial end plus grace) keeps the tenant read-only once it has passed, so the fresh grace period
-    // has to reach Odoo too, as an ordinary revisioned expiry update. A paid subscription carries no Odoo expiry.
-    if (next === 'past_due' && row.has_expiry) {
-      const grace = (await client.query('SELECT grace_ends_at FROM subscriptions WHERE id=$1', [input.subscription_id])).rows[0].grace_ends_at
-      await pushCommercialExpiry(client, input.subscription_id, commercialExpiryDate(grace, 0))
-    }
-    await recordSubscriptionState(client, { actor: input.actor, subscription: row, to: next, reason: 'vendor_decision', metadata: { operator_reason: input.reason } })
+    await client.query('UPDATE subscriptions SET manual_suspension=false,revision=revision+1 WHERE id=$1', [row.id])
+    await recordStep(client, { step: 'subscription.resumed', actor: input.actor, customer_id: row.customer_id, subject: row.id, reason: 'vendor_decision',
+      changes: { subscription_state: { from: 'suspended', to: row.state } }, metadata: { operator_reason: input.reason } })
   })
 }
 
@@ -100,8 +85,8 @@ export const PENDING_TENANT_STATUS_SQL = `SELECT s.id,s.tenant_id,${tenantStatus
     ORDER BY s.manual_suspension DESC, s.tenant_status_next_at NULLS FIRST, s.id`
 
 /**
- * Converges every tenant's Odoo status to its subscription: a vendor suspension stops its users, a non-payment suspension
- * leaves them read-only, anything else lets them in.
+ * Converges every tenant's Odoo status to its subscription: a vendor suspension stops its users, an unpaid or cancelled
+ * subscription leaves them read-only, anything else lets them in.
  * `tenant_status_pushed` moves only after Odoo confirmed the write, so a failed push is retried (with backoff, so one
  * broken tenant cannot starve the others) and a state that flips while a push is in flight is corrected by the run after
  * it. A tenant with no enabled binding is not selected. Vendor suspensions go first. Each run is bounded: `limit` rows and

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { LEAD_STATUSES, type LeadStatus } from '@liwan/commercial-contracts'
-import { isLeadConflict, leadErrorKey, leadsReturnTo, leadStatusBadge } from '@/utils/vendorLeads'
+import { tierLabel } from '@/utils/catalogLabels'
+import { isLeadConflict, leadErrorKey, leadRequestedLines, leadsReturnTo, leadSourceBadge, leadStatusBadge } from '@/utils/vendorLeads'
 import { formatBusinessDateTime } from '@/utils/vendorTime'
 import { useVendorLeads } from '@/composables/useVendorLeads'
 definePageMeta({ capability: 'vendor.leads.manage' })
-const { t } = useI18n(); const route = useRoute(); const hydrated = useHydrated(); const api = useVendorLeads()
+const { t, te } = useI18n(); const route = useRoute(); const hydrated = useHydrated(); const api = useVendorLeads()
 const id = computed(() => String(route.params.id))
 const backTo = computed(() => leadsReturnTo(route.query.returnTo))
 const { data, error, pending, refresh } = await useAsyncData(() => `vendor:lead:${id.value}`, () => api.lead(id.value))
@@ -26,6 +27,11 @@ const assigneeItems = computed(() => {
 })
 const dirty = computed(() => Boolean(data.value) && (statusDraft.value !== data.value!.status || assigneeDraft.value !== currentAssignee(data.value!)))
 const badge = computed(() => (data.value ? leadStatusBadge(data.value.status) : null))
+const sourceBadge = computed(() => (data.value ? leadSourceBadge(data.value.source) : null))
+// What a tenant asked for: the topics, and the numbers it named. Never a price.
+const requestedLines = computed(() => leadRequestedLines(data.value?.request?.requested, id => tierLabel(id, undefined, t, te)))
+// The customer was linked: the lead comes back with its customer and a new revision, so the controls restart from it.
+function linked(lead: typeof data.value) { data.value = lead }
 
 const saving = ref(false)
 const failure = ref<string | null>(null)
@@ -59,6 +65,7 @@ const utm = computed(() => Object.entries(data.value?.utm ?? {}))
     <div class="space-y-4" data-testid="lead-header">
       <div class="flex flex-wrap items-center gap-3">
         <SharedStatusBadge v-if="badge" :tone="badge.tone" :label="t(badge.labelKey)" />
+        <SharedStatusBadge v-if="sourceBadge" :tone="sourceBadge.tone" :label="t(sourceBadge.labelKey)" data-testid="lead-source" />
         <span class="text-sm text-muted">{{ data.assignee?.display_name ?? t('vendor.leads.unassigned') }}</span>
       </div>
       <p class="text-sm text-muted">{{ t('vendor.leads.detail.receivedAt', { date: received }) }}</p>
@@ -76,6 +83,15 @@ const utm = computed(() => Object.entries(data.value?.utm ?? {}))
       <UAlert v-else-if="saved" class="mt-3" color="success" variant="subtle" icon="i-lucide-check" :title="t('vendor.leads.detail.saved')" data-testid="lead-saved" />
       <div class="mt-4"><UButton color="primary" :loading="saving" :disabled="!hydrated || saving || !dirty" data-testid="lead-save" @click="save">{{ t('vendor.leads.detail.save') }}</UButton></div>
     </SharedRecordSection>
+
+    <SharedRecordSection v-if="data.request" :title="t('vendor.leads.detail.requestTitle')">
+      <dl class="grid gap-3 text-sm sm:grid-cols-2" data-testid="lead-request">
+        <div class="sm:col-span-2"><dt class="text-muted">{{ t('vendor.leads.detail.topics') }}</dt><dd>{{ data.request.topics.map(topic => t(`vendor.leads.detail.topic.${topic}`)).join(' · ') }}</dd></div>
+        <div v-for="line in requestedLines" :key="line.key"><dt class="text-muted">{{ t(`vendor.leads.detail.requested.${line.key}`) }}</dt><dd class="[overflow-wrap:anywhere]"><bdi dir="ltr" class="tabular-nums">{{ line.value }}</bdi></dd></div>
+      </dl>
+    </SharedRecordSection>
+
+    <VendorLeadCustomerPanel :lead="data" @linked="linked" @conflict="refresh" />
 
     <SharedRecordSection :title="t('vendor.leads.detail.contactTitle')">
       <dl class="grid gap-3 text-sm sm:grid-cols-2">

@@ -6,6 +6,7 @@ import { ApiError } from '@/composables/useApi'
 import { useBranchPolicy, useBranchSeats } from '@/composables/useBranchAccess'
 import { useAdminRoles } from '@/composables/useAdminRoles'
 import { useMembershipBranches } from '@/composables/useMemberships'
+import { canRequestChange } from '@/utils/customerCapabilities'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -16,8 +17,9 @@ const isSubPage = computed(() => normalizedPath.value !== '/settings/team/branch
 const identity = computed(() => me.value ? `${me.value.id}:${me.value.company.id}` : null)
 const canSeeSeats = computed(() => can('settings.company.manage'))
 const canCreate = computed(() => canSeeSeats.value && me.value?.read_only === false)
-// Owner decision 2026-10-29, option c: in SaaS a branch is bought, and the paid order creates it.
+// In SaaS the branches are the subscription's: the covered ones are added on its branches page, any other through the sales team.
 const purchaseOnly = computed(() => me.value?.commercial?.mode === 'saas')
+const canRequest = computed(() => purchaseOnly.value && canRequestChange(me.value))
 const hydrated = useHydrated()
 const branchSeats = useBranchSeats(computed(() => !isSubPage.value && canSeeSeats.value))
 const branchSeatRefused = computed(() => branchSeats.error.value instanceof ApiError && branchSeats.error.value.status === 403)
@@ -64,10 +66,10 @@ async function reloadPolicy() {
         </div>
       </SharedPageState>
     </SharedRecordSection>
-    <SharedRecordSection v-if="canCreate && purchaseOnly" variant="panel" data-testid="branch-purchase" :title="t('access.branches.create.title')" :description="t('access.branches.create.purchaseDescription')">
-      <UButton to="/subscription/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('access.branches.create.purchase') }}</UButton>
+    <SharedRecordSection v-if="canSeeSeats && canRequest" variant="panel" data-testid="branch-purchase" :title="t('access.branches.create.title')" :description="t('access.branches.create.purchaseDescription')">
+      <UButton to="/subscription/branches" icon="i-lucide-git-branch" :disabled="!hydrated">{{ t('access.branches.create.purchase') }}</UButton>
     </SharedRecordSection>
-    <SharedRecordSection v-else-if="canCreate" variant="panel" data-testid="branch-create" :title="t('access.branches.create.title')" :description="t('access.branches.create.description')">
+    <SharedRecordSection v-else-if="canCreate && !purchaseOnly" variant="panel" data-testid="branch-create" :title="t('access.branches.create.title')" :description="t('access.branches.create.description')">
       <UButton to="/settings/team/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('access.branches.create.action') }}</UButton>
     </SharedRecordSection>
     <SharedForbiddenState v-if="forbidden && !canCreate" :description="t('access.forbidden')" />

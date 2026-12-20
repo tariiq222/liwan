@@ -10,7 +10,7 @@ import type { MailAdapter } from './mail-adapter.js'
 import { englishWorkspaceName, sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 
 export const ADMIN_LOGIN_NOTICE_KIND = 'admin_login.notice'
-/** The same address rule the vendor's customer creation uses (the vendor, unlike public sign-up, is trusted with any valid address).
+/** The same address rule the vendor's customer creation uses (the vendor is trusted with any valid address).
  *  `dry_run` only reports what the change would meet, so the console can warn before the vendor confirms; it needs no reason and writes nothing. */
 export const adminLoginChangeSchema = z.strictObject({ admin_login: z.email().max(100), reason: z.string().trim().min(3).max(1000).optional(), dry_run: z.boolean().optional() })
   .refine(body => body.dry_run === true || body.reason !== undefined, { path: ['reason'] })

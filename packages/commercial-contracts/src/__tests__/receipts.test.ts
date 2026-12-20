@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { AUDIT_ACTIONS, bankTransferInstructionsSchema, nextOrderState, PROCESS_STEPS, processChangesSchema, processLogItemSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '../index.js'
+import { AUDIT_ACTIONS, bankTransferInstructionsSchema, dismissTransferClaimRequestSchema, nextOrderState, PROCESS_STEPS, processChangesSchema, processLogItemSchema, recordedTransferRequestSchema, transferReviewRequestSchema } from '../index.js'
 
 describe('recorded transfer contracts', () => {
   const body = { receipt_id: randomUUID(), reference: 'TRF-1', amount: 9900, value_date: '2026-12-19' }
@@ -23,6 +23,10 @@ describe('recorded transfer contracts', () => {
     expect(transferReviewRequestSchema.safeParse({ decision: 'reject' }).success).toBe(false)
     expect(transferReviewRequestSchema.safeParse({ decision: 'reject', reason_code: 'the customer lied' }).success).toBe(false)
     expect(transferReviewRequestSchema.safeParse({ decision: 'approve', reason_code: 'not_received' }).success).toBe(false)
+  })
+  it('needs a reason code to dismiss what the customer said it transferred', () => {
+    expect(dismissTransferClaimRequestSchema.safeParse({ reason_code: 'not_received' }).success).toBe(true)
+    expect(dismissTransferClaimRequestSchema.safeParse({}).success).toBe(false)
   })
   it('never moves a reversed order on a payment or a refund event', () => {
     for (const type of ['payment_succeeded', 'payment_refunded'] as const)

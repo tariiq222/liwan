@@ -49,7 +49,8 @@
         "company": "Company",
         "users": "Users",
         "assignee": "Assigned to",
-        "received": "Received"
+        "received": "Received",
+        "source": "Source"
       },
       "status": {
         "new": "New",
@@ -65,7 +66,13 @@
         "qualified": "Qualified",
         "won": "Won",
         "lost": "Lost",
-        "allAssignees": "Everyone"
+        "allAssignees": "Everyone",
+        "source": {
+          "all": "All sources",
+          "website": "Website",
+          "tenant_change": "Customer requests"
+        },
+        "customer": "One customer"
       },
       "detail": {
         "title": "Lead",
@@ -83,14 +90,54 @@
           "en": "English"
         },
         "messageTitle": "Message",
-        "sourceTitle": "Source"
+        "sourceTitle": "Source",
+        "requestTitle": "Customer request",
+        "topics": "Topics",
+        "topic": {
+          "apps": "Applications",
+          "users": "Users",
+          "storage": "Storage",
+          "branches": "Branches",
+          "other": "Something else"
+        },
+        "requested": {
+          "apps": "Applications asked for",
+          "users": "Number of users",
+          "storage": "Storage (GB)",
+          "branches": "Extra branches"
+        }
       },
       "errors": {
         "conflict": "Someone else changed this lead first. The latest version is loaded: review it and save again.",
         "forbidden": "You may not edit leads.",
         "notFound": "The lead was not found. It may have been deleted at the end of its retention period.",
         "invalid": "The lead cannot be assigned to that person or set to that status.",
-        "generic": "The change could not be saved. Try again."
+        "generic": "The change could not be saved. Try again.",
+        "alreadyLinked": "This lead is already tied to a customer.",
+        "customerRetiring": "This customer's workspace is being deleted, so no new lead is tied to it."
+      },
+      "source": {
+        "website": "Website",
+        "tenant_change": "Customer request"
+      },
+      "customer": {
+        "title": "Customer",
+        "none": "No customer is tied to this lead yet.",
+        "hint": "Tie the lead to an existing customer, or create a new customer from it. No customer's subscription changes from here.",
+        "mode": {
+          "new": "New customer",
+          "existing": "Existing customer"
+        },
+        "name": "Company name",
+        "adminName": "Administrator name",
+        "adminLogin": "Administrator login e-mail",
+        "existing": "Customer",
+        "search": "Search by customer name",
+        "submit": {
+          "new": "Create customer and tie it",
+          "existing": "Tie to customer"
+        },
+        "allRequests": "All leads of this customer"
       }
     },
     "status": {
@@ -133,8 +180,7 @@
         "refund_not_sent": "No refund was requested from the provider ({operation}): the money has not left, so refund it only after checking the invoice",
         "refund_unrecorded": "The provider has already returned this money. Do not refund it again. Check why recording the refund is blocked.",
         "billing_blocked": "Invoice cannot be issued for {duration}: no valid payment return address",
-        "free_base_blocked": "Dropping the subscription to the free base has been blocked for {duration} ({operation}); the company is not locked",
-        "trial_end_overdue": "The trial ended {duration} ago but its end has not run: the paid applications are still open and new orders are refused until it does",
+        "trial_end_overdue": "The trial ended {duration} ago but its workspace has not become read-only yet. The attempts continue by themselves; open the subscription and check the delivery",
         "renewal_failed": "The renewal could not be generated ({operation}); other renewals are not affected",
         "suspension_undelivered": "The suspension has not reached the workspace. Delivery retries continue.",
         "resume_undelivered": "The resume has not reached the workspace: the subscription is active and the workspace is still stopped. Delivery retries continue.",
@@ -170,7 +216,6 @@
         "refund_not_sent": "Open the invoice",
         "refund_unrecorded": "Open the invoice",
         "billing_blocked": "Open the subscription",
-        "free_base_blocked": "Open the subscription",
         "trial_end_overdue": "Open the subscription",
         "renewal_failed": "Open the subscription",
         "suspension_undelivered": "Open the subscription",
@@ -709,9 +754,6 @@
         "customer_terms": {
           "created": "Customer terms saved"
         },
-        "free_base_lock": {
-          "failed": "Lock after cancellation failed"
-        },
         "invitation": {
           "reissued": "Invitation link reissued"
         },
@@ -815,9 +857,9 @@
           "cancel_requested": "Renewal cancellation requested",
           "cancel_withdrawn": "Renewal cancellation withdrawn",
           "cancellation_effective": "Subscription cancellation took effect",
-          "refund_lock_armed": "Lock armed after the first payment refund",
           "resumed": "Subscription resumed",
-          "suspended": "Subscription suspended"
+          "suspended": "Subscription suspended",
+          "ended": "Subscription ended"
         },
         "tenant": {
           "operations": {
@@ -851,14 +893,7 @@
           "requested": "Workspace file storage key rotation or retry requested"
         },
         "trial": {
-          "conversion_reverted": "Trial restored after the conversion payment was refunded",
-          "converted": "Trial converted to a paid subscription after payment",
-          "ended": "Trial ended by the vendor",
-          "enrolled": "Trial enrolled, waiting for first sign-in",
-          "expiry_push_failed": "Warning: the host did not receive the new trial deadline",
           "extended": "Trial extended",
-          "lapsed": "Unpaid trial lapsed to the free base",
-          "policy_bootstrap_queued": "Trial end policy queued",
           "reopened": "Trial reopened",
           "started": "Trial started"
         },
@@ -868,7 +903,9 @@
           }
         },
         "lead": {
-          "updated": "Lead status or assignee changed"
+          "updated": "Lead status or assignee changed",
+          "change_requested": "A customer asked to change its subscription",
+          "customer_linked": "A lead was tied to a customer"
         },
         "receipt": {
           "uploaded": "Payment receipt attached"
@@ -876,7 +913,8 @@
         "transfer": {
           "recorded": "Bank transfer recorded by sales",
           "approved": "Recorded transfer approved by finance",
-          "rejected": "Recorded transfer rejected by finance"
+          "rejected": "Recorded transfer rejected by finance",
+          "claim_dismissed": "Transfer claim dismissed"
         }
       },
       "when": "When",
@@ -1254,11 +1292,8 @@
         "method_not_allowed": "Method not allowed.",
         "tenant_upgrade_required": "This tenant has not been upgraded and cannot store the commercial expiry. Upgrade the Odoo image, then repeat the action.",
         "tenant_binding_unavailable": "No enabled tenant binding exists for this subscription, so the trial date cannot be pushed. Fix the binding and repeat.",
-        "trial_not_reopenable": "This trial cannot reopen while a change is pending or after a paid conversion or renewal.",
-        "trial_not_applied": "This trial's workspace is not active yet, so there is nothing to move to the free base. Wait for activation, then repeat.",
         "subscription_not_suspendable": "This subscription cannot be suspended in its current state.",
         "subscription_not_suspended": "This subscription is not suspended.",
-        "trial_order_unavailable": "No applied order is available to attach the date change to. Wait for fulfilment, then repeat.",
         "trial_already_used": "This customer has already used their trial.",
         "trial_not_available": "A trial can only start before the customer has an active subscription.",
         "trial_disabled": "The selected plan does not offer a trial.",
@@ -1310,7 +1345,17 @@
         "fulfillment_pending": "The subscription is still being activated. Try again in a few minutes.",
         "payment_in_progress": "A card charge for this order is in progress. Wait for it to finish, then try again.",
         "length_required": "The receipt could not be uploaded because the file size was not sent. Choose the file again.",
-        "unavailable": "The service is busy right now. Try again shortly."
+        "unavailable": "The service is busy right now. Try again shortly.",
+        "trial_not_active": "A trial can be extended or reopened only while no period has been paid.",
+        "subscription_cancelled": "This subscription has already ended, so it does not take this action.",
+        "subscription_suspended": "The subscription is stopped: either suspended by LiwanOS or for non-payment, so it does not take this action. If LiwanOS suspended it, lift that first; if it is for non-payment, wait for the customer to pay or end the subscription.",
+        "refund_request_date_invalid": "The day the customer asked is not valid: not after today and not before the payment day.",
+        "cancel_already_effective": "The period has already ended, so the cancellation cannot be withdrawn.",
+        "subscription_required": "No subscription is applied for this customer yet.",
+        "renewal_in_progress": "A paid renewal is still being delivered. Wait for it to finish, then try again.",
+        "subscription_change_pending": "A paid change is still being delivered. Wait for it to finish, then try again.",
+        "transfer_claim_missing": "No transfer claim is recorded on this invoice. Reload the page.",
+        "used_period_unpaid": "The customer owes an invoice for a period it already used, so the trial cannot be extended and the renewal cannot be cancelled. Collect the invoice or end the subscription now."
       },
       "keys": {
         "ai_allowance_monthly": "Included monthly AI allowance",
@@ -1397,14 +1442,12 @@
         "remaining": "Days remaining",
         "state": "State",
         "extend": "Extend trial",
-        "end": "End trial now",
-        "extendHint": "Add days to the trial end. The action is audited.",
-        "endHint": "Ends the trial now and moves the customer to the free base at once. No invoice is issued and their data stays. They can pay later from their workspace, and you can reopen the trial. The action is audited.",
+        "extendHint": "The days are added to the current trial end. The unpaid first invoice is taken back and issued again 7 days before the new end. You see the old and the new end before you confirm, and the action is written to the process log.",
         "reopen": "Reopen trial",
-        "reopenHint": "Restores the trial configuration for the chosen number of days. Any unpaid first renewal invoice is voided. The action is audited.",
+        "reopenHint": "The trial opens for the chosen number of days, counted from the previous trial end or from today, whichever is later, and the workspace works again. The unpaid first invoice is taken back and issued again for the new trial end. You see the old and the new end before you confirm, and the action is written to the process log.",
         "days": "Days",
         "reason": "Reason",
-        "readOnly": "Changing a trial requires the subscription management capability.",
+        "readOnly": "Extending or reopening a trial is for the owner and the sales manager.",
         "states": {
           "trialing": "Trial",
           "active": "Active",
@@ -1412,11 +1455,17 @@
           "suspended": "Suspended",
           "pending": "Provisioning",
           "cancelled": "Cancelled"
+        },
+        "oldEnd": "Current end",
+        "newEnd": "New end",
+        "blocked": {
+          "usedPeriod": "The customer owes an invoice for a period it already used, so trial time cannot be given. Collect the invoice or end the subscription now.",
+          "paidPeriod": "The customer paid a period, so its trial is not reopened."
         }
       },
       "trialStart": {
         "title": "Start a trial",
-        "hint": "The customer has no subscription yet. A trial creates the workspace and sends the administrator invitation; the customer can pay from inside the workspace at any time during the trial. If they do not, the trial ends on its deadline and they move to the free base.",
+        "hint": "The customer has no subscription yet. A trial creates the workspace and sends the administrator invitation. The first subscription invoice is issued 7 days before the trial ends and is due on its last day. If it is not paid, the workspace becomes read-only with export and its data is kept.",
         "plan": "Plan",
         "cadence": "Billing cadence",
         "action": "Start {days}-day trial",
@@ -1472,11 +1521,6 @@
         "no_workspace": "No workspace",
         "no_commercial": "No commercial record"
       },
-      "trialOutcomes": {
-        "converted": "Converted to paid",
-        "kept_subset": "Kept a paid part",
-        "free_base": "On the free base"
-      },
       "display": {
         "awaiting_payment": "Awaiting payment",
         "activating": "Activating",
@@ -1512,10 +1556,19 @@
           "expired": "Expired"
         },
         "trialEnds": "Trial ends",
-        "trialOutcome": "Trial outcome",
         "graceEnds": "Grace ends",
         "pendingOrder": "Order in progress",
-        "periodRange": "{from} to {to}"
+        "periodRange": "{from} to {to}",
+        "ownState": "Subscription state",
+        "ownStates": {
+          "pending": "Provisioning",
+          "trialing": "Trial",
+          "active": "Active",
+          "past_due": "Past due",
+          "suspended": "Stopped for non-payment (read-only)",
+          "cancelled": "Ended (read-only)"
+        },
+        "vendorSuspended": "Suspended by LiwanOS"
       },
       "target": {
         "target_pending": "Requested change not applied yet",
@@ -1603,7 +1656,7 @@
         "suspendTitle": "Suspend this subscription now?",
         "suspendHint": "Every user of the workspace is refused at sign-in with the suspension message. Data is kept, and a payment does not lift a suspension ordered here; only resuming from here does.",
         "resumeTitle": "Resume this subscription?",
-        "resumeHint": "The workspace users can work again. If an invoice is overdue, a fresh grace period starts before collection can stop it again.",
+        "resumeHint": "The workspace users can work again according to the subscription's own state: if it is stopped for non-payment or has ended, the workspace stays read-only with export.",
         "reason": "Reason (3-1000 characters)",
         "suspendedNotice": "The subscription is suspended: workspace users cannot sign in."
       },
@@ -1628,19 +1681,20 @@
         },
         "cancel": "Cancel renewal",
         "cancelTitle": "Cancel the renewal on the customer's behalf?",
-        "cancelHint": "The customer keeps the paid period until the renewal date, then drops to the free base. Nothing is deleted and no refund is made. The customer can resume before that date. They receive an email.",
+        "cancelHint": "The customer keeps the paid period until the renewal date, then the workspace becomes read-only with export. Nothing is deleted and no refund is made. The customer can resume before that date. They receive an email.",
         "resume": "Resume renewal",
         "resumeTitle": "Withdraw the cancellation?",
         "resumeHint": "The subscription renews on its renewal date as usual. The customer receives an email.",
         "reason": "Reason (3-1000 characters)",
         "errors": {
-          "nothing_to_cancel": "The plan has nothing paid to cancel.",
+          "nothing_to_cancel": "The subscription has nothing paid to cancel.",
           "subscription_past_due": "An invoice is overdue. Collect it first.",
-          "lock_pending": "A change to the free base is being applied. Try again later.",
           "subscription_suspended": "The subscription is suspended.",
           "subscription_change_pending": "A change is still being processed.",
           "cancel_trial_unsupported": "A trial ends by itself.",
-          "cancel_already_effective": "The period has ended; the cancellation can no longer be withdrawn."
+          "cancel_already_effective": "The period has ended; the cancellation can no longer be withdrawn.",
+          "subscription_cancelled": "The subscription has already ended.",
+          "used_period_unpaid": "The customer owes an invoice for a period it used. Collect it first, or end the subscription now and it is voided."
         }
       },
       "adminLogin": {
@@ -1675,15 +1729,15 @@
           "not_cancellable": "The paid renewal could not be cancelled automatically ({reason}). Stop it by hand if the customer pays."
         },
         "refusals": {
-          "nothing_to_cancel": "the workspace is on the free base",
+          "nothing_to_cancel": "nothing paid to cancel",
           "no_subscription": "there is no subscription",
           "cancel_trial_unsupported": "it is a trial",
           "subscription_past_due": "an invoice is overdue",
-          "lock_pending": "a change to the free base is being applied",
           "subscription_suspended": "the subscription is suspended",
           "subscription_change_pending": "a change is still being processed",
           "renewal_in_progress": "a renewal is being applied",
-          "subscription_required": "the subscription has no applied plan"
+          "subscription_required": "no subscription is applied",
+          "subscription_cancelled": "the subscription has ended"
         },
         "withdraw": "Withdraw deletion request",
         "withdrawTitle": "Withdraw the deletion request on the customer's behalf?",
@@ -1810,7 +1864,6 @@
             "binding_found": "The workspace binding exists",
             "due_notice_delivered": "The deletion due notice was delivered",
             "no_charging_renewal": "No paid renewal is running",
-            "no_free_base_lock": "No move to the free base is running",
             "no_payment_after_due": "No payment came in after the deletion fell due",
             "no_payment_in_flight": "No payment is in flight",
             "no_restore_pending": "No restore is pending",
@@ -1938,7 +1991,17 @@
         "nameTitle": "Customer",
         "planHint": "Choose the plan the customer subscribes to and its billing cycle."
       },
-      "pendingActivation": "Awaiting activation"
+      "pendingActivation": "Awaiting activation",
+      "cancelNow": {
+        "hint": "The subscription ends at once and the customer's workspace becomes read-only with export. Their data is kept and nothing is deleted. Every unpaid invoice is voided and nothing already paid is refunded. The customer cannot resume it; they come back with a new agreement.",
+        "action": "End the subscription now",
+        "confirmTitle": "End this subscription now?",
+        "voided": "{count} unpaid invoice will be voided, {total} in all. | {count} unpaid invoices will be voided, {total} in all.",
+        "voidedNone": "No unpaid invoice will be voided.",
+        "used": "One of them is for a period the customer already used ({period}), {amount}. Voiding it drops what the customer owes.",
+        "reason": "Reason (3 to 1000 characters)",
+        "confirm": "End the subscription"
+      }
     },
     "aiBillingSettings": {
       "title": "AI billing settings",
@@ -2147,7 +2210,7 @@
         "outcomeChoose": "Choose what happens",
         "outcomeEnd": "End the subscription now",
         "outcomeRebill": "Bill the period again",
-        "outcomeEndHint": "The workspace drops to the free base now and the renewal is cancelled. The data is kept.",
+        "outcomeEndHint": "The subscription ends now and the workspace becomes read-only with export. Its data is kept.",
         "outcomeRebillHint": "The subscription stays as it is. The next renewal run issues a new invoice for the same period with a new due date.",
         "reasonLabel": "Reason (3 to 1000 characters)",
         "reason": {
@@ -2155,7 +2218,6 @@
           "payment_reconciliation_required": "A payment attempt on this order is not settled yet. Check it with the payment provider and settle it before voiding the invoice.",
           "transfer_claimed": "The customer says it transferred the amount. Check the transfer and record it first; the invoice cannot be voided before that.",
           "renewal_in_progress": "A paid renewal is still being applied. Wait for it to finish, then check the invoice.",
-          "lock_pending": "The subscription is being moved to the free base. Try again later.",
           "tenant_retiring": "The workspace is being deleted, so its billing is not changed.",
           "subscription_suspended": "You suspended this subscription by hand. Resume it first, or choose to bill the period again.",
           "subscription_change_pending": "A paid change is still being processed on this subscription. Let it finish or cancel it first.",
@@ -2244,7 +2306,6 @@
             "reason": "Reason"
           }
         },
-        "dropsToFreeBase": "This is the customer's first payment: recording the refund drops the subscription to the free base at once. Items bought with a later payment stay.",
         "reference": "Provider refund reference",
         "referenceHint": "The refund or payment id shown in the provider's dashboard.",
         "reason": "Reason",
@@ -2254,7 +2315,7 @@
         "firstPayment": "Refund eligibility: this is the customer's first payment.",
         "firstPaymentNo": "Refund eligibility: this is not the customer's first payment.",
         "eligibilityRefundable": "This payment is refundable until {date}.",
-        "windowClosed": "The {days}-day refund window has closed; this payment is no longer refundable.",
+        "windowClosed": "The {days}-day refund window has closed as of today. If the customer asked inside the window, record the day their request arrived.",
         "notFirstPayment": "Only the customer's first payment is refundable; this is a later payment.",
         "alreadyRequested": "A refund was already requested for this invoice. Its credit note is listed under adjustments.",
         "request": {
@@ -2266,7 +2327,9 @@
           "confirm": "Request refund",
           "unitsUsed": "AI units already used",
           "unitsUsedHint": "Read the units this top-up has spent in the customer's workspace. Enter 0 if none were used. A top-up with any use cannot be refunded.",
-          "unitsUsedInvalid": "Enter a whole number, 0 or more."
+          "unitsUsedInvalid": "Enter a whole number, 0 or more.",
+          "requestedOn": "Day the customer asked",
+          "requestedOnHint": "The day the customer's request reached you. Today by default; never after today and never before the payment day. The window is judged on this day."
         },
         "topup": {
           "title": "Refund this AI top-up",
@@ -2283,7 +2346,6 @@
           "refund_reference_in_use": "This refund reference is already recorded on another credit note.",
           "refund_window_closed": "The refund window has closed, so this payment cannot be refunded.",
           "refund_not_first_payment": "Only the customer's first payment can be refunded; renewals and later payments cannot.",
-          "lock_pending": "The subscription is still being moved to the free base. Record the refund again once that finishes.",
           "fulfillment_pending": "This order is still being delivered. Request the refund once the delivery ends.",
           "refund_in_progress": "The system is still refunding this payment through the provider. Wait for the result; the manual form opens only if the provider cannot refund.",
           "refund_not_stuck": "This refund is no longer stuck, or this action does not apply to its state. The page shows its current state.",
@@ -2296,8 +2358,10 @@
           "refund_over_credit": "Recording this note would credit more than the invoice's payment. Close it as already recorded instead, if another note credits this money.",
           "refund_not_duplicate": "The note that holds the payment id is not on this invoice, is not settled, is a duplicate-payment note, is in another currency, or covers less than this note, so this note cannot be closed as a duplicate.",
           "refund_note_unavailable": "This credit note is not the pending note of the invoice that was paid, so nothing was recorded.",
-          "ai_topup_refund_mixed_order": "This invoice charged more than the AI top-up, so the top-up cannot be refunded on its own."
-        }
+          "ai_topup_refund_mixed_order": "This invoice charged more than the AI top-up, so the top-up cannot be refunded on its own.",
+          "refund_request_date_invalid": "The day the customer asked is not valid: not after today and not before the payment day."
+        },
+        "endsSubscription": "This is the customer's first payment: recording the refund ends the subscription at once. The workspace becomes read-only with export and its unpaid invoices are voided. The data is kept."
       },
       "switchForm": {
         "title": "Discard what you typed?",
@@ -2435,6 +2499,13 @@
           "title": "Confirm the money arrived",
           "hint": "The money is already in the bank account. The invoice is paid and the account activates now."
         }
+      },
+      "claimDismiss": {
+        "action": "No transfer behind this claim",
+        "title": "Dismiss the customer's transfer claim",
+        "hint": "What they said is not counted. The invoice follows its own dates again and no extra days to pay are given; the customer is told why. A transfer sales recorded stays to be reviewed.",
+        "reason": "Why is it dismissed?",
+        "confirm": "Dismiss the claim"
       }
     },
     "clientTabs": {
@@ -2462,7 +2533,8 @@
         "transfer": {
           "recorded": "A bank transfer was recorded",
           "approved": "Finance approved the transfer",
-          "rejected": "Finance rejected the transfer"
+          "rejected": "Finance rejected the transfer",
+          "claim_dismissed": "Finance dismissed the customer's transfer claim"
         },
         "payment": {
           "bank_transfer_received": "A bank transfer was confirmed as received"
@@ -2473,7 +2545,12 @@
         },
         "subscription": {
           "suspended": "The subscription was suspended",
-          "resumed": "The subscription was resumed"
+          "resumed": "The subscription was resumed",
+          "ended": "The subscription ended"
+        },
+        "trial": {
+          "extended": "The trial was extended",
+          "reopened": "The trial was reopened"
         }
       },
       "reasons": {
@@ -2486,7 +2563,6 @@
         "duplicate": "Duplicate of another transfer",
         "vendor_decision": "A decision by the Liwan team",
         "invoice_voided": "The unpaid invoice was voided",
-        "free_base": "The workspace went back to the free base",
         "customer_decision": "A decision by the customer"
       },
       "fields": {
@@ -2497,7 +2573,10 @@
         "payment_state": "Payment",
         "invoice_status": "Invoice",
         "subscription_state": "Subscription",
-        "review_state": "Review"
+        "review_state": "Review",
+        "trial_ends_at": "Trial end",
+        "amount_written_off": "Amount written off",
+        "end_cause": "End cause"
       },
       "change": "{from} to {to}",
       "values": {
@@ -2528,6 +2607,13 @@
           "past_due": "Past due",
           "suspended": "Suspended",
           "cancelled": "Cancelled"
+        },
+        "end_cause": {
+          "cancelled_now": "Ended by us now",
+          "period_end": "The customer cancelled the renewal and the paid period ran out",
+          "renewal_voided": "The renewal invoice was voided to end it",
+          "refund": "The first payment was refunded",
+          "first_invoice_unpaid": "The first invoice after the trial was not paid"
         }
       }
     }

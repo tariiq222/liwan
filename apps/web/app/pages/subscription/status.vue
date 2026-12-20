@@ -12,8 +12,10 @@ const { data: loaded, error, pending, refresh } = await useAsyncData(() => `subs
   // A 404 means the order is not this customer's; any other read failure is reported, never shown as settled.
   let read: Awaited<ReturnType<typeof api.order>> | null = null
   let readFailed = false
-  if (orderId.value) {
-    try { read = await api.order(orderId.value) } catch (e: any) { readFailed = (e?.statusCode ?? e?.status) !== 404 }
+  // The open order is read too when none is named: the read carries what the customer may do with it (`customer_cancellable`).
+  const readId = orderId.value || sub.pending_order?.id
+  if (readId) {
+    try { read = await api.order(readId) } catch (e: any) { readFailed = (e?.statusCode ?? e?.status) !== 404 }
   }
   // A receipt the sales team recorded for this order's invoice waits for finance: the order status does not carry it, the invoice's transfer details do.
   // Read only while the order awaits payment and the customer may read invoices; a failed read means "not known".
@@ -70,9 +72,12 @@ function readPaymentStarted() {
 }
 onMounted(readPaymentStarted)
 watch(outcome, readPaymentStarted)
-// Owner decision 2026-10-29: a customer cancels only its own unpaid first order.
-const canCancel = computed(() => outcome.value === 'awaiting_payment' && !underReview.value && order.value?.kind === 'new' && can('subscription.manage'))
+// The control plane says which unpaid orders a customer may cancel (`customer_cancellable`: its own first order and an unpaid AI top-up). It stays true during a
+// transfer review or an open payment; this page already knows of a review and offers nothing then, and an open payment makes the cancel answer 409, which the page says in words.
+const canCancel = computed(() => outcome.value === 'awaiting_payment' && !underReview.value && loaded.value?.read?.customer_cancellable === true && can('subscription.manage'))
 const cancelOpen = ref(false); const cancelReason = ref(''); const cancelAttempted = ref(false); const cancelBusy = ref(false); const cancelError = ref<string | undefined>()
+// A first order and an unpaid AI top-up are the two orders a customer may cancel; each says what its own cancellation does.
+const cancelWording = computed(() => (order.value?.kind === 'new' ? 'cancel' : 'cancelTopup'))
 const validReason = computed(() => cancelReason.value.trim().length >= 3 && cancelReason.value.trim().length <= 1000)
 const cancelReasonError = computed(() => (cancelAttempted.value && !validReason.value ? t('subscription.status.cancel.reasonTooShort') : undefined))
 async function cancelFirstOrder() {
@@ -106,7 +111,7 @@ definePageMeta({ middleware: 'customer-commercial' })
           <UAlert v-else-if="readFailed" color="error" variant="subtle" role="alert" data-testid="order-read-error" :title="t('subscription.status.readError')" />
           <p v-else-if="settled" class="text-sm text-muted" role="status" data-testid="order-settled">{{ t('subscription.status.settled') }}</p>
           <p v-else class="text-sm text-muted" role="status" data-testid="order-empty">{{ t('subscription.status.empty') }}</p>
-          <SharedInlineConfirm v-if="canCancel && cancelOpen" :title="t('subscription.status.cancel.title')" :description="t('subscription.status.cancel.description')" :confirm-label="t('subscription.status.cancel.action')" :pending="cancelBusy" :disabled="!hydrated || cancelBusy" @confirm="cancelFirstOrder" @cancel="cancelOpen = false; cancelAttempted = false">
+          <SharedInlineConfirm v-if="canCancel && cancelOpen" :title="t(`subscription.status.${cancelWording}.title`)" :description="t(`subscription.status.${cancelWording}.description`)" :confirm-label="t('subscription.status.cancel.action')" :pending="cancelBusy" :disabled="!hydrated || cancelBusy" @confirm="cancelFirstOrder" @cancel="cancelOpen = false; cancelAttempted = false">
             <UFormField :label="t('subscription.status.cancel.reason')" :error="cancelReasonError" required class="mt-3"><UTextarea v-model="cancelReason" :maxlength="1000" :disabled="!hydrated || cancelBusy" class="w-full" /></UFormField>
           </SharedInlineConfirm>
           <UAlert v-if="cancelError" color="error" variant="subtle" role="alert" :title="cancelError" />

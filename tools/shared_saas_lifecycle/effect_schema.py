@@ -159,7 +159,6 @@ FEATURE_KEY = pattern(r'[a-z][a-z0-9_.-]{0,127}', 128)
 # The routed host: DNS labels of letters, digits and inner hyphens.
 HOST = pattern(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*', 253)
 DATE = pattern(r'\d{4}-\d{2}-\d{2}', 10)
-DATETIME = pattern(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})', 40)
 COMPILER_VERSION = either(integer(0, MAX_SAFE_INTEGER), _compiler_version_label)
 BUSINESS_KEY = pattern(r'\["shared-v1","[a-z][a-z0-9_-]{0,62}","(?:provision|backup|restore)","(?:initial|' + UUID_PATTERN + r')"\]', 200)
 FEATURE_VALUE = either(boolean, literal(None), integer())
@@ -226,10 +225,9 @@ _RESTORE_BINDING = shape({'requestId': UUID, 'approvalId': UUID, 'backupId': UUI
 _SUBSCRIPTION_OPTIONAL = {
     'restore': _RESTORE_BINDING, 'admin_login': free_text(1, 254),
     'commercial_valid_until': nullable(DATE), 'commercial_valid_until_revision': integer(),
-    'trial_ends_at': nullable(DATETIME), 'post_trial_features': FEATURES, 'post_trial_modules': list_of(MODULE, 1024, unique=True),
-    'post_trial_digest': DIGEST, 'excess_settle': literal(True),
+    'trial_ends_at': literal(None), 'excess_settle': literal(True),
     'recoverable_predecessors': list_of(shape({'revision_id': UUID, 'digest': DIGEST}), 256, 1, unique=True),
-    'ai_push': literal(True), 'ai_expected_post_trial_digest': DIGEST,
+    'ai_push': literal(True),
 }
 _RECONFIGURE_KEYS = ('order_id', 'operation_id', 'previous_revision_id', 'target_revision_id', 'entitlement', 'branches')
 _SUBSCRIPTION = shape(
@@ -247,8 +245,7 @@ def subscription_effect(request):
 
 ADMIN_PASSWORD_EFFECT = shape(
     {'action': literal('set_admin_password'), 'tenant': TENANT,
-     'login': free_text(1, 256), 'password': secret_text(1, 256)},
-    {'remember_device': boolean})
+     'login': free_text(1, 256), 'password': secret_text(1, 256)})
 
 TENANT_STATUS_EFFECT = shape(
     {'action': literal('set_tenant_status'), 'tenant': TENANT,

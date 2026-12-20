@@ -11,10 +11,13 @@ afterEach(() => {
 })
 
 describe('LiwanOS public host admission', () => {
-  it.each(['/payment-done', '/payment-done/', '/api/commercial/payment-callback', '/_nuxt/entry.js', '/api/commercial/public/pricing', '/api/commercial/public/contact'])('serves %s without a tenant', pathname => {
+  it.each(['/payment-done', '/payment-done/', '/api/commercial/payment-callback', '/_nuxt/entry.js', '/api/commercial/public/contact'])('serves %s without a tenant', pathname => {
     expect(isProspectRequest(request({ pathname }), config)).toBe(true)
   })
-  it.each(['/api/v1/me', '/api/commercial/v1/subscription', '/subscription', '/login', '/payment-done/../api/v1/me', '/x/_nuxt/a.js', '/api/commercial/public', '/api/commercial/public/other', '/api/commercial/public/pricing/x'])('leaves %s to the tenant boundary', pathname => {
+  it.each(['/api/v1/me', '/api/commercial/v1/subscription', '/subscription', '/payment-done/../api/v1/me', '/x/_nuxt/a.js', '/api/commercial/public', '/api/commercial/public/other', '/api/commercial/public/contact/x'])('leaves %s to the tenant boundary', pathname => {
+    expect(isProspectRequest(request({ pathname }), config)).toBe(false)
+  })
+  it.each(['/register', '/register/', '/api/commercial/public/pricing', '/api/commercial/signup/start', '/api/commercial/signup/check-email', '/api/commercial/signup/setup-draft', '/api/commercial/signup-reset'])('has no sign-up or public price route: %s goes to the tenant boundary', pathname => {
     expect(isProspectRequest(request({ pathname }), config)).toBe(false)
   })
   it('compares the host exactly and ignores case', () => {
@@ -50,17 +53,21 @@ describe('browser error reports on the LiwanOS public host', () => {
 })
 
 describe('find my workspace on the LiwanOS public host', () => {
-  const signup = { ...config, publicSignupEnabled: true }
-  it.each(['/find-workspace', '/find-workspace/', '/api/invitations/find-workspace', '/login', '/login/', '/api/commercial/signup/check-email', '/api/commercial/signup/setup-draft'])('serves %s without a tenant when sign-up is on', pathname => {
-    expect(isProspectRequest(request({ pathname }), signup)).toBe(true)
+  it.each(['/find-workspace', '/find-workspace/', '/api/invitations/find-workspace', '/api/commercial/public/human-check', '/login', '/login/'])('serves %s without a tenant and without any sign-up switch', pathname => {
+    expect(isProspectRequest(request({ pathname }), config)).toBe(true)
+  })
+  it.each(['/api/commercial/public/human-check/x', '/api/commercial/public/human-check.json', '/find-workspace/x', '/login/x'])('serves nothing under %s', pathname => {
     expect(isProspectRequest(request({ pathname }), config)).toBe(false)
   })
   it('names its page and sign-in redirect exactly', () => {
     expect([isFindWorkspacePage('/find-workspace'), isFindWorkspacePage('/find-workspace-x'), isFindWorkspacePage('/x/find-workspace')]).toEqual([true, false, false])
     expect([isProspectLogin('/login'), isProspectLogin('/login/'), isProspectLogin('/login/x'), isProspectLogin('/logins')]).toEqual([true, true, false, false])
   })
-  it('keeps the tenant hosts out of it: needs the proxy token and the exact host', () => {
-    expect(isProspectRequest(request({ pathname: '/find-workspace', host: 'acme.liwan.example' }), signup)).toBe(false)
-    expect(isProspectRequest(request({ pathname: '/find-workspace', proxyToken: undefined }), signup)).toBe(false)
+  it('keeps the tenant hosts out of it: needs the proxy token, the exact host, shared mode and the integration', () => {
+    for (const pathname of ['/find-workspace', '/api/commercial/public/human-check']) {
+      expect(isProspectRequest(request({ pathname, host: 'acme.liwan.example' }), config)).toBe(false)
+      expect(isProspectRequest(request({ pathname, proxyToken: undefined }), config)).toBe(false)
+      expect(isProspectRequest(request({ pathname }), { ...config, customerCommercialEnabled: false })).toBe(false)
+    }
   })
 })

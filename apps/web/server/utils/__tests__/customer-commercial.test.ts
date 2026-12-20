@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
-import { assertCustomerMutationOrigin, assertNoForgedFields, csrfMatches, customerPrincipal, customerCommercialEnabled, customerRoute, allowPaymentReturn, forwardCustomerRequest, forwardSignupRequest, resetSignup, issueCsrfCookie, PAYMENT_RETURN_LIMITS, paymentReturnStoreSize, rateLimitMutation, prospectLanding, relayPaymentReturn, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
+import { assertCustomerMutationOrigin, assertNoForgedFields, csrfMatches, customerPrincipal, customerCommercialEnabled, customerRoute, allowPaymentReturn, forwardCustomerRequest, forwardHumanCheck, issueCsrfCookie, resetHumanCheckCacheForTests, PAYMENT_RETURN_LIMITS, paymentReturnStoreSize, rateLimitMutation, prospectLanding, relayPaymentReturn, resetRateLimitForTests, signedBodyFor } from '../customer-commercial'
 import { deriveCustomerCapabilities } from '../../../app/utils/customerCapabilities'
 
 vi.mock('../tenantRequest', async (orig) => {
@@ -53,26 +53,16 @@ describe('capability mapping', () => {
 
 describe('customer commercial BFF', () => {
   it.each([
-    { method: 'GET', path: 'trial/end-preview', needs: 'subscription.read' },
-    { method: 'POST', path: 'trial/retry', needs: 'subscription.manage' },
+    { method: 'GET', path: 'invoices', needs: 'billing.read' },
+    { method: 'POST', path: 'orders/abc/payment-attempts', needs: 'subscription.manage' },
   ])('forwards $method $path with its server-owned capability', async ({ method, path, needs }) => {
     expect(customerRoute(method, path)).toEqual({ upstream: `/v1/customer/${path}`, needs })
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body: method === 'POST' ? '{}' : undefined })
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw.mock.calls[0]?.[0]).toBe(`https://control.example/v1/customer/${path}`)
   })
-  it('keeps trial preview readable but refuses a read-only trial retry before forwarding', async () => {
-    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/trial/retry', body: '{}' })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
-    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
-    expect(raw).not.toHaveBeenCalled()
-    const reads = setup({ url: 'https://acme.example/api/commercial/v1/trial/end-preview' })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['access.users.read']), read_only: true })
-    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
-    expect(reads).toHaveBeenCalledOnce()
-  })
-  it('requires subscription management for trial retry', async () => {
-    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/trial/retry', body: '{}', caps: ['access.users.read'] })
+  it('requires subscription management for a payment attempt', async () => {
+    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders/abc/payment-attempts', body: '{}', caps: ['access.users.read'] })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403 })
     expect(raw).not.toHaveBeenCalled()
   })
@@ -124,17 +114,14 @@ describe('customer commercial BFF', () => {
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
     expect(raw).not.toHaveBeenCalled()
   })
-  it.each([
-    { method: 'GET', path: 'subscription' },
-    { method: 'POST', path: 'preview', body: '{}' },
-  ])('keeps $method $path available to a read-only account', async ({ method, path, body }) => {
-    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${path}`, body })
+  it('keeps GET subscription available to a read-only account', async () => {
+    const raw = setup({ method: 'GET', url: 'https://acme.example/api/commercial/v1/subscription' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
     expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
     expect(raw).toHaveBeenCalledOnce()
   })
   it('keeps the control-plane refusal code on a 409', async () => {
-    const raw = setup({ url: 'https://acme.example/api/commercial/v1/trial', method: 'POST', body: '{"plan_id":"p"}' })
+    const raw = setup({ url: 'https://acme.example/api/commercial/v1/orders', method: 'POST', body: '{}' })
     raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 409, data: { code: 'tenant_upgrade_required', message: 'tenant needs an upgrade' } }))
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'tenant_upgrade_required' } })
   })
@@ -175,12 +162,13 @@ describe('customer commercial BFF', () => {
   })
   it('only forwards the documented customer routes', () => {
     expect(customerRoute('GET', 'subscription')?.upstream).toBe('/v1/customer/subscription')
-    expect(customerRoute('POST', 'preview')).toEqual({ upstream: '/v1/customer/preview', needs: 'subscription.read' })
-    expect(customerRoute('POST', 'trial')).toEqual({ upstream: '/v1/customer/trial', needs: 'subscription.manage' })
-    expect(customerRoute('POST', 'trial/convert')).toEqual({ upstream: '/v1/customer/trial/convert', needs: 'subscription.manage' })
-    for (const method of ['GET', 'POST']) {
-      expect(customerRoute(method, 'trial/activation')).toEqual({ upstream: '/v1/customer/trial/activation', needs: 'subscription.manage' })
-    }
+    // The change page and its live preview are gone: a tenant asks for a change, it never prices one.
+    expect(customerRoute('POST', 'preview')).toBeNull()
+    expect(customerRoute('POST', 'change-request')).toEqual({ upstream: '/v1/customer/change-request', needs: 'subscription.manage', readOnlyOk: true })
+    expect(customerRoute('GET', 'change-request')).toBeNull()
+    expect(customerRoute('POST', 'change-request/1')).toBeNull()
+    // A trial is the vendor's: sales starts, extends and reopens it, so no trial route is the customer's.
+    for (const rest of ['trial', 'trial/activation', 'trial/convert', 'trial/retry', 'trial/end-preview']) for (const method of ['GET', 'POST']) expect(customerRoute(method, rest), `${method} ${rest}`).toBeNull()
     expect(customerRoute('POST', 'orders/abc/payment-attempts')?.needs).toBe('subscription.manage')
     expect(customerRoute('POST', 'orders/abc/cancel')?.needs).toBe('subscription.manage')
     expect(customerRoute('GET', 'orders/abc/cancel')).toBeNull()
@@ -201,7 +189,11 @@ describe('customer commercial BFF', () => {
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfers')).toBeNull()
     // 'invoices/bank-transfer' is indistinguishable from an invoice id named bank-transfer, and answers 404 upstream.
     expect(customerRoute('GET', 'invoices/inv-1/bank-transfer/x')).toBeNull()
-    expect(customerRoute('POST', 'branch-quotes')?.needs).toBe('branches.manage')
+    // A customer quotes a branch change its configuration covers; the control plane refuses any other (403 self_change_disabled).
+    expect(customerRoute('POST', 'branch-quotes')).toEqual({ upstream: '/v1/customer/branch-quotes', needs: 'branches.manage' })
+    expect(customerRoute('GET', 'branch-quotes')).toBeNull()
+    // Only the request for a change is open to a read-only account.
+    for (const [method, rest] of [['POST', 'orders'], ['POST', 'quotes'], ['POST', 'subscription/cancel'], ['POST', 'auto-renew'], ['POST', 'deletion/request']] as const) expect(customerRoute(method, rest)?.readOnlyOk, `${method} ${rest}`).toBeUndefined()
     expect(customerRoute('GET', '../vendor/plans')).toBeNull()
     expect(customerRoute('GET', 'invoices/a/../b')).toBeNull()
     expect(customerRoute('DELETE', 'subscription')).toBeNull()
@@ -476,212 +468,84 @@ describe('issueCsrfCookie', () => {
   })
 })
 
-describe('signup relay', () => {
+describe('human-check relay', () => {
   const PROXY_TOKEN = 'p'.repeat(40)
-  afterEach(() => vi.unstubAllEnvs())
-  function signup(answer: { status: number; _data: unknown }, action = 'start') {
+  const widget = { site_key: 'site-key-fixture', script_url: 'https://widget.example.test/api.js' }
+  beforeEach(() => resetHumanCheckCacheForTests())
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
+  function humanCheck(answer: { status: number; _data: unknown }, over: { headers?: Record<string, string>; cfg?: Record<string, unknown>; url?: string } = {}) {
     vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
     const raw = setup({
-      method: 'POST', url: `https://acme.example/api/commercial/signup/${action}`, body: '{"email":"a@gmail.com"}',
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' },
-      cfg: { publicSignupEnabled: true },
+      method: 'POST', url: over.url ?? 'https://acme.example/api/commercial/public/human-check', body: '{"email":"a@gmail.com"}',
+      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, ...over.headers }, cfg: over.cfg,
     })
     raw.mockResolvedValue({ ...answer, ok: answer.status >= 200 && answer.status < 300 })
     return raw
   }
-  it('relays a validated public offer and refuses a malformed one', async () => {
-    const offer = {
-      offer_revision: '00000000-0000-4000-8000-000000000001',
-      plan_name: 'Starter',
-      trial_days: 14,
-      currency: 'SAR',
-      currency_exponent: 2,
-      base_monthly_minor: 0,
-      base_annual_minor: 0,
-      tax: { kind: 'vat_exclusive' as const, rate_bps: 1500 as const },
-      included_users: 3,
-      included_storage_mb: 20480,
-      included_extra_branches: 1,
-      included_apps: [],
-      apps: [
-        { id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly_minor: 9900, annual_minor: 99000, limits: {} },
-        { id: 'inbox', name_ar: 'رسائل العملاء', name_en: 'Inbox', monthly_minor: 25000, limits: {} },
-      ],
-    }
-    signup({ status: 200, _data: offer }, 'offer')
-    await expect(forwardSignupRequest({} as never)).resolves.toEqual(offer)
-    signup({ status: 200, _data: { ...offer, currency: 'us' } }, 'offer')
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 503 })
-  })
-  it('passes a refused free-mail address through as its own code and status', async () => {
-    signup({ status: 422, _data: { code: 'business_email_required' } })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 422, data: { code: 'business_email_required' } })
-  })
-  it('passes the missing and the stale terms acceptance through with their own codes', async () => {
-    signup({ status: 422, _data: { code: 'terms_not_accepted' } })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 422, data: { code: 'terms_not_accepted' } })
-    signup({ status: 409, _data: { code: 'terms_changed' } })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 409, data: { code: 'terms_changed' } })
-  })
-  it('passes the bot-check refusal and outage through with their own codes', async () => {
-    for (const [status, code] of [[422, 'human_check_failed'], [503, 'human_check_unavailable']] as const) {
-      signup({ status, _data: { code } })
-      await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: status, data: { code } })
-    }
-  })
-  it('still hides a code outside the whitelist behind unavailable', async () => {
-    signup({ status: 500, _data: { code: 'database_exploded' } })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
-  })
-
-  const SIGNUP_ID = '00000000-0000-4000-8000-0000000000aa'
-  const SECRET = 's'.repeat(43)
-  it('keeps the handoff secret in an HttpOnly cookie on complete and never returns it to the page', async () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const raw = setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup/complete', body: JSON.stringify({ signup_id: SIGNUP_ID }),
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
-    })
-    raw.mockResolvedValue({ status: 200, ok: true, _data: { handoff_secret: SECRET } })
-    await expect(forwardSignupRequest({} as never)).resolves.toEqual({ ok: true })
-    expect(vi.mocked(setCookie)).toHaveBeenCalledWith(expect.anything(), '__Host-liwan_signup', `${SIGNUP_ID}.${SECRET}`,
-      expect.objectContaining({ httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 86400 }))
-  })
-  it('reads the cookie for status, sends the secret as a header and never in the body', async () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const raw = setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup/status', body: '{}', cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
-    })
-    raw.mockResolvedValue({ status: 200, ok: true, _data: { state: 'preparing' } })
-    await expect(forwardSignupRequest({} as never)).resolves.toEqual({ state: 'preparing' })
-    const [, options] = raw.mock.calls[0]!
-    expect(JSON.parse(options.body)).toEqual({ signup_id: SIGNUP_ID })
-    expect(options.headers['x-liwan-signup-handoff']).toBe(SECRET)
-  })
-  it('resets the signup by dropping only its own cookie, on the common host with the right origin', () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const raw = setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup-reset',
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN }, cfg: { publicSignupEnabled: true },
-    })
-    const deleteCookie = vi.fn()
-    vi.stubGlobal('deleteCookie', deleteCookie)
-    expect(resetSignup({} as never)).toBeNull()
-    expect(deleteCookie).toHaveBeenCalledWith(expect.anything(), '__Host-liwan_signup', { path: '/', secure: true })
-    expect(raw).not.toHaveBeenCalled()
-    setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup-reset',
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, origin: 'https://evil.example' }, cfg: { publicSignupEnabled: true },
-    })
-    vi.stubGlobal('deleteCookie', deleteCookie)
-    expect(() => resetSignup({} as never)).toThrow()
-  })
-  it('answers 204 to a status call with no usable cookie, without calling the control plane', async () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const raw = setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup/status', body: '{}', cookies: { '__Host-liwan_signup': 'not-a-cookie' },
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
-    })
-    await expect(forwardSignupRequest({} as never)).resolves.toBeNull()
-    expect(vi.mocked(setResponseStatus)).toHaveBeenCalledWith(expect.anything(), 204)
-    expect(raw).not.toHaveBeenCalled()
-  })
-  it('answers 204 and drops the cookie when the control plane no longer knows the signup, and keeps other refusals', async () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const raw = setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup/status', body: '{}', cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
-    })
-    const deleteCookie = vi.fn()
-    vi.stubGlobal('deleteCookie', deleteCookie)
-    raw.mockResolvedValue({ status: 404, ok: false, _data: { code: 'not_found' } })
-    await expect(forwardSignupRequest({} as never)).resolves.toBeNull()
-    expect(deleteCookie).toHaveBeenCalledWith(expect.anything(), '__Host-liwan_signup', { path: '/', secure: true })
-    expect(vi.mocked(setResponseStatus)).toHaveBeenCalledWith(expect.anything(), 204)
-    raw.mockResolvedValue({ status: 404, ok: false, _data: { message: 'wrong path' } })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
-    expect(deleteCookie).toHaveBeenCalledTimes(1)
-    raw.mockResolvedValue({ status: 429, ok: false, _data: { code: 'rate_limited' } })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 429, data: { code: 'rate_limited' } })
-  })
-  it('passes the preparation stage of a status answer through', async () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const raw = setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup/status', body: '{}', cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
-    })
-    raw.mockResolvedValue({ status: 200, ok: true, _data: { state: 'preparing', stage: 'company' } })
-    await expect(forwardSignupRequest({} as never)).resolves.toEqual({ state: 'preparing', stage: 'company' })
-  })
-
-  it('forwards check-email anonymously, validates {result}, and rejects malformed upstream answers', async () => {
-    for (const result of ['ok', 'business_email_required', 'invalid'] as const) {
-      const raw = signup({ status: 200, _data: { result, extra: 'ignored' } }, 'check-email')
-      await expect(forwardSignupRequest({} as never)).resolves.toEqual({ result })
-      const [url, options] = raw.mock.calls[0]!
-      expect(url).toBe('https://control.example/v1/customer/signup/check-email')
-      expect(options.headers['x-liwan-signup-handoff']).toBeUndefined()
-      expect(verifyServiceRequest({
-        method: 'POST', path: '/v1/customer/signup/check-email',
-        body: `liwan-signup:203.0.113.7\n${options.body}`, headers: options.headers, key: KEY, anonymous: true,
-      })).toMatchObject({ issuer: 'customer-web' })
-    }
-    signup({ status: 200, _data: { result: 'unexpected' } }, 'check-email')
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
-  })
-
-  it('authenticates setup-draft via the HttpOnly cookie, validates draft, and signs the rebuilt body', async () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const raw = setup({
-      method: 'POST',
-      url: 'https://acme.example/api/commercial/signup/setup-draft',
-      body: JSON.stringify({
-        signup_id: '99999999-9999-4999-8999-999999999999',
-        draft: { city: '  الرياض  ', vat: ' 300000000000003 ', team_emails: ['  User@Company.SA '] },
-      }),
-      cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' },
-      cfg: { publicSignupEnabled: true },
-    })
-    raw.mockResolvedValue({ status: 200, ok: true, _data: { ok: true, extra: 'dropped' } })
-    await expect(forwardSignupRequest({} as never)).resolves.toEqual({ ok: true })
+  it('relays the flat widget settings, signed over an empty body and with nothing the visitor sent', async () => {
+    const raw = humanCheck({ status: 200, _data: widget })
+    await expect(forwardHumanCheck({} as never)).resolves.toEqual(widget)
     const [url, options] = raw.mock.calls[0]!
-    expect(url).toBe('https://control.example/v1/customer/signup/setup-draft')
-    expect(options.headers['x-liwan-signup-handoff']).toBe(SECRET)
-    expect(JSON.parse(options.body)).toEqual({
-      signup_id: SIGNUP_ID,
-      draft: { city: 'الرياض', vat: '300000000000003', team_emails: ['user@company.sa'] },
-    })
-    expect(verifyServiceRequest({
-      method: 'POST', path: '/v1/customer/signup/setup-draft',
-      body: `liwan-signup:203.0.113.7\n${options.body}`, headers: options.headers, key: KEY, anonymous: true,
-    })).toMatchObject({ issuer: 'customer-web' })
+    expect(url).toBe('https://control.example/v1/customer/public/human-check')
+    expect(options.body).toBe('{}')
+    expect(options.headers.cookie).toBeUndefined()
+    expect(verifyServiceRequest({ method: 'POST', path: '/v1/customer/public/human-check', body: 'liwan-public-human-check:\n{}', headers: options.headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'customer-web', actor: 'anonymous' })
   })
-
-  it('refuses setup-draft with 404 when the handoff cookie is missing and 422 when draft is invalid', async () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
-    const missingCookie = setup({
-      method: 'POST', url: 'https://acme.example/api/commercial/signup/setup-draft',
-      body: JSON.stringify({ draft: { city: 'Riyadh' } }),
-      cookies: {},
-      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' },
-      cfg: { publicSignupEnabled: true },
-    })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
-    expect(missingCookie).not.toHaveBeenCalled()
-
-    for (const badBody of ['not-json', '{}', JSON.stringify({ draft: { unknown: 'x' } }), JSON.stringify({ draft: { team_emails: ['not-an-email'] } })]) {
-      const invalidDraft = setup({
-        method: 'POST', url: 'https://acme.example/api/commercial/signup/setup-draft',
-        body: badBody,
-        cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
-        headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' },
-        cfg: { publicSignupEnabled: true },
-      })
-      await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 422, data: { code: 'invalid' } })
-      expect(invalidDraft).not.toHaveBeenCalled()
+  it('asks the control plane once for many visitors, and again after a minute', async () => {
+    const raw = humanCheck({ status: 200, _data: widget })
+    const answers = await Promise.all(Array.from({ length: 50 }, () => forwardHumanCheck({} as never)))
+    expect(answers.every(answer => JSON.stringify(answer) === JSON.stringify(widget))).toBe(true)
+    await expect(forwardHumanCheck({} as never)).resolves.toEqual(widget)
+    expect(raw).toHaveBeenCalledTimes(1)
+    const later = Date.now() + 61_000
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+    await expect(forwardHumanCheck({} as never)).resolves.toEqual(widget)
+    expect(raw).toHaveBeenCalledTimes(2)
+  })
+  it('never keeps a failure: the next visitor asks again', async () => {
+    humanCheck({ status: 503, _data: { code: 'unavailable' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503 })
+    humanCheck({ status: 200, _data: { ...widget, secret_key: 'leak' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503 })
+    const raw = humanCheck({ status: 200, _data: widget })
+    await expect(forwardHumanCheck({} as never)).resolves.toEqual(widget)
+    expect(raw).toHaveBeenCalledTimes(1)
+  })
+  it('fails closed on an answer that carries anything else, an unavailable control plane and a dead transport', async () => {
+    humanCheck({ status: 200, _data: { ...widget, secret_key: 'leak' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
+    humanCheck({ status: 200, _data: { site_key: '', script_url: 'not a url' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503 })
+    humanCheck({ status: 503, _data: { code: 'unavailable' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
+    humanCheck({ status: 500, _data: { code: 'database_exploded' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
+    humanCheck({ status: 200, _data: widget }).mockRejectedValue(new Error('socket closed'))
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
+  })
+  it('refuses another origin and a missing origin before the control plane is asked', async () => {
+    for (const origin of ['https://evil.example', '']) {
+      const raw = humanCheck({ status: 200, _data: widget }, { headers: { origin } })
+      await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'forbidden' } })
+      expect(raw).not.toHaveBeenCalled()
     }
+  })
+  it('is not served without the proxy token, off the common host, with a query, with the integration off or without a signing key', async () => {
+    const cases: Array<[string, Parameters<typeof humanCheck>[1]]> = [
+      ['no proxy token', { headers: { 'x-liwan-proxy-token': '' } }],
+      ['a tenant host', { headers: { host: 'tabc.example' } }],
+      ['a query string', { url: 'https://acme.example/api/commercial/public/human-check?x=1' }],
+      ['another path', { url: 'https://acme.example/api/commercial/public/human-check/x' }],
+      ['the integration off', { cfg: { customerCommercialEnabled: false } }],
+    ]
+    for (const [name, over] of cases) {
+      const raw = humanCheck({ status: 200, _data: widget }, over)
+      await expect(forwardHumanCheck({} as never), name).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
+      expect(raw, name).not.toHaveBeenCalled()
+    }
+    const raw = humanCheck({ status: 200, _data: widget }, { cfg: { customerCommercialServiceKey: 'short' } })
+    await expect(forwardHumanCheck({} as never)).rejects.toMatchObject({ statusCode: 503 })
+    expect(raw).not.toHaveBeenCalled()
   })
 })
 
@@ -697,6 +561,7 @@ describe('root company only: workspace deletion and subscription writes', () => 
     ['POST', 'orders/o1/payment-attempts', '{}'],
     ['POST', 'subscription/cancel', '{}'],
     ['POST', 'auto-renew', '{"enabled":false}'],
+    ['POST', 'change-request', '{"topics":["apps"]}'],
   ] as const)('refuses a branch session on %s %s before anything reaches the control plane', async (method, rest, body) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
     vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
@@ -722,6 +587,16 @@ describe('root company only: workspace deletion and subscription writes', () => 
     expect(raw).toHaveBeenCalledOnce()
   })
 
+  it('keeps the refusal of a branch change that would alter what is paid, and refuses a read-only account the quote', async () => {
+    const refused = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[{"name":"x"}]}' })
+    refused.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: 'self_change_disabled', message: 'x' } }))
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'self_change_disabled' } })
+    const readOnly = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[]}' })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...branch(ADMIN), read_only: true })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
+    expect(readOnly).not.toHaveBeenCalled()
+  })
+
   it('forwards the same calls for a root company session', async () => {
     for (const [method, rest, body] of [['POST', 'deletion/request', '{}'], ['POST', 'subscription/cancel', '{}']] as const) {
       const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
@@ -743,5 +618,71 @@ describe('root company only: workspace deletion and subscription writes', () => 
     setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/subscription/cancel', body: '{}' })
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(ADMIN), read_only: true })
     await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
+  })
+})
+
+describe('the tenant change request', () => {
+  const url = 'https://acme.example/api/commercial/v1/change-request'
+  const body = JSON.stringify({ idempotency_key: '6f1c1f4e-6f0e-4a55-9a52-2d1d3b8f5a10', topics: ['apps'], message: 'x', lang: 'ar' })
+
+  it('forwards the body untouched, signed as the bound tenant and the signed-in manager', async () => {
+    const raw = setup({ method: 'POST', url, body })
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    const [target, init] = raw.mock.calls[0]!
+    expect(target).toBe('https://control.example/v1/customer/change-request')
+    expect(init.body).toBe(body)
+    const principal = JSON.parse(Buffer.from((init.headers as Record<string, string>)['x-liwan-principal']!, 'base64').toString())
+    expect(principal).toMatchObject({ actor_id: '7', tenant_id: 'tenant-acme' })
+  })
+
+  it('refuses a user without subscription management before anything reaches the control plane', async () => {
+    const raw = setup({ method: 'POST', url, body, caps: ['access.users.read'] })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'forbidden' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+
+  it('never takes the tenant from the client: another tenant in the body is refused', async () => {
+    const raw = setup({ method: 'POST', url, body: JSON.stringify({ topics: ['apps'], tenant_id: 'tenant-other' }) })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 400, data: { code: 'forbidden_field' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+
+  it('keeps the control plane refusal codes the form words itself', async () => {
+    for (const [statusCode, code] of [[429, 'too_many_requests'], [409, 'admin_login_required']] as const) {
+      const raw = setup({ method: 'POST', url, body })
+      raw.mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode, data: { code, message: 'x' } }))
+      await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode, data: { code } })
+    }
+  })
+
+  it('is forwarded for a read-only account (trial ended, unpaid, cancelled): the request is its way back to sales', async () => {
+    const raw = setup({ method: 'POST', url, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+    expect(raw.mock.calls[0]![0]).toBe('https://control.example/v1/customer/change-request')
+    // End to end through the relay: the body goes as sent, signed for the bound tenant and the signed-in manager, never for a read-only marker of the client.
+    const [, init] = raw.mock.calls[0]!
+    expect(init.body).toBe(body)
+    expect(JSON.parse(Buffer.from((init.headers as Record<string, string>)['x-liwan-principal']!, 'base64').toString())).toMatchObject({ actor_id: '7', tenant_id: 'tenant-acme', kind: 'customer' })
+  })
+
+  it('still refuses a read-only account without subscription management, and a read-only branch session', async () => {
+    const reader = setup({ method: 'POST', url, body, caps: ['access.users.read'] })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['access.users.read']), read_only: true })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'forbidden' } })
+    const branchSession = setup({ method: 'POST', url, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true, is_root_company: false })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'root_company_required' } })
+    expect(reader).not.toHaveBeenCalled(); expect(branchSession).not.toHaveBeenCalled()
+  })
+
+  it('keeps every other write refused to a read-only account', async () => {
+    for (const rest of ['orders', 'quotes', 'subscription/cancel', 'auto-renew']) {
+      const raw = setup({ method: 'POST', url: `https://acme.example/api/commercial/v1/${rest}`, body: '{}' })
+      vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), read_only: true })
+      await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
+      expect(raw, rest).not.toHaveBeenCalled()
+    }
   })
 })

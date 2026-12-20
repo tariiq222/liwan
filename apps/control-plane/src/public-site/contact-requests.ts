@@ -38,7 +38,7 @@ export async function storeContactRequest(pool: Pool, input: PublicContact): Pro
   return id
 }
 
-type Row = { name: string; email: string; company: string | null; mobile: string | null; users: number | null; message: string; lang: string; utm: Record<string, string> }
+type Row = { name: string; email: string; company: string | null; mobile: string | null; users: number | null; message: string; lang: string; utm: Record<string, string>; source?: string; request?: { topics: string[]; requested?: { app_ids?: string[]; users?: number; storage_gb?: number; extra_branches?: number } } | null }
 const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
 
 /** The owner's mail. Replies go by WhatsApp or phone (the site contract), so every field is listed plainly. */
@@ -47,10 +47,16 @@ export function contactNoticeMail(row: Row): MailContent {
     ...(row.company ? [{ ar: 'الشركة', en: 'Company', value: oneLine(row.company) }] : []),
     ...(row.mobile ? [{ ar: 'الجوال', en: 'Mobile', value: row.mobile }] : []),
     ...(row.users ? [{ ar: 'عدد المستخدمين', en: 'Users', value: String(row.users) }] : []),
+    ...(row.request ? [{ ar: 'المواضيع', en: 'Topics', value: row.request.topics.join(', ') }] : []),
+    ...(row.request?.requested?.app_ids?.length ? [{ ar: 'التطبيقات المطلوبة', en: 'Applications', value: row.request.requested.app_ids.join(', ') }] : []),
+    ...(row.request?.requested?.storage_gb !== undefined ? [{ ar: 'التخزين (جيجابايت)', en: 'Storage (GB)', value: String(row.request.requested.storage_gb) }] : []),
+    ...(row.request?.requested?.extra_branches !== undefined ? [{ ar: 'الفروع الإضافية', en: 'Extra branches', value: String(row.request.requested.extra_branches) }] : []),
     { ar: 'اللغة', en: 'Language', value: row.lang },
     ...Object.entries(row.utm).map(([key, value]) => ({ ar: key, value: oneLine(value) }))]
-  return { title: { ar: 'طلب تواصل جديد من الموقع', en: 'New contact request from the website' }, tag: { ar: 'الموقع', en: 'Website' },
-    subject: `طلب تواصل جديد من الموقع | ${oneLine(row.name)}`,
+  const tenant = row.source === 'tenant_change'
+  return { title: tenant ? { ar: 'طلب تغيير اشتراك من عميل', en: 'Subscription change request from a customer' } : { ar: 'طلب تواصل جديد من الموقع', en: 'New contact request from the website' },
+    tag: tenant ? { ar: 'عميل', en: 'Customer' } : { ar: 'الموقع', en: 'Website' },
+    subject: `${tenant ? 'طلب تغيير اشتراك من عميل' : 'طلب تواصل جديد من الموقع'} | ${oneLine(row.name)}`,
     blocks: [{ type: 'facts', rows }, { type: 'p', ar: row.message }] }
 }
 
@@ -60,7 +66,7 @@ export async function sendContactNotices(pool: Pool, o: { mail: MailAdapter; to:
   for (const row of await claimOutbox(pool, [CONTACT_NOTICE_KIND], 20)) {
     if (o.signal?.aborted) { await releaseOutbox(pool, row.id); continue }
     try {
-      const request = (await pool.query<Row>(`SELECT name,email,company,mobile,users,message,lang,utm FROM public_contact_requests WHERE id=$1`, [(row.payload as { request_id: string }).request_id])).rows[0]
+      const request = (await pool.query<Row>(`SELECT name,email,company,mobile,users,message,lang,utm,source,request FROM public_contact_requests WHERE id=$1`, [(row.payload as { request_id: string }).request_id])).rows[0]
       if (request) {
         const notice = contactNoticeMail(request)
         const result = await sendMail(o.mail, { to: o.to, message_id: `contact-${row.id}@liwan`, content: notice })

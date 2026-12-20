@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { MAIL_FOOTER, mailAssetsFromEnv, renderMail, workspaceLabel, type MailContent } from '../commercial/mail-layout.js'
-import { signupCodeContent } from '../signup/http.js'
 import { buildMimeMessage } from '../commercial/mail-adapter.js'
 
 const sample = (patch: Partial<MailContent> = {}): MailContent => ({
@@ -96,12 +95,5 @@ describe('mail layout', () => {
   it('names the workspace in English by the first label of its host', () => {
     expect(workspaceLabel('https://acme.liwanos.com/login')).toBe('acme')
     expect(workspaceLabel('nonsense')).toBe('')
-  })
-
-  it('renders the sign-up code mail with the code at the start of the subject', () => {
-    const m = renderMail(signupCodeContent('123456'))
-    expect(m.subject.startsWith('123456 | ')).toBe(true)
-    expect(m.html).toContain('>123456<')
-    expect(m.text).toContain('Valid for 5 minutes')
   })
 })

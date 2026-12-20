@@ -8,7 +8,7 @@
 
 - **Issue.** On the renewal date `generateRenewals` creates a `renewals` row, a quote pinned to the applied snapshot,
   an order (`kind='renewal'`, `awaiting_payment`) and an `issued` invoice (`renewals.ts`, `invoices.ts`). The due
-  date is 7 days by default, 0 after a free-base lock.
+  date is 7 days by default; a trial's first invoice is due on the day the trial ends.
 - **Collection.** Saved-card charges run only while the invoice is `issued`, the order is not cancelled and the
   renewal is `invoiced`, `charging` or `past_due` (`saved-card-charges.ts`).
 - **Dunning.** Past `due_at` the subscription becomes `past_due` with an `overdue` notice; after the plan's
@@ -24,20 +24,20 @@ Existing exits and their limits:
 | Cancel renewal | Refused once `past_due` or `suspended` (`cancellation-rules.ts`). Before that, the lock voids the invoice at period end. |
 | Order cancel | Refuses every renewal order (`orders.ts`). |
 | Bank transfer | Pays the invoice; the amount must equal the total. |
-| Free base | Automatic only (refund of the first payment, cancellation, unpaid first invoice after a trial). |
+| End of the subscription | Automatic only (refund of the first payment, cancellation, first invoice unpaid 30 days after a trial). |
 | Resume | Lifts the suspension with a fresh grace period; the debt stays. |
 
 ## 2. When a manual void is needed
 
 1. A customer already `past_due` or `suspended` who will not pay and wants to stop. Today it stays suspended with an
-   open invoice and no route to the free base. This is the main case.
+   open invoice and no way to end. This is the main case.
 2. An invoice that should not have been issued, or that must be issued again after the terms were corrected.
 3. Uncollectable invoices that inflate the outstanding total.
 
 ## 3. Behaviour
 
 One action, "Void invoice", on an `issued` invoice of `kind='renewal'`. In one transaction, locking the subscription,
-then the order, then the invoice (the order `free-base-lock.ts` uses):
+then the order, then the invoice (the order `subscription-end.ts` uses):
 
 - **Invoice:** `issued` to `void`. No credit note: no money was received. The row and its lines are kept.
 - **Order:** `cancelled=true, automatic_refund=true`, so a late capture is refunded automatically.
@@ -46,8 +46,8 @@ then the order, then the invoice (the order `free-base-lock.ts` uses):
   cancelled. `grace_ends_at` is cleared. A subscription in `past_due`, or suspended for non-payment, returns to
   `active` when no other overdue invoice remains. A vendor suspension (`manual_suspension`) is not lifted.
 - **Subscription,** chosen by the operator in the form:
-  - `end`: record a vendor cancellation and arm the free-base lock for this period start, as `armCancellationLock`
-    does. The workspace drops to the free base. The existing cancellation notice is sent.
+  - `end`: end the subscription at once (`endSubscriptionOn`): `cancelled`, read-only with export, every other unpaid
+    invoice voided too, and the customer told. A vendor suspension does not block it.
   - `rebill`: nothing more. The next renewal run issues a new invoice for the same period with a new due date; that
     invoice is the notice.
 
@@ -61,7 +61,7 @@ then the order, then the invoice (the order `free-base-lock.ts` uses):
 - Refused with 409: status not `issued` or kind not `renewal` (`invoice_not_voidable`); a payment attempt in
   `created`, `redirected`, `pending` or `unknown` (`payment_reconciliation_required`); a succeeded attempt on the
   order; a customer bank-transfer claim on the invoice (`transfer_claimed`: the vendor confirms or refuses the
-  transfer first); a renewal paid and still being applied; a free-base lock in flight; a workspace being deleted
+  transfer first); a renewal paid and still being applied; a workspace being deleted
   (`tenant_retiring`).
 - Partial payment does not exist in this model: an attempt always carries the full total.
 
@@ -90,7 +90,7 @@ discounts, bulk void, undoing a void, an automatic write-off policy, the `waive`
    `chargeSavedCards` and `applyDunning` skip the voided one; a late capture is refunded.
 3. The `end` outcome: vendor cancellation plus the armed lock. Check first that the lock runner accepts a
    subscription that was suspended a moment before, and whether the lock cause `cancelled` is right or a new cause is
-   needed. Tests: the lock row, the drop to the free base on the next lock run, the cancellation notice, no new renewal.
+   needed. Tests: the ended subscription, its other unpaid invoices voided, the notice, no new renewal.
 4. Route `POST /invoices/:id/void` with both capabilities and step-up. Tests: 403 without either grant,
    `step_up_required`, 404, 422 for a short reason.
 5. Vendor console: the action on `apps/vendor-admin/app/pages/invoices/[id].vue` with reason, outcome choice and the

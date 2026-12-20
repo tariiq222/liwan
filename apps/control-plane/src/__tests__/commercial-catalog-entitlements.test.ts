@@ -2,13 +2,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { riyadhDate } from '@liwan/commercial-contracts'
 import { url, client, money, monthly } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuote } from '../commercial/orders.js'
 import { pushCatalogEntitlement } from '../commercial/catalog-entitlements.js'
 import { pendingChangeRefusal } from '../commercial/cancellation-rules.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
-import { buildRenewalOn } from '../commercial/renewals.js'
+import { buildRenewalOn, generateRenewals } from '../commercial/renewals.js'
+import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { recordUsage } from '../commercial/usage.js'
 import { migrate, transaction } from '../db.js'
 
@@ -69,13 +71,13 @@ suite('catalog entitlement follow', () => {
     const row = (await pool.query('SELECT applied_revision_id, target_revision_id FROM subscriptions WHERE id=$1', [id])).rows[0]
     return { ...row, snapshot: await snapshotOf(row.applied_revision_id) }
   }
-  async function subscribe(planRevisionId: string) {
+  async function subscribe(planRevisionId: string, effective_date?: string) {
     const customer = randomUUID(), tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Catalog customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Catalog customer', tenant, 'Manager', `catalog-${customer}@example.test`])
     const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: {
       kind: 'new', plan_revision_id: planRevisionId, bundle_revision_ids: [bundleId], cadence: monthly,
-      requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0,
+      requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0, ...(effective_date ? { effective_date } : {}),
     }})
     const { order } = await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
     await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [order.id])
@@ -263,5 +265,30 @@ suite('catalog entitlement follow', () => {
     ]))
     expect(await catalogOrders(bought.id)).toBe(0)
     expect((await pool.query('SELECT target_revision_id FROM subscriptions WHERE id=$1', [bought.id])).rows[0].target_revision_id).toBeNull()
+  })
+
+  it('follows a release in the period the first ordinary renewal paid for, and gives the new revision that period', async () => {
+    const bought = await subscribe(plan.id, riyadhDate(new Date(Date.now() - 35 * 86_400_000)))
+    const [renewal] = await generateRenewals(pool, { subscription_id: bought.id, returnOrigin: fixedReturnOrigin('https://liwan.test') })
+    await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [renewal!.id])
+    await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [renewal!.id])
+    const period = (await pool.query('SELECT period_start::text AS start,period_end::text AS "end" FROM renewals WHERE order_id=$1', [renewal!.id])).rows[0]
+    await pool.query("UPDATE subscriptions SET state='active',renewal_at=$2,revision=revision+1 WHERE id=$1", [bought.id, period.end])
+    expect((await appliedOf(bought.id)).snapshot.period_end).toBe(period.start)
+    await publish(catalog(30))
+    expect(await catalogOrders(bought.id)).toBe(1)
+    const follow = (await pool.query("SELECT target_revision_id FROM orders WHERE subscription_id=$1 AND idempotency_key LIKE 'catalog-release:%'", [bought.id])).rows[0]
+    const delivered = await snapshotOf(follow.target_revision_id)
+    expect(delivered.entitlement.features[LIMIT]).toBe(30)
+    expect([delivered.period_start, delivered.period_end]).toEqual([period.start, period.end])
+  })
+
+  it.each([['suspended for non-payment', "state='suspended'"], ['cancelled', "state='cancelled'"], ['suspended by the vendor', 'manual_suspension=true']])('never touches a subscription that is %s', async (_name, stop) => {
+    const bought = await subscribe(plan.id)
+    await pool.query(`UPDATE subscriptions SET ${stop},revision=revision+1 WHERE id=$1`, [bought.id])
+    const before = (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [bought.id])).rows[0]
+    await publish(catalog(30))
+    expect(await catalogOrders(bought.id)).toBe(0)
+    expect((await pool.query('SELECT * FROM subscriptions WHERE id=$1', [bought.id])).rows[0]).toEqual(before)
   })
 })

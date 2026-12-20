@@ -47,7 +47,6 @@ suite('vendor routes refuse a workspace that is being deleted', () => {
     ['resume renewal', 'POST', `/subscriptions/${f.subscription}/resume-renewal`, { reason }],
     ['disable auto renew', 'POST', `/subscriptions/${f.subscription}/disable-auto-renew`, { reason }],
     ['extend trial', 'POST', `/trials/${f.subscription}/extend`, { days: 3, reason }],
-    ['end trial', 'POST', `/trials/${f.subscription}/end`, { reason }],
     ['start trial', 'POST', `/customers/${f.customer}/trial`, { kind: 'new', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 }],
     ['custom terms', 'POST', '/customer-terms', { customer_id: f.customer, reason, base_price: { cadence: monthly, amount: money(100) } }],
     ['customer quote', 'POST', '/customer-quotes', { customer_id: f.customer, kind: 'new', plan_revision_id: randomUUID(), bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 }],

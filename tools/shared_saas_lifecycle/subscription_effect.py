@@ -33,9 +33,8 @@ SCRIPT_ERRORS = frozenset({
     'feature_not_included', 'subscription_script_failed',
 })
 BRANCH_LIMIT = 'branches.extra_limit'
-TRIAL_POLICY_KEYS = ('trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest')
 EXCESS_LIMITS = frozenset({'users.limit', 'storage.limit_mb', BRANCH_LIMIT})
-OPTIONAL_OBSERVATION_KEYS = frozenset({'admin_user_id', 'post_trial_supported', 'excess_supported', 'excess_settled', 'excess', 'storage_bytes', 'over_limit_storage_bytes', *TRIAL_POLICY_KEYS})
+OPTIONAL_OBSERVATION_KEYS = frozenset({'admin_user_id', 'trial_ends_at', 'excess_supported', 'excess_settled', 'excess', 'storage_bytes', 'over_limit_storage_bytes'})
 BRANCH_ITEM_KEYS = frozenset({'branch_id', 'state', 'odoo_company_id', 'active', 'parent_is_root'})
 
 
@@ -72,27 +71,12 @@ def _aware_iso_datetime(value):
     return parsed is not None and parsed.utcoffset() is not None
 
 
-def validate_trial_end_keys(request):
-    """Validate optional trial policy; its supported Odoo owner enforces the complete policy invariant."""
+def validate_reconfigure(request):
     if 'excess_settle' in request and type(request['excess_settle']) is not bool:
         raise EffectError('input_invalid')
-    trial_end = request.get('trial_ends_at')
-    if trial_end is not None and not _aware_iso_datetime(trial_end):
+    # The control plane ends trials: a workspace holds no end date, and a delivery only clears one it still has.
+    if request.get('trial_ends_at') is not None:
         raise EffectError('input_invalid')
-    if 'post_trial_features' in request:
-        validate_features(request['post_trial_features'])
-    if 'post_trial_modules' in request:
-        modules = request['post_trial_modules']
-        # Not acted on yet: shape only, so an empty list or a module newer than this host is valid.
-        if (not isinstance(modules, list) or len(modules) > 256 or len(set(map(str, modules))) != len(modules)
-                or not all(isinstance(name, str) and odoo_effect.MODULE_ID.fullmatch(name) for name in modules)):
-            raise EffectError('modules_invalid')
-    digest = request.get('post_trial_digest')
-    if 'post_trial_digest' in request and (not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest)):
-        raise EffectError('entitlement_invalid')
-
-
-def validate_reconfigure(request):
     for key in ('tenant', 'order_id', 'operation_id', 'previous_revision_id',
                 'target_revision_id', 'entitlement', 'branches'):
         if key not in request:
@@ -113,8 +97,8 @@ def validate_reconfigure(request):
     validate_features(ent['features'])
     if 'recoverable_predecessors' in request:
         lineage = request['recoverable_predecessors']
-        if (request.get('excess_settle') is not True or 'trial_ends_at' not in request or request['trial_ends_at'] is not None
-                or 'ai_push' in request or 'restore' in request or any(key in request for key in TRIAL_POLICY_KEYS[1:])
+        if (request.get('excess_settle') is not True or 'trial_ends_at' not in request
+                or 'ai_push' in request or 'restore' in request
                 or not isinstance(lineage, list)):
             raise EffectError('input_invalid')
         identifiers = set()
@@ -127,17 +111,12 @@ def validate_reconfigure(request):
             if identity in identifiers or revision_id == request['target_revision_id']:
                 raise EffectError('input_invalid')
             identifiers.add(identity)
-    ai_post_digest = request.get('ai_expected_post_trial_digest')
-    if 'ai_expected_post_trial_digest' in request and (
-            request.get('ai_push') is not True or not isinstance(ai_post_digest, str)
-            or not DIGEST_RE.fullmatch(ai_post_digest)):
-        raise EffectError('input_invalid')
     if 'ai_push' in request:
         # The flag promises three AI values on the applied revision and nothing else.
         br = request['branches']
         if (request['ai_push'] is not True or not isinstance(br, dict) or br.get('apply') or br.get('archive') or br.get('restore')
                 or 'commercial_valid_until' in request or 'commercial_valid_until_revision' in request
-                or any(key in request for key in (*TRIAL_POLICY_KEYS, 'excess_settle'))):
+                or 'trial_ends_at' in request or 'excess_settle' in request):
             raise EffectError('input_invalid')
         ai = {key: value for key, value in ent['features'].items() if key.startswith(('ai.balance.', 'ai.allowance.'))}
         if not ai or any(type(value) is not int for value in ai.values()):
@@ -153,7 +132,6 @@ def validate_reconfigure(request):
     revision = request.get('commercial_valid_until_revision')
     if revision is not None and (type(revision) is not int or revision < 0):
         raise EffectError('commercial_valid_until_invalid')
-    validate_trial_end_keys(request)
     branches = request['branches']
     if not isinstance(branches, dict) or set(branches) not in ({'apply', 'archive'}, {'apply', 'archive', 'restore'}):
         raise EffectError('branches_invalid')
@@ -215,23 +193,6 @@ def _without_retired_base_features(features):
     return {key: value for key, value in features.items() if key not in RETIRED_BASE_FEATURES}
 
 
-def _trial_policy_vals(values, profile, refuse):
-    from datetime import datetime, timezone
-    keys = ('trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest')
-    supplied = {key: values[key] for key in keys if key in values}
-    if not supplied:
-        return {}
-    if not all(hasattr(profile, key) for key in keys):
-        refuse('tenant_upgrade_required')
-    if 'post_trial_features' in supplied:
-        supplied['post_trial_features'] = _without_retired_base_features(supplied['post_trial_features'])
-    if 'trial_ends_at' in supplied:
-        end = supplied['trial_ends_at']
-        supplied['trial_ends_at'] = (datetime.fromisoformat(end.replace('Z', '+00:00'))
-                                    .astimezone(timezone.utc).replace(tzinfo=None)) if end else False
-    return supplied
-
-
 def collect(profile):
     root = profile.root_company_id
     service = env['liwan.entitlement.service']
@@ -271,8 +232,6 @@ def collect(profile):
             [('login', '=', values['admin_login']), ('active', '=', True), ('share', '=', False)], limit=1)
         if admin:
             result['admin_user_id'] = admin.id
-    trial_keys = ('trial_ends_at', 'post_trial_features', 'post_trial_modules', 'post_trial_digest')
-    result['post_trial_supported'] = all(key in profile._fields for key in trial_keys) and hasattr(profile, '_liwan_apply_post_trial')
     excess_keys = {'users.limit', 'storage.limit_mb', 'branches.extra_limit'}
     capabilities = service._liwan_excess_capabilities() if hasattr(service, '_liwan_excess_capabilities') else ()
     result['excess_supported'] = excess_keys <= set(capabilities) and hasattr(service, '_liwan_excess_is_settled')
@@ -283,15 +242,8 @@ def collect(profile):
         result['storage_bytes'] = int(service._liwan_count_storage_bytes())
     if hasattr(service, '_liwan_over_limit_storage_bytes'):
         result['over_limit_storage_bytes'] = int(service._liwan_over_limit_storage_bytes())
-    if result['post_trial_supported']:
-        from odoo import fields
-        result.update({key: getattr(profile, key) for key in trial_keys})
+    if 'trial_ends_at' in profile._fields:
         result['trial_ends_at'] = profile.trial_ends_at.isoformat() + 'Z' if profile.trial_ends_at else None
-        result['post_trial_digest'] = profile.post_trial_digest or None
-        result['post_trial_features'] = profile.post_trial_features or {}
-        result['post_trial_modules'] = profile.post_trial_modules or []
-        if profile.trial_ends_at and fields.Datetime.now() >= profile.trial_ends_at:
-            result['commercial_digest'] = profile.post_trial_digest
     return result
 
 def read_profile():
@@ -321,30 +273,19 @@ except Exception:
 _APPLY_BODY = '''
 try:
     from odoo import fields
-    from datetime import datetime, timezone
     from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
     if env.cr.dbname != values['database'] or not env.su:
         refuse('target_mismatch')
     profile = read_profile()._liwan_lock()
     current = profile.commercial_revision_id or None
-    # AI delivery changes only ledger keys on the exact applied revision, including its authorized materialized policy.
-    ai_digests = {values['digest']}
-    if values.get('ai_expected_post_trial_digest'):
-        ai_digests.add(values['ai_expected_post_trial_digest'])
-    if values.get('ai_push') and (current != values['target_revision_id'] or (profile.commercial_digest or None) not in ai_digests):
+    # AI delivery changes only ledger keys on the exact applied revision.
+    if values.get('ai_push') and (current != values['target_revision_id'] or (profile.commercial_digest or None) != values['digest']):
         refuse('stale_target')
     recoverable = any(item['revision_id'] == current and item['digest'] == profile.commercial_digest
                       for item in values.get('recoverable_predecessors', ()))
     if current not in (None, values['previous_revision_id'], values['target_revision_id']) and not recoverable:
         refuse('stale_target')
-    accepted_digests = {values['digest']}
-    if values.get('ai_push'):
-        accepted_digests.update(ai_digests)
-    if values.get('trial_ends_at') and values.get('post_trial_digest'):
-        cutoff = datetime.fromisoformat(values['trial_ends_at'].replace('Z', '+00:00'))
-        if datetime.now(timezone.utc) >= cutoff:
-            accepted_digests.add(values['post_trial_digest'])
-    if current == values['target_revision_id'] and (profile.commercial_digest or None) not in accepted_digests:
+    if current == values['target_revision_id'] and (profile.commercial_digest or None) != values['digest']:
         refuse('observed_mismatch')
     operator = profile.with_context(**{OPERATOR_CONTEXT: True})
     not_granted = None
@@ -352,7 +293,6 @@ try:
     batch = operator._liwan_defer_branch_reopening() if hasattr(operator, '_liwan_defer_branch_reopening') else nullcontext()
     with batch:
         expiry_vals = _commercial_expiry_vals(values, profile, refuse)
-        trial_vals = _trial_policy_vals(values, profile, refuse)
         if current != values['target_revision_id']:
             roles_before = env['liwan.entitlement.service']._liwan_entitled_admin_roles()
             # Every application stays installed; keys the target omits close (booleans
@@ -367,17 +307,13 @@ try:
             # revision and digest stay; only the derived AI keys (a ledger, not a revision) are rewritten when they differ.
             ai = dict((k, v) for k, v in values['features'].items() if k.startswith(('ai.balance.', 'ai.allowance.')))
             write_vals = {'features': dict(profile.features, **ai)} if any(profile.features.get(k) != v for k, v in ai.items()) else {}
-            pending = getattr(profile, 'post_trial_features', None)
-            if isinstance(pending, dict) and pending and any(pending.get(k) != v for k, v in ai.items()):
-                write_vals['post_trial_features'] = dict(pending, **ai)
         write_vals.update(expiry_vals)
-        write_vals.update(trial_vals)
+        if 'trial_ends_at' in values:
+            write_vals['trial_ends_at'] = False
         if write_vals:
             # Reusing the applied revision (a trial extension or a paid renewal) still moves the
             # independently versioned expiry; one write either way.
             operator.write(write_vals)
-        if hasattr(operator, '_liwan_apply_post_trial'):
-            operator._liwan_apply_post_trial()
         if current != values['target_revision_id']:
             # Roles the policy newly opened go to the enrolment administrator only.
             granted = operator._liwan_grant_opened_admin_roles(values['admin_login'], roles_before)
@@ -442,13 +378,11 @@ def build_apply_script(request):
         values['commercial_valid_until'] = request['commercial_valid_until']
     if 'commercial_valid_until_revision' in request:
         values['commercial_valid_until_revision'] = request['commercial_valid_until_revision']
-    values.update({key: request[key] for key in (*TRIAL_POLICY_KEYS, 'excess_settle') if key in request})
+    values.update({key: request[key] for key in ('trial_ends_at', 'excess_settle') if key in request})
     if 'recoverable_predecessors' in request:
         values['recoverable_predecessors'] = request['recoverable_predecessors']
     if request.get('ai_push') is True:
         values['ai_push'] = True
-        if 'ai_expected_post_trial_digest' in request:
-            values['ai_expected_post_trial_digest'] = request['ai_expected_post_trial_digest']
     return _prefix(values) + _COMMON + _APPLY_BODY + _TAIL
 
 
@@ -473,7 +407,7 @@ def validate_observation(value):
             'commercial_valid_until', 'commercial_valid_until_revision', 'commercial_expiry_supported', 'features', 'modules', 'branches', 'usage', 'limit_gates'}
     if not keys <= set(value) <= keys | OPTIONAL_OBSERVATION_KEYS:
         raise EffectError('observation_invalid')
-    for flag in ('post_trial_supported', 'excess_supported', 'excess_settled'):
+    for flag in ('excess_supported', 'excess_settled'):
         if flag in value and type(value[flag]) is not bool:
             raise EffectError('observation_invalid')
     for key in ('storage_bytes', 'over_limit_storage_bytes'):
@@ -482,14 +416,8 @@ def validate_observation(value):
     # The administrator provisioning created is a real user (id 1 is the root) or absent for a tenant without a login.
     if 'admin_user_id' in value and (type(value['admin_user_id']) is not int or value['admin_user_id'] < 2):
         raise EffectError('observation_invalid')
-    trial_policy = {key: value[key] for key in TRIAL_POLICY_KEYS if key in value}
-    if trial_policy:
-        if trial_policy.get('post_trial_digest') is None:
-            trial_policy.pop('post_trial_digest', None)
-        try:
-            validate_trial_end_keys(trial_policy)
-        except EffectError:
-            raise EffectError('observation_invalid') from None
+    if value.get('trial_ends_at') is not None and not _aware_iso_datetime(value['trial_ends_at']):
+        raise EffectError('observation_invalid')
     if 'excess' in value and (not isinstance(value['excess'], dict) or len(value['excess']) > 256
                               or not all(isinstance(k, str) and FEATURE_RE.fullmatch(k) and type(v) is int and 0 <= v <= 1000000000
                                          for k, v in value['excess'].items())):
@@ -582,70 +510,18 @@ def check_downgrade(request, observed):
             raise EffectError('downgrade_below_usage')
 
 
-def _instant(value):
-    return datetime.fromisoformat(value.replace('Z', '+00:00')) if value else None
-
-
-def _effective_entitlement(request, now=None):
-    """A delayed trial apply cannot reopen the trial after its authoritative cutoff."""
-    end = request.get('trial_ends_at')
-    if end and _instant(now or utc_now()) >= _instant(end) and all(key in request for key in TRIAL_POLICY_KEYS[1:]):
-        return {'features': request['post_trial_features'], 'modules': request['post_trial_modules'],
-                'digest': request['post_trial_digest']}, True
-    return request['entitlement'], False
-
-
-def _complete_trial_policy(request, observed):
-    """A date-only extension may reuse the exact applied revision's already-delivered fallback."""
-    if not request.get('trial_ends_at'):
-        return request
-    policy = dict(request)
-    for key in TRIAL_POLICY_KEYS[1:]:
-        if key not in policy and observed['commercial_revision_id'] == request['target_revision_id']:
-            policy[key] = observed.get(key)
-    if (not isinstance(policy.get('post_trial_features'), dict)
-            or not isinstance(policy.get('post_trial_modules'), list)
-            or not isinstance(policy.get('post_trial_digest'), str)):
-        raise EffectError('input_invalid')
-    validate_trial_end_keys(policy)
-    return policy
-
-
-def _matches_trial_features(actual, expected):
-    """Odoo fills omitted installed application keys with closed values."""
-    expected = _without_retired_base_features(expected)
-    if not isinstance(actual, dict) or not expected.keys() <= actual.keys():
-        return False
-    for key, value in actual.items():
-        if key in expected:
-            if type(value) is not type(expected[key]) or value != expected[key]:
-                return False
-        elif value is not False and not (type(value) is int and value == 0):
-            return False
-    return True
-
-
-def verify(request, observed, now=None):
+def verify(request, observed):
     """True when the observation proves the target; raises nothing."""
-    ent, expired = _effective_entitlement(request, now)
-    br = request['branches']
+    ent, br = request['entitlement'], request['branches']
     if request.get('ai_push') is True:
-        digests = {ent['digest']}
-        if 'ai_expected_post_trial_digest' in request:
-            digests.add(request['ai_expected_post_trial_digest'])
-        if observed['commercial_revision_id'] != request['target_revision_id'] or observed['commercial_digest'] not in digests:
+        if observed['commercial_revision_id'] != request['target_revision_id'] or observed['commercial_digest'] != ent['digest']:
             return False
         ai = {key: value for key, value in ent['features'].items() if key.startswith(('ai.balance.', 'ai.allowance.'))}
-        targets = [observed['features']]
-        if observed.get('post_trial_features'):
-            targets.append(observed['post_trial_features'])
-        return all(all(key in target and type(target[key]) is type(value) and target[key] == value
-                       for key, value in ai.items()) for target in targets)
+        return all(key in observed['features'] and type(observed['features'][key]) is type(value) and observed['features'][key] == value
+                   for key, value in ai.items())
     if not set(ent['modules']) <= set(observed['modules']):
         return False
-    if expired and observed.get('trial_ends_at') is not None:
-        return False  # effective reads alone do not prove that seat/storage flags were settled
-    if expired or request.get('excess_settle') is True:
+    if request.get('excess_settle') is True:
         if observed.get('excess_supported') is not True or observed.get('excess_settled') is not True or 'excess' not in observed:
             return False
         for key in ('users.limit', BRANCH_LIMIT):
@@ -666,22 +542,7 @@ def verify(request, observed, now=None):
         return False
     if 'commercial_valid_until_revision' in request and observed.get('commercial_valid_until_revision') != request['commercial_valid_until_revision']:
         return False
-    for key in TRIAL_POLICY_KEYS:
-        if key not in request:
-            continue
-        if key == 'trial_ends_at':
-            actual = observed.get(key)
-            if expired and actual is None:
-                continue  # materialized atomically by Odoo
-            if _instant(actual) != _instant(request[key]):
-                return False
-        elif not expired:
-            if key == 'post_trial_features':
-                if not _matches_trial_features(observed.get(key), request[key]):
-                    return False
-            elif observed.get(key) != request[key]:
-                return False
-    if expired and not _matches_trial_features(observed['features'], ent['features']):
+    if 'trial_ends_at' in request and observed.get('trial_ends_at') is not None:
         return False
     if not all(k in observed['features'] and type(observed['features'][k]) is type(v)
                and observed['features'][k] == v for k, v in _without_retired_base_features(ent['features']).items()):
@@ -747,7 +608,7 @@ class SubscriptionEffect:
     def receipt(self, request, observed, installed, not_granted=None):
         by_id = {b['branch_id']: b for b in observed['branches']}
         extra = {'roles_not_granted': True, 'roles_not_granted_reason': not_granted} if not_granted else {}
-        extra.update({key: observed[key] for key in ('post_trial_supported', 'excess_supported', 'excess', 'storage_bytes', 'over_limit_storage_bytes') if key in observed})
+        extra.update({key: observed[key] for key in ('excess_supported', 'excess', 'storage_bytes', 'over_limit_storage_bytes') if key in observed})
         # The administrator provisioning created travels with every receipt, the applied one and the one a verified
         # rerun returns: the control plane binds the first trial to it, and never creates a second user to learn it.
         if 'admin_user_id' in observed:
@@ -771,10 +632,8 @@ class SubscriptionEffect:
         validate_reconfigure(request)
         database, target = request['tenant']['database'], request['target_revision_id']
         observed = self._observe(database, request.get('admin_login'))
-        request = _complete_trial_policy(request, observed)
-        if any(key in request for key in TRIAL_POLICY_KEYS) and observed.get('post_trial_supported') is not True:
-            if request.get('trial_ends_at') is not None or any(key in request for key in TRIAL_POLICY_KEYS[1:]):
-                raise EffectError('tenant_upgrade_required')
+        if 'trial_ends_at' not in observed:
+            # A workspace that has no such date holds none to clear.
             request = {key: value for key, value in request.items() if key != 'trial_ends_at'}
         if request.get('excess_settle') is True and observed.get('excess_supported') is not True:
             raise EffectError('tenant_upgrade_required')
@@ -788,39 +647,29 @@ class SubscriptionEffect:
             request = {key: value for key, value in request.items()
                        if key not in ('commercial_valid_until', 'commercial_valid_until_revision')}
         current = observed['commercial_revision_id']
-        ai_digests = {request['entitlement']['digest']}
-        if 'ai_expected_post_trial_digest' in request:
-            ai_digests.add(request['ai_expected_post_trial_digest'])
-        if request.get('ai_push') and (current != target or observed['commercial_digest'] not in ai_digests):
+        if request.get('ai_push') and (current != target or observed['commercial_digest'] != request['entitlement']['digest']):
             raise EffectError('stale_target')
         recoverable = any(item['revision_id'] == current and item['digest'] == observed['commercial_digest']
                           for item in request.get('recoverable_predecessors', ()))
         if current not in (None, request['previous_revision_id'], target) and not recoverable:
             raise EffectError('stale_target')
-        effective, expired = _effective_entitlement(request, self.clock())
-        accepted_digests = {request['entitlement']['digest'], effective['digest']}
-        if request.get('ai_push') is True:
-            accepted_digests.update(ai_digests)
-        if current == target and observed['commercial_digest'] not in accepted_digests:
+        if current == target and observed['commercial_digest'] != request['entitlement']['digest']:
             raise EffectError('observed_mismatch')
         journal = Journal(self.journal_dir, database, request['operation_id'], target)
-        if verify(request, observed, now=self.clock()):
+        if verify(request, observed):
             journal.begin()
             journal.done()
             return self.receipt(request, observed, [])
-        if current != target or expired:
-            checked = {**request, 'entitlement': effective}
-            if expired:
-                checked['excess_settle'] = True
-            check_downgrade(checked, observed)
+        if current != target:
+            check_downgrade(request, observed)
         journal.begin()
-        missing = [] if request.get('ai_push') is True else [m for m in effective['modules'] if m not in observed['modules']]
+        missing = [] if request.get('ai_push') is True else [m for m in request['entitlement']['modules'] if m not in observed['modules']]
         if missing:
             self.runner.install_modules(missing)
         applied = parse_output(self.runner.run_script(build_apply_script(request), 'apply', mutate=True))
         not_granted = applied.get('roles_not_granted_reason') if applied.get('roles_not_granted') is True else None
         after = self._observe(database, request.get('admin_login'))
-        if not verify(request, after, now=self.clock()):
+        if not verify(request, after):
             raise EffectError('observed_mismatch')
         journal.done()
         return self.receipt(request, after, missing, not_granted if not_granted in ('no_admin_login', 'admin_not_found', 'roles_missing') else None)

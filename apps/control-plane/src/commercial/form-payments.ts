@@ -10,7 +10,6 @@ import { CommercialHttpError } from './lifecycle.js'
 import { PaymentError, type PaymentAdapter, type PaymentIntent, type PaymentRecord, type ProviderEvent, type TokenInfo } from './payment-adapter.js'
 import { enqueueTokenDeletion, processTokenDeletions, type TokenOwner } from './payment-token-deletion.js'
 import { FORM_PAYMENT_HOLD_HOURS } from './notice-timings.js'
-import { holdsFreeBaseLockSql } from './free-base.js'
 import { deletionClockRunningSql } from './tenant-deletion-read.js'
 import { logCode } from '../log-text.js'
 import { paymentTokenKeyring } from '../config.js'
@@ -68,6 +67,15 @@ export async function lockSettlement(client: PoolClient, orderId: string) {
   if (!owner) return
   await client.query('SELECT id FROM customers WHERE id=$1 FOR UPDATE', [owner.customer_id])
   await client.query('SELECT id FROM subscriptions WHERE id=$1 FOR UPDATE', [owner.subscription_id])
+}
+
+/**
+ * The customer half of that order, for a writer that starts from the subscription: every invoice, order and log step it writes takes the customer
+ * row, so it is locked before the subscription. `skip` gives up on a customer another writer holds and answers false; a run comes back to it.
+ */
+export async function lockCustomerOf(client: Pick<PoolClient, 'query'>, subscriptionId: string, { skip = false }: { skip?: boolean } = {}): Promise<boolean> {
+  const locked = await client.query(`SELECT c.id FROM customers c JOIN subscriptions s ON s.customer_id=c.id WHERE s.id=$1 FOR UPDATE OF c${skip ? ' SKIP LOCKED' : ''}`, [subscriptionId])
+  return locked.rowCount === 1
 }
 
 async function writeAudit(db: Queryable, action: string, subject: string, reason: string, metadata: Record<string, unknown>) {
@@ -239,11 +247,10 @@ async function saveCard(client: PoolClient, order: Row, attempt: Row, card: Extr
   await client.query('UPDATE payment_methods SET is_default=true WHERE id=$1', [id])
   await writeAudit(client, 'payment_method.saved', order.customer_id, 'Card saved from a card form payment',
     { payment_method_id: id, attempt_id: attempt.id, brand: card.brand, last_four: card.last_four })
-  // Auto-renew is switched on only where nothing will charge the card against the customer's will: not while the subscription is being dropped to the free base or deleted.
-  const held = (await client.query(`SELECT ${holdsFreeBaseLockSql('s')} AS lock,${deletionClockRunningSql('s.customer_id')} AS deleting FROM subscriptions s WHERE s.id=$1`, [order.subscription_id])).rows[0]
-  if (held.lock || held.deleting) {
+  // Auto-renew is switched on only where nothing will charge the card against the customer's will: not while the workspace is being deleted.
+  if ((await client.query(`SELECT ${deletionClockRunningSql('$1')} AS deleting`, [order.customer_id])).rows[0].deleting) {
     await writeAudit(client, 'auto_renew.not_enabled', order.subscription_id, 'The card was saved but automatic renewal stays off',
-      { attempt_id: attempt.id, reason: held.deleting ? 'workspace_deletion' : 'free_base_lock' })
+      { attempt_id: attempt.id, reason: 'workspace_deletion' })
     return 'saved'
   }
   const enabled = await client.query(`UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=$2,revision=revision+1

@@ -36,4 +36,10 @@ describe('useCustomerCapabilities and workspace deletion', () => {
     const { can } = withMe({ ...admin, read_only: true })
     expect(['tenant.delete', 'subscription.manage', 'branches.manage'].some(can)).toBe(false)
   })
+  it('keeps the request to the sales team for a read-only root account, and gives it to nobody in a branch', () => {
+    expect(withMe({ ...admin, is_root_company: true, read_only: true }).canRequest.value).toBe(true)
+    expect(withMe({ ...admin, is_root_company: true }).canRequest.value).toBe(true)
+    expect(withMe({ ...admin, is_root_company: false }).canRequest.value).toBe(false)
+    expect(withMe({ capabilities: ['access.users.read'], is_root_company: true }).canRequest.value).toBe(false)
+  })
 })

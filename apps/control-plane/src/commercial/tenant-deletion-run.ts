@@ -15,6 +15,7 @@ import { audited, DELETION_SYSTEM_ACTOR, lockCustomerDeletion, TENANT_DELETION_N
 import type { ArmBinding, AssertOwned, DeletionEffects, DropStage } from './tenant-deletion-effects.js'
 import { buildDeletionPlan, deletionPrechecks, IMMEDIATE_ALERT_CHECKS, noticeKey, noticeKeySql, planDigestOf, type DeletionPlan, type EffectPlan } from './tenant-deletion-plan.js'
 import { enqueueTokenDeletion } from './payment-token-deletion.js'
+import { deleteLeadsOfCustomer } from '../leads/lead-deletion.js'
 import { lockPaymentTokenWrites, openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable, TOKEN_DELETE_KIND } from './payment-token.js'
 
 /** A runner owns one request for this long, renewed at every permit and heartbeat; a crashed runner's lease runs out and another takes over with a higher fence. */
@@ -699,9 +700,8 @@ async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
     const evidence = {
       closed: (await client.query(`UPDATE commercial_outbox SET status='failed',processed_at=now(),payload=payload || '{"error":"workspace_deleted"}'::jsonb WHERE status='pending' AND kind <> $3 AND kind <> $4
         AND (aggregate_id=ANY($1::text[]) OR payload->>'customer_id'=$2)`, [ids, row.customer_id, TENANT_DELETION_NOTICE_KIND, TOKEN_DELETE_KIND])).rowCount,
-      signups: (await client.query(`DELETE FROM public_signups WHERE email=(SELECT admin_login FROM customers WHERE id=$1)
-        OR mobile=(SELECT mobile FROM public_signup_trials WHERE customer_id=$1)`, [row.customer_id])).rowCount,
-      customers: (await client.query('UPDATE customers SET admin_name=NULL,admin_login=NULL WHERE id=$1', [row.customer_id])).rowCount,
+      leads: await deleteLeadsOfCustomer(client, row.customer_id),
+      customers: (await client.query('UPDATE customers SET admin_name=NULL,admin_login=NULL,admin_mobile=NULL WHERE id=$1', [row.customer_id])).rowCount,
       onboardings: (await client.query('UPDATE shared_onboardings SET admin_name=NULL,admin_login=NULL,admin_mobile=NULL WHERE control_tenant_id=$1', [tenantId])).rowCount,
       invitations: (await client.query('UPDATE admin_invitations SET admin_login=NULL WHERE tenant_id=$1', [tenantId])).rowCount,
       outbox: (await client.query(`UPDATE commercial_outbox SET payload = jsonb_strip_keys(payload, $3::text[]) WHERE status IN ('done','failed') AND (aggregate_id=ANY($1::text[]) OR payload->>'customer_id'=$2)`, [ids, row.customer_id, PERSONAL_KEYS])).rowCount,

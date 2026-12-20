@@ -46,7 +46,7 @@ describe('settings pages', () => {
     expect(settingsPageForPath('/settings/system/maintenance/3/edit')?.id).toBe('system')
   })
   it('keep billing as pages of their own', () => {
-    expect(page('billing').parts.map(part => part.to)).toEqual(['/subscription', '/subscription/change', '/subscription/status', '/subscription/branches', '/subscription/invoices'])
+    expect(page('billing').parts.map(part => part.to)).toEqual(['/subscription', '/subscription/status', '/subscription/branches', '/subscription/invoices'])
   })
   it('build one page per application from the registered manifests', () => {
     const apps = () => appSettingsPages().map(candidate => candidate.to)
@@ -81,7 +81,7 @@ describe('settings pages', () => {
   it('send a card to its page with the id as hash, and a part with its own page to that page', () => {
     expect(settingsPartTarget(page('company'), page('company').parts[4]!)).toEqual({ path: '/settings/company', hash: '#branding' })
     expect(settingsPartTarget(page('team'), page('team').parts[1]!)).toEqual({ path: '/settings/team', hash: '#roles' })
-    expect(settingsPartTarget(page('billing'), page('billing').parts[1]!)).toBe('/subscription/change')
+    expect(settingsPartTarget(page('billing'), page('billing').parts[1]!)).toBe('/subscription/status')
     expect(settingsPartPath(page('company'), page('company').parts[4]!)).toBe('/settings/company#branding')
     expect(settingsPartPath(page('team'), page('team').parts[0]!)).toBe('/settings/team/users')
     expect(settingsPartPath(page('company'), page('company').parts[4]!)).toBe('/settings/company#branding')

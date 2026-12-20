@@ -3,11 +3,8 @@ import { spawn } from 'node:child_process'
 import { createCommercialScheduler } from '../commercial/scheduler.js'
 import { sendInvitationOutbox } from '../commercial/invitations.js'
 import { sendTrialNotices } from '../commercial/trial-notices.js'
-import { trialEndPreview } from '../commercial/trial-preview.js'
-import { fixedReturnOrigin } from '../commercial/return-origin.js'
+import { fixedReturnOrigin, type ReturnOrigin } from '../commercial/return-origin.js'
 import type { MailAdapter, MailMessage } from '../commercial/mail-adapter.js'
-
-vi.mock('../commercial/trial-preview.js', () => ({ trialEndPreview: vi.fn() }))
 
 type Call = { sql: string; params: unknown[] }
 const recordingPool = (answer: (sql: string, params: unknown[]) => { rows: unknown[]; rowCount?: number }) => {
@@ -31,23 +28,15 @@ const beatsAfter = (calls: Call[], index: number) => calls.slice(index + 1).filt
 const noticeNow = new Date('2026-11-10T09:00:00Z')
 const noticeEnd = new Date(noticeNow.getTime() + 86_400_000)
 const noticeLease = '2026-11-10 09:05:00.123456+00'
-const noticePreview: Awaited<ReturnType<typeof trialEndPreview>> = {
-  status: 'trialing', trial_ends_at: noticeEnd.toISOString(), outcome: null,
-  kept: { bundle_revision_ids: [], paid_users: 0, paid_storage_gb: 0, paid_extra_branches: 0 },
-  locked_bundle_revision_ids: [], limits: { users: 3, storage_mb: 1024, extra_branches: 0 },
-  excess: { users: null, storage_bytes: null, extra_branches: null, sampled_at: null, source: 'unavailable', item_details: 'unavailable' },
-  first_invoice: null, price_after_trial: null, next_attempt_at: null,
-}
-
-function noticeFixture(controller: AbortController, stopAfter?: 'lease' | 'preview' | 'preview-error') {
-  const row = (id: string) => ({ id, trial_ends_at: noticeEnd, customer_id: 'c', trial_days: 14,
-    snapshot: { quote_id: 'q', terms_revision_id: 'negotiated' }, admin_login: `${id}@x.test` })
-  vi.mocked(trialEndPreview).mockReset().mockImplementation(async () => {
+function noticeFixture(controller: AbortController, stopAfter?: 'lease' | 'origin' | 'origin-error') {
+  const row = (id: string) => ({ id, trial_ends_at: noticeEnd, customer_id: 'c', trial_days: 14, pricing: null, total_minor: null, admin_login: `${id}@x.test` })
+  // The last read before the mail leaves: the customer's workspace address.
+  const returnOrigin = vi.fn<ReturnOrigin>(async () => {
     if (stopAfter !== undefined && stopAfter !== 'lease') controller.abort()
-    if (stopAfter === 'preview-error') throw new Error('preview interrupted')
-    return noticePreview
+    if (stopAfter === 'origin-error') throw new Error('origin interrupted')
+    return 'https://app.liwan.test'
   })
-  return recordingPool(sql => {
+  return { returnOrigin, ...recordingPool(sql => {
     if (sql.includes('FROM subscriptions s')) return { rows: [row('s1'), row('s2')] }
     if (sql.includes('INSERT INTO commercial_outbox')) return { rows: [{ id: 'new' }] }
     if (sql.includes('SELECT id,status FROM commercial_outbox')) return { rows: [{ id: 'outbox-1', status: 'pending' }] }
@@ -56,7 +45,7 @@ function noticeFixture(controller: AbortController, stopAfter?: 'lease' | 'previ
       return { rows: [{ lease_until: noticeLease }], rowCount: 1 }
     }
     return { rows: [] }
-  })
+  }) }
 }
 
 describe('worker shutdown during a scheduler tick', () => {
@@ -81,24 +70,24 @@ describe('worker shutdown during a scheduler tick', () => {
 
   it('queues and sends no further trial notice after the signal', async () => {
     const controller = new AbortController()
-    const { pool, calls } = noticeFixture(controller)
+    const { pool, calls, returnOrigin } = noticeFixture(controller)
     const { mail, sent } = abortingMail(controller)
-    await sendTrialNotices(pool as never, { now: noticeNow, mail, signal: controller.signal })
+    await sendTrialNotices(pool as never, { now: noticeNow, mail, returnOrigin, signal: controller.signal })
     expect(sent).toHaveLength(1)
     expect(calls.filter(c => c.sql.includes('INSERT INTO commercial_outbox'))).toHaveLength(1)
   })
 
-  it.each(['lease', 'preview', 'preview-error'] as const)('releases the unsent notice when shutdown arrives during %s', async stopAfter => {
+  it.each(['lease', 'origin', 'origin-error'] as const)('releases the unsent notice when shutdown arrives during %s', async stopAfter => {
     const controller = new AbortController()
-    const { pool, calls } = noticeFixture(controller, stopAfter)
+    const { pool, calls, returnOrigin } = noticeFixture(controller, stopAfter)
     const { mail, sent } = abortingMail(controller)
-    expect(await sendTrialNotices(pool as never, { now: noticeNow, mail, signal: controller.signal })).toBe(0)
+    expect(await sendTrialNotices(pool as never, { now: noticeNow, mail, returnOrigin, signal: controller.signal })).toBe(0)
     expect(sent).toEqual([])
     const releases = calls.filter(c => c.sql.includes('SET next_attempt_at = now() WHERE'))
     expect(releases.map(c => c.params)).toEqual([['outbox-1', noticeLease]])
     expect(releases[0].sql).toContain('AND next_attempt_at=$2::timestamptz')
     expect(calls.filter(c => c.sql.includes("status='done'"))).toEqual([])
-    expect(vi.mocked(trialEndPreview)).toHaveBeenCalledTimes(stopAfter === 'lease' ? 0 : 1)
+    expect(returnOrigin).toHaveBeenCalledTimes(stopAfter === 'lease' ? 0 : 1)
   })
 
   it('starts no job in a tick once the signal is set, and none after the job in flight', async () => {

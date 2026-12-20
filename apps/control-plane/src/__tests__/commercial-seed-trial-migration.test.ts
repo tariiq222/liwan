@@ -5,7 +5,6 @@ import { Pool, type PoolClient } from 'pg'
 import { digestOf, lockRevisionParent, nextVersion } from '../commercial/lifecycle.js'
 import { PLAN_KIND, planContent } from '../commercial/plans.js'
 import { loadMigrations, migrate, transaction } from '../db.js'
-import { loadSignupOffer } from '../signup/offer.js'
 import { client, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
@@ -58,14 +57,9 @@ suite('seed trial migration', () => {
     return release.body.id as string
   }
 
-  it('fresh migrations seed a 14-day trial and signup offer once a catalog exists', async () => {
+  it('fresh migrations seed a 14-day trial', async () => {
     await migrate(pool)
-    const plan = await current()
-    expect(plan.trial_days).toBe(14)
-    await publishCatalog()
-    const offer = await loadSignupOffer(pool, PLAN)
-    expect(offer.offer.trial_days).toBe(14)
-    expect(offer.offer.offer_revision).toBe(plan.id)
+    expect((await current()).trial_days).toBe(14)
   })
 
   it('supersedes the zero-trial revision from 083 without changing its content', async () => {
@@ -79,7 +73,8 @@ suite('seed trial migration', () => {
     await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)',
       [subscriptionRevisionId, subscriptionId, { plan_revision_id: old.id }, randomUUID()])
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2, revision=revision+1 WHERE id=$1', [subscriptionId, subscriptionRevisionId])
-    const subscriber = (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0]
+    // The columns a later migration (098) drops.
+    const { suspended_from: _from, trial_outcome: _outcome, trial_ended_at: _ended, trial_paid_through: _through, ...subscriber } = (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0]
     await migrate(pool)
     expect((await pool.query('SELECT * FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0]).toEqual(subscriber)
     expect((await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscriptionRevisionId])).rows[0].snapshot.plan_revision_id).toBe(old.id)

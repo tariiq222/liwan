@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { AI_ENTITLEMENT_KEYS, AI_UNITS_MAX, aiEntitlementFeatures, quoteSchema, sarMinorToAiUnits, type AiBillingSettings } from '@liwan/commercial-contracts'
+import { AI_UNITS_MAX, aiEntitlementFeatures, quoteSchema, sarMinorToAiUnits, type AiBillingSettings } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
+import { logCode } from '../log-text.js'
 import { lockTenantJobs } from '../shared/job-store.js'
-import { appliedDeliveryTarget, enqueueAppliedDelivery } from './delivery-target.js'
+import { appliedDeliveryTarget, enqueueAiPush } from './delivery-target.js'
 import { CommercialHttpError } from './lifecycle.js'
+import { claimOutbox, completeOutbox, deferOutbox, enqueueOutbox } from './outbox.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 
 type Q = Pick<Pool, 'query'>
@@ -65,7 +67,7 @@ export async function pushAiEntitlement(client: PoolClient, customerId: string):
   if (!subscription?.tenant_id) return false
   if ((await client.query(`SELECT ${tenantRetiringSql('$1')} AS retiring`, [customerId])).rows[0].retiring) return false
   await lockTenantJobs(client, subscription.tenant_id)
-  const target = await appliedDeliveryTarget(client, subscription.id, 'applied')
+  const target = await appliedDeliveryTarget(client, subscription.id)
   if (!target?.binding || !target.order) {
     // Nothing can be queued now; the collector must look at this tenant first as soon as it can be observed.
     await observeTenantNext(client, subscription.tenant_id)
@@ -80,8 +82,27 @@ export async function pushAiEntitlement(client: PoolClient, customerId: string):
   const { snapshot } = target.row
   const entitlement = await deliveredEntitlement(client, customerId, { modules: snapshot.entitlement.modules, features: snapshot.entitlement.features,
     digest: snapshot.entitlement.digest, compiler_version: snapshot.entitlement.compiler_version })
-  await enqueueAppliedDelivery(client, { ...target, binding, order: target.order }, entitlement, null, true, true)
+  await enqueueAiPush(client, { ...target, binding, order: target.order }, entitlement)
   return true
+}
+
+const AI_PUSH_KIND = 'ai.push'
+/**
+ * A payment or a refund changed the customer's balance. It holds the subscription, and a worker that takes a push holds the tenant and then reads the
+ * subscription, so the push is queued here and `processAiPushes` sends it with no row held. `event` names the change, which queues one push.
+ */
+export const queueAiPush = (client: PoolClient, customerId: string, event: string) =>
+  enqueueOutbox(client, { kind: AI_PUSH_KIND, aggregate_id: customerId, dedupe_key: event, payload: {} })
+
+/** Sends the queued balance changes. A customer with nothing to push to gets the balance with its next delivery or from the sweep. */
+export async function processAiPushes(pool: Pool, { limit = 20 }: { limit?: number } = {}) {
+  for (const row of await claimOutbox(pool, [AI_PUSH_KIND], limit)) {
+    try { await transaction(pool, async client => { await pushAiEntitlement(client, row.aggregate_id); await completeOutbox(client, row.id) }) }
+    catch (error) {
+      console.error('[ai-ledger] balance push %s deferred (%s)', row.id, logCode(error))
+      await deferOutbox(pool, row.id, logCode(error))
+    }
+  }
 }
 
 /** The one comparison: whether the three AI values a tenant holds (or was just sent) equal the customer's live ones. */
@@ -149,7 +170,7 @@ export async function markTopupRefunded(client: PoolClient, orderId: string, by:
   const row = (await client.query(`UPDATE ai_topups t SET refunded_at=now(),refunded_by=$2,refund_reason=$3 FROM orders o
     WHERE t.order_id=$1 AND o.id=t.order_id AND t.refunded_at IS NULL RETURNING t.customer_id`, [orderId, by, reason])).rows[0]
   if (!row) return false
-  await pushAiEntitlement(client, row.customer_id)
+  await queueAiPush(client, row.customer_id, `refunded:${orderId}`)
   return true
 }
 

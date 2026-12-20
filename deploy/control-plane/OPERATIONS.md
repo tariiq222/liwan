@@ -60,7 +60,7 @@ A failed parity check records `restore_verified: false` and `control_role_connec
 
 ## Owner alerts (email and Telegram)
 
-The shared worker's `vendor-alerts` job tells the owner about commercial events so the vendor console's attention list need not be opened to find out. It reads durable facts (sign-ups, billing notices, audit events, credit notes, trial outcomes, the attention list), queues one `vendor.alert` outbox row per fact and delivers each row to every configured channel. The row's dedupe key names the fact, so a restart or a re-run never repeats an alert.
+The shared worker's `vendor-alerts` job tells the owner about commercial events so the vendor console's attention list need not be opened to find out. It reads durable facts (billing notices, audit events, credit notes, trial outcomes, the attention list), queues one `vendor.alert` outbox row per fact and delivers each row to every configured channel. The row's dedupe key names the fact, so a restart or a re-run never repeats an alert.
 
 | Variable | Meaning |
 | --- | --- |

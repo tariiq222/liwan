@@ -6,7 +6,7 @@ import { formatBusinessDate } from '@/utils/vendorTime'
 import type { RouteLocationRaw } from 'vue-router'
 import type { ClientTab } from '@/utils/vendorClients'
 import type { StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
-import { customerDisplayBadge, trialOutcomeBadge } from '@/utils/vendorBadges'
+import { customerDisplayBadge } from '@/utils/vendorBadges'
 import { daysUntilDate, isStalled, subscriptionDisplayState } from '@/utils/vendorSubscriptions'
 
 // The customer at a glance: plan, renewal, last invoice, workspace, and what needs attention, each linking to its tab.
@@ -34,7 +34,8 @@ const emit = defineEmits<{ retry: [] }>()
 const { t, locale } = useI18n()
 
 const sub = computed(() => props.subscription)
-const display = computed(() => (sub.value ? subscriptionDisplayState(sub.value) : null))
+// The subscription's own state; a vendor suspension is a second badge beside it.
+const display = computed(() => (sub.value ? subscriptionDisplayState({ ...sub.value, vendor_suspended: false }) : null))
 const renewal = computed(() => {
   const at = sub.value?.renewal_at
   if (!at || ['cancelled', 'suspended'].includes(sub.value?.state ?? '')) return null
@@ -79,7 +80,7 @@ const issues = computed(() => {
 
     <div class="grid gap-4 sm:grid-cols-2">
       <SharedMetricTile icon="i-lucide-package" :label="t('vendor.customers.plan')" :value="planName ?? t('vendor.customers.noPlan')" :hint="planPending ? t('vendor.customers.pendingActivation') : sub?.applied ? cadenceLabel(sub.applied.cadence, t) : undefined">
-        <div v-if="display" class="mt-1 flex flex-wrap gap-1.5"><SharedStatusBadge :tone="customerDisplayBadge(display).tone" :label="t(customerDisplayBadge(display).labelKey)" /><SharedStatusBadge v-if="sub?.trial_outcome" variant="outline" :tone="trialOutcomeBadge(sub.trial_outcome).tone" :label="t(trialOutcomeBadge(sub.trial_outcome).labelKey)" /></div>
+        <div v-if="display" class="mt-1 flex flex-wrap gap-1.5"><SharedStatusBadge :tone="customerDisplayBadge(display).tone" :label="t(customerDisplayBadge(display).labelKey)" /><SharedStatusBadge v-if="sub?.vendor_suspended" tone="destructive" :label="t('vendor.customers.sub.vendorSuspended')" /></div>
         <NuxtLink :to="tabTo('subscription')" class="text-sm text-primary hover:underline">{{ t('vendor.customers.glance.view') }}</NuxtLink>
       </SharedMetricTile>
 

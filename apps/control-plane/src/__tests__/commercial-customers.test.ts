@@ -13,10 +13,10 @@ function listUrl(query: Record<string, string>) {
 
 it.each([1, 200])('returns a %d-row page using exactly one query', async size => {
   const rows = Array.from({ length: size }, (_, index) => ({
-    customer: { id: `customer-${index}` }, id: `subscription-${index}`, customer_id: `customer-${index}`, tenant_id: null,
+    customer: { id: `customer-${index}`, terms_version: null }, id: `subscription-${index}`, customer_id: `customer-${index}`, tenant_id: null,
     state: 'pending', revision: 0, applied_revision_id: null, applied_row: null, target_row: null, pending_order: null,
     order_cancelled: false, renewal_at: null, auto_renew_enabled: false, auto_renew_consent_at: null, payment_method: null,
-    trial_outcome: null, trial_ends_at: null, grace_ends_at: null, pending_lock: null, deletion_row: null, terms_version: null, total: 201,
+    trial_ends_at: null, grace_ends_at: null, deletion_row: null, total: 201,
   }))
   const query = vi.fn().mockResolvedValue({ rows })
   const result = await listCustomers({ query } as unknown as Pool, listUrl({ q: 'example', limit: String(size), offset: '1' }))
@@ -28,7 +28,7 @@ it.each([1, 200])('returns a %d-row page using exactly one query', async size =>
   expect(sql).toContain(`WHEN s.state='pending' AND ${cancelledFirstOrderSql('s')} THEN 'inactive'`)
   expect(cancelledFirstOrderSql('s')).toContain('s.applied_revision_id IS NULL')
   expect(result.items).toHaveLength(size)
-  expect(result).toMatchObject({ items: rows.map(row => ({ ...row.customer, subscription: { id: row.id }, signup_acceptance: null })), total: 201 })
+  expect(result).toMatchObject({ items: rows.map(row => ({ id: row.customer.id, subscription: { id: row.id }, signup_acceptance: null })), total: 201 })
 })
 
 describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
@@ -45,10 +45,10 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
     return id
   }
   /** `unapplied`: pending with nothing applied. `appliedWhilePending`: pending although a revision was applied. */
-  async function subscription(customerId: string, opts: { unapplied?: boolean; appliedWhilePending?: boolean; free?: boolean; trialOutcome?: boolean } = {}) {
+  async function subscription(customerId: string, opts: { unapplied?: boolean; appliedWhilePending?: boolean; free?: boolean } = {}) {
     const id = randomUUID(), applied = randomUUID(), target = randomUUID()
-    await pool.query(`INSERT INTO subscriptions(id,customer_id,state,renewal_at,trial_outcome) VALUES($1,$2,$3,$4,$5)`,
-      [id, customerId, opts.unapplied || opts.appliedWhilePending ? 'pending' : 'active', renewal, opts.trialOutcome ? 'free_base' : null])
+    await pool.query(`INSERT INTO subscriptions(id,customer_id,state,renewal_at) VALUES($1,$2,$3,$4)`,
+      [id, customerId, opts.unapplied || opts.appliedWhilePending ? 'pending' : 'active', renewal])
     const snapshot = {
       customer_id: customerId, tenant_id: randomUUID(), plan_revision_id: randomUUID(), policy_revision_id: randomUUID(),
       bundle_revision_ids: [], terms_revision_id: null, cadence: { unit: 'month', count: 1 }, term_start: day,
@@ -78,8 +78,7 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
     const paid = await subscription(await customer('paid'))
     const card = await seedPaymentMethod(pool, paid.customerId, `synthetic-card-${paid.id}`)
     await seedPaymentMethod(pool, paid.customerId, `synthetic-card-inactive-${paid.id}`, { status: 'inactive' })
-    await pool.query(`INSERT INTO public_signup_trials(customer_id,email,mobile,terms_version,terms_accepted_at,terms_accepted_ip)
-      VALUES($1,$2,$3,'fixture-terms',$4,'192.0.2.10')`, [paid.customerId, `${paid.id}@example.test`, paid.id, at])
+    await pool.query("UPDATE customers SET terms_version='fixture-terms',terms_accepted_at=$2,terms_accepted_ip='192.0.2.10',admin_mobile='+966555000111' WHERE id=$1", [paid.customerId, at])
     await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by)
       VALUES($1,$2,'requested',$3,'fixture')`, [randomUUID(), paid.customerId, at])
 
@@ -89,15 +88,11 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
     const abandoned = await subscription(await customer('abandoned'), { unapplied: true })
     await order(abandoned, { state: 'awaiting_payment', cancelled: true })
 
-    const lapsed = await subscription(await customer('lapsed'), { free: true, trialOutcome: true })
-    const settled = await order(lapsed, { applied: true })
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,trial_ended_at,state,cause,order_id)
-      VALUES($1,$2,$3,$4,'done','trial_end',$5)`, [lapsed.id, lapsed.target, day, at, settled])
+    const lapsed = await subscription(await customer('lapsed'), { free: true })
+    await pool.query("UPDATE subscriptions SET state='suspended',trial_ends_at=$2,revision=revision+1 WHERE id=$1", [lapsed.id, at])
 
     const cancelled = await subscription(await customer('cancelled'))
     await pool.query(`UPDATE subscriptions SET cancel_requested_at=$2,cancel_requested_by='vendor',revision=revision+1 WHERE id=$1`, [cancelled.id, at])
-    await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,state,cause)
-      VALUES($1,$2,$3,'pending','cancelled')`, [cancelled.id, cancelled.applied, day])
 
     const renewing = await subscription(await customer('renewing'))
     const renewalOrder = await order(renewing, { kind: 'renewal' })
@@ -111,7 +106,7 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
     // cancellation that is only requested changes nothing until it takes effect.
     const displayed = new Map(result.items.map(item => [item.id, item.display_state]))
     expect(displayed).toEqual(new Map([[absent, 'setup_required'], [paid.customerId, 'active'], [pending.customerId, 'awaiting_payment'],
-      [abandoned.customerId, 'inactive'], [lapsed.customerId, 'active'], [cancelled.customerId, 'active'], [renewing.customerId, 'activating']]))
+      [abandoned.customerId, 'inactive'], [lapsed.customerId, 'inactive'], [cancelled.customerId, 'active'], [renewing.customerId, 'activating']]))
     // Outside setup, the list says what the detail view's rule says for the same subscription.
     for (const [id, item] of byId) if (item.subscription) expect(displayed.get(id)).toBe(subscriptionDisplayState(item.subscription))
     expect(byId.get(absent)).toMatchObject({ display_state: 'setup_required', subscription: null, signup_acceptance: null })
@@ -119,10 +114,11 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
       subscription: { applied: { id: paid.applied, created_at: at }, cancellable: true, auto_renew: { payment_method: { id: card } },
         deletion: { state: 'requested', requested_at: at, can_withdraw: true } } })
     expect(byId.get(paid.customerId)?.subscription?.auto_renew.payment_method).not.toHaveProperty('provider_token')
+    for (const item of result.items) for (const kept of ['admin_mobile', 'terms_accepted_ip']) expect(item).not.toHaveProperty(kept)
     expect(byId.get(pending.customerId)?.subscription).toMatchObject({ applied: null, target: { id: pending.target }, pending_order: { id: pendingOrder, created_at: at }, cancellable: false })
     expect(byId.get(abandoned.customerId)).toMatchObject({ display_state: 'inactive', subscription: { order_cancelled: true, pending_order: null } })
-    expect(byId.get(lapsed.customerId)?.subscription).toMatchObject({ trial_reopenable: true, on_free_base: true, cancellable: false })
-    expect(byId.get(cancelled.customerId)?.subscription).toMatchObject({ cancellation: { requested_at: at, requested_by: 'vendor', effective_on: renewal }, pending_free_base_lock: 'cancelled', cancellable: false })
+    expect(byId.get(lapsed.customerId)?.subscription).toMatchObject({ trial_reopenable: true, cancellable: false })
+    expect(byId.get(cancelled.customerId)?.subscription).toMatchObject({ cancellation: { requested_at: at, requested_by: 'vendor', effective_on: renewal }, cancellable: false })
     expect(byId.get(renewing.customerId)?.subscription).toMatchObject({ pending_order: { id: renewalOrder }, cancellable: false })
     for (const { id, ...listed } of result.items) {
       const { customer: raw } = (await pool.query('SELECT to_jsonb(c) AS customer FROM customers c WHERE id=$1', [id])).rows[0]
@@ -130,7 +126,7 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
       expect(JSON.stringify(listed.subscription)).toBe(JSON.stringify(detail.subscription))
       expect(JSON.stringify(listed.signup_acceptance)).toBe(JSON.stringify(detail.signup_acceptance))
     }
-    expect(await listCustomers(pool, listUrl({ q: marker, state: 'inactive', offset: '1' }))).toEqual({ items: [], total: 1 })
+    expect(await listCustomers(pool, listUrl({ q: marker, state: 'inactive', offset: '2' }))).toEqual({ items: [], total: 2 })
   })
 
   it('states the display_state of a pending subscription whose order was cancelled', async () => {

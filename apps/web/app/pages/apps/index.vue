@@ -1,28 +1,29 @@
 <script setup lang="ts">
 import HomeSection from '@/components/home/HomeSection.vue'
-import LauncherAddonRow from '@/components/launcher/LauncherAddonRow.vue'
+import LauncherLockedRow from '@/components/launcher/LauncherLockedRow.vue'
 import LauncherRow from '@/components/launcher/LauncherRow.vue'
 import { useAppCards } from '@/composables/useAppCards'
-import { useAvailableAddons } from '@/composables/useAvailableAddons'
+import { isSetupSaas } from '@/composables/setup/useSetupWizard'
 import { useRailPins } from '@/composables/useRailPins'
+import { canRequestChange } from '@/utils/customerCapabilities'
+import { lockedApplications } from '@/utils/lockedApplication'
 
 // Every application the user may open, in two groups: the ones included with the platform and the specialised add-ons.
-// In SaaS, authorised readers also see sellable add-ons not yet owned from the live commercial catalog.
+// In SaaS the applications outside the subscription are listed too, without a price: they are arranged with the sales team.
 // Pinning puts an application in the sidebar; finding one by name is the command palette's job, not this page's.
 const { t, te } = useI18n()
 const { cards } = useAppCards({ assistant: true })
-const { addons: availableAddons, planOverrides, canManage, loading: addonsLoading, failed: addonsFailed, refetch: refetchAddons } = useAvailableAddons()
+const { me } = useMe()
+const saas = computed(() => me.value !== null && isSetupSaas(me.value.commercial?.mode))
+const lockedApps = computed(() => (saas.value ? lockedApplications(me.value) : []))
+const canRequest = computed(() => saas.value && canRequestChange(me.value))
 const { pins, toggle } = useRailPins(() => cards.value.filter(card => card.pinnable).map(card => card.id))
 const hydrated = useHydrated()
 
-const classifiedCards = computed(() => cards.value.map(card => {
-  const plan = planOverrides.value.get(card.id) ?? card.plan
-  return plan === card.plan ? card : { ...card, plan }
-}))
 const descriptionOf = (id: string) => (te(`launcher.apps.${id}.description`) ? t(`launcher.apps.${id}.description`) : undefined)
 
 const groups = computed(() => (['included', 'addon'] as const)
-  .map(plan => ({ plan, cards: classifiedCards.value.filter(card => card.plan === plan) }))
+  .map(plan => ({ plan, cards: cards.value.filter(card => card.plan === plan) }))
   .filter(group => group.cards.length > 0))
 
 </script>
@@ -33,7 +34,7 @@ const groups = computed(() => (['included', 'addon'] as const)
       :title="t('launcher.title')" :description="t('launcher.subtitle')" icon="i-lucide-layout-grid"
     />
 
-    <SharedEmptyState v-if="!cards.length && !availableAddons.length && !addonsLoading && !addonsFailed" icon="i-lucide-layout-grid" bordered :title="t('home.empty')" data-testid="apps-empty" />
+    <SharedEmptyState v-if="!cards.length && !lockedApps.length" icon="i-lucide-layout-grid" bordered :title="t('home.empty')" data-testid="apps-empty" />
     <HomeSection v-for="group in groups" :key="group.plan" mark="diamond" :title="t(`launcher.${group.plan}.title`)" :subtitle="t(`launcher.${group.plan}.subtitle`)" :data-testid="`apps-${group.plan}`">
       <div class="grid gap-2 sm:grid-cols-2 sm:gap-(--liwan-gap-card) lg:grid-cols-3">
         <LauncherRow
@@ -47,19 +48,9 @@ const groups = computed(() => (['included', 'addon'] as const)
         />
       </div>
     </HomeSection>
-    <HomeSection v-if="availableAddons.length || addonsLoading || addonsFailed" mark="diamond" :title="t('launcher.available.title')" :subtitle="t('launcher.available.subtitle')" data-testid="apps-available">
-      <div v-if="addonsLoading && !availableAddons.length" class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" data-testid="apps-available-loading">
-        <USkeleton v-for="i in 2" :key="i" class="h-20 rounded-card" />
-      </div>
-      <SharedErrorState v-else-if="addonsFailed && !availableAddons.length" :title="t('subscription.sectionError')" data-testid="apps-available-error" @retry="refetchAddons" />
-      <div v-else class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3">
-        <LauncherAddonRow
-          v-for="addon in availableAddons"
-          :key="addon.bundleId"
-          :addon="addon"
-          :can-manage="canManage"
-          :action-pending="!hydrated"
-        />
+    <HomeSection v-if="lockedApps.length" mark="diamond" :title="t('launcher.locked.title')" :subtitle="t('launcher.locked.subtitle')" data-testid="apps-locked">
+      <div class="grid gap-(--liwan-gap-card) sm:grid-cols-2 lg:grid-cols-3">
+        <LauncherLockedRow v-for="app in lockedApps" :key="app.appId" :app="app" :can-request="canRequest" :action-pending="!hydrated" />
       </div>
     </HomeSection>
   </SharedPageContainer>

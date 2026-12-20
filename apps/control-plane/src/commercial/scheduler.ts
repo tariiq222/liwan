@@ -8,14 +8,15 @@ import { reconcileUnknownAttempts } from './payments.js'
 import { recoverInterrupted } from '../shared/subscription-reconcile.js'
 import { generateRenewals, applyDunning } from './renewals.js'
 import { chargeSavedCards } from './saved-card-charges.js'
-import { expireTrials } from './trial-expiry.js'
-import { processFreeBaseLocks } from './free-base-lock.js'
+import { expireTrials, voidUnpaidFirstInvoices } from './trial-expiry.js'
+import { processAiPushes } from './ai-ledger.js'
+import { voidUnpaidTopups } from './unpaid-topups.js'
+import { processCancellations } from './cancellation.js'
 import { syncTenantStatus, type TenantStatusRunner } from './suspension.js'
 import { returnOriginFromEnv, unusableReturnOrigin } from './return-origin.js'
 import { sendTrialNotices } from './trial-notices.js'
 import { sendWorkspaceDelayNotices } from './workspace-delay-notice.js'
 import { purgeContactRequests, sendContactNotices } from '../public-site/contact-requests.js'
-import { sendOverLimitNotices } from './over-limit-notices.js'
 import { sendBillingNotices } from './billing-notices.js'
 import { sendCancellationNotices } from './cancellation-notices.js'
 import { expireDeletionCodes, markDueDeletions } from './tenant-deletion.js'
@@ -143,6 +144,7 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
       })
       await job('paid-fulfillment-recovery', () => recoverPaidFulfillment(pool, new Date(clock())))
       await job('fulfillment', () => processFulfillmentOutbox(pool, { limit: 20, enrollment: { config }, signal: o.signal }))
+      await job('ai-pushes', () => processAiPushes(pool))
       await job('invitation.issue', async () => {
         for (const row of await claimOutbox(pool, ['invitation.issue'], 20)) {
           if (o.signal?.aborted) { await releaseOutbox(pool, row.id); continue }
@@ -166,7 +168,6 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
         await job('billing-notices', () => sendBillingNotices(pool, { now: new Date(clock()), mail, returnOrigin, chargeTarget: o.paymentAdapter ? { provider: o.paymentAdapter.provider, mode: o.paymentAdapter.mode } : undefined, signal: o.signal }))
         await job('cancellation-notices', () => sendCancellationNotices(pool, { now: new Date(clock()), mail, returnOrigin, signal: o.signal }))
         await job('tenant-deletion-notices', () => sendTenantDeletionNotices(pool, { mail, returnOrigin, signal: o.signal }))
-        await job('over-limit-notices', () => sendOverLimitNotices(pool, { mail, returnOrigin, signal: o.signal }))
         await job('admin-login-notices', () => sendAdminLoginNotices(pool, { mail, returnOrigin, signal: o.signal }))
       }
       if (o.tenantDeletionEffects && config.tenantRegistryPath) {
@@ -205,7 +206,9 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
         lastBilling = now
         await job('trial-expiry', () => expireTrials(pool, { now: new Date(now) }))
         const adapter = o.paymentAdapter
-        await job('free-base-lock', () => processFreeBaseLocks(pool, { now: new Date(now), adapter }))
+        await job('first-invoice-void', () => voidUnpaidFirstInvoices(pool, { now: new Date(now) }))
+        await job('unpaid-topups', () => voidUnpaidTopups(pool, { now: new Date(now) }))
+        await job('cancellations', () => processCancellations(pool, { now: new Date(now) }))
         await job('renewals', () => generateRenewals(pool, { now: new Date(now), returnOrigin }))
         if (adapter) await job('saved-card-charges', () => chargeSavedCards(pool, { now: new Date(now), adapter, returnOrigin }))
         await job('dunning', () => applyDunning(pool, { now: new Date(now) }))

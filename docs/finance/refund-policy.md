@@ -26,8 +26,7 @@ returned by the operator, who records the reference. Recording the refund of a f
 - A payment that arrives after the order was cancelled (`reconcile.refund`): the same pending credit note, reason
   "payment after cancellation — manual review".
 - A payment the provider refunds (`payment.intervention`): any provider refund of a paid invoice, whether the order was
-  already fulfilled or it is a trial checkout refunded before delivery (which also returns the subscription to the running
-  trial), makes the invoice `credit_pending` with a pending credit note, reason "Payment refunded by the provider —
+  already fulfilled or not, makes the invoice `credit_pending` with a pending credit note, reason "Payment refunded by the provider —
   manual review". The money has already left, so the operator reviews the entitlement and records the provider's refund
   reference on the note.
   The note carries the part the provider refunded, not the whole invoice: each further partial refund adds a note for
@@ -38,11 +37,14 @@ returned by the operator, who records the reference. Recording the refund of a f
 
 ## Refund of the first payment (14-day guarantee)
 
-Owner decisions 2026-11-06 (the window) and 2026-11-13 (the drop to the free base). The tenant has no refund button:
+Owner decision 2026-11-06 (the window). The refund ends the subscription. The tenant has no refund button:
 the customer asks by message, and the vendor acts in the vendor console.
 
 - Only the customer's first payment is refundable, and only through the end of the Riyadh day that is
   `refund_window_days` (default 14) after the day it was paid. A renewal or any later payment is not refundable.
+- An AI top-up bought alone is never the first payment of the subscription, whenever it was paid; it has its own refund.
+- The window is judged on the day the customer asked (`requested_on`, a Riyadh day, today when it is not given). It is
+  neither after today nor before the payment (`refund_request_date_invalid`, 422) and is kept in the audit event.
 - The vendor opens the paid invoice and chooses "Request refund". This creates one pending `vendor_refund` credit
   note for the whole invoice. The window and the first-payment rule are judged here, once. A paid order whose delivery
   has not ended is refused with `fulfillment_pending` (409) until it ends.
@@ -51,26 +53,25 @@ the customer asks by message, and the vendor acts in the vendor console.
   provider only for what it has not returned yet (under an advisory lock per order, so a retry, a double click, two
   operators or a restart never refunds twice), and when the provider confirms it records the note as `refunded` with the
   provider's reference. The audit trail names the operator who requested it as the actor and `system` as the executor,
-  and the same code that the manual form runs arms the free-base lock. While the system owns the refund, recording by
+  and the same code that the manual form runs ends the subscription. While the system owns the refund, recording by
   hand is refused (`refund_in_progress`, 409) and the console does not offer it.
 - If the provider cannot refund (an error retrying does not change, or the six attempts are used), the note stays
   `pending`, the vendor "today" list shows `refund_not_sent` and the invoice page shows the reason. Only then the
   operator checks the provider's dashboard, returns the money another way if it was not returned, and records the
   reference (step 4 below). The provider's own `refunded` event for money already credited adds no second note and no
-  second lock.
+  second end.
 - A payment made by bank transfer has no provider payment to refund: the operator returns the money by transfer and
   records the reference on the note (step 4 below).
-- Recording the refund (by the system or by hand) drops the subscription to the free base in the same transaction, because the owner gives no
-  paid value without payment. This happens when the refunded `vendor_refund` and `provider_refund` notes cover the
-  whole invoice, the invoice bought something other than an AI top-up or tax, its order was delivered, it is the
-  customer's first payment and the subscription is past its trial (`active`, `past_due` or `suspended`). Unpaid
-  renewal invoices of the paid configuration are voided, the lock order is queued, and a
-  `subscription.refund_lock_armed` audit event is written. Items bought by a second, unrefunded payment are kept.
-  The tenant gets an email once the lock applies. The confirmation in the console says the subscription will drop.
-- While an earlier lock order is still being delivered, recording is refused with `lock_pending` (409); record it again
-  once the delivery settles.
+- Recording the refund (by the system or by hand) ends the subscription in the same transaction (`cancelled`: read-only,
+  with export), because the owner gives no paid value without payment. This happens when the refunded `vendor_refund`
+  and `provider_refund` notes cover the whole invoice, the invoice bought something other than an AI top-up or tax, its
+  order was delivered, it is the customer's first payment for the subscription and the subscription is past its trial
+  (`active`, `past_due` or `suspended`). Every unpaid invoice is voided, a `subscription.cancellation_effective` audit
+  event with the cause `refund` is written, and the customer gets an email.
+- While finance reviews a bank transfer, recording is refused with `transfer_review_pending` (409); record it again once
+  that is settled.
 - A partial provider refund, a provider refund of a later payment, and the system notes (`fulfillment_failure`,
-  `payment_after_cancellation`, `duplicate_payment`, `automatic_refund`) never drop the subscription. They stay with the
+  `payment_after_cancellation`, `duplicate_payment`, `automatic_refund`) never end the subscription. They stay with the
   manual review above.
 
 ## An automatic refund that cannot finish
@@ -97,8 +98,8 @@ refund worker does, under the same per-order advisory lock; a held lock is `refu
   (`provider_refund_unavailable`). There is no operator override.
 - **Record the returned refund** (`returned` only; fresh step-up, a reason and a resolution): `record` runs the worker's own
   recording with the operator as actor, under the payment id, or `<payment id>#<first eight characters of the note id>` when
-  another note holds it (the other note is untouched and named in the audit event); it settles the order, arms the free-base lock as
-  usual and finishes the row. The form and this action share one rule, serialised per invoice: both are refused with `refund_over_credit` when the invoice's refunded credit plus this note would exceed
+  another note holds it (the other note is untouched and named in the audit event); it settles the order, ends the subscription by
+  the rule above and finishes the row. The form and this action share one rule, serialised per invoice: both are refused with `refund_over_credit` when the invoice's refunded credit plus this note would exceed
   what the paying attempt paid. `already_recorded` voids the stuck note and finishes the row, only when the note holding the payment
   id is on the same invoice, settled, of a cause the invoice's credit counts (not a duplicate-payment note), in the same currency and covers this note (otherwise `refund_not_duplicate`).
 
@@ -116,11 +117,11 @@ A **credit note** is for money that was received; a **void** is for an invoice t
 invoice: the console offers the void only on an unpaid renewal invoice and the refund only on a paid one.
 
 - The vendor opens the unpaid renewal invoice and chooses "Void the invoice", picks what happens to the subscription
-  (`end` drops it to the free base now, `rebill` leaves the next renewal run to issue a new invoice for the same period)
+  (`end` ends it now, read-only with export, `rebill` leaves the next renewal run to issue a new invoice for the same period)
   and writes a reason. It needs `vendor.billing.manage` and `vendor.subscriptions.manage` together and a fresh step-up.
 - It is refused while money may exist: a live or succeeded payment attempt on the order (`payment_reconciliation_required`),
-  a customer's bank-transfer claim (`transfer_claimed`: record the transfer first), a paid renewal still being applied, a
-  free-base lock in flight, or a workspace being deleted. A paid invoice is refunded as above, never voided.
+  a customer's bank-transfer claim (`transfer_claimed`: record the transfer first), a paid renewal still being applied,
+  or a workspace being deleted. A paid invoice is refunded as above, never voided.
 - The order is cancelled for automatic refund, so a payment that still reaches the provider afterwards is refunded by
   the system and a `payment_after_cancellation` credit note records it.
 - Audit event `invoice.voided` records who, why, the outcome, and the subscription state before and after.

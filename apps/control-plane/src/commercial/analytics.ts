@@ -1,15 +1,15 @@
 import type { Pool } from 'pg'
 import {
-  analyticsQuerySchema, analyticsSchema, type Analytics, type AnalyticsFigure, type AnalyticsFigures, type AnalyticsSnapshot, type Cadence,
+  analyticsQuerySchema, analyticsSchema, BUSINESS_TIME_ZONE, type Analytics, type AnalyticsFigure, type AnalyticsFigures, type AnalyticsSnapshot, type Cadence,
 } from '@liwan/commercial-contracts'
 import {
   bookAt, bookInHistory, DAY_MS, inForceAt, monthEnds, movementIn, notOnlyAiTopupSql, periodBounds, previousPeriod, ratio, recurringOf, riyadhDay, settleTrials, toTimelines,
   type AppliedOrder, type BookAt, type Departed, type Period, type PricingBaseline, type Timelines,
 } from './analytics-model.js'
-import { owesAtRenewal } from './free-base.js'
+import { owesAtRenewal } from './quote-sources.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { creditedMinorSql } from './refund-credit.js'
-import { signupFunnel } from './signup-funnel.js'
+import { neverPaidTrialSql } from './first-period.js'
 import { invoiceDueSql } from './invoice-due.js'
 import { usageOf, type SnapshotRow } from './usage.js'
 
@@ -21,13 +21,16 @@ const LIST_LIMIT = 10
 /** A queued or applying fulfillment older than this is reported as stalled. */
 const STALLED_AFTER_MS = 60 * 60 * 1000
 const BILLABLE_STATES = ['active', 'past_due']
+/** The state the book reads: a vendor suspension stops the account whatever its own state is. */
+const BOOK_STATE_SQL = "CASE WHEN s.manual_suspension AND s.state<>'cancelled' THEN 'suspended' ELSE s.state END"
 /** States of a subscription that has left service; `left_service_at` is when it did (null for a row that left before the time was recorded). */
 const DEPARTED_STATES = ['suspended', 'cancelled']
 const RENEWAL_WINDOWS = [30, 60, 90] as const
 
 type Ask = Pick<Pool, 'query'>
 interface Live { subscription_id: string, customer_id: string, customer_name: string, tenant_id: string | null, renewal_at: string | null }
-interface Book { timelines: Timelines, departed: Departed, currency: string, exponent: number, excluded: number }
+/** `ended`: the cancelled subscriptions and when each left service; their lost recurring revenue is churn. */
+interface Book { timelines: Timelines, departed: Departed, ended: ReadonlyMap<string, number>, currency: string, exponent: number, excluded: number }
 
 const available = <T>(value: T): AnalyticsFigure<T> => ({ available: true, value })
 const unavailable = (reason: 'no_data' | 'history_not_recorded'): AnalyticsFigure<never> => ({ available: false, reason })
@@ -37,28 +40,27 @@ const num = (value: unknown): number => Number(value ?? 0)
 async function liveSubscriptions(db: Ask): Promise<Live[]> {
   const rows = (await db.query(
     `SELECT s.id AS subscription_id, s.customer_id, c.name AS customer_name, s.tenant_id, s.renewal_at::text AS renewal_at
-       FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE s.state = ANY($1)`, [BILLABLE_STATES])).rows
+       FROM subscriptions s JOIN customers c ON c.id = s.customer_id WHERE ${BOOK_STATE_SQL} = ANY($1)`, [BILLABLE_STATES])).rows
   return rows
 }
 
 /** Every applied order of every subscription, whatever its state today, priced from its revision. Orders in other currencies than the book's are dropped and counted. */
 async function loadBook(db: Ask): Promise<Book> {
   const rows = (await db.query(
-    `SELECT o.subscription_id, s.state, s.left_service_at, COALESCE(s.trial_ends_at, fbl.trial_ended_at) AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
-            (fbl.cause = 'cancelled' AND fbl.state = 'done' AND fbl.order_id = o.id AND s.cancel_requested_at IS NULL) AS churn,
+    `SELECT o.subscription_id, ${BOOK_STATE_SQL} AS state, s.left_service_at, CASE WHEN s.trial_ends_at IS NOT NULL THEN GREATEST(s.trial_ends_at, (SELECT min(pr.period_start)::timestamp AT TIME ZONE $1 FROM renewals pr WHERE pr.subscription_id = s.id AND pr.status = 'paid')) END AS trial_ends_at, o.currency, o.exponent, COALESCE(fe.applied_at, o.effective_at, o.created_at) AS applied_at,
             r.snapshot->'pricing' AS pricing, r.snapshot->'cadence' AS cadence, p.plan_id, p.name AS plan_name
        FROM orders o
        JOIN subscriptions s ON s.id = o.subscription_id
        JOIN subscription_revisions r ON r.id = o.target_revision_id
        JOIN plan_revisions p ON p.id = (r.snapshot->>'plan_revision_id')::uuid
        LEFT JOIN fulfillment_effects fe ON fe.order_id = o.id
-       LEFT JOIN free_base_locks fbl ON fbl.subscription_id = o.subscription_id AND fbl.state <> 'superseded'
       WHERE o.fulfillment_state = 'applied' AND NOT o.cancelled AND r.snapshot->'pricing' IS NOT NULL
-        -- A subscription dropped to the free base never billed what it was configured with, paid upgrades included (their snapshot still
-        -- holds the unpaid or refunded apps): what was applied up to the lock is not revenue. The lock order carries the kept items and is
-        -- booked from the moment the lock was armed. A cancelled lock excludes only what an earlier lock on the same row excluded (excluded_until, kept when the row is rewritten), because a cancelled subscription did bill what it was configured with until its paid period ended.
-        AND NOT EXISTS (SELECT 1 FROM free_base_locks l WHERE l.subscription_id = o.subscription_id AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= (CASE WHEN l.cause = 'cancelled' THEN l.excluded_until ELSE l.armed_at END))
-      ORDER BY o.subscription_id, r.revision`)).rows
+        -- A trial that ended without a paid period never billed.
+        AND NOT (s.state IN ('suspended', 'cancelled') AND ${neverPaidTrialSql('s')})
+        -- A refunded first payment bought nothing: what was applied before the refund ended the subscription is not revenue.
+        AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.action = 'subscription.cancellation_effective' AND e.subject = o.subscription_id::text
+          AND e.metadata->>'cause' = 'refund' AND COALESCE(fe.applied_at, o.effective_at, o.created_at) <= e.created_at)
+      ORDER BY o.subscription_id, r.revision`, [BUSINESS_TIME_ZONE])).rows
   const tally = new Map<string, { n: number, exponent: number }>()
   for (const row of rows) tally.set(row.currency, { n: (tally.get(row.currency)?.n ?? 0) + 1, exponent: row.exponent })
   const [currency, { exponent }] = [...tally.entries()].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))[0]
@@ -66,12 +68,16 @@ async function loadBook(db: Ask): Promise<Book> {
   const kept = rows.filter(row => row.currency === currency)
   const orders = kept.map((row): AppliedOrder => ({
     subscription_id: row.subscription_id, applied_at: new Date(row.applied_at).getTime(), plan_id: row.plan_id, plan_name: row.plan_name,
-    ...recurringOf(row.pricing as PricingBaseline, row.cadence as Cadence), churn: row.churn === true, paying: owesAtRenewal(row.pricing),
+    ...recurringOf(row.pricing as PricingBaseline, row.cadence as Cadence), paying: owesAtRenewal(row.pricing),
   }))
   const trialEnds = new Map<string, number>(kept.filter(row => row.trial_ends_at).map(row => [row.subscription_id, new Date(row.trial_ends_at).getTime()]))
   const departed: Departed = new Map(kept.filter(row => DEPARTED_STATES.includes(row.state)).map(row => [row.subscription_id, row.left_service_at ? new Date(row.left_service_at).getTime() : null]))
+  const ended = new Map<string, number>(kept.filter(row => row.state === 'cancelled' && row.left_service_at).map(row => [row.subscription_id, new Date(row.left_service_at).getTime()]))
+  // What reached a subscription after it ended, or would have billed only from a trial end it never saw, never billed.
+  const timelines: Timelines = new Map([...settleTrials(toTimelines(orders), trialEnds)]
+    .map(([id, timeline]): [string, AppliedOrder[]] => [id, timeline.filter(order => order.applied_at < (ended.get(id) ?? Infinity))]).filter(([, timeline]) => timeline.length))
   const excluded = new Set(rows.filter(row => row.currency !== currency).map(row => row.subscription_id)).size
-  return { timelines: settleTrials(toTimelines(orders), trialEnds), departed, currency, exponent, excluded }
+  return { timelines, departed, ended, currency, exponent, excluded }
 }
 
 interface Money { currency: string, exponent: number }
@@ -112,20 +118,12 @@ async function collection(db: Ask, unit: Money, period: Period, now: Date) {
 async function trialConversion(db: Ask, period: Period, now: Date) {
   const { start, end } = periodBounds(period)
   const row = (await db.query(
-    `WITH ended AS (
-       SELECT s.id,COALESCE(l.trial_ended_at,s.trial_ended_at,s.trial_ends_at) AS ended_at,s.trial_outcome
-       FROM subscriptions s LEFT JOIN free_base_locks l ON l.subscription_id=s.id AND l.state<>'superseded'
-     )
-     SELECT count(*) AS ended,
+    `SELECT count(*) AS ended,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invoices i WHERE i.subscription_id=t.id AND i.status='paid'
-         AND i.subtotal_minor>0 AND i.paid_at>=t.ended_at AND i.total_minor>${creditedMinorSql('i.id')} AND ${notOnlyAiTopupSql('i.id')})) AS paid,
-       count(*) FILTER (WHERE t.trial_outcome='converted') AS converted,
-       count(*) FILTER (WHERE t.trial_outcome='kept_subset') AS kept_subset,
-       count(*) FILTER (WHERE t.trial_outcome='free_base') AS free_base
-     FROM ended t WHERE t.ended_at >= $1 AND t.ended_at < LEAST($2::timestamptz,$3::timestamptz)`,
+         AND i.subtotal_minor>0 AND i.kind='renewal' AND i.total_minor>${creditedMinorSql('i.id')} AND ${notOnlyAiTopupSql('i.id')})) AS paid
+     FROM subscriptions t WHERE t.state<>'pending' AND t.trial_ends_at >= $1 AND t.trial_ends_at < LEAST($2::timestamptz,$3::timestamptz)`,
     [new Date(start), new Date(end), now])).rows[0]
-  return { trial_conversion_rate: orNoData(ratio(num(row.paid), num(row.ended))),
-    trial_outcomes: { converted: num(row.converted), kept_subset: num(row.kept_subset), free_base: num(row.free_base) } }
+  return { trial_conversion_rate: orNoData(ratio(num(row.paid), num(row.ended))) }
 }
 
 async function hoursToReady(db: Ask, period: Period): Promise<AnalyticsFigure<number>> {
@@ -143,8 +141,8 @@ const historyLost = unavailable('history_not_recorded')
 async function figuresFor(db: Ask, book: Book, unit: Money, period: Period, now: Date): Promise<AnalyticsFigures> {
   const { start, end } = periodBounds(period)
   const stock = bookInHistory(book.timelines, book.departed, end, now.getTime())
-  const movement = movementIn(book.timelines, start, end)
-  const opening = bookAt(book.timelines, start)
+  const movement = movementIn(book.timelines, book.ended, start, end)
+  const opening = bookAt(new Map([...book.timelines].filter(([id]) => (book.departed.get(id) ?? Infinity) >= start)), start)
   const stockMoney = (pick: (at: BookAt) => number) => (stock ? moneyFigure(unit, pick(stock)) : historyLost)
   return {
     revenue: {
@@ -212,7 +210,7 @@ async function snapshotOf(db: Pool, live: readonly Live[], book: Book, unit: Mon
   const nowMs = now.getTime()
   const { timelines } = book
   const present = bookInHistory(timelines, book.departed, nowMs + 1, nowMs)!
-  const states = (await db.query('SELECT state, count(*) AS count FROM subscriptions GROUP BY state ORDER BY state')).rows
+  const states = (await db.query(`SELECT ${BOOK_STATE_SQL} AS state, count(*) AS count FROM subscriptions s GROUP BY 1 ORDER BY 1`)).rows
   const { start, end } = periodBounds(current)
   const usage = await usageRows(db, live, timelines, now)
   const byRatio = (a: UsageRow, b: UsageRow) => b.ratio - a.ratio
@@ -228,7 +226,7 @@ async function snapshotOf(db: Pool, live: readonly Live[], book: Book, unit: Mon
     states: states.map(row => ({ state: row.state, count: num(row.count) })),
     plans: [...present.plans.entries()].map(([plan_id, plan]) => ({ plan_id, name: plan.name, customers: plan.customers, mrr: money(unit, plan.mrr_minor) }))
       .sort((a, b) => b.mrr.minor - a.mrr.minor),
-    plan_changes: movementIn(timelines, start, end).plan_changes,
+    plan_changes: movementIn(timelines, book.ended, start, end).plan_changes,
     usage_unavailable: usage.unavailable,
     upsell: usage.rows.filter(row => row.ratio >= NEAR_LIMIT_RATIO).sort(byRatio).slice(0, LIST_LIMIT),
     low_usage: usage.rows.filter(row => row.ratio < LOW_USAGE_RATIO).sort((a, b) => a.ratio - b.ratio).slice(0, LIST_LIMIT),
@@ -255,7 +253,6 @@ export async function getAnalytics(pool: Pool, period: Period, now: Date = new D
     current: await figuresFor(pool, book, unit, period, now),
     previous: await figuresFor(pool, book, unit, previous, now),
     trend,
-    signup_funnel: await signupFunnel(pool, period, now),
     snapshot: await snapshotOf(pool, live, book, unit, period, now),
   })
 }

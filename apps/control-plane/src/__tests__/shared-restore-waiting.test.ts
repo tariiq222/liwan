@@ -6,7 +6,6 @@ import { migrate, transaction } from '../db.js'
 import { businessKey, payloadDigest } from '../shared/provisioning.js'
 import { runSharedJob, type SharedFencedAdapter } from '../shared/job-worker.js'
 import { dispatchSharedOnce } from '../shared/job-dispatcher.js'
-import { pushCommercialExpiry } from '../commercial/expiry-push.js'
 import { resolveCommercialOdooRestore } from '../shared/odoo-backup.js'
 import type { SharedRuntimeConfig } from '../shared/runtime-config.js'
 import { commercialRestoreGate } from '../shared/shared-backup.js'
@@ -180,7 +179,6 @@ describe.skipIf(!url)('shared restore waiting for commercial reconciliation', ()
   it('keeps a restored profile with an obsolete expiry unpublished despite matching entitlement', async () => {
     const f = await fixture(true)
     f.current('2030-01-01')
-    await transaction(pool, client => pushCommercialExpiry(client, f.subscription, '2030-02-01'))
     expect(await runSharedJob(pool, f.id, f.adapter)).toMatchObject({ state: 'waiting_commercial_reconcile' })
     expect(await f.state()).toMatchObject({ state: 'queued', lease_until: expect.any(Date) })
   })

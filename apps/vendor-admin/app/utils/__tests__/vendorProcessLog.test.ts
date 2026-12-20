@@ -28,6 +28,20 @@ describe('process log change rows', () => {
     // 22:30 UTC on the 18th is 01:30 on the 19th in Riyadh (UTC+3).
     expect(rows({ due_at: { from: null, to: '2026-12-18T22:30:00.000Z' } })[0]!.text).toBe('19/12/2026 01:30')
   })
+  it('shows the old and the new trial end of an extension as days', () => {
+    expect(rows({ trial_ends_at: { from: '2027-01-14T21:00:00.000Z', to: '2027-01-21T21:00:00.000Z' } })).toEqual([{ field: 'trial_ends_at', labelKey: 'vendor.processLog.fields.trial_ends_at', text: '15/01/2027 to 22/01/2027' }])
+  })
+  it('reads a voided invoice as the amount written off, and an ordinary amount change as before', () => {
+    const voided = changeRows({ amount_minor: { from: 34500, to: 0 } }, 'en', t, exists, 'invoice.voided').map(row => ({ ...row, text: plain(row.text) }))
+    expect(voided).toEqual([{ field: 'amount_minor', labelKey: 'vendor.processLog.fields.amount_written_off', text: expect.stringMatching(/345\.00/) }])
+    expect(voided[0]!.text).not.toContain(' to ')
+    expect(rows({ amount_minor: { from: 34500, to: 0 } })[0]!.labelKey).toBe('vendor.processLog.fields.amount_minor')
+  })
+  it('says in words why a subscription ended', () => {
+    const t2 = (key: string) => (key.startsWith('vendor.processLog.values.end_cause.') ? `cause:${key.split('.').pop()}` : (messages[key] ?? key))
+    const ended = changeRows({ subscription_state: { from: 'active', to: 'cancelled' }, end_cause: { from: null, to: 'first_invoice_unpaid' } }, 'en', t2, key => key.startsWith('vendor.processLog.values.end_cause.') || key in messages)
+    expect(ended.find(row => row.field === 'end_cause')).toEqual({ field: 'end_cause', labelKey: 'vendor.processLog.fields.end_cause', text: 'cause:first_invoice_unpaid' })
+  })
   it('shows "from to" for a state that changed and a known state as words, an unknown one as it is', () => {
     expect(rows({ review_state: { from: 'pending', to: 'rejected' } })[0]!.text).toBe('Waiting for finance to Rejected')
     expect(rows({ review_state: { from: null, to: 'surprise' } })[0]!.text).toBe('surprise')
@@ -52,6 +66,11 @@ describe.each(['ar', 'en'] as const)('process log texts (%s)', (lang) => {
   it('has a text for every step the log can show, including a voided invoice', () => {
     expect(PROCESS_STEPS).toContain('invoice.voided')
     expect(PROCESS_STEPS.filter(step => typeof text(processStepKey(step)) !== 'string')).toEqual([])
+    expect(typeof text('vendor.processLog.steps.subscription.ended')).toBe('string')
+    expect(typeof text('vendor.processLog.fields.trial_ends_at')).toBe('string')
+    expect(typeof text('vendor.processLog.fields.amount_written_off')).toBe('string')
+    expect(typeof text('vendor.processLog.fields.end_cause')).toBe('string')
+    for (const cause of ['cancelled_now', 'period_end', 'renewal_voided', 'refund', 'first_invoice_unpaid']) expect(typeof text(`vendor.processLog.values.end_cause.${cause}`), cause).toBe('string')
   })
   it('has a text for every reason that is shown, including the customer\'s own decision', () => {
     expect(processReasonSchema.options).toContain('customer_decision')

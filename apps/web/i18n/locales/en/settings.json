@@ -34,7 +34,7 @@
       "ownerUnavailable": "No record link available",
       "empty": "No accessible files match this filter.",
       "resultCount": "{shown} of {total} files",
-      "buy": "Buy storage",
+      "buy": "Request storage",
       "manageHint": "Open a linked record to manage files using that application’s permissions.",
       "summaryUsedOfLimit": "Used: {used} of {limit}",
       "summaryUsedUnlimited": "Used: {used} (unlimited)",
@@ -508,7 +508,6 @@
       "billing": {
         "title": "Subscription and billing",
         "package": "Plan",
-        "change": "Change plan",
         "status": "Usage and status",
         "branches": "Branches",
         "invoices": "Invoices"

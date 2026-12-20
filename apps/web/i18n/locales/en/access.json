@@ -37,8 +37,8 @@
         }
       },
       "create": {
-        "purchaseDescription": "Branches are added through your subscription. The paid order creates the branch.",
-        "purchase": "Buy a branch",
+        "purchaseDescription": "Branches are managed from the branches page of your subscription.",
+        "purchase": "Subscription branches",
         "title": "Add a branch",
         "description": "Creates a new branch under your company. The number of branches is limited by your plan.",
         "name": "Branch name",

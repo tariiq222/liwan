@@ -4,9 +4,9 @@
 The platform's own kind: it belongs to no application, so it has no feature key. Storage is tenant-wide, so the
 recipients are the holders of the settings-administration capabilities in the tenant's root company (the people who
 open ``/subscription``), whichever company the uploading user works in. A notice goes out when an internal user's claim
-leaves usage at or above a threshold the administrator was not told about, and only in SaaS: the upgrade page it links to is commercial and does not exist otherwise. Nothing is
+leaves usage at or above a threshold the administrator was not told about, and only in SaaS: the request page it links to is commercial and does not exist otherwise. Nothing is
 elevated here: the delivery runs in the uploader's environment, like the AI limit warning, and an upload by a portal
-or public user warns nobody (the next internal upload does). Earlier notices are looked up as their recipient. Upgrading storage stays manual and the hard refusal at
+or public user warns nobody (the next internal upload does). Earlier notices are looked up as their recipient. More storage stays the sales team's to give and the hard refusal at
 100% is the platform's.
 """
 from odoo import api, fields, models
@@ -20,17 +20,18 @@ PROFILE_MODEL = 'liwan.tenant.profile'
 # Highest first: a claim that crosses both thresholds sends only the higher notice.
 WARNING_PERCENTS = (95, 80)
 ADMIN_CAPABILITIES = frozenset({'settings.branding.manage', 'access.roles.manage'})
-UPGRADE_PATH = '/subscription/change'
+# More space is asked of the sales team: the request panel of the subscription page, opened on the topic storage.
+REQUEST_PATH = '/subscription/requests/new?topic=storage'
 BODIES = {
-    80: 'وصل استخدام مساحة التخزين إلى 80% من الحد. يمكنك زيادة المساحة من صفحة الاشتراك.',
-    95: 'مساحة التخزين على وشك الامتلاء: وصل الاستخدام إلى 95% من الحد. زد المساحة من صفحة الاشتراك قبل أن يتوقف رفع الملفات.',
+    80: 'وصل استخدام مساحة التخزين إلى 80% من الحد. اطلب مساحة أكبر من فريق المبيعات من صفحة الاشتراك.',
+    95: 'مساحة التخزين على وشك الامتلاء: وصل الاستخدام إلى 95% من الحد. اطلب مساحة أكبر من فريق المبيعات من صفحة الاشتراك قبل أن يتوقف رفع الملفات.',
 }
 TITLE_AR = 'مساحة التخزين تقترب من الحد'
 TITLE_EN = 'Storage is nearing its limit'
 SUBJECT = f'{TITLE_AR} · {TITLE_EN}'
 ENGLISH = {
-    80: 'Your storage usage reached 80% of the limit. You can add more space from the subscription page.',
-    95: 'Your storage is almost full: usage reached 95% of the limit. Add more space from the subscription page before file uploads stop.',
+    80: 'Your storage usage reached 80% of the limit. Ask the sales team for more space from the subscription page.',
+    95: 'Your storage is almost full: usage reached 95% of the limit. Ask the sales team for more space from the subscription page before file uploads stop.',
 }
 
 
@@ -140,7 +141,7 @@ class LiwanNotifyStorageLimit(models.AbstractModel):
                 mail._liwan_send(
                     user, SUBJECT, ('التخزين', 'Storage'),
                     (Heading(TITLE_AR, TITLE_EN), Text(BODIES[percent], ENGLISH[percent])),
-                    ('زيادة المساحة', 'Add storage', UPGRADE_PATH),
+                    ('طلب مساحة أكبر', 'Ask for more space', REQUEST_PATH),
                 )
 
     @api.model

@@ -32,7 +32,7 @@ describe('setupTargetAccess', () => {
     expect(SETUP_STEP_KEYS).toEqual(['company', 'apps', 'capacity', 'access', 'team', 'channels', 'contacts'])
     expect(setupTargetAccess(admin, 'company')).toEqual({ kind: 'open', to: '/settings/company' })
     expect(setupTargetAccess(admin, 'apps')).toEqual({ kind: 'open', to: '/apps' })
-    expect(setupTargetAccess(admin, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'open', to: '/subscription/change' })
+    expect(setupTargetAccess(admin, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'open', to: '/subscription/requests/new?topic=users' })
     expect(setupTargetAccess(admin, 'access')).toEqual({ kind: 'open', to: '/settings/team/users' })
     expect(setupTargetAccess(admin, 'channels')).toEqual({ kind: 'open', to: '/settings/apps/inbox?tab=channels#channels' })
     expect(setupTargetAccess(admin, 'team')).toEqual({ kind: 'open', to: '/settings/team/users' })
@@ -40,7 +40,7 @@ describe('setupTargetAccess', () => {
   })
 
   it('gates capacity by commercial mode (R8) and root-company subscription.manage permission', () => {
-    // non_saas: never links to /subscription/change even for a billing admin.
+    // non_saas: never links to the request panel even for a billing admin.
     expect(setupTargetAccess(admin, 'capacity', { commercialEnabled: false })).toEqual({ kind: 'feature' })
     // SaaS without subscription.manage (only settings.company.manage + access.users.read -> subscription.read only).
     expect(setupTargetAccess({ ...admin, capabilities: ['settings.company.manage', 'access.users.read'] }, 'capacity', { commercialEnabled: true })).toEqual({ kind: 'permission' })

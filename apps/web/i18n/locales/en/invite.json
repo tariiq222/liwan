@@ -27,28 +27,7 @@
     "invalidTitle": "This invitation link is invalid, expired or already used",
     "invalidBody": "This link has expired or has already been used. If your account is already active, sign in below, or use \"Forgot password?\" to set a new password.",
     "alreadyActive": "Already activated your account?",
-    "forgotPassword": "Forgot password?",
-    "founderTitle": "Set your password",
-    "founderSubtitle": "Choose a strong password to activate your account and enter your workspace right away.",
-    "founderSubmit": "Activate account and enter",
-    "founderBrandHeadline": "Your workspace is ready — one last step to start",
-    "founderBrandLead": "Set a password for your account and we will enable your apps and take you straight to your dashboard.",
-    "memberBrandLead": "Set a password for your account to start working with your team in LiwanOS.",
-    "workspaceLabel": "Workspace",
-    "quickSetupSaved": "Quick setup details saved",
-    "quickSetupEditToggle": "Edit or add details",
-    "quickSetupAddToggle": "Add company details or invite your team (optional)",
-    "finalizing": {
-      "title": "Taking you into your workspace",
-      "subtitle": "Just a moment while we activate your trial and apps and open your dashboard.",
-      "progressLabel": "Account and trial activation progress",
-      "steps": {
-        "password": "Password saved",
-        "session": "Signed in automatically",
-        "trial": "Activating your trial and apps",
-        "dashboard": "Opening your dashboard"
-      }
-    }
+    "forgotPassword": "Forgot password?"
   },
   "accountLink": {
     "passwordLabel": "Password",

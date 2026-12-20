@@ -28,6 +28,8 @@ suite('subscription suspension reaches the tenant', () => {
     await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,$4)', [id, customer, tenant ? tenantId : null, state])
     return { id, customer, tenantId }
   }
+  /** What a payment leaves behind: dunning is over and the account is active again. */
+  const paid = (id: string) => pool.query("UPDATE subscriptions SET state='active',revision=revision+1 WHERE id=$1", [id])
   const row = async (id: string) => (await pool.query('SELECT state,manual_suspension,tenant_status_pushed,tenant_suspension_reason_pushed,tenant_status_failures,tenant_status_next_at,grace_ends_at,revision FROM subscriptions WHERE id=$1', [id])).rows[0]
   const call = (path: string, body: unknown, over: Record<string, unknown> = {}) => {
     const pathname = `/v1/commercial${path}`
@@ -58,7 +60,7 @@ suite('subscription suspension reaches the tenant', () => {
     try { await pool.query("UPDATE subscriptions SET tenant_status_pending_since=now()-interval '2 hours' WHERE id=$1", [s.id]) }
     finally { await pool.query('ALTER TABLE subscriptions ENABLE TRIGGER a_track_suspension_delivery') }
     expect(await alerts()).toMatchObject([{ detail: '0' }])
-    await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
+    await paid(s.id)
     expect(await alerts()).toHaveLength(0)
   })
 
@@ -77,15 +79,35 @@ suite('subscription suspension reaches the tenant', () => {
   })
 
   describe('vendor action', () => {
-    it.each(['active', 'past_due', 'trialing'])('suspends a %s subscription, audits it and marks it as ordered by the vendor', async state => {
+    it.each(['active', 'past_due', 'trialing', 'suspended', 'cancelled'])('stops a %s subscription beside its own state, audits it and marks it as ordered by the vendor', async state => {
       const s = await subscription(state)
+      const before = (await row(s.id)).revision
       await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
-      expect(await row(s.id)).toMatchObject({ state: 'suspended', manual_suspension: true, tenant_status_pushed: 'active' })
+      expect(await row(s.id)).toMatchObject({ state, manual_suspension: true, revision: before + 1 })
+      expect((await pool.query('SELECT left_service_at FROM subscriptions WHERE id=$1', [s.id])).rows[0].left_service_at).toBeInstanceOf(Date)
       expect((await pool.query("SELECT actor,reason,metadata FROM audit_events WHERE step='subscription.suspended' AND subject=$1", [s.id])).rows).toEqual([{ actor: '7', reason: 'vendor_decision', metadata: { operator_reason: reason } }])
-    })
-    it.each(['pending', 'suspended', 'cancelled'])('refuses to suspend a %s subscription', async state => {
-      const s = await subscription(state)
       await expect(suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })).rejects.toMatchObject({ status: 409, code: 'subscription_not_suspendable' })
+    })
+    it('refuses to suspend a subscription that never started', async () => {
+      const s = await subscription('pending')
+      await expect(suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })).rejects.toMatchObject({ status: 409, code: 'subscription_not_suspendable' })
+    })
+    it.each(['suspended', 'cancelled'])('is the only thing a resume lifts: a %s subscription has none', async state => {
+      const s = await subscription(state)
+      await expect(resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })).rejects.toMatchObject({ status: 409, code: 'subscription_not_suspended' })
+      expect((await row(s.id)).state).toBe(state)
+    })
+    it.each(['past_due', 'suspended', 'cancelled'])('returns the account to what it became meanwhile: %s', async state => {
+      const s = await subscription('active')
+      const runner = vi.fn(async () => ({}))
+      await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
+      await syncTenantStatus(pool, { runner })
+      await pool.query("UPDATE subscriptions SET state=$2,grace_ends_at=CASE WHEN $2='past_due' THEN '2026-10-01'::timestamptz END,revision=revision+1 WHERE id=$1", [s.id, state])
+      expect(await syncTenantStatus(pool, { runner })).toEqual({ pushed: [], failed: [] })
+      await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
+      expect(await row(s.id)).toMatchObject({ state, manual_suspension: false, grace_ends_at: state === 'past_due' ? new Date('2026-10-01T00:00:00+03:00') : null })
+      await syncTenantStatus(pool, { runner })
+      expect(runner).toHaveBeenLastCalledWith({ tenant_id: s.tenantId, ...(state === 'past_due' ? { status: 'active', suspension_reason: null } : { status: 'suspended', suspension_reason: 'non_payment' }) })
     })
     it('resumes to active when nothing is overdue, and refuses a subscription that is not suspended', async () => {
       const s = await subscription('active')
@@ -106,44 +128,13 @@ suite('subscription suspension reaches the tenant', () => {
       expect((await row(running.id)).state).toBe('trialing')
       expect((await row(ended.id)).state).toBe('trialing')
     })
-    it('resumes to past due with a fresh grace period while an invoice is overdue, so dunning does not stop it again at once', async () => {
-      const s = await subscription('active')
-      await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at,status)
-        VALUES($1,$2,$3,'renewal','SAR',2,100,15,115,'2026-10-01','2026-11-01',now() - interval '10 days','issued')`, [randomUUID(), s.customer, s.id])
-      await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
-      await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
-      const resumed = await row(s.id)
-      expect(resumed.state).toBe('past_due')
-      expect(new Date(resumed.grace_ends_at).getTime()).toBeGreaterThan(Date.now())
-    })
-    it('publishes a revisioned commercial-expiry update when resume grants a fresh grace period to an expired trial', async () => {
-      const s = await subscription('past_due')
-      const revision = randomUUID(), order = randomUUID()
-      const entitlement = { modules: ['liwan_core'], features: { 'users.limit': 3 }, digest: 'a'.repeat(64), compiler_version: 1 }
-      await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, s.id, { entitlement }, randomUUID()])
-      await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
-        VALUES($1,$2,$3,'new',$4,$5,'not_required','applied',$6,'fixture',0,'SAR',2)`, [order, s.customer, s.id, randomUUID(), revision, randomUUID()])
-      await pool.query("UPDATE subscriptions SET applied_revision_id=$2,trial_ends_at=now() - interval '30 days',commercial_expiry_revision=3,revision=revision+1 WHERE id=$1", [s.id, revision])
-      await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at,status)
-        VALUES($1,$2,$3,'renewal','SAR',2,100,15,115,'2026-10-01','2026-11-01',now() - interval '10 days','issued')`, [randomUUID(), s.customer, s.id])
-      await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
-      await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
-      const after = await row(s.id)
-      expect(after.state).toBe('past_due')
-      expect((await pool.query('SELECT commercial_expiry_revision FROM subscriptions WHERE id=$1', [s.id])).rows[0].commercial_expiry_revision).toBe(4)
-      const job = (await pool.query("SELECT payload FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'operation'='reconfigure'", [s.tenantId])).rows[0].payload
-      const graceDate = new Date(after.grace_ends_at)
-      graceDate.setUTCDate(graceDate.getUTCDate())
-      expect(job.authority).toMatchObject({ order_id: order, target_revision_id: revision, commercial_valid_until: graceDate.toISOString().slice(0, 10), commercial_valid_until_revision: 4,
-        branches: { apply: [], archive: [] } })
-    })
-    it('sends no expiry update for a paid subscription, which carries none in Odoo', async () => {
+    it('queues no delivery: the tenant only hears its status', async () => {
       const s = await subscription('active')
       await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
       await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
       expect((await pool.query('SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1', [s.tenantId])).rowCount).toBe(0)
     })
-    it('is not lifted by a paid renewal; only the vendor resumes it', async () => {
+    it('stays when a renewal is paid: the account is active again underneath and only the vendor lifts the stop', async () => {
       const s = await subscription('past_due')
       await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
       const order = randomUUID(), revision = randomUUID(), quote = randomUUID()
@@ -153,7 +144,7 @@ suite('subscription suspension reaches the tenant', () => {
       await pool.query("INSERT INTO renewals(id,subscription_id,order_id,period_start,period_end) VALUES($1,$2,$3,'2026-10-01','2026-11-01')", [randomUUID(), s.id, order])
       const client = await pool.connect()
       try { await onRenewalPaid(client, order) } finally { client.release() }
-      expect(await row(s.id)).toMatchObject({ state: 'suspended', manual_suspension: true })
+      expect(await row(s.id)).toMatchObject({ state: 'active', manual_suspension: true })
     })
   })
 
@@ -161,8 +152,8 @@ suite('subscription suspension reaches the tenant', () => {
     it('suspends and resumes through the vendor API and answers the subscription', async () => {
       const s = await subscription('active')
       const suspended = await call(`/subscriptions/${s.id}/suspend`, { reason })
-      expect(suspended).toMatchObject({ status: 200, data: { id: s.id, state: 'suspended' } })
-      expect(await call(`/subscriptions/${s.id}/resume`, { reason })).toMatchObject({ status: 200, data: { id: s.id, state: 'active' } })
+      expect(suspended).toMatchObject({ status: 200, data: { id: s.id, state: 'active', vendor_suspended: true } })
+      expect(await call(`/subscriptions/${s.id}/resume`, { reason })).toMatchObject({ status: 200, data: { id: s.id, state: 'active', vendor_suspended: false } })
     })
     it('needs the capability, a fresh step-up, a valid id and a reason of three characters or more', async () => {
       const s = await subscription('active')
@@ -231,11 +222,14 @@ suite('subscription suspension reaches the tenant', () => {
       const runner = vi.fn(async () => ({}))
       await syncTenantStatus(pool, { runner })
       expect(await row(s.id)).toMatchObject({ tenant_suspension_reason_pushed: 'non_payment' })
-      // A vendor cannot suspend a subscription that dunning already suspended.
-      await expect(suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })).rejects.toThrow('subscription_not_suspendable')
-      // Resume lifts a dunning suspension into a fresh grace period, so the tenant is active, with no reason, in Odoo.
+      // The vendor's lockout wins over the read-only of an unpaid account, and lifting it leaves the account unpaid.
+      await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
+      await syncTenantStatus(pool, { runner })
+      expect(runner).toHaveBeenLastCalledWith({ tenant_id: s.tenantId, status: 'suspended', suspension_reason: 'vendor' })
       await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
-      expect((await row(s.id)).state).not.toBe('suspended')
+      await syncTenantStatus(pool, { runner })
+      expect(runner).toHaveBeenLastCalledWith({ tenant_id: s.tenantId, status: 'suspended', suspension_reason: 'non_payment' })
+      await paid(s.id)
       await syncTenantStatus(pool, { runner })
       expect(runner).toHaveBeenLastCalledWith({ tenant_id: s.tenantId, status: 'active', suspension_reason: null })
       expect(await row(s.id)).toMatchObject({ tenant_status_pushed: 'active', tenant_suspension_reason_pushed: null })
@@ -252,6 +246,13 @@ suite('subscription suspension reaches the tenant', () => {
       await pool.query('UPDATE subscriptions SET tenant_status_next_at=now() - interval \'1 second\' WHERE id=$1', [s.id])
       expect(await syncTenantStatus(pool, { runner: async () => ({}) })).toEqual({ pushed: [s.id], failed: [] })
       expect(await row(s.id)).toMatchObject({ tenant_status_failures: 0, tenant_status_next_at: null })
+    })
+    it('pushes a cancelled subscription as read-only, the way an unpaid one is', async () => {
+      const s = await subscription('cancelled')
+      const runner = vi.fn(async () => ({}))
+      expect(await syncTenantStatus(pool, { runner })).toEqual({ pushed: [s.id], failed: [] })
+      expect(runner).toHaveBeenLastCalledWith({ tenant_id: s.tenantId, status: 'suspended', suspension_reason: 'non_payment' })
+      expect(await syncTenantStatus(pool, { runner })).toEqual({ pushed: [], failed: [] })
     })
     it('pushes the suspension dunning ordered, and treats past due as active', async () => {
       const s = await subscription('past_due'), late = await subscription('suspended')
@@ -357,8 +358,8 @@ suite('subscription suspension reaches the tenant', () => {
       const fast = vi.fn(async (input: { status: string }) => { calls.push(`fast:${input.status}`); running++; overlap ||= running > 1; running-- })
       const first = syncTenantStatus(pool, { runner: slow })
       await vi.waitFor(() => expect(slow).toHaveBeenCalled())
-      // The vendor resumes while the older push is still in flight; a second worker looks at the same tenant.
-      await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
+      // The customer pays while the older push is still in flight; a second worker looks at the same tenant.
+      await paid(s.id)
       expect(await syncTenantStatus(pool, { runner: fast })).toEqual({ pushed: [], failed: [] })
       expect(fast).not.toHaveBeenCalled()
       release()
@@ -375,9 +376,9 @@ suite('subscription suspension reaches the tenant', () => {
       const failing = vi.fn(async () => { throw new Error('script_failed') })
       expect(await syncTenantStatus(pool, { runner: failing })).toEqual({ pushed: [], failed: [s.id] })
       await pool.query('UPDATE subscriptions SET tenant_status_next_at=NULL WHERE id=$1', [s.id])
-      // Resumed between selection and the push: the effect gets the current state, not the selected one.
+      // Paid between selection and the push: the effect gets the current state, not the selected one.
       const runner = vi.fn(async (_input: { status: string }) => ({}))
-      const racing = syncTenantStatus(pool, { runner, busy: async () => { await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' }); return false } })
+      const racing = syncTenantStatus(pool, { runner, busy: async () => { await paid(s.id); return false } })
       expect(await racing).toEqual({ pushed: [], failed: [] })
       expect(runner).not.toHaveBeenCalled()
       // Nothing was left locked by the failed push or the skip.

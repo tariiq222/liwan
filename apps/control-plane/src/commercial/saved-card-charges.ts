@@ -3,19 +3,18 @@ import type { Pool, PoolClient } from 'pg'
 import { cardExpired, riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { deletionClockRunningSql } from './tenant-deletion-read.js'
-import { holdsFreeBaseLockSql } from './free-base.js'
 import { defaultPaymentMethod } from './payment-methods.js'
 import { openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable } from './payment-token.js'
 import { disableAutoRenew } from './auto-renew.js'
 import { enqueueBillingNotice, type SkipReason } from './billing-notices.js'
 import { DUPLICATE_REFUSAL_CODE, failSavedCardAttempt, refuseSavedCardAttempt } from './saved-card-failure.js'
-import { LIVE_ATTEMPT_STATUSES } from './form-payments.js'
+import { LIVE_ATTEMPT_STATUSES, lockCustomerOf } from './form-payments.js'
 import { lookup, paymentReturnUrls } from './payments.js'
 import { FORM_PAYMENT_HOLD_HOURS, SAVED_CARD_CHARGE_DAYS, SAVED_CARD_REDRIVE_MINUTES, chargeDueOn } from './notice-timings.js'
 import { MIN_CHARGE_MINOR, PaymentError, type ChargeTokenOutcome, type PaymentAdapter } from './payment-adapter.js'
 import type { ReturnOrigin } from './return-origin.js'
 import { invoiceUnderReviewSql } from './invoice-due.js'
-import { collectsFirstPeriodSql } from './trial-checkout.js'
+import { collectsFirstPeriodSql } from './first-period.js'
 
 type Row = Record<string, any>
 type Money = { minor: number; currency: string; exponent: number }
@@ -54,11 +53,11 @@ async function replacementHeld(client: PoolClient, order: Row): Promise<boolean>
 async function planCharge(client: PoolClient, input: { order_id: string; subscription_id: string; now: Date; adapter: PaymentAdapter; returnOrigin: ReturnOrigin }): Promise<Plan> {
   const { now, adapter } = input
   const today = riyadhDate(now)
+  await lockCustomerOf(client, input.subscription_id)
   const sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [input.subscription_id])).rows[0]
   if (!sub || !['active', 'past_due'].includes(sub.state) || sub.manual_suspension || !sub.applied_revision_id || sub.cancel_requested_at || sub.target_revision_id
     || !sub.auto_renew_enabled) return { kind: 'skip' }
-  const blocked = (await client.query(`SELECT ${holdsFreeBaseLockSql('s')} AS lock,${deletionClockRunningSql('s.customer_id')} AS deleting FROM subscriptions s WHERE s.id=$1`, [sub.id])).rows[0]
-  if (blocked.lock || blocked.deleting) return { kind: 'skip' }
+  if ((await client.query(`SELECT ${deletionClockRunningSql('$1')} AS deleting`, [sub.customer_id])).rows[0].deleting) return { kind: 'skip' }
   // An order being settled right now is not waited for (settlement takes the order before the subscription; waiting here would invert that): the next run tries again.
   const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE SKIP LOCKED', [input.order_id])).rows[0]
   const renewal = (await client.query('SELECT status,invoice_id FROM renewals WHERE order_id=$1', [input.order_id])).rows[0]

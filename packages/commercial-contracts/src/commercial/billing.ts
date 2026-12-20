@@ -116,7 +116,7 @@ export const releaseRefundHoldRequestSchema = z.strictObject({ reason: z.string(
 export const returnedRefundResolutionSchema = z.enum(['record', 'already_recorded'])
 export const recordReturnedRefundRequestSchema = z.strictObject({ reason: z.string().trim().min(3).max(1000), resolution: returnedRefundResolutionSchema })
 
-/** What the subscription does after the vendor voids an unpaid renewal invoice: `end` drops it to the free base at once, `rebill` leaves it to the next renewal run, which issues a new invoice for the same period. */
+/** What the subscription does after the vendor voids an unpaid renewal invoice: `end` ends it at once (read-only, with everything it owes voided), `rebill` leaves it to the next renewal run, which issues a new invoice for the same period. */
 export const voidRenewalOutcomeSchema = z.enum(['end', 'rebill'])
 /** Vendor-only: void one unpaid renewal invoice. No credit note is made: no money was received. */
 export const voidRenewalInvoiceRequestSchema = z.strictObject({
@@ -132,7 +132,7 @@ export const invoiceExportSchema = z.strictObject({
   row_count: z.number().int().min(0).max(INVOICE_EXPORT_MAX_ROWS),
 })
 /** Why a renewal invoice that could be voided cannot be voided now; the vendor invoice view carries it as `void_block` and the void route answers it as a 409. */
-export const voidBlockSchema = z.enum(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'lock_pending', 'tenant_retiring'])
+export const voidBlockSchema = z.enum(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'tenant_retiring'])
 
 /** A customer's "I made the transfer" for one issued invoice: the day it says it paid, an optional sender name or bank reference, and when it was first said. */
 export const bankTransferClaimSchema = z.strictObject({

@@ -115,7 +115,7 @@ describe('void renewal invoice', () => {
       expect(voidRenewalInvoiceRequestSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
   })
   it('names the reasons an invoice cannot be voided now', () => {
-    expect(voidBlockSchema.options).toEqual(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'lock_pending', 'tenant_retiring'])
+    expect(voidBlockSchema.options).toEqual(['payment_reconciliation_required', 'transfer_claimed', 'renewal_in_progress', 'tenant_retiring'])
   })
 })
 

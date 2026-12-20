@@ -5,12 +5,12 @@ import { CommercialError, computeQuote, DERIVED_LIMIT_KEYS } from '@liwan/commer
 import { transaction } from '../db.js'
 import { digestOf, CommercialHttpError } from './lifecycle.js'
 import { latestPublishedRelease } from './catalog-releases.js'
-import { loadQuoteSources, pricingOf } from './quote-sources.js'
+import { compilePurchasedEntitlement, currentPeriodOn, currentPeriodSql, loadQuoteSources, pricingOf, purchasedQuantities } from './quote-sources.js'
 import { policyWire } from './policies.js'
-import { compilePurchasedEntitlement, holdsFreeBaseLockSql, purchasedQuantities } from './free-base.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 import { enqueueOutbox } from './outbox.js'
+import { lockCustomerOf } from './form-payments.js'
 
 type CompileSources = {
   release: CatalogRelease; plan: PlanRevision; bundles: BundleRevision[]; terms: CustomerTermsRevision | null
@@ -162,8 +162,8 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
       FROM subscriptions s JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
       WHERE s.tenant_id IS NOT NULL AND s.applied_revision_id IS NOT NULL
         AND s.target_revision_id IS NULL AND NOT s.manual_suspension AND s.cancel_requested_at IS NULL
-        AND s.state IN ('active','past_due') AND (sr.snapshot->>'period_end')::date >= $1::date
-        AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
+        AND s.state IN ('active','past_due') AND (SELECT period_end FROM ${currentPeriodSql('s.id', 'sr.snapshot')} period) >= $1::date
+        AND NOT ${tenantRetiringSql('s.customer_id')}
         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND NOT o.cancelled AND o.fulfillment_state<>'applied')
       ORDER BY s.id`, [riyadhDate(now)])).rows
   } catch (error) {
@@ -174,6 +174,7 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
   for (const candidate of candidates) {
     try {
       const done = await transaction(pool, async client => {
+        await lockCustomerOf(client, candidate.id)
         const sub = (await client.query('SELECT * FROM subscriptions WHERE id=$1 FOR UPDATE', [candidate.id])).rows[0]
         if (!sub?.applied_revision_id || sub.target_revision_id || sub.manual_suspension || sub.cancel_requested_at
           || !['active', 'past_due'].includes(sub.state)) return false
@@ -188,30 +189,30 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
         sources.policy = policyWire(policy)
         const pricing = await pricingOf(client, snapshot)
         const { extra_branches: extraBranches, ...quantities } = purchasedQuantities(sources.plan, snapshot, pricing)
-        // A normal entitlement stores the plan ceiling, not the purchased count. Overwriting it (null → 0) is not a catalog change.
-        const entitlement = await recompiledEntitlementOn(client, sources, quantities, snapshot.trial_end ? extraBranches : undefined, snapshot.entitlement, subject, { onIncompatible: 'throw' })
+        // The entitlement delivers the purchased places as the branch limit, never the plan ceiling, so a recompile keeps that number.
+        const entitlement = await recompiledEntitlementOn(client, sources, quantities, extraBranches, snapshot.entitlement, subject, { onIncompatible: 'throw' })
         // A compiler-version or release-id change alone is not a delivery: it would open a zero-due order and block cancel and renewal.
         if (!entitlementFeaturesChanged(snapshot.entitlement.features, entitlement.features)) return false
         // A lowered or removed limit below current use is refused here, naming the count, instead of a delivery that would block the tenant.
         await assertDowngradeFitsUsage(client, { tenant_id: sub.tenant_id, subscription_id: sub.id,
           previous: snapshot.entitlement.features ?? {}, target: entitlement.features, now,
           ownedKeys: ownedEntitlementKeys(sources.release, sources.bundles, snapshot.entitlement.features ?? {}) })
-        const today = riyadhDate(now)
+        const today = riyadhDate(now), period = await currentPeriodOn(client, sub, snapshot)
         const quote = computeQuote({ ...sources, kind: 'change', cadence: snapshot.cadence,
           requested_extra_branches: extraBranches, requested_users: quantities.users, requested_storage_mb: quantities.storage_mb,
-          current: pricing, effective_date: today, period: { start: snapshot.period_start, end: snapshot.period_end },
+          current: pricing, effective_date: today, period,
           ids: { id: randomUUID(), customer_id: sub.customer_id, subscription_id: sub.id, expected_subscription_revision: sub.revision },
           expires_at: new Date(now.getTime() + 30 * 60_000).toISOString(), entitlement_digest: entitlement.digest })
         // A push buys nothing: a nonzero due would mean the recompile changed what is paid, which it must not.
         if (quote.due_now.minor !== 0) throw new Error('catalog_push_due_not_zero')
         await client.query('INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,$5)',
           [quote.id, sub.customer_id, JSON.stringify(quote), quote.digest, quote.expires_at])
-        // The revision keeps every pinned fact of the applied one and moves only the entitlement: the archives the
+        // The revision keeps every pinned fact of the applied one and moves only the entitlement, under the period that runs now: the archives the
         // applied revision carried are already applied, so they are not repeated.
         const { branch_archive_ids: _archive, branch_restore_ids: _restore, ...applied } = snapshot
         const revisionId = randomUUID(), orderId = randomUUID()
         await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)',
-          [revisionId, sub.id, sub.revision + 1, JSON.stringify({ ...applied, entitlement, quote_id: quote.id }), quote.id])
+          [revisionId, sub.id, sub.revision + 1, JSON.stringify({ ...applied, period_start: period.start, period_end: period.end, entitlement, quote_id: quote.id }), quote.id])
         // The revision guard refuses a revision-only write. Occupy sub.revision+1, then clear the target in the same
         // transaction so a catalog follow is not a customer change in flight. The committed row has a null target.
         await client.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [sub.id, revisionId])

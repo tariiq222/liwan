@@ -188,8 +188,7 @@
             "payment_method": null
           },
           "trial_ends_at": null,
-          "grace_ends_at": null,
-          "on_free_base": false
+          "grace_ends_at": null
         }
       },
       {
@@ -271,8 +270,7 @@
             "payment_method": null
           },
           "trial_ends_at": null,
-          "grace_ends_at": null,
-          "on_free_base": false
+          "grace_ends_at": null
         }
       },
       {
@@ -1764,8 +1762,7 @@
         "payment_method": null
       },
       "trial_ends_at": null,
-      "grace_ends_at": null,
-      "on_free_base": false
+      "grace_ends_at": null
     },
     "sub-beta": {
       "id": "sub-beta",
@@ -1841,8 +1838,7 @@
         "payment_method": null
       },
       "trial_ends_at": null,
-      "grace_ends_at": null,
-      "on_free_base": false
+      "grace_ends_at": null
     }
   },
   "subscriptionParts": {
@@ -1879,6 +1875,8 @@
       "hq": 1,
       "free_extra_used": 1,
       "free_extra_allowed": 1,
+    "places": 1,
+    "places_used": 1,
       "paid": 0,
       "limit": 5
     },
@@ -1910,6 +1908,8 @@
       "hq": 1,
       "free_extra_used": 0,
       "free_extra_allowed": 1,
+    "places": 1,
+    "places_used": 0,
       "paid": 0,
       "limit": 5
     },
