@@ -20,6 +20,7 @@ suite('unified vendor client list on PostgreSQL', () => {
     }
   }
   const call = (_method: 'GET', path: string) => clients()(path)
+  const asDealMaker = clients([...ALL, 'vendor.subscriptions.manage'])
   const tag = `cl${randomUUID().slice(0, 8)}`
   const ids = { activeCustomer: randomUUID(), activeTenant: randomUUID(), bareCustomer: randomUUID(), setupCustomer: randomUUID(), lonelyTenant: randomUUID(), pendingCustomer: randomUUID() }
   async function tenant(id: string, name: string, mode = 'saas') {
@@ -47,15 +48,20 @@ suite('unified vendor client list on PostgreSQL', () => {
   const find = (items: any[], name: string) => items.find(item => item.name === `${tag} ${name}`)
 
   it('lists customers with their workspace and workspaces without a customer', async () => {
-    const r = await call('GET', `/clients?q=${tag}`)
+    const r = await asDealMaker(`/clients?q=${tag}`)
     expect(r.status).toBe(200)
     expect(r.body.total).toBe(5)
-    expect(find(r.body.items, 'active customer')).toEqual({
+    expect(find(r.body.items, 'active customer')).toMatchObject({
       customer_id: ids.activeCustomer, tenant_id: ids.activeTenant, name: `${tag} active customer`, subscription_state: 'active',
-      renewal_at: '2026-12-01', setup_required: false, tenant_status: 'registered', commercial_mode: 'saas', hosting_model: 'dedicated_managed',
+      renewal_at: '2026-12-01', setup_required: false, tenant_status: 'registered',
+      apps: [], users: 3, storage_mb: 10240, turn: { stage: 'active', turn: 'system', next: 'none', mine: false },
     })
-    expect(find(r.body.items, 'lonely workspace')).toMatchObject({ customer_id: null, tenant_id: ids.lonelyTenant, subscription_state: null, setup_required: false, commercial_mode: 'non_saas' })
-    expect(find(r.body.items, 'bare customer')).toMatchObject({ customer_id: ids.bareCustomer, tenant_id: null, subscription_state: null, tenant_status: null, commercial_mode: null })
+    // The board's capacity and turn columns exist only for a customer with a deal.
+    expect(find(r.body.items, 'bare customer')).toMatchObject({ apps: [], users: null, storage_mb: null, turn: null })
+    // A reader of no deals gets the customer, its status and the capacity in force, and no workflow.
+    expect(find((await call('GET', `/clients?q=${tag}`)).body.items, 'active customer')).toMatchObject({ subscription_state: 'active', users: 3, turn: null })
+    expect(find(r.body.items, 'lonely workspace')).toMatchObject({ customer_id: null, tenant_id: ids.lonelyTenant, subscription_state: null, setup_required: false })
+    expect(find(r.body.items, 'bare customer')).toMatchObject({ customer_id: ids.bareCustomer, tenant_id: null, subscription_state: null, tenant_status: null })
     expect(find(r.body.items, 'pending customer')).toMatchObject({ subscription_state: 'awaiting_payment' })
     expect(find(r.body.items, 'setup customer')).toMatchObject({ setup_required: true })
     expect(r.body.items.some((item: any) => item.name === `${tag} active workspace`)).toBe(false)
@@ -96,11 +102,11 @@ suite('unified vendor client list on PostgreSQL', () => {
     const again = await call('GET', '/clients')
     expect(again.body.items).toEqual(all.body.items)
     const beyond = await call('GET', '/clients?page=9999')
-    expect(beyond.body).toEqual({ items: [], total: all.body.total })
+    expect(beyond.body).toMatchObject({ items: [], total: all.body.total })
   })
 
   it('treats the search text as data and rejects bad input', async () => {
-    expect((await call('GET', `/clients?q=${encodeURIComponent("x'; DROP TABLE customers; --")}`)).body).toEqual({ items: [], total: 0 })
+    expect((await call('GET', `/clients?q=${encodeURIComponent("x'; DROP TABLE customers; --")}`)).body).toMatchObject({ items: [], total: 0 })
     expect((await pool.query('SELECT count(*)::int AS n FROM customers')).rows[0].n).toBeGreaterThan(0)
     expect((await call('GET', '/clients?state=bogus')).status).toBe(422)
     expect((await call('GET', '/clients?page=0')).status).toBe(422)

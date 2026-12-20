@@ -1465,14 +1465,18 @@
         "inactive": "متوقف",
         "setup_required": "يتطلب إعدادًا",
         "no_workspace": "بلا مساحة عمل",
-        "no_commercial": "بلا سجل تجاري"
+        "no_commercial": "بلا سجل تجاري",
+        "trial": "تجربة",
+        "past_due": "متأخر"
       },
       "display": {
         "awaiting_payment": "بانتظار الدفع",
         "activating": "جارٍ التفعيل",
         "active": "مفعّل",
         "failed": "تعذر التنفيذ",
-        "inactive": "متوقف"
+        "inactive": "متوقف",
+        "trial": "تجربة",
+        "past_due": "متأخر"
       },
       "payment": {
         "not_required": "لا دفع مطلوب",
@@ -1820,8 +1824,6 @@
         }
       },
       "new": "عميل جديد",
-      "workspace": "مساحة العمل",
-      "modeHosting": "النمط والاستضافة",
       "noWorkspace": "لا مساحة عمل",
       "workspaceUnknown": "غير معروفة",
       "noCommercial": "بلا سجل تجاري",
@@ -1906,7 +1908,68 @@
         "used": "منها فاتورة عن فترة استخدمها العميل ({period})؛ مبلغها {amount}، وإلغاؤها يُسقط المبلغ المستحق على العميل",
         "reason": "السبب (من 3 إلى 1000 حرف)",
         "confirm": "إنهاء الاشتراك"
-      }
+      },
+      "col": {
+        "turn": "الدور",
+        "apps": "التطبيقات",
+        "agreed": "المبلغ المتفق عليه",
+        "next": "التجديد أو نهاية التجربة",
+        "due": "المستحق",
+        "capacity": "السعة"
+      },
+      "trialEnds": "تنتهي التجربة",
+      "renews": "التجديد",
+      "appsCount": "لا تطبيقات | تطبيق واحد | تطبيقان | {count} تطبيقات | {count} تطبيقًا | {count} تطبيق",
+      "turnFilter": "الدور على",
+      "turnFilters": {
+        "all": "الكل",
+        "me": "دوري أنا",
+        "owner": "المالك",
+        "seller": "البائع",
+        "finance": "المالية",
+        "customer": "العميل",
+        "owing": "عليهم دفع",
+        "system": "النظام"
+      },
+      "endsFilter": "ينتهي خلال",
+      "endsFilters": {
+        "all": "أي وقت",
+        "within": "خلال {duration}"
+      },
+      "sellerFilter": "البائع",
+      "allSellers": "كل البائعين",
+      "appFilter": "التطبيق",
+      "allApps": "كل التطبيقات",
+      "turn": {
+        "you": "دورك",
+        "seller": "الدور على البائع",
+        "sellerNamed": "الدور على البائع {name}",
+        "owner": "الدور على المالك",
+        "customer": "الدور على العميل",
+        "finance": "الدور على المالية",
+        "since": "منذ {duration}",
+        "stage": {
+          "draft": "مسودة",
+          "awaiting_approval": "بانتظار موافقة المالك",
+          "issued": "صادرة",
+          "scheduled": "مجدولة عند التجديد",
+          "active": "سارية",
+          "superseded": "حلّ محلها اتفاق آخر",
+          "withdrawn": "مسحوبة",
+          "ended": "منتهية"
+        }
+      },
+      "figures": {
+        "label": "أرقام العملاء",
+        "waiting": "بانتظاري",
+        "owing": "عليهم دفع",
+        "trials": "تجارب تنتهي قريبًا",
+        "renewals": "تجديدات قريبة",
+        "within": "خلال {duration}"
+      },
+      "usersCount": "لا مستخدمين | مستخدم واحد | مستخدمان | {count} مستخدمين | {count} مستخدمًا | {count} مستخدم",
+      "count": "لا عملاء | عميل واحد | عميلان | {count} عملاء | {count} عميلًا | {count} عميل",
+      "activeCount": "لا نشطين منهم | منهم نشط واحد | منهم نشطان | منهم {count} نشطون | منهم {count} نشطًا | منهم {count} نشط"
     },
     "aiBillingSettings": {
       "title": "إعدادات فوترة الذكاء الاصطناعي",

@@ -22,7 +22,7 @@ const BY_ITSELF: Record<string, string> = {
 const DATED = new Set(['pay', 'payAgain', 'payTrial', 'fitUsage', 'trial', 'startsAtRenewal', 'usageUnknown', 'triedAgain', 'renews', 'trialFree', 'ending'])
 
 /** The sentence of a flow: a person's step or something that comes by itself. Null when there is nothing to add to the stage, or the reason is one this console does not know. */
-export function flowSentence(flow: AgreementFlow): { key: string; step: boolean } | null {
+export function flowSentence(flow: Pick<AgreementFlow, 'next' | 'reason' | 'on'>): { key: string; step: boolean } | null {
   const named = flow.reason ? `${flow.next}:${flow.reason}` : flow.next
   const key = STEPS[named] ?? BY_ITSELF[named]
   return !key || (DATED.has(key) && !flow.on) ? null : { key, step: named in STEPS }

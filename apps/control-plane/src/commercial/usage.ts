@@ -18,7 +18,7 @@ function closed(gates: string[], features: Features): boolean {
   return gates.length > 0 && gates.every(gate => features[gate] === false)
 }
 
-type Sample = { observed_at: Date; metrics: Record<string, number | null> | null; freshness: string; limit_gates: Record<string, string[]> | null }
+export type Sample = { observed_at: Date; metrics: Record<string, number | null> | null; freshness: string; limit_gates: Record<string, string[]> | null }
 type FitInput = { tenant_id: string | null; subscription_id: string; previous: Features; target: Features; now?: Date; branchArchiveIds?: string[]; ownedKeys?: readonly string[]; keepBranchLimit?: boolean }
 /** Whether use fits a target: it does, it is above the first limit named, or the sample cannot tell for `key`. */
 export type UsageFit = { fit: 'within' } | { fit: 'above'; key: string; used: number; agreed: number; observed_at: Date } | { fit: 'unknown'; key: string }
@@ -36,7 +36,7 @@ const latestSample = async (client: Pick<PoolClient, 'query'>, tenantId: string 
  * The branch limit is the exception, as in Python: it is ALWAYS checked against the active plus pending extra
  * branches (never skipped by gates, lowered or not) and needs no usage sample; only `keepBranchLimit` leaves an unchanged limit alone.
  * `usable` says whether the sample may be trusted for the purpose. */
-async function usageFit(client: Pick<PoolClient, 'query'>, input: FitInput, sample: Sample | undefined, usable: boolean): Promise<UsageFit> {
+async function usageFit(client: Pick<PoolClient, 'query'>, input: FitInput, sample: Sample | undefined, usable: boolean, extraBranches?: number): Promise<UsageFit> {
   const stored: Record<string, string[]> = sample?.limit_gates ?? {}
   const inScope = (key: string) => !input.ownedKeys || input.ownedKeys.includes(key)
   // A dropped numeric key is the same lowering as an explicit zero: the release no longer grants any of it.
@@ -62,7 +62,7 @@ async function usageFit(client: Pick<PoolClient, 'query'>, input: FitInput, samp
   const previousBranchLimit = input.previous[BRANCH_LIMIT]
   const untouched = input.keepBranchLimit === true && typeof previousBranchLimit === 'number' && branchLimit === previousBranchLimit
   if (typeof branchLimit === 'number' && !untouched) {
-    const count = (await client.query(`SELECT count(*)::int AS n FROM commercial_branches
+    const count = extraBranches ?? (await client.query(`SELECT count(*)::int AS n FROM commercial_branches
       WHERE subscription_id=$1 AND kind='extra' AND state IN ('active','pending') AND NOT read_only AND NOT (id=ANY($2::uuid[]))`,
     [input.subscription_id, input.branchArchiveIds ?? []])).rows[0].n
     if (count > branchLimit) return { fit: 'above', key: BRANCH_LIMIT, used: count, agreed: branchLimit, observed_at: input.now ?? new Date() }
@@ -86,10 +86,27 @@ export async function assertDowngradeFitsUsage(client: Pick<PoolClient, 'query'>
   if (result.fit === 'above') throw new CommercialHttpError('downgrade_below_usage', 422, result.key, { used: String(result.used) })
 }
 
-/** The same rule asked ahead of time, for a warning only: it locks nothing and decides nothing. */
-export async function previewUsageFit(client: Pick<PoolClient, 'query'>, input: FitInput & { now: Date }): Promise<UsageFit> {
-  const sample = await latestSample(client, input.tenant_id)
-  return usageFit(client, input, sample, !!sample && sample.freshness !== 'unavailable' && ageOf(sample, input.now) <= USAGE_PREVIEW_HOURS * 3_600_000)
+/** The latest sample of each of these tenants, in one read. A tenant with none is absent. */
+export async function latestSamples(client: Pick<PoolClient, 'query'>, tenantIds: string[]): Promise<Map<string, Sample>> {
+  const { rows } = await client.query(`SELECT DISTINCT ON (tenant_id) tenant_id,observed_at,metrics,freshness,limit_gates FROM usage_snapshots WHERE tenant_id=ANY($1::uuid[])
+    ORDER BY tenant_id,observed_at DESC,id DESC`, [tenantIds])
+  return new Map(rows.map(({ tenant_id, ...sample }) => [tenant_id, sample as Sample]))
+}
+
+/** The live extra branches of each of these subscriptions, in one read, as the rule counts them for a preview. A subscription with none is absent. */
+export async function extraBranchCounts(client: Pick<PoolClient, 'query'>, subscriptionIds: string[]): Promise<Map<string, number>> {
+  const { rows } = await client.query(`SELECT subscription_id,count(*)::int AS n FROM commercial_branches
+    WHERE subscription_id=ANY($1::uuid[]) AND kind='extra' AND state IN ('active','pending') AND NOT read_only GROUP BY subscription_id`, [subscriptionIds])
+  return new Map(rows.map(row => [row.subscription_id, row.n]))
+}
+
+/** What a preview of many subscriptions reads once for all of them: their latest samples and their extra branches. */
+export type PreviewReads = { samples: ReadonlyMap<string, Sample>; branches: ReadonlyMap<string, number> }
+
+/** The same rule asked ahead of time, for a warning only: it locks nothing and decides nothing. `reads`, when given, are what the tenants and subscriptions asked about already have read. */
+export async function previewUsageFit(client: Pick<PoolClient, 'query'>, input: FitInput & { now: Date }, reads?: PreviewReads): Promise<UsageFit> {
+  const sample = reads ? (input.tenant_id === null ? undefined : reads.samples.get(input.tenant_id)) : await latestSample(client, input.tenant_id)
+  return usageFit(client, input, sample, !!sample && sample.freshness !== 'unavailable' && ageOf(sample, input.now) <= USAGE_PREVIEW_HOURS * 3_600_000, reads ? reads.branches.get(input.subscription_id) ?? 0 : undefined)
 }
 
 const UNITS: Record<string, UsageMetric['unit']> = {

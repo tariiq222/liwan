@@ -313,6 +313,7 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/vendor-admin/app/components/vendor/AuditSubject.vue` | موضوع حدث التدقيق: نوع السجل واسمه المحلول من الخادم مع رابط إلى صفحته عند وجودها | `NuxtLink` |
 | `apps/vendor-admin/app/components/vendor/CatalogDiffChips.vue` | وسم مضغوط لتغييرات إصدار التطبيقات: شريحة لكل عائلة تغيّرت، و«أول استيراد» عند غياب إصدار أقدم | `UBadge` |
 | `apps/vendor-admin/app/components/vendor/CatalogDiffDetail.vue` | تفاصيل الفرق بين إصدارَي تطبيقات، كاملًا أو مقصورًا على تطبيق واحد: المضاف والمحذوف وتغيّر حدود العرض | `UBadge` |
+| `apps/vendor-admin/app/components/vendor/ClientTurn.vue` | دور الصفقة في صف لوحة العملاء: دور من، ولأي خطوة، ومنذ متى، كما يقوله `flow` من الخادم | |
 | `apps/vendor-admin/app/components/vendor/CustomerGlance.vue` | ملخص العميل في لمحة: التجديد وآخر فاتورة والمساحة وما يحتاج متابعة مع رابط لتبويبه | `SharedMetricTile`, `SharedStatusBadge`, `UButton`, `UIcon` |
 | `apps/vendor-admin/app/components/vendor/DeletionRunPanel.vue` | تنفيذ حذف مساحة العميل للقراءة فقط: حالة المنفّذ، التواريخ، الخطة المجمّدة، الفحوص المسبقة وسجل الخطوات مع المتعثر منها | `SharedPropertiesPanel`, `SharedPropertyRow`, `SharedStatusBadge`, `UAlert` |
 | `apps/vendor-admin/app/components/vendor/EntitlementSummary.vue` | ملخص الاستحقاقات: التطبيقات والميزات المختارة والحدود | `UBadge` |

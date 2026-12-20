@@ -1,27 +1,45 @@
 import type { PoolClient } from 'pg'
 import { appliedAgreement, scheduledAgreement, type AgreementRecord } from './agreement-records.js'
-import { compileLatest } from './agreement-target.js'
+import { compileTerms } from './agreement-target.js'
+import { latestPublishedRelease } from './catalog-releases.js'
 import type { Money } from './billing-notices.js'
 import { CommercialHttpError } from './http-error.js'
 import { nextRenewalTotal } from './renewal-charge.js'
-import { previewUsageFit, type UsageFit } from './usage.js'
+import { extraBranchCounts, latestSamples, previewUsageFit, type UsageFit } from './usage.js'
 
 /** What is known ahead of the renewal day about the agreement that waits for it. The renewal day itself decides with a fresh sample (`startScheduled`). */
 
 type Q = Pick<PoolClient, 'query'>
 export type AboveUsage = Extract<UsageFit, { fit: 'above' }>
 
-/** Whether the customer's use fits the agreement that waits, by the latest sample. One that can no longer be compiled is unknown here: the renewal run reports why. */
-export async function scheduledFit(client: Q, agreement: AgreementRecord, now: Date): Promise<UsageFit> {
-  const { rows: [running] } = await client.query(`SELECT s.id,s.tenant_id,r.snapshot#>'{entitlement,features}' AS features FROM subscriptions s
-    JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.customer_id=$1`, [agreement.customer_id])
-  try {
-    const { features } = await compileLatest(client, agreement.terms)
-    return await previewUsageFit(client, { tenant_id: running.tenant_id, subscription_id: running.id, previous: running.features, target: features, now })
-  } catch (error) {
-    if (!(error instanceof CommercialHttpError)) throw error
-    return { fit: 'unknown', key: error.field ?? error.code }
+/**
+ * Whether the customer's use fits each agreement that waits, by the latest sample. One that can no longer be compiled is unknown here: the renewal run reports why.
+ * The release, the running subscriptions, their usage samples and their extra branches are read once for all of them, so a list of any length asks the same few questions.
+ */
+export async function scheduledFits(client: Q, agreements: AgreementRecord[], now: Date): Promise<Map<string, UsageFit>> {
+  const fits = new Map<string, UsageFit>()
+  if (!agreements.length) return fits
+  const { rows } = await client.query(`SELECT s.customer_id,s.id,s.tenant_id,r.snapshot#>'{entitlement,features}' AS features FROM subscriptions s
+    JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.customer_id=ANY($1::uuid[])`, [agreements.map(a => a.customer_id)])
+  const running = new Map(rows.map(row => [row.customer_id, row]))
+  const reads = { samples: await latestSamples(client, rows.flatMap(row => (row.tenant_id ? [row.tenant_id] : []))), branches: await extraBranchCounts(client, rows.map(row => row.id)) }
+  const release = await latestPublishedRelease(client)
+  for (const agreement of agreements) {
+    const own = running.get(agreement.customer_id)
+    try {
+      if (!release) throw new CommercialHttpError('release_missing', 422, 'catalog_release_id')
+      const { features } = compileTerms(release, agreement.terms)
+      fits.set(agreement.id, await previewUsageFit(client, { tenant_id: own.tenant_id, subscription_id: own.id, previous: own.features, target: features, now }, reads))
+    } catch (error) {
+      if (!(error instanceof CommercialHttpError)) throw error
+      fits.set(agreement.id, { fit: 'unknown', key: error.field ?? error.code })
+    }
   }
+  return fits
+}
+
+export async function scheduledFit(client: Q, agreement: AgreementRecord, now: Date): Promise<UsageFit> {
+  return (await scheduledFits(client, [agreement], now)).get(agreement.id)!
 }
 
 /** What the next renewal asks for. `waiting` is whether an agreement waits for that day; `above` is the limit that would keep it from starting. */

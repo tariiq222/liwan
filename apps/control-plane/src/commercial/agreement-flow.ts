@@ -8,9 +8,10 @@ import type { PriceBook } from './guide-prices.js'
 import { invoiceDueSql, invoiceUnderReviewSql, transferRejectedSql } from './invoice-due.js'
 import { RENEWAL_NOTICE_DAYS } from './notice-timings.js'
 import { DOWNGRADE_REFUSED, USAGE_UNAVAILABLE } from './scheduled-agreement.js'
-import { scheduledFit, type AboveUsage } from './scheduled-fit.js'
+import { scheduledFits, type AboveUsage } from './scheduled-fit.js'
 import { deletionClockRunningSql, tenantRetiringSql } from './tenant-deletion-read.js'
 import { topupOrderSql } from './topup-order.js'
+import type { UsageFit } from './usage.js'
 
 /** Where each deal stands, worked out here alone: the console and the tenant render the answer. */
 
@@ -106,9 +107,9 @@ function orderTurn(record: AgreementRecord, facts: Facts): Turn {
   return facts.stalled ? { turn: 'seller', next: 'repair_delivery', reason: 'delivery_stalled', since: paid, ...asked } : { turn: 'system', next: 'deliver', reason: null, since: paid, ...asked }
 }
 
-async function scheduledTurn(db: Q, record: AgreementRecord, facts: Facts, now: Date): Promise<Turn> {
+function scheduledTurn(record: AgreementRecord, facts: Facts, fit: UsageFit): Turn {
   const { deferred_at, refusal, limit_key, limit_used, limit_agreed } = facts
-  const fit = await scheduledFit(db, record, now), since = deferred_at ?? record.issued_at!, reason = deferred_at ? 'deferred' : null
+  const since = deferred_at ?? record.issued_at!, reason = deferred_at ? 'deferred' : null
   if (fit.fit === 'above') return { turn: 'customer', next: 'fit_usage', reason: reason ?? 'above_usage', since, limit: limitOf(fit) }
   // The workspace refused it for something that is not the customer's use, so waiting does not help.
   if (deferred_at && refusal !== DOWNGRADE_REFUSED && refusal !== USAGE_UNAVAILABLE) return { turn: 'seller', next: 'withdraw', reason: 'deferred', since }
@@ -123,7 +124,8 @@ function activeTurn({ terms, issued_at }: AgreementRecord, facts: Facts): Turn {
   return { turn: 'system', next: terms.recurring_minor + terms.setup_fee_minor > 0 ? 'first_invoice' : 'none', reason: 'trial', since }
 }
 
-async function flowOf(db: Q, record: AgreementRecord, facts: Facts, book: PriceBook, now: Date): Promise<AgreementFlow> {
+/** `fits` holds the usage fit of each issued agreement that waits for its renewal day, read for all of them at once. */
+function flowOf(record: AgreementRecord, facts: Facts, book: PriceBook, fits: Map<string, UsageFit>): AgreementFlow {
   const { status, terms } = record
   const answer = (stage: AgreementFlow['stage'], { since, limit = null, returned = null, on = null, amount = null, order_id = null, invoice_id = null, ...turn }: Turn): AgreementFlow =>
     ({ stage, ...turn, since: since.toISOString(), on, amount, order_id, invoice_id, limit, returned })
@@ -139,16 +141,15 @@ async function flowOf(db: Q, record: AgreementRecord, facts: Facts, book: PriceB
   if (first) return answer(stage, first)
   const on = status === 'active' && facts.trial_ends_at ? riyadhDate(facts.trial_ends_at) : facts.renews_on
   if (status === 'issued' && (record.order || !scheduled)) return answer(stage, { on: scheduled ? on : null, ...orderTurn(record, facts) })
-  return answer(stage, ending ?? { on, ...(scheduled ? await scheduledTurn(db, record, facts, now) : activeTurn(record, facts)) })
+  return answer(stage, ending ?? { on, ...(scheduled ? scheduledTurn(record, facts, fits.get(record.id)!) : activeTurn(record, facts)) })
 }
 
 /** The flow of each agreement, in the order given. */
 export async function agreementFlows(db: Q, records: AgreementRecord[], book: PriceBook, now: Date): Promise<AgreementFlow[]> {
   if (!records.length) return []
   const facts = new Map((await db.query(FACTS_SQL, [records.map(r => r.id), records.map(r => r.order?.id ?? null), STALLED_HOURS])).rows.map(row => [row.id, row as Facts]))
-  const flows: AgreementFlow[] = []
-  for (const record of records) flows.push(await flowOf(db, record, facts.get(record.id)!, book, now))
-  return flows
+  const fits = await scheduledFits(db, records.filter(record => record.status === 'issued' && record.terms.starts === 'renewal' && !record.order), now)
+  return records.map(record => flowOf(record, facts.get(record.id)!, book, fits))
 }
 
 /** What the tenant is told of the same turn: what it has to do, or that it waits. Nothing of who holds the deal on the vendor's side. */
@@ -180,8 +181,10 @@ export async function agreementsAboveUsage(db: Q, now: Date): Promise<{ id: stri
     CROSS JOIN LATERAL (SELECT ((w.day-$2::int)::timestamp AT TIME ZONE '${BUSINESS_TIME_ZONE}') AS since) window_start WHERE w.day>$1::date AND w.day<=$1::date+$2::int`, [riyadhDate(now), ABOVE_USAGE_DAYS])).rows
   const since = new Map<string, Date>(days.map(row => [row.id, row.since]))
   const found: { id: string; detail: string; since: string }[] = []
-  for (const record of since.size ? await agreementRecords(db, 'a.id=ANY($1::uuid[])', [[...since.keys()]]) : []) {
-    const fit = await scheduledFit(db, record, now)
+  const records = since.size ? await agreementRecords(db, 'a.id=ANY($1::uuid[])', [[...since.keys()]]) : []
+  const fits = await scheduledFits(db, records, now)
+  for (const record of records) {
+    const fit = fits.get(record.id)!
     if (fit.fit === 'above') found.push({ id: record.id, detail: `${fit.key} ${fit.used}/${fit.agreed}`, since: since.get(record.id)!.toISOString() })
   }
   return found

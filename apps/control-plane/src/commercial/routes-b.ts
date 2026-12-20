@@ -12,6 +12,7 @@ import { createCustomer, listCustomers, customerView, parseCustomerCreate } from
 import { approveAgreement, createDraft, discardDraft, editDraft, getAgreement, issueAgreement, listAgreements, returnAgreement, withdrawIssued } from './agreements.js'
 import { listGuidePrices, putGuidePrices } from './guide-prices.js'
 import { attention } from './attention.js'
+import { audienceOf } from './audiences.js'
 import { listClients } from './clients.js'
 import { listVendorInvoices, getVendorInvoice, getCustomerInvoice, recordInvoiceExport } from './invoices.js'
 import { analyticsFromQuery } from './analytics.js'
@@ -117,9 +118,10 @@ export async function routesB(pool: Pool, input: CommercialInput, url: URL, runt
     need(input,'vendor.read')
     const customerId=url.searchParams.get('customer_id')
     if(customerId!==null&&!z.uuid().safeParse(customerId).success)throw new CommercialHttpError('invalid',422,'customer_id')
-    return {status:200,data:await attention(pool,input.capabilities.includes('vendor.billing.manage'),customerId,input.capabilities.includes('vendor.deals.approve'),input.capabilities.includes('vendor.subscriptions.manage'))}
+    const audience=audienceOf(input.capabilities)
+    return {status:200,data:await attention(pool,audience.billing,customerId,audience.approve,audience.deal)}
   }
-  if(path==='/clients'&&m==='GET'){need(input,'vendor.read');return {status:200,data:await listClients(pool,url)}}
+  if(path==='/clients'&&m==='GET'){need(input,'vendor.read');return {status:200,data:await listClients(pool,url,{actor:input.actor,capabilities:input.capabilities})}}
   // Workspace deletions are asked and confirmed only by the customer; the vendor sees every request and can withdraw one on the customer's behalf.
   if(path==='/deletion-requests'&&m==='GET'){
     need(input,'vendor.read')

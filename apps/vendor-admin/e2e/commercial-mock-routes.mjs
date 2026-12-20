@@ -158,20 +158,83 @@ function invoiceSummary(customerId) {
   return { outstanding: [...totals.values()] }
 }
 
-/** The unified client list the control plane serves: every customer with its workspace, then workspaces without a customer. */
-function clientRows() {
+/** The deal each fixture customer has, as the board shows it: the terms, whose turn it is and the money the turn asks for. */
+const BOARD = {
+  '00000000-0000-4000-8000-00000000c001': { apps: ['hr', 'pmo'], users: 25, storage_mb: 51200, agreed: 50000, seller: 7, turn: { stage: 'active', turn: 'system', next: 'none', reason: null, since: '2026-10-01T08:00:00.000Z', on: '2026-12-01' } },
+  '00000000-0000-4000-8000-00000000c002': { apps: ['pmo'], users: 10, storage_mb: 20480, agreed: 34500, seller: 7, due: 34500, unissued: true, turn: { stage: 'issued', turn: 'customer', next: 'pay', reason: null, since: '2026-10-01T08:00:00.000Z', on: '2026-12-05' } },
+  '00000000-0000-4000-8000-00000000c003': { apps: [], users: null, storage_mb: null, agreed: null, seller: null, turn: null },
+}
+const SELLERS = [{ id: 7, display_name: 'سارة الحربي' }]
+const sar = minor => ({ currency: 'SAR', exponent: 2, minor })
+
+/** The tenants board the control plane serves: every customer with its workspace, then workspaces without a customer. Money and sellers reach only the roles that read them. */
+function clientRows(capabilities) {
+  const can = name => !capabilities || capabilities.includes(name)
+  const money = can('vendor.invoices.read') || can('vendor.subscriptions.manage'), sellers = can('vendor.subscriptions.manage')
+  // The audiences of the attention list: what waits for the owner, for the billers, for the deal makers.
+  const audience = { approve: can('vendor.deals.approve'), billing: can('vendor.billing.manage'), deal: can('vendor.subscriptions.manage') }
+  const seen = turn => turn && (audience.deal || (turn.turn === 'owner' ? audience.approve : turn.turn === 'finance' ? audience.billing : turn.turn === 'customer' ? turn.next === 'pay' && audience.billing
+    : turn.turn === 'seller' ? false : audience.approve || audience.billing))
   const tenant = id => fixtures.tenants.items.find(t => t.id === id)
   const display = s => (s ? (s.pending_order ? 'awaiting_payment' : s.state === 'active' ? 'active' : 'activating') : null)
-  const rows = fixtures.customers.items.map(c => ({
-    customer_id: c.id, tenant_id: c.tenant_id, name: c.name, subscription_state: display(c.subscription),
-    renewal_at: c.subscription?.renewal_at ?? null, setup_required: Boolean(c.commercial_setup_required),
-    tenant_status: tenant(c.tenant_id)?.status ?? null, commercial_mode: tenant(c.tenant_id)?.commercial_mode ?? null, hosting_model: tenant(c.tenant_id)?.hosting_model ?? null,
-  }))
+  const mine = turn => turn && ((turn.turn === 'owner' && audience.approve) || (turn.turn === 'finance' && audience.billing))
+  const rows = fixtures.customers.items.map(c => {
+    const board = BOARD[c.id] ?? { apps: [], users: null, storage_mb: null, agreed: null, seller: null, turn: null }
+    // A deal still being made shows its terms only to those who read deals; its turn only to its audience.
+    const terms = !board.unissued || audience.deal, turn = seen(board.turn) ? board.turn : null
+    const deal = { ...board, ...(terms ? {} : { apps: [], users: null, storage_mb: null, agreed: null }), turn, due: turn && turn.next === 'pay' ? board.due : null }
+    return {
+      customer_id: c.id, tenant_id: c.tenant_id, name: c.name, subscription_state: display(c.subscription),
+      renewal_at: c.subscription?.renewal_at ?? null, setup_required: Boolean(c.commercial_setup_required),
+      tenant_status: tenant(c.tenant_id)?.status ?? null, apps: deal.apps, users: deal.users, storage_mb: deal.storage_mb,
+      turn: deal.turn && { ...deal.turn, mine: Boolean(mine(deal.turn)) },
+      ...(money ? { agreed: !terms || deal.agreed === null ? null : { amount: sar(deal.agreed), cadence: { unit: 'month', count: 1 } }, due: deal.due ? sar(deal.due) : null } : {}),
+      ...(sellers ? { seller: deal.seller === null ? null : SELLERS[0] } : {}),
+    }
+  })
   const owned = new Set(fixtures.customers.items.map(c => c.tenant_id))
   for (const t of fixtures.tenants.items) {
-    if (!owned.has(t.id)) rows.push({ customer_id: null, tenant_id: t.id, name: t.name, subscription_state: null, renewal_at: null, setup_required: false, tenant_status: t.status, commercial_mode: t.commercial_mode, hosting_model: t.hosting_model })
+    if (!owned.has(t.id)) rows.push({ customer_id: null, tenant_id: t.id, name: t.name, subscription_state: null, renewal_at: null, setup_required: false, tenant_status: t.status, apps: [], users: null, storage_mb: null, turn: null })
   }
   return rows
+}
+
+const BOARD_PAGE = 25
+const ENDS = [7, 14, 30, 60, 90]
+const TURNS = ['me', 'owner', 'seller', 'finance', 'customer', 'owing', 'system']
+/** `GET /v1/commercial/clients`: the filters, sort and figures the control plane answers, over the rows above. */
+function clientBoard(url, capabilities) {
+  const can = name => !capabilities || capabilities.includes(name)
+  const anyAudience = can('vendor.billing.manage') || can('vendor.deals.approve') || can('vendor.subscriptions.manage')
+  const state = q(url, 'state'), turn = q(url, 'turn'), seller = q(url, 'seller'), app = q(url, 'app'), ends = Number(q(url, 'ends')) || null, sort = q(url, 'sort')
+  if ((turn && !TURNS.includes(turn)) || (ends && !ENDS.includes(ends)) || (sort && !['next', '-next', 'amount', '-amount'].includes(sort))) return { status: 422 }
+  if ((turn && !anyAudience) || (seller && !can('vendor.subscriptions.manage')) || (sort.endsWith('amount') && !(can('vendor.invoices.read') || can('vendor.subscriptions.manage')))) return { status: 403 }
+  const all = clientRows(capabilities)
+  const day = row => row.renewal_at, soon = (row, days) => day(row) && day(row) >= new Date().toISOString().slice(0, 10) && day(row) <= new Date(Date.now() + days * 864e5).toISOString().slice(0, 10)
+  const turnMatches = row => (turn === 'owing' ? row.turn?.turn === 'customer' && row.turn.next === 'pay' : turn === 'me' ? row.turn?.mine : row.turn?.turn === turn)
+  const stateMatches = row => (state === 'setup_required' ? row.setup_required || (row.customer_id && !row.subscription_state) : state === 'no_workspace' ? row.customer_id && !row.tenant_id : state === 'no_commercial' ? !row.customer_id : row.subscription_state === state)
+  const matches = row => (!q(url, 'q') || row.name.includes(q(url, 'q'))) && (!state || stateMatches(row)) && (!turn || turnMatches(row)) && (!seller || row.seller?.id === Number(seller))
+    && (!app || row.apps.includes(app)) && (!ends || soon(row, ends))
+  const key = sort.replace('-', ''), sign = sort.startsWith('-') ? -1 : 1
+  // A row with no value is last whichever way the sort runs.
+  const value = row => (key === 'next' ? day(row) : row.agreed?.amount.minor ?? null)
+  const order = (a, b) => (value(a) === null || value(b) === null ? Number(value(a) === null) - Number(value(b) === null) : (value(a) > value(b) ? 1 : value(a) < value(b) ? -1 : 0) * sign)
+  const items = all.filter(matches).sort(key ? order : () => 0)
+  const from = (Math.max(1, Number(q(url, 'page')) || 1) - 1) * BOARD_PAGE
+  const owing = all.filter(row => row.turn?.turn === 'customer' && row.turn.next === 'pay')
+  const sums = [...owing.reduce((m, row) => m.set('SAR', (m.get('SAR') ?? 0) + (row.due?.minor ?? 0)), new Map())].map(([, minor]) => sar(minor))
+  return {
+    status: 200,
+    body: {
+      items: items.slice(from, from + BOARD_PAGE), total: items.length, active: items.filter(row => row.subscription_state === 'active').length,
+      facets: { apps: [...new Set(all.flatMap(row => row.apps))].sort(), ...(can('vendor.subscriptions.manage') ? { sellers: SELLERS } : {}) },
+      ...(q(url, 'figures') ? { figures: {
+        ...(anyAudience ? { waiting_for_me: all.filter(row => row.turn?.mine).length } : {}),
+        ...(can('vendor.billing.manage') || can('vendor.subscriptions.manage') ? { owing: { count: owing.length, ...(can('vendor.invoices.read') || can('vendor.subscriptions.manage') ? { amounts: sums } : {}) } } : {}),
+        trials_ending: all.filter(row => row.subscription_state === 'trial' && soon(row, 7)).length, renewals: all.filter(row => row.subscription_state === 'active' && soon(row, 30)).length,
+      } } : {}),
+    },
+  }
 }
 
 /** `deals` are the deals that need the caller, for the attention list. `capabilities` narrows /v1/context to the signed-in account; without it the fixture context is served whole. */
@@ -197,11 +260,9 @@ export function handleCommercial(req, res, url, /** @type {{ capabilities?: stri
   }
   else if ((m = /^\/v1\/operations\/([^/]+)$/.exec(path))) send(fixtures.operationDetails[m[1]] && withTarget(fixtures.operationDetails[m[1]]))
   else if (path === '/v1/commercial/clients') {
-    const state = q(url, 'state')
-    const matches = r => (!q(url, 'q') || r.name.includes(q(url, 'q'))) && (!state || (state === 'setup_required' ? r.setup_required || (r.customer_id && !r.subscription_state) : state === 'no_workspace' ? r.customer_id && !r.tenant_id : state === 'no_commercial' ? !r.customer_id : r.subscription_state === state))
-    const items = clientRows().filter(matches)
-    const from = (Math.max(1, Number(q(url, 'page')) || 1) - 1) * 25
-    send({ items: items.slice(from, from + 25), total: items.length })
+    const board = clientBoard(url, capabilities)
+    if (board.status === 200) send(board.body)
+    else json(res, board.status, { code: board.status === 403 ? 'forbidden' : 'invalid', message: 'Refused' })
   } else if (path === '/v1/commercial/customers') send(page(fixtures.customers, url, c => (!q(url, 'q') || c.name.includes(q(url, 'q'))) && (!q(url, 'tenant_id') || c.tenant_id === q(url, 'tenant_id'))))
   else if ((m = /^\/v1\/commercial\/customers\/([^/]+)$/.exec(path))) send(byId(fixtures.customers, m[1]))
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)$/.exec(path))) send(withSavedCard(fixtures.subscriptions[m[1]]))

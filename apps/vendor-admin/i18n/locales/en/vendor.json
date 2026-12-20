@@ -1465,14 +1465,18 @@
         "inactive": "Stopped",
         "setup_required": "Setup required",
         "no_workspace": "No workspace",
-        "no_commercial": "No commercial record"
+        "no_commercial": "No commercial record",
+        "trial": "Trial",
+        "past_due": "Past due"
       },
       "display": {
         "awaiting_payment": "Awaiting payment",
         "activating": "Activating",
         "active": "Active",
         "failed": "Failed",
-        "inactive": "Stopped"
+        "inactive": "Stopped",
+        "trial": "Trial",
+        "past_due": "Past due"
       },
       "payment": {
         "not_required": "No payment required",
@@ -1820,8 +1824,6 @@
         }
       },
       "new": "New client",
-      "workspace": "Workspace",
-      "modeHosting": "Mode and hosting",
       "noWorkspace": "No workspace",
       "workspaceUnknown": "Unknown",
       "noCommercial": "No commercial record",
@@ -1906,7 +1908,68 @@
         "used": "One of them is for a period the customer already used ({period}), {amount}. Voiding it drops what the customer owes.",
         "reason": "Reason (3 to 1000 characters)",
         "confirm": "End the subscription"
-      }
+      },
+      "col": {
+        "turn": "Turn",
+        "apps": "Applications",
+        "agreed": "Agreed amount",
+        "next": "Renewal or trial end",
+        "due": "Amount due",
+        "capacity": "Capacity"
+      },
+      "trialEnds": "Trial ends",
+      "renews": "Renews",
+      "appsCount": "No applications | {count} application | {count} applications",
+      "turnFilter": "Whose turn",
+      "turnFilters": {
+        "all": "Everyone",
+        "me": "Mine",
+        "owner": "Owner",
+        "seller": "Seller",
+        "finance": "Finance",
+        "customer": "Customer",
+        "owing": "Owe money",
+        "system": "System"
+      },
+      "endsFilter": "Ends within",
+      "endsFilters": {
+        "all": "Any time",
+        "within": "Within {duration}"
+      },
+      "sellerFilter": "Seller",
+      "allSellers": "All sellers",
+      "appFilter": "Application",
+      "allApps": "All applications",
+      "turn": {
+        "you": "Your turn",
+        "seller": "The seller's turn",
+        "sellerNamed": "The seller's turn ({name})",
+        "owner": "The owner's turn",
+        "customer": "The customer's turn",
+        "finance": "Finance's turn",
+        "since": "for {duration}",
+        "stage": {
+          "draft": "Draft",
+          "awaiting_approval": "Waiting for the owner",
+          "issued": "Issued",
+          "scheduled": "Starts at renewal",
+          "active": "In force",
+          "superseded": "Replaced by another agreement",
+          "withdrawn": "Withdrawn",
+          "ended": "Ended"
+        }
+      },
+      "figures": {
+        "label": "Customer figures",
+        "waiting": "Waiting for me",
+        "owing": "Owe money",
+        "trials": "Trials ending soon",
+        "renewals": "Renewals soon",
+        "within": "Within {duration}"
+      },
+      "usersCount": "{count} user | {count} users",
+      "count": "No customers | {count} customer | {count} customers",
+      "activeCount": "none active | {count} active | {count} active"
     },
     "aiBillingSettings": {
       "title": "AI billing settings",

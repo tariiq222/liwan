@@ -144,7 +144,7 @@ suite('schema 100: what is billed and applied stands on its own', () => {
     await bill(pending, await order(pending, { quote: target.quote, target: target.id, due: 9900, payment: 'awaiting_payment' }), [{ key: 'base', kind: 'base', minor: 9900 }], 'issued')
     await pool.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [pending.id, target.id])
     await migrate(pool)
-    const { items } = await listClients(pool, new URL('http://x/'))
+    const { items } = await listClients(pool, new URL('http://x/'), { actor: 7, capabilities: ['vendor.read'] })
     expect(new Map(items.map(c => [c.name, c.subscription_state]))).toEqual(new Map([['Ten', 'active'], ['Seven', 'active'], ['Waiting', 'awaiting_payment']]))
     const figures = await getAnalytics(pool, { from: START, to: '2026-12-28' }, now)
     expect([figures.current.customers.active, figures.current.revenue.mrr]).toEqual([{ available: true, value: 2 }, { available: true, value: money(17000) }])

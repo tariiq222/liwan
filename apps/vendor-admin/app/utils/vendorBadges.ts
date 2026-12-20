@@ -7,7 +7,7 @@ import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 const entries = (tones: Record<string, StatusTone>, key: (value: string) => string): Record<string, StatusBadgeEntry> =>
   Object.fromEntries(Object.entries(tones).map(([value, tone]) => [value, { tone, labelKey: key(value) }]))
 
-const CUSTOMER: Record<string, StatusTone> = { awaiting_payment: 'warning', activating: 'info', active: 'success', failed: 'destructive', inactive: 'neutral' }
+const CUSTOMER: Record<string, StatusTone> = { awaiting_payment: 'warning', activating: 'info', active: 'success', trial: 'info', past_due: 'warning', failed: 'destructive', inactive: 'neutral' }
 const CUSTOMER_MAP = entries(CUSTOMER, value => `vendor.customers.display.${value}`)
 export const customerDisplayBadge = (state: string): StatusBadgeEntry => statusBadgeEntry(CUSTOMER_MAP, state)
 

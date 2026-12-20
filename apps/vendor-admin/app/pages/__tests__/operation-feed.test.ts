@@ -15,7 +15,10 @@ import { failureKey, StepUpCancelled } from '../../composables/useStepUp'
 import { canAbandonJob } from '../../utils/sharedJobAbandon'
 import { canRecoverJob, recoveryTextKey } from '../../utils/sharedJobRecovery'
 import { refDebounced, useDebounceFn } from '@vueuse/core'
-import { formatBusinessDateTime } from '../../utils/vendorTime'
+import { formatBusinessDate, formatBusinessDateTime } from '../../utils/vendorTime'
+import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
+import { formatAgreedStorage } from '../../utils/storage'
+import { appName } from '../../utils/vendorCommercial'
 
 type PageOptions = { pending?: boolean, client?: boolean, refresh?: () => Promise<void> }
 async function page(name: string, data: unknown, source?: string, query: Record<string, string> = {}, options: PageOptions = {}) {
@@ -32,7 +35,8 @@ async function page(name: string, data: unknown, source?: string, query: Record<
   const messages = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/locales/en/vendor.json'), 'utf8'))
   const t = (key: string) => key.split('.').reduce((obj: unknown, key) => (obj as Record<string, unknown> | undefined)?.[key], messages) ?? key
   const bindings = {
-    formatBusinessDateTime, failureKey, useDebounceFn, refDebounced,
+    formatBusinessDateTime, formatBusinessDate, failureKey, useDebounceFn, refDebounced, cadenceLabel, formatCommercialMoney, formatAgreedStorage, appName,
+    useVendorCommercial: () => ({ releases: async () => [] }), useKpiVisibility: () => ({ shown: Vue.ref(true) }),
     useVendorTenant: (id: Vue.Ref<string>) => ({ data: Vue.ref(id.value === 'tenant-id' ? { id: 'tenant-id', name: 'Acme' } : null), error: Vue.ref(id.value && id.value !== 'tenant-id' ? { statusCode: 404 } : null) }), ...clients, isNotAvailable, canAbandonJob, canRecoverJob, recoveryTextKey,
     useVendorSubscriptions: () => ({ listClients: (query: Record<string, unknown>) => request('commercial/clients', { query }) }),
     invoiceStatusBadge, paymentAttemptBadge, customerDisplayBadge, operationStatusBadge,
@@ -183,27 +187,30 @@ it('writes operation filters to the URL and resets the page', async () => {
   expect(lastQuery(list)).toEqual({ path: '/operations', query: { source: undefined, tenant_id: 'tenant-id', page: undefined, status: 'pending' } })
 })
 
-it('keeps client search, state and page in the URL and queries the unified list', async () => {
-  const list = await page('customers/index.vue', { items: [], total: 60 }, undefined, { q: 'acme', state: 'active', page: '2' })
-  expect(list.request).toHaveBeenCalledWith('commercial/clients', { query: { q: 'acme', state: 'active', page: 2 } })
-  expect(list.keys[0]).toBe('vendor:clients:acme:active:2')
-  expect(list.state.q.value).toBe('acme'); expect(list.state.state.value).toBe('active')
+it('keeps the board\'s filters, sort and page in the URL and queries the unified list', async () => {
+  const list = await page('customers/index.vue', { items: [], total: 60, facets: { apps: [] } }, undefined, { q: 'acme', state: 'active', turn: 'me', seller: '7', app: 'crm', ends: '30', sort: '-next', page: '2' })
+  expect(list.request).toHaveBeenCalledWith('commercial/clients', { query: { q: 'acme', state: 'active', turn: 'me', seller: '7', app: 'crm', ends: '30', sort: '-next', page: 2 } })
+  expect(list.request).toHaveBeenCalledWith('commercial/clients', { query: { figures: 1 } })
+  expect(list.request).toHaveBeenCalledTimes(2)
+  expect(list.keys[0]).toContain('"q":"acme"')
+  expect(list.state.filters.value).toMatchObject({ q: 'acme', state: 'active', turn: 'me', seller: '7', app: 'crm', ends: '30', sort: '-next', page: 2 })
   expect(list.captured.find(node => node.name === 'SharedDataTable')?.props.pages).toBe(3)
+  expect(list.captured.find(node => node.name === 'SharedDataTable')?.props.sort).toEqual({ column: 'next', direction: 'desc' })
   list.state.patch({ state: undefined })
-  expect(lastQuery(list)).toMatchObject({ path: '/customers', query: { q: 'acme', page: undefined, state: undefined } })
-  const invalid = await page('customers/index.vue', { items: [], total: 0 }, undefined, { state: 'bogus' })
-  expect(invalid.state.state.value).toBe('all')
-  expect(invalid.request).toHaveBeenCalledWith('commercial/clients', { query: { q: undefined, state: undefined, page: undefined } })
+  expect(lastQuery(list)).toMatchObject({ path: '/customers', query: { q: 'acme', turn: 'me', page: undefined, state: undefined } })
+  const invalid = await page('customers/index.vue', { items: [], total: 0, facets: { apps: [] } }, undefined, { state: 'bogus', turn: 'nobody', ends: '8', seller: 'x', sort: 'name' })
+  expect(invalid.state.filters.value).toMatchObject({ state: 'all', turn: 'all', ends: 'all', seller: '', sort: null })
+  expect(invalid.request).toHaveBeenCalledWith('commercial/clients', { query: {} })
 })
 it('opens a client on its customer page, or on its workspace page when it has no commercial record', async () => {
-  const list = await page('customers/index.vue', { items: [], total: 0 })
+  const list = await page('customers/index.vue', { items: [], total: 0, facets: { apps: [] } })
   expect(list.state.to({ customer_id: 'cust 1', tenant_id: null })).toEqual({ path: '/customers/cust%201', query: { returnTo: '/operations?source=all' } })
   expect(list.state.to({ customer_id: 'cust-1', tenant_id: 'tenant-1' }).path).toBe('/customers/cust-1')
   expect(list.state.to({ customer_id: null, tenant_id: 'tenant-1' }).path).toBe('/tenants/tenant-1')
   expect(list.state.rowKey({ customer_id: null, tenant_id: 'tenant-1' })).toBe('tenant-1')
 })
 it('offers the create action to tenant managers only', async () => {
-  const list = await page('customers/index.vue', { items: [], total: 0 })
+  const list = await page('customers/index.vue', { items: [], total: 0, facets: { apps: [] } })
   expect(list.captured.find(node => node.name === 'SharedListPage')?.props['create-to']).toEqual({ path: '/customers/new', query: { returnTo: '/operations?source=all' } })
 })
 
