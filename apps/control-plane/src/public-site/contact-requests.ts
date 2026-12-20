@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
 import type { ZodError } from 'zod'
-import type { PublicContact } from '@liwan/commercial-contracts'
+import type { LeadRequest, PublicContact } from '@liwan/commercial-contracts'
 import type { MailAdapter } from '../commercial/mail-adapter.js'
 import { sendMail, type MailContent } from '../commercial/mail-layout.js'
 import { settleFailedInvitationOutbox } from '../commercial/invitations.js'
@@ -38,7 +38,7 @@ export async function storeContactRequest(pool: Pool, input: PublicContact): Pro
   return id
 }
 
-type Row = { name: string; email: string; company: string | null; mobile: string | null; users: number | null; message: string; lang: string; utm: Record<string, string>; source?: string; request?: { topics: string[]; requested?: { app_ids?: string[]; users?: number; storage_gb?: number; extra_branches?: number } } | null }
+type Row = { name: string; email: string; company: string | null; mobile: string | null; users: number | null; message: string; lang: string; utm: Record<string, string>; source?: string; request?: LeadRequest | null }
 const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
 
 /** The owner's mail. Replies go by WhatsApp or phone (the site contract), so every field is listed plainly. */

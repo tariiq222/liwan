@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { cancelledFirstOrderSql, getSubscription, latestUnresolvedOrderSql, subscriptionView, subscriptionViewColumnsSql, subscriptionViewJoinsSql } from './subscriptions.js'
 
@@ -23,6 +24,15 @@ const statesSql = `WITH customer_states AS (
   WHERE ($1='' OR strpos(lower(c.name),lower($1))>0)
     AND ($3::uuid IS NULL OR c.tenant_id=$3::uuid)
 ), filtered AS (SELECT * FROM customer_states WHERE ($2::text IS NULL OR display_state=$2))`
+
+export type NewCustomer = { name: string; tenant_id?: string | null; admin_name?: string | null; admin_login?: string | null; creation_request_id?: string | null; creation_digest?: string | null }
+
+/** The one insert of a customer row. A repeated `creation_request_id` creates nothing and returns null: the caller reads the original. */
+export async function createCustomer(client: Pool | PoolClient, fields: NewCustomer): Promise<Record<string, any> | null> {
+  const r = await client.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login,creation_request_id,creation_digest) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (creation_request_id) DO NOTHING RETURNING *',
+    [randomUUID(), fields.name, fields.tenant_id ?? null, fields.admin_name ?? null, fields.admin_login ?? null, fields.creation_request_id ?? null, fields.creation_digest ?? null])
+  return r.rows[0] ?? null
+}
 
 function integer(url: URL, field: string, fallback: number, min: number, max: number): number {
   const raw = url.searchParams.get(field)

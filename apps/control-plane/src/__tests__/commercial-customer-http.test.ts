@@ -63,7 +63,7 @@ suite('signed customer commercial HTTP boundary on PostgreSQL', () => {
   it('rejects an otherwise valid signature from the wrong issuer',async()=>{expect((await call('/v1/customer/invoices',{issuer:'wrong-issuer'})).status).toBe(401)})
   it('binds the principal header into the signature',async()=>{expect((await call('/v1/customer/invoices',{tamperPrincipal:true})).status).toBe(401)})
   it.each(['customer_id','tenant_id'])('rejects nested caller-controlled %s',async field=>{
-    const response=await call('/v1/customer/quotes',{body:{nested:[{[field]:randomUUID()}]},capabilities:['subscription.manage']})
+    const response=await call('/v1/customer/orders',{body:{nested:[{[field]:randomUUID()}]},capabilities:['subscription.manage']})
     expect(response.status).toBe(400);expect(await response.json()).toMatchObject({code:'forbidden_field',field})
   })
   it('requires the endpoint capability',async()=>{expect((await call('/v1/customer/invoices',{capabilities:[]})).status).toBe(403)})

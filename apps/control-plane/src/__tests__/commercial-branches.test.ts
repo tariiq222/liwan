@@ -7,8 +7,6 @@ import { getUsage, recordUsage } from '../commercial/usage.js'
 import { setup, client, monthly, money } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuote } from '../commercial/orders.js'
-import { customerHttp } from '../commercial/customer-http.js'
-import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { riyadhDate } from '@liwan/commercial-contracts'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
@@ -180,12 +178,6 @@ suite('commercial branches & usage (B4)', () => {
       const production=await createQuoteForCustomer(pool,{customer_id:customer,request:{kind:'change',plan_revision_id:plan.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:3,requested_users:3,requested_storage_mb:0,effective_date:effective}},now)
       expect(production.effective_date).toBe(riyadhDate(now))
     } finally { process.env.NODE_ENV=environment }
-    const path='/v1/customer/quotes',raw=JSON.stringify({kind:'change',plan_revision_id:plan.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:3,requested_users:3,requested_storage_mb:0,effective_date:effective})
-    const header=Buffer.from(JSON.stringify({actor_id:'7',kind:'customer',tenant_id:t,capabilities:['subscription.manage']})).toString('base64')
-    const config={installationId:'branch-vendor',key:'vendor-test-key-'.repeat(4),customerCommercialIssuer:'branch-customer',customerCommercialServiceKey:'customer-test-key-'.repeat(4),inventoryPath:'',repositoryRoot:'',python:'python3',stateDir:''}
-    const signed=signServiceRequest({method:'POST',path,body:`liwan-principal:${header}\n${raw}`,actor:7,issuer:config.customerCommercialIssuer,key:config.customerCommercialServiceKey})
-    // The tenant never prices its own change: this route quotes only an AI balance top-up on the applied configuration (sales-led deals).
-    await expect(customerHttp(pool,config,{method:'POST',path,raw,headers:{...signed,'x-liwan-principal':header}})).rejects.toMatchObject({code:'self_change_disabled',status:403})
   })
 
   it('usage: unavailable has null metrics (never 0); fresh vs stale by age', async () => {

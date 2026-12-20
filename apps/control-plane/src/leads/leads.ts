@@ -8,6 +8,7 @@ import { AdminAuthError, actorName } from '../admin-auth/accounts.js'
 import { accountCapabilities } from '../admin-auth/grants.js'
 import { rolesGranting } from '../admin-auth/roles.js'
 import { transaction } from '../db.js'
+import { createCustomer } from '../commercial/customers.js'
 import { tenantRetiringSql } from '../commercial/tenant-deletion-read.js'
 
 // The vendor view of `public_contact_requests`: the website's contact requests worked as leads. Every filter is a bound
@@ -115,8 +116,7 @@ export async function linkLeadCustomer(pool: Pool, actor: number, id: string, bo
       if ((await client.query(`SELECT ${tenantRetiringSql('$1')} AS retiring`, [body.customer_id])).rows[0].retiring === true) throw new AdminAuthError(409, 'customer_retiring')
       customerId = body.customer_id
     } else {
-      customerId = randomUUID()
-      await client.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customerId, body.customer.name, body.customer.admin_name ?? null, body.customer.admin_login ?? null])
+      customerId = (await createCustomer(client, body.customer))!.id
     }
     await client.query('UPDATE public_contact_requests SET customer_id=$2, revision=revision+1, updated_at=now() WHERE id=$1', [id, customerId])
     await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',

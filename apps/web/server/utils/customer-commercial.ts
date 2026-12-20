@@ -63,7 +63,6 @@ type Route = { method: 'GET' | 'POST'; pattern: RegExp }
 const ROUTES: Route[] = [
   { method: 'GET', pattern: /^subscription$/ },
   { method: 'GET', pattern: /^catalog$/ },
-  { method: 'POST', pattern: /^quotes$/ },
   { method: 'POST', pattern: /^trial\/convert$/ },
   { method: 'POST', pattern: /^trial\/activation$/ },
   { method: 'GET', pattern: /^trial\/activation$/ },
@@ -99,7 +98,7 @@ const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
   [/^trial\/activation$/, 'GET', 'subscription.manage'],
   [/^trial\/activation$/, 'POST', 'subscription.manage'],
   [/^deletion\/(request|confirm|withdraw)$/, 'POST', 'tenant.delete'],
-  [/^quotes$|^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^trial\/(convert|retry)$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
+  [/^orders|^auto-renew$|^subscription\/(cancel|resume)$|^change-request$|^trial\/(convert|retry)$|^payment-methods\/[^/]+\/remove$/, 'POST', 'subscription.manage'],
   [/^invoices\/[^/]+\/bank-transfer-claim$/, 'POST', 'subscription.manage'],
   [/^branch-quotes$/, 'POST', 'branches.manage'],
   [/^invoices|^payment-methods$/, 'GET', 'billing.read'],

@@ -167,35 +167,6 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
     expect(redelivered.digest).toBe(applied.entitlement.digest)
   })
 
-  describe('the tenant route (topupOnly): the applied configuration plus a top-up, nothing else', () => {
-    async function subscribed(plan = paid) {
-      const id = await customer()
-      const o = (await order(id, newRequest(plan))).order
-      await pool.query("UPDATE orders SET payment_state='paid',fulfillment_state='applied' WHERE id=$1", [o.id])
-      await pool.query("UPDATE invoices SET status='paid',paid_at=now() WHERE order_id=$1", [o.id])
-      await pool.query("UPDATE subscriptions SET applied_revision_id=target_revision_id,target_revision_id=NULL,state='active',renewal_at='2099-01-01',revision=revision+1 WHERE customer_id=$1", [id])
-      const sub = (await pool.query('SELECT id,revision FROM subscriptions WHERE customer_id=$1', [id])).rows[0]
-      const change = (over: Record<string, unknown> = {}) => ({ ...newRequest(plan, 5000), kind: 'change' as const, subscription_id: sub.id, expected_subscription_revision: sub.revision, ...over })
-      return { id, change }
-    }
-    const tenantQuote = (customer_id: string, request: unknown) => createQuoteForCustomer(pool, { customer_id, request, topupOnly: true })
-    it('quotes a top-up on the configuration the subscription already runs', async () => {
-      const { id, change } = await subscribed()
-      const quote = await tenantQuote(id, change())
-      expect(quote.lines.filter(l => l.kind === 'ai_topup')).toHaveLength(1)
-      expect(quote.due_now.minor).toBe(5000)
-    })
-    it.each([
-      ['no top-up', { ai_topup_minor: undefined }], ['more users', { requested_users: 4 }], ['fewer users', { requested_users: 2 }], ['more storage', { requested_storage_mb: 30720 }],
-      ['a branch', { requested_extra_branches: 1 }], ['another plan', { plan: 'free' }], ['a new subscription', { kind: 'new' }],
-    ])('refuses %s with 403 self_change_disabled', async (_name, over) => {
-      const { id, change } = await subscribed()
-      const { plan, ...fields } = over as Record<string, unknown>
-      await expect(tenantQuote(id, change({ ...fields, ...(plan ? { plan_revision_id: free.id } : {}) }))).rejects.toMatchObject({ code: 'self_change_disabled', status: 403 })
-      expect((await pool.query('SELECT count(*)::int AS n FROM commercial_quotes WHERE customer_id=$1', [id])).rows[0].n).toBe(1)
-    })
-  })
-
   it('a renewal never charges the top-up again', async () => {
     const id = await customer()
     const o = (await order(id, newRequest(paid, 2500))).order
