@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { Pool } from 'pg'
 import { fileURLToPath } from 'node:url'
 import type { Principal } from '@liwan/commercial-contracts'
-import * as orders from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { collectUsage } from '../commercial/usage-collector.js'
 import { deriveSharedPolicy } from '../shared/job-store.js'
@@ -94,7 +94,7 @@ describe('spec 3.6 acceptance: plans flip keys and limits on a tenant with every
   const plan = (name: string, bundles: string[], users: number) => publish('plans', { name, audience: { kind: 'public' }, term_months: 12, currency: 'SAR',
     prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100, 'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 }, included_bundle_revision_ids: bundles,
     optional_bundle_revision_ids: [], included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: 0, included_users: users, included_storage_mb: 1024, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-    policy_revision_id: POLICY, trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
+    policy_revision_id: POLICY, trial_days: 0 })
   /** Real collector pass over the real Odoo observation (a downgrade or reopen quote needs a fresh sample). */
   async function collect() {
     return collectUsage(pool, { runner: async ({ database }) => {
@@ -105,7 +105,7 @@ describe('spec 3.6 acceptance: plans flip keys and limits on a tenant with every
   }
   async function order(kind: 'new' | 'change', planId: string) {
     const q = await createQuoteForCustomer(pool, { customer_id: state.customer, request: { kind, plan_revision_id: planId, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: planId === state.small.id ? state.smallUsers : state.fullUsers, requested_storage_mb: planId === state.small.id ? state.smallStorage : state.fullStorage } }, new Date())
-    const { order: o } = await orders.acceptQuote(pool, { quote_id: q.id, expected_subscription_revision: q.expected_subscription_revision, idempotency_key: randomUUID() }, vendor)
+    const { order: o } = await acceptQuote(pool, { quote_id: q.id, expected_subscription_revision: q.expected_subscription_revision, idempotency_key: randomUUID() }, vendor)
     const snapshot = (await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [o.target_revision_id])).rows[0].snapshot
     return { order: o, snapshot }
   }

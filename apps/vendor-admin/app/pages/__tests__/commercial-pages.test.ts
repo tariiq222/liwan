@@ -107,7 +107,7 @@ describe('lifecycle panel behavior contract', () => {
 describe('forms: explicit values', () => {
   it('plan form has no silent defaults for the choice fields', () => {
     const f = comp('PlanForm.vue')
-    for (const k of ['auto_suspend', 'auto_renew_allowed', 'trial_days', 'grace_days']) expect(f).toContain(k)
+    expect(f).toContain('trial_days')
     expect(f).toContain('vendor.pricing.plan.quantitiesHint'); expect(f).toContain('vendor.pricing.plan.userPricesHint'); expect(f).toContain('vendor.pricing.plan.storagePricesHint'); expect(f).toContain('vendor.pricing.plan.hq'); expect(f).toContain('policy?.timezone')
   })
   it('plan form edits the AI limits the assistant runs under', () => {

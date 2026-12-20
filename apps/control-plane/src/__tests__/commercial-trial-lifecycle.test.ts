@@ -12,7 +12,8 @@ import { sendCancellationNotices } from '../commercial/cancellation-notices.js'
 import { createBranchQuote, customerHttp, type PaymentRuntime } from '../commercial/customer-http.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { cancelAtPeriodEnd, cancelNow, processCancellations } from '../commercial/cancellation.js'
-import { acceptQuote, cancelOrder } from '../commercial/orders.js'
+import { cancelOrder } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
@@ -56,7 +57,7 @@ suite('the trial: its first invoice, its end, and what follows', () => {
     const p = await api('POST', '/plans', { name: `Lifecycle ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(BASE) }], platform_limits: {},
       included_bundle_revision_ids: [], optional_bundle_revision_ids: [bundle.id, other.id], included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(BRANCH) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(USER) }],
-      storage_prices: [{ cadence: monthly, amount: money(100) }], policy_revision_id: POLICY, trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true, ...over })
+      storage_prices: [{ cadence: monthly, amount: money(100) }], policy_revision_id: POLICY, trial_days: 14, ...over })
     expect(p.status, JSON.stringify(p.body)).toBe(201)
     const v = await api('POST', `/plans/${p.body.id}/validate`, { edit_revision: 1, reason })
     return (await api('POST', `/plans/${p.body.id}/publish`, { edit_revision: v.body.edit_revision, reason })).body

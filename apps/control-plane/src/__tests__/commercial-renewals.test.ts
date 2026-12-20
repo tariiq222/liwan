@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { setup, client, money, monthly, seedPaymentMethod, url } from './commercial-helpers.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { setup, client, money, monthly, seedPaymentMethod, setBillingRules, url } from './commercial-helpers.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { generateRenewals, applyDunning, endDunning, trialEndsAt } from '../commercial/renewals.js'
@@ -14,7 +14,7 @@ import { transaction } from '../db.js'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { createPaymentAttempt, handleProviderEvent, reconcileUnknownAttempts, verifyReturnedAttempt } from '../commercial/payments.js'
 import { PaymentError } from '../commercial/payment-adapter.js'
-import { disableAutoRenew, disableAutoRenewIfPlanForbids } from '../commercial/auto-renew.js'
+import { disableAutoRenew, disableAutoRenewIfForbidden } from '../commercial/auto-renew.js'
 import { removePaymentMethod } from '../commercial/payment-method-removal.js'
 import { attention } from '../commercial/attention.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
@@ -29,8 +29,8 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
   const vendor:any={actor_id:'7',kind:'vendor',customer_id:null,tenant_id:null,capabilities:['vendor.subscriptions.manage']}
   const now=new Date('2026-10-02T08:00:00Z')
   let suspend:any,keep:any,noRenew:any,tiny:any
-  async function plan(auto_suspend:boolean,price=10000,autoRenew=true){
-    const c=await api('POST','/plans',{name:`Renewal ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(price)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0,grace_days:2,auto_suspend,auto_renew_allowed:autoRenew})
+  async function plan(price=10000){
+    const c=await api('POST','/plans',{name:`Renewal ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(price)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0})
     expect(c.status).toBe(201)
     const v=await api('POST',`/plans/${c.body.id}/validate`,{edit_revision:1,reason:'Renewal acceptance'})
     const p=await api('POST',`/plans/${c.body.id}/publish`,{edit_revision:v.body.edit_revision,reason:'Renewal acceptance'})
@@ -39,11 +39,14 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
   beforeAll(async()=>{
     const {version}=await setup(pool)
     await api('POST','/catalog/releases',{catalog_version:version,reason:'Renewal acceptance'})
-    suspend=await plan(true);keep=await plan(false);noRenew=await plan(true,10000,false);tiny=await plan(true,50)
+    suspend=await plan();keep=await plan();noRenew=await plan();tiny=await plan(50)
   })
   beforeEach(async()=>{await pool.query('TRUNCATE customers CASCADE');await pool.query('TRUNCATE commercial_outbox')})
   afterAll(async()=>{await pool.end()})
+  /** `keep` goes with settings that never stop an account by themselves, `noRenew` with settings that keep no card. */
+  const rules=(p=suspend)=>setBillingRules(pool,{grace_days:2,auto_suspend:p!==keep,auto_renew_allowed:p!==noRenew})
   async function subscription(p=suspend){
+    await rules(p)
     const customer=randomUUID();await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)',[customer,'Renewal customer','Manager','renewals@example.test'])
     const quote=await createQuoteForCustomer(pool,{customer_id:customer,request:{kind:'new',plan_revision_id:p.id,bundle_revision_ids:[],cadence:monthly,requested_extra_branches:0,requested_users:1,requested_storage_mb:0}})
     const {order}=await acceptQuote(pool,{quote_id:quote.id,expected_subscription_revision:0,idempotency_key:randomUUID()},vendor)
@@ -58,7 +61,7 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     // Publish a new revision in the SAME plan family without changing the applied revision.
     const revised=await api('POST',`/plans/${suspend.id}/revisions`,{edit_revision:suspend.edit_revision,reason:'New higher pricing'})
     expect(revised.status).toBe(201)
-    const edited=await api('PATCH',`/plans/${revised.body.id}`,{edit_revision:revised.body.edit_revision,name:revised.body.name,audience:revised.body.audience,term_months:12,currency:'SAR',platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:revised.body.policy_revision_id,trial_days:0,grace_days:2,auto_suspend:true,auto_renew_allowed:true,reason:'New higher pricing',prices:[{cadence:monthly,amount:money(90000)}]})
+    const edited=await api('PATCH',`/plans/${revised.body.id}`,{edit_revision:revised.body.edit_revision,name:revised.body.name,audience:revised.body.audience,term_months:12,currency:'SAR',platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:revised.body.policy_revision_id,trial_days:0,reason:'New higher pricing',prices:[{cadence:monthly,amount:money(90000)}]})
     expect(edited.status).toBe(200)
     const valid=await api('POST',`/plans/${revised.body.id}/validate`,{edit_revision:edited.body.edit_revision,reason:'New higher pricing'})
     suspend=(await api('POST',`/plans/${revised.body.id}/publish`,{edit_revision:valid.body.edit_revision,reason:'New higher pricing'})).body
@@ -364,9 +367,11 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     const issued=(await pool.query('SELECT max(due_at) AS at FROM invoices WHERE subscription_id=ANY($1::uuid[])',[ [yes.id,no.id] ])).rows[0].at
     await applyDunning(pool,{now:new Date(new Date(issued).getTime()+1000)})
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=ANY($1::uuid[])',[[yes.id,no.id]])).rows.map(r=>r.state)).toEqual(['past_due','past_due'])
-    await applyDunning(pool,{now:new Date(new Date(issued).getTime()+3*86400000)})
-    expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[yes.id])).rows[0].state).toBe('suspended')
+    const late=new Date(new Date(issued).getTime()+3*86400000)
+    await rules(keep);await applyDunning(pool,{now:late})
     expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[no.id])).rows[0].state).toBe('past_due')
+    await rules(suspend);await applyDunning(pool,{now:late})
+    expect((await pool.query('SELECT state FROM subscriptions WHERE id=$1',[yes.id])).rows[0].state).toBe('suspended')
   })
   it('dunning and a payment move the account underneath a vendor suspension, which stays',async()=>{
     const s=await subscription(suspend),state=async()=>(await pool.query('SELECT state,manual_suspension FROM subscriptions WHERE id=$1',[s.id])).rows[0]
@@ -458,11 +463,11 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
       await chargeSavedCards(pool,chargeArgs(f.adapter,dayOf(f.issued,0)));await chargeSavedCards(pool,chargeArgs(f.adapter,dayOf(f.issued,1)))
       expect(f.charge).not.toHaveBeenCalled()
       expect((await noticesOf(f.s.id,'card_charge_skipped')).map(n=>n.skip_reason)).toEqual(['plan_not_allowed'])
-      await transaction(pool,async c=>{expect(await disableAutoRenewIfPlanForbids(c,f.s.id)).toBe(true);expect(await disableAutoRenewIfPlanForbids(c,f.s.id)).toBe(false)})
+      await transaction(pool,async c=>{expect(await disableAutoRenewIfForbidden(c,f.s.id)).toBe(true);expect(await disableAutoRenewIfForbidden(c,f.s.id)).toBe(false)})
       expect((await pool.query('SELECT auto_renew_enabled FROM subscriptions WHERE id=$1',[f.s.id])).rows[0].auto_renew_enabled).toBe(false)
-      expect((await pool.query("SELECT reason FROM audit_events WHERE subject=$1 AND action='auto_renew.disabled'",[f.s.id])).rows).toEqual([{reason:'The applied plan does not allow automatic renewal'}])
+      expect((await pool.query("SELECT reason FROM audit_events WHERE subject=$1 AND action='auto_renew.disabled'",[f.s.id])).rows).toEqual([{reason:'The billing settings do not allow automatic renewal'}])
       const ok=await invoiced()
-      await transaction(pool,async c=>expect(await disableAutoRenewIfPlanForbids(c,ok.s.id)).toBe(false))
+      await transaction(pool,async c=>expect(await disableAutoRenewIfForbidden(c,ok.s.id)).toBe(false))
       expect((await pool.query('SELECT auto_renew_enabled FROM subscriptions WHERE id=$1',[ok.s.id])).rows[0].auto_renew_enabled).toBe(true)
     })
     describe('a failed saved-card payment ends one way, however it is learned',()=>{

@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { AI_UNITS_MAX, aiEntitlementFeatures, quoteSchema, sarMinorToAiUnits, type AiBillingSettings } from '@liwan/commercial-contracts'
+import { AI_UNITS_MAX, aiEntitlementFeatures, sarMinorToAiUnits, type AiBillingSettings } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { logCode } from '../log-text.js'
 import { lockTenantJobs } from '../shared/job-store.js'
 import { appliedDeliveryTarget, enqueueAiPush } from './delivery-target.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { claimOutbox, completeOutbox, deferOutbox, enqueueOutbox } from './outbox.js'
+import { storedCharge } from './stored-charge.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 
 type Q = Pick<Pool, 'query'>
@@ -145,19 +146,18 @@ export type TopupRecord = 'none' | 'recorded' | 'over_cap'
 
 /**
  * Called when an order's payment settles, inside the settlement transaction and before fulfilment is queued. Records
- * the top-up of the order's quote, once (the order id is unique, so a repeated event adds nothing), at the units and
- * rate the quote showed. The customer row is locked so two payments cannot both pass the cap check. An order that
+ * the top-up of the order's charge, once (the order id is unique, so a repeated event adds nothing), at the units and
+ * rate the charge showed. The customer row is locked so two payments cannot both pass the cap check. An order that
  * would take the lifetime total over the cap is not recorded: the caller sends it down the failed-fulfilment path.
  */
 export async function recordPaidTopup(client: PoolClient, order: { id: string; customer_id: string; quote_id: string }): Promise<TopupRecord> {
-  const payload = (await client.query('SELECT payload FROM commercial_quotes WHERE id=$1', [order.quote_id])).rows[0]?.payload
-  const line = payload ? quoteSchema.parse(payload).lines.find(l => l.kind === 'ai_topup') : undefined
-  if (!line?.ai_topup) return 'none'
+  const charge = await storedCharge(client, order.quote_id), line = charge?.lines.find(l => l.kind === 'ai_topup')
+  if (!charge || !line?.ai_topup) return 'none'
   await client.query('SELECT id FROM customers WHERE id=$1 FOR UPDATE', [order.customer_id])
   if ((await client.query('SELECT 1 FROM ai_topups WHERE order_id=$1', [order.id])).rowCount) return 'recorded'
   if (await grantedUnits(client, order.customer_id) + line.ai_topup.units > AI_UNITS_MAX) return 'over_cap'
   await client.query('INSERT INTO ai_topups(id,customer_id,order_id,amount_minor,currency,usd_rate,units) VALUES($1,$2,$3,$4,$5,$6,$7)',
-    [randomUUID(), order.customer_id, order.id, line.amount.minor, line.amount.currency, line.ai_topup.usd_rate, line.ai_topup.units])
+    [randomUUID(), order.customer_id, order.id, line.amount_minor, charge.currency, line.ai_topup.usd_rate, line.ai_topup.units])
   return 'recorded'
 }
 

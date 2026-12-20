@@ -63,7 +63,7 @@ suite('default bundles for a catalog release', () => {
     const live = async () => (await pool.query("SELECT * FROM plan_revisions WHERE plan_id=$1 AND status='published' AND available ORDER BY version DESC LIMIT 1", [PLAN])).rows[0]
     const before = await live()
     const next = (await api('POST', `/plans/${before.id}/revisions`, { edit_revision: before.edit_revision, reason })).body
-    const fields = ['name', 'audience', 'term_months', 'currency', 'prices', 'platform_limits', 'included_bundle_revision_ids', 'included_extra_branches', 'extra_branch_prices', 'extra_branches_limit', 'included_users', 'included_storage_mb', 'storage_step_mb', 'storage_step_threshold_mb', 'storage_large_step_mb', 'user_prices', 'storage_prices', 'policy_revision_id', 'trial_days', 'grace_days', 'auto_suspend', 'auto_renew_allowed']
+    const fields = ['name', 'audience', 'term_months', 'currency', 'prices', 'platform_limits', 'included_bundle_revision_ids', 'included_extra_branches', 'extra_branch_prices', 'extra_branches_limit', 'included_users', 'included_storage_mb', 'storage_step_mb', 'storage_step_threshold_mb', 'storage_large_step_mb', 'user_prices', 'storage_prices', 'policy_revision_id', 'trial_days']
     const body = { ...Object.fromEntries(fields.map(k => [k, next[k]])), optional_bundle_revision_ids: [...before.optional_bundle_revision_ids, draft.id], reason }
     const edited = await api('PATCH', `/plans/${next.id}`, { ...body, edit_revision: next.edit_revision })
     expect(edited.status, JSON.stringify(edited.body)).toBe(200)

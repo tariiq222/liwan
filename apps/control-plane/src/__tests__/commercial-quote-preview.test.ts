@@ -20,7 +20,7 @@ suite('quote preview without persistence', () => {
       prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2500) }], storage_prices: [{ cadence: monthly, amount: money(500) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
     plan = (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
     const tenant = randomUUID(); customer = randomUUID()

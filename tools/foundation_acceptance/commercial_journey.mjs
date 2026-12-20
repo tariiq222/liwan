@@ -34,7 +34,7 @@ export async function commercialJourney({ send, stepUp, version, readOrder, edge
     storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
     user_prices: [{ cadence, amount: amount(2900) }], storage_prices: [{ cadence, amount: amount(100) }],
     policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002',
-    trial_days: 14, grace_days: 0, auto_suspend: true, auto_renew_allowed: true,
+    trial_days: 14,
   }), 201, 'plan draft')
   await stepUp()
   const validated = requireStatus(await request(`/plans/${draft.id}/validate`, { edit_revision: draft.edit_revision, reason }), 200, 'validate plan')

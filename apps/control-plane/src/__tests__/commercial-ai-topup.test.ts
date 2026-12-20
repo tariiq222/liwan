@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { riyadhDate, type Principal } from '@liwan/commercial-contracts'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { routesB } from '../commercial/routes-b.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
@@ -44,7 +44,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       prices: [{ cadence: monthly, amount: money(price) }], platform_limits: limits, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null, included_users: 3, included_storage_mb: 20480,
       storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: POLICY_NO_TAX, trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
+      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: POLICY_NO_TAX, trial_days: 0 })
     expect(draft.status, JSON.stringify(draft.body)).toBe(201)
     const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'AI top-up tests' })
     expect(validated.status, JSON.stringify(validated.body)).toBe(200)
@@ -357,7 +357,7 @@ suite('AI balance top-up: quote, payment, ledger, delivery, refund', () => {
       const draft = await api('POST', '/plans', { name: `Bad ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(0) }],
         platform_limits: { [key]: 5 }, included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 0, extra_branch_prices: [], extra_branches_limit: null, included_users: 3,
         included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [], storage_prices: [], policy_revision_id: POLICY_NO_TAX,
-        trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
+        trial_days: 0 })
       const validated = draft.status === 201 ? await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'AI key' }) : draft
       expect(JSON.stringify(validated.body)).toContain('platform_limit_derived')
       expect(validated.status).toBe(422)

@@ -409,7 +409,7 @@ function reserveAttempt(pool: Pool, input: AttemptInput, attemptId: string, spec
       const subscription = (await client.query('SELECT id,tenant_id FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0]
       await requireReachableManager(client, customer, subscription)
     }
-    if (spec.kind === 'form' && spec.save_card) await assertAutoRenewAllowed(client, order.target_revision_id)
+    if (spec.kind === 'form' && spec.save_card) await assertAutoRenewAllowed(client)
     const live = (await client.query('SELECT * FROM payment_attempts WHERE order_id=$1 AND status = ANY($2::text[])', [order.id, LIVE_ATTEMPT_STATUSES])).rows[0]
     if (live) return { row: live, fresh: false }
     const invoice = (await client.query("SELECT * FROM invoices WHERE order_id=$1 AND status='issued' ORDER BY created_at LIMIT 1 FOR UPDATE", [order.id])).rows[0]

@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { migrate } from '../db.js'
-import { issueInvoiceFromQuote, getInvoice, listInvoices } from '../commercial/invoices.js'
+import { issueInvoiceFromCharge, getInvoice, listInvoices } from '../commercial/invoices.js'
+import { chargeOfQuote } from '../commercial/stored-charge.js'
 import { enqueueOutbox, claimOutbox, completeOutbox } from '../commercial/outbox.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
@@ -42,7 +43,7 @@ suite('commercial billing invoices + outbox', () => {
       { key: 'storage', kind: 'storage', timing: 'now', description: 'Storage', quantity: 15, amount: m(7500), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: a.rid })
     const client = await pool.connect()
     let issued
-    try { await client.query('BEGIN'); issued = await issueInvoiceFromQuote(client, { order: a.order, quote }); await client.query('COMMIT') } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
+    try { await client.query('BEGIN'); issued = await issueInvoiceFromCharge(client, { order: a.order, charge: chargeOfQuote(quote) }); await client.query('COMMIT') } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
     expect(issued!.lines.map(l => l.kind)).toEqual(expect.arrayContaining(['users', 'storage']))
     const read = await getInvoice(pool, issued!.id, { customer_id: a.order.customer_id })
     expect(read!.lines.find(l => l.kind === 'users')).toMatchObject({ quantity: 7, unit_amount: m(2500) })
@@ -52,7 +53,7 @@ suite('commercial billing invoices + outbox', () => {
     const a = await seed(), b = await seed()
     const c = await pool.connect()
     let ia, ib
-    try { ia = await issueInvoiceFromQuote(c, { order: a.order, quote: mkQuote(a.rid) }); ib = await issueInvoiceFromQuote(c, { order: b.order, quote: mkQuote(b.rid) }) } finally { c.release() }
+    try { ia = await issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid)) }); ib = await issueInvoiceFromCharge(c, { order: b.order, charge: chargeOfQuote(mkQuote(b.rid)) }) } finally { c.release() }
     expect(ia!.number).toMatch(/^NSQ-\d{4}-\d{6}$/)
     expect(ia!.number).not.toBe(ib!.number)
     expect(ia).toMatchObject({ kind: 'initial', status: 'issued', official_tax_invoice: false, subtotal: m(100000), tax: m(15000), total: m(115000) })
@@ -65,15 +66,15 @@ suite('commercial billing invoices + outbox', () => {
     const a = await seed()
     const c = await pool.connect()
     try {
-      expect(await issueInvoiceFromQuote(c, { order: a.order, quote: mkQuote(a.rid, 0, 0) })).toBeNull()
-      await expect(issueInvoiceFromQuote(c, { order: a.order, quote: mkQuote(a.rid, 999, 15000) })).rejects.toThrow('invoice_total_mismatch')
+      expect(await issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid, 0, 0)) })).toBeNull()
+      await expect(issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid, 999, 15000)) })).rejects.toThrow('invoice_total_mismatch')
     } finally { c.release() }
   })
   it('customer-scoped getInvoice hides other customers', async () => {
     const a = await seed(), other = await seed()
     const c = await pool.connect()
     let inv
-    try { inv = await issueInvoiceFromQuote(c, { order: a.order, quote: mkQuote(a.rid) }) } finally { c.release() }
+    try { inv = await issueInvoiceFromCharge(c, { order: a.order, charge: chargeOfQuote(mkQuote(a.rid)) }) } finally { c.release() }
     expect(await getInvoice(pool, inv!.id, { customer_id: a.order.customer_id })).toMatchObject({ id: inv!.id })
     expect(await getInvoice(pool, inv!.id, { customer_id: other.order.customer_id })).toBeNull()
   })

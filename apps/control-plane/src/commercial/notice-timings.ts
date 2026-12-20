@@ -6,7 +6,7 @@ export const TRIAL_NOTICE_DAYS = [7, 3, 1, 0] as const
 /** A renewal that owes money: this many days before it (only thresholds shorter than the billing cadence are sent). */
 export const RENEWAL_NOTICE_DAYS = [7, 3, 1] as const
 
-/** A past-due subscription whose plan suspends automatically: this many days before access stops (only thresholds shorter than the plan's grace period are sent). */
+/** A past-due subscription, while the billing settings suspend automatically: this many days before access stops (only thresholds shorter than the grace it was given are sent). */
 export const SUSPENSION_NOTICE_DAYS = [3, 1] as const
 
 /** A cancelled subscription: the reminder goes this many days before the paid period ends. */

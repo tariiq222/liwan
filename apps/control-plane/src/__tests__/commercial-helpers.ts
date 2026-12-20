@@ -1,7 +1,7 @@
 import { Pool } from 'pg'
 import { randomUUID, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { migrate } from '../db.js'
+import { loadMigrations, migrate, transaction } from '../db.js'
 import { commercialHttp } from '../commercial/http.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { paymentTokenKeyring } from '../config.js'
@@ -37,8 +37,26 @@ function engineSolution() {
   return { schema_version: 3, descriptor_grammar: 'limit:key | limit:key:<int> | boolean:key', id: 'engine_fixture', name: 'Engine fixture', industry: 'none',
     base_modules: ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations'], tiers }
 }
-export async function setup(pool: Pool) {
+/** How unpaid invoices and saved cards are treated, for the whole database; whatever `rules` leaves out is as a new installation has it. */
+export async function setBillingRules(pool: Pool, rules: { grace_days?: number; auto_suspend?: boolean; auto_renew_allowed?: boolean } = {}) {
+  await pool.query('UPDATE billing_settings SET grace_days=$1,auto_suspend=$2,auto_renew_allowed=$3 WHERE singleton', [rules.grace_days ?? 7, rules.auto_suspend ?? true, rules.auto_renew_allowed ?? true])
+}
+/** Brings a database that holds no card up to the schema of release `last` and no further, for what a later file changes. */
+export async function migrateThrough(pool: Pool, last: number) {
+  await transaction(pool, async client => {
+    await client.query('CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
+    await client.query("SET LOCAL liwan.seal_payment_tokens = 'on'")
+    const applied = new Set((await client.query('SELECT version FROM schema_migrations')).rows.map(r => r.version))
+    for (const [version, body] of await loadMigrations()) {
+      if (version > last || applied.has(version)) continue
+      await client.query(body)
+      await client.query('INSERT INTO schema_migrations(version) VALUES($1)', [version])
+    }
+  })
+}
+export async function setup(pool: Pool, rules: Parameters<typeof setBillingRules>[1] = {}) {
   await migrate(pool)
+  await setBillingRules(pool, rules)
   const solution = engineSolution()
   const version = `commercial-${randomUUID()}`
   await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)", [randomUUID(), version, solution, createHash('sha256').update(JSON.stringify(solution)).digest('hex')])
@@ -58,6 +76,16 @@ export function client(pool: Pool, caps: any[] = ALL, issuer = 'commercial-test'
 }
 export const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 export const monthly = { unit: 'month' as const, count: 1 }
+
+/** Creates, validates and publishes one public monthly plan of 12 months. `body` holds its prices and what it includes. */
+export async function publishPlan(api: ReturnType<typeof client>, body: Record<string, unknown>) {
+  const reason = 'Plan fixture'
+  const created = await api('POST', '/plans', { name: `Plan ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', platform_limits: {}, included_bundle_revision_ids: [], extra_branches_limit: null,
+    storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, ...body })
+  if (created.status !== 201) throw new Error(`plan fixture refused: ${JSON.stringify(created.body)}`)
+  const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
+  return (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
+}
 
 /** A saved card for a customer, the way the renewal path reads it: the default active row. Display facts are fixed; only the token and status vary. */
 export async function seedPaymentMethod(pool: Pool, customerId: string, token: string, over: { id?: string; status?: 'active' | 'inactive' | 'removed'; is_default?: boolean; provider?: string; mode?: string; brand?: string; last_four?: string } = {}) {

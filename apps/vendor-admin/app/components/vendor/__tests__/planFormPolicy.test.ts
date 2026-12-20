@@ -28,7 +28,7 @@ const savedPlan = (policyId: string) => ({
   name: 'P', audience: { kind: 'public' as const }, term_months: 12, prices: [], included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
   included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
   user_prices: [], storage_prices: [], included_extra_branches: 0, extra_branch_prices: [], extra_branches_limit: null,
-  platform_limits: {}, trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: false, policy_revision_id: policyId,
+  platform_limits: {}, trial_days: 0, policy_revision_id: policyId,
 })
 
 const useI18n = () => ({ t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key), locale: Vue.ref('en') })
@@ -42,7 +42,7 @@ function fillDraft(draft: any) {
   draft.prices = [row('100')]; draft.user_prices = [row('25')]; draft.storage_prices = [row('5')]; draft.extra_branch_prices = [row('20')]
   draft.included_users = '3'; draft.included_storage_mb = '5120'; draft.included_extra_branches = '0'
   draft.extra_branches_limit.mode = 'unlimited'
-  draft.trial_days = '0'; draft.grace_days = '7'; draft.auto_suspend = 'true'; draft.auto_renew_allowed = 'false'; draft.reason = 'سبب'
+  draft.trial_days = '0'; draft.reason = 'سبب'
 }
 function filledSetup(props: Record<string, unknown>, emit: (...args: unknown[]) => void = () => {}) {
   const setup = form().setup(props, emit)

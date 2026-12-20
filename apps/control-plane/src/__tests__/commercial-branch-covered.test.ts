@@ -4,7 +4,7 @@ import { Pool } from 'pg'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Principal } from '@liwan/commercial-contracts'
 import { setup, client, money, monthly, url } from './commercial-helpers.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { createCustomerTerms } from '../commercial/customer-terms.js'
 import { generateRenewals } from '../commercial/renewals.js'
@@ -25,13 +25,13 @@ suite('a customer fills the branch places of its agreement', () => {
   let plan: { id: string }
 
   beforeAll(async () => {
-    const { version } = await setup(pool)
+    const { version } = await setup(pool, { grace_days: 2 })
     await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Covered branches' })
     // Two extra branches are included; the rest are sold.
     const created = await api('POST', '/plans', { name: `Covered ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }],
       platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 2, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }],
       extra_branches_limit: 8, included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 2, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason: 'Covered branches' })
     plan = (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Covered branches' })).body
   })

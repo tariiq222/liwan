@@ -4,7 +4,7 @@ import { Pool } from 'pg'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createBranchQuote } from '../commercial/customer-http.js'
 import { applyReceipt, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { generateRenewals, onRenewalPaid } from '../commercial/renewals.js'
@@ -19,12 +19,12 @@ suite('orders against the state of the account', () => {
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
   let plan: any
   beforeAll(async () => {
-    const { version } = await setup(pool)
+    const { version } = await setup(pool, { grace_days: 2 })
     await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Account state orders' })
     const draft = await api('POST', '/plans', { name: `State ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {},
       included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null, included_users: 1, included_storage_mb: 0,
       storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(3000) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 2, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     const valid = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Account state orders' })
     plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: valid.body.edit_revision, reason: 'Account state orders' })).body
   })

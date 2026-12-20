@@ -1,19 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
-import { acceptQuoteRequestSchema, orderSchema, initialOrderStates, quoteSchema, addCadence, type AcceptQuoteRequest, type Principal, type ProcessReason, type Quote } from '@liwan/commercial-contracts'
+import { orderSchema, initialOrderStates, type AcceptQuoteRequest, type Charge, type ChargeTarget, type Principal, type ProcessReason } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { moneyExpected, withdrawFirstInvoice } from './renewal-void.js'
 import { assertNotUnderReview, replacesHeldSql } from './invoice-due.js'
 import { recordInvoiceVoided } from './process-log.js'
 import { endDunning } from './renewals.js'
 import { collectsFirstPeriodSql } from './first-period.js'
-import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
+import { CommercialHttpError, iso } from './lifecycle.js'
 import { requireCapability } from './authorization.js'
-import { compilePurchasedEntitlement, currentPeriodOn, loadQuoteSources, pricingBaseline, pricingOf, sameIds } from './quote-sources.js'
-import { assertPolicyIssuable } from './policies.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
-import { issueInvoiceFromQuote } from './invoices.js'
+import { issueInvoiceFromCharge } from './invoices.js'
 import { enqueueOutbox } from './outbox.js'
 import { lookup } from './payments.js'
 import { assertCoveredBranchChange, branchPlaces, reserveBranchesForOrder, restoreBranchesForOrder } from './branches.js'
@@ -63,8 +61,8 @@ export async function requireReachableManager(client: Pick<PoolClient, 'query'>,
 }
 
 /** Whether this order is a paid first order: the one case the reachable-manager rule guards. */
-export function isPaidFirstOrder(order: { payment_state?: string; kind?: string }, quoteDueNow: number, appliedRevisionId: string | null | undefined) {
-  return quoteDueNow > 0 && !appliedRevisionId && order.kind !== 'renewal'
+export function isPaidFirstOrder(order: { payment_state?: string; kind?: string }, dueNow: number, appliedRevisionId: string | null | undefined) {
+  return dueNow > 0 && !appliedRevisionId && order.kind !== 'renewal'
 }
 
 /** A missing or short reason reaches `cancelOrder`, which answers 422 `reason_required` for both. */
@@ -219,46 +217,60 @@ export function customerOrderStatusView(row: Record<string, any>) {
   return { id, kind, payment_state, fulfillment_state, cancelled: Boolean(row.cancelled), customer_cancellable, due_now, created_at }
 }
 
-async function findReplay(client: Pick<Pool, 'query'> | PoolClient, quote: Quote, input: AcceptQuoteRequest, digest: string) {
-  const r = await client.query('SELECT * FROM orders WHERE customer_id=$1 AND idempotency_key=$2', [quote.customer_id, input.idempotency_key])
+export async function findReplay(client: Pick<Pool, 'query'> | PoolClient, customerId: string, input: OrderInput, digest: string) {
+  const r = await client.query('SELECT * FROM orders WHERE customer_id=$1 AND idempotency_key=$2', [customerId, input.idempotency_key])
   if (!r.rowCount) return null
   if (r.rows[0].request_digest !== digest) throw new CommercialHttpError('idempotency_conflict', 409)
   return { order: orderView(r.rows[0]), replay: true }
 }
 
+type OrderInput = Pick<AcceptQuoteRequest, 'expected_subscription_revision' | 'idempotency_key'>
+type OrderKind = 'new' | 'change' | 'branch_add' | 'branch_restore' | 'branch_archive'
+export type OrderContext = { kind: OrderKind; subscription: { id: string; state: string; trial_ends_at: Date | null }; applied: Record<string, any> | null }
+/** The branches an order adds, archives and restores. */
+type BranchChange = { adds: { name: string }[]; archive: string[]; restore: string[]; quoted_paid: number }
 /**
- * Whether the quote buys an AI balance and nothing else: what the subscription runs and renews stays as it is, so the order is no change in flight. It
- * targets the applied revision, stops no invoice, and paying it delivers the balance through the ledger.
+ * What an order is placed from: the charge, the branches it changes, and what it delivers. The functions compare it with, or compile it against, the
+ * configuration now applied (`applied` is its snapshot), so they run once the order holds the subscription.
  */
-async function topsUpOnly(client: PoolClient, quote: Quote, applied: Record<string, any>): Promise<boolean> {
-  if (!quote.lines.some(line => line.kind === 'ai_topup') || quote.lines.some(line => line.timing === 'now' && !['ai_topup', 'tax'].includes(line.kind) && line.amount.minor !== 0)) return false
-  if (quote.plan_revision_id !== applied.plan_revision_id || (quote.terms_revision_id ?? null) !== (applied.terms_revision_id ?? null)
-    || !sameIds(quote.bundle_revision_ids, applied.bundle_revision_ids) || JSON.stringify(quote.cadence) !== JSON.stringify(applied.cadence)) return false
-  const plan = (await client.query('SELECT included_users AS users,included_storage_mb AS storage_mb FROM plan_revisions WHERE id=$1', [applied.plan_revision_id])).rows[0]
-  const asked = pricingBaseline(quote, { ...plan, extra_branches: Number(applied.included_extra_branches) }), bought = await pricingOf(client, applied)
-  return asked.paid_users === bought.paid_users && asked.paid_storage_gb === bought.paid_storage_gb && asked.paid_extra_branches === bought.paid_extra_branches
+export type OrderRequest = {
+  charge: Charge
+  branches: BranchChange | null
+  /** Whether it asks for the configuration already applied. */
+  keepsConfiguration(applied: Record<string, any>): Promise<boolean>
+  keepsTerms(applied: Record<string, any>): boolean
+  target(context: OrderContext): Promise<ChargeTarget>
 }
 
-/** The transaction half of acceptance, shared with a trial order so both paths build one snapshot shape. */
-export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteRequest, digest: string, quote: Quote, principal: Principal, now = new Date()) {
+/**
+ * Whether the charge buys an AI balance and nothing else: what the subscription runs and renews stays as it is, so the order is no change in flight. It
+ * targets the applied revision, stops no invoice, and paying it delivers the balance through the ledger.
+ */
+const topsUpOnly = async ({ charge, keepsConfiguration }: OrderRequest, applied: Record<string, any>): Promise<boolean> =>
+  charge.lines.some(line => line.kind === 'ai_topup') && charge.lines.every(line => ['ai_topup', 'tax'].includes(line.kind) || line.amount_minor === 0)
+  && keepsConfiguration(applied)
+
+/** Places one order and its invoice inside the caller's transaction. A trial's order takes this path too, so both build one snapshot shape. */
+export async function acceptOrderOn(client: PoolClient, input: OrderInput, digest: string, request: OrderRequest, principal: Principal, now: Date) {
+  const { charge, branches } = request
   // Lock the existing customer first: it serializes first-subscription creation too.
-  const customerResult = await client.query('SELECT * FROM customers WHERE id=$1 FOR UPDATE', [quote.customer_id])
+  const customerResult = await client.query('SELECT * FROM customers WHERE id=$1 FOR UPDATE', [charge.customer_id])
   if (!customerResult.rowCount) throw new CommercialHttpError('not_found', 404)
   const customer = customerResult.rows[0]
   if (principal.kind === 'customer' && customer.tenant_id !== principal.tenant_id) throw new CommercialHttpError('not_found', 404)
-  const existing = await findReplay(client, quote, input, digest)
+  const existing = await findReplay(client, charge.customer_id, input, digest)
   if (existing) return existing
-  let subscription = (await client.query('SELECT * FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [quote.customer_id])).rows[0]
+  let subscription = (await client.query('SELECT * FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [charge.customer_id])).rows[0]
   // A4: a paid first order needs a manager the fulfilment can invite. Shared mode used to stand in for this rule with
   // trial_required_first, which also refused orders that could have been fulfilled.
-  if (isPaidFirstOrder({ kind: quote.subscription_id && subscription?.applied_revision_id ? 'change' : 'new' }, quote.due_now.minor, subscription?.applied_revision_id))
+  if (isPaidFirstOrder({ kind: charge.subscription_id && subscription?.applied_revision_id ? 'change' : 'new' }, charge.total_minor, subscription?.applied_revision_id))
     await requireReachableManager(client, customer, subscription)
   // A vendor may place a paid first order for a customer with no tenant binding yet (release 1, owner decision
   // 2026-11-06): the order carries the control tenant its fulfilment provisions. Issue #143's invariant is kept where
   // it belongs, in fulfilment: an order with no tenant is never applied, its fulfilment is released with
   // `tenant_required` instead of stranding the payment.
   if (!subscription) {
-    if (quote.subscription_id || input.expected_subscription_revision !== 0) throw new CommercialHttpError('revision_conflict', 409)
+    if (charge.subscription_id || input.expected_subscription_revision !== 0) throw new CommercialHttpError('revision_conflict', 409)
     subscription = (await client.query('INSERT INTO subscriptions(id,customer_id,tenant_id) VALUES($1,$2,$3) RETURNING *', [randomUUID(), customer.id, customer.tenant_id])).rows[0]
   }
   if (subscription.manual_suspension) throw new CommercialHttpError('subscription_suspended', 409)
@@ -268,12 +280,11 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
   // period end. Refusing keeps the customer from paying for something that ends; resuming the subscription reopens changes.
   if (subscription.cancel_requested_at) throw new CommercialHttpError('subscription_cancelling', 409)
   if (subscription.state === 'trialing' && subscription.trial_ends_at && subscription.applied_revision_id && new Date(subscription.trial_ends_at).getTime() <= now.getTime()) throw new CommercialHttpError('trial_ending', 409)
-  if (subscription.revision !== input.expected_subscription_revision || quote.expected_subscription_revision !== subscription.revision || (quote.subscription_id && quote.subscription_id !== subscription.id)) throw new CommercialHttpError('revision_conflict', 409)
+  if (subscription.revision !== input.expected_subscription_revision || charge.expected_subscription_revision !== subscription.revision || (charge.subscription_id && charge.subscription_id !== subscription.id)) throw new CommercialHttpError('revision_conflict', 409)
   const previous = subscription.applied_revision_id ? (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0]?.snapshot : null
-  const branchRequest = (await client.query('SELECT * FROM branch_quote_requests WHERE quote_id=$1', [quote.id])).rows[0]
-  const topup = Boolean(previous) && !branchRequest && await topsUpOnly(client, quote, previous)
-  // A top-up leaves the subscription's revision alone, so the revision does not tell that its quote was already ordered.
-  if (topup && (await client.query('SELECT 1 FROM orders WHERE quote_id=$1', [quote.id])).rowCount) throw new CommercialHttpError('revision_conflict', 409)
+  const topup = Boolean(previous) && !branches && await topsUpOnly(request, previous)
+  // A top-up leaves the subscription's revision alone, so the revision does not tell that its charge was already ordered.
+  if (topup && (await client.query('SELECT 1 FROM orders WHERE quote_id=$1', [charge.id])).rowCount) throw new CommercialHttpError('revision_conflict', 409)
   // What changes in a trial is charged in its first invoice, so one already issued is taken back and issued again once the change is delivered.
   if (subscription.state === 'trialing' && !topup) await withdrawFirstInvoice(client, subscription.id)
   // A hosted attempt may settle later. Keep its accepted target authoritative
@@ -281,89 +292,53 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
   const pending = await client.query(`SELECT 1 FROM orders WHERE subscription_id=$1 AND NOT cancelled AND fulfillment_state<>'applied' AND idempotency_key NOT LIKE $2
     AND NOT ($3 AND kind='renewal' AND payment_state='awaiting_payment') LIMIT 1`, [subscription.id, `${CATALOG_FOLLOW_KEY_PREFIX}%`, topup])
   if (subscription.target_revision_id || pending.rowCount) throw new CommercialHttpError('subscription_change_pending', 409)
-  if (new Date(quote.expires_at).getTime() <= now.getTime()) throw new CommercialHttpError('quote_expired', 422)
-  const kind = branchRequest ? (branchRequest.adds.length ? 'branch_add' : branchRequest.restore.length ? 'branch_restore' : 'branch_archive') : quote.subscription_id && subscription.applied_revision_id ? 'change' : 'new'
-  // Only a new sale needs every revision sellable; a change keeps the revisions the subscription already applied.
-  const sources = await loadQuoteSources(client, customer.id, quote, kind === 'new' ? null : previous)
-  assertPolicyIssuable(sources.policy)
-  // Null terms in a persisted quote means no terms, not the newest later revision.
-  if (!quote.terms_revision_id) sources.terms = null
-  const entitlement = compilePurchasedEntitlement({ ...sources, quantities: { users: quote.requested_users, storage_mb: quote.requested_storage_mb },
-    extraBranches: Math.max(quote.requested_extra_branches, sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches) })
-  if (entitlement.digest !== quote.entitlement_digest) throw new CommercialHttpError('revision_conflict', 409)
+  if (new Date(charge.expires_at).getTime() <= now.getTime()) throw new CommercialHttpError('quote_expired', 422)
+  const kind = branches ? (branches.adds.length ? 'branch_add' : branches.restore.length ? 'branch_restore' : 'branch_archive') : charge.subscription_id && subscription.applied_revision_id ? 'change' : 'new'
+  const target = await request.target({ kind, subscription, applied: previous })
   const revisionId = topup ? subscription.applied_revision_id as string : randomUUID()
   if (previous) await assertDowngradeFitsUsage(client, {
     tenant_id: customer.tenant_id, subscription_id: subscription.id,
-    previous: previous.entitlement?.features ?? {}, target: entitlement.features, branchArchiveIds: branchRequest?.archive, now,
-    keepBranchLimit: principal.kind === 'customer' && branchRequest !== undefined,
+    previous: previous.entitlement?.features ?? {}, target: target.entitlement.features, branchArchiveIds: branches?.archive, now,
+    keepBranchLimit: principal.kind === 'customer' && branches !== null,
   })
   // A customer places only a branch change or a top-up that leaves the configuration as applied (the same purchased number, nothing to pay, the same terms), whoever made
-  // the quote: checked here, under the subscription lock, against what is applied now, so a stale or foreign quote cannot move the purchased number or the price.
-  const customerPlaces = principal.kind === 'customer' && previous && (branchRequest || quote.lines.some(line => line.kind === 'ai_topup')) ? previous : null
+  // the charge: checked here, under the subscription lock, against what is applied now, so a stale or foreign one cannot move the purchased number or the price.
+  const customerPlaces = principal.kind === 'customer' && previous && (branches || charge.lines.some(line => line.kind === 'ai_topup')) ? previous : null
   if (customerPlaces) {
-    assertCoveredBranchChange(customerPlaces, { extra_branches: quote.requested_extra_branches, due_now_minor: branchRequest ? quote.due_now.minor : 0 })
-    if ((quote.terms_revision_id ?? null) !== (customerPlaces.terms_revision_id ?? null)) throw new CommercialHttpError('self_change_disabled', 403)
+    assertCoveredBranchChange(customerPlaces, { extra_branches: target.extra_branch_count, due_now_minor: branches ? charge.total_minor : 0 })
+    if (!request.keepsTerms(customerPlaces)) throw new CommercialHttpError('self_change_disabled', 403)
   }
-  const period = previous ? await currentPeriodOn(client, subscription, previous) : null
-  const periodStart = period ? period.start : quote.effective_date
-  const periodEnd = period ? period.end : quote.next_renewal_at
-  const included = sources.terms?.included_extra_branches ?? sources.plan.included_extra_branches
+  const { source, ...delivered } = target
   const snapshot = {
-    customer_id: customer.id, tenant_id: customer.tenant_id ?? customer.id,
-    plan_revision_id: quote.plan_revision_id, bundle_revision_ids: quote.bundle_revision_ids, terms_revision_id: quote.terms_revision_id,
-    policy_revision_id: quote.policy_revision_id, cadence: quote.cadence,
-    term_start: previous?.term_start ?? periodStart,
-    term_end: previous?.term_end ?? addCadence(periodStart, { unit: 'month', count: sources.terms?.term_months ?? sources.plan.term_months }, 1),
-    period_start: periodStart, period_end: periodEnd, included_extra_branches: included, extra_branch_count: quote.requested_extra_branches,
-    entitlement, quote_id: quote.id,
-    pricing: pricingBaseline(quote, { extra_branches: included, users: sources.plan.included_users, storage_mb: sources.plan.included_storage_mb }),
-    ...(branchRequest ? { branch_archive_ids: branchRequest.archive, ...(branchRequest.restore.length ? { branch_restore_ids: branchRequest.restore } : {}) } : {}),
+    ...source, ...delivered, customer_id: customer.id, tenant_id: customer.tenant_id ?? customer.id, quote_id: charge.id,
+    ...(branches ? { branch_archive_ids: branches.archive, ...(branches.restore.length ? { branch_restore_ids: branches.restore } : {}) } : {}),
   }
   if (!topup) {
-    await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)', [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), quote.id])
+    await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)', [revisionId, subscription.id, subscription.revision + 1, JSON.stringify(snapshot), charge.id])
     const updated = await client.query('UPDATE subscriptions SET target_revision_id=$1,revision=revision+1 WHERE id=$2 RETURNING *', [revisionId, subscription.id])
     subscription = updated.rows[0]
   }
-  const states = initialOrderStates(quote.due_now)
+  const states = initialOrderStates({ minor: charge.total_minor })
   const inserted = await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`, [randomUUID(), customer.id, subscription.id, kind, quote.id, revisionId, subscription.applied_revision_id, states.payment_state, states.fulfillment_state, `${quote.effective_date}T00:00:00+03:00`, input.idempotency_key, digest, quote.due_now.minor, quote.due_now.currency, quote.due_now.exponent])
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`, [randomUUID(), customer.id, subscription.id, kind, charge.id, revisionId, subscription.applied_revision_id, states.payment_state, states.fulfillment_state, `${charge.effective_date}T00:00:00+03:00`, input.idempotency_key, digest, charge.total_minor, charge.currency, charge.exponent])
   const order = orderView(inserted.rows[0])
-  await issueInvoiceFromQuote(client, { order, quote })
-  if (kind === 'new' && !branchRequest && quote.requested_extra_branches > 0) {
+  await issueInvoiceFromCharge(client, { order, charge })
+  if (kind === 'new' && !branches && target.extra_branch_count > 0) {
     await reserveBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, tenant_id: subscription.tenant_id,
-      adds: Array.from({length:quote.requested_extra_branches}, (_, i) => ({name:`Branch ${i+1}`})),
-      quoted_paid: Math.max(0,quote.requested_extra_branches-included), operation_id: order.id })
+      adds: Array.from({length:target.extra_branch_count}, (_, i) => ({name:`Branch ${i+1}`})),
+      quoted_paid: Math.max(0,target.extra_branch_count-target.included_extra_branches), operation_id: order.id })
   }
-  if (branchRequest?.adds.length) {
+  if (branches?.adds.length) {
     if (!subscription.tenant_id) throw new CommercialHttpError('tenant_required', 409)
-    if (branchRequest.archive.length) throw new CommercialHttpError('mixed_branch_change_unsupported', 422)
+    if (branches.archive.length) throw new CommercialHttpError('mixed_branch_change_unsupported', 422)
     await reserveBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, tenant_id: subscription.tenant_id,
-      adds: branchRequest.adds, quoted_paid: branchRequest.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
+      adds: branches.adds, quoted_paid: branches.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
   }
-  if (branchRequest?.restore.length) {
+  if (branches?.restore.length) {
     if (!subscription.tenant_id) throw new CommercialHttpError('tenant_required', 409)
-    await restoreBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, ids: branchRequest.restore, quoted_paid: branchRequest.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
+    await restoreBranchesForOrder(client, { order_id: order.id, subscription_id: subscription.id, ids: branches.restore, quoted_paid: branches.quoted_paid, operation_id: order.id, ...(customerPlaces ? { places: branchPlaces(customerPlaces) } : {}) })
   }
   if (states.payment_state === 'not_required') await enqueueOutbox(client, {kind:'fulfillment.enqueue',aggregate_id:order.id,dedupe_key:revisionId,payload:{ order_id: order.id, subscription_id: subscription.id, target_revision_id: revisionId }})
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), principal.actor_id, 'order.accepted', order.id, 'Customer accepted immutable quote', JSON.stringify({ quote_id: quote.id, customer_id: customer.id, target_revision_id: revisionId })])
+  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), principal.actor_id, 'order.accepted', order.id, 'Customer accepted immutable quote', JSON.stringify({ quote_id: charge.id, customer_id: customer.id, target_revision_id: revisionId })])
   return { order, replay: false }
-}
-
-export async function acceptQuote(pool: Pool, value: unknown, principal: Principal) {
-  requireCapability(principal, principal.kind === 'vendor' ? 'vendor.subscriptions.manage' : 'subscription.manage')
-  const input = acceptQuoteRequestSchema.parse(value)
-  const digest = digestOf(input)
-  const quoteResult = await pool.query('SELECT payload FROM commercial_quotes WHERE id=$1', [input.quote_id])
-  if (!quoteResult.rowCount) throw new CommercialHttpError('not_found', 404)
-  const quote = quoteSchema.parse(quoteResult.rows[0].payload)
-  if (principal.kind === 'customer' && quote.customer_id !== principal.customer_id) throw new CommercialHttpError('not_found', 404)
-  if (principal.kind === 'vendor' && principal.customer_id && quote.customer_id !== principal.customer_id) throw new CommercialHttpError('not_found', 404)
-  try {
-    return await transaction(pool, client => acceptQuoteOn(client, input, digest, quote, principal))
-  } catch (e) {
-    if ((e as { code?: string }).code !== '23505') throw e
-    const existing = await findReplay(pool, quote, input, digest)
-    if (existing) return existing
-    throw new CommercialHttpError('revision_conflict', 409)
-  }
 }

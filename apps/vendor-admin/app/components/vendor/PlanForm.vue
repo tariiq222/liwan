@@ -22,7 +22,6 @@ watch(() => props.resetKey, () => { baseline.value = editable(); attempted.value
 const failure = computed(() => (props.error ? commercialFailure(props.error) : null))
 const serverIssue = (field: string) => { const code = fieldIssue(failure.value, field); return code ? t(commercialErrorKey({ code })) : undefined }
 const dis = computed(() => !hydrated.value || props.busy)
-const choiceItems = computed(() => [{ label: t('vendor.common.yes'), value: 'true' }, { label: t('vendor.common.no'), value: 'false' }])
 const audienceItems = computed(() => [{ label: t('vendor.pricing.audience.public'), value: 'public' }, { label: t('vendor.pricing.audience.customer'), value: 'customer' }])
 const bundleName = (b: BundleView) => `${b.name} · v${b.version}`
 // A bundle may be included or optional, never both; the audience of a plan must be compatible with its bundles.
@@ -80,9 +79,6 @@ const errors = computed(() => {
     if (limit?.mode === 'number' && !/^\d+$/.test(latinDigits(String(limit.value).trim()))) e[`ai_${key}`] = t('vendor.pricing.plan.aiLimitInvalid')
   }
   if (parseCount(draft.trial_days, 3650) === null) e.trial = req
-  if (parseCount(draft.grace_days, 3650) === null) e.grace = req
-  if (!draft.auto_suspend) e.suspend = req
-  if (!draft.auto_renew_allowed) e.renew = req
   if (!draft.policy_revision_id) e.policy = t('vendor.pricing.plan.policyRequired')
   if (props.requireReason && draft.reason.trim().length < 3) e.reason = t('vendor.pricing.reasonRequired')
   return e
@@ -159,9 +155,6 @@ const taxText = computed<string | null>(() => (policy.value ? policyTaxText(poli
     <SharedFormSection panel :title="t('vendor.pricing.sections.lifecycle')" :description="t('vendor.pricing.plan.lifecycleHint')">
       <div class="grid items-start gap-4 sm:grid-cols-2">
         <UFormField :label="t('vendor.pricing.fields.trialDays')" required :error="show('trial') ?? serverIssue('trial_days')"><UInput v-model="draft.trial_days" inputmode="numeric" dir="ltr" class="w-full" :disabled="dis" /></UFormField>
-        <UFormField :label="t('vendor.pricing.fields.graceDays')" required :error="show('grace') ?? serverIssue('grace_days')"><UInput v-model="draft.grace_days" inputmode="numeric" dir="ltr" class="w-full" :disabled="dis" /></UFormField>
-        <UFormField :label="t('vendor.pricing.fields.autoSuspend')" required :error="show('suspend') ?? serverIssue('auto_suspend')"><USelect v-model="draft.auto_suspend" :items="choiceItems" :placeholder="t('vendor.pricing.choose')" class="w-full" :disabled="dis" /></UFormField>
-        <UFormField :label="t('vendor.pricing.fields.autoRenew')" required :help="t('vendor.pricing.plan.autoRenewHint')" :error="show('renew') ?? serverIssue('auto_renew_allowed')"><USelect v-model="draft.auto_renew_allowed" :items="choiceItems" :placeholder="t('vendor.pricing.choose')" class="w-full" :disabled="dis" /></UFormField>
       </div>
     </SharedFormSection>
     <SharedFormSection panel :title="t('vendor.pricing.sections.review')" :description="t('vendor.pricing.plan.reviewHint')">

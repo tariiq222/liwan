@@ -6,7 +6,7 @@ import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { client, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
 import { redateAuditEvents } from './helpers/audit-events.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuoteOn } from '../commercial/orders.js'
+import { acceptQuoteOn } from '../commercial/quote-orders.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
@@ -52,7 +52,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: POLICY, trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: POLICY, trial_days: 14 })
     expect(p.status, JSON.stringify(p.body)).toBe(201)
     const pv = await api('POST', `/plans/${p.body.id}/validate`, { edit_revision: 1, reason })
     plan = (await api('POST', `/plans/${p.body.id}/publish`, { edit_revision: pv.body.edit_revision, reason })).body

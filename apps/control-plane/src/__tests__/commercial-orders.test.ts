@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
-import { acceptQuote, cancelOrder } from '../commercial/orders.js'
+import { cancelOrder } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { createCustomerTerms } from '../commercial/customer-terms.js'
@@ -23,9 +24,9 @@ suite('commercial B1 atomic orders', () => {
   async function customer() { const id = randomUUID(); await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [id, 'B1 customer', 'Manager', 'b1@example.test']); return id }
   const accept = (q: any, key = randomUUID()) => ({ quote_id: q.id, expected_subscription_revision: q.expected_subscription_revision, idempotency_key: key })
   beforeAll(async () => {
-    const { version } = await setup(pool)
+    const { version } = await setup(pool, { grace_days: 0 })
     await api('POST','/catalog/releases',{catalog_version: version,reason:'B1 acceptance'})
-    const c = await api('POST','/plans',{name:`B1 ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(10000)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0,grace_days:0,auto_suspend:true,auto_renew_allowed:true})
+    const c = await api('POST','/plans',{name:`B1 ${randomUUID()}`,audience:{kind:'public'},term_months:12,currency:'SAR',prices:[{cadence:monthly,amount:money(10000)}],platform_limits: {},included_bundle_revision_ids:[],optional_bundle_revision_ids:[],included_extra_branches:1,extra_branch_prices:[{cadence:monthly,amount:money(5000)}],extra_branches_limit:null,included_users:1,included_storage_mb:0,storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices:[{cadence:monthly,amount:money(0)}],storage_prices:[{cadence:monthly,amount:money(0)}],policy_revision_id:'6f1c3d8e-0000-4000-8000-000000000002',trial_days:0})
     const v = await api('POST',`/plans/${c.body.id}/validate`,{edit_revision:1,reason:'B1 acceptance'})
     plan = (await api('POST',`/plans/${c.body.id}/publish`,{edit_revision:v.body.edit_revision,reason:'B1 acceptance'})).body
   })

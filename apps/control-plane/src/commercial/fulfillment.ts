@@ -1,4 +1,4 @@
-import { disableAutoRenewIfPlanForbids } from './auto-renew.js'
+import { disableAutoRenewIfForbidden } from './auto-renew.js'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { transaction } from '../db.js'
@@ -74,8 +74,8 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
       state=CASE WHEN state='pending' AND applied_revision_id IS NULL THEN 'active' ELSE state END,
       renewal_at=CASE WHEN applied_revision_id IS NULL THEN COALESCE($3::date,renewal_at) ELSE renewal_at END,
       revision=revision+1 WHERE id=$1`, [order.subscription_id, order.target_revision_id, firstRenewalAt])
-    // A plan that does not allow automatic renewal ends it the moment it is applied; the saved card stays.
-    await disableAutoRenewIfPlanForbids(client, order.subscription_id)
+    // Automatic renewal the settings no longer allow ends with the next configuration applied; the saved card stays.
+    await disableAutoRenewIfForbidden(client, order.subscription_id)
     if(!order.applied_revision_id){
       // The HQ branch is the tenant's root company; a first activation without it is an incomplete observation.
       if(!Number.isSafeInteger(receipt.root_company_id) || receipt.root_company_id!<1)throw Error('observed_mismatch')

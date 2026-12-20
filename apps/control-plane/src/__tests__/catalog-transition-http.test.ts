@@ -4,7 +4,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { vendorSession } from './helpers/vendor-session.js'
-import { removeAuditEvents } from './helpers/audit-events.js'
 import { createApp } from '../http.js'
 import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
@@ -16,20 +15,23 @@ const sha = (name: string) => createHash('sha256').update(readFileSync(join(repo
  * Import validates the catalog itself, so publish is the only manual transition and it re-runs the same check.
  * `/validate` is gone, a publish from a source that is not the one publishable catalog is refused, and a catalog
  * the check refuses stays `validated` with the row untouched.
+ *
+ * The publish gate reads every live bundle and subscription in the database, so the suite has a database of its own.
  */
 describe.skipIf(!url)('catalog publish is the only transition and re-checks the catalog', () => {
-  const pool = new Pool({ connectionString: url })
+  const dbName = `liwan_control_scratch_transition${randomUUID().replace(/-/g, '').slice(0, 8)}`
+  const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
+  const pool = new Pool({ connectionString: url && withDb(dbName) })
   const config = { installationId: 'catalog-transition-test', key: 'synthetic-catalog-key-'.repeat(3), inventoryPath: '/unused', stateDir: '/unused', repositoryRoot: repo, python: 'python3' }
   // The same app with an interpreter that cannot run the check: the repository check itself must refuse the publish.
   const brokenServer = createApp(pool, { ...config, python: '/nonexistent/python3' })
   const server = createApp(pool, config)
-  const created: string[] = []
+  let databaseCreated = false
   let origin: string, brokenOrigin: string, headers: (method: string, path: string, body?: string) => Record<string, string>
 
   async function entry(status: 'draft' | 'validated', sourceSha: string) {
     const id = randomUUID()
     await pool.query('INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,$3,$4,$5)', [id, `transition-${id}`, status, '{}', sourceSha])
-    created.push(id)
     return id
   }
   async function transition(base: string, id: string, action: string) {
@@ -40,7 +42,9 @@ describe.skipIf(!url)('catalog publish is the only transition and re-checks the 
   const status = async (id: string) => (await pool.query('SELECT status,published_at FROM catalog_entries WHERE id=$1', [id])).rows[0] as { status: string, published_at: string | null }
 
   beforeAll(async () => {
-    await migrate(pool)
+    const admin = new Pool({ connectionString: withDb('postgres') })
+    try { await admin.query(`CREATE DATABASE ${dbName}`); databaseCreated = true } finally { await admin.end() }
+    await migrate(pool, { allowEmptyDatabase: true })
     headers = (await vendorSession(pool, config.installationId, ['owner'], { key: config.key })).headers
     const listen = async (app: ReturnType<typeof createApp>) => {
       await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve))
@@ -51,11 +55,10 @@ describe.skipIf(!url)('catalog publish is the only transition and re-checks the 
     brokenOrigin = await listen(brokenServer)
   })
   afterAll(async () => {
-    if (created.length) {
-      await removeAuditEvents(pool, 'subject = ANY($1::text[])', [created])
-      await pool.query('DELETE FROM catalog_entries WHERE id = ANY($1::uuid[])', [created])
-    }
     await new Promise<void>(resolve => server.close(() => resolve())); await new Promise<void>(resolve => brokenServer.close(() => resolve())); await pool.end()
+    if (!databaseCreated) return
+    const admin = new Pool({ connectionString: withDb('postgres') })
+    try { await admin.query(`DROP DATABASE ${dbName}`) } finally { await admin.end() }
   })
 
   it('no longer offers a validate transition', async () => {

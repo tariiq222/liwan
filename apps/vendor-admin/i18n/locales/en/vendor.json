@@ -1115,7 +1115,7 @@
         "pricesAndBundles": "Prices and add-ons",
         "basePrices": "Billing cadences and base price",
         "bundles": "Add-ons",
-        "lifecycle": "Trial, grace and renewal",
+        "lifecycle": "Trial",
         "storage": "Extra storage",
         "quantities": "Included quantities",
         "included": "What the add-on includes"
@@ -1142,9 +1142,6 @@
         "userPrice": "Extra user price",
         "storagePrice": "Extra storage price (GB)",
         "trialDays": "Trial days",
-        "graceDays": "Grace days",
-        "autoSuspend": "Auto-suspend when overdue",
-        "autoRenew": "Allow auto-renew",
         "catalogVersion": "Applications release"
       },
       "audience": {
@@ -1195,7 +1192,6 @@
         "bundlesHint": "Pick from published available add-ons. An add-on is included or optional, not both.",
         "hq": "Headquarters is always included in every plan.",
         "lifecycleHint": "Explicit values, no defaults.",
-        "autoRenewHint": "Controlled by the administrator.",
         "reviewHint": "The approved policy governs calculation.",
         "basePricesHint": "Base plan price for each cadence."
       },
@@ -1265,7 +1261,7 @@
         "quote_missing": "Quote not found.",
         "quote_kind_unsupported": "Preview supports new subscriptions only.",
         "terms_unsupported": "Customer terms are not supported in preview.",
-        "content_digest_mismatch": "Content changed since it was saved. Reload and review the draft.",
+        "content_digest_mismatch": "What was saved no longer matches the draft. Review it, save it again, then retry.",
         "review_required": "Review and validate the draft before publishing.",
         "audience_invalid": "Choose a customer for a customer-specific audience.",
         "branch_limit_invalid": "The extra-branch limit is below the included branches.",
@@ -2048,6 +2044,8 @@
         "seller": "Seller identity on invoices",
         "sellerHint": "Printed on every customer invoice, copied onto each invoice when it is issued. A legal name in either language is required before it shows; the rest is optional. There is no tax number field: Liwan is not VAT-registered.",
         "refund": "Refund window",
+        "unpaid": "Unpaid invoices and renewal",
+        "unpaidHint": "Applies to every customer as soon as it is saved.",
         "onboarding": "Assisted onboarding",
         "bank": "Bank transfer account",
         "bankHint": "Customers see this account on an unpaid invoice. Leave the IBAN empty to stop offering bank transfer.",
@@ -2066,6 +2064,12 @@
         "sellerAddressHint": "One address line per row.",
         "window": "Refund window (days)",
         "windowHint": "A full refund is allowed only for the customer's first payment and only within these days of it.",
+        "graceDays": "Grace days",
+        "graceDaysHint": "The time between an invoice falling due and the end of the grace period. Enter 0 for no grace. A grace already running keeps its end date.",
+        "autoSuspend": "Suspend the account automatically when the grace days end",
+        "autoSuspendHint": "When this is off, the subscription stays overdue and keeps working until you act. Switching it on stops the accounts already past their grace days at the next run.",
+        "autoRenewAllowed": "Let customers renew automatically with their saved card",
+        "autoRenewAllowedHint": "When this is off, automatic charges stop for every customer and they pay renewal invoices themselves.",
         "accountName": "Account name",
         "accountNumber": "Account number",
         "iban": "IBAN",
@@ -2081,6 +2085,7 @@
       "errors": {
         "sellerEmail": "Enter a valid email address, or leave it empty.",
         "window": "Enter a whole number of days between 0 and 365.",
+        "graceDays": "Enter a whole number of days between 0 and 3650.",
         "iban": "Enter a Saudi IBAN (SA and 22 digits), or leave it empty.",
         "onboardingFee": "Enter a whole amount in SAR, without fractions, such as 499, or 0 to stop offering onboarding.",
         "reason": "Enter a reason of at least 3 characters."

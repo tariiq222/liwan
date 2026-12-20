@@ -1,52 +1,30 @@
 import { deletionClockRunningSql } from './tenant-deletion-read.js'
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { addCadence, riyadhDate, type Quote } from '@liwan/commercial-contracts'
-import { computeQuote } from '@liwan/commercial-contracts/server'
+import { addCadence, riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { latestPublishedBundlePrices, loadQuoteSources, owesAtRenewal, pricingBaseline, pricingOf, purchasedQuantities } from './quote-sources.js'
+import { owesAtRenewal } from './quote-sources.js'
+import { renewalChargeOf, type PriceChange } from './renewal-charge.js'
 import { dateOnly } from './date-only.js'
-import { assertPolicyIssuable, policyWire } from './policies.js'
-import { issueInvoiceFromQuote } from './invoices.js'
+import { issueInvoiceFromCharge } from './invoices.js'
 import { clearUnpaidChange, orderView } from './orders.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
 import type { ReturnOrigin } from './return-origin.js'
 import { enqueueOutbox } from './outbox.js'
 import { enqueueBillingNotice } from './billing-notices.js'
 import { recordSubscriptionState } from './process-log.js'
-import { invoiceDueSql, invoiceGraceSql, invoiceHeldSql, invoiceOverdueSql, replacesHeldSql, transferRejectedSql } from './invoice-due.js'
+import { billingSettings } from './billing-settings.js'
+import { invoiceDueSql, invoiceGraceSql, invoiceOverdueSql, invoiceStopsSql, replacesHeldSql, transferRejectedSql } from './invoice-due.js'
 import { lockCustomerOf } from './form-payments.js'
 import { topupInvoiceSql } from './topup-order.js'
-import { recompiledEntitlementOn } from './catalog-entitlements.js'
 import { collectsFirstPeriodSql, FIRST_INVOICE_DAYS, LATE_FIRST_INVOICE_DAYS, neverPaidTrialSql } from './first-period.js'
 
 const date = (v: any): string => dateOnly(v)
 
-/** The price the current period was billed at: the previous renewal's quote once one exists, otherwise the applied baseline. */
-async function billedBundleMinor(client: PoolClient, subscriptionId: string, snapshot: Record<string, any>) {
-  const row = (await client.query(`SELECT q.payload FROM renewals r JOIN orders o ON o.id=r.order_id
-    JOIN commercial_quotes q ON q.id=o.quote_id WHERE r.subscription_id=$1 AND r.kind='renewal' AND r.status<>'superseded'
-    ORDER BY r.period_start DESC, r.created_at DESC LIMIT 1`, [subscriptionId])).rows[0]
-  if (!row) return (snapshot.pricing?.bundle_minor ?? {}) as Record<string, number>
-  return pricingBaseline(row.payload, { extra_branches: 0, users: 0, storage_mb: 0 }).bundle_minor
-}
-
 /** One notice per changed add-on and published revision, in the renewal's transaction. A repeat of the same revision inserts nothing. */
-async function enqueuePriceChanges(client: PoolClient, input: {
-  subscriptionId: string; bundles: { id: string; bundle_id: string; name: string }[]; quote: Quote
-  billed: Record<string, number>; latest: Map<string, { id: string }>; invoiceId?: string
-}) {
-  const charged = pricingBaseline(input.quote, { extra_branches: 0, users: 0, storage_mb: 0 }).bundle_minor
-  for (const bundle of input.bundles) {
-    if (!input.quote.lines.some(line => line.key === `price_change:${bundle.bundle_id}`)) continue
-    const published = input.latest.get(bundle.bundle_id)
-    if (!published) continue
-    const money = (minor: number) => ({ currency: input.quote.due_now.currency, exponent: input.quote.due_now.exponent, minor })
-    await enqueueBillingNotice(client, `price_changed:${input.subscriptionId}:${bundle.bundle_id}:${published.id}`, {
-      type: 'price_changed', subscription_id: input.subscriptionId, invoice_id: input.invoiceId,
-      price_change: { name: bundle.name, previous: money(input.billed[bundle.id] ?? 0), next: money(charged[bundle.id] ?? 0) },
-    })
-  }
+async function enqueuePriceChanges(client: PoolClient, subscription_id: string, changes: PriceChange[], invoice_id?: string) {
+  for (const { key, ...price_change } of changes)
+    await enqueueBillingNotice(client, `price_changed:${subscription_id}:${key}`, { type: 'price_changed', subscription_id, invoice_id, price_change })
 }
 export function trialEndsAt(days: number, at: Date | string = new Date()): string {
   const instant = new Date(at).getTime()
@@ -87,8 +65,7 @@ export async function endDunning(client: PoolClient, subscriptionId: string, { n
   const stopped = ['past_due', 'suspended'].includes(before.state) && !before.never_paid
   const trialPaid = before.state === 'trialing' && reason === 'payment_received' && !before.never_paid
   if (!trialPaid && !stopped && !(before.state === 'active' && before.grace_ends_at)) return before.state
-  const next = trialPaid ? undefined : (await client.query(`SELECT i.id,${invoiceGraceSql('i', 's', 'p.grace_days')} AS grace FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id
-      JOIN subscription_revisions sr ON sr.id=s.applied_revision_id JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
+  const next = trialPaid ? undefined : (await client.query(`SELECT i.id,${invoiceGraceSql('i', 's')} AS grace FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id
     WHERE s.id=$1 AND ${invoiceOverdueSql('i', '$2')} ORDER BY grace,i.id LIMIT 1`, [subscriptionId, now])).rows[0]
   if (next && (!stopped || next.grace <= now)) return before.state
   // A grace already given is not shortened.
@@ -111,39 +88,16 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
   const inserted = await client.query(`INSERT INTO renewals(id,subscription_id,period_start,period_end)
     VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`, [renewalId,sub.id,start,end])
   if (!inserted.rowCount) return null
-  // Never select a newer plan, bundle, policy or terms revision during renewal.
-  const sources = await loadQuoteSources(client, sub.customer_id, snapshot, snapshot)
-  if (!snapshot.terms_revision_id) sources.terms = null
-  const policy = (await client.query('SELECT * FROM pricing_policy_revisions WHERE id=$1', [snapshot.policy_revision_id])).rows[0]
-  if (!policy) throw new Error('pinned_policy_missing')
-  sources.policy = policyWire(policy)
-  assertPolicyIssuable(sources.policy)
-  // The purchased quantities: what the customer bought, never what it happens to use.
-  const { extra_branches: extraBranches, ...quantities } = purchasedQuantities(sources.plan, snapshot, await pricingOf(client, snapshot))
-  // A renewal reads the latest published price of each owned add-on; terms, applied in computeQuote, still win. The owned revision id is not replaced.
-  const livePrice = !firstDueAt
-  const latest = livePrice ? await latestPublishedBundlePrices(client, sources.bundles.map(b => b.bundle_id), sub.customer_id) : new Map()
-  const catalogPrices = livePrice ? Object.fromEntries(sources.bundles.flatMap(b => {
-    const published = latest.get(b.bundle_id)
-    return published ? [[b.id, published.prices]] : []
-  })) : undefined
-  const billed = livePrice ? await billedBundleMinor(client, sub.id, snapshot) : undefined
-  // A catalog follow delivers a feature change when the release is published; a renewal keeps what is applied and only records a release that no longer fits it.
-  await recompiledEntitlementOn(client, sources, quantities, extraBranches, snapshot.entitlement, `subscription ${sub.id}`)
-  const quote = computeQuote({ ...sources,kind:'new',cadence:snapshot.cadence,catalog_prices:catalogPrices,billed_bundle_minor:billed,
-    requested_extra_branches: extraBranches, requested_users: quantities.users, requested_storage_mb: quantities.storage_mb,
-    effective_date:start,period:{start,end},ids:{ id:randomUUID(),customer_id:sub.customer_id,subscription_id:sub.id,expected_subscription_revision:sub.revision },
-    expires_at:new Date(now.getTime()+30*60_000).toISOString(),entitlement_digest:snapshot.entitlement.digest })
-  await client.query('INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) VALUES($1,$2,$3,$4,$5)', [quote.id,sub.customer_id,JSON.stringify(quote),quote.digest,quote.expires_at])
+  const { charge, price_changes } = await renewalChargeOf(client, sub, snapshot, { now, start, end, livePrice: !firstDueAt })
   const row = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,
     payment_state,fulfillment_state,effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent)
     VALUES($1,$2,$3,'renewal',$4,$5,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-  [randomUUID(),sub.customer_id,sub.id,quote.id,sub.applied_revision_id,quote.due_now.minor ? 'awaiting_payment':'not_required',
-    quote.due_now.minor ? 'not_started':'queued',`${start}T00:00:00+03:00`,`renewal:${sub.id}:${start}:${renewalId}`,digestOf({subscription_id:sub.id,period_start:start,quote_digest:quote.digest}),quote.due_now.minor,quote.due_now.currency,quote.due_now.exponent])).rows[0]
+  [randomUUID(),sub.customer_id,sub.id,charge.id,sub.applied_revision_id,charge.total_minor ? 'awaiting_payment':'not_required',
+    charge.total_minor ? 'not_started':'queued',`${start}T00:00:00+03:00`,`renewal:${sub.id}:${start}:${renewalId}`,digestOf({subscription_id:sub.id,period_start:start,quote_digest:charge.digest}),charge.total_minor,charge.currency,charge.exponent])).rows[0]
   const order = orderView(row)
-  const invoice = await issueInvoiceFromQuote(client, { order, quote, dueAt: firstDueAt })
+  const invoice = await issueInvoiceFromCharge(client, { order, charge, dueAt: firstDueAt })
   await client.query('UPDATE renewals SET order_id=$2,invoice_id=$3 WHERE id=$1', [renewalId,order.id,invoice?.id ?? null])
-  if (livePrice) await enqueuePriceChanges(client, { subscriptionId: sub.id, bundles: sources.bundles, quote, billed: billed ?? {}, latest, invoiceId: invoice?.id })
+  await enqueuePriceChanges(client, sub.id, price_changes, invoice?.id)
   if (!invoice) {
     await onRenewalPaid(client, order.id, now)
     await enqueueOutbox(client,{kind:'fulfillment.enqueue',aggregate_id:order.id,dedupe_key:order.target_revision_id,
@@ -267,27 +221,23 @@ export async function applyDunning(pool: Pool, { now = new Date() }: { now?: Dat
     try {
       const state = await transaction(pool, async client => {
         if (!await lockCustomerOf(client, id, { skip: true })) return
-        const row = (await client.query(`SELECT s.*,sr.snapshot,p.grace_days,p.auto_suspend FROM subscriptions s
+        const row = (await client.query(`SELECT s.*,sr.snapshot FROM subscriptions s
           JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
-          JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
           WHERE s.id=$1 AND s.state IN ('active','past_due') FOR UPDATE OF s SKIP LOCKED`, [id])).rows[0]
         if (!row) return
         // An invoice whose transfer waits for finance is held alone, read after the lock: every other one still follows its own dates.
-        const oldest = (await client.query(`SELECT i.id,${invoiceDueSql('i')} AS due_at,${invoiceGraceSql('i', 's', '$3::int')} AS grace_ends_at,i.total_minor,
-            ${transferRejectedSql('i.id')} AS transfer_rejected,
-            EXISTS (SELECT 1 FROM invoices h WHERE h.subscription_id=i.subscription_id AND ${invoiceHeldSql('h.id')} AND NOT ${topupInvoiceSql('h.id')}) AS beside_held
-          FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE i.subscription_id=$1 AND ${invoiceOverdueSql('i', '$2')} ORDER BY transfer_rejected DESC,due_at,i.id LIMIT 1`, [id, now, row.grace_days])).rows[0]
+        const oldest = (await client.query(`SELECT i.id,${invoiceDueSql('i')} AS due_at,${invoiceStopsSql('i', 's')} AS stops_at,i.total_minor,
+            ${transferRejectedSql('i.id')} AS transfer_rejected
+          FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE i.subscription_id=$1 AND ${invoiceOverdueSql('i', '$2')} ORDER BY transfer_rejected DESC,due_at,i.id LIMIT 1`, [id, now])).rows[0]
         if (!oldest) return
         // The applied snapshot can still price a free plan after a catalog rise. An issued invoice is what is owed.
         if (!owesAtRenewal(row.snapshot.pricing) && Number(oldest.total_minor) === 0) return
-        const own = oldest.grace_ends_at
-        // A grace already running may be the held invoice's, so beside one the later of the two holds.
-        const grace = oldest.transfer_rejected || !row.grace_ends_at || (oldest.beside_held && row.grace_ends_at < own) ? own : row.grace_ends_at
+        const grace = oldest.stops_at
         // Nor does another unpaid invoice make the account read-only before that date.
         const held = (await client.query(`SELECT 1 FROM invoices i WHERE i.subscription_id=$1 AND i.status='issued' AND ${invoiceDueSql('i')}>=$2 AND ${transferRejectedSql('i.id')} AND NOT ${topupInvoiceSql('i.id')} LIMIT 1`, [id, now])).rowCount
         const elapsed = !held && new Date(grace).getTime() <= now.getTime()
-        const next = (row.auto_suspend || oldest.transfer_rejected) && elapsed ? 'suspended' : 'past_due'
-        if (row.state !== next || !row.grace_ends_at || (grace === own && row.grace_ends_at < own))
+        const next = ((await billingSettings(client)).auto_suspend || oldest.transfer_rejected) && elapsed ? 'suspended' : 'past_due'
+        if (row.state !== next || !row.grace_ends_at || row.grace_ends_at < grace)
           await client.query('UPDATE subscriptions SET state=$2,grace_ends_at=$3,revision=revision+1 WHERE id=$1', [id, next, grace])
         // The notice is queued in the transaction that changes the state, so it cannot be missed; it is sent after the commit.
         if (row.state !== next) {

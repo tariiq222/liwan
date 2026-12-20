@@ -8,7 +8,7 @@ import { confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { listInvoices } from '../commercial/invoices.js'
 import { generateRenewals } from '../commercial/renewals.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuoteOn } from '../commercial/orders.js'
+import { acceptQuoteOn } from '../commercial/quote-orders.js'
 import { uploadReceipt } from '../commercial/receipts.js'
 import { recordSalesTransfer, reviewTransfer } from '../commercial/transfer-review.js'
 import { recordUsage } from '../commercial/usage.js'
@@ -55,7 +55,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: POLICY, trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: POLICY, trial_days: 14 })
     expect(p.status, JSON.stringify(p.body)).toBe(201)
     const pv = await api('POST', `/plans/${p.body.id}/validate`, { edit_revision: 1, reason })
     plan = (await api('POST', `/plans/${p.body.id}/publish`, { edit_revision: pv.body.edit_revision, reason })).body

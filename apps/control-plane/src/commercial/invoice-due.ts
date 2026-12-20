@@ -10,11 +10,19 @@ import { topupInvoiceSql, topupOrderSql } from './topup-order.js'
 export const invoiceDueSql = (invoice: string) => `COALESCE((SELECT x.due_at FROM invoice_due_extensions x WHERE x.invoice_id=${invoice}.id),${invoice}.due_at)`
 
 /**
- * When an unpaid invoice stops its account: the plan's grace after it falls due. An order left unpaid during a trial costs none of the trial, so its
- * grace counts from the trial's end. After a rejected transfer the due date is already the one grace the customer gets. `graceDays` is a SQL expression.
+ * When an unpaid invoice stops its account: the grace of the billing settings after it falls due. An order left unpaid during a trial costs none of the trial, so its
+ * grace counts from the trial's end. After a rejected transfer the due date is already the one grace the customer gets.
  */
-export const invoiceGraceSql = (invoice: string, subscription: string, graceDays: string) => `CASE WHEN ${transferRejectedSql(`${invoice}.id`)} THEN ${invoiceDueSql(invoice)}
-  ELSE GREATEST(${invoiceDueSql(invoice)},${subscription}.trial_ends_at) + make_interval(hours => 24 * ${graceDays}) END`
+export const invoiceGraceSql = (invoice: string, subscription: string) => `CASE WHEN ${transferRejectedSql(`${invoice}.id`)} THEN ${invoiceDueSql(invoice)}
+  ELSE GREATEST(${invoiceDueSql(invoice)},${subscription}.trial_ends_at) + make_interval(hours => 24 * (SELECT grace_days FROM billing_settings WHERE singleton)) END`
+
+/**
+ * When dunning stops the account over this overdue invoice. A grace already running keeps its own end whatever the settings say since, but beside an invoice the
+ * review holds it may be that one's, so the later of the two holds. After a rejected transfer only the invoice's own date counts.
+ */
+export const invoiceStopsSql = (invoice: string, subscription: string) => `CASE WHEN ${subscription}.grace_ends_at IS NULL OR ${transferRejectedSql(`${invoice}.id`)} THEN ${invoiceGraceSql(invoice, subscription)}
+  WHEN EXISTS (SELECT 1 FROM invoices bh WHERE bh.subscription_id=${invoice}.subscription_id AND ${invoiceHeldSql('bh.id')} AND NOT ${topupInvoiceSql('bh.id')}) THEN GREATEST(${subscription}.grace_ends_at,${invoiceGraceSql(invoice, subscription)})
+  ELSE ${subscription}.grace_ends_at END`
 
 /** Whether a transfer sales recorded with its receipt still waits for finance beside this invoice. The customer's own unconfirmed claim does not count. */
 export const claimUnderReviewSql = (invoiceId: string) => `EXISTS (SELECT 1 FROM bank_transfer_claims uk WHERE uk.invoice_id=${invoiceId} AND uk.receipt_id IS NOT NULL)`

@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { Pool, type PoolClient } from 'pg'
 import { digestOf, lockRevisionParent, nextVersion } from '../commercial/lifecycle.js'
 import { PLAN_KIND, planContent } from '../commercial/plans.js'
-import { loadMigrations, migrate, transaction } from '../db.js'
-import { client, url } from './commercial-helpers.js'
+import { migrate, transaction } from '../db.js'
+import { client, migrateThrough, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 const PLAN = '00000000-0000-4000-8000-0000000000b1'
@@ -31,19 +31,11 @@ suite('seed trial migration', () => {
     await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
   })
 
-  async function migrateThrough83() {
-    const c = await pool.connect()
-    try {
-      await c.query('BEGIN')
-      await c.query('CREATE TABLE schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
-      for (const [version, body] of await loadMigrations()) {
-        if (version > 83) break
-        await c.query(body)
-        await c.query('INSERT INTO schema_migrations(version) VALUES($1)', [version])
-      }
-      await c.query('COMMIT')
-    } catch (error) { await c.query('ROLLBACK'); throw error } finally { c.release() }
-  }
+  const migrateThrough83 = () => migrateThrough(pool, 83)
+  /** On to the last schema whose plan revisions still have every column the seed revision copies. */
+  const migrateToSeedTrial = () => migrateThrough(pool, 98)
+  /** Today's code writes revisions without the columns schema_099 drops, so on an older schema they take the seed's values. */
+  const acceptTodaysRevisions = () => pool.query('ALTER TABLE plan_revisions ALTER grace_days SET DEFAULT 7,ALTER auto_suspend SET DEFAULT true,ALTER auto_renew_allowed SET DEFAULT true')
   const revisions = async () => (await pool.query('SELECT * FROM plan_revisions WHERE plan_id=$1 ORDER BY version', [PLAN])).rows
   const current = async () => (await pool.query("SELECT * FROM plan_revisions WHERE plan_id=$1 AND status='published' AND available ORDER BY version DESC LIMIT 1", [PLAN])).rows[0]
 
@@ -75,7 +67,7 @@ suite('seed trial migration', () => {
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2, revision=revision+1 WHERE id=$1', [subscriptionId, subscriptionRevisionId])
     // The columns a later migration (098) drops.
     const { suspended_from: _from, trial_outcome: _outcome, trial_ended_at: _ended, trial_paid_through: _through, ...subscriber } = (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0]
-    await migrate(pool)
+    await migrateToSeedTrial()
     expect((await pool.query('SELECT * FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0]).toEqual(subscriber)
     expect((await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscriptionRevisionId])).rows[0].snapshot.plan_revision_id).toBe(old.id)
     const after = await revisions()
@@ -91,7 +83,7 @@ suite('seed trial migration', () => {
     expect(next.content_digest).toBe(digest)
     expect(next.validated_digest).toBe(digest)
     expect((await pool.query('SELECT next_version FROM commercial_plans WHERE id=$1', [PLAN])).rows[0].next_version).toBeGreaterThan(next.version)
-    await migrate(pool)
+    await migrateToSeedTrial()
     expect(await revisions()).toEqual(after)
   })
 
@@ -120,7 +112,7 @@ suite('seed trial migration', () => {
       expect((await current()).trial_days).toBe(0)
       const before = await revisions()
       const planBefore = (await pool.query('SELECT * FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]
-      await migrate(pool)
+      await migrateToSeedTrial()
       expect(await revisions()).toEqual(before)
       expect((await current()).trial_days).toBe(0)
       expect((await pool.query('SELECT * FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]).toEqual(planBefore)
@@ -173,7 +165,7 @@ suite('seed trial migration', () => {
     await transaction(pool, c => publishOperatorRevision(c, old.id, randomUUID(), 30))
     const before = await revisions()
     const planBefore = (await pool.query('SELECT * FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]
-    await migrate(pool)
+    await migrateToSeedTrial()
     expect(await revisions()).toEqual(before)
     expect((await current()).trial_days).toBe(30)
     expect((await pool.query('SELECT * FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]).toEqual(planBefore)
@@ -259,6 +251,7 @@ suite('seed trial migration', () => {
 
   it('refuses default-bundle seeding from a revision superseded by migration', async () => {
     await migrateThrough83()
+    await acceptTodaysRevisions()
     expect(await current()).toMatchObject({ trial_days: 0 })
     const release = await publishCatalog()
     const seedBundles = () => client(pool)('POST', `/catalog/releases/${release}/default-bundles`, { reason: 'Seed default bundles during migration' })
@@ -277,7 +270,7 @@ suite('seed trial migration', () => {
           waitForBlockedBy(blocker, pid),
         ])
         expect((await revisions()).find(r => r.status === 'draft')).toMatchObject({ trial_days: 0 })
-        await migrate(pool)
+        await migrateToSeedTrial()
         const migrated = await current()
         expect(migrated).toMatchObject({ trial_days: 14 })
         migratedId = migrated.id
@@ -287,6 +280,7 @@ suite('seed trial migration', () => {
     }
     expect((await revisions()).filter(r => r.status === 'published' && r.available).map(r => r.id)).toEqual([migratedId])
     expect(await seeding).toMatchObject({ status: 409, body: { code: 'revision_conflict' } })
+    await migrate(pool)
     const retried = await seedBundles()
     expect(retried).toMatchObject({ status: 200, body: { created: [], plan_created: true } })
     expect(await current()).toMatchObject({ id: retried.body.plan_revision_id, trial_days: 14 })
@@ -294,6 +288,7 @@ suite('seed trial migration', () => {
 
   it('serializes draft allocation behind migration without deadlocking on the source revision', async () => {
     await migrateThrough83()
+    await acceptTodaysRevisions()
     const seed = await current()
     const allocate = (edit_revision: number) => client(pool)('POST', `/plans/${seed.id}/revisions`, { edit_revision, reason: 'Draft during seed trial migration' })
     // Stop the migration before it locks the source revision, not after the withdrawal has already locked it.
@@ -301,11 +296,11 @@ suite('seed trial migration', () => {
       BEGIN PERFORM pg_advisory_xact_lock(${barrier}); RETURN NULL; END $$;
       CREATE TRIGGER pause_seed_withdrawal BEFORE UPDATE ON plan_revisions
       FOR EACH STATEMENT EXECUTE FUNCTION pause_seed_withdrawal()`)
-    let migration: ReturnType<typeof migrate> | undefined
+    let migration: ReturnType<typeof migrateToSeedTrial> | undefined
     let draft: ReturnType<typeof allocate> | undefined
     try {
       await withBarrier(async (blocker, pid) => {
-        migration = migrate(pool)
+        migration = migrateToSeedTrial()
         const migrationPid = await Promise.race([
           migration.then(() => { throw new Error('Migration did not reach the withdrawal barrier') }),
           waitForBlockedBy(blocker, pid),
@@ -320,6 +315,7 @@ suite('seed trial migration', () => {
       await Promise.all([migration, draft])
     }
     expect(await draft).toMatchObject({ status: 409, body: { code: 'revision_conflict' } })
+    await migrate(pool)
     expect(await allocate(seed.edit_revision + 1)).toMatchObject({ status: 201, body: { version: 3, status: 'draft' } })
     expect(await current()).toMatchObject({ version: 2, trial_days: 14 })
   })

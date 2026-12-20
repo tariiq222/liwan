@@ -115,10 +115,10 @@ describe('bundle form ↔ payload', () => {
 describe('plan form ↔ payload', () => {
   const filled = () => ({ ...emptyPlanDraft(), name: 'P', term_months: '12', prices: [{ unit: 'month' as const, count: '1', amount: '100' }], included: [rid(5)], optional: [rid(5), rid(6)],
     included_users: '3', included_storage_mb: '5120', user_prices: [{ unit: 'month' as const, count: '1', amount: '25' }], storage_prices: [{ unit: 'month' as const, count: '1', amount: '5' }], included_extra_branches: '0',
-    extra_branch_prices: [{ unit: 'month' as const, count: '1', amount: '20' }], extra_branches_limit: { mode: 'unlimited' as const, value: '' }, trial_days: '0', grace_days: '7', auto_suspend: 'true' as const, auto_renew_allowed: 'false' as const })
-  it('maps explicit values (0 free branches, false renew) and drops optional dupes', () => {
+    extra_branch_prices: [{ unit: 'month' as const, count: '1', amount: '20' }], extra_branches_limit: { mode: 'unlimited' as const, value: '' }, trial_days: '0' })
+  it('maps explicit values (0 free branches) and drops optional dupes', () => {
     const p = planCreatePayload(filled(), rid(9))
-    expect(p.included_extra_branches).toBe(0); expect(p.trial_days).toBe(0); expect(p.auto_renew_allowed).toBe(false); expect(p.extra_branches_limit).toBeNull()
+    expect(p.included_extra_branches).toBe(0); expect(p.trial_days).toBe(0); expect(p.extra_branches_limit).toBeNull()
     expect(p.optional_bundle_revision_ids).toEqual([rid(6)]); expect(p.currency).toBe('SAR')
     // W8: every AI limit the release declares is saved, empty meaning unlimited; nothing derived is ever sent.
     expect(p.platform_limits).toEqual({ 'ai.messages.monthly': null, 'ai.tokens.monthly': null, 'ai.assist.monthly': null, 'ai.tool_calls.per_run': null, 'ai.output_tokens.per_run': null })
@@ -139,16 +139,16 @@ describe('plan form ↔ payload', () => {
     expect(planCreatePayload({ ...filled(), included_storage_mb: '5120' }, rid(9)).included_storage_mb).toBe(5120)
   })
   it('rejects empty explicit choices instead of defaulting', () => {
-    for (const patch of [{ auto_suspend: '' }, { auto_renew_allowed: '' }, { trial_days: '' }, { grace_days: '' }, { included_extra_branches: '' }, { term_months: '' }, { extra_branches_limit: { mode: '', value: '' } }])
+    for (const patch of [{ trial_days: '' }, { included_extra_branches: '' }, { term_months: '' }, { extra_branches_limit: { mode: '', value: '' } }])
       expect(() => planCreatePayload({ ...filled(), ...patch } as never, rid(9))).toThrow()
   })
   it('edit requires reason; draft from view starts empty for unknown and maps back', () => {
     expect(() => planEditPayload(filled(), rid(9), 2)).toThrow()
     expect(planEditPayload({ ...filled(), reason: 'سبب' }, rid(9), 2).edit_revision).toBe(2)
-    expect(emptyPlanDraft().auto_suspend).toBe(''); expect(emptyPlanDraft().trial_days).toBe('')
+    expect(emptyPlanDraft().trial_days).toBe('')
     const p = planCreatePayload(filled(), rid(9))
     const d = planDraftFromView({ ...p, id: rid(1), plan_id: 'p', version: 1, edit_revision: 1, status: 'draft', available: false } as never)
-    expect(d.auto_renew_allowed).toBe('false'); expect(d.extra_branches_limit.mode).toBe('unlimited')
+    expect(d.extra_branches_limit.mode).toBe('unlimited')
   })
 })
 describe('lifecycle', () => {

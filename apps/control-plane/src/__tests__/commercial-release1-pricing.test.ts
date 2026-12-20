@@ -4,7 +4,7 @@ import { url, client, money, monthly } from './commercial-helpers.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { migrate } from '../db.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { planIssues } from '../commercial/plans.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { getSubscription } from '../commercial/subscriptions.js'
@@ -155,7 +155,7 @@ suite('the 100-user cap', () => {
       prices: [{ cadence: monthly, amount: money(0) }], platform_limits: AI_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Cap acceptance' })
     plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Cap acceptance' })).body
   })
@@ -201,7 +201,7 @@ suite('a plan whose total is zero', () => {
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
       // B: a plan that costs nothing has no trial; it starts active instead of ending past_due.
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     expect(draft.status, JSON.stringify(draft.body)).toBe(201)
     const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Free acceptance' })
     expect(validated.status, JSON.stringify(validated.body)).toBe(200)
@@ -233,7 +233,7 @@ suite('a plan whose total is zero', () => {
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true, ...over })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, ...over })
     // Each refusal carries the specific code through the route, not the generic `invalid`, so the console can name it.
     const refused = async (over: Record<string, unknown>) => {
       const answer = await api('POST', '/plans', body(over))
@@ -269,7 +269,7 @@ suite('a plan whose total is zero', () => {
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true }
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 }
     const tooLarge = await api('POST', '/plans', { ...body, storage_step_threshold_mb: Number.MAX_SAFE_INTEGER })
     expect(tooLarge.status).toBe(422)
     expect(tooLarge.body).toMatchObject({ code: 'storage_step_invalid', field: 'storage_step_threshold_mb' })
@@ -285,7 +285,7 @@ suite('a plan whose total is zero', () => {
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true }
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 }
     const draft = await api('POST', '/plans', body)
     expect(draft.status, JSON.stringify(draft.body)).toBe(201)
     const edited = await api('PATCH', `/plans/${draft.body.id}`, { ...body, storage_step_threshold_mb: 15360, edit_revision: 1, reason: 'Misaligned edit' })
@@ -298,7 +298,7 @@ suite('a plan whose total is zero', () => {
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 14 })
     expect(draft.status, JSON.stringify(draft.body)).toBe(201)
     const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Free trial acceptance' })
     expect(validated.status, JSON.stringify(validated.body)).toBe(200)

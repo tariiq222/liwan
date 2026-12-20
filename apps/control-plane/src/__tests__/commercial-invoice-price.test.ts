@@ -3,7 +3,7 @@ import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { applyDunning, generateRenewals } from '../commercial/renewals.js'
 import { pricingBaseline } from '../commercial/quote-sources.js'
 import { createCustomerTerms } from '../commercial/customer-terms.js'
@@ -67,7 +67,7 @@ suite('renewal invoices the latest published add-on price', () => {
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: POLICY, trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true,
+      policy_revision_id: POLICY, trial_days: 0,
     })
     return { bundle, plan }
   }
@@ -156,7 +156,7 @@ suite('renewal invoices the latest published add-on price', () => {
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: POLICY, trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true,
+      policy_revision_id: POLICY, trial_days: 0,
     })
     const sub = await subscribe(plan.id, bundle.id)
     await raise(bundle, 8000)

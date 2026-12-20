@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
+import { billingSettings } from './billing-settings.js'
 
 /** Switches automatic renewal off inside the caller's transaction (the subscription row is locked by the caller). The saved card stays. Returns whether it was on. */
 export async function disableAutoRenew(client: Pick<PoolClient, 'query'>, subscriptionId: string, who: { actor: string; reason: string }): Promise<boolean> {
@@ -11,13 +12,10 @@ export async function disableAutoRenew(client: Pick<PoolClient, 'query'>, subscr
 }
 
 /**
- * Switches automatic renewal off when the plan of the subscription's applied revision does not allow it (a plan change, or a renewal that
- * applied a new revision): the card stays, nothing is charged. Called inside the transaction that applies the revision, which holds the
- * subscription row.
+ * Switches automatic renewal off when the billing settings do not allow it: the card stays, nothing is charged. Called inside the
+ * transaction that applies a revision, which holds the subscription row.
  */
-export async function disableAutoRenewIfPlanForbids(client: Pick<PoolClient, 'query'>, subscriptionId: string): Promise<boolean> {
-  const plan = (await client.query(`SELECT p.auto_renew_allowed FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id
-    LEFT JOIN plan_revisions p ON p.id::text = r.snapshot->>'plan_revision_id' WHERE s.id=$1`, [subscriptionId])).rows[0]
-  if (!plan || plan.auto_renew_allowed) return false
-  return disableAutoRenew(client, subscriptionId, { actor: 'system', reason: 'The applied plan does not allow automatic renewal' })
+export async function disableAutoRenewIfForbidden(client: Pick<PoolClient, 'query'>, subscriptionId: string): Promise<boolean> {
+  if ((await billingSettings(client)).auto_renew_allowed) return false
+  return disableAutoRenew(client, subscriptionId, { actor: 'system', reason: 'The billing settings do not allow automatic renewal' })
 }

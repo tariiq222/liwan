@@ -15,7 +15,8 @@ import { controlTenantForSigned } from './signed-tenant.js'
 import { getSubscription } from './subscriptions.js'
 import { buildQuote, createQuoteForCustomer } from './quotes.js'
 import { replacesHeldSql } from './invoice-due.js'
-import { acceptQuote, cancelOrder, cancelOrderBodySchema, customerMayCancel, customerOrderStatusView } from './orders.js'
+import { cancelOrder, cancelOrderBodySchema, customerMayCancel, customerOrderStatusView } from './orders.js'
+import { acceptQuote } from './quote-orders.js'
 import { listInvoices, getCustomerInvoice } from './invoices.js'
 import { planWire } from './plans.js'
 import { bundleWire } from './bundles.js'
@@ -237,10 +238,9 @@ export async function customerHttp(pool: Pool, config: Config, input: CustomerIn
       const s=r.rows[0]
       if(!body.enabled){await disableAutoRenew(client,s.id,{actor:principal.actor_id,reason:'The customer turned automatic renewal off'});return}
       if(s.auto_renew_enabled)return
-      // Switching on needs a card that can be charged now, a plan that allows it, and the customer's consent to the text they saw.
-      const revision=s.applied_revision_id??s.target_revision_id
-      if(!revision)throw new CommercialHttpError('subscription_required',409)
-      await assertAutoRenewAllowed(client,revision)
+      // Switching on needs a card that can be charged now, settings that allow it, and the customer's consent to the text they saw.
+      if(!(s.applied_revision_id??s.target_revision_id))throw new CommercialHttpError('subscription_required',409)
+      await assertAutoRenewAllowed(client)
       const card=await defaultPaymentMethod(client,customerId)
       if(!card||cardExpired(card,new Date()))throw new CommercialHttpError('token_required',409)
       await client.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=now(),revision=revision+1 WHERE id=$1',[s.id])

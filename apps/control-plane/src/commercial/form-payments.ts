@@ -6,6 +6,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { FormPaymentSession } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
+import { billingSettings } from './billing-settings.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { PaymentError, type PaymentAdapter, type PaymentIntent, type PaymentRecord, type ProviderEvent, type TokenInfo } from './payment-adapter.js'
 import { enqueueTokenDeletion, processTokenDeletions, type TokenOwner } from './payment-token-deletion.js'
@@ -295,11 +296,9 @@ export async function applyCardDecision(client: PoolClient, order: Row, attempt:
   }
 }
 
-/** The plan flag that lets a customer keep a card for renewal: read from the plan a subscription revision was sold under. */
-export async function assertAutoRenewAllowed(client: Queryable, revisionId: string) {
-  const plan = (await client.query(`SELECT p.auto_renew_allowed FROM subscription_revisions r
-    JOIN plan_revisions p ON p.id::text = r.snapshot->>'plan_revision_id' WHERE r.id=$1`, [revisionId])).rows[0]
-  if (!plan?.auto_renew_allowed) throw new CommercialHttpError('auto_renew_not_allowed', 409)
+/** Whether the billing settings let a customer keep a card for renewal. */
+export async function assertAutoRenewAllowed(client: Queryable) {
+  if (!(await billingSettings(client)).auto_renew_allowed) throw new CommercialHttpError('auto_renew_not_allowed', 409)
 }
 
 export type FormResolution =

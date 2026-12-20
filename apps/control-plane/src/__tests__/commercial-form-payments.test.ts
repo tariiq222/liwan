@@ -4,9 +4,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { CURRENT_CONSENT_TEXT_VERSION, paymentAttemptRequestSchema, riyadhDate, type FormPaymentSession, type PaymentAttemptRequest } from '@liwan/commercial-contracts'
-import { client, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
+import { client, money, monthly, seedPaymentMethod, setBillingRules, setup, url } from './commercial-helpers.js'
 import { redateAuditEvents, removeAuditEvents } from './helpers/audit-events.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { PaymentError, type PaymentAdapter } from '../commercial/payment-adapter.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
@@ -35,17 +35,13 @@ const sar = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 
 suite('card form payments on PostgreSQL', () => {
   const pool = new Pool({ connectionString: url, max: 8 }), api = client(pool)
-  const plans: { allowed?: any; forbidden?: any } = {}
+  let plan: any
   beforeAll(async () => {
     const { version } = await setup(pool)
     await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Form payment acceptance' })
-    const make = async (autoRenew: boolean) => {
-      const c = await api('POST', '/plans', { name: `Form ${autoRenew} ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null, included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 2, auto_suspend: true, auto_renew_allowed: autoRenew })
-      const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Form payment acceptance' })
-      return (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Form payment acceptance' })).body
-    }
-    plans.allowed = await make(true)
-    plans.forbidden = await make(false)
+    const c = await api('POST', '/plans', { name: `Form ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null, included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
+    const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Form payment acceptance' })
+    plan = (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Form payment acceptance' })).body
   })
   beforeEach(async () => {
     vi.restoreAllMocks(); await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox')
@@ -59,7 +55,7 @@ suite('card form payments on PostgreSQL', () => {
     const customer = randomUUID(), tenant = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Customer','saas','dedicated_managed',$2,true)", [tenant, `c-${tenant}`])
     await pool.query('INSERT INTO customers(id,name,tenant_id,admin_name,admin_login) VALUES($1,$2,$3,$4,$5)', [customer, 'Form customer', tenant, 'Manager', `${customer}@example.test`])
-    const plan = autoRenew ? plans.allowed : plans.forbidden
+    await setBillingRules(pool, { grace_days: 2, auto_renew_allowed: autoRenew })
     const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
     await acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: 0, idempotency_key: randomUUID() }, vendor)
     const row = (await pool.query('SELECT id,subscription_id FROM orders WHERE customer_id=$1', [customer])).rows[0]
@@ -116,7 +112,7 @@ suite('card form payments on PostgreSQL', () => {
       expect((await pool.query('SELECT count(*)::int AS n FROM payment_attempts WHERE order_id=$1', [f.order_id])).rows[0].n).toBe(0)
       expect((await form(f, saving)).attempt_id).toBeTruthy()
     })
-    it('refuses to save the card when the plan does not allow auto-renew, and writes nothing', async () => {
+    it('refuses to save the card when the billing settings do not allow auto-renew, and writes nothing', async () => {
       const f = await order(false)
       await expect(form(f, saving)).rejects.toMatchObject({ status: 409, code: 'auto_renew_not_allowed' })
       expect((await pool.query('SELECT count(*)::int AS n FROM payment_attempts WHERE order_id=$1', [f.order_id])).rows[0].n).toBe(0)

@@ -11,7 +11,7 @@ import { latestPublishedRelease } from './catalog-releases.js'
 // The shared quote-source helpers live here, a leaf the quote, renewal and catalog layers import.
 const bad = (code: string, field: string, status = 422) => new CommercialHttpError(code, status, field, [{ code, field }])
 
-type RevisionIds = { plan_revision_id: string; bundle_revision_ids: string[] }
+export type RevisionIds = { plan_revision_id: string; bundle_revision_ids: string[] }
 
 /**
  * Shared quote/acceptance loader: customer-specific terms can never cross customer boundaries.

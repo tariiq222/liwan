@@ -15,7 +15,7 @@ suite('commercial quotes', () => {
     prices: [{ cadence: monthly, amount: money(0) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
     included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(50000) }], extra_branches_limit: null,
     included_users: 3, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: NONE_POLICY,
-    trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true, ...over })
+    trial_days: 0, ...over })
   async function publishPlan(over: any = {}) {
     const c = await api('POST', '/plans', plan0(over))
     const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason })

@@ -20,6 +20,7 @@ const settings = {
   refund_window_days: 14, onboarding_fee_minor: 49900, onboarding_currency: 'SAR', onboarding_exponent: 2,
   bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
   seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record' as 'on_record' | 'on_finance_confirm',
+  grace_days: 7, auto_suspend: true, auto_renew_allowed: true,
 }
 
 type Options = { settings?: Partial<typeof settings>; hydrated?: boolean; grants?: string[]; reloadFails?: boolean }
@@ -341,5 +342,34 @@ describe('billing settings transfer activation', () => {
     expect(p.state.dirty.value).toBe(true)
     p.state.reset()
     expect(p.state.draft.transfer_activation).toBe('on_finance_confirm')
+  })
+})
+
+describe('billing settings for unpaid invoices and renewal', () => {
+  it('shows the stored values and saves what was changed, Arabic-Indic digits included', async () => {
+    const p = await page()
+    expect(p.state.draft).toMatchObject({ grace_days: '7', auto_suspend: true, auto_renew_allowed: true }); expect(p.state.dirty.value).toBe(false)
+    p.ready(); p.state.draft.grace_days = '٠'; p.state.draft.auto_suspend = false
+    await p.state.submit()
+    expect(p.sent()).toMatchObject({ grace_days: 0, auto_suspend: false, auto_renew_allowed: true })
+  })
+  it('has no silent default: it shows what is stored, and saves nothing when a value never loaded', async () => {
+    const stored = await page({ settings: { grace_days: 0, auto_suspend: false, auto_renew_allowed: false } })
+    expect(stored.state.draft).toMatchObject({ grace_days: '0', auto_suspend: false, auto_renew_allowed: false })
+    const missing = await page({ settings: { grace_days: undefined, auto_suspend: undefined, auto_renew_allowed: undefined } }); missing.ready()
+    expect([missing.state.draft.auto_suspend, missing.state.draft.auto_renew_allowed]).toEqual([undefined, undefined])
+    missing.state.draft.bank_account_name = 'Liwan'
+    await missing.state.submit()
+    expect(missing.state.errors.value.graceDays).toBe('vendor.billingSettings.errors.graceDays'); expect(missing.patches()).toEqual([])
+  })
+  it('names each control and refuses grace days that are not a whole number in range', async () => {
+    for (const value of ['', '-1', '1.5', '3651']) {
+      const p = await page(); p.ready(); p.state.draft.grace_days = value
+      await p.state.submit()
+      expect(p.patches()).toEqual([])
+      const { captured } = await p.rendered()
+      expect(captured.find(c => c.props.name === 'graceDays')?.props.error).toBe('vendor.billingSettings.errors.graceDays')
+      expect(captured.filter(c => c.name === 'UCheckbox').map(c => c.props.label)).toEqual(['vendor.billingSettings.fields.autoSuspend', 'vendor.billingSettings.fields.autoRenewAllowed'])
+    }
   })
 })

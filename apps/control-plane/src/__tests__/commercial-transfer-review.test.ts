@@ -6,7 +6,8 @@ import { bankTransferInstructionsSchema, RECEIPT_MAX_BYTES, riyadhDate, type Ven
 import { setup, client, money, monthly, seedPaymentMethod, url } from './commercial-helpers.js'
 import { vendorSession, TEST_KEY as key } from './helpers/vendor-session.js'
 import { createApp } from '../http.js'
-import { acceptQuote, cancelOrder } from '../commercial/orders.js'
+import { cancelOrder } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { bankTransferInstructions, claimBankTransfer, confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
@@ -44,13 +45,13 @@ suite('receipts, recorded transfers, their review and the process log', () => {
   let server: ReturnType<ReturnType<typeof createApp>['listen']>, origin = '', plan: any
 
   beforeAll(async () => {
-    const { version } = await setup(pool)
+    const { version } = await setup(pool, { auto_suspend: false })
     await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Transfer acceptance' })
     // A long grace and no automatic suspension: the read-only step below can only come from the replacement invoice's own due date.
     const c = await api('POST', '/plans', { name: `Transfer ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {},
       included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 7, auto_suspend: false, auto_renew_allowed: true })
+      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Transfer acceptance' })
     plan = (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Transfer acceptance' })).body
     for (const role of ['owner', 'sales_manager', 'finance', 'product', 'operations', 'support'] as const) sessions[role] = await vendorSession(pool, issuer, [role])

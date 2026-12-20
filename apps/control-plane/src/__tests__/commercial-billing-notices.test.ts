@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
-import { setup, client, money, monthly, seedPaymentMethod, url } from './commercial-helpers.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { setup, client, money, monthly, seedPaymentMethod, setBillingRules, url } from './commercial-helpers.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { generateRenewals, applyDunning } from '../commercial/renewals.js'
@@ -20,22 +20,24 @@ suite('live PostgreSQL billing notices', () => {
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
   const now = new Date('2026-10-02T08:00:00Z')
   let suspend: any, free: any, noRenew: any, shortGrace: any
-  async function plan(auto_suspend: boolean, grace_days: number, price = 10000, autoRenew = true) {
+  async function plan(price = 10000) {
     const c = await api('POST', '/plans', { name: `Notice ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(price) }], platform_limits: {},
       included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days, auto_suspend, auto_renew_allowed: autoRenew })
+      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Notice acceptance' })
     return (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Notice acceptance' })).body
   }
   beforeAll(async () => {
     const { version } = await setup(pool)
     await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Notice acceptance' })
-    suspend = await plan(true, 7); free = await plan(true, 7, 0); noRenew = await plan(true, 7, 10000, false); shortGrace = await plan(true, 1)
+    suspend = await plan(); free = await plan(0); noRenew = await plan(); shortGrace = await plan()
   })
   beforeEach(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox') })
   afterAll(async () => { await pool.end() })
+  /** `noRenew` goes with settings that keep no card, `shortGrace` with one day of grace. */
   async function subscription(renewalAt: string, p = suspend) {
+    await setBillingRules(pool, { grace_days: p === shortGrace ? 1 : 7, auto_renew_allowed: p !== noRenew })
     const customer = randomUUID()
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Notice customer', 'Manager', `${customer}@example.test`])
     const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: p.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
@@ -136,6 +138,54 @@ suite('live PostgreSQL billing notices', () => {
     expect(await sendBillingNotices(pool, { now: after, mail, returnOrigin })).toBe(1)
     await applyDunning(pool, { now: after })
     expect(await rows('suspended')).toHaveLength(1)
+  })
+  describe('a grace already running keeps its own length when the setting changes', () => {
+    const DAY = 86_400_000
+    /** A renewal left unpaid, with its grace begun under the settings its subscription started with. */
+    async function late(p = suspend) {
+      const s = await subscription('2026-10-01', p)
+      await generateRenewals(pool, { now, returnOrigin })
+      const invoice = (await pool.query('SELECT id,due_at FROM invoices WHERE subscription_id=$1 ORDER BY due_at DESC LIMIT 1', [s.id])).rows[0]
+      const at = (days: number) => new Date(invoice.due_at.getTime() + days * DAY)
+      await applyDunning(pool, { now: at(0.01) })
+      return { ...s, invoice: invoice.id as string, at }
+    }
+    const send = (day: Date) => sendBillingNotices(pool, { now: day, mail: mailbox().mail, returnOrigin })
+    const warnings = async () => (await rows('suspension_warning')).length
+
+    it.each([0, 1])('still warns 3 days and 1 day before a 7-day grace ends after it is saved as %i', async grace_days => {
+      const s = await late()
+      await setBillingRules(pool, { grace_days })
+      await send(s.at(3.5)); expect(await warnings()).toBe(0)
+      await send(s.at(4.01)); expect(await warnings()).toBe(1)
+      await send(s.at(6.01)); expect(await warnings()).toBe(2)
+    })
+    it('does not warn about a one-day grace that was raised after it began', async () => {
+      const s = await late(shortGrace)
+      await setBillingRules(pool, { grace_days: 30 })
+      await send(s.at(0.02)); expect(await warnings()).toBe(0)
+    })
+    it('warns inside the extra days a rejected transfer gave, whatever the setting is now', async () => {
+      const s = await late()
+      const to = s.at(9)
+      await pool.query("INSERT INTO invoice_due_extensions(invoice_id,due_at,created_by) VALUES($1,$2,'account:902')", [s.invoice, to])
+      await pool.query('UPDATE subscriptions SET grace_ends_at=$2,revision=revision+1 WHERE id=$1', [s.id, to])
+      await setBillingRules(pool, { grace_days: 0 })
+      await send(s.at(6.01)); expect(await warnings()).toBe(1)
+      await send(s.at(8.01)); expect(await warnings()).toBe(2)
+    })
+    it('measures the grace from the unpaid invoice, not from an older one the review of its transfer holds', async () => {
+      process.env.LIWAN_INVOICE_DUE_DAYS = '0'
+      try {
+        const s = await late(shortGrace) // due the day it is issued, so it is overdue beside the held one
+        const held = randomUUID(), receipt = randomUUID()
+        await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,issued_at,due_at)
+          VALUES($1,$2,$3,'renewal','issued','SAR',2,10000,0,10000,'2026-08-01','2026-09-01',$4,$4)`, [held, s.customer, s.id, s.at(-20)])
+        await pool.query("INSERT INTO payment_receipts(id,customer_id,invoice_id,content,media_type,size_bytes,sha256,uploaded_by) VALUES($1,$2,$3,'x','application/pdf',1,$4,'vendor:8')", [receipt, s.customer, held, 'a'.repeat(64)])
+        await pool.query("INSERT INTO bank_transfer_claims(invoice_id,receipt_id,recorded_by,recorded_reference,recorded_value_date,recorded_at) VALUES($1,$2,'vendor:8','TRF-1','2026-09-01',now())", [held, receipt])
+        await send(s.at(0.02)); expect(await warnings()).toBe(0)
+      } finally { delete process.env.LIWAN_INVOICE_DUE_DAYS }
+    })
   })
   it('does not send overdue or suspended notices once the invoice is paid', async () => {
     const s = await subscription('2026-10-01')
@@ -298,6 +348,51 @@ suite('live PostgreSQL billing notices', () => {
         expect(failedMail(sent, f.customer)[0]!.text).toContain('We will not try again automatically')
       } finally { delete process.env.LIWAN_INVOICE_DUE_DAYS }
     })
+    it('promises the next try by the grace that is running, not by the one saved since', async () => {
+      process.env.LIWAN_INVOICE_DUE_DAYS = '0'
+      try {
+        const answer = async (p: any, saved: number) => {
+          const f = await declined(p) // due the day it is issued; the next try is the day after
+          await applyDunning(pool, { now: new Date() })
+          await setBillingRules(pool, { grace_days: saved })
+          const { sent, mail } = mailbox()
+          await sendBillingNotices(pool, { now: f.at(0), mail, returnOrigin, chargeTarget: target })
+          return { text: failedMail(sent, f.customer)[0]!.text as string, next: riyadhDate(f.at(1)) }
+        }
+        const lowered = await answer(suspend, 0)
+        expect(lowered.text).toContain(`We try again automatically on ${lowered.next}`)
+        expect((await answer(shortGrace, 30)).text).toContain('We will not try again automatically')
+      } finally { delete process.env.LIWAN_INVOICE_DUE_DAYS }
+    })
+    it('promises a try inside the extra days of a rejected transfer, and none from the day they end', async () => {
+      for (const [days, promised, auto_suspend] of [[3, true, true], [1, false, true], [3, true, false], [1, false, false]] as const) {
+        process.env.LIWAN_INVOICE_DUE_DAYS = '0'
+        try {
+          const f = await declined()
+          const invoice = (await pool.query("SELECT id FROM invoices WHERE subscription_id=$1 AND status='issued'", [f.id])).rows[0].id
+          await pool.query("INSERT INTO invoice_due_extensions(invoice_id,due_at,created_by) VALUES($1,$2,'account:902')", [invoice, new Date(Date.now() + days * 86_400_000)])
+          await setBillingRules(pool, { auto_suspend }) // a rejected transfer stops the account either way
+          const { sent, mail } = mailbox()
+          await sendBillingNotices(pool, { now: f.at(0), mail, returnOrigin, chargeTarget: target })
+          expect(failedMail(sent, f.customer)[0]!.text).toContain(promised ? `We try again automatically on ${riyadhDate(f.at(1))}` : 'We will not try again automatically')
+        } finally { delete process.env.LIWAN_INVOICE_DUE_DAYS }
+      }
+    })
+    it('names the amount of a subscription whose stored quote predates metered users and storage', async () => {
+      const s = await subscription('2026-10-05')
+      const old = randomUUID()
+      await pool.query(`INSERT INTO commercial_quotes(id,customer_id,payload,digest,expires_at) SELECT $2,q.customer_id,q.payload - 'requested_users' - 'requested_storage_mb',q.digest,q.expires_at
+        FROM commercial_quotes q JOIN orders o ON o.quote_id=q.id WHERE o.subscription_id=$1`, [s.id, old])
+      const revision = randomUUID()
+      await pool.query(`INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) SELECT $2,s.id,r.revision+1,jsonb_set(r.snapshot,'{quote_id}',to_jsonb($3::text)),$3::uuid
+        FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id WHERE s.id=$1`, [s.id, revision, old])
+      await pool.query('UPDATE subscriptions SET applied_revision_id=$2,revision=revision+1 WHERE id=$1', [s.id, revision])
+      await seedPaymentMethod(pool, s.customer, `token_secret_${randomUUID()}`)
+      await pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=$2,revision=revision+1 WHERE id=$1', [s.id, now])
+      const { sent, mail } = mailbox()
+      expect(await sendBillingNotices(pool, { now, mail, returnOrigin, chargeTarget: target })).toBe(1)
+      expect(sent[0].text).toContain('100.00 SAR')
+    })
     it('a card the provider cannot charge any more: one notice, no contradictory retry date', async () => {
       const f = await declined()
       f.adapter.scriptTokenCharge(f.token, { outcome: 'token_unusable' })
@@ -310,15 +405,18 @@ suite('live PostgreSQL billing notices', () => {
       expect(mails[0]!.text).not.toContain('We try again')
     })
     it('says the renewal is paid by hand, and why, when the promised automatic charge is impossible', async () => {
-      const wrongPlan = await withCard('2026-10-05'), other = await withCard('2026-10-05')
-      await pool.query("UPDATE payment_methods SET provider='moyasar',mode='live' WHERE id=$1", [other.method])
       const forbidden = await subscription('2026-10-05', noRenew)
       await seedPaymentMethod(pool, forbidden.customer, `token_secret_${randomUUID()}`)
       await pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=$2,revision=revision+1 WHERE id=$1', [forbidden.id, now])
       const { sent, mail } = mailbox()
       await sendBillingNotices(pool, { now, mail, returnOrigin, chargeTarget: target })
+      const wrongPlan = await withCard('2026-10-05'), other = await withCard('2026-10-05')
+      await pool.query("UPDATE payment_methods SET provider='moyasar',mode='live' WHERE id=$1", [other.method])
+      await sendBillingNotices(pool, { now, mail, returnOrigin, chargeTarget: target })
       const text = (customer: string) => sent.find(m => m.to.startsWith(customer))!.text
-      expect(text(forbidden.customer)).toContain('does not allow automatic renewal')
+      for (const said of ['because automatic renewal is not available now.', 'Pay each invoice from Subscription when it arrives.', 'لأن التجديد التلقائي غير متاح الآن.', 'ادفع كل فاتورة من صفحة الاشتراك عند وصولها.']) expect(text(forbidden.customer)).toContain(said)
+      const skipped = billingNotice({ type: 'card_charge_skipped', subscription_id: forbidden.id, skip_reason: 'plan_not_allowed' }, 0).text
+      expect(skipped).toContain('because automatic renewal is not available now.'); expect(skipped).toContain('Pay each invoice from Subscription when it arrives.')
       expect(text(other.customer)).toContain('We will not charge the renewal invoice automatically because your saved card cannot be charged')
       expect(text(wrongPlan.customer)).toContain('is charged automatically')
     })

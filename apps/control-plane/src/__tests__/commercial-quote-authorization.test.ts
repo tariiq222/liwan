@@ -5,7 +5,7 @@ import { url, setup, client, money, monthly } from './commercial-helpers.js'
 import { routesB } from '../commercial/routes-b.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { applyReceipt } from '../commercial/fulfillment.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
@@ -25,7 +25,7 @@ suite('commercial quote authorization', () => {
     included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
     included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
     user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: POLICY,
-    trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
+    trial_days: 0 })
   const request = () => ({ kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 })
   const customer = async () => { const id = randomUUID(); await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [id, 'Quote customer', 'Manager', 'quote@example.test']); return id }
   /** A vendor route of the second route file, with the given capabilities and a fresh step-up. */

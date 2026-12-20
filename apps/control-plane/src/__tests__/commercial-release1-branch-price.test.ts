@@ -2,8 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
-import { migrate } from '../db.js'
-import { url, money, monthly } from './commercial-helpers.js'
+import { migrateThrough, url, money, monthly } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 
@@ -28,7 +27,8 @@ suite('release 1 extra-branch price (schema_035)', () => {
     const admin = new Pool({ connectionString: withDb('postgres') })
     try { await admin.query(`CREATE DATABASE ${dbName}`); created = true } finally { await admin.end() }
     pool = new Pool({ connectionString: withDb(dbName), max: 4 })
-    await migrate(pool)
+    // The last schema whose plan revisions still have every column schema_035 copies.
+    await migrateThrough(pool, 98)
   })
   afterAll(async () => {
     await pool?.end()

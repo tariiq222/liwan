@@ -76,7 +76,7 @@ beforeEach(() => {
     if (sql.startsWith('SELECT * FROM orders WHERE id=')) return row({ id: ID, payment_state: 'awaiting_payment' })
     if (sql.startsWith('SELECT status,invoice_id FROM renewals WHERE order_id=')) return row({ status: 'invoiced', invoice_id: ID })
     if (sql.startsWith('SELECT * FROM invoices WHERE id=')) return row({ id: ID, total_minor: 1000, currency: 'SAR', exponent: 2, created_at: new Date(0) })
-    if (sql.startsWith('SELECT p.auto_renew_allowed')) return row({ auto_renew_allowed: true })
+    if (sql.includes('FROM billing_settings WHERE singleton')) return row({ transfer_activation: 'on_record', auto_renew_allowed: true })
     if (sql.includes('FROM payment_methods WHERE customer_id=')) return row({ id: ID, provider: 'moyasar', mode: 'test', provider_token: sealPaymentToken(paymentTokens, ID, 'synthetic-card').box, exp_month: 12, exp_year: 2099 })
     if (sql.startsWith('SELECT c.tenant_id,b.host')) return row({ tenant_id: ID, host: 'tenant.example.test' })
     if (sql.startsWith('INSERT INTO payment_attempts')) return row({ id: params?.[0] })

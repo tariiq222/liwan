@@ -3,7 +3,8 @@ import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { customerInvoiceExtrasSchema } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
-import { getCustomerInvoice, issueInvoiceFromQuote } from '../commercial/invoices.js'
+import { getCustomerInvoice, issueInvoiceFromCharge } from '../commercial/invoices.js'
+import { chargeOfQuote } from '../commercial/stored-charge.js'
 import { setBillingSettings } from '../commercial/billing-settings.js'
 import { routesB } from '../commercial/routes-b.js'
 import { url } from './commercial-helpers.js'
@@ -29,7 +30,7 @@ suite('GET /invoices/:id/document: the vendor reads what the customer prints', (
       lines: [{ key: 'base', kind: 'base', timing: 'now', description: 'Base', quantity: 1, amount: m(10000), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: rid }] }
     const client = await pool.connect()
     try {
-      const invoice = (await issueInvoiceFromQuote(client, { order: { id: order, customer_id: customer, subscription_id: sub, kind: 'new' }, quote: quoted }))!
+      const invoice = (await issueInvoiceFromCharge(client, { order: { id: order, customer_id: customer, subscription_id: sub, kind: 'new' }, charge: chargeOfQuote(quoted) }))!
       return { invoice, customer }
     } finally { client.release() }
   }

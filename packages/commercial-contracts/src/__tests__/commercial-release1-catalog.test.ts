@@ -32,7 +32,7 @@ function plan(release: CatalogRelease, bundles: BundleRevision[]): PlanRevision 
     audience: { kind: 'public' }, term_months: 12, prices: [], platform_limits: AI_LIMITS, included_bundle_revision_ids: [],
     optional_bundle_revision_ids: bundles.map(b => b.id), included_extra_branches: 0, extra_branch_prices: [], extra_branches_limit: null,
     included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [], storage_prices: [], policy_revision_id: id(6),
-    currency: 'SAR', trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true }
+    currency: 'SAR', trial_days: 14 }
 }
 
 function bundle(release: CatalogRelease, n: number, app: string): BundleRevision {

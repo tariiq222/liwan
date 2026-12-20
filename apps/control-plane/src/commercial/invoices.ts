@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { adjustmentSchema, customerCreditNoteSchema, invoiceSchema, TAX_LABELS, type Adjustment, type BankTransferClaim, type VoidBlock, type CustomerCreditNote, type CustomerInvoice, type SellerIdentity, type Invoice, type InvoiceExport, type Money, type Quote, type StuckRefund, type TransferReviewView } from '@liwan/commercial-contracts'
+import { adjustmentSchema, customerCreditNoteSchema, invoiceSchema, TAX_LABELS, type Adjustment, type BankTransferClaim, type Charge, type VoidBlock, type CustomerCreditNote, type CustomerInvoice, type SellerIdentity, type Invoice, type InvoiceExport, type Money, type StuckRefund, type TransferReviewView } from '@liwan/commercial-contracts'
 import { dateOnly } from './date-only.js'
 import { billingSettings, sellerIdentityOf } from './billing-settings.js'
 import { voidStateOf } from './invoice-void-rules.js'
@@ -66,40 +66,34 @@ export function invoiceDueDays(env: Record<string, string | undefined> = process
   return days
 }
 
-export async function issueInvoiceFromQuote(
+export async function issueInvoiceFromCharge(
   client: PoolClient,
-  { order, quote, dueDays = invoiceDueDays(), dueAt }: { order: { id: string; customer_id: string; subscription_id: string; kind: string }; quote: Quote; dueDays?: number; dueAt?: Date },
+  { order, charge, dueDays = invoiceDueDays(), dueAt }: { order: { id: string; customer_id: string; subscription_id: string; kind: string }; charge: Charge; dueDays?: number; dueAt?: Date },
 ): Promise<InvoiceView | null> {
-  if (quote.due_now.minor === 0) return null
-  const now = quote.lines.filter(l => l.timing === 'now')
-  const subtotal = now.filter(l => l.kind !== 'tax').reduce((s, l) => s + l.amount.minor, 0)
-  const tax = now.filter(l => l.kind === 'tax').reduce((s, l) => s + l.amount.minor, 0)
-  const total = subtotal + tax
-  if (total !== quote.due_now.minor) throw new Error('invoice_total_mismatch')
+  const { lines: charged, subtotal_minor, tax_minor, total_minor, currency, exponent, period } = charge
+  if (total_minor === 0) return null
+  if (subtotal_minor + tax_minor !== total_minor) throw new Error('invoice_total_mismatch')
   const kind = order.kind === 'new' ? 'initial' : order.kind === 'renewal' ? 'renewal' : 'change'
-  const periodStart = now[0]?.period_start ?? quote.effective_date
-  const periodEnd = now[0]?.period_end ?? quote.next_renewal_at
   const id = randomUUID()
-  const { currency, exponent } = quote.due_now
   const seller = sellerIdentityOf(await billingSettings(client))
   const ins = await client.query(
     `INSERT INTO invoices(id, customer_id, subscription_id, order_id, kind, status, currency, exponent,
        subtotal_minor, tax_minor, total_minor, period_start, period_end, due_at, seller)
      VALUES($1,$2,$3,$4,$5,'issued',$6,$7,$8,$9,$10,$11,$12, COALESCE($15::timestamptz, now() + make_interval(days => $13)), $14) RETURNING *`,
     // The seller identity is copied onto the invoice now: the settings row only holds the current one, and an issued invoice never changes.
-    [id, order.customer_id, order.subscription_id, order.id, kind, currency, exponent, subtotal, tax, total, periodStart, periodEnd, dueDays,
+    [id, order.customer_id, order.subscription_id, order.id, kind, currency, exponent, subtotal_minor, tax_minor, total_minor, period.start, period.end, dueDays,
       seller ? JSON.stringify(seller) : null, dueAt ?? null],
   )
   const lines: any[] = []
-  for (let i = 0; i < now.length; i++) {
-    const l = now[i]!
-    const unit = l.quantity > 0 && l.amount.minor % l.quantity === 0 ? l.amount.minor / l.quantity : l.amount.minor
+  for (let i = 0; i < charged.length; i++) {
+    const l = charged[i]!
+    const unit = l.quantity > 0 && l.amount_minor % l.quantity === 0 ? l.amount_minor / l.quantity : l.amount_minor
     const r = await client.query(
       `INSERT INTO invoice_lines(id, invoice_id, position, key, kind, timing, description, quantity, unit_minor, amount_minor,
          currency, exponent, period_start, period_end, source_revision_id, free_quantity)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULL) RETURNING *`,
-      [randomUUID(), id, i, l.key, l.kind, l.timing, l.description, l.quantity, unit, l.amount.minor,
-        l.amount.currency, l.amount.exponent, l.period_start, l.period_end, l.source_revision_id],
+       VALUES($1,$2,$3,$4,$5,'now',$6,$7,$8,$9,$10,$11,$12,$13,$14,NULL) RETURNING *`,
+      [randomUUID(), id, i, l.key, l.kind, l.description, l.quantity, unit, l.amount_minor,
+        currency, exponent, l.period_start, l.period_end, l.source_id],
     )
     lines.push(r.rows[0])
   }

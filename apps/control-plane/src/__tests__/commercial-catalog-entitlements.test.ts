@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { url, client, money, monthly } from './commercial-helpers.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { pushCatalogEntitlement } from '../commercial/catalog-entitlements.js'
 import { pendingChangeRefusal } from '../commercial/cancellation-rules.js'
 import { processFulfillmentOutbox } from '../commercial/fulfillment.js'
@@ -124,7 +124,7 @@ suite('catalog entitlement follow', () => {
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: POLICY_NO_TAX, trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true,
+      policy_revision_id: POLICY_NO_TAX, trial_days: 0,
     })
     expect(planDraft.status, JSON.stringify(planDraft.body)).toBe(201)
     const planValid = await api('POST', `/plans/${planDraft.body.id}/validate`, { edit_revision: 1, reason: REASON })
@@ -200,7 +200,7 @@ suite('catalog entitlement follow', () => {
       included_users: src.included_users, included_storage_mb: src.included_storage_mb, storage_step_mb: src.storage_step_mb,
       storage_step_threshold_mb: src.storage_step_threshold_mb, storage_large_step_mb: src.storage_large_step_mb,
       user_prices: src.user_prices, storage_prices: src.storage_prices, policy_revision_id: src.policy_revision_id,
-      trial_days: src.trial_days, grace_days: src.grace_days, auto_suspend: src.auto_suspend, auto_renew_allowed: src.auto_renew_allowed,
+      trial_days: src.trial_days,
     })
     expect(edited.status, JSON.stringify(edited.body)).toBe(200)
     const valid = await api('POST', `/plans/${src.id}/validate`, { edit_revision: edited.body.edit_revision, reason: REASON })

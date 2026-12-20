@@ -3,11 +3,13 @@ import { addCadence, cardExpired, cardLastValidDate, daysBetween, riyadhDate, ty
 import type { MailAdapter } from './mail-adapter.js'
 import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
+import { billingSettings } from './billing-settings.js'
 import { owesAtRenewal } from './quote-sources.js'
+import { storedRecurring } from './stored-charge.js'
 import { collectsFirstPeriodSql } from './first-period.js'
 import { CARD_EXPIRY_NOTICE_DAYS, RENEWAL_NOTICE_DAYS, SUSPENSION_NOTICE_DAYS, chargeDueOn } from './notice-timings.js'
 import { MIN_CHARGE_MINOR } from './payment-adapter.js'
-import { invoiceDueSql, invoiceHeldSql } from './invoice-due.js'
+import { invoiceDueSql, invoiceHeldSql, invoiceStopsSql, transferRejectedSql } from './invoice-due.js'
 import { topupInvoiceSql } from './topup-order.js'
 import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 
@@ -72,15 +74,18 @@ export async function queueScheduledBillingNotices(pool: Pool, now: Date): Promi
     if (threshold !== undefined && await enqueueBillingNotice(pool, `card_expiring:${card.payment_method_id}:${threshold}`,
       { type: 'card_expiring', subscription_id: card.subscription_id, payment_method_id: card.payment_method_id, expires_on: expiresOn })) queued++
   }
-  const ending = (await pool.query(`SELECT s.id,s.grace_ends_at,p.grace_days FROM subscriptions s
-    JOIN subscription_revisions sr ON sr.id=s.applied_revision_id JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
-    WHERE s.state='past_due' AND NOT s.manual_suspension AND s.grace_ends_at IS NOT NULL AND p.auto_suspend
+  const { auto_suspend } = await billingSettings(pool)
+  const ending = !auto_suspend ? [] : (await pool.query(`SELECT s.id,s.grace_ends_at,(SELECT min(GREATEST(i.due_at,s.trial_ends_at)) FROM invoices i
+      WHERE i.subscription_id=s.id AND i.status='issued' AND NOT ${invoiceHeldSql('i.id')} AND NOT ${topupInvoiceSql('i.id')}) AS late_since FROM subscriptions s
+    WHERE s.state='past_due' AND NOT s.manual_suspension AND s.grace_ends_at IS NOT NULL
     AND NOT ${graceHeldSql('s.id')} ORDER BY s.id`)).rows
   for (const row of ending) {
     const graceEnds = riyadhDate(new Date(row.grace_ends_at))
     const daysLeft = daysBetween(today, graceEnds)
     if (daysLeft < 1) continue
-    const threshold = reached(SUSPENSION_NOTICE_DAYS.filter(days => days < Number(row.grace_days)), daysLeft)
+    // The time this customer was given, the extra days of a rejected transfer included, whatever the settings say since.
+    const given = row.late_since ? daysBetween(riyadhDate(new Date(row.late_since)), graceEnds) : 0
+    const threshold = reached(SUSPENSION_NOTICE_DAYS.filter(days => days < given), daysLeft)
     if (threshold !== undefined && await enqueueBillingNotice(pool, `suspension_warning:${row.id}:${graceEnds}:${threshold}`,
       { type: 'suspension_warning', subscription_id: row.id, grace_ends_on: graceEnds })) queued++
   }
@@ -137,7 +142,7 @@ export type NoticeFacts = { autoSuspend: boolean; origin: string | null; name: s
 const NO_FACTS: NoticeFacts = { autoSuspend: true, origin: null, name: null, autoRenewCard: null, card: null, renewalAmount: null, retryOn: null, autoRenewBlocked: null, invoice: null, dueOn: null, topup: false }
 const SKIP_WORDS: Record<SkipReason, { ar: string; en: string }> = {
   card_unusable: { ar: 'بطاقتك المحفوظة لا يمكن خصمها (منتهية أو غير صالحة أو غير مدعومة عند مزود الدفع الحالي)', en: 'your saved card cannot be charged (expired, not valid or not supported by the current payment provider)' },
-  plan_not_allowed: { ar: 'باقتك لا تتيح التجديد التلقائي', en: 'your plan does not allow automatic renewal' },
+  plan_not_allowed: { ar: 'التجديد التلقائي غير متاح الآن', en: 'automatic renewal is not available now' },
   amount_below_minimum: { ar: 'قيمة الفاتورة أقل من الحد الأدنى للدفع بالبطاقة', en: 'the invoice is below the minimum for a card payment' },
   charge_refused: { ar: 'رفض مزود الدفع طلب الخصم نفسه', en: 'the payment provider refused the charge request itself' },
 }
@@ -172,6 +177,7 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
   const days = { ar: daysText(daysLeft, 'ar'), en: daysText(daysLeft, 'en') }
   const p = (ar: string, en: string): MailBlock => ({ type: 'p', ar, en })
   const payYourself = p('ادفع فاتورة التجديد بنفسك من صفحة الاشتراك بعد صدورها في ذلك اليوم.', 'Pay the renewal invoice yourself from Subscription once it is issued that day.')
+  const payEach = p('ادفع كل فاتورة من صفحة الاشتراك عند وصولها.', 'Pay each invoice from Subscription when it arrives.')
   const bodies: Record<BillingNoticeType, { title: { ar: string; en: string }; blocks: MailBlock[] }> = {
     renewal_upcoming: { title: { ar: 'اشتراكك يتجدد قريبًا', en: 'Your subscription renews soon' }, blocks: [
       p(`يتجدد اشتراكك في ${payload.renewal_on} (بعد ${days.ar}).`, `Your subscription renews on ${payload.renewal_on} (in ${days.en}).`),
@@ -179,11 +185,11 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
         ? [p(`تصدر فاتورة التجديد في ذلك اليوم ونخصم ${renewalAmount ? formatMoney(renewalAmount, 'ar') : 'قيمتها'} تلقائيًا من ${cardText(autoRenewCard, 'ar')}. لإيقاف التجديد التلقائي أو تغيير البطاقة افتح صفحة الاشتراك.`,
             `The renewal invoice is issued that day and ${renewalAmount ? formatMoney(renewalAmount, 'en') : 'its total'} is charged automatically to ${cardText(autoRenewCard, 'en')}. To stop automatic renewal or change the card, open Subscription.`)]
         : autoRenewBlocked
-          ? [p(`لن نخصم فاتورة التجديد تلقائيًا لأن ${SKIP_WORDS[autoRenewBlocked].ar}.`, `We will not charge the renewal invoice automatically because ${SKIP_WORDS[autoRenewBlocked].en}.`), payYourself]
+          ? [p(`لن نخصم فاتورة التجديد تلقائيًا لأن ${SKIP_WORDS[autoRenewBlocked].ar}.`, `We will not charge the renewal invoice automatically because ${SKIP_WORDS[autoRenewBlocked].en}.`), autoRenewBlocked === 'plan_not_allowed' ? payEach : payYourself]
           : [p('التجديد التلقائي غير مفعّل.', 'Automatic renewal is off.'), payYourself])] },
     card_charge_skipped: { title: { ar: 'ادفع فاتورة اشتراكك بنفسك', en: 'Pay your subscription invoice yourself' }, blocks: [
       p(`لن نخصم فاتورة التجديد من بطاقتك تلقائيًا لأن ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].ar}.`, `We will not charge the renewal invoice to your card automatically because ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].en}.`),
-      p('ادفعها ببطاقة أو بتحويل بنكي من صفحة الاشتراك.', 'Pay it with a card or a bank transfer from Subscription.')] },
+      payload.skip_reason === 'plan_not_allowed' ? payEach : p('ادفعها ببطاقة أو بتحويل بنكي من صفحة الاشتراك.', 'Pay it with a card or a bank transfer from Subscription.')] },
     card_charge_failed: { title: { ar: 'تعذّر خصم تجديد اشتراكك', en: 'We could not charge your renewal' }, blocks: [
       p(`لم ننجح في خصم فاتورة التجديد${card ? ` من ${cardText(card, 'ar')}` : ''}. ${retryOn ? `سنعيد المحاولة تلقائيًا في ${retryOn}.` : 'لن نعيد المحاولة تلقائيًا.'}`,
         `We could not charge the renewal invoice${card ? ` to ${cardText(card, 'en')}` : ''}. ${retryOn ? `We try again automatically on ${retryOn}.` : 'We will not try again automatically.'}`),
@@ -232,35 +238,37 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
 const graceHeldSql = (subscriptionId: string) => `(SELECT COALESCE(bool_and(${invoiceHeldSql('gi.id')}),false) FROM invoices gi WHERE gi.subscription_id=${subscriptionId} AND gi.status='issued' AND ${invoiceDueSql('gi')} < now() AND NOT ${topupInvoiceSql('gi.id')})`
 
 type Context = { customer_id: string; customer_name: string; invoice: { number: string | null; period_start: string; period_end: string; subtotal_minor: string; tax_minor: string; total_minor: string; currency: string; exponent: number } | null; admin_login: string | null; state: string; manual_suspension: boolean; renewal_on: string | null; grace_ends_at: Date | null
-  pricing: any; auto_suspend: boolean; grace_days: number; plan_allows: boolean; held: boolean; topup: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null
+  pricing: any; auto_suspend: boolean; auto_renew_allowed: boolean; held: boolean; topup: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null; invoice_stops_at: Date | null; transfer_rejected: boolean
   saved_attempts: number; auto_renew: boolean; charges_invoice: boolean; renewal_amount: Money | null
   card_id: string | null; card_provider: string | null; card_mode: string | null; card_brand: string | null; card_last_four: string | null; card_exp_month: number | null; card_exp_year: number | null }
 
 async function contextOf(pool: Pool, payload: Payload): Promise<Context | undefined> {
-  return (await pool.query(`SELECT c.id AS customer_id,c.name AS customer_name,c.admin_login,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,sr.snapshot->'pricing' AS pricing,
-      COALESCE(p.auto_suspend,false) AS auto_suspend,COALESCE(p.grace_days,0) AS grace_days,COALESCE(p.auto_renew_allowed,false) AS plan_allows,CASE WHEN $2::uuid IS NULL THEN ${graceHeldSql('s.id')} ELSE ${invoiceHeldSql('$2::uuid')} END AS held,
+  const row = (await pool.query(`SELECT c.id AS customer_id,c.name AS customer_name,c.admin_login,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,sr.snapshot->'pricing' AS pricing,
+      b.auto_suspend,b.auto_renew_allowed,CASE WHEN $2::uuid IS NULL THEN ${graceHeldSql('s.id')} ELSE ${invoiceHeldSql('$2::uuid')} END AS held,
       ${topupInvoiceSql('$2::uuid')} AS topup,(SELECT i.status FROM invoices i WHERE i.id=$2::uuid) AS invoice_status,(SELECT i.created_at FROM invoices i WHERE i.id=$2::uuid) AS invoice_issued_at,
       (SELECT ${invoiceDueSql('i')} FROM invoices i WHERE i.id=$2::uuid) AS invoice_due_at,
+      (SELECT ${invoiceStopsSql('i', 's')} FROM invoices i WHERE i.id=$2::uuid) AS invoice_stops_at,${transferRejectedSql('$2::uuid')} AS transfer_rejected,
       (SELECT json_build_object('number',i.number,'period_start',i.period_start::text,'period_end',i.period_end::text,'subtotal_minor',i.subtotal_minor,
         'tax_minor',i.tax_minor,'total_minor',i.total_minor,'currency',i.currency,'exponent',i.exponent) FROM invoices i WHERE i.id=$2::uuid) AS invoice,
       (SELECT count(*)::int FROM payment_attempts a JOIN invoices i ON i.order_id=a.order_id WHERE i.id=$2::uuid AND a.kind='saved_card') AS saved_attempts,s.auto_renew_enabled AS auto_renew,
       EXISTS (SELECT 1 FROM renewals r WHERE r.invoice_id=$2::uuid AND NOT ${collectsFirstPeriodSql('r.order_id')}) AS charges_invoice,
-      (SELECT q.payload->'next_renewal' FROM commercial_quotes q WHERE q.id::text=sr.snapshot->>'quote_id') AS renewal_amount,
+      sr.snapshot->>'quote_id' AS charge_id,
       m.id AS card_id,m.provider AS card_provider,m.mode AS card_mode,m.brand AS card_brand,m.last_four AS card_last_four,m.exp_month AS card_exp_month,m.exp_year AS card_exp_year
     FROM subscriptions s JOIN customers c ON c.id=s.customer_id LEFT JOIN subscription_revisions sr ON sr.id=s.applied_revision_id
-    LEFT JOIN plan_revisions p ON p.id=(sr.snapshot->>'plan_revision_id')::uuid
-    LEFT JOIN payment_methods m ON m.customer_id=s.customer_id AND m.is_default AND m.status='active' WHERE s.id=$1`, [payload.subscription_id, payload.invoice_id ?? null])).rows[0]
+    LEFT JOIN payment_methods m ON m.customer_id=s.customer_id AND m.is_default AND m.status='active' CROSS JOIN billing_settings b WHERE s.id=$1`, [payload.subscription_id, payload.invoice_id ?? null])).rows[0]
+  if (!row) return undefined
+  return { ...row, renewal_amount: row.charge_id ? await storedRecurring(pool, row.charge_id) : null }
 }
 
 /** Where automatic charges go now, when the caller knows (the payment adapter's provider and mode). Without it a card is judged usable as saved. */
-export type ChargeTarget = { provider: string; mode: string }
-const cardUsableAt = (ctx: Context, day: string, target?: ChargeTarget): boolean =>
+export type CardGateway = { provider: string; mode: string }
+const cardUsableAt = (ctx: Context, day: string, target?: CardGateway): boolean =>
   !!ctx.card_id && !!ctx.card_exp_month && !!ctx.card_exp_year && !cardExpired({ exp_month: ctx.card_exp_month, exp_year: ctx.card_exp_year }, new Date(`${day}T00:00:00+03:00`))
   && (!target || (ctx.card_provider === target.provider && ctx.card_mode === target.mode))
 
 /** Why an automatic charge on `day` of `amount` cannot be made, or null when it can. */
-function chargeBlock(ctx: Context, day: string, amount: Money | null, target?: ChargeTarget): SkipReason | null {
-  if (!ctx.plan_allows) return 'plan_not_allowed'
+function chargeBlock(ctx: Context, day: string, amount: Money | null, target?: CardGateway): SkipReason | null {
+  if (!ctx.auto_renew_allowed) return 'plan_not_allowed'
   if (amount && amount.minor < MIN_CHARGE_MINOR) return 'amount_below_minimum'
   return cardUsableAt(ctx, day, target) ? null : 'card_unusable'
 }
@@ -269,13 +277,14 @@ function chargeBlock(ctx: Context, day: string, amount: Money | null, target?: C
  * The next automatic try of a declined invoice, worked out from the live rows when the notice is sent: only while automatic renewal is
  * on, a card can still be charged on that day, the decline was not a hard one, and the try comes before dunning would suspend the subscription.
  */
-function nextTryOn(payload: Payload, ctx: Context, today: string, target?: ChargeTarget): string | null {
+function nextTryOn(payload: Payload, ctx: Context, today: string, target?: CardGateway): string | null {
   if (payload.decline === 'hard' || !ctx.auto_renew || !ctx.invoice_issued_at || ctx.invoice_status !== 'issued') return null
   const planned = chargeDueOn(riyadhDate(ctx.invoice_issued_at), ctx.saved_attempts)
   if (!planned) return null
   const day = planned < today ? today : planned
   if (chargeBlock(ctx, day, null, target)) return null
-  if (ctx.auto_suspend && ctx.invoice_due_at && day >= riyadhDate(new Date(new Date(ctx.invoice_due_at).getTime() + ctx.grace_days * 86_400_000))) return null
+  // Like dunning: a rejected transfer stops the account whatever the settings say.
+  if ((ctx.auto_suspend || ctx.transfer_rejected) && ctx.invoice_stops_at && day >= riyadhDate(ctx.invoice_stops_at)) return null
   return day
 }
 
@@ -289,7 +298,7 @@ const noticeInvoice = (ctx: Context): NoticeInvoice | null => {
 /** The default saved card as a notice may name it, or null when there is none. */
 const noticeCard = (ctx: Context): NoticeCard | null => ctx.card_id && ctx.card_brand && ctx.card_last_four ? { brand: ctx.card_brand, last_four: ctx.card_last_four } : null
 /** The card an automatic renewal on `renewalOn` would charge: automatic renewal on and a default card that is still valid that day. */
-const autoRenewCard = (ctx: Context, renewalOn: string | null, target?: ChargeTarget): NoticeCard | null =>
+const autoRenewCard = (ctx: Context, renewalOn: string | null, target?: CardGateway): NoticeCard | null =>
   ctx.auto_renew && renewalOn && !chargeBlock(ctx, renewalOn, ctx.renewal_amount, target) ? noticeCard(ctx) : null
 
 /** Whether the notice is still true now, judged on the live rows rather than on the moment it was queued. */
@@ -315,7 +324,7 @@ function stillTrue(payload: Payload, ctx: Context, today: string): boolean {
  * is re-checked against the live subscription just before sending (a notice that stopped being true is closed, not sent),
  * and a failed send is deferred with a backoff and retried; a customer with no address fails the row loudly.
  */
-export async function sendBillingNotices(pool: Pool, input: { now: Date; mail: MailAdapter; returnOrigin?: ReturnOrigin; chargeTarget?: ChargeTarget; signal?: AbortSignal }): Promise<number> {
+export async function sendBillingNotices(pool: Pool, input: { now: Date; mail: MailAdapter; returnOrigin?: ReturnOrigin; chargeTarget?: CardGateway; signal?: AbortSignal }): Promise<number> {
   if (input.signal?.aborted) return 0
   await queueScheduledBillingNotices(pool, input.now)
   const rows = (await pool.query(`SELECT id,payload FROM commercial_outbox WHERE kind=$1 AND status='pending' AND next_attempt_at <= now()

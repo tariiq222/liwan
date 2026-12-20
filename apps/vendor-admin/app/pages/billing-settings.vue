@@ -8,13 +8,14 @@ const locked = computed(() => !hydrated.value || busy.value || !canManage.value)
 type Settings = {
   refund_window_days: number; onboarding_fee_minor: number; onboarding_exponent: number; bank_account_name: string; bank_account_number: string
   bank_iban: string; bank_instructions_ar: string; bank_instructions_en: string; transfer_activation: TransferActivation
+  grace_days: number; auto_suspend: boolean; auto_renew_allowed: boolean
 } & Record<SellerField, string>
 /** The seller identity printed on every invoice. There is no tax number: the vendor is not VAT-registered. */
 const SELLER_FIELDS = ['seller_legal_name_ar', 'seller_legal_name_en', 'seller_commercial_registration', 'seller_address', 'seller_city', 'seller_country', 'seller_email', 'seller_phone'] as const
 type SellerField = typeof SELLER_FIELDS[number]
 const emptySeller = () => Object.fromEntries(SELLER_FIELDS.map(field => [field, ''])) as Record<SellerField, string>
 const { data, error, pending, refresh } = await useAsyncData('vendor:billing-settings', () => request<Settings>('commercial/billing-settings'))
-const draft = reactive({ refund_window_days: '', onboarding_fee: '', bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '', transfer_activation: 'on_record' as TransferActivation, ...emptySeller(), reason: '' })
+const draft = reactive({ refund_window_days: '', onboarding_fee: '', bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '', transfer_activation: 'on_record' as TransferActivation, grace_days: '', auto_suspend: false, auto_renew_allowed: false, ...emptySeller(), reason: '' })
 const original = ref('')
 const attempted = ref(false); const busy = ref(false); const failure = ref<unknown>(null); const saved = ref(false)
 // The audit reason is typed per save and never counts as an edit: only the settings themselves make the page "unsaved".
@@ -33,6 +34,7 @@ function reset() {
     refund_window_days: String(value.refund_window_days), onboarding_fee: loadedFeeText,
     bank_account_name: value.bank_account_name, bank_account_number: value.bank_account_number,
     bank_iban: value.bank_iban, bank_instructions_ar: value.bank_instructions_ar, bank_instructions_en: value.bank_instructions_en, transfer_activation: value.transfer_activation,
+    grace_days: String(value.grace_days), auto_suspend: value.auto_suspend, auto_renew_allowed: value.auto_renew_allowed,
     ...Object.fromEntries(SELLER_FIELDS.map(field => [field, value[field]])), reason: '',
   })
   original.value = serialized(); attempted.value = false; failure.value = null
@@ -67,6 +69,7 @@ const normalizedIban = () => draft.bank_iban.replace(/\s+/g, '').toUpperCase()
 const errors = computed(() => {
   const e: Record<string, string> = {}
   if (parseCount(draft.refund_window_days, 365) === null) e.window = t('vendor.billingSettings.errors.window')
+  if (parseCount(draft.grace_days, 3650) === null) e.graceDays = t('vendor.billingSettings.errors.graceDays')
   // The fee must be a whole major-unit amount when it is typed. Leaving the stored value untouched is valid: it is
   // simply omitted from the PATCH (see onboardingFeeChange), so it must not block saving an unrelated setting.
   const fee = draft.onboarding_fee.trim()
@@ -90,7 +93,7 @@ const activationOptions = computed(() => transferActivationSchema.options.map(va
 })))
 const summary = ref<{ focus: () => void } | null>(null)
 /** The error summary: one line per wrong field, in form order, each a link to its field (the field's `name`). */
-const FORM_ORDER = ['window', 'iban', 'sellerEmail', 'onboardingFee', 'reason']
+const FORM_ORDER = ['window', 'graceDays', 'iban', 'sellerEmail', 'onboardingFee', 'reason']
 const summaryErrors = computed(() => (attempted.value ? FORM_ORDER.filter(field => errors.value[field]).map(field => ({ field, message: errors.value[field]! })) : []))
 async function submit() {
   if (locked.value || !dirty.value) return
@@ -103,6 +106,7 @@ async function submit() {
       refund_window_days: parseCount(draft.refund_window_days, 365), ...onboardingFeeChange(), bank_account_name: draft.bank_account_name.trim(),
       bank_account_number: draft.bank_account_number.trim(), bank_iban: normalizedIban(),
       bank_instructions_ar: draft.bank_instructions_ar.trim(), bank_instructions_en: draft.bank_instructions_en.trim(), transfer_activation: draft.transfer_activation,
+      grace_days: parseCount(draft.grace_days, 3650), auto_suspend: draft.auto_suspend, auto_renew_allowed: draft.auto_renew_allowed,
       ...Object.fromEntries(SELLER_FIELDS.map(field => [field, draft[field].trim()])), reason: draft.reason.trim(),
     } })
   } catch (cause) { failure.value = cause; busy.value = false; return }
@@ -138,6 +142,17 @@ async function submit() {
             <UInput v-model="draft.refund_window_days" inputmode="numeric" dir="ltr" class="w-full" :disabled="locked" />
           </SharedFormField>
         </div>
+        <SharedRecordSection :title="t('vendor.billingSettings.sections.unpaid')" :description="t('vendor.billingSettings.sections.unpaidHint')">
+          <div class="space-y-4">
+            <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
+              <SharedFormField name="graceDays" :label="t('vendor.billingSettings.fields.graceDays')" :help="t('vendor.billingSettings.fields.graceDaysHint')" required :error="errors.graceDays" :submitted="attempted">
+                <UInput v-model="draft.grace_days" inputmode="numeric" dir="ltr" class="w-full" :disabled="locked" />
+              </SharedFormField>
+            </div>
+            <UCheckbox v-model="draft.auto_suspend" :label="t('vendor.billingSettings.fields.autoSuspend')" :description="t('vendor.billingSettings.fields.autoSuspendHint')" :disabled="locked" />
+            <UCheckbox v-model="draft.auto_renew_allowed" :label="t('vendor.billingSettings.fields.autoRenewAllowed')" :description="t('vendor.billingSettings.fields.autoRenewAllowedHint')" :disabled="locked" />
+          </div>
+        </SharedRecordSection>
         <SharedRecordSection :title="t('vendor.billingSettings.sections.bank')" :description="t('vendor.billingSettings.sections.bankHint')">
           <div class="liwan-auto-grid liwan-field-grid liwan-setting-fields">
             <SharedFormField name="accountName" :label="t('vendor.billingSettings.fields.accountName')"><UInput v-model="draft.bank_account_name" class="w-full" :disabled="locked" /></SharedFormField>

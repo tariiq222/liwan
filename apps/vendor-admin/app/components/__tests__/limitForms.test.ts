@@ -55,9 +55,6 @@ function fillPlanDraft(draft: commercial.PlanDraft) {
   draft.included_extra_branches = '0'
   draft.extra_branches_limit = { mode: 'unlimited', value: '' }
   draft.trial_days = '0'
-  draft.grace_days = '7'
-  draft.auto_suspend = 'true'
-  draft.auto_renew_allowed = 'false'
   draft.reason = 'Initial'
 }
 

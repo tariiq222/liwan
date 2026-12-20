@@ -11,7 +11,7 @@ import { createApp } from '../http.js'
 import { assertCatalogCompatible, CatalogGateError } from '../commercial/catalog-gate.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { createCustomerTerms } from '../commercial/customer-terms.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { recordUsage } from '../commercial/usage.js'
 import { url, client, money, monthly } from './commercial-helpers.js'
 import { vendorSession } from './helpers/vendor-session.js'
@@ -187,9 +187,6 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
       storage_prices: [{ cadence: monthly, amount: money(0) }],
       policy_revision_id: POLICY_NO_TAX,
       trial_days: 0,
-      grace_days: 0,
-      auto_suspend: true,
-      auto_renew_allowed: true,
     })
     expect(draft.status, JSON.stringify(draft.body)).toBe(201)
     const valid = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: REASON })
@@ -598,9 +595,6 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
       storage_prices: v2.storage_prices,
       policy_revision_id: v2.policy_revision_id,
       trial_days: v2.trial_days,
-      grace_days: v2.grace_days,
-      auto_suspend: v2.auto_suspend,
-      auto_renew_allowed: v2.auto_renew_allowed,
     })
     expect(edited.status, JSON.stringify(edited.body)).toBe(200)
 
@@ -737,9 +731,6 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
       storage_prices: planV2.storage_prices,
       policy_revision_id: planV2.policy_revision_id,
       trial_days: planV2.trial_days,
-      grace_days: planV2.grace_days,
-      auto_suspend: planV2.auto_suspend,
-      auto_renew_allowed: planV2.auto_renew_allowed,
     })
     expect(planEdited.status, JSON.stringify(planEdited.body)).toBe(200)
     const planValidated = await api('POST', `/plans/${planV2.id}/validate`, {
@@ -784,9 +775,6 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
       storage_prices: planV3.storage_prices,
       policy_revision_id: planV3.policy_revision_id,
       trial_days: planV3.trial_days,
-      grace_days: planV3.grace_days,
-      auto_suspend: planV3.auto_suspend,
-      auto_renew_allowed: planV3.auto_renew_allowed,
     })
     expect(planV3Edited.status, JSON.stringify(planV3Edited.body)).toBe(200)
     const planV3Validated = await api('POST', `/plans/${planV3.id}/validate`, {

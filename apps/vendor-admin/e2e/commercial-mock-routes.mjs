@@ -211,7 +211,7 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
   else if (path === '/v1/commercial/invoices') { const listed = page(fixtures.invoices, url, i => (!q(url, 'status') || i.status === q(url, 'status')) && (!q(url, 'customer_id') || i.customer_id === q(url, 'customer_id'))); send({ ...listed, items: listed.items.map(vendorInvoice), summary: invoiceSummary(q(url, 'customer_id')) }) }
   else if ((m = /^\/v1\/commercial\/invoices\/([^/]+)\/document$/.exec(path))) send(invoiceDocument(m[1]))
   else if (path === '/v1/commercial/billing-settings') send({ refund_window_days: 14, onboarding_fee_minor: 0, onboarding_currency: 'SAR', onboarding_exponent: 2, bank_account_name: '', bank_account_number: '', bank_iban: '', bank_instructions_ar: '', bank_instructions_en: '',
-    seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record' })
+    seller_legal_name_ar: '', seller_legal_name_en: '', seller_commercial_registration: '', seller_address: '', seller_city: '', seller_country: '', seller_email: '', seller_phone: '', transfer_activation: 'on_record', grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
   else if ((m = /^\/v1\/commercial\/customers\/([^/]+)\/process-log$/.exec(path))) send(processLog(m[1], Number(q(url, 'page')) || 1))
   else if ((m = /^\/v1\/commercial\/receipts\/([^/]+)$/.exec(path))) {
     res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="receipt-${m[1]}.pdf"` }); res.end(Buffer.from('%PDF-1.7 mock receipt'))

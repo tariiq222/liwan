@@ -224,7 +224,6 @@ export function bundleEditPayload(draft: BundleDraft, release: CatalogRelease | 
 }
 
 // ---- Plan form ↔ payload ----
-export type Tri = '' | 'true' | 'false'
 /** The AI assistant's limits, one per key the AI addon registers (release 1, owner decision 2026-11-06). The
  * assistant is free with a monthly quota, so every plan carries them as vendor-editable values. */
 export const AI_LIMIT_KEYS = ['ai.messages.monthly', 'ai.tokens.monthly', 'ai.assist.monthly', 'ai.tool_calls.per_run', 'ai.output_tokens.per_run'] as const
@@ -240,7 +239,7 @@ export type PlanDraft = {
   user_prices: PriceDraft[]; storage_prices: PriceDraft[]
   included_extra_branches: string; extra_branch_prices: PriceDraft[]; extra_branches_limit: LimitDraft
   ai_limits: AiLimitsDraft
-  trial_days: string; grace_days: string; auto_suspend: Tri; auto_renew_allowed: Tri; reason: string
+  trial_days: string; reason: string
   /** The approved pricing policy the vendor chose; empty means none chosen yet, never "pick the first". */
   policy_revision_id: string
 }
@@ -268,10 +267,9 @@ export function emptyPlanDraft(): PlanDraft {
     storage_step_mb: String(DEFAULT_STORAGE_STEP_MB), storage_step_threshold_mb: String(DEFAULT_STORAGE_THRESHOLD_MB), storage_large_step_mb: String(DEFAULT_STORAGE_LARGE_STEP_MB),
     user_prices: [], storage_prices: [],
     included_extra_branches: '', extra_branch_prices: [],
-    extra_branches_limit: emptyLimit(), ai_limits: emptyAiLimits(), trial_days: '', grace_days: '', auto_suspend: '', auto_renew_allowed: '', reason: '', policy_revision_id: '',
+    extra_branches_limit: emptyLimit(), ai_limits: emptyAiLimits(), trial_days: '', reason: '', policy_revision_id: '',
   }
 }
-const triOf = (v: boolean): Tri => (v ? 'true' : 'false')
 export function planDraftFromView(v: PlanRevision): PlanDraft {
   return {
     name: v.name, audience: audienceToDraft(v.audience), term_months: String(v.term_months), prices: v.prices.map(priceToDraft),
@@ -281,8 +279,7 @@ export function planDraftFromView(v: PlanRevision): PlanDraft {
     user_prices: v.user_prices.map(priceToDraft), storage_prices: v.storage_prices.map(priceToDraft),
     included_extra_branches: String(v.included_extra_branches), extra_branch_prices: v.extra_branch_prices.map(priceToDraft),
     extra_branches_limit: limitToDraft(v.extra_branches_limit), ai_limits: aiLimitsDraftFromView(v.platform_limits),
-    trial_days: String(v.trial_days), grace_days: String(v.grace_days),
-    auto_suspend: triOf(v.auto_suspend), auto_renew_allowed: triOf(v.auto_renew_allowed), reason: '', policy_revision_id: v.policy_revision_id,
+    trial_days: String(v.trial_days), reason: '', policy_revision_id: v.policy_revision_id,
   }
 }
 /** The limits a saved plan carries, as form rows: a missing key is empty (unlimited); a stored 0 is the number 0, as these rows have no "none" choice. */
@@ -293,7 +290,6 @@ function aiLimitsDraftFromView(limits: CapacityMap | undefined): AiLimitsDraft {
     return [key, value === 0 ? { mode: 'number', value: '0' } : limitToDraft(value)]
   }))
 }
-function triValue(v: Tri): boolean { if (!v) throw new Error('invalid_choice'); return v === 'true' }
 function requireCount(v: string, max = MAX_LIMIT): number { const n = parseCount(v, max); if (n === null) throw new Error('invalid_count'); return n }
 export function planFields(draft: PlanDraft, policyId: string) {
   const includedUsers = requireCount(draft.included_users, COMMERCIAL_MAX_USERS)
@@ -310,8 +306,7 @@ export function planFields(draft: PlanDraft, policyId: string) {
     included_bundle_revision_ids: [...draft.included], optional_bundle_revision_ids: draft.optional.filter(id => !draft.included.includes(id)),
     included_extra_branches: requireCount(draft.included_extra_branches), extra_branch_prices: pricesFromDrafts(draft.extra_branch_prices),
     extra_branches_limit: limitFromDraft(draft.extra_branches_limit), policy_revision_id: draft.policy_revision_id || policyId,
-    trial_days: requireCount(draft.trial_days, 3650), grace_days: requireCount(draft.grace_days, 3650),
-    auto_suspend: triValue(draft.auto_suspend), auto_renew_allowed: triValue(draft.auto_renew_allowed),
+    trial_days: requireCount(draft.trial_days, 3650),
   }
 }
 export function planCreatePayload(draft: PlanDraft, policyId: string) {

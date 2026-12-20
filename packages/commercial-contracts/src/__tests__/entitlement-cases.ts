@@ -41,7 +41,7 @@ export const plan = (over: Partial<PlanRevision> = {}): PlanRevision => ({
   prices: [], platform_limits: { 'core.notes_limit': 100 }, included_bundle_revision_ids: [],
   optional_bundle_revision_ids: Object.values(bundles).map(b => b.id), included_extra_branches: 1, extra_branch_prices: [], extra_branches_limit: 3,
   included_users: 3, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [],
-  storage_prices: [], policy_revision_id: id(7), currency: 'SAR', trial_days: 0, grace_days: 0, auto_suspend: false, auto_renew_allowed: false, ...over })
+  storage_prices: [], policy_revision_id: id(7), currency: 'SAR', trial_days: 0, ...over })
 export const terms = (over: Partial<CustomerTermsRevision> = {}): CustomerTermsRevision => ({ id: id(8), customer_id: id(9), reason: 'Special terms', ...over })
 
 export type CaseInput = { release: CatalogRelease; plan: PlanRevision; bundles: BundleRevision[]; terms: CustomerTermsRevision | null; quantities: { users: number; storage_mb: number } }

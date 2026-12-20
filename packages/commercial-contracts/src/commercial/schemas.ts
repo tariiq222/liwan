@@ -139,8 +139,7 @@ export const planRevisionSchema = z.strictObject({
   storage_large_step_mb: storageStepSchema,
   user_prices: z.array(priceSchema), storage_prices: z.array(priceSchema),
   policy_revision_id: revisionIdSchema, currency: z.string().regex(/^[A-Z]{3}$/),
-  trial_days: z.number().int().min(0).max(3650), grace_days: z.number().int().min(0).max(3650),
-  auto_suspend: z.boolean(), auto_renew_allowed: z.boolean(),
+  trial_days: z.number().int().min(0).max(3650),
 })
 const METERED_LIMIT_KEYS = [USERS_LIMIT_KEY, 'storage.limit_mb']
 /** Terms negotiate prices and non-capacity limits; users and storage stay the customer's chosen quantities. */
@@ -203,8 +202,7 @@ const planFields = {
   storage_step_mb: storageStepSchema, storage_step_threshold_mb: storageStepSchema,
   storage_large_step_mb: storageStepSchema,
   user_prices: z.array(priceSchema), storage_prices: z.array(priceSchema), policy_revision_id: revisionIdSchema,
-  trial_days: z.number().int().min(0).max(3650), grace_days: z.number().int().min(0).max(3650),
-  auto_suspend: z.boolean(), auto_renew_allowed: z.boolean(),
+  trial_days: z.number().int().min(0).max(3650),
 }
 export const planCreateSchema = withAlignedStorageSteps(z.strictObject({ ...planFields, reason: reason.optional() }))
 export const planEditSchema = withAlignedStorageSteps(z.strictObject({ ...planFields, edit_revision: z.number().int().positive().max(INT4_MAX), reason }))

@@ -49,7 +49,7 @@ export function bundleIssues(row: Row, release: CatalogRelease): { code: string;
     id: '00000000-0000-4000-8000-0000000000aa', plan_id: 'x', version: 1, edit_revision: 1, name: 'validation', status: 'draft', available: false,
     audience: { kind: 'public' }, prices: [], term_months: 1, platform_limits: coreLimits, included_bundle_revision_ids: [row.id], optional_bundle_revision_ids: [],
     included_extra_branches: 0, extra_branch_prices: [], extra_branches_limit: null, included_users: 1, included_storage_mb: 0, user_prices: [], storage_prices: [], policy_revision_id: row.id, currency: 'SAR',
-    trial_days: 0, grace_days: 0, auto_suspend: false, auto_renew_allowed: false,
+    trial_days: 0,
   } as unknown as PlanRevision
   try { compilePlanEntitlements({ release, plan, bundles: [rev], terms: null, quantities: { users: 1, storage_mb: 0 } }) } catch (e) { issues.push(toIssue(e)) }
   return issues

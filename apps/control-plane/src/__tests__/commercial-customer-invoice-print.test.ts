@@ -3,7 +3,8 @@ import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { customerInvoiceExtrasSchema } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
-import { getCustomerInvoice, issueInvoiceFromQuote } from '../commercial/invoices.js'
+import { getCustomerInvoice, issueInvoiceFromCharge } from '../commercial/invoices.js'
+import { chargeOfQuote } from '../commercial/stored-charge.js'
 import { setBillingSettings } from '../commercial/billing-settings.js'
 import { url } from './commercial-helpers.js'
 
@@ -26,7 +27,7 @@ suite('customer invoice for printing: seller, buyer and credit notes', () => {
     lines: [{ key: 'base', kind: 'base', timing: 'now', description: 'Base', quantity: 1, amount: m(10000), period_start: '2026-01-01', period_end: '2026-02-01', source_revision_id: rid }] })
   async function issue(a: Awaited<ReturnType<typeof seed>>) {
     const client = await pool.connect()
-    try { return (await issueInvoiceFromQuote(client, { order: a.order, quote: quote(a.rid) }))! } finally { client.release() }
+    try { return (await issueInvoiceFromCharge(client, { order: a.order, charge: chargeOfQuote(quote(a.rid)) }))! } finally { client.release() }
   }
   const settings = (fields: Record<string, unknown>) => setBillingSettings(pool, { operator: 'vendor:7', reason: 'seller identity test', ...fields } as any)
   const clear = () => pool.query("UPDATE billing_settings SET seller_legal_name_ar='',seller_legal_name_en='',seller_commercial_registration='',seller_address='',seller_city='',seller_country='',seller_email='',seller_phone='' WHERE singleton")

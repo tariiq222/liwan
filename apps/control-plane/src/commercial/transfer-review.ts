@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { quoteSchema, riyadhDate, type RecordedTransferRequest, type RecordedTransferResult, type TransferRejectionReason, type TransferReviewRequest, type TransferReviewResult } from '@liwan/commercial-contracts'
+import { riyadhDate, type RecordedTransferRequest, type RecordedTransferResult, type TransferRejectionReason, type TransferReviewRequest, type TransferReviewResult } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { markTopupRefunded } from './ai-ledger.js'
 import { isTopupOrder } from './topup-order.js'
@@ -8,7 +8,7 @@ import { enqueueBillingNotice } from './billing-notices.js'
 import { assertNoSavedCardCharge, assertValueDateForInvoice, confirmBankTransfer, firstIssuedAt } from './bank-transfer.js'
 import { billingSettings } from './billing-settings.js'
 import { lockSettlement } from './form-payments.js'
-import { issueInvoiceFromQuote } from './invoices.js'
+import { issueInvoiceFromCharge } from './invoices.js'
 import { clearCustomerClaim, clearRecordedClaim, invoiceDueSql, transferRejectedSql } from './invoice-due.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { closeUndelivered } from './paid-fulfillment-recovery.js'
@@ -16,6 +16,7 @@ import type { PaymentAdapter } from './payment-adapter.js'
 import { closeAttemptsForReview } from './payments.js'
 import { recordStep } from './process-log.js'
 import { assertReceiptUsable } from './receipts.js'
+import { storedCharge } from './stored-charge.js'
 import { logCode } from '../log-text.js'
 import { assertCustomerNotRetiring } from './tenant-deletion-read.js'
 
@@ -204,15 +205,15 @@ async function replacementDueAt(client: PoolClient, { order, invoice, now }: Loc
   return new Date(Math.max(now.getTime() + REJECTED_DUE_MS, trial?.getTime() ?? 0))
 }
 
-/** The same purchase again, unpaid: same quote, same target, a new order and a new invoice. A renewal's period moves to it. */
+/** The same purchase again, unpaid: same charge, same target, a new order and a new invoice. A renewal's period moves to it. */
 async function issueReplacement(client: PoolClient, { order, dueAt }: { order: Record<string, any>; dueAt: Date }) {
-  const quote = quoteSchema.parse((await client.query('SELECT payload FROM commercial_quotes WHERE id=$1', [order.quote_id])).rows[0].payload)
+  const charge = (await storedCharge(client, order.quote_id))!
   const next = (await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,payment_state,fulfillment_state,
       effective_at,idempotency_key,request_digest,due_now_minor,currency,exponent,replaces_order_id)
     SELECT $2,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,'awaiting_payment','not_started',
       effective_at,$3,request_digest,due_now_minor,currency,exponent,id FROM orders WHERE id=$1 RETURNING id,customer_id,subscription_id,kind`,
   [order.id, randomUUID(), `transfer-replacement:${order.id}`])).rows[0]
-  const invoice = (await issueInvoiceFromQuote(client, { order: next, quote, dueAt }))!
+  const invoice = (await issueInvoiceFromCharge(client, { order: next, charge, dueAt }))!
   const period = (await client.query("UPDATE renewals SET status='superseded' WHERE order_id=$1 RETURNING subscription_id,period_start::text,period_end::text,kind", [order.id])).rows[0]
   if (period) await client.query(`INSERT INTO renewals(id,subscription_id,period_start,period_end,kind,status,order_id,invoice_id) VALUES($1,$2,$3,$4,$5,'invoiced',$6,$7)`,
     [randomUUID(), period.subscription_id, period.period_start, period.period_end, period.kind, next.id, invoice.id])

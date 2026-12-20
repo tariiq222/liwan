@@ -17,7 +17,7 @@ suite('commercial plans', () => {
     prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {}, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
     included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(50000) }], extra_branches_limit: 5,
     included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2500) }], storage_prices: [{ cadence: monthly, amount: money(500) }], policy_revision_id: POLICY,
-    trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true, ...over })
+    trial_days: 0, ...over })
   async function publishedBundle(over: any = {}) {
     const c = await api('POST', '/bundles', bundleBody(over))
     const v = await api('POST', `/bundles/${c.body.id}/validate`, { edit_revision: 1, reason })

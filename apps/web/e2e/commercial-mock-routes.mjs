@@ -51,7 +51,7 @@ function customer(res, path) {
 function openFormSession(res, saveCard) {
   if (PAY_OUTCOME === 'in_progress') return json(res, 409, { code: 'payment_in_progress', message: 'A payment is in progress' })
   if (PAY_OUTCOME === 'unavailable') return json(res, 409, { code: 'card_form_unavailable', message: 'The card form is unavailable' })
-  if (PAY_OUTCOME === 'not_allowed' && saveCard) return json(res, 409, { code: 'auto_renew_not_allowed', message: 'The plan does not allow automatic renewal' })
+  if (PAY_OUTCOME === 'not_allowed' && saveCard) return json(res, 409, { code: 'auto_renew_not_allowed', message: 'Automatic renewal is not available' })
   return json(res, 201, PAY_OUTCOME === 'expired' ? { ...fixtures.payFormSession, expires_at: '2020-01-01T00:00:00.000Z' } : fixtures.payFormSession)
 }
 

@@ -20,7 +20,7 @@ suite('commercial VAT policy guard', () => {
     included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
     included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
     user_prices: [{ cadence: monthly, amount: money(0) }], storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: NONE_POLICY,
-    trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true, ...over })
+    trial_days: 0, ...over })
   const quoteRequest = (planRevisionId: string) => ({ kind: 'new', plan_revision_id: planRevisionId, bundle_revision_ids: [], cadence: monthly,
     requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 })
   const customer = async () => {

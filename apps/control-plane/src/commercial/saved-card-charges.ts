@@ -6,6 +6,7 @@ import { deletionClockRunningSql } from './tenant-deletion-read.js'
 import { defaultPaymentMethod } from './payment-methods.js'
 import { openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable } from './payment-token.js'
 import { disableAutoRenew } from './auto-renew.js'
+import { billingSettings } from './billing-settings.js'
 import { enqueueBillingNotice, type SkipReason } from './billing-notices.js'
 import { DUPLICATE_REFUSAL_CODE, failSavedCardAttempt, refuseSavedCardAttempt } from './saved-card-failure.js'
 import { LIVE_ATTEMPT_STATUSES, lockCustomerOf } from './form-payments.js'
@@ -76,8 +77,7 @@ async function planCharge(client: PoolClient, input: { order_id: string; subscri
   if (live.some(a => a.kind !== 'saved_card')) return { kind: 'skip' }
   // A card form attempt closed while its payment may still arrive holds the invoice until that payment is settled or declined, the hold runs out, or the order is paid or cancelled.
   if (attempts.some(a => a.kind === 'form' && a.held && !a.provider_ref && !a.declined_payment_ref)) return { kind: 'skip' }
-  const plan = (await client.query(`SELECT p.auto_renew_allowed FROM subscription_revisions r JOIN plan_revisions p ON p.id::text = r.snapshot->>'plan_revision_id' WHERE r.id=$1`, [sub.applied_revision_id])).rows[0]
-  if (!plan?.auto_renew_allowed) { await noteSkip(client, sub.id, invoice.id, made, 'plan_not_allowed'); return { kind: 'skip' } }
+  if (!(await billingSettings(client)).auto_renew_allowed) { await noteSkip(client, sub.id, invoice.id, made, 'plan_not_allowed'); return { kind: 'skip' } }
   const amount: Money = { minor: Number(invoice.total_minor), currency: invoice.currency, exponent: invoice.exponent }
   if (amount.minor < MIN_CHARGE_MINOR) { await noteSkip(client, sub.id, invoice.id, made, 'amount_below_minimum'); return { kind: 'skip' } }
   const method = await defaultPaymentMethod(client, sub.customer_id)

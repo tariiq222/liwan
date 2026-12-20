@@ -12,7 +12,7 @@ const view = {
   extra_branches_limit: null, included_users: 3, included_storage_mb: 5120,
   user_prices: [{ cadence: { unit: 'month', count: 1 }, amount: { currency: 'SAR', exponent: 2, minor: 2900 } }],
   storage_prices: [{ cadence: { unit: 'month', count: 1 }, amount: { currency: 'SAR', exponent: 2, minor: 100 } }],
-  policy_revision_id: '00000000-0000-4000-8000-000000000006', trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true,
+  policy_revision_id: '00000000-0000-4000-8000-000000000006', trial_days: 14,
   content_digest: 'a'.repeat(64), validated_digest: null, customer_count: 0, created_at: '2026-11-06T00:00:00.000Z', published_at: null,
 } as never
 

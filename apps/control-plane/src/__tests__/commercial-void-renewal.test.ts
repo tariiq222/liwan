@@ -4,7 +4,7 @@ import { Pool } from 'pg'
 import { setup, client, money, monthly, seedPaymentMethod, url } from './commercial-helpers.js'
 import { routesB } from '../commercial/routes-b.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
-import { acceptQuote } from '../commercial/orders.js'
+import { acceptQuote } from '../commercial/quote-orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { applyDunning, generateRenewals } from '../commercial/renewals.js'
 import { chargeSavedCards } from '../commercial/saved-card-charges.js'
@@ -26,12 +26,12 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
   let plan: any
 
   beforeAll(async () => {
-    const { version } = await setup(pool)
+    const { version } = await setup(pool, { grace_days: 2 })
     await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Void acceptance' })
     const c = await api('POST', '/plans', { name: `Void ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(10000) }], platform_limits: {},
       included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 2, auto_suspend: true, auto_renew_allowed: true })
+      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0 })
     const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Void acceptance' })
     plan = (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Void acceptance' })).body
   })
