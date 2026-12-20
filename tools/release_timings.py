@@ -93,6 +93,8 @@ def summarize_attempt(run: dict, jobs: list[dict]) -> dict:
         if re.fullmatch(r"(odoo|contract-fixtures-record|rtl-stories) \(shard [0-9]+\)", job["name"]):
             shards[job["name"]].append(job)
     baseline, basis = attempt_start(run)
+    # GitHub's execution start can order attempts but cannot measure rerun request latency.
+    requested = baseline if basis != "attempt_run_started_at" else None
     started, _ = bounds(jobs)
     verdict_jobs = groups.get("ci-result", [])
     _, verdict = bounds(verdict_jobs)
@@ -104,11 +106,11 @@ def summarize_attempt(run: dict, jobs: list[dict]) -> dict:
         "sha": run["head_sha"],
         "event": run["event"],
         "conclusion": run.get("conclusion"),
-        "queue_basis": basis,
+        "queue_basis": basis if requested else None,
         "attempt_started_at": baseline.isoformat() if baseline else None,
-        "queue_seconds": seconds(baseline, started),
+        "queue_seconds": seconds(requested, started),
         "execution_seconds": total["wall_seconds"],
-        "ci_verdict_seconds": seconds(baseline, verdict),
+        "ci_verdict_seconds": seconds(requested, verdict),
         "runner_seconds": total["runner_seconds"],
         "groups": {name: span(records) for name, records in sorted(groups.items())},
         "shards": {name: span(records) for name, records in sorted(shards.items())},
@@ -146,7 +148,13 @@ def summarize_publish(run, jobs):
     completed = {job["name"] for job in active if job.get("conclusion") == "success"}
     skipped = {job["name"] for job in jobs if job.get("conclusion") == "skipped"}
     build_jobs = {"build", "build-amd64", "build-arm64"}
-    reused = {"plan", "notify-staging"} <= completed and "release" in skipped and bool(build_jobs & skipped)
+    notified = any(
+        job["name"] == "notify-staging"
+        and job.get("started_at")
+        and (job.get("conclusion") is not None or job.get("status") == "in_progress")
+        for job in active
+    )
+    reused = "plan" in completed and notified and "release" in skipped and bool(build_jobs & skipped)
     report.update(
         platform_epoch=platform_epoch(report["sha"]),
         build_state="build" if build else "reuse" if reused else "unknown",
@@ -200,7 +208,7 @@ def gh_api(path, paginate=False):
 def workflow_runs(prefix, workflow, filters):
     page = 1
     while True:
-        path = f"{prefix}/workflows/{workflow}/runs?{filters}&per_page=100&page={page}"
+        path = f"{prefix}/workflows/{workflow}/runs?{filters}per_page=100&page={page}"
         rows = gh_api(path)["workflow_runs"]
         yield from rows
         if len(rows) < 100:
@@ -225,6 +233,8 @@ def latest_publish_attempts(prefix, runs, limit):
         if len(latest) == limit and upper_bound and upper_bound.timestamp() < latest[-1][0]:
             break
         for endpoint, details in attempt_details(prefix, run):
+            if details.get("status") != "completed":
+                continue
             started, _ = attempt_start(details)
             order = started.timestamp() if started else float("-inf")
             latest.append((order, endpoint, details))
@@ -238,7 +248,7 @@ def collect_attempts(repo, workflow, limit):
         return []
     prefix = f"repos/{repo}/actions"
     ci = workflow == "ci.yml"
-    filters = "branch=main&event=push&status=completed" if ci else "status=completed"
+    filters = "branch=main&event=push&status=completed&" if ci else ""
     runs = workflow_runs(prefix, workflow, filters)
     if ci:
         candidates = (item for run in islice(runs, limit) for item in attempt_details(prefix, run))

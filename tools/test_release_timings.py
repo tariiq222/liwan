@@ -3,7 +3,13 @@
 import unittest
 from unittest.mock import patch
 
-from tools.release_timings import collect_attempts, metric_summary, summarize_attempt, summarize_publish
+from tools.release_timings import (
+    collect_attempts,
+    metric_summary,
+    summarize_attempt,
+    summarize_metrics,
+    summarize_publish,
+)
 
 
 def timestamp(minute):
@@ -41,7 +47,8 @@ class ReleaseTimingsTest(unittest.TestCase):
             job("static (two)", 10, 18, "failure"),
             job("image", 0, 40, "skipped"),
         ])
-        rerun = summarize_attempt(run(2, "success", 35), [
+        rerun_details = {**run(2, "success", 35), "workflow_created_at": timestamp(0), "created_at": timestamp(34)}
+        rerun = summarize_attempt(rerun_details, [
             job("static (two)", 36, 44),
             job("ci-result", 44, 45),
         ])
@@ -54,7 +61,20 @@ class ReleaseTimingsTest(unittest.TestCase):
         self.assertNotIn("actor", prior)
         self.assertEqual((prior["conclusion"], rerun["conclusion"]), ("failure", "success"))
         self.assertEqual((rerun["attempt"], rerun["queue_seconds"], rerun["ci_verdict_seconds"]),
-                         (2, 60, 600))
+                         (2, 120, 660))
+
+    def test_rerun_execution_start_does_not_supply_request_metrics(self):
+        jobs = [job("ci-result", 36, 44)]
+        details = {**run(2, "success", 35), "workflow_created_at": timestamp(0)}
+        unmeasured = summarize_attempt(details, jobs)
+        measured = summarize_attempt({**details, "created_at": timestamp(34)}, jobs)
+        self.assertEqual(unmeasured["attempt_started_at"], "2026-12-10T00:35:00+00:00")
+        self.assertEqual(unmeasured["execution_seconds"], 480)
+        self.assertIsNone(unmeasured["queue_seconds"])
+        self.assertIsNone(unmeasured["ci_verdict_seconds"])
+        metrics = summarize_metrics([unmeasured, measured], ("attempt_kind", "conclusion"))[0]["metrics"]
+        self.assertEqual(metrics["queue_seconds"], {"n": 1, "p50": 120, "p95": 120})
+        self.assertEqual(metrics["ci_verdict_seconds"], {"n": 1, "p50": 600, "p95": 600})
 
     def test_missing_end_and_cancelled_without_work_stay_unknown(self):
         partial = summarize_attempt(run(1, "failure", 10), [
@@ -97,6 +117,19 @@ class ReleaseTimingsTest(unittest.TestCase):
         self.assertEqual(warm["build_state"], "reuse")
         self.assertIsNone(warm["steps"]["build_scan"]["wall_seconds"])
 
+    def test_failed_publish_notification_preserves_reuse_path(self):
+        details = run(2, "failure", 35)
+        plan = [job("plan", 35, 36), job("build", 36, 36, "skipped"), job("release", 36, 36, "skipped")]
+        executed = job("notify-staging", 36, 37, "failure")
+        self.assertEqual(summarize_publish(details, [*plan, executed])["build_state"], "reuse")
+        for notify in (
+            job("notify-staging", 2, 3),
+            job("notify-staging", 36, 36, "skipped"),
+            {**job("notify-staging", 36, None, None), "status": "queued"},
+        ):
+            with self.subTest(notify=notify):
+                self.assertEqual(summarize_publish(details, [*plan, notify])["build_state"], "unknown")
+
     def test_publish_runner_setup_failure_does_not_establish_build_or_cache_state(self):
         with patch("tools.release_timings.platform_epoch", return_value="unknown"):
             failed = summarize_publish(run(1, "failure", 1), [
@@ -119,7 +152,7 @@ class ReleaseTimingsTest(unittest.TestCase):
         }
         rerun = {**run(2, "success", 45), "created_at": timestamp(44)}
         calls = {
-            (f"{prefix}/workflows/publish.yml/runs?status=completed&per_page=100&page=1", False):
+            (f"{prefix}/workflows/publish.yml/runs?per_page=100&page=1", False):
                 {"workflow_runs": [recent_tag, old_tag]},
             (f"{prefix}/runs/42/attempts/2", False): rerun,
             (f"{prefix}/runs/42/attempts/1", False): run(1, "failure", 10),
@@ -132,6 +165,26 @@ class ReleaseTimingsTest(unittest.TestCase):
         self.assertEqual([(row["run_id"], row["attempt"]) for row in attempts], [(42, 2)])
         self.assertEqual(attempts[0]["queue_seconds"], 60)
         self.assertEqual(attempts[0]["queue_basis"], "attempt_created_at")
+
+    def test_publish_in_progress_rerun_keeps_earlier_completed_attempt(self):
+        prefix = "repos/example/project/actions"
+        run_row = {"id": 42, "run_attempt": 2, "created_at": timestamp(0), "updated_at": timestamp(23)}
+        calls = {
+            (f"{prefix}/workflows/publish.yml/runs?per_page=100&page=1", False):
+                {"workflow_runs": [run_row]},
+            (f"{prefix}/runs/42/attempts/2", False): {
+                **run(2, None, 21), "created_at": timestamp(20), "status": "in_progress",
+            },
+            (f"{prefix}/runs/42/attempts/1", False): run(1, "failure", 10),
+            (f"{prefix}/runs/42/attempts/1/jobs?per_page=100", True): [
+                {"jobs": [job("plan", 10, 15, "failure")]},
+            ],
+        }
+        completed_only = f"{prefix}/workflows/publish.yml/runs?status=completed&per_page=100&page=1"
+        calls[completed_only, False] = {"workflow_runs": []}
+        with patch("tools.release_timings.gh_api", side_effect=lambda path, paginate=False: calls[path, paginate]):
+            attempts = collect_attempts("example/project", "publish.yml", 1)
+        self.assertEqual([(row["attempt"], row["conclusion"]) for row in attempts], [(1, "failure")])
 
     def test_percentiles_exclude_unknowns_and_use_nearest_rank(self):
         self.assertEqual(metric_summary([None, 1, 3, 8, 11]), {"n": 4, "p50": 3, "p95": 11})
