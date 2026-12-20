@@ -854,7 +854,6 @@
           "conversion_reverted": "Trial restored after the conversion payment was refunded",
           "converted": "Trial converted to a paid subscription after payment",
           "ended": "Trial ended by the vendor",
-          "enrolled": "Trial enrolled, waiting for first sign-in",
           "expiry_push_failed": "Warning: the host did not receive the new trial deadline",
           "extended": "Trial extended",
           "lapsed": "Unpaid trial lapsed to the free base",
