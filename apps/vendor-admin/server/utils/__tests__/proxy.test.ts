@@ -382,6 +382,14 @@ describe('vendor API proxy', () => {
     expect((await post(`/shared/tenants/${T}/restore-publications/a-1`)).status).toBe(200)
   })
 
+  it('forwards backup status as a read-only, exact route', async () => {
+    const calls = stubUpstream(() => json(200, {}))
+    expect((await get('/backup-status?page=2')).status).toBe(200)
+    expect((await post('/backup-status')).status).toBe(405)
+    expect((await get('/backup-status/private')).status).toBe(404)
+    expect(calls.map(c => `${c.method} ${c.url.pathname}${c.url.search}`)).toEqual(['GET /v1/backup-status?page=2'])
+  })
+
   it('binds the shared backup routes: the listing to GET, the restore approval and the job queue to POST', async () => {
     const calls = stubUpstream(() => json(200, {}))
     const T = '00000000-0000-4000-8000-000000000001'

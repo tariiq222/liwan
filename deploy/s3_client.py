@@ -24,7 +24,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import parse_qsl, quote, urlsplit
 from xml.etree import ElementTree as ET
 
@@ -88,6 +88,18 @@ class StorageError(Exception):
     """A store refused an operation; the message never carries a credential."""
 
 
+class TransientStorageError(StorageError):
+    """The provider explicitly asked the caller to retry or a transfer timed out."""
+
+
+class ObjectNotFound(StorageError):
+    """The provider returned HTTP 404 when reading an object."""
+
+
+class DownloadSink(Protocol):
+    def write(self, data: bytes, /) -> int: ...
+
+
 @dataclass(frozen=True)
 class HttpRequest:
     """One signed HTTP request handed to a transport, which may be a test double."""
@@ -96,7 +108,7 @@ class HttpRequest:
     url: str
     headers: dict[str, str]
     body: bytes
-    download: BinaryIO | None = None
+    download: DownloadSink | None = None
     expected_size: int | None = None
 
 
@@ -337,7 +349,7 @@ class FilesystemStore:
         return path
 
 
-def _copy_exact(source: BinaryIO, target: BinaryIO, expected_size: int) -> None:
+def _copy_exact(source: BinaryIO, target: DownloadSink, expected_size: int) -> None:
     remaining = expected_size
     while remaining > 0:
         data = source.read(min(DOWNLOAD_BLOCK_BYTES, remaining))
@@ -392,6 +404,10 @@ def urlopen_transport(request: HttpRequest) -> tuple[int, dict[str, str], bytes]
     except urllib.error.HTTPError as error:
         with error:
             return error.code, _lower_headers(error.headers), b''
+    except (TimeoutError, urllib.error.URLError) as error:
+        if isinstance(error, TimeoutError) or isinstance(getattr(error, 'reason', None), TimeoutError):
+            raise TransientStorageError('storage transfer timed out') from None
+        raise StorageError('storage transfer failed') from None
     except OSError as error:
         message = f'storage transfer failed: {error}'
         raise StorageError(message) from error
@@ -493,13 +509,14 @@ class S3Store:
         return ET.tostring(parts)
 
     def get_file(self, key: str, target: Path, *, expected_size: int) -> None:
-        def download(handle: BinaryIO) -> None:
-            status, _headers, _body = self._send(
-                'GET', relative_key_parts(key), download=handle, expected_size=expected_size,
-            )
-            self._require_success(status, key, 'download')
+        _write_download(target, lambda handle: self.stream_file(key, handle, expected_size=expected_size), expected_size)
 
-        _write_download(target, download, expected_size)
+    def stream_file(self, key: str, target: DownloadSink, *, expected_size: int) -> None:
+        """Read an object into a writer with the production transport's exact byte limit."""
+        status, _headers, _body = self._send(
+            'GET', relative_key_parts(key), download=target, expected_size=expected_size,
+        )
+        self._require_success(status, key, 'download')
 
     def get(self, key: str) -> bytes:
         status, _headers, body = self._send('GET', relative_key_parts(key))
@@ -519,6 +536,7 @@ class S3Store:
     def list(self, prefix: str) -> list[str]:
         keys: list[str] = []
         token = ''
+        seen_tokens: set[str] = set()
         while True:
             params = {'list-type': LIST_TYPE, 'prefix': prefix}
             if token:
@@ -531,6 +549,9 @@ class S3Store:
             keys.extend(page)
             if not token:
                 return sorted(keys)
+            if token in seen_tokens:
+                raise StorageError('backup inventory repeated a continuation token')
+            seen_tokens.add(token)
 
     def delete(self, key: str) -> None:
         if not self._allow_delete:
@@ -550,7 +571,7 @@ class S3Store:
         body: bytes = b'',
         extra_headers: Mapping[str, str] | None = None,
         query: str = '',
-        download: BinaryIO | None = None,
+        download: DownloadSink | None = None,
         expected_size: int | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         url = self._url(key_parts, query)
@@ -583,6 +604,10 @@ class S3Store:
         if status == HTTP_PRECONDITION_FAILED:
             message = f'object already exists: {key}'
             raise StorageError(message)
+        if status in (429, 502, 503, 504):
+            raise TransientStorageError(f'storage operation temporarily unavailable (HTTP {status})')
+        if status == 404 and key and action in {'read', 'download'}:
+            raise ObjectNotFound('the storage object is absent')
         message = f'{action} {key} failed with HTTP status {status}'
         raise StorageError(message)
 
@@ -622,14 +647,16 @@ def _parse_listing(body: bytes, prefix: str) -> tuple[list[str], str]:
     root = _require_xml(body, 'ListBucketResult')
     namespace = _namespace_of(root.tag)
     entries = root.findall(namespace + LIST_CONTENTS)
-    keys = [
-        key for key in (_element_text(entry, LIST_KEY, namespace) for entry in entries) if key
-    ]
-    truncated = _element_text(root, LIST_IS_TRUNCATED, namespace).lower() == TRUE_LITERAL
-    token = _element_text(root, LIST_NEXT_CONTINUATION_TOKEN, namespace)
-    if not truncated:
-        return keys, ''
-    if not token:
-        message = f'list response for {prefix} claims more pages without a continuation token'
-        raise StorageError(message)
-    return keys, token
+    keys: list[str] = []
+    for entry in entries:
+        names = entry.findall(namespace + LIST_KEY)
+        if len(names) != 1 or not names[0].text or not names[0].text.startswith(prefix):
+            raise StorageError('backup inventory contains a missing or foreign key')
+        keys.append(names[0].text)
+    flags = root.findall(namespace + LIST_IS_TRUNCATED)
+    flag = (flags[0].text or '').strip().lower() if len(flags) == 1 else ''
+    tokens = root.findall(namespace + LIST_NEXT_CONTINUATION_TOKEN)
+    token = tokens[0].text if len(tokens) == 1 else ''
+    if flag not in (TRUE_LITERAL, 'false') or len(tokens) > 1 or bool(token) != (flag == TRUE_LITERAL):
+        raise StorageError('backup inventory returned an ambiguous pagination marker')
+    return keys, token or ''

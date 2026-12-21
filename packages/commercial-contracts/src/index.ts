@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { hostingModelSchema } from './hosting.js'
 import { workspaceSlugSchema } from './workspace-slug.js'
 
+export * from './backup-status.js'
 export * from './hosting.js'
 export * from './workspace-slug.js'
 export const commercialModeSchema = z.enum(['saas', 'non_saas'])

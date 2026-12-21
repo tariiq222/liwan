@@ -1,4 +1,4 @@
-# systemd unit that alerts when the newest control plane backup is older than the one hour RPO (backup-control-plane.sh check): it
+# systemd unit that alerts when the newest control plane backup is older than the one hour RPO (deploy.backup.schedule control check): it
 # raises backup_stale, or backup_failed when no complete backup exists or the age cannot be read, and exits 1. It reads the bucket and
 # writes nothing, so install it on a second host: a check on the capture host fails together with the captures. liwan-control-backup-check.timer
 # starts it every 10 minutes.
@@ -20,7 +20,8 @@ Documentation=file:///opt/liwan/current/docs/operations/control-plane-backup-res
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/liwan/control-backup.env
-ExecStart=/opt/liwan/current/deploy/control-plane/backup-control-plane.sh check
+WorkingDirectory=/opt/liwan/current
+ExecStart=/usr/bin/python3 -B -m deploy.backup.schedule control check
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

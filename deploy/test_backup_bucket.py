@@ -11,6 +11,7 @@ wrote. Nothing here opens a socket, starts a database, or holds a credential.
 from __future__ import annotations
 
 import hashlib
+import io
 import shutil
 import tempfile
 import unittest
@@ -54,33 +55,33 @@ class MemoryBucket:
     def reference_key(self, store_fname: str) -> str:
         return bucket.filestore_reference_key(store_fname)
 
-    def get_files(self, keys, root: Path) -> None:
+    def get_files(self, keys, root: Path) -> set[str]:
         self.fetched.append(list(keys))
         for key in keys:
             if key in self.objects:
                 target = Path(root, *key.split('/'))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(self.objects[key])
+        return set()
 
     def copy_out(self, destination: Path) -> BucketManifest:
         """Copy every object this bucket holds, as a dump that references all of them would."""
         return bucket.copy_out(self, references(self.objects), destination)
 
-    def get_file(self, key: str, target: Path) -> None:
-        if key not in self.objects:
-            message = f'object not found: {key}'
-            raise StorageError(message)
-        Path(target).write_bytes(self.objects[key])
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        if key not in self.objects or len(self.objects[key]) != expected_size:
+            raise StorageError(f'object missing or wrong size: {key}')
+        return hashlib.sha256(self.objects[key]).hexdigest()
 
     def put_file(self, key: str, source: Path) -> None:
         self.objects[key] = Path(source).read_bytes()
 
 
 class DriftingRead(MemoryBucket):
-    """A bucket that returns the written bytes plus one: a read-back that does not match."""
+    """A bucket that changes the first stored byte without changing the size."""
 
-    def get_file(self, key: str, target: Path) -> None:
-        Path(target).write_bytes(self.objects[key] + b'!')
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        return hashlib.sha256(b'!' + self.objects[key][1:]).hexdigest()
 
 
 class BucketCase(unittest.TestCase):
@@ -252,7 +253,7 @@ class TestCopyOut(BucketCase):
     def test_an_object_the_source_returned_unasked_is_refused(self):
         class Generous(MemoryBucket):
             def get_files(self, keys, root):
-                super().get_files({**keys, 'zz/extra': 0}, root)
+                return super().get_files({**keys, 'zz/extra': 0}, root)
 
         source = Generous({'ab/cdef': b'attachment', 'zz/extra': b'unreferenced'})
         destination = self.destination()
@@ -418,6 +419,13 @@ class TestPopulate(BucketCase):
         target = MemoryBucket()
         bucket.populate(artifact, target, digest)
         self.assertEqual(target.objects, {'ab/cdef': b'attachment', 'aa/bb': b'second'})
+
+    def test_it_populates_a_directory_and_reads_the_objects_back(self):
+        artifact, digest = self.artifact({'ab/cdef': b'attachment', '00/empty': b''})
+        target = self.destination('target')
+        self.assertEqual(bucket.populate(artifact, bucket.DirectoryBucket(target), digest), 2)
+        self.assertEqual((target / 'ab/cdef').read_bytes(), b'attachment')
+        self.assertEqual((target / '00/empty').read_bytes(), b'')
 
     def test_zero_byte_objects_populate_and_verify(self):
         artifact, digest = self.artifact({'ab/empty': b'', 'cd/marker': b''})
@@ -627,6 +635,76 @@ class TestS3BucketSourceAndVerify(BucketCase):
             bucket=bucket_name,
         )
 
+    def test_an_oversized_remote_object_is_counted_without_downloading_it(self):
+        initial = {'ab/cdef': b'longer than the row'}
+        calls = []
+        remote = FakeS3Transport('tenant-src', initial)
+
+        def transport(request):
+            calls.append(request.method)
+            return remote(request)
+
+        source = S3BucketSource.from_credentials(self._credentials('tenant-src'), transport=transport)
+        with self.assertRaises(ReferencedObjectsError) as refused:
+            bucket.copy_out(source, references({'ab/cdef': b'abc', 'cd/absent': b'x'}), self.destination())
+        self.assertEqual((refused.exception.missing, refused.exception.altered), (1, 1))
+        self.assertEqual(calls, ['HEAD', 'HEAD'])
+
+    def test_restore_readback_refuses_a_mismatched_head_before_get(self):
+        for reported_size in (2, 4000):
+            with self.subTest(reported_size=reported_size):
+                artifact = self.destination(f'artifact-{reported_size}')
+                manifest = MemoryBucket({'ab/cdef': b'abc'}).copy_out(artifact)
+                remote = FakeS3Transport('tenant-dst')
+                reads = []
+
+                def transport(request):
+                    if request.method in ('HEAD', 'GET'):
+                        reads.append(request.method)
+                    if request.method == 'HEAD':
+                        return 200, {'Content-Length': str(reported_size)}, b''
+                    return remote(request)
+
+                target = S3BucketSource.from_credentials(self._credentials('tenant-dst'), transport=transport)
+                with self.assertRaisesRegex(BackupError, 'size'):
+                    bucket.populate(artifact, target, manifest.index_sha256)
+                self.assertEqual(reads, ['HEAD'])
+
+    def test_restore_readback_hashes_the_object_without_temporary_disk(self):
+        artifact = self.destination('artifact')
+        manifest = MemoryBucket({'ab/cdef': b'abc'}).copy_out(artifact)
+        remote = FakeS3Transport('tenant-dst')
+        target = S3BucketSource.from_credentials(self._credentials('tenant-dst'), transport=remote)
+
+        with patch.object(tempfile, 'TemporaryDirectory', side_effect=AssertionError('readback must not stage a file')):
+            self.assertEqual(bucket.populate(artifact, target, manifest.index_sha256), 1)
+        self.assertEqual(remote.objects, {'ab/cdef': b'abc'})
+
+    def test_restore_readback_stops_when_get_exceeds_the_reported_size(self):
+        artifact = self.destination('artifact')
+        manifest = MemoryBucket({'ab/cdef': b'abc'}).copy_out(artifact)
+        remote = FakeS3Transport('tenant-dst')
+        reads = []
+
+        class Response(io.BytesIO):
+            status = 200
+            headers = {}
+
+            def read(self, size=-1):
+                reads.append(size)
+                return super().read(size)
+
+        def transport(request):
+            if request.method != 'GET':
+                return remote(request)
+            with patch.object(s3_client.urllib.request, 'urlopen', return_value=Response(b'abcd')):
+                return s3_client.urlopen_transport(request)
+
+        target = S3BucketSource.from_credentials(self._credentials('tenant-dst'), transport=transport)
+        with self.assertRaisesRegex(BackupError, 'size'):
+            bucket.populate(artifact, target, manifest.index_sha256)
+        self.assertEqual(reads, [3, 1])
+
     def test_copy_out_and_populate_round_trip_including_empty_object(self):
         initial = {'ab/cdef': b'invoice-pdf-bytes', '00/empty': b''}
         src_transport = FakeS3Transport('tenant-src', initial)
@@ -673,7 +751,7 @@ class TestS3BucketSourceAndVerify(BucketCase):
             with self.assertRaises(BackupError):
                 guard_src.put_file(bad_key, payload)
             with self.assertRaises(BackupError):
-                guard_src.get_file(bad_key, self.root / 'out')
+                guard_src.readback_sha256(bad_key, 3)
         self.assertEqual(calls, [])
 
     def test_restore_verified_populates_target_bucket_and_checks_attachments(self):
