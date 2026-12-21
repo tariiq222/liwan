@@ -10,6 +10,7 @@ from odoo.tests import tagged
 
 from .common import LiwanInboxCase
 from .test_twilio_transport import make_twilio_channel
+from odoo.addons.liwan_api.tests.common import cover_isolation_routes
 from odoo.addons.liwan_inbox.adapters import twilio
 
 MEDIA_ROOT = '/api/v1/public/inbox/twilio/media'
@@ -25,14 +26,14 @@ class TestTwilioMedia(LiwanInboxCase):
         cls.twilio_channel = make_twilio_channel(cls.env)
         cls.conversation = cls.make_conversation(cls.twilio_channel)
 
-    def queue_media(self, body=CONTENT):
+    def queue_media(self, conversation, body=CONTENT):
         attachment = self.env['ir.attachment'].create({
             'name': 'sample.pdf', 'raw': body, 'mimetype': 'application/pdf', 'type': 'binary',
-            'company_id': self.conversation.company_id.id,
-            'res_model': self.conversation._name, 'res_id': self.conversation.id,
+            'company_id': conversation.company_id.id,
+            'res_model': conversation._name, 'res_id': conversation.id,
         })
         message = self.env['liwan.inbox.message']._liwan_queue_free_form(
-            self.conversation, {'kind': 'document', 'body': '[document]'}, attachment=attachment,
+            conversation, {'kind': 'document', 'body': '[document]'}, attachment=attachment,
         )
         return message, attachment
 
@@ -46,7 +47,7 @@ class TestTwilioMedia(LiwanInboxCase):
         return parse_qs(url.query)['access_token'][0]
 
     def test_valid_token_streams_one_private_attachment_and_sets_no_store(self):
-        message, attachment = self.queue_media()
+        message, attachment = self.queue_media(self.conversation)
         token = self.token_for(message)
         response = self.request_media(message, token)
         self.assertEqual((response.status_code, response.content), (200, CONTENT))
@@ -55,8 +56,8 @@ class TestTwilioMedia(LiwanInboxCase):
         self.assertFalse(attachment.public or attachment.access_token)
 
     def test_absence_tampering_expiry_other_message_and_revocation_are_uniform(self):
-        message, attachment = self.queue_media()
-        other, _ = self.queue_media()
+        message, attachment = self.queue_media(self.conversation)
+        other, _ = self.queue_media(self.conversation)
         token = self.token_for(message)
         with patch('odoo.addons.liwan_inbox.models.twilio_media.time', return_value=time() - 1000):
             expired = self.token_for(message)
@@ -101,9 +102,31 @@ class TestTwilioMedia(LiwanInboxCase):
         self.assertEqual(reply.status_code, 200, reply.text)
         message = self.env['liwan.inbox.message'].browse(reply.json()['id'])
         token = self.token_for(message)
+        denied = self.request_media(message)
+        self.assertEqual((denied.status_code, denied.content), (404, b''))
         self.opener.cookies.clear()
         fetched = self.request_media(message, token)
         self.assertEqual((fetched.status_code, fetched.content), (200, CONTENT))
+
+        company = self.env['res.company'].create({'name': 'Independent media company'})
+        self.outsider.write({'company_id': company.id, 'company_ids': [Command.set(company.ids)]})
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.outsider.id, 'company_id': company.id, 'role_id': role.id,
+        })
+        other_channel = make_twilio_channel(
+            self.env['liwan.inbox.channel'].with_company(company).env,
+            account='AC' + '7' * 32, sender='+966500000004',
+        )
+        other_content = CONTENT + b' from the independent company'
+        other_message, _ = self.queue_media(self.make_conversation(other_channel), other_content)
+        other_token = self.token_for(other_message)
+        self.login(self.outsider)
+        allowed = self.request_media(other_message, other_token)
+        self.assertEqual((allowed.status_code, allowed.content), (200, other_content))
+        for candidate in (None, other_token):
+            with self.subTest(token_supplied=candidate is not None):
+                denied = self.request_media(message, candidate)
+                self.assertEqual((denied.status_code, denied.content), (404, b''))
 
     def test_twilio_rejects_plain_text_upload_without_changing_meta_uploads(self):
         self.login(self.supervisor)
@@ -128,3 +151,8 @@ class TestTwilioMedia(LiwanInboxCase):
         send.assert_not_called()
         self.assertEqual(legacy_message.delivery_state, 'failed')
         self.assertIn('file type cannot be sent through Twilio', legacy_message.error)
+
+
+cover_isolation_routes(
+    (f'{MEDIA_ROOT}/<int:message_id>',), source='liwan_inbox/tests/test_twilio_media.py',
+)

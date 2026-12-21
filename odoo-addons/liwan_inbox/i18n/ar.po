@@ -224,7 +224,7 @@ msgstr "يمكنك حذف قالب تويليو من هنا إذا أُنشئ ف
 
 
 #. module: liwan_inbox
-#: model.constraint:liwan_inbox.constraint_liwan_inbox_channel_confirmed_number_unique
+#: model:ir.model.constraint,message:liwan_inbox.constraint_liwan_inbox_channel_confirmed_number_unique
 msgid "This WhatsApp number already has an active channel. Disable that channel before connecting this one."
 msgstr "لهذا الرقم قناة واتساب نشطة. عطّل القناة الحالية قبل ربط هذه القناة."
 
