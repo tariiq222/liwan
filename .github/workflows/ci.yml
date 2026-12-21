@@ -24,7 +24,7 @@ permissions:
 # Draft events have their own group: a late draft event must not cancel a ready run.
 # A newer push to a ready PR cancels its older ready run. On main a running run always finishes (cancelling it left
 # main with no completed run while merges kept coming); GitHub keeps only the newest pending main run, and
-# that commit contains every earlier merge. A manual (release) run has its own group. Each merge-queue entry
+# that commit contains every earlier merge. A manual run has its own group. Each merge-queue entry
 # has its own gh-readonly-queue ref, so its run is never cancelled by another entry.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '-draft' || '' }}
@@ -86,14 +86,16 @@ jobs:
           else
             stages="$(python3 -B tools/ci_scope.py --base "$base" --stages)"
           fi
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "stages=$stages" >> "$GITHUB_OUTPUT"
-          echo "odoo-modules=$modules" >> "$GITHUB_OUTPUT"
-          echo "odoo-shards=$(python3 -B tools/odoo_shards.py matrix ${modules:+--modules "$modules"})" >> "$GITHUB_OUTPUT"
-          echo "e2e-mock-shards=$(python3 -B tools/ci_stage_cache.py e2e-mock-shards)" >> "$GITHUB_OUTPUT"
-          echo "rtl-stories-shards=$(python3 -B tools/ci_stage_cache.py rtl-stories-shards)" >> "$GITHUB_OUTPUT"
-          echo "apps=$(python3 -B tools/app_isolation.py matrix apps ${modules:+--modules "$modules"})" >> "$GITHUB_OUTPUT"
-          echo "bridges=$(python3 -B tools/app_isolation.py matrix bridges ${modules:+--modules "$modules"})" >> "$GITHUB_OUTPUT"
+          {
+            echo "base=$base"
+            echo "stages=$stages"
+            echo "odoo-modules=$modules"
+            echo "odoo-shards=$(python3 -B tools/odoo_shards.py matrix ${modules:+--modules "$modules"})"
+            echo "e2e-mock-shards=$(python3 -B tools/ci_stage_cache.py e2e-mock-shards)"
+            echo "rtl-stories-shards=$(python3 -B tools/ci_stage_cache.py rtl-stories-shards)"
+            echo "apps=$(python3 -B tools/app_isolation.py matrix apps ${modules:+--modules "$modules"})"
+            echo "bridges=$(python3 -B tools/app_isolation.py matrix bridges ${modules:+--modules "$modules"})"
+          } >> "$GITHUB_OUTPUT"
           echo "Base $base, stages $stages"
       # Reuse successful jobs on identical inputs for PRs and merge groups. Keep each shard's
       # original total so removing successful jobs never changes which tests the others run.
@@ -457,17 +459,13 @@ jobs:
         with:
           stage: restore-drill
 
-  # A full manual dispatch only, never a pull request or the push to main: the Odoo run of the fixture addons whose
-  # recorded response structure must still match packages/contracts/fixtures. Nine addons need well over an hour in one
-  # process (the 45 minute limit killed every full run from 2026-11-24 on), so four record shards each run a share and
-  # upload what they recorded; contract-fixtures then compares the four recordings with the committed fixtures. Sharding
-  # changes no result: the recorder keeps the largest response per route under a total order, so the per-shard maxima
-  # merged give the single-run maxima. Neither job is a scope stage; ci-result lists both in `needs`, so a red job fails
-  # the full dispatch, a skipped compare after a red record shard still fails, and a skipped job on any other event passes.
+  # Full CI on main and manual full runs require all four recording shards and the comparison.
+  # The recorder ranks responses per route, so merging the shard maxima gives the same result
+  # as recording in one process. These jobs run independently of PR stage selection.
   contract-fixtures-record:
     name: contract-fixtures-record (shard ${{ matrix.shard }})
     needs: scope
-    if: inputs.full
+    if: inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -507,7 +505,7 @@ jobs:
 
   contract-fixtures:
     needs: [scope, contract-fixtures-record]
-    if: inputs.full
+    if: inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -677,13 +675,13 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
-          FULL: ${{ inputs.full }}
+          FULL: ${{ inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           scope_result=$(echo "$NEEDS" | jq -r '.scope.result // "missing"')
           if [ "$IS_DRAFT" = "true" ]; then
             echo "::notice::This PR is a draft: no stage ran and ci-result is not reported. Mark the PR ready to run CI."
-            printf '### Draft pull request\n\nNo stage ran and `ci-result` is not reported. Mark the PR ready to run CI.\n' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            printf "### Draft pull request\n\nNo stage ran and \`ci-result\` is not reported. Mark the PR ready to run CI.\n" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             exit 0
           fi
           if [ "$scope_result" != "success" ]; then
