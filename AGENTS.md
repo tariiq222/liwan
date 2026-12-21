@@ -209,10 +209,11 @@ never add an entry or raise a count to make a check pass.
   as `liwan_api_account`). An application connects to a foundation or shared-service addon from inside its own
   addon, never through a bridge. A bridge checks the feature of both sides on every route it adds.
 - **R4** Dependencies point down only: foundation (`liwan_core` ← `liwan_platform` ← `liwan_api`) ← shared
-  services ← applications ← bridges ← `customer_<name>_*`.
+  services ← applications ← bridges ← `customer_<name>_*` ← `vendor` (the top: nothing depends on it).
 - **R5** The product runs without the control plane. Nothing in `odoo-addons` or `apps/web/app` imports
   from `apps/control-plane`; no new file references the control plane. `apps/vendor-admin` is the only vendor
-  client of the control plane. Customer subscriptions and invitations use the commercial integration
+  client of the control plane. Code under `vendor/` (the vendor layer: `vendor/odoo-addons/`, `vendor/web-layer`)
+  is the only other place that may use the control-plane client; every other path keeps R5 as written. Customer subscriptions and invitations use the commercial integration
   through `apps/web/server/api/commercial/`, `apps/web/server/api/invitations/`, and
   `apps/web/server/utils/customer-commercial.ts`. The allowed paths for commercial contract and helper
   imports are listed in `tools/arch_layers.json`; a directory entry ends in `/`, and a file entry matches exactly.
@@ -248,7 +249,10 @@ never add an entry or raise a count to make a check pass.
   Odoo route, and `apps/web` never imports it. UI1 and VA1 are hard rules, never baselined.
 
 A new addon is registered in `tools/arch_layers.json` with its rank (0–2 foundation, 3 shared service,
-4 application, 5 bridge, 6 customer overlay) before it is merged. After removing or moving a violation,
+4 application, 5 bridge, 6 customer overlay, 7 vendor) before it is merged. A vendor addon lives in
+`vendor/odoo-addons/`. Customer images never contain `vendor/`, and nothing outside `vendor/` imports or extends it
+(`tools/arch_policy.py` enforces both). The `vendor` block of `tools/arch_layers.json` is owner-gated like the other
+weakenings below (`Architecture-approved-by:`). After removing or moving a violation,
 run `python3 -B tools/arch_policy.py --write-baseline` and commit the updated baseline with the change; the
 command refuses any rule whose total grows. Never delete or hand-edit `tools/arch_baseline.json`. Weakening `tools/arch_layers.json` (changing a
 rank, growing `exempt` or `commercial.allowed`, removing a commercial page gate, moving a web folder to

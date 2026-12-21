@@ -161,7 +161,8 @@ class GateCase(unittest.TestCase):
         self.baseline_file = self.root / 'tools' / 'arch_baseline.json'
         self.documented_file = self.root / 'tools' / 'arch_documented_sudo.json'
         self.layers_file.parent.mkdir()
-        self.layers = {'ranks': {'liwan_core': 0}, 'exempt': [], 'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []}}
+        self.layers = {'ranks': {'liwan_core': 0}, 'exempt': [], 'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []},
+                       'vendor': {'rank': 7, 'root': 'vendor/'}}
         self.layers_file.write_text(json.dumps(self.layers), encoding='utf-8')
         self.write('odoo-addons/liwan_core/__manifest__.py', HEADER + repr({'name': 'core', 'depends': ['base']}))
         self.sudo(1)
@@ -240,6 +241,18 @@ class GateCase(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('unregistered addon liwan_new', text)
         self.assertIn('its sudo() sites are unchecked', text)
+
+    def test_a_vendor_addon_sudo_is_gated_like_any_other(self):
+        self.layers['ranks']['liwan_platform_center'] = 7
+        self.layers_file.write_text(json.dumps(self.layers), encoding='utf-8')
+        vendor_file = 'vendor/odoo-addons/liwan_platform_center/models/m.py'
+        self.write('vendor/odoo-addons/liwan_platform_center/__manifest__.py', HEADER + repr({'name': 'pc', 'depends': ['liwan_core']}))
+        self.write(vendor_file, sudo_text(1))
+        code, text = self.problems()
+        self.assertEqual(code, 1)
+        self.assertIn(f'R7: {vendor_file}:2: sudo() has no documented justification', text)
+        self.document({vendor_file: {'count': 1, 'kind': 'required', 'reason': REASON}})
+        self.assertEqual(self.problems(), (0, ''))
 
     def test_a_file_below_its_allowance_is_not_this_gate_s_business(self):
         self.sudo(0)
