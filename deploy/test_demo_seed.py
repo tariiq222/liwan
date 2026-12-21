@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
 
 from demo import seed_demo
 
@@ -177,12 +179,36 @@ class TestDemoSeedHelpers(unittest.TestCase):
         self.assertIs(phase2['demo_expires_at'], False)
         self.assertEqual(phase2['policy_revision'], 3)
 
-    def test_validate_target_database_refuses_live_and_dev(self):
-        for bad in ('liwan_dev', 'odoo19', 'postgres', 'liwan_t123456', ''):
-            with self.assertRaises(SystemExit, msg=bad):
-                seed_demo.validate_target_database(bad)
-        for good in ('liwan_demo_template_abcdef0123456789_0123456789abcdef_build', 'liwan_scratch_demo_seed_1234'):
-            seed_demo.validate_target_database(good)
+    def test_validate_target_database_accepts_only_the_demo_template_build(self):
+        build = 'liwan_demo_template_abcdef0123456789_0123456789abcdef_build'
+        sealed = build.removesuffix('_build')
+        seed_demo.validate_target_database(build)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(seed_demo.LOCAL_DATABASE_ENV, None)
+            for bad in ('liwan_dev', 'odoo19', 'postgres', 'liwan_t123456', '', None, sealed, 'liwan_demo_0123456789ab',
+                        'liwan_scratch_demo_seed_1234'):
+                with self.assertRaises(SystemExit, msg=bad):
+                    seed_demo.validate_target_database(bad)
+
+    def test_validate_target_database_refuses_a_production_tenant_database_name(self):
+        tenant = 'liwan_scratch_' + '0123456789abcdef' * 2
+        for override in (None, tenant):
+            with self.subTest(override=override), mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(seed_demo.LOCAL_DATABASE_ENV, None)
+                if override:
+                    os.environ[seed_demo.LOCAL_DATABASE_ENV] = override
+                with self.assertRaises(SystemExit):
+                    seed_demo.validate_target_database(tenant)
+
+    def test_validate_target_database_local_override_names_exactly_one_scratch_demo_database(self):
+        with mock.patch.dict(os.environ, {seed_demo.LOCAL_DATABASE_ENV: 'liwan_scratch_demo_seed_1234'}):
+            seed_demo.validate_target_database('liwan_scratch_demo_seed_1234')
+            for other in ('liwan_scratch_demo', 'liwan_scratch_demo_seed_12345', 'liwan_dev'):
+                with self.assertRaises(SystemExit, msg=other):
+                    seed_demo.validate_target_database(other)
+        with mock.patch.dict(os.environ, {seed_demo.LOCAL_DATABASE_ENV: 'liwan_dev'}):
+            with self.assertRaises(SystemExit):
+                seed_demo.validate_target_database('liwan_dev')
 
     def test_saudi_workday_helpers_skip_friday_and_saturday(self):
         # 2026-12-24 is Thursday, 2026-12-25 is Friday, 2026-12-26 is Saturday, 2026-12-27 is Sunday.

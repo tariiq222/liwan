@@ -12,6 +12,7 @@ without importing Odoo at module load time, so static and unit tests run without
 from __future__ import annotations
 
 import base64
+import os
 import re
 import secrets
 import sys
@@ -31,7 +32,13 @@ DEMO_TIMEZONE = 'Asia/Riyadh'
 RIYADH_UTC_OFFSET_HOURS = 3
 
 FORBIDDEN_DATABASES = frozenset({'liwan_dev', 'odoo19', 'postgres', 'template0', 'template1'})
-ALLOWED_DATABASE_PREFIXES = ('liwan_demo_', 'liwan_scratch_')
+# The one database the template build seeds (``deploy/release/demo_template.py``): the build name of the golden template.
+DEMO_BUILD_DATABASE_RE = re.compile(r'liwan_demo_template_[0-9a-f]{16}_[0-9a-f]{16}_build')
+# A local run on a disposable developer database: the operator names that one database in this variable, and it must
+# be a ``liwan_scratch_demo*`` name. The production tenant database prefix is ``liwan_scratch_<32 hex>``, which this
+# pattern never matches, so no tenant database can be seeded this way.
+LOCAL_DATABASE_ENV = 'LIWAN_DEMO_SEED_LOCAL_DATABASE'
+LOCAL_DATABASE_RE = re.compile(r'liwan_scratch_demo(?:_[a-z0-9_]{1,30})?')
 
 SAUDI_IBAN_RE = re.compile(r'SA\d{22}')
 SAUDI_MOBILE_RE = re.compile(r'\+9665\d{8}')
@@ -541,14 +548,16 @@ def validate_saudi_vat(value: str) -> bool:
 
 
 def validate_target_database(dbname: str) -> None:
-    """Refuse live or development databases; only demo and scratch databases may be seeded."""
-    if (
-        not isinstance(dbname, str)
-        or not dbname
-        or dbname in FORBIDDEN_DATABASES
-        or not dbname.startswith(ALLOWED_DATABASE_PREFIXES)
-    ):
-        raise SystemExit(f'seed_demo refuses database {dbname!r}: only liwan_demo_* or liwan_scratch_* allowed')
+    """Refuse every database but the golden demo template build and, on a local run, the one named in the environment."""
+    if isinstance(dbname, str) and dbname not in FORBIDDEN_DATABASES:
+        if DEMO_BUILD_DATABASE_RE.fullmatch(dbname):
+            return
+        if LOCAL_DATABASE_RE.fullmatch(dbname) and dbname == os.environ.get(LOCAL_DATABASE_ENV):
+            return
+    raise SystemExit(
+        f'seed_demo refuses database {dbname!r}: only liwan_demo_template_*_build'
+        f' or the {LOCAL_DATABASE_ENV} scratch database is allowed',
+    )
 
 
 def is_saudi_workday(day: date) -> bool:
@@ -659,7 +668,7 @@ def _user_env(env, user, company):
 
 
 def _detach_zatca_journals(env, companies):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     zatca = env.ref('l10n_sa_edi.edi_sa_zatca', raise_if_not_found=False)
     if not zatca:
@@ -683,7 +692,7 @@ def _find_vat_tax(env, company, use):
 
 
 def _step_policy(env):
-    from odoo.addons.liwan_platform.models.entitlement_service import (  # noqa: PLC0415
+    from odoo.addons.liwan_platform.models.entitlement_service import (  # noqa: PLC0415 -- odoo exists only in odoo shell
         OPERATOR_CONTEXT,
     )
 
@@ -705,7 +714,7 @@ def _step_policy(env):
 
 
 def _step_companies(env, profile):
-    from odoo.addons.liwan_platform.models.entitlement_service import (  # noqa: PLC0415
+    from odoo.addons.liwan_platform.models.entitlement_service import (  # noqa: PLC0415 -- odoo exists only in odoo shell
         OPERATOR_CONTEXT,
     )
 
@@ -793,7 +802,7 @@ def _assign_roles(env, user, role_keys, companies, roles_by_key):
 
 
 def _step_users(env, root, branch):
-    from odoo import Command, fields  # noqa: PLC0415
+    from odoo import Command, fields  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     user_lang = _preferred_lang(env)
     now_utc = fields.Datetime.now()
@@ -913,7 +922,7 @@ def _step_parties(env):
 
 
 def _step_products(env, root):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     sale_tax = _find_vat_tax(env, root, 'sale')
     purchase_tax = _find_vat_tax(env, root, 'purchase')
@@ -948,7 +957,7 @@ def _step_products(env, root):
 
 
 def _make_picking(env, company, picking_type, source, destination, lines, *, partner=None, validate=False):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     vals = {
         'company_id': company.id,
@@ -1005,7 +1014,7 @@ def _step_inventory(env, root, products, customers, vendors):
 
 
 def _step_purchasing(env, root, products, vendors, today):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     purchase_tax = _find_vat_tax(env, root, 'purchase')
     PurchaseOrder = env['purchase.order'].with_company(root)
@@ -1071,7 +1080,7 @@ def _register_payment(env, move, pay_date, *, amount=None):
 
 
 def _step_finance(env, root, branch, products, customers, vendors, today):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     # Guarantee ZATCA is detached on both companies before posting Saudi VAT invoices.
     _detach_zatca_journals(env, root | branch)
@@ -1175,7 +1184,7 @@ def _step_finance(env, root, branch, products, customers, vendors, today):
 
 
 def _step_sales(env, root, branch, products, customers, users, today):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     def make_so(company, customer, salesperson, lines, *, validity_days=None, mode='draft'):
         tax = _find_vat_tax(env, company, 'sale')
@@ -1326,7 +1335,7 @@ def _step_crm(env, root, products, customers, users, today):
 
 
 def _step_pmo(env, root, customers, users, today):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     ProjectType = env['liwan.project.type'].with_company(root)
     types = {row.seed_key: row for row in ProjectType.search([('company_id', '=', root.id)])}
@@ -1701,7 +1710,7 @@ def _step_hr(env, root, users, today):
 
 
 def _step_helpdesk(env, root, customers, users):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     team = env['helpdesk.ticket.team'].with_company(root).search(
         [('company_id', '=', root.id)], order='id', limit=1,
@@ -1828,7 +1837,7 @@ def _step_operations(env, root, users):
 
 
 def _step_meetings(env, root, users, today):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     Meeting = env['liwan.meeting.minute'].with_company(root)
     Resolution = env['liwan.meeting.resolution'].with_company(root)
@@ -1897,7 +1906,7 @@ def _step_meetings(env, root, users, today):
 
 
 def _step_appointments(env, root, customers, today):
-    from odoo import Command  # noqa: PLC0415
+    from odoo import Command  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     # Sunday ('6') through Thursday ('3'), 08:00-17:00 Asia/Riyadh.
     saudi_days = (('6', 'الأحد'), ('0', 'الاثنين'), ('1', 'الثلاثاء'), ('2', 'الأربعاء'), ('3', 'الخميس'))
@@ -1970,9 +1979,9 @@ def _step_appointments(env, root, customers, today):
 
 
 def _step_chat_and_ai(env, root, users):
-    from odoo import fields  # noqa: PLC0415
+    from odoo import fields  # noqa: PLC0415 -- odoo exists only in odoo shell
 
-    from odoo.addons.liwan_ai.models.consent_text import (  # noqa: PLC0415
+    from odoo.addons.liwan_ai.models.consent_text import (  # noqa: PLC0415 -- odoo exists only in odoo shell
         CONSENT_TEXT_HASH,
         CONSENT_VERSION,
     )
@@ -2110,7 +2119,7 @@ def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
 
 def seed_demo(env) -> dict[str, int]:
     """Populate a fresh demo template database and verify every invariant before returning counts."""
-    from odoo import fields  # noqa: PLC0415
+    from odoo import fields  # noqa: PLC0415 -- odoo exists only in odoo shell
 
     validate_target_database(env.cr.dbname)
     senv = _seed_context(env)
@@ -2153,7 +2162,7 @@ def _run_in_odoo_shell(env) -> None:
     env.cr.commit()
     sys.stderr.write(f'demo seed counts: {counts}\n')
     sys.stderr.flush()
-    print(SEED_MARKER, flush=True)  # noqa: T201
+    print(SEED_MARKER, flush=True)  # noqa: T201 -- the template build reads this marker from the shell output
 
 
 if __name__ == '__main__' and 'env' in globals():
