@@ -55,13 +55,13 @@ period are the owner decision of 2026-12-21, on `main` since PR #1218 (`AGENTS.m
 | Sales works in each customer workspace through one unified, visible account with full administration while the customer's `support_access_enabled` switch is on | S1, C6 |
 | The site contact form refuses free-mail domains | P5 |
 | The Liwan instance is like any tenant: `saas`, normal roles, a permanent all-apps entitlement | M0 note, C4 |
-| The 24-hour demo is a feature of the public site: a throwaway workspace with sample data for a visitor, and every demo is a lead (owner, 2026-12-21; launch decision 2026-12-19: no public prices, a quote and a demo, the owner activates after a demo) | DG1 to DG4, C0 |
+| The 24-hour demo is a feature of the public site: a throwaway workspace with sample data for a visitor, and every demo is a lead (owner, 2026-12-21; launch decision 2026-12-19: no public prices, a quote and a demo, the owner activates after a demo) | DG0 (design), then DG1 to DG4 and C0 (provisional until DG0) |
 
 Three different things, never mixed in code or wording:
 
 | Thing | Who starts it | Where | Data | Ends |
 | --- | --- | --- | --- | --- |
-| Demo | A site visitor | A throwaway workspace | Sample data only | After 24 hours the workspace is deleted |
+| Demo | A site visitor | A throwaway workspace | Seeded sample data, plus whatever the visitor types | After 24 hours the workspace is deleted (an exemption from the hosting contract, decision N11) |
 | Founding period | The seller, per customer | The customer's real workspace | The customer's own | With the first invoice |
 | Single-application trial | The team, on the customer's request | The customer's real workspace | The customer's own | At the line's `free_until` |
 
@@ -143,21 +143,18 @@ The `cp-*` stack is stopped. Reference only: tags `archive/2026-12-21-cp-tenant-
   owns "refund an invoice": the credit note through its gates, then the gateway refund through
   `liwan.payments.service` (P4d). `liwan_subscriptions` owns the 72-hour clock and marks the refund due
   (P3b); the bridge `liwan_subscriptions_finance` hands it to Finance (P4e).
-- **Demo.** One public entry, one place for the rules. The site's demo form posts to a CRM intake on
-  Liwan (P5, web-form mode): human check, business-email rule, dedup and rate limit apply there and
-  nowhere else. The lead is created with source `demo`. Liwan emits `crm.lead.created` (DG3, through
-  P1b); the control-plane demo engine (DG4) receives it, provisions a throwaway workspace from the
-  golden template, and writes the demo's reference and state back to the lead with an integration
-  key, the same idea as delivery state on a subscription. The visitor gets the link by mail and signs
-  in with the OTP code. After 24 hours the engine deletes the workspace and writes `deleted` back.
-  The seller sees the demo's state on the lead in CRM and follows up there; the technical side (which
-  host, the job, a failure) is in the platform center from M5 (C5, V3). Nothing is added to
-  `apps/vendor-admin`, and the control plane gets no `/leads` or `/demos` screen. A demo workspace is
-  marked on its tenant profile (`is_demo`, DG2), shows the time left, and sends nothing outward. The
-  30-day deletion rule protects companies; a demo holds sample data only and is exempt from it.
-  The alternative, a public demo endpoint on the control plane that creates the lead afterwards, was
-  not chosen: it keeps a second copy of the human check and the business-email rule in the control
-  plane after D1 removes them.
+- **Demo (provisional).** Only this much follows from owner decisions. The visit produces a lead in
+  Liwan's CRM; this direction of 2026-12-21 replaces the destination in decision D1 of the existing
+  demo spec (a quote request in `apps/vendor-admin` `/leads`). Provisioning, the 24-hour expiry and the
+  deletion stay in the control-plane engine. Nothing new goes into `apps/vendor-admin`, and the control
+  plane gets no `/leads` or `/demos` screen. The seller sees the demo on the lead in CRM; the technical
+  side is in the platform center from M5.
+  The starting point is the spec carried by PR #1211,
+  `docs/superpowers/specs/2026-12-21-disposable-24h-demo-design.md` on `origin/deploy-demo-foundation`.
+  Its decision table (D1 to D8, recorded there as owner decisions of 2026-12-21) must be re-confirmed
+  against this plan, and everything else about the demo is designed in part DG0: the entry and who
+  verifies the visitor, host routing and the demo registry, sign-in and link delivery, the `me`
+  contract, limits, and the registration files. Until DG0 is done, DG1 to DG4 are provisional.
 - **Term.** The contract and the UI say "founding period" (`founding`, `founding_ends_on`). "Trial"
   remains only for a single application's team-opened trial (`free_until` on a line).
 
@@ -169,11 +166,11 @@ Each contract directory has one owning part; other parts consume it.
 | --- | --- | --- |
 | Event envelope | `{id uuid, type, version: 1, sequence, occurred_at, data}`; header `Liwan-Signature: t=<unix>,v1=<hmac-sha256(secret, t + "." + body)>`, five-minute tolerance; retries with backoff for 24 hours; one log row per attempt; manual redeliver; endpoint disabled after repeated failure with a bell notice | `packages/contracts/src/integrations/**`, part 0.1 |
 | Key scopes | `crm.leads.create`, `helpdesk.tickets.create`, `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write`, `crm.leads.reference.write`; a key is hashed, shown once, rotatable, optionally bound to one record, rate limited, with last-used time | same, part 0.1 |
-| Event catalogue v1 | `subscription.created`, `subscription.updated`, `subscription.ended` (full snapshot); `finance.invoice.paid` `{invoice id, customer external_ref, lines[{product_code, quantity}]}`; `crm.lead.created` `{lead id, source, contact{name, email, phone, company}}` | fixtures in `packages/contracts/fixtures/events/**`, part 0.1 |
+| Event catalogue v1 | `subscription.created`, `subscription.updated`, `subscription.ended` (full snapshot); `finance.invoice.paid` `{invoice id, customer external_ref, lines[{product_code, quantity}]}`; `crm.lead.created` `{lead id, source_code, contact{name, email, phone, company}}` (provisional until DG0; `source_code` is a stable code on stock `utm.source`, the lead's existing `source_id`, `liwan_crm/models/crm_lead.py:22`) | fixtures in `packages/contracts/fixtures/events/**`, part 0.1 |
 | `SubscriptionSnapshot` | `id, revision (monotonic), external_ref, customer{id, external_ref}, company_profile{name, legal_name, tax_number, commercial_registration, address, phone, email, logo_url}, admin{name, login}, lines[{product_code, quantity, free_until?}], cycle, status(founding\|active\|suspended\|ended), founding_ends_on, renewal_date, covered_until, delivery_state(pending\|delivered\|failed), customer_portal_url, updated_at` | `packages/contracts/src/subscriptions/**`, part P3a (shape fixed in the 0.1 spec) |
 | Write-back | `PUT .../subscriptions/{id}/delivery` `{state, reason?, workspace_url?, reported_at}`; `PUT .../subscriptions/{id}/usage` `{lines[{product_code, used, limit?}], reported_at}`; idempotent, last write wins by `reported_at` | same, part P3a |
 | Request to the team | `{type(feedback\|issue\|app_trial\|subscription_change\|subscription_cancel), subject, body, application?, page}` plus tenant and user identity added by the server; the answer carries the ticket number, the follow-up link and the text of what happens next | `packages/contracts/src/helpdesk/**`, part P6a |
-| Lead intake | request and settings shapes; lead `source`; lead reference `{kind, id, url, state(provisioning\|active\|expired\|deleted\|failed), expires_at, reported_at}` written with `PUT .../crm/leads/{id}/reference` | `packages/contracts/src/crm/**`, part P5 |
+| Lead intake | request and settings shapes, the lead's source taken from stock `source_id`. Provisional until DG0: a lead reference `{kind, id, url, state, expires_at, reported_at}` written with `PUT .../crm/leads/{id}/reference`. Owners in sequence: P5, then DG3 | `packages/contracts/src/crm/**`, part P5 |
 | Statement and buy link | portal read shapes; `/pay/buy/<link token>`: a priced product, optional customer binding, quantity bounds | `packages/contracts/src/payments/**`, the P7 chain (P7c writes the statement, P7f the buy link) |
 | Machine auth | Decision F. Default: auth method `integration_key`, a dedicated identity with ACLs and no `sudo()` (precedent `liwan_inbox/models/ir_http.py:12`), namespace `/api/v1/integration/*`, every refusal the same 404 | AGENTS.md "Product contracts", part 0.2 |
 | Shape check across the boundary | The control plane does not import `@liwan/contracts`; both sides test against the fixtures | part 0.1 |
@@ -186,7 +183,7 @@ verification is the scratch block of `docs/agents/odoo-rules.md` with `--test-ta
 `odoo:/<addon>`. Rules for every part:
 - No two parts write the same files; parts that share an addon run in sequence.
 - The orchestrator is the only writer of the shared registries `tools/arch_layers.json` (ranks for
-  P3a, P4a, P4b, V2) and `tools/route_gate_allowlist.json` (entries for P1a, P5, P6a, P7c, P7f). A part
+  P3a, P4a, P4b, V2) and `tools/route_gate_allowlist.json` (entries for P1a, P5, P6a, P7c, P7f, P3b's write-back and pull routes, and DG3's write-back route). A part
   states the entry it needs in its report and the orchestrator adds it in that part's branch.
 - Every Odoo schema or data change carries its version bump and `migrations/<version>/` in the same
   commit (`docs/migrations.md`); a removed addon or model follows the removal procedure there. This
@@ -199,7 +196,7 @@ verification is the scratch block of `docs/agents/odoo-rules.md` with `--test-ta
 | Part | Goal | Owns | Depends | Size, difficulty | Acceptance | Verify |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0.1 | Spec of section 4; zod for keys and events; fixtures | spec doc, `packages/contracts/src/integrations/**`, `packages/contracts/fixtures/events/**` | F, G | S, ordinary | Fixtures parse on both sides | `npm -w packages/contracts test` |
-| 0.2 | AGENTS.md text for the machine-auth exception; the row "deletion only at the customer's request after a 30-day window" in `docs/project-closure/saas-hosting-direction-status.md` | those two files (orchestrator) | F | S | Owner-approved text | `python3 -B tools/docs_policy.py` |
+| 0.2 | AGENTS.md text for the machine-auth exception; the row "deletion only at the customer's request after a 30-day window" in `docs/project-closure/saas-hosting-direction-status.md`; once N11 is decided, the demo exemption in the hosting contract's lifecycle item 5 and in the status log | those two files and the hosting contract (orchestrator) | F | S | Owner-approved text | `python3 -B tools/docs_policy.py` |
 | P1a | Integration keys and the `integration_key` auth, settings UI | `odoo-addons/liwan_integrations_sa/**` (sole writer through P1a, P1b), `apps/web/app/pages/settings/integrations/**` | 0.1 | S, hard | Wrong, rotated or disabled key gives the same 404; scope and record binding enforced; secrets never logged | `odoo:/liwan_integrations_sa` |
 | P1b | Outbound endpoints, signed delivery, retries, delivery log, redeliver | same addon | P1a | S, hard | Signature verifies against the fixture; a failed delivery retries and is logged | `odoo:/liwan_integrations_sa` |
 | P2 | Customer external reference, product code, and the company identity a founding needs (legal name, tax number, commercial registration, address, logo) as contract fields | `liwan_customers/**`, `liwan_products/**`, `packages/contracts/src/{customers,products}/**` | 0.1 | S (schema), ordinary | Duplicate reference or code refused 422; privacy erase still clears them | `odoo:/liwan_customers,/liwan_products` |
@@ -208,7 +205,7 @@ verification is the scratch block of `docs/agents/odoo-rules.md` with `--test-ta
 | P4a | Bridge `liwan_subscriptions_finance`: creates the first invoice at the founding end and each cycle invoice through Finance, reports payment to Subscriptions | new bridge | P3a | S (money), hard | One invoice per cycle, idempotent; payment moves covered-until once; ZATCA and posting gates respected; no model, under 700 lines | `odoo:/liwan_subscriptions_finance` |
 | P4b | Bridge `liwan_sales_subscriptions`: an accepted or signed quotation opens the subscription with its lines, agreed prices and founding end date; the quotation stays attached as the contract; a prepayment taken at acceptance is handed to Subscriptions as paid toward the first invoice | new bridge | P3a, P4a (runs after it) | S (money), hard | Accept creates one subscription, decline none; the contract PDF opens from the subscription; a prepaid amount is never invoiced for payment again; both features checked | `odoo:/liwan_sales_subscriptions` |
 | P4c | Finance emits `finance.invoice.paid` for every customer invoice that becomes paid (subscription and buy-link alike) | `liwan_finance/**` (event registration and the paid hook; after P7d) | P1b, P2 | S, ordinary | One event per invoice, once; lines carry product codes; the customer's external reference is present | `odoo:/liwan_finance` |
-| P5 | CRM lead intake: per-intake defaults, dedup by email or phone, rate limit, server mode; web-form mode per decision G; business-email rule (a per-intake setting that refuses free-mail domains, the list moved from `apps/control-plane/src/public-site/free-mail.ts`) | `liwan_crm/**`, `apps/web/app/pages/settings/apps/crm/**`, `packages/contracts/src/crm/**`, allowlist entry | P1a | S, ordinary | Dedup updates the lead; the request after the limit gets 429; disabled intake 404; a free-mail address is refused 422 when the setting is on | `odoo:/liwan_crm` |
+| P5 | CRM lead intake: per-intake defaults, dedup by email or phone, rate limit, server mode; web-form mode per decision G, including the human check as a per-intake setting when G is the browser-direct option; business-email rule (a per-intake setting that refuses free-mail domains, the list moved from `apps/control-plane/src/public-site/free-mail.ts`) | `liwan_crm/**`, `apps/web/app/pages/settings/apps/crm/**`, `packages/contracts/src/crm/**` (then DG3, in sequence), allowlist entry | P1a | S, ordinary | Dedup updates the lead; the request after the limit gets 429; disabled intake 404; a free-mail address is refused 422 when the setting is on | `odoo:/liwan_crm` |
 | P6a | Helpdesk ticket intake, rate counter on the three portal routes, the request types | `liwan_helpdesk/**` (sole writer through P6a, P6b), helpdesk settings page, `packages/contracts/src/helpdesk/**`, allowlist entry | P1a | S, ordinary | A valid key creates a ticket on the right customer by external reference; wrong key, disabled intake, disabled feature give the same 404 | `odoo:/liwan_helpdesk` |
 | P6b | Requester emails: acknowledgement with the portal link, notice on agent reply | `liwan_helpdesk` | P6a | O | One mail each; setting off sends none; internal notes never leave | `odoo:/liwan_helpdesk` |
 | P6c | In-product feedback form: the server route adds tenant and user identity and calls the configured intake | `apps/web/server/api/feedback/**`, `apps/web/server/utils/feedback-intake.ts`, `apps/web/app/pages/account/feedback*`, `AppUserMenu.vue` | P6a | S, ordinary | A tampered tenant id is ignored; unconfigured intake hides the entry; the success state says what happens next | `npm -w apps/web run lint` and `npm -w apps/web run test` |
@@ -224,9 +221,10 @@ verification is the scratch block of `docs/agents/odoo-rules.md` with `--test-ta
 | P4d | Finance refunds an invoice: the credit note through its posting and ZATCA gates, then the gateway refund through `liwan.payments.service` | `liwan_finance/**` (refund files; after P4c) | P4c, P7g | S (money), hard | One credit note and one gateway refund per request; a gateway failure leaves the invoice state consistent and alerts | `odoo:/liwan_finance` |
 | P4e | The bridge hands a refund that Subscriptions marked due (72 hours of failed setup) to Finance and reports the result back | `liwan_subscriptions_finance` (after P4a) | P3b, P4d | S (money), ordinary | The refund runs without team action at 72 hours and once only; the team is alerted at the failure and at the refund; the bridge stays under 700 lines with no model | `odoo:/liwan_subscriptions_finance` |
 | S1 | Each application adds its own administration capabilities to the vendor-support role from its own addon (permissions on the role, its manager group in the group's `implied_ids`). Reverses INB-18. Payroll and compensation per N5 | one data file and one migration per application addon; scheduled by the orchestrator when no other part holds that addon | N5 | S (authorization), ordinary | The role administers every application; `liwan_core` names none; payroll capabilities are granted or not exactly as N5 decides; with the customer's switch off the account cannot sign in | `python3 -B tools/arch_policy.py` and `odoo:/<each addon>` |
-| DG1 | The demo's engine pieces are on `main` and sound: the golden demo template builder, the Saudi Arabic sample-data seeder and the demo effect of PR #1211, with the template-build concurrency defect fixed and a reason on every `noqa`. Under decision N6 this is either that PR fixed and merged, or the same files rebuilt from its archive tag | `deploy/release/demo_template.py`, `deploy/demo/seed_demo.py`, `tools/shared_saas_lifecycle/demo_effect.py`, the demo entries of `effect_gate.py` and `effect_schema.py`, `apps/control-plane/src/shared/effect-channel.ts` (registration line), `deploy/control-plane/init-host.sh` and their tests. The branch belongs to another session until N6 is answered | N6 | S (tenant isolation, provisioning), hard | Two template builds started together never corrupt or share a template; no suppression without a reason; the effect creates and removes a workspace from the template | `python3 -B -m unittest discover -s deploy/release -t . -p 'test_*.py'` and `npm test` |
-| DG2 | The product knows a demo workspace: `is_demo` on the tenant profile, set only at provisioning; a shell notice with the time left; nothing leaves the workspace (mail, messages, payments, ZATCA) | `odoo-addons/liwan_platform/**` (profile field and the outward check; before C6 and X1), `apps/web/app/composables/useShellNotice.ts`, locale keys | none | S (schema), ordinary | `is_demo` cannot be changed after creation or set on an existing workspace; every outward job is refused in a demo; the notice shows the remaining time | `odoo:/liwan_platform` and `npm -w apps/web run test` |
-| DG3 | CRM carries the demo on the lead: a lead `source`, a reference block (kind, link, state, expiry, last update), the write-back route, and the `crm.lead.created` event | `liwan_crm/**` (after P5), `packages/contracts/src/crm/**`, lead page component | P5, P1b | S, ordinary | A demo lead shows its state and link; a stale `reported_at` is ignored; a key without the scope gets 404; one event per created lead | `odoo:/liwan_crm` |
+| DG0 | Demo design pass, no code (planner and owner): reconcile the spec in PR #1211 with this plan and produce the final DG1 to DG4. It settles decisions N6 to N15, the entry and visitor verification, host routing and the demo registry (edge guard, Nuxt host resolver, Caddy zone, registry read), sign-in and link delivery, the `me` contract (`liwan_api` user serializer, `packages/contracts/src/common/me.ts`), the control plane's route and scheduler registration files, and the spec's base on the archived `platform-drop-post-trial`. It rewrites or replaces the PR's spec so that no active spec contradicting this plan lands on `main` | the demo spec and the demo rows of this plan | P1a's and P5's contracts from 0.1 | S (design: tenant isolation, security) | Every row of the spec's decision table is confirmed, changed or dropped with the owner; DG1 to DG4 have owned files, acceptance and a verification command; no file is owned twice | `python3 -B tools/docs_policy.py` |
+| DG1 (provisional) | The demo's engine pieces are on `main` and sound: the golden demo template builder, the sample-data seeder and the demo effect of PR #1211, with the template-build concurrency defect fixed and a reason on every `noqa`. Under N6 this is that PR fixed and merged, or the same files rebuilt from its archive tag | to be fixed by the demo design pass (DG0). Known so far: the PR's files, among them `deploy/release/demo_template.py`, `deploy/release/tenant_template.py`, `deploy/demo/seed_demo.py`, `tools/shared_saas_lifecycle/demo_effect.py`, `effect_gate.py`, `effect_schema.py`, `apps/control-plane/src/shared/effect-channel.ts`, `deploy/control-plane/init-host.sh`, `deploy/control-plane/liwan-effect-network@.service`. The lane `.worktrees/demo-24h` is held by another session | DG0, N6 | S (tenant isolation, provisioning), hard | to be fixed by the demo design pass (DG0) | to be fixed by the demo design pass (DG0) |
+| DG2 (provisional) | The product knows a demo workspace (the spec's `is_demo` and `demo_expires_at`), shows the time left, and sends nothing outward | to be fixed by the demo design pass (DG0) | DG0 | S (schema), ordinary | to be fixed by the demo design pass (DG0) | to be fixed by the demo design pass (DG0) |
+| DG3 (provisional) | CRM carries the demo on the lead: its source through stock `source_id`, the demo's reference and state, and the event the engine needs | to be fixed by the demo design pass (DG0); inside `liwan_crm` and `packages/contracts/src/crm/**`, after P5 | DG0, P5, P1b | S, ordinary | to be fixed by the demo design pass (DG0) | to be fixed by the demo design pass (DG0) |
 | X1 | Remove the free-base drop everywhere it remains after D4 (reference tag `archive/2026-12-21-platform-drop-post-trial`): the `post_trial_*` profile fields, their cron and settle code in the platform; the same fields in the provisioning contract and in the control-plane files that survive D4 | `odoo-addons/liwan_platform/**` trial-policy files (`tenant_profile.py`, `entitlement_service*.py`, `read_only_guard.py`, `data/trial_expiry_cron.xml`), migration; `packages/commercial-contracts/src/shared/provisioning.ts` (after C6); `apps/control-plane/src/shared/{subscription-reconcile,subscription-reconfigure,commercial-recovery}.ts`, `src/commercial/{delivery-target,fulfillment,usage-collector}.ts` as far as D4 kept them; `tools/shared_saas_lifecycle/{subscription_effect,effect_schema}.py` and their tests | D4 (it deletes the senders `trial*.ts`, `free-base*.ts`), C6 | S (schema), hard | No `post_trial` name remains outside old migrations; a founding end leaves the tenant on its entitlement until coverage lapses | `odoo:/liwan_platform`, `npm -w apps/control-plane test`, `npm test` |
 
 ### Control plane
@@ -235,7 +233,7 @@ verification is the scratch block of `docs/agents/odoo-rules.md` with `--test-ta
 | --- | --- | --- | --- | --- | --- | --- |
 | C1 | Neutral entitlement seam: revision store, covered-until, lifecycle (grace, suspend, one-way end read-only, deletion on the customer's request after 30 days). Delivery reads the seam, not orders. Deliverable includes a keep-or-delete table of every file in `src/commercial/` for D4 | `src/commercial/delivery-target.ts`, `lifecycle.ts`, `suspension.ts`, `expiry-push.ts`, `tenant-deletion*.ts`, new `src/entitlements/**`, one migration | none | S, hard | Delivery tests pass through the seam; no delivery query names `orders`; the deletion plan no longer needs billing tables to run | `npm -w apps/control-plane test` |
 | C0 | Event receiver core: one signed endpoint for Liwan's events, signature check, idempotency by event id, dispatch by type. C2 and DG4 register handlers on it | new `src/events/**`, `src/config.ts` keys (source URL and secret), one migration | 0.1 | S (security), ordinary | A bad signature or an old timestamp is refused; a replay is a no-op; an unknown type is acknowledged and ignored | `npm -w apps/control-plane test` |
-| DG4 | Demo engine: on `crm.lead.created` with source `demo`, provision a throwaway workspace from the golden template through the demo effect with `is_demo` set and the visitor as its admin; limits from operator config (one live demo per email, a cap on live demos); expiry at 24 hours and deletion by the lifecycle scheduler; every state written back to the lead | new `src/demo/**`, `src/config.ts` demo keys, one migration | C0, DG1, DG2, DG3 | S (tenant isolation), hard | A demo is never created for a lead of another source; it is deleted after 24 hours even if the write-back fails; the cap refuses with a state the lead shows; a demo workspace can never become a customer workspace; no route or screen for leads or demos exists in the control plane | `npm -w apps/control-plane test` |
+| DG4 (provisional) | Demo engine in the control plane: provision a throwaway workspace from the golden template, expire it at 24 hours, delete it, and report its state to the lead. No screen for leads or demos | to be fixed by the demo design pass (DG0) | DG0, C0, DG1, DG2, DG3 | S (tenant isolation), hard | to be fixed by the demo design pass (DG0) | to be fixed by the demo design pass (DG0) |
 | C2 | Billing-source adapter: handlers on C0 for the subscription and invoice events (revision ordering), product-code mapping from operator config, activation mode manual or automatic, write-back client, reconciliation pull, AI balance and storage credit from `finance.invoice.paid` | new `src/billing-source/**`, `src/config.ts` keys, one migration | 0.1, C0, C1 | S, hard | Replay is a no-op; an older revision is ignored; a dropped event is repaired by the pull; no suspension while the pull has not succeeded since the last covered-until; one paid pack credits once | `npm -w apps/control-plane test` |
 | C6 | Founding at provisioning: the job carries the company profile and admin from the snapshot; the workspace is created filled; the unified team account is created with the vendor-support role | `src/shared/onboarding.ts`, `provisioning.ts`, `packages/commercial-contracts/src/shared/**`, the bootstrap code of `liwan_platform` and `liwan_api` (before X1) | C2, P2, S1 | S, hard | A provisioned workspace shows the logo, names, tax number and address; the customer admin signs in; the team account exists, is visible to the customer, holds no paid seat, administers every application (payroll per N5), and stops working when the customer turns the switch off | `npm -w apps/control-plane test`, `odoo:/liwan_platform,/liwan_api` |
 | C3 | Platform API and actor authorization: `platform_actors` per Liwan user id and capability, Liwan service identity, audit of every call, deletion withdrawal with a recorded reason | new `src/platform/**`, `packages/commercial-contracts/src/platform/**`, one migration | 0.1 | S, ordinary | Ungranted or revoked actor gets 403 and an audit row; no route starts a deletion or a restore | `npm -w apps/control-plane test` |
@@ -287,23 +285,24 @@ Each is its own PR. D4 takes the full sensitive path (implementer, tester, criti
 - Decisions: none. Unlocks: nothing.
 
 ### M1: website requests land in Liwan CRM
-- Parts: 0.1, 0.2, P1a, then P5. The website repository is repointed. Then D1.
+- Parts: 0.1, 0.2, P1a, then P5. The website repository is repointed. Then D1. DG0 (the demo design
+  pass, no code) runs here in parallel.
 - After it: a site visitor's request is a CRM lead with dedup and the business-email rule; the team no
   longer opens the control-plane leads inbox.
-- Decisions: F, G. Unlocks: D1.
+- Decisions: F, G; N6 to N15 inside DG0. Unlocks: D1.
 
 ### M2: tickets and feedback reach Liwan Helpdesk; the site demo works
 - Parts: P6a, then P6b and P6c in parallel, then P6d, then T1.
-- Demo parts, in parallel with the above: P1b (moved here from M4; it depends only on P1a), C0, DG1,
-  DG2 in parallel; DG3 after P5 and P1b; DG4 last. The website repository adds the demo form.
-- Demo, after it: a visitor asks for a demo on the site, receives a workspace with sample data for
-  24 hours, and the team sees the lead with the demo's state in CRM. This is the earliest milestone
-  for it: the lead side needs P1a and P5 from M1. With free worker slots the demo parts may start
-  during M1, as soon as P1a is merged.
+- Demo parts (provisional until DG0), in parallel with the above: P1b (moved here from M4; it depends
+  only on P1a) and C0; DG1 and DG2; DG3 after P5 and P1b; DG4 last. The website repository adds the
+  demo form.
+- Demo, after it: a visitor runs a 24-hour demo from the site and the team sees the lead in CRM. M2 is
+  the earliest milestone for it: the lead side needs P1a and P5 from M1, and the parts need DG0. DG0
+  may change this list and its order.
 - After it: a customer user sends feedback, an issue, a trial request or a change request from the
   product and gets a ticket number, a follow-up link and mail. The tenant can no longer start a trial
   alone.
-- Decisions: N6, G (already needed in M1). Unlocks: T1.
+- Decisions: none beyond DG0's. Unlocks: T1.
 
 ### M3: subscriptions and invoices live in Liwan Finance
 - Parts, first wave in parallel: P2, P7a, P7d. Then P3a; P7b after P7a. Then P4a, then P4b;
@@ -358,7 +357,16 @@ Open, with the recommended default:
 | Id | Decision | Options | Default |
 | --- | --- | --- | --- |
 | N4 | Withdrawing a customer's deletion request without the passkey step | In the platform center with a recorded reason and the capability; or CLI only | Platform center, plus the CLI command |
-| N6 | Phase 1 of the demo (PR #1211, branch `deploy-demo-foundation`) | Fix the two review findings and merge it; or archive it as a tag and rebuild its pieces in DG1 | Fix and merge. Its pieces (template builder, seeder, demo effect) are engine code that this design keeps as they are, they come with tests, and the two findings are bounded. Only its later phases (control-plane `/leads` and `/demos`, vendor-admin screens) are dropped, and they are not in the PR |
+| N6 | Phase 1 of the demo (PR #1211, branch `deploy-demo-foundation`) | Fix the two review findings and merge it; or archive it as a tag and rebuild its pieces in DG1 | Fix and merge the code: the template builder, seeder and demo effect are engine pieces this plan keeps. "Fix and merge" must not land the PR's spec unchanged; DG0 rewrites it first |
+| N7 | Email for a demo. Spec D2: any valid email, no free-mail block. Standing rule for the site contact form: free-mail refused | Allow any email for the demo; or apply the business-email rule | Spec's value: any email, because D2 verifies the visitor by mobile |
+| N8 | Verification before provisioning. Spec D2: Turnstile, then an SMS code to a Saudi mobile | Keep both; or the human check only | Spec's value |
+| N9 | Repeat and capacity. Spec D3 to D5: 10 live demos, a 30-day cooldown per mobile or email, re-entry to the same demo within its 24 hours | Keep; or other numbers | Spec's values, as operator config |
+| N10 | Operator extend and drop. Spec D5: in `apps/vendor-admin` `/demos`, which this plan deletes | Platform center from M5 and a CLI command before it; or no extend at all | CLI first, platform center at M5 |
+| N11 | Automatic deletion of a demo against the hosting contract's "no company is deleted automatically" (lifecycle item 5) | An explicit exemption for demo workspaces, written into the contract and the status log by part 0.2; or a demo follows the 30-day rule | Exemption |
+| N12 | Sign-in and link delivery. Spec: a 5-minute one-time link to `/demo/enter` and a 24-hour session; SMS and OTP are disabled inside a demo | Keep; or OTP sign-in with the link by mail | Spec's value; it is consistent with "nothing leaves a demo" |
+| N13 | Can a demo become a customer workspace? The spec drops it at 24 hours and does not say | Never, a customer always gets a fresh founded workspace; or a conversion path | Never |
+| N14 | Which pool runs demos. Spec: the shared Odoo service, databases `liwan_demo_<12hex>` | The shared customer pool; or a pool of their own | Spec's value for launch, revisit when customers share that pool under load |
+| N15 | AI in a demo. Spec D6: capped (5 assistant and 5 assist messages) | Keep the cap; other numbers; or AI off | Spec's value |
 | N5 | Payroll and compensation for the unified team account | Excluded (`hr.payroll.*` implied by no other grant, as AGENTS.md requires); or included by an explicit grant per customer | Excluded |
 | D | Activation mode | Manual until the adapter is proven, then automatic; or automatic from the start | Manual first |
 | E | Packaging of Subscriptions | Own sellable application; in the free base; priced inside Finance | Own sellable application |
@@ -373,7 +381,8 @@ Verified in the code:
 - PR #1211's branch holds six commits and 17 files: `deploy/release/demo_template.py`,
   `deploy/demo/seed_demo.py`, `tools/shared_saas_lifecycle/demo_effect.py`, the effect gate and schema,
   one line in `apps/control-plane/src/shared/effect-channel.ts`, host init changes, tests and its spec.
-  It touches no vendor-admin file and adds no control-plane route.
+  It touches no vendor-admin file and adds no control-plane route. Its spec names vendor-admin
+  `/leads` and `/demos` as the destination, which this plan replaces.
 - A control-plane outage cannot lock a `saas` instance by itself. The effective state is computed
   locally from the stored profile (`liwan_platform/models/entitlement_service.py:72-83`); empty dates
   and no `trial_ends_at` never expire.
@@ -388,12 +397,11 @@ Verified in the code:
 - `release.py` cannot order pools across hosts.
 
 Not verified:
-- Demo: the content of PR #1211 beyond its file list (the defect, the `noqa` count and the missing
-  `is_demo` field are taken from the review); how the visitor's link is mailed (the workspace's own
-  invitation mail is assumed); how long a build from the golden template takes, which decides whether
-  the site can show the link at once or only by mail; whether deleting a demo can reuse the
-  `tenant-deletion` runner without its 30-day and notice steps; the demo form in the website
-  repository.
+- Demo: everything beyond the requirement is unsettled until DG0. I read only the first two sections
+  of the PR's spec (the decision table and the flow) and the PR's file list; the defect, the `noqa`
+  count and the missing `is_demo` field are taken from the review. Not checked: the later phases of
+  the spec, whether its decision table was in fact approved by the owner as it states, whether demo
+  deletion can reuse the `tenant-deletion` runner, and the demo form in the website repository.
 - M0 procedure: whether the console can create a customer without a first order (the route exists,
   `routes-b.ts:63`); whether a zero-total order activates with no payment step and whether it lapses
   at the end of its term; whether marking a plan unavailable afterwards keeps its order alive.
@@ -440,6 +448,8 @@ Registering `liwan_subscriptions` (rank 4) and its two bridges (rank 5) is not a
   P4e, P5, P6a, P6c, P7a, P7b, P7c, P7d, P7e, P7f, P7g, T1, S1, X1, DG1, DG2, DG3, DG4, C0, C1, C2, C3, C4, C5, C6, V1, V2, V3,
   V4, D1, D2, D3, D4.
 - Ordinary, own PR each: P6b, P6d, the V5 runbook.
+- DG0 is a design pass: its output is one docs PR (the rewritten demo spec and the final demo rows of
+  this plan). DG1 to DG4 are listed above provisionally; DG0 may regroup them.
 - The V5 move itself is an operation, not a PR.
 - D5 carries the remaining documentation.
 
