@@ -100,6 +100,15 @@ class CompareTest(FixtureDirectories):
         self.assertEqual(code, 1)
         self.assertIn('app/stray.json: no manifest entry', err)
 
+    def test_the_hand_written_event_fixtures_are_never_reported_or_deleted(self):
+        self.both({'id': 1})
+        event = {'event': {'id': 'x'}, 'signed': {}}
+        for directory in (self.committed, self.fresh):
+            self.write(directory, 'events/subscription.created', event)
+        self.assertEqual(self.run_compare(self.fresh), (0, ''))
+        self.assertEqual(contract_fixtures.install(self.fresh), 3)
+        self.assertEqual(json.loads((self.committed / 'events' / 'subscription.created.json').read_text()), event)
+
     def test_an_empty_manifest_compares_nothing_and_fails(self):
         (self.committed / 'manifest.json').write_text(json.dumps({'fixtures': []}))
         code, err = self.run_compare(self.fresh)
