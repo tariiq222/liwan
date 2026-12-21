@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { addCadence, daysBetween, riyadhDate, type Principal } from '@liwan/commercial-contracts'
 import { client, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
-import { activateSignupTrial, signupTrialActivation } from '../commercial/trial-first-login.js'
 import { convertTrial, endTrial, extendTrial, startTrial } from '../commercial/trial.js'
 import { endTrialOn, expireTrials } from '../commercial/trial-expiry.js'
 import { LOCK_RETRY_MS, processFreeBaseLocks } from '../commercial/free-base-lock.js'
@@ -221,92 +220,6 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
         expect((await row(f.subscription)).state, state).toBe('trialing')
       })
     }
-  })
-
-  /** The fixture's own start writes one `trial.started`; the first sign-in's activation, however often it runs, writes exactly one more. */
-  const STARTED_EVENTS_AFTER_ACTIVATION = 2
-
-  /** A delivered public signup whose administrator (user 7) has not signed in yet. */
-  async function unopenedSignup(over: Record<string, unknown> = {}) {
-    // The trial of a customer who signed up before sign-up was removed has no end date until its administrator signs in.
-    const f = await startedTrial(over, true, beforeEnd)
-    await pool.query('UPDATE subscriptions SET trial_ends_at=NULL,revision=revision+1 WHERE customer_id=$1', [f.customer])
-    const first = (await pool.query('SELECT id FROM orders WHERE subscription_id=$1', [f.subscription])).rows[0].id
-    await pool.query(`INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login,first_admin_user_id)
-      VALUES($1,$2,$3,true,7)`, [f.customer, `${f.customer}@example.test`, `+9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`])
-    expect(await runJob(first, async ({ job }) => {
-      expect(Date.parse(job.authority.trial_ends_at!)).toBeLessThan(+beforeEnd)
-      expect(job.authority.post_trial_features?.['pmo.enabled']).not.toBe(true)
-      return { ...await okRunner({ job }), observed_entitlement_digest: job.authority.post_trial_digest!, root_company_id: 1 }
-    })).toMatchObject({ state: 'verified' })
-    return f
-  }
-
-  it('delivers an unopened signup with app writes locked and starts one clock for its administrator', async () => {
-    const f = await unopenedSignup()
-    expect((await row(f.subscription)).trial_ends_at).toBeNull()
-    await expect(createQuoteForCustomer(pool, { customer_id: f.customer,
-      request: { ...request(), kind: 'change', subscription_id: f.subscription } }, beforeEnd))
-      .rejects.toMatchObject({ code: 'trial_awaiting_first_login' })
-    await activateSignupTrial(pool, { customerId: f.customer, actorId: '8', now: beforeEnd })
-    expect((await row(f.subscription)).trial_ends_at).toBeNull()
-    const input = { customerId: f.customer, actorId: '7', now: beforeEnd }
-    const end = new Date(+beforeEnd + 14 * 86_400_000).toISOString()
-    expect(await Promise.all([activateSignupTrial(pool, input), activateSignupTrial(pool, input)]))
-      .toEqual([{ state: 'applying', trial_ends_at: end }, { state: 'applying', trial_ends_at: end }])
-    const activate = (await pool.query("SELECT id FROM orders WHERE subscription_id=$1 AND kind='change'", [f.subscription])).rows
-    const events = await pool.query("SELECT action FROM audit_events WHERE subject=$1 AND action='trial.started'", [f.customer])
-    expect(events.rowCount).toBe(STARTED_EVENTS_AFTER_ACTIVATION)
-    expect(activate).toHaveLength(1)
-    expect(await runJob(activate[0].id, async ({ job }) => {
-      expect(job.authority.trial_ends_at).toBe(end)
-      expect(job.authority.entitlement.features['pmo.enabled']).toBe(true)
-      return okRunner({ job })
-    })).toMatchObject({ state: 'verified' })
-    expect(await activateSignupTrial(pool, { ...input, now })).toEqual({ state: 'ready', trial_ends_at: end })
-  })
-
-  it('starts the first-login clock for the length the plan sets, not a fixed 14 days', async () => {
-    const week = await publishPlan(7)
-    const f = await unopenedSignup({ plan_revision_id: week.id })
-    const end = new Date(+beforeEnd + 7 * 86_400_000).toISOString()
-    expect(await activateSignupTrial(pool, { customerId: f.customer, actorId: '7', now: beforeEnd }))
-      .toEqual({ state: 'applying', trial_ends_at: end })
-  })
-
-  it('reports a failed trial bootstrap with the same end date and never starts a second trial', async () => {
-    const f = await unopenedSignup()
-    const input = { customerId: f.customer, actorId: '7', now: beforeEnd }
-    const end = new Date(+beforeEnd + 14 * 86_400_000).toISOString()
-    await activateSignupTrial(pool, input)
-    await pool.query("UPDATE orders SET fulfillment_state='failed' WHERE subscription_id=$1 AND idempotency_key LIKE 'trial-bootstrap:%'", [f.subscription])
-    const again = { ...input, now: new Date(+beforeEnd + 3_600_000) }
-    expect(await activateSignupTrial(pool, again)).toEqual({ state: 'failed', trial_ends_at: end })
-    expect(await signupTrialActivation(pool, f.customer, '7')).toEqual({ state: 'failed', trial_ends_at: end })
-    expect((await pool.query("SELECT 1 FROM orders WHERE subscription_id=$1 AND idempotency_key LIKE 'trial-bootstrap:%'", [f.subscription])).rowCount).toBe(1)
-    expect((await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='trial.started'", [f.customer])).rowCount).toBe(STARTED_EVENTS_AFTER_ACTIVATION)
-  })
-
-  it('tells a sign-in that waited on the activating one that the trial policy is still applying', async () => {
-    const f = await unopenedSignup()
-    const input = { customerId: f.customer, actorId: '7', now: beforeEnd }
-    const end = new Date(+beforeEnd + 14 * 86_400_000).toISOString()
-    const holder = await pool.connect()
-    let both: Promise<unknown[]>
-    try {
-      await holder.query('BEGIN')
-      await holder.query('SELECT 1 FROM subscriptions WHERE id=$1 FOR UPDATE', [f.subscription])
-      both = Promise.all([activateSignupTrial(pool, input), activateSignupTrial(pool, input)])
-      // Both sign-ins must be queued on the row lock before it is released, so the second always waits on the first.
-      await vi.waitFor(async () => expect(Number((await pool.query(`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING(pid)
-        WHERE NOT l.granted AND a.datname=current_database()`)).rows[0].count)).toBe(2), { timeout: 10_000, interval: 20 })
-      await holder.query('COMMIT')
-    } finally { holder.release() }
-    expect(await both).toEqual([{ state: 'applying', trial_ends_at: end }, { state: 'applying', trial_ends_at: end }])
-    const events = await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='trial.started'", [f.customer])
-    const bootstrap = await pool.query("SELECT 1 FROM orders WHERE subscription_id=$1 AND idempotency_key LIKE 'trial-bootstrap:%'", [f.subscription])
-    expect(events.rowCount).toBe(STARTED_EVENTS_AFTER_ACTIVATION)
-    expect(bootstrap.rowCount).toBe(1)
   })
 
   it('locks once under concurrent scans, applies exact limits and never queues a separate expiry clear', async () => {
@@ -887,7 +800,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     expect(invoice.status).toBe('credit_pending')
     expect((await pool.query("SELECT amount_minor,status,cause FROM invoice_adjustments WHERE invoice_id=$1 AND kind='credit_note'", [invoice.id])).rows)
       .toEqual([{ amount_minor: invoice.total_minor, status: 'pending', cause: 'provider_refund' }])
-    // Collection and the signup funnel count only invoices still `paid`: the refunded checkout adds nothing to either.
+    // Collection counts only invoices still `paid`: the refunded checkout adds nothing.
     expect(await collected()).toBe(before)
     expect(await row(f.subscription)).toMatchObject({ state: 'trialing', trial_outcome: null, trial_ended_at: null, target_revision_id: null, trial_ends_at: deadline })
     expect((await pool.query('SELECT status FROM renewals WHERE order_id=$1', [order.id])).rows).toEqual([{ status: 'superseded' }])

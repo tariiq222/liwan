@@ -60,7 +60,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     const commercial = job.operation==='restore' && action==='observe' && authority && 'targetDatabase' in authority && typeof authority.targetDatabase==='string'
       ? await findVerifiedRestoreCommercialEffect(pool,authority.controlTenantId,job.approvalId,authority.targetDatabase)
       : undefined
-    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.admin_mobile,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,t.name FROM shared_onboardings o
+    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,t.name FROM shared_onboardings o
       JOIN tenants t ON t.id=o.control_tenant_id JOIN shared_jobs j ON j.id=o.job_id
       WHERE o.request_id=$1 AND o.job_digest=$2 AND j.payload_digest=o.job_digest AND o.tenant_slug=$3 AND o.database_name=$4`,[job.requestId,payloadDigest(job),job.binding.tenantId,job.binding.database]):null
     if(job.operation==='provision' && !onboarding?.rowCount)throw Error('shared_onboarding_missing')
@@ -225,7 +225,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
   }
 }
 
-/** A failed recheck (unreadable or erroring) is retried this many times (backing off) before the signup is quarantined for a vendor. */
+/** A failed recheck (unreadable or erroring) is retried this many times (backing off) before the onboarding is quarantined for a vendor. */
 const RECHECK_MAX_UNREADABLE_ATTEMPTS=5
 /** The first retry waits this long; every further consecutive failure doubles it (30s, 60s, 120s, 240s). */
 const RECHECK_BACKOFF_BASE_SECONDS=30

@@ -1433,7 +1433,6 @@
       "noPlan": "No plan",
       "renewal": "Renewal date",
       "setupRequired": "Commercial setup required",
-      "signupAcceptance": "The company accepted the terms and privacy policy (version {version}) on {date}",
       "setupHint": "Migrated legacy customer without a commercial plan yet.",
       "noSubscription": "No subscription",
       "customizeTerms": "Customize customer terms",
