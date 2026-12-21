@@ -1,7 +1,5 @@
 import { daysBetween, MAX_USERS, riyadhDate, type Money, type Order, type Quote, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
-import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
-import { canReachPath, type AccessIdentity } from './accessPolicy'
 import { statusBadgeEntry, type StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 
 export type { SubscriptionDisplayState }
@@ -244,58 +242,6 @@ export function idempotencyKey(store: KeyStore | null, action: string, make: () 
   const fresh = make()
   store?.setItem(name, fresh)
   return fresh
-}
-/** The session cookie that holds the settled trial-activation check: `{ value }` is what `useCookie` exposes. */
-export type TrialActivationCookie = { value: string | null }
-/** The user id whose trial-activation check this browser session settled; null when the check is still open (or the
- *  stored value is not a user id). */
-export function trialActivationCheck(cookie: TrialActivationCookie | null): number | null {
-  const identity = Number(cookie?.value ?? Number.NaN)
-  return Number.isSafeInteger(identity) && identity > 0 ? identity : null
-}
-/** Settles the check for one identity; null opens it again (a signed-out visitor carries no settled check). */
-export function rememberTrialActivationCheck(cookie: TrialActivationCookie | null, identity: number | null) {
-  if (cookie) cookie.value = identity === null ? null : String(identity)
-}
-const TRIAL_ACTIVATION_PATH = '/subscription/activate'
-/** Only resolves `.` and `..` segments; its host is never used. */
-const RETURN_PATH_BASE = 'http://liwan.local'
-/** The page of this workspace `next` names, or null when it names none (a missing value, another origin, the
- *  activation page). The path is judged as the browser will read it, decoded and with its `.` and `..` segments
- *  resolved: an encoded separator (`/%2F%2Fhost`, `/%5Chost`) is refused like the plain one, and the activation page
- *  is refused however its path is spelled (`/subscription/./activate`). The home page is a page like any other. */
-function trialActivationDeepLink(next: unknown): string | null {
-  const blocked = [TRIAL_ACTIVATION_PATH]
-  const path = safeSameAppPath(next, blocked)
-  if (!path) return null
-  try {
-    const decoded = decodeURIComponent(path.split(/[?#]/, 1)[0] ?? '')
-    if (decoded.includes('//') || !safeSameAppPath(decoded, blocked)) return null
-    return safeSameAppPath(new URL(decoded, RETURN_PATH_BASE).pathname, blocked) ? path : null
-  } catch { return null }
-}
-/** Where the trial activation page returns: the `next` the route guard recorded, or the home page when it names no
- *  page of this workspace. */
-export function trialActivationReturnPath(next: unknown): string {
-  return trialActivationDeepLink(next) ?? '/'
-}
-/** The applications a founder whose trial is ready opens first, in this order, when no deep link applies: `/inbox`, then
- *  `/crm`, else the home page `/` when the identity may open neither. */
-const TRIAL_FIRST_APPS = ['/inbox', '/crm']
-/** What the readiness rule reads from the running app: whether a path matches an app route. */
-export type TrialReadyReads = {
-  routeExists: (path: string) => boolean
-}
-/** Where a founder goes once their trial workspace is ready; the route guard and the activation page share this one
- *  rule. A deep link (`next`) the identity may open wins, so a founder who chose that page keeps it. Otherwise the
- *  founder lands directly on `/` when reachable (where `SetupHeaderBar` and `SetupWizardModal` guide first-run setup), falling back
- *  to `/inbox` then `/crm` if `/` is not reachable. */
-export async function trialReadyDestination(identity: NonNullable<AccessIdentity>, next: unknown, reads: TrialReadyReads): Promise<string> {
-  const deepLink = trialActivationDeepLink(next)
-  const reachable = deepLink && reads.routeExists(deepLink) && canReachPath(identity, deepLink) ? deepLink : null
-  if (reachable) return reachable
-  if (canReachPath(identity, '/')) return '/'
-  return TRIAL_FIRST_APPS.find(path => canReachPath(identity, path)) ?? '/'
 }
 export function forgetIdempotencyKey(store: KeyStore | null, action: string) { store?.removeItem(`liwan:idem:${action}`) }
 

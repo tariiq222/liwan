@@ -14,7 +14,6 @@ export function useSignOut() {
   const queryClient = useQueryClient()
   const { clear: clearAiConversation } = useAiConversation()
   const { me } = useMe()
-  const trialActivationChecked = useTrialActivationChecked()
   return async (): Promise<boolean> => {
     const navPreferenceKey = `liwan-nav:${me.value?.id ?? 'anonymous'}`
     let toreDown = false
@@ -29,7 +28,6 @@ export function useSignOut() {
       clearSessionDrafts()
       forgetRecentRecords(document)
       clearAiConversation()
-      trialActivationChecked.value = null
       await queryClient.cancelQueries()
       queryClient.clear()
       // Record the ended session before navigating, not merely forget it: a `refresh:manual`/`refresh:hook` reads
