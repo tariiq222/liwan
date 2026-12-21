@@ -11,7 +11,7 @@
 
 ## 1. Owner decisions
 
-All rows are owner decisions. The numbers are operator config under the key named in the row, so changing one changes no other section.
+All rows are owner decisions. Where a source cell names the code (D15's list of the four closed applications), that detail is how phase 1 implements the decision. The numbers are operator config under the key named in the row, so changing one changes no other section.
 
 | # | Decision | Source |
 | --- | --- | --- |
@@ -346,7 +346,7 @@ All under `apps/control-plane/src/demo/`:
 
 - A fast pass for pending sessions and handoffs, gated by `ReleaseAdmission` and the runtime gate, one demo effect at a time.
 - `demo-expiry` every 60 seconds: mark `dropping`, unpublish the host, `demo_effect drop`, mark `dropped`, queue `{state: ended}`, scrub the handoff boxes, clear the visitor fields of requests past their purge age, purge old requests and deliveries.
-- Reconcile, in the same job: when the database of a `provisioning` or `active` session is missing (for example after a release drain whose `demo-drain` step failed), the worker marks the session `dropped`, revokes its claim, queues `{state: ended}` and never republishes its host.
+- Reconcile, in the same job: when the database of an `active` session is missing (for example after a release drain whose `demo-drain` step failed), the worker marks the session `dropped`, revokes its claim, queues `{state: ended}` and never republishes its host. A `provisioning` session has no database until its clone finishes, so it is never reconciled this way and stays with the clone path (clone again, or `failed` with the claim revoked).
 - `demo-lead-outbox`: intake retries and reference writes, with last write wins by `reported_at`.
 
 ### 10.5 Operator CLI (D8)
@@ -367,8 +367,8 @@ All under `apps/control-plane/src/demo/`:
 - `customerPrincipal()` in `apps/web/server/utils/customer-commercial.ts:223` returns 404 when `me.platform?.is_demo === true`, which blocks `/api/commercial/v1/**`. `sessionCustomerCapabilities()` in `apps/web/app/utils/customerCapabilities.ts` returns `[]` in a demo, and `apps/web/app/middleware/customerCommercial.ts` aborts `/subscription*` with 404 there.
 - `/demo/quote` (`apps/web/app/pages/demo/quote.vue`) is a routed page in the demo shell (`SharedPageContainer`, `SharedPageHeader`, `SharedFormSection`, `SharedFormActions`, `SharedUnsavedChanges`), 404 outside a demo session. No `<UModal>` business overlay is used ([DESIGN.md](../../../DESIGN.md) section 5).
 - The banner is a top-priority, non-dismissible `demo_active` notice in `ShellNoticeBar` (`apps/web/app/utils/shellNotices.ts`, `apps/web/app/composables/useShellNotice.ts`). It shows the time left as `HH:MM` on a 30-second tick, the text of D11 ("sample data, deleted when the time ends, do not enter real data"), the `warning` tone in the last two hours, a link to `/demo/quote`, and it applies when `commercialMode` is `non_saas` as well. At 00:00 it reports `demo_expired`. A story `DemoActive` is added in `apps/web/stories/shell/ShellNoticeBar.stories.ts`.
-- Error handling for `demo_expired`: `apps/web/server/utils/apiSessionAdmission.ts`, `apps/web/server/api/auth/login.post.ts`, `apps/web/app/components/auth/loginFlow.ts` (`ERROR_KEYS['demo_expired']`), `apps/web/app/composables/useMe.ts`, `apps/web/app/utils/tenantSuspension.ts`, `apps/web/app/composables/useApi.ts`, `apps/web/app/plugins/vue-query.ts` and `apps/web/app/middleware/auth.global.ts`.
-- Locale files: `apps/web/i18n/locales/{ar,en}/demo.json` with strict `ar` and `en` parity, and error keys in `common.json` (`errors.codes.demo_expired`, `errors.codes.demo_external_disabled`, `auth.demoExpired`).
+- Error handling for `demo_expired`: `apps/web/server/utils/apiSessionAdmission.ts`, `apps/web/server/api/auth/login.post.ts`, `apps/web/app/components/auth/loginFlow.ts` (`ERROR_KEYS['demo_expired']`, added by DG2a), `apps/web/app/composables/useMe.ts`, `apps/web/app/utils/tenantSuspension.ts`, `apps/web/app/composables/useApi.ts`, `apps/web/app/plugins/vue-query.ts` and `apps/web/app/middleware/auth.global.ts`.
+- Locale files: `apps/web/i18n/locales/{ar,en}/demo.json` with strict `ar` and `en` parity, and error keys in `common.json` (`errors.codes.demo_expired`, `errors.codes.demo_external_disabled`, and `auth.demoExpired`, which DG2a adds).
 
 ## 13. The lead in CRM
 
