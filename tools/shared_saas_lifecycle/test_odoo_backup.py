@@ -697,6 +697,8 @@ class ComposeFixture:
         return runner
 
     def copy_script(self, table):
+        if table == 'fs_storage':
+            return '-- PostgreSQL database dump complete\n'
         if table == 'ir_module_module':
             header, rows = 'id, name, state', [f'{number}\tmodule_{number}\t{state}' for number, state in enumerate(self.modules, 1)]
         else:
@@ -800,12 +802,12 @@ class LiveCaptureTests(unittest.TestCase):
     def test_the_transports_run_the_package_argv_in_the_db_and_odoo_containers(self):
         runner = self.fixture.runner()
         self.fixture.capture(runner)
-        dump, modules, attachments, pack = self.fixture.streams
+        dump, modules, attachments, storage, pack = self.fixture.streams
         prefix = ['compose', 'run', '--rm', '--no-deps', '-T', '--name']
         client = ['--entrypoint', '/bin/sh', 'db', '-c', odoo_backup.DB_CLIENT_SCRIPT, 'sh']
         self.assertEqual(dump, prefix + ['liwan-shared-test-effect-11111111-dump'] + client + [
             'pg_dump', '-Fc', '--serializable-deferrable', '--no-password', '-d', self.fixture.DATABASE, '-h', 'db', '-U', 'postgres'])
-        for stream, table in ((modules, 'ir_module_module'), (attachments, 'ir_attachment')):
+        for stream, table in ((modules, 'ir_module_module'), (attachments, 'ir_attachment'), (storage, 'fs_storage')):
             self.assertEqual(stream, prefix + ['liwan-shared-test-effect-11111111-table-data'] + client + [
                 'pg_restore', '--data-only', '--schema=public', '--table=' + table, '-f', '-'])
         self.assertEqual(pack[:10], prefix + ['liwan-shared-test-effect-11111111-pack', '--entrypoint', '/opt/venv/bin/python', 'odoo'])

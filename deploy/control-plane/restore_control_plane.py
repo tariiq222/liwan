@@ -65,7 +65,8 @@ from deploy.backup.capture import (
     RetentionPolicy,
     recovery_objectives,
 )
-from deploy.backup.dump import validate_db_name
+from deploy.backup.control_drill_report import ControlExercise, control_exercise
+from deploy.backup.dump import valid_database_oid, validate_db_name
 from deploy.backup.errors import BackupError
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import as_utc
@@ -403,6 +404,7 @@ def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., o
     exists = _run(runner, [*admin, database_exists_sql(target)], f'looking for {target}').strip()
     _require(exists in ('t', 'f'), f'looking for {target} answered with neither true nor false')
     if exists == 'f':
+        _require(args.expect_existing_oid is None, 'the approved empty control database is absent')
         left = _run(runner, [*admin, leftover_databases_sql(target)], f'looking for leftovers of {target}').split()
         _require(not left, f'--replace-empty refuses: {target} is absent but {", ".join(left)} is left over from an '
                  f'interrupted run and may hold the original data; inspect it and rename it back to {target} or drop it')
@@ -410,6 +412,10 @@ def drop_if_empty(args: argparse.Namespace, target: str, runner: Callable[..., o
     parked = f'{target}_replace_{uuid.uuid4().hex[:12]}'
     _run(runner, [*admin, f'ALTER DATABASE "{target}" RENAME TO "{parked}"'], f'setting {target} aside')
     try:
+        if args.expect_existing_oid is not None:
+            sql = f"SELECT oid FROM pg_database WHERE datname = '{parked}'"
+            oid = _run(runner, [*admin, sql], 'checking the identity of the parked database').strip()
+            _require(oid == str(args.expect_existing_oid), 'the approved empty control database was replaced')
         try:
             held = json.loads(_run(runner, [*connection, '-d', parked, '-c', EMPTINESS_SQL],
                                    f'checking that {target} is empty'))
@@ -438,12 +444,21 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     started_at = as_utc(None)
     began = time.monotonic()
     target = _target(args.target_db)
+    scope = _target(args.source_db or os.environ.get('LIWAN_CONTROL_BACKUP_DB_NAME') or 'liwan_control')
+    with control_exercise(os.environ, enabled=args.store_root is None and target not in (scope, 'liwan_control')) as attempt:
+        return _isolated_restore(args, runner, started_at, began, target, scope, attempt)
+
+
+def _isolated_restore(args: argparse.Namespace, runner: Callable[..., object], started_at: datetime, began: float,
+                      target: str, scope: str, attempt: ControlExercise) -> int:
     scratch = args.scratch_root
     _require(scratch.is_absolute() and not scratch.exists(), '--scratch-root must be a new absolute directory')
     scratch.mkdir(mode=0o700, parents=True)
     previous_handler = _terminate_as_exit()
     try:
-        return _restore(args, runner, started_at, began, target)
+        result = _restore(args, runner, started_at, began, target, scope, attempt)
+        attempt.verified = result == EXIT_OK
+        return result
     finally:
         # The decrypted artifact never outlives the run, whatever stopped it. Only the record stays.
         fetched = scratch / FETCHED_DIRECTORY
@@ -468,17 +483,22 @@ def _terminate_as_exit() -> object | None:
 
 
 def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at: datetime, began: float,
-             target: str) -> int:
+             target: str, scope: str, attempt: ControlExercise) -> int:
     scratch = args.scratch_root
     store = build_store(args.store_root, os.environ)
     keyring = keyring_from_environment(os.environ)
-    ref = recover.latest_artifact(store, CONTROL_PLANE_SOURCE)
-    _require(ref is not None, f'the store holds no complete {CONTROL_PLANE_SOURCE} artifact to restore')
+    pin = (recover.PinnedArtifact.from_json(args.artifact_ref) if args.artifact_ref is not None else
+           recover.select_pinned(store, keyring, source=CONTROL_PLANE_SOURCE, scope=scope))
+    pin.require_binding(CONTROL_PLANE_SOURCE, scope)
     fetched = recover.fetch_artifact(
-        store, ref, scratch / FETCHED_DIRECTORY, keyring=keyring, runner=runner,
+        store, pin.ref, scratch / FETCHED_DIRECTORY, keyring=keyring, runner=runner,
+        expected_manifest_sha256=pin.manifest_sha256,
     )
     require_database_only(fetched.artifact_dir)
+    snapshot = json.loads((fetched.artifact_dir / MANIFEST_NAME).read_text(encoding='utf-8'))
+    _require(snapshot.get('db_name') == scope, 'the control artifact was captured from another database')
     manifest = fetched.manifest
+    attempt.captured_at = manifest.captured_at
     dump = fetched.artifact_dir / DATABASE_MEMBER
     connection = _connection(args)
     # The database belongs to the restoring role, as a served one does: the restore session creates every object in `public`,
@@ -490,8 +510,13 @@ def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at
     _require(preflight.strip() == 't', 'missing or unsafe control database roles; provision them with ensure-roles.sh '
              'and connect as the bootstrap superuser')
     replaced_empty = drop_if_empty(args, target, runner) if args.replace_empty else False
-    _run(runner, [*admin, '-c', f'CREATE DATABASE "{target}" OWNER "{owner}" TEMPLATE template0 ALLOW_CONNECTIONS false'],
-         f'creating {target}')
+    oid_sql = f"SELECT oid FROM pg_catalog.pg_database WHERE datname = '{target}'"
+    created = _run(runner, [*admin, '-qAt', '-c',
+                            f'CREATE DATABASE "{target}" OWNER "{owner}" TEMPLATE template0 ALLOW_CONNECTIONS false',
+                            '-c', oid_sql], f'creating and identifying {target}').strip()
+    _require(created.isascii() and created.isdecimal() and len(created) <= 10
+             and valid_database_oid(int(created)), 'could not identify the newly created control database')
+    target_oid = int(created)
     # pg_restore does not replay the database ACL on a renamed target. Lock out every
     # non-superuser, including the owner, before anyone can connect to the new database.
     isolate = (f'REVOKE ALL ON DATABASE "{target}" FROM PUBLIC; '
@@ -507,6 +532,8 @@ def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at
     compare = observe(args, args.compare_with, runner) if args.compare_with else None
     checks = checks_for(observed, compare, args.expect_migration)
     verified = all(checks.values())
+    _require(_run(runner, [*admin, '-At', '-c', oid_sql], f'checking the identity of {target}').strip() == created,
+             'the restored control database identity changed')
     connect_grantees = []
     if verified:
         connect_grantees.append(owner)
@@ -523,8 +550,10 @@ def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at
         'restore_verified': verified,
         'control_role_connect_granted': bool(connect_grantees),
         'control_role_connect_grantees': connect_grantees,
-        'source': ref.tenant,
-        'artifact_kind': ref.kind,
+        'source': pin.source,
+        'artifact_kind': pin.kind,
+        'artifact_key': pin.ref.artifact_key,
+        'source_manifest_sha256': fetched.manifest_sha256,
         'artifact_captured_at': manifest.captured_at.isoformat(),
         'started_at': started_at.isoformat(),
         'finished_at': finished_at.isoformat(),
@@ -533,6 +562,7 @@ def _restore(args: argparse.Namespace, runner: Callable[..., object], started_at
         'rpo_ok': rpo_ok,
         'rto_ok': rto_ok,
         'target_db': target,
+        'target_db_oid': target_oid,
         'replaced_empty_database': replaced_empty,
         'restored_at_stamped': stamped,
         'checks': checks,
@@ -587,6 +617,9 @@ def build_parser() -> argparse.ArgumentParser:
         if name == 'restore':
             command.add_argument('--scratch-root', required=True, type=Path, help='a new private directory')
             command.add_argument('--store-root', type=Path, help='a filesystem store instead of the bucket')
+            command.add_argument('--artifact-ref', help='restore only the authenticated reference JSON from deploy.backup pin')
+            command.add_argument('--source-db', help='trusted captured database, defaults to LIWAN_CONTROL_BACKUP_DB_NAME or liwan_control')
+            command.add_argument('--expect-existing-oid', type=int, help='with --replace-empty: require this identity before dropping')
             command.add_argument('--pg-restore', default=shutil.which('pg_restore'))
             command.add_argument('--replace-empty', action='store_true',
                                  help='drop the target first when it exists and is proven empty (no relation, no user '
@@ -601,6 +634,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None, runner: Callable[..., object] = subprocess.run) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     try:
+        if args.command == 'restore' and args.expect_existing_oid is not None:
+            _require(args.replace_empty and args.expect_existing_oid > 0,
+                     '--expect-existing-oid must be positive and requires --replace-empty')
         for tool in ('psql', 'pg_restore'):
             if hasattr(args, tool):
                 _require(bool(getattr(args, tool)), f'{tool} is not on PATH; pass --{tool.replace("_", "-")}')

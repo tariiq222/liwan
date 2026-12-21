@@ -93,6 +93,8 @@ class Postgres:
             return Completed(returncode=1)
         if Path(argv[0]).name == 'psql' and input is None:
             sql = arguments[arguments.index('-c') + 1]
+            if sql == verify.SQL_POWERFUL_ROLES:
+                return Completed(stdout='0\n')
             if 'ir_attachment' in sql:
                 return Completed(stdout=self.attachments)
             if 'count(*)' in sql:
@@ -223,6 +225,18 @@ class TestSuccessfulDrill(DrillCase):
         self.assertEqual(record['artifact_key'], self.artifact_key())
         self.assertTrue(record['restore_verified'])
         self.assertEqual(record['not_covered'], list(NOT_COVERED))
+
+    def test_discovery_time_is_part_of_the_reported_restore_duration(self):
+        clock = [100.0]
+        list_keys = self.store.list
+
+        def slow_listing(prefix):
+            clock[0] += 12.0
+            return list_keys(prefix)
+
+        with mock.patch.object(self.store, 'list', side_effect=slow_listing):
+            record = self.run_drill(clock=lambda: clock[0])
+        self.assertEqual(record['elapsed_seconds'], 12.0)
 
     def test_the_record_on_disk_matches_what_was_returned(self):
         returned = self.run_drill()
@@ -397,10 +411,17 @@ class TestRefusals(DrillCase):
         other_tenant = 'another-tenant'
         store = ObservableStore(self.root / 'other-bucket')
         prefix = artifact.artifact_prefix(other_tenant, 'hourly', datetime.fromisoformat(STAMP))
-        store.put(prefix + artifact.ARTIFACT_CIPHERTEXT_NAME, self.store.get(self.artifact_key()))
+        ciphertext = self.store.get(self.artifact_key())
         manifest = json.loads(self.store.get(self.manifest_key()))
         manifest['tenant'] = other_tenant
-        store.put(prefix + artifact.MANIFEST_NAME, json.dumps(manifest).encode('utf-8'))
+        manifest_bytes = json.dumps(manifest).encode('utf-8')
+        checksums = artifact.checksums(
+            (artifact.sha256_bytes(ciphertext), artifact.sha256_bytes(manifest_bytes)),
+            (artifact.ARTIFACT_CIPHERTEXT_NAME, artifact.MANIFEST_NAME),
+        )
+        store.put(prefix + artifact.ARTIFACT_CIPHERTEXT_NAME, ciphertext)
+        store.put(prefix + artifact.CHECKSUMS_NAME, checksums.encode('utf-8'))
+        store.put(prefix + artifact.MANIFEST_NAME, manifest_bytes)
         with self.assertRaisesRegex(BackupError, 'authentication failed'):
             run_drill(
                 store, other_tenant, scratch_root=self.scratch_root,
