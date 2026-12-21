@@ -57,10 +57,16 @@ suite('live PostgreSQL owner alerts', () => {
     const invoice = (await pool.query("SELECT * FROM invoices WHERE order_id=$1 AND status='issued'", [order.id])).rows[0]
     return { customer, order, invoice, subscription: order.subscription_id as string }
   }
+  /** A payment-received alert fact (the collapsible kind) for a customer made by `lite`; `at` backdates the stored notice. */
+  async function paid(name: string, at?: string) {
+    const s = await lite(name)
+    await notice(s.subscription, { type: 'payment_received', invoice_id: randomUUID(), amount: { minor: 11500, currency: 'SAR', exponent: 2 } }, `fact-${s.customer}`)
+    if (at) await pool.query("UPDATE commercial_outbox SET created_at=$2 WHERE aggregate_id=$1 AND kind='billing.notice'", [s.subscription, at])
+    return s
+  }
   const notice = (subscription: string, payload: object, key: string) => pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status) VALUES($1,'billing.notice',$2,$3,$4::jsonb,'done')", [randomUUID(), subscription, key, JSON.stringify({ subscription_id: subscription, ...payload })])
 
   it('announces every kind of fact once, in Arabic, with the customer, the amount and what to do', async () => {
-    const a = await lite('Signup Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [a.customer, 'a@example.test', '+966500000001'])
     const b = await lite('Money Co')
     await notice(b.subscription, { type: 'payment_received', invoice_id: randomUUID(), amount: { minor: 11500, currency: 'SAR', exponent: 2 } }, 'p1')
     await notice(b.subscription, { type: 'overdue' }, 'o1')
@@ -77,7 +83,7 @@ suite('live PostgreSQL owner alerts', () => {
     const ch = channels()
     await run(ch)
     const events = (await alerts()).map(r => r.payload.event)
-    for (const event of ['signup', 'payment_received', 'payment_overdue', 'subscription_suspended', 'cancel_requested', 'cancel_withdrawn', 'trial_free_base', 'bank_transfer_claimed', 'refund_requested', 'workspace_late'])
+    for (const event of ['payment_received', 'payment_overdue', 'subscription_suspended', 'cancel_requested', 'cancel_withdrawn', 'trial_free_base', 'bank_transfer_claimed', 'refund_requested', 'workspace_late'])
       expect(events.filter(e => e === event), event).toHaveLength(1)
     const paid = ch.mails.find(m => m.text.includes('دفعة مستلمة'))!
     expect(paid.text).toContain('Money Co'); expect(paid.text).toContain('115.00 SAR'); expect(paid.text).toContain('لا إجراء مطلوب')
@@ -126,12 +132,12 @@ suite('live PostgreSQL owner alerts', () => {
 
   it('delivers an alert queued before the parts were stored, from its subject and text', async () => {
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,$2,'vendor','legacy-1',$3::jsonb)",
-      [randomUUID(), VENDOR_ALERT_KIND, JSON.stringify({ event: 'signup', subject: '[للعلم] عميل جديد أكمل التسجيل', text: '[للعلم] عميل جديد أكمل التسجيل\nالعميل: Legacy Co\nلا إجراء مطلوب.' })])
+      [randomUUID(), VENDOR_ALERT_KIND, JSON.stringify({ event: 'payment_received', subject: '[للعلم] دفعة مستلمة', text: '[للعلم] دفعة مستلمة\nالعميل: Legacy Co\nلا إجراء مطلوب.' })])
     const ch = channels(); await run(ch)
     const legacy = sentOf(ch, 'Legacy Co')
     expect(legacy).toHaveLength(1)
-    expect(legacy[0].subject).toBe('[للعلم] عميل جديد أكمل التسجيل')
-    expect(ch.texts).toContain('[للعلم] عميل جديد أكمل التسجيل\nالعميل: Legacy Co\nلا إجراء مطلوب.')
+    expect(legacy[0].subject).toBe('[للعلم] دفعة مستلمة')
+    expect(ch.texts).toContain('[للعلم] دفعة مستلمة\nالعميل: Legacy Co\nلا إجراء مطلوب.')
     expect((await alerts()).find(r => r.dedupe_key === 'legacy-1').status).toBe('done')
   })
 
@@ -150,106 +156,105 @@ suite('live PostgreSQL owner alerts', () => {
     expect(telegram.split('\n').every((l: string) => l.length <= 260)).toBe(true)
   })
 
-  it('collapses a burst of sign-ups into one summary and never announces a held one twice', async () => {
-    for (let i = 0; i < ALERT_BURST_LIMIT + 3; i++) { const s = await lite(`Burst ${i}`); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, `b${i}@example.test`, `+96650000${100 + i}`]) }
+  it('collapses a burst of paid notices into one summary and never announces a held one twice', async () => {
+    for (let i = 0; i < ALERT_BURST_LIMIT + 3; i++) await paid(`Burst ${i}`)
     const ch = channels(); await run(ch)
-    const rows = await alerts('signup')
+    const rows = await alerts('payment_received')
     expect(rows.filter(r => r.payload.summary)).toHaveLength(1)
     expect(rows.filter(r => r.payload.summarized)).toHaveLength(ALERT_BURST_LIMIT + 3)
-    expect(ch.mails.filter(m => m.subject.includes('عملاء جدد'))).toHaveLength(1)
+    expect(ch.mails.filter(m => m.subject.includes('دفعات مستلمة'))).toHaveLength(1)
     expect(ch.mails.filter(m => m.text.includes('Burst '))).toHaveLength(0)
-    const s = await lite('Late arrival'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'late@example.test', '+966500000999'])
+    await paid('Late arrival')
     const before = ch.mails.length
     await run(ch); await run(ch)
     expect(sentOf(ch, 'Late arrival')).toHaveLength(0)
-    expect((await alerts('signup')).filter(r => r.payload.held)).toHaveLength(1)
-    expect(ch.mails.filter(m => m.subject.includes('عملاء جدد'))).toHaveLength(1)
+    expect((await alerts('payment_received')).filter(r => r.payload.held)).toHaveLength(1)
+    expect(ch.mails.filter(m => m.subject.includes('دفعات مستلمة'))).toHaveLength(1)
     expect(ch.mails.length).toBeGreaterThanOrEqual(before)
   })
 
   it('keeps one channel working when the other fails and retries only the failed one', async () => {
-    const s = await lite('Retry Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'r@example.test', '+966500000555'])
+    const s = await paid('Retry Co')
     const down = channels({ telegramFails: true }); await run(down)
     expect(sentOf(down, 'Retry Co')).toHaveLength(1)
-    const row = (await alerts('signup'))[0]
+    const row = (await alerts('payment_received'))[0]
     expect(row.status).toBe('pending'); expect(row.payload.sent_email).toBe(true); expect(row.payload.error).toContain('telegram: telegram_http_502'); expect(row.attempts).toBe(1)
     await pool.query("UPDATE commercial_outbox SET next_attempt_at=now() WHERE id=$1", [row.id])
     const up = channels(); await run(up)
     expect(up.texts.filter(t => t.includes('Retry Co'))).toHaveLength(1)
     expect(sentOf(up, 'Retry Co')).toHaveLength(0)
-    expect((await alerts('signup'))[0].status).toBe('done')
-    const mailDown = channels({ mailFails: true }); const t = await lite('Mail down Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [t.customer, 'm@example.test', '+966500000556'])
+    expect((await alerts('payment_received'))[0].status).toBe('done')
+    const mailDown = channels({ mailFails: true }); const t = await paid('Mail down Co')
     await run(mailDown)
     expect(mailDown.texts.filter(x => x.includes('Mail down Co'))).toHaveLength(1)
   })
 
   it('completes the rows with a reason when no channel is configured, and honours the off switches', async () => {
-    const s = await lite('Quiet Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'q@example.test', '+966500000777'])
+    const s = await paid('Quiet Co')
     const logs: string[] = []
     const ch = channels()
     await sendVendorAlerts(pool, { now: new Date(), env: {}, log: (m: string) => logs.push(m) } as never)
-    const rows = await alerts('signup')
+    const rows = await alerts('payment_received')
     expect(rows).toHaveLength(1); expect(rows[0].status).toBe('done'); expect(rows[0].payload.skipped).toBe('no_channel_configured')
     expect(logs.some(l => l.includes('no alert channel'))).toBe(true)
-    const t = await lite('Switch Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [t.customer, 's@example.test', '+966500000778'])
+    const t = await paid('Switch Co')
     await run(ch, { env: { ...env, LIWAN_VENDOR_ALERT_TELEGRAM: 'off' } })
     expect(sentOf(ch, 'Switch Co')).toHaveLength(1); expect(ch.texts).toHaveLength(0)
-    const u = await lite('Switch Two'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [u.customer, 'u@example.test', '+966500000779'])
+    const u = await paid('Switch Two')
     await run(ch, { env: { ...env, LIWAN_VENDOR_ALERT_EMAIL: 'off' } })
     expect(ch.texts.filter(x => x.includes('Switch Two'))).toHaveLength(1); expect(sentOf(ch, 'Switch Two')).toHaveLength(0)
   })
 
   it('reopens an alert that gave up once the reopen interval has passed, and sends only what was never delivered', async () => {
-    const s = await lite('Given up Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'g@example.test', '+966500000666'])
+    const s = await paid('Given up Co')
     // The mail channel is down and telegram is not: the row spends its budget, then gives up.
     const down = channels({ mailFails: true }); await run(down)
-    const row = (await alerts('signup'))[0]
+    const row = (await alerts('payment_received'))[0]
     expect(row.status).toBe('pending'); expect(row.payload.sent_telegram).toBe(true); expect(row.attempts).toBe(1)
     await pool.query('UPDATE commercial_outbox SET attempts=$2,next_attempt_at=now() WHERE id=$1', [row.id, ALERT_MAX_ATTEMPTS - 1])
     await run(down)
-    const givenUp = (await alerts('signup'))[0]
+    const givenUp = (await alerts('payment_received'))[0]
     expect(givenUp.status).toBe('failed'); expect(givenUp.payload.error).toContain('smtp down')
     expect(down.texts.filter(t => t.includes('Given up Co'))).toHaveLength(1)
     // Before the interval nothing is retried: the row stays failed.
     const up = channels(); await run(up)
-    expect(sentOf(up, 'Given up Co')).toHaveLength(0); expect((await alerts('signup'))[0].status).toBe('failed')
+    expect(sentOf(up, 'Given up Co')).toHaveLength(0); expect((await alerts('payment_received'))[0].status).toBe('failed')
     // A day after the give-up the row reopens with a fresh budget and sends only the mail that never went out.
     await pool.query('UPDATE commercial_outbox SET processed_at=now()-make_interval(hours=>$2) WHERE id=$1', [row.id, ALERT_REOPEN_HOURS])
     await run(up)
     expect(sentOf(up, 'Given up Co')).toHaveLength(1)
     expect(up.texts.filter(t => t.includes('Given up Co'))).toHaveLength(0)
-    const done = (await alerts('signup'))[0]
+    const done = (await alerts('payment_received'))[0]
     expect(done.status).toBe('done'); expect(done.attempts).toBe(0); expect(done.payload.error).toBeUndefined(); expect(done.payload.sent_telegram).toBe(true)
     await run(up); await run(up)
     expect(sentOf(up, 'Given up Co')).toHaveLength(1)
   })
 
   it('lists a given-up alert in the attention list with its kind and stored error, and never alerts about it', async () => {
-    const s = await lite('Feed Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'f@example.test', '+966500000667'])
+    const s = await paid('Feed Co')
     const down = channels({ mailFails: true, telegramFails: true }); await run(down)
-    const row = (await alerts('signup'))[0]
+    const row = (await alerts('payment_received'))[0]
     await pool.query('UPDATE commercial_outbox SET attempts=$2,next_attempt_at=now() WHERE id=$1', [row.id, ALERT_MAX_ATTEMPTS - 1])
     await run(down)
-    expect((await alerts('signup'))[0].status).toBe('failed')
+    expect((await alerts('payment_received'))[0].status).toBe('failed')
     const items = (await allAttentionItems(pool)).filter(i => i.kind === 'alert_failed' && i.name === 'Feed Co')
     expect(items).toHaveLength(1)
-    expect(items[0].customer_id).toBe(s.customer); expect(items[0].detail).toContain('signup'); expect(items[0].detail).toContain('telegram')
+    expect(items[0].customer_id).toBe(s.customer); expect(items[0].detail).toContain('payment_received'); expect(items[0].detail).toContain('telegram')
     // The alert job never announces its own failure, or a channel that is down would grow a new failed row every run. Other suites leave
     // attention items in the shared database, so only alerts about this fact are judged.
     const ch = channels(); await run(ch)
     const aboutGave = (await alerts()).filter(r => r.payload.event === 'attention' && `${r.dedupe_key} ${JSON.stringify(r.payload)}`.includes('Feed Co'))
     expect(aboutGave).toEqual([])
-    expect(await alerts('signup')).toHaveLength(1)
+    expect(await alerts('payment_received')).toHaveLength(1)
     expect(sentOf(ch, 'Feed Co')).toHaveLength(0)
   })
 
   it('leaves out the link when the vendor console origin is unknown and ignores facts older than the lookback', async () => {
-    const s = await lite('Old Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'old@example.test', '+966500000888'])
-    await pool.query("UPDATE customers SET created_at=now()-interval '10 days' WHERE id=$1", [s.customer])
-    const n = await lite('New Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [n.customer, 'new@example.test', '+966500000889'])
+    await paid('Old Co', new Date(Date.now() - 10 * 86_400_000).toISOString())
+    await paid('New Co')
     const ch = channels(); await run(ch, { consoleOrigin: undefined })
-    expect(sentOf(ch, 'Old Co').filter(m => m.subject.includes('عميل جديد'))).toHaveLength(0)
-    const mail = ch.mails.find(m => m.subject.includes('عميل جديد') && m.text.includes('New Co'))!
+    expect(sentOf(ch, 'Old Co').filter(m => m.subject.includes('دفعة مستلمة'))).toHaveLength(0)
+    const mail = ch.mails.find(m => m.subject.includes('دفعة مستلمة') && m.text.includes('New Co'))!
     expect(mail.text).not.toContain('الرابط')
   })
 })
@@ -312,21 +317,23 @@ durable('a pending owner alert across a control-database snapshot and restore', 
   const run = (ch: ReturnType<typeof channels>) =>
     sendVendorAlerts(pool, { now: new Date(), env, mail: ch.mail, telegram: ch.telegram, consoleOrigin: origin, log: () => {} } as never)
   const rows = async () => (await pool.query(`SELECT id,status,attempts,payload FROM commercial_outbox WHERE kind=$1 ORDER BY created_at`, [VENDOR_ALERT_KIND])).rows
-  const SIGNUP_SUBJECT = '[للعلم] عميل جديد أكمل التسجيل'
-  const isSignupMail = (mail: any) => mail.subject === SIGNUP_SUBJECT
-  const isSignupText = (text: string) => text.startsWith(SIGNUP_SUBJECT)
+  const PAID_SUBJECT = '[للعلم] دفعة مستلمة'
+  const isPaidMail = (mail: any) => mail.subject === PAID_SUBJECT
+  const isPaidText = (text: string) => text.startsWith(PAID_SUBJECT)
 
   it('holds the queued row and delivers it once after the snapshot takes the live database\'s place', async () => {
     // The fact, and a mail adapter that is down: the scan queues the alert and the row stays pending, which is the state
     // the owner's alert is in when the release fences the worker, snapshots the database and rolls the image back.
-    const customer = randomUUID()
+    const customer = randomUUID(), subscription = randomUUID()
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Durability Co', 'Manager', `${customer}@example.test`])
-    await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [customer, `${customer}@example.test`, '+966500000321'])
+    await pool.query("INSERT INTO subscriptions(id,customer_id,state) VALUES($1,$2,'active')", [subscription, customer])
+    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status) VALUES($1,'billing.notice',$2,'durability',$3::jsonb,'done')",
+      [randomUUID(), subscription, JSON.stringify({ subscription_id: subscription, type: 'payment_received', invoice_id: randomUUID(), amount: { minor: 11500, currency: 'SAR', exponent: 2 } })])
     await sendVendorAlerts(pool, { now: new Date(), env, mail: { send: async () => { throw new Error('smtp down') } }, consoleOrigin: origin, log: () => {} } as never)
     const before = await rows()
-    const queued = before.filter(r => r.payload.event === 'signup')
+    const queued = before.filter(r => r.payload.event === 'payment_received')
     expect(queued).toHaveLength(1)
-    expect([queued[0].status, queued[0].attempts, queued[0].payload.event]).toEqual(['pending', 1, 'signup'])
+    expect([queued[0].status, queued[0].attempts, queued[0].payload.event]).toEqual(['pending', 1, 'payment_received'])
     expect(before.every(r => r.status === 'pending')).toBe(true)
 
     // The release stops the services, copies the database to the snapshot, then the rollback drops the live copy and
@@ -341,16 +348,16 @@ durable('a pending owner alert across a control-database snapshot and restore', 
     const survived = restored.filter(r => r.id === queued[0].id)[0]
     expect(survived.status).toBe('pending')
     expect(survived.payload).toEqual(queued[0].payload)
-    expect(survived.payload.title).toBe('عميل جديد أكمل التسجيل')
+    expect(survived.payload.title).toBe('دفعة مستلمة')
 
     // The retries are due, and delivery reads each subject, lines and todo from the row it found after the restore.
     await pool.query('UPDATE commercial_outbox SET next_attempt_at=now() WHERE kind=$1', [VENDOR_ALERT_KIND])
     const ch = channels()
     expect(await run(ch)).toBe(before.length)
-    const mails = ch.mails.filter(isSignupMail), texts = ch.texts.filter(isSignupText)
+    const mails = ch.mails.filter(isPaidMail), texts = ch.texts.filter(isPaidText)
     expect(mails).toHaveLength(1)
     expect(mails[0].to).toBe('owner@example.test')
-    expect(mails[0].subject).toBe(SIGNUP_SUBJECT)
+    expect(mails[0].subject).toBe(PAID_SUBJECT)
     expect(mails[0].text).toContain('لا إجراء مطلوب.')
     expect(texts).toHaveLength(1)
     const done = (await rows()).filter(r => r.id === queued[0].id)[0]
@@ -358,8 +365,8 @@ durable('a pending owner alert across a control-database snapshot and restore', 
 
     // A later pass over the same restored rows sends nothing again.
     expect(await run(ch)).toBe(0)
-    expect(ch.mails.filter(isSignupMail)).toHaveLength(1)
-    expect(ch.texts.filter(isSignupText)).toHaveLength(1)
+    expect(ch.mails.filter(isPaidMail)).toHaveLength(1)
+    expect(ch.texts.filter(isPaidText)).toHaveLength(1)
     expect((await rows()).map(r => r.id).sort()).toEqual(before.map(r => r.id).sort())
   })
 })

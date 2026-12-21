@@ -86,6 +86,14 @@ class CiResultTest(unittest.TestCase):
     def test_a_non_draft_skipped_scope_still_fails(self):
         self.assertEqual(self.gate(None, scope='skipped').returncode, 1)
 
+    def test_full_scope_and_full_verdict_use_the_same_trigger(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        scope, aggregate = (workflow.split(f'\n  {job}:\n', 1)[1].split('\n  ' + following + ':', 1)[0]
+                            for job, following in (('scope', 'static'), ('ci-result', 'main-alert')))
+        expected = "FULL: ${{ inputs.full || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
+        self.assertIn(expected, scope)
+        self.assertIn(expected, aggregate)
+
     def test_a_full_run_needs_both_contract_fixture_jobs_green(self):
         full = {'extra_env': {'FULL': 'true'}}
         green = {'contract-fixtures-record': 'success', 'contract-fixtures': 'success'}

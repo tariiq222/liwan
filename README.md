@@ -18,9 +18,9 @@ Lower total cost is a product objective, not a measured savings claim.
 See [the product definition](apps/web/PRODUCT.md).
 
 Odoo 19 Community is the business engine and Nuxt 4 is the customer UI, under
-LiwanOS's own identity and experience. The primary hosting target is self-service
-SaaS with shared application services and a separate database and filestore per
-customer. Dedicated and customer-hosted deployments are separate options.
+LiwanOS's own identity and experience. The primary hosting target is SaaS with
+shared application services and a separate database and filestore per customer.
+Dedicated and customer-hosted deployments are separate options.
 See [the hosting contract](docs/superpowers/specs/liwan-shared-saas-and-sovereign-deployment.md)
 and [WORKSPACE.md](docs/WORKSPACE.md) for implementation and acceptance evidence;
 the product vision does not establish production readiness.

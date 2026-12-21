@@ -124,6 +124,7 @@ class DrillCase(unittest.TestCase):
         self.scratch_root = self.root / 'scratch'
         self.pg_dump = self.root / 'pg_dump'
         self.pg_dump.write_text('', encoding='utf-8')
+        self.binary('psql')
         self.filestore = self.root / 'data' / 'filestore' / 'liwan_scratch'
         (self.filestore / 'ab').mkdir(parents=True)
         (self.filestore / 'ab' / 'cdef').write_bytes(ATTACHMENT_BYTES)

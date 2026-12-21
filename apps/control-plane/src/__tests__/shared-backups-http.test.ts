@@ -76,6 +76,12 @@ it('answers an approval with its id and expiry only', async () => {
   const response = await approve()
   expect(response.status).toBe(201); expect(await response.json()).toEqual(approval)
 })
+it('names a backup of a retired format, so an operator does not read it as a bad request', async () => {
+  roles = ['operations']
+  vi.mocked(approveOdooRestore).mockRejectedValue(Error('backup_format_retired'))
+  const response = await approve()
+  expect(response.status).toBe(409); expect(await response.json()).toMatchObject({ code: 'backup_format_retired' })
+})
 it('never answers an approval that carries more than its id and expiry', async () => {
   roles = ['operations']
   vi.mocked(approveOdooRestore).mockResolvedValue({ approval_id: 'ad03d956-efef-4f80-baf3-9c23ea46e947', expires_at: '2026-11-22T11:00:00.000Z', target_database: 'liwan_scratch_x' } as never)

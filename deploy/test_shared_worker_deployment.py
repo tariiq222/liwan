@@ -359,7 +359,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual('/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope local', service['ExecStart'])
         self.assertEqual('control-group', service['KillMode'])
         self.assertEqual('90', service['TimeoutStopSec'])
-        self.assertEqual('7500', service['RuntimeMaxSec'])
+        self.assertEqual('infinity', service['RuntimeMaxSec'])  # the gate ends an effect that stands still (effect_gate.SILENCE_LIMIT)
         self.assertEqual(['docker.service'], self.values(self.effect['Unit'], 'After'))
         self.assertNotIn('Install', self.effect, 'a template instance is started by its socket, never enabled')
         # The gate reads its runtime config from its own environment and the docker client config from a root-owned directory.
@@ -387,8 +387,9 @@ class EffectBoundaryUnits(unittest.TestCase):
         # The same gate, told its scope on the command line: the environment cannot set it, and an EnvironmentFile= line cannot change it.
         self.assertEqual('/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope network', service['ExecStart'])
         self.assertEqual(dict(self.effect['Service'])['ExecStart'].replace('--scope local', '--scope network'), service['ExecStart'])
-        for key in ('UMask', 'StandardInput', 'StandardOutput', 'StandardError', 'WorkingDirectory', 'KillMode', 'TimeoutStopSec', 'RuntimeMaxSec'):
+        for key in ('UMask', 'StandardInput', 'StandardOutput', 'StandardError', 'WorkingDirectory', 'KillMode', 'TimeoutStopSec'):
             self.assertEqual(dict(self.effect['Service'])[key], service[key], key)
+        self.assertEqual('7500', service['RuntimeMaxSec'])  # it only deletes objects and records
         # No docker: nothing orders it after docker, it has no docker client config, and the docker and keyring paths are closed to it.
         self.assertEqual([], self.values(self.network['Unit'], 'After'))
         self.assertEqual([], [v for k, v in self.network['Unit'] if k in ('After', 'Requires', 'Wants', 'BindsTo')])

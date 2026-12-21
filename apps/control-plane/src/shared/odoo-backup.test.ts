@@ -3,15 +3,18 @@ import { validateRealBackupManifest, realRestoreHost } from './odoo-backup.js'
 const binding={tenantId:'alpha',database:'liwan_scratch_'+'a'.repeat(32),filestore:'liwan_scratch_'+'a'.repeat(32),registryRevision:2}
 const id='687674dc-5789-4a99-b151-12d69f010cc3'
 const stamp='2026-10-01T000000Z',digest='a'.repeat(64)
-const manifest={format:'odoo-pg-bucket-v3',tenant:binding.tenantId,kind:'candidate',captured_at:stamp,plaintext_sha256:'b'.repeat(64),ciphertext_sha256:'c'.repeat(64),plaintext_bytes:4096,ciphertext_bytes:4128,database_sha256:'d'.repeat(64),contents_sha256:'e'.repeat(64),contents_object_count:2,contents_object_bytes:512,key_id:'k2',cipher:'aes-256-cbc-pbkdf2',consistency:'SNAPSHOT',authentication_tag:'f'.repeat(64)}
+const manifest={format:'odoo-pg-bucket-v4',tenant:binding.tenantId,kind:'candidate',captured_at:stamp,plaintext_sha256:'b'.repeat(64),ciphertext_sha256:'c'.repeat(64),plaintext_bytes:4096,ciphertext_bytes:4128,database_sha256:'d'.repeat(64),contents_sha256:'e'.repeat(64),contents_object_count:2,contents_object_bytes:512,attachment_count:3,database_bytes:8192,key_id:'k2',cipher:'aes-256-cbc-pbkdf2',consistency:'SNAPSHOT',authentication_tag:'f'.repeat(64)}
 const reservation={digest,attemptId:id,sourceImageId:'sha256:'+'d'.repeat(64),postgresImageId:'sha256:'+'e'.repeat(64)}
 const expected={binding,payloadDigest:digest}
 describe('real backup authority',()=>{
  it('accepts the one package manifest and rejects another format, kind, consistency word or tenant',()=>{
-  expect(validateRealBackupManifest({manifest,reservation},expected).format).toBe('odoo-pg-bucket-v3')
+  expect(validateRealBackupManifest({manifest,reservation},expected).format).toBe('odoo-pg-bucket-v4')
   for(const change of [{format:'reference'},{kind:'hourly'},{consistency:'verified'},{cipher:'rot13'},{authentication_tag:undefined},{contents_sha256:undefined},{key_id:undefined},{key_id:'K 2'},{extra:1}])
    expect(()=>validateRealBackupManifest({manifest:{...manifest,...change},reservation},expected)).toThrow()
   expect(()=>validateRealBackupManifest({manifest,reservation},{...expected,binding:{...binding,tenantId:'beta'}})).toThrow('shared_artifact_mismatch')
+ })
+ it.each(['odoo-pg-bucket-v2','odoo-pg-bucket-v3'])('names the retired format %s before it reads the rest of the manifest',format=>{
+  expect(()=>validateRealBackupManifest({manifest:{format},reservation},expected)).toThrow('backup_format_retired')
  })
  it('rejects an artifact reserved for another job, or one without a complete reservation',()=>{
   expect(()=>validateRealBackupManifest({manifest,reservation},{...expected,payloadDigest:'9'.repeat(64)})).toThrow('shared_artifact_mismatch')

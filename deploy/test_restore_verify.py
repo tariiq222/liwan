@@ -21,6 +21,7 @@ from deploy.backup import bucket, verify
 from deploy.backup.artifact import CONTENTS_MEMBER, OBJECTS_DIRECTORY
 from deploy.backup.errors import BackupError
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
+from deploy.release.tenant_postgres import tenant_bootstrap_sql
 
 
 class Completed:
@@ -72,7 +73,7 @@ class TestRestoreVerify(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def run_verify(self, backup, psql_answers, target_db='liwan_restore_scratch', pg_user='odoo', failing=None):
+    def run_verify(self, backup, psql_answers, target_db='liwan_restore_scratch', pg_user='odoo', failing=None, powerful_roles=0):
         answers = iter(psql_answers)
         self.calls = []
 
@@ -81,6 +82,8 @@ class TestRestoreVerify(unittest.TestCase):
             # `failing` is the marker of the script that psql must fail on.
             if failing and failing in (kwargs.get('input') or ''):
                 return Completed(returncode=1)
+            if argv[-1] == verify.SQL_POWERFUL_ROLES:
+                return Completed(stdout=f'{powerful_roles}\n')
             if Path(argv[0]).name == 'psql' and kwargs.get('input') is None:
                 return Completed(stdout=next(answers))
             return Completed()
@@ -107,9 +110,11 @@ class TestRestoreVerify(unittest.TestCase):
         backup = make_backup(self.tmp)
         self.run_verify(backup, [MODULES_ANSWER, '0\n', 'ab/abcdef\n'])
         names = [Path(argv[0]).name for argv, _ in self.calls]
-        self.assertEqual(names[:3], ['psql', 'psql', 'pg_restore'])
-        self.assertIn('--no-acl', self.calls[2][0])
-        (create_argv, create), (isolation_argv, isolation) = self.calls[:2]
+        self.assertEqual(names[:5], ['psql'] * 4 + ['pg_restore'])
+        self.assertIn('--no-acl', self.calls[4][0])
+        _powers, (create_argv, create), (isolation_argv, isolation), (bootstrap_argv, bootstrap) = self.calls[:4]
+        self.assertEqual(bootstrap_argv[-2:], ['-d', 'liwan_restore_scratch'])
+        self.assertEqual(bootstrap, tenant_bootstrap_sql('odoo'))
         for argv in (create_argv, isolation_argv):
             self.assertIn('ON_ERROR_STOP=1', argv)
             self.assertEqual(argv[argv.index('-d') + 1], 'postgres')
@@ -122,7 +127,7 @@ class TestRestoreVerify(unittest.TestCase):
         backup = make_backup(self.tmp)
         with self.assertRaises(BackupError):
             self.run_verify(backup, [], failing='CREATE DATABASE')
-        self.assertEqual([Path(argv[0]).name for argv, _ in self.calls], ['psql'])
+        self.assertEqual([Path(argv[0]).name for argv, _ in self.calls], ['psql', 'psql'])
         self.assertFalse((self.tmp / 'restored' / 'liwan_restore_scratch').exists())
         self.assertFalse((backup / 'restore-verification.json').exists())
 
@@ -130,9 +135,14 @@ class TestRestoreVerify(unittest.TestCase):
         backup = make_backup(self.tmp)
         with self.assertRaises(BackupError):
             self.run_verify(backup, [], failing='REVOKE CONNECT')
-        self.assertEqual([Path(argv[0]).name for argv, _ in self.calls], ['psql', 'psql'])
+        self.assertEqual([Path(argv[0]).name for argv, _ in self.calls], ['psql'] * 3)
         self.assertFalse((self.tmp / 'restored' / 'liwan_restore_scratch').exists())
         self.assertFalse((backup / 'restore-verification.json').exists())
+
+    def test_a_role_with_power_over_the_server_restores_nothing(self):
+        with self.assertRaisesRegex(BackupError, 'plain login role'):
+            self.run_verify(make_backup(self.tmp), [], powerful_roles=1)
+        self.assertEqual(len(self.calls), 1)
 
     def test_refuses_a_missing_or_unquotable_role_before_any_command(self):
         backup = make_backup(self.tmp)

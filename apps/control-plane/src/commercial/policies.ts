@@ -5,8 +5,7 @@ import { CommercialHttpError } from './lifecycle.js'
 /**
  * The control plane issues no tax invoice yet (its invoices are `official_tax_invoice: false`), so a plan pinned to a
  * VAT policy would charge VAT with no tax invoice to carry it. While this is false, a `vat_exclusive` policy is
- * refused for plans (create, edit, publish), for every sale or renewal that would price one, and hidden from the
- * public offers: `loadPublicPlanOffer` (signup and public pricing) treats such a plan as unavailable, and the trial-end
+ * refused for plans (create, edit, publish) and for every sale or renewal that would price one, and the trial-end
  * preview and notices (`trial-preview.ts`, `trial-notices.ts`) show no price for it.
  * Remove this constant, `vatPolicyIssue`, `pinnedPolicyIssue` and `assertPolicyIssuable`, and those call sites, when the
  * tax-invoice path exists.

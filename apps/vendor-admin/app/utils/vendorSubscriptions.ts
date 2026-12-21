@@ -1,5 +1,5 @@
 import type { StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
-import { daysBetween, riyadhDate, subscriptionDisplayState, type Adjustment, type BankTransferClaim, type Cadence, type Invoice, type InvoiceLine, type Money, type Order, type RefundRecheck, type SignupAcceptance, type StuckRefund, type SubscriptionDisplayState, type SubscriptionView, type TransferReviewView, type VoidBlock, type UsageMetric } from '@liwan/commercial-contracts'
+import { daysBetween, riyadhDate, subscriptionDisplayState, type Adjustment, type BankTransferClaim, type Cadence, type Invoice, type InvoiceLine, type Money, type Order, type RefundRecheck, type StuckRefund, type SubscriptionDisplayState, type SubscriptionView, type TransferReviewView, type VoidBlock, type UsageMetric } from '@liwan/commercial-contracts'
 import { commercialErrorKey, commercialFailure, CURRENCY, emptyLimit, limitFromDraft, minorToInput, normalizeDigits, parseCount, parseVendorMoneyInput, sar, type LimitDraft } from './vendorCommercial'
 import type { OwnerOnlyAccess } from './ownerOnly'
 import { MB_PER_GB } from './storage'
@@ -9,7 +9,7 @@ import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { invoiceLineQuantities, type InvoiceLineView } from '@liwan/commercial-ui/app/utils/invoiceLines'
 
 export { subscriptionDisplayState }
-export type VendorCustomer = { id: string; name: string; tenant_id: string | null; admin_login: string | null; commercial_setup_required: boolean; signup_acceptance: SignupAcceptance | null; subscription: SubscriptionView | null }
+export type VendorCustomer = { id: string; name: string; tenant_id: string | null; admin_login: string | null; commercial_setup_required: boolean; subscription: SubscriptionView | null }
 export type VendorCustomerList = { items: VendorCustomer[]; total: number }
 /** Vendor invoice views carry the customer's name (joined server-side); the customer-facing invoice contract does not. */
 /** Whether the owner may still refund this invoice's payment (only the customer's first payment, inside the window), and

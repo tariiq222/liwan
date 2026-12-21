@@ -12,7 +12,7 @@ export type HumanCheckSettings = { siteKey: string; scriptUrl: string; verify: H
 export function humanCheckFromEnv(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): HumanCheckSettings {
   const siteKey = env.LIWAN_SIGNUP_TURNSTILE_SITE_KEY?.trim() ?? ''
   const secret = env.LIWAN_SIGNUP_TURNSTILE_SECRET_KEY?.trim() ?? ''
-  if (!SITE_KEY.test(siteKey) || secret.length < 8) throw new Error('signup_configuration_invalid')
+  if (!SITE_KEY.test(siteKey) || secret.length < 8) throw new Error('human_check_configuration_invalid')
   return { siteKey, scriptUrl: TURNSTILE_SCRIPT_URL, verify: turnstileVerifier(secret, fetchImpl) }
 }
 

@@ -171,7 +171,6 @@
 
 #### platform + root (حسّاس في الصلاحيات) — مدموج في #896
 - [x] جداول `users`, `roles`, `access-log`, `system/storage`, `subscription/invoices`: العمود الأول عنوان بـ`meta.title`.
-- [x] `subscription/activate`: عنوان `h1` مطابق لوصفة `SharedStandalonePage` بما فيها `text-center`.
 - [x] `subscription/change` و`work`: توكن المسافة وحجم الزر.
 - [x] `tasks`, `notifications`, `search`, `apps`, `account`, `my-tasks`, `notification-digests`: راجعتها فوجدتها على القوالب المشتركة.
 - [x] `storage`: الاسم الكامل في `title` بعد أن كان القصّ يخفيه.

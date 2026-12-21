@@ -12,7 +12,7 @@ import en from '../../../i18n/locales/en/findWorkspace.json'
 
 const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
 const stripImports = (s: string) => s.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
-const humanCheck = { human_check: { site_key: 'site-key-fixture', script_url: 'https://widget.example.test/api.js' } }
+const humanCheck = { site_key: 'site-key-fixture', script_url: 'https://widget.example.test/api.js' }
 const filename = resolve(import.meta.dirname, '../find-workspace.vue')
 const page = readFileSync(filename, 'utf8')
 
@@ -50,12 +50,30 @@ describe('find-workspace page', () => {
     expect(fetch).not.toHaveBeenCalled()
     state.humanToken.value = 'tok'
     expect(state.checkReady.value).toBe(true)
-    state.config.value = {}
+    state.config.value = undefined
     expect(state.checkReady.value).toBe(false)
     const early = mount(fetch, { hydrated: false })
     early.state.humanToken.value = 'tok'
     await early.state.submit()
     expect(fetch).not.toHaveBeenCalled()
+  })
+  it('reads the flat widget settings from its own route, and fails closed with the unavailable sentence when there are none', async () => {
+    const ok = vi.fn().mockResolvedValue(humanCheck)
+    const loaded = mount(ok)
+    loaded.state.config.value = undefined
+    await loaded.state.loadHumanCheck()
+    expect(ok).toHaveBeenCalledWith('/api/commercial/public/human-check', { method: 'POST', body: {} })
+    expect(loaded.state.config.value).toEqual(humanCheck)
+    expect(loaded.state.errorKey.value).toBeUndefined()
+    const none = vi.fn().mockRejectedValue({ statusCode: 503, data: { code: 'unavailable' } })
+    const closed = mount(none)
+    closed.state.config.value = undefined
+    await closed.state.loadHumanCheck()
+    expect(closed.state.errorKey.value).toBe('findWorkspace.errors.unavailable')
+    expect(closed.state.humanCheck.value).toBeUndefined()
+    expect(closed.state.checkReady.value).toBe(false)
+    await closed.state.submit()
+    expect(none).toHaveBeenCalledTimes(1)
   })
   it('sends the trimmed address with the token, shows the same sentence, then spends the token and resets the widget', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true })
@@ -103,7 +121,7 @@ describe('find-workspace page', () => {
     expect(state.humanCheckFailed.value).toBe(false)
     state.config.value = undefined
     await state.retryHumanCheck()
-    expect(fetch).toHaveBeenCalledWith('/api/commercial/signup/terms', { method: 'POST', body: {} })
+    expect(fetch).toHaveBeenCalledWith('/api/commercial/public/human-check', { method: 'POST', body: {} })
   })
   it.each([
     ['human_check_failed', 'findWorkspace.errors.humanCheckFailed'],

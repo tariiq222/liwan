@@ -7,7 +7,6 @@ claim validation. Interrupted attempts can only be independently observed.
 """
 from __future__ import annotations
 from contextlib import suppress
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -20,6 +19,7 @@ import sys
 import threading
 
 from deploy.backup.tenant_restore import AI_TENANT_SCHEMA
+from deploy.backup.errors import NamedRefusalError
 from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE
 from deploy.release.tenant_template import AI_SETUP_TIMEOUT_SECONDS, BUILD_CONTAINER_SUFFIX, PASSWORD_CHECK_TIMEOUT_SECONDS, TenantTemplates, classification, identity_script, require_identity
 
@@ -224,7 +224,8 @@ print(json.dumps({'passwordStepVerified': verified}))
 
 
 def emit(value):
-    print(json.dumps(value, separators=(',', ':')), flush=True)
+    # One write for the whole line: a progress line may come from a second thread.
+    print(json.dumps(value, separators=(',', ':')) + '\n', end='', flush=True)
 
 
 def permit(stage):
@@ -487,25 +488,19 @@ class Runner:
         credentials_script = 'import os\nos.environ["LIWAN_ADMIN_PASSWORD"] = ' + repr(secret) + '\n' + build_credentials_script(self.database)
         parse_credentials(self.shell(credentials_script, 'password', mutate=True), self.database)
         output = self.shell(self.admin_script(secret, snapshot=False), 'admin', mutate=True)
-        admin_user_id = self.parse_admin(output)
+        self.parse_admin(output)
         permit('complete')
         reserve(self.root / 'reservations' / (self.database + '.complete'), {'digest': self.request['payloadDigest'], 'attemptId': self.request['attemptId']})
-        # The control plane starts the trial for the administrator this tenant was born with.
-        emit({'result': {'applied': True, 'admin_user_id': admin_user_id}})
+        emit({'result': {'applied': True}})
 
     def admin_script(self, secret, *, snapshot):
         values = {'database': self.database, 'name': self.request['admin']['name'], 'login': self.request['admin']['login'],
                   'companyName': self.request['companyName'], 'host': self.request['host'],
-                  'controlTenantId': self.request['controlTenantId'], 'markerParameter': TENANT_MARKER_PARAMETER,
-                  'mobile': self.request['admin'].get('mobile')}
-        if not snapshot:
-            # The sign-up verified this number by SMS; provisioning stamps that verification with the time it runs.
-            values['mobileVerifiedAt'] = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+                  'controlTenantId': self.request['controlTenantId'], 'markerParameter': TENANT_MARKER_PARAMETER}
         prefix = 'import json\nvalues = json.loads(' + repr(json.dumps(values)) + ')\nsecret = ' + repr(secret) + '\nsnapshot = ' + repr(snapshot) + '\n'
         return prefix + '''
 result = {'verified': False}
 try:
-    from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
     from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
     if snapshot:
         env.cr.rollback()
@@ -541,16 +536,6 @@ try:
         # Re-derive permission groups from retained customer assignments;
         # the existing service preserves unrelated explicit groups.
         admin._liwan_sync_capability_groups()
-        # The number the sign-up verified by SMS spares the administrator the first-login mobile gate. A taken or
-        # malformed number writes nothing and never fails provisioning: the gate simply stays.
-        if values['mobile']:
-            access = env['liwan.access.service']
-            try:
-                with access._liwan_mobile_guard():
-                    admin._liwan_access_write({'liwan_mobile': access._liwan_normalize_mobile(values['mobile']),
-                                               'liwan_mobile_verified_at': values['mobileVerifiedAt']}, 'access.users.update')
-            except LiwanAccessRule:
-                pass
         env.flush_all()
     service = env['liwan.entitlement.service']
     assert not admin.share and not admin.has_group('liwan_core.group_vendor_support')
@@ -591,7 +576,6 @@ print('LIWAN_SHARED_ADMIN:' + json.dumps(result))
         value = json.loads(rows[0])
         if set(value) != {'verified', 'uid'} or value['verified'] is not True or type(value['uid']) is not int or value['uid'] <= 1:
             raise EffectError('admin_unverified')
-        return value['uid']
 
     def observe(self):
         if (self.root / 'runtime-gate').exists():
@@ -640,12 +624,16 @@ REPORTABLE_CODES = frozenset(ERROR_CODES) | {
 
 WRITER_REFUSALS = frozenset({'runtime_writer_present', 'runtime_writer_after_effect'})
 # What a restore stage writes to its stderr when it refuses on purpose; the only stderr text that reaches a result.
-STREAM_REFUSALS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable')
+STREAM_REFUSALS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable', 'archive_limit', 'storage_insufficient')
 # Refusals raised before any effect; non-secret and distinct for the operator.
 PRE_EFFECT_REFUSALS = frozenset({'inventory_role_fenced'})
 # A capture or restore that has no usable backup keyring or key: the artifact is encrypted, so without the key nothing
 # is written or read. The operator must tell it apart from an unverified effect.
 BACKUP_REFUSALS = frozenset({'backup_key_unavailable'})
+# A stream larger than the workspace it came from, a disk without room for it, a stream that stopped moving, and a backup
+# written by an earlier release: the operator must see which one refused.
+LIMIT_REFUSALS = frozenset({'artifact_limit', 'archive_limit', 'storage_insufficient', 'artifact_stalled', 'backup_format_retired',
+                  'object_storage_unsupported', 'stage_ceiling'})
 
 
 def classify_error(error):
@@ -657,7 +645,10 @@ def classify_error(error):
         return error.code
     # Writer refusals are non-secret and the control plane tells them apart: only the
     # pre-gate one (nothing ran) may be retried.
-    if isinstance(error, EffectError) and str(error) in WRITER_REFUSALS | PRE_EFFECT_REFUSALS | BACKUP_REFUSALS | set(STREAM_REFUSALS):
+    # A refusal of the backup package by its own name, raised outside a stage that turns it into an EffectError (the job's ceiling).
+    if isinstance(error, NamedRefusalError) and error.CODE in LIMIT_REFUSALS:
+        return error.CODE
+    if isinstance(error, EffectError) and str(error) in WRITER_REFUSALS | PRE_EFFECT_REFUSALS | BACKUP_REFUSALS | LIMIT_REFUSALS | set(STREAM_REFUSALS):
         return str(error)
     return 'shared_effect_unverified'
 

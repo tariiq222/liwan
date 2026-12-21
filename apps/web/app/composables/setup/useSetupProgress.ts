@@ -2,7 +2,7 @@ import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { SetupProgressSchema, type SetupProgressChange } from '@liwan/contracts'
 
-/** The wizard's progress route; the trial readiness rule reads it too (`useTrialReadyDestination`). */
+/** The wizard's progress route. */
 export const SETUP_PROGRESS_ROUTE = '/api/v1/setup/progress'
 /** The wizard belongs to the working company; each company keeps its own cache entry. */
 export const setupProgressKey = (companyId: number | undefined) => ['setup', 'progress', { companyId }] as const

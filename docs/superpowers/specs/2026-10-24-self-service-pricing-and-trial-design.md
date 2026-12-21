@@ -1,5 +1,7 @@
 # Self-service pricing, complete-application sales, and trial — design
 
+> **Status note 2026-12-21:** On 2026-12-21 the owner replaced the self-service rule with "the LiwanOS team serves the customer" (see [AGENTS.md](../../../AGENTS.md) and [PRODUCT.md](../../../apps/web/PRODUCT.md)). The success criterion in this document ("without a salesperson") no longer applies. The body below remains as the 2026-10-24 pricing design record.
+
 Date: 2026-10-24. Status: draft for owner approval. Owner decisions taken in session on
 2026-10-24 are recorded in §2. This document supersedes the pricing model implied by the
 seeded `plan_revisions` rows (three fixed plans with internal caps) but does not by itself

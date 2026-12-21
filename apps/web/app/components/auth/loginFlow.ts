@@ -28,7 +28,7 @@ const TRANSPORT_ERROR_KEYS: Record<string, string> = {
   tenant_upstream_unavailable: 'auth.serviceUnavailable',
 }
 
-/** The large, centred field a one-time code is typed or pasted into (the sign-in and signup code inputs). */
+/** The large, centred field a one-time code is typed or pasted into (the sign-in code inputs). */
 export const CODE_INPUT_UI = { base: 'text-center text-2xl font-semibold tracking-[0.4em] tabular-nums' } as const
 
 /** The key of a refusal: the code's own sentence, else the caller's fallback (the generic sign-in failure by default). */

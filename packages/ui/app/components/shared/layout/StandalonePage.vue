@@ -7,10 +7,9 @@
 // needs more than a title (a logo and a sentence); the slot's owner then draws the `<h1>`.
 // `width` sets the on-screen width of a `print` page: `detail` for a document of its own
 // (68rem, centred), `list` inside a frame whose tabs and band span the page (the project charter).
-// `variant="split"` is the public auth and signup page (DESIGN.md §1): the ink brand half (Sadu pattern at low opacity, the
-// inverted wordmark, `headline` and `lead`, the `brand-extra` slot and a footer) beside a white form half with a
-// comfortable-width column, a top bar (`topbar-start`, `topbar-end`), an optional `steps` indicator at position `step`
-// (labelled by `stepLabel`), the form `title` and `subtitle`. It is one column on narrow screens, where only the
+// `variant="split"` is the public auth page (DESIGN.md §1): the ink brand half (Sadu pattern at low opacity, the
+// inverted wordmark, `headline` and `lead` and a footer) beside a white form half with a
+// comfortable-width column, a top bar (`topbar-start`, `topbar-end`), the form `title` and `subtitle`. It is one column on narrow screens, where only the
 // headline stays on the brand half. The page's `<h1>` is focusable through the exposed `focusHeading()`.
 const props = withDefaults(defineProps<{
   variant?: 'card' | 'print' | 'split'
@@ -18,9 +17,6 @@ const props = withDefaults(defineProps<{
   subtitle?: string
   headline?: string
   lead?: string
-  step?: number
-  steps?: number
-  stepLabel?: string
   width?: 'detail' | 'list'
 }>(), {
   variant: 'card',
@@ -39,7 +35,6 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
       <div class="relative my-auto grid gap-4">
         <p v-if="props.headline" class="font-display text-2xl font-bold leading-snug lg:text-4xl">{{ props.headline }}</p>
         <p v-if="props.lead" class="max-w-md text-base text-white/80 lg:text-lg">{{ props.lead }}</p>
-        <div v-if="$slots['brand-extra']" class="mt-4 hidden lg:block"><slot name="brand-extra" /></div>
       </div>
       <p class="relative hidden justify-between gap-2 text-sm text-white/60 lg:flex">
         <span>{{ t('auth.dataInKingdom') }}</span>
@@ -52,12 +47,6 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
         <div><slot name="topbar-end" /></div>
       </div>
       <div class="mx-auto my-auto grid w-full max-w-[420px] gap-6 py-8">
-        <div
-          v-if="props.steps && props.step" role="progressbar" :aria-label="props.stepLabel" :aria-valuenow="props.step" aria-valuemin="1"
-          :aria-valuemax="props.steps" class="flex gap-2"
-        >
-          <span v-for="index in props.steps" :key="index" class="h-1 flex-1 rounded-full" :class="index <= props.step ? 'bg-primary' : 'bg-accented'" />
-        </div>
         <header class="grid gap-2">
           <h1 ref="heading" tabindex="-1" class="font-display text-3xl font-bold text-highlighted outline-none">{{ props.title }}</h1>
           <p v-if="props.subtitle" class="text-base text-muted">{{ props.subtitle }}</p>

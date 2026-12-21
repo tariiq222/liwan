@@ -1,4 +1,4 @@
-> **سياق تاريخي للمنتج والتنفيذ.** قرارات الشكل القديمة هنا ليست تعليمات واجهة؛ اتبع [DESIGN.md](../../../DESIGN.md). افتراض «لا SaaS متعدد العملاء/نشر مستقل لكل عميل» في هذا الملف **ليس سياسة الاستضافة الحالية**: الهدف المعتمد SaaS ذاتي الخدمة بخدمات مشتركة مع قاعدة وملفات منفصلة لكل عميل، وحكومة غير SaaS؛ انظر [العقد الأحدث](liwan-shared-saas-and-sovereign-deployment.md). هذا التنبيه لا يعني اكتمال التنفيذ. تبقى قيود الأمن والبيانات التي لم تُنسخ سارية.
+> **سياق تاريخي للمنتج والتنفيذ.** قرارات الشكل القديمة هنا ليست تعليمات واجهة؛ اتبع [DESIGN.md](../../../DESIGN.md). افتراض «لا SaaS متعدد العملاء/نشر مستقل لكل عميل» في هذا الملف **ليس سياسة الاستضافة الحالية**: الهدف المعتمد SaaS بخدمات مشتركة مع قاعدة وملفات منفصلة لكل عميل، وحكومة غير SaaS؛ انظر [العقد الأحدث](liwan-shared-saas-and-sovereign-deployment.md). هذا التنبيه لا يعني اكتمال التنفيذ. تبقى قيود الأمن والبيانات التي لم تُنسخ سارية.
 
 # liwan — Platform Design Spec
 
@@ -24,7 +24,7 @@ not the scope.
 
 | Question | Decision |
 |---|---|
-| Business model (historical; superseded) | Earlier plan: annual license and implementation, no multi-tenant SaaS. **Not the current product direction**; see [shared self-service SaaS contract](liwan-shared-saas-and-sovereign-deployment.md). |
+| Business model (historical; superseded) | Earlier plan: annual license and implementation, no multi-tenant SaaS. **Not the current product direction**; see [shared SaaS contract](liwan-shared-saas-and-sovereign-deployment.md). |
 | Delivery (historical; superseded as primary SaaS) | Earlier plan: independent Nuxt/Odoo/PostgreSQL/files deployment per customer. Current templates still resemble this, but primary SaaS targets shared application services and separate DB/filestore per tenant; dedicated/customer-hosted remain separate lanes. |
 | Engine | Odoo 19 CE pinned to `origin/19.0`, fixes pulled on our schedule. Zero modifications inside `odoo/` or `addons/`. Everything in our addons. Major migration every ~3 years via OpenUpgrade. |
 | Frontend | Nuxt 4 + Vue 3 + TypeScript + Tailwind v4 + shadcn-vue. PWA. Arabic-first RTL, English secondary. |

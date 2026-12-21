@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import s3_client
-from deploy.backup import artifact, snapshot
+from deploy.backup import artifact, snapshot, watch
 from deploy.backup.errors import PurgeIncompleteError, require
 from deploy.backup.manifest import (
     KIND_HOURLY,
@@ -150,7 +150,7 @@ def capture(
     work_root: Path,
     keyring: Keyring,
     now: datetime | None = None,
-    runner: Callable[..., object] = subprocess.run,
+    runner: Callable[..., object] = watch.run,
 ) -> BackupManifest:
     """Capture, encrypt and upload one artifact; the manifest is uploaded last.
 
@@ -176,23 +176,29 @@ def capture(
         plain_tar = Path(private) / artifact.ARTIFACT_NAME
         snapshot_payload = snapshot.snapshot(source, staging, runner=runner)
         plaintext_sha256 = artifact.archive_snapshot(staging, plain_tar)
+        plaintext_bytes = plain_tar.stat().st_size
+        # Each stage is removed once the next one holds it, so a capture never keeps more than two copies.
+        shutil.rmtree(staging)
 
         ciphertext = Path(private) / artifact.ARTIFACT_CIPHERTEXT_NAME
         ciphertext_sha256 = artifact.encrypt_file(
             plain_tar, ciphertext, key_file=key_file, runner=runner,
         )
+        plain_tar.unlink()
         manifest = BackupManifest(
             tenant=tenant,
             kind=kind,
             captured_at=captured_at,
             plaintext_sha256=plaintext_sha256,
             ciphertext_sha256=ciphertext_sha256,
-            plaintext_bytes=plain_tar.stat().st_size,
+            plaintext_bytes=plaintext_bytes,
             ciphertext_bytes=ciphertext.stat().st_size,
             database_sha256=snapshot_payload['database_sha256'],
             contents_sha256=snapshot_payload['contents_sha256'],
             contents_object_count=snapshot_payload['contents_object_count'],
             contents_object_bytes=snapshot_payload['contents_object_bytes'],
+            attachment_count=snapshot_payload['attachment_count'],
+            database_bytes=snapshot_payload['database_bytes'],
             key_id=keyring.current_id,
         )
         manifest_bytes = manifest.to_json(keyring).encode('utf-8')

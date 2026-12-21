@@ -14,20 +14,14 @@ from pathlib import Path
 
 import yaml
 
+from tools.test_ci_workflow import workflow_jobs, workflow_run, workflow_runs
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_release_manifest():
     """deploy/ci/lib/release_manifest.py, the writer and the one reader of the release document."""
     spec = importlib.util.spec_from_file_location('release_manifest', ROOT / 'deploy/ci/lib/release_manifest.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def load_ci_gate():
-    """deploy/ci/lib/ci_gate.py, the decision `publish.sh check` runs on the ci run of a tagged commit."""
-    spec = importlib.util.spec_from_file_location('ci_gate', ROOT / 'deploy/ci/lib/ci_gate.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -846,7 +840,7 @@ class TestVendorAdminStage(unittest.TestCase):
     def test_every_script_is_executable_bash_and_run_by_the_workflow(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         scripts = sorted(path for path in (ROOT / 'deploy/ci').glob('*.sh') if path.name != 'publish.sh')
-        self.assertEqual(len(scripts), 15)  # the thirteen stages, main-alert and the full-dispatch contract-fixtures job
+        self.assertEqual(len(scripts), 15)  # the thirteen stages, main-alert and the full CI contract-fixtures job
         for script in scripts:
             with self.subTest(script=script.name):
                 self.assertTrue(os.access(script, os.X_OK))
@@ -1132,8 +1126,10 @@ exec /usr/bin/uname "$@"
 echo "curl $*" >> "$STUB_LOG"
 for arg in "$@"; do url="$arg"; done
 case "$url" in
-  */actions/workflows/ci.yml/runs*) cat "$STUB_CI_RUNS" ;;
-  */actions/runs/*/jobs*) cat "$STUB_CI_JOBS" ;;
+  */actions/workflows/ci.yml/runs*)
+    if [ -f "$STUB_CI_REFRESHED" ] && [ -n "${STUB_CI_NEXT_RUNS:-}" ]; then cat "$STUB_CI_NEXT_RUNS"
+    else touch "$STUB_CI_REFRESHED"; cat "$STUB_CI_RUNS"; fi ;;
+  */actions/runs/*/attempts/*/jobs*|*/actions/runs/*/jobs*) cat "$STUB_CI_JOBS" ;;
   *) name="${url##*/}"
      mode="${STUB_VISIBILITY:-private}"
      [ "$name" = "${STUB_ONLY_PACKAGE:-$name}" ] || mode=private
@@ -1155,16 +1151,28 @@ esac
         for name, body in (('docker', cls.docker_stub), ('curl', cls.curl_stub), ('uname', cls.uname_stub)):
             (cls.bin / name).write_text(body)
             (cls.bin / name).chmod(0o755)
-        server = root / 'gh/o/r.git'
+        checkout = root / 'checkout'
+        tracked = subprocess.check_output(
+            ['git', 'ls-files', '-z', '--', '.github/workflows/ci.yml', 'deploy/ci', 'deploy/odoo/ODOO_COMMIT',
+             'deploy/image_pins.py', 'deploy/production-images.json', 'deploy/release', 'odoo-addons', 'tools'], cwd=ROOT)
+        for entry in os.fsdecode(tracked).split('\0')[:-1]:
+            target = checkout / entry
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / entry, target)
         env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
-        subprocess.run(['git', 'init', '--bare', '--quiet', str(server)], check=True)
-        git = lambda *args, **kw: subprocess.run(['git', '-C', str(server), *args], check=True, capture_output=True, text=True, env=env, **kw).stdout.strip()  # noqa: E731
-        tree = git('hash-object', '-t', 'tree', '-w', '--stdin', input='')
-        cls.main_sha = git('commit-tree', tree, '-m', 'main')
-        cls.other_sha = git('commit-tree', tree, '-m', 'not in main')
-        git('update-ref', 'refs/heads/main', cls.main_sha)
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(checkout), *args], text=True, env=env).strip()
+
+        git('init', '--quiet', '-b', 'main')
+        commit = ('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet')
+        git(*commit, '--allow-empty', '-m', 'previous')
+        cls.previous_sha = git('rev-parse', 'HEAD')
+        git('add', '--force', '--all')
+        git(*commit, '-m', 'main')
+        cls.main_sha = git('rev-parse', 'HEAD')
+        cls.other_sha = git('commit-tree', 'HEAD^{tree}', '-m', 'not in main')
         git('update-ref', 'refs/remotes/origin/main', cls.main_sha)
-        cls.server = server
+        cls.checkout = checkout
         cls.builds = [line.split('\t') for line in subprocess.run(
             [sys.executable, '-B', 'deploy/image_pins.py', '--print-builds'], capture_output=True, text=True, check=True,
             cwd=ROOT).stdout.splitlines() if not line.startswith('-')]
@@ -1192,21 +1200,14 @@ esac
 
     def ci_run(self, **changes):
         """The push run of main for the tagged commit, green unless a test changes it."""
-        return {'id': 4242, 'html_url': 'https://github.com/o/r/actions/runs/4242', 'head_sha': self.main_sha,
-                'event': 'push', 'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
-                'created_at': '2026-12-01T00:00:00Z', **changes}
+        return workflow_run(self.main_sha, **changes)
 
-    def ci_runs(self, *runs):
-        return {'total_count': len(runs), 'workflow_runs': list(runs)}
+    def ci_jobs(self, run=None, omit=(), **conclusions):
+        jobs = workflow_jobs(self.ci_run() if run is None else run, omit=omit, **conclusions)
+        return {'total_count': len(jobs), 'jobs': jobs}
 
-    def ci_jobs(self, omit=(), **conclusions):
-        """One job per stage group plus the aggregate, green unless a test names a conclusion."""
-        module = load_ci_gate()
-        names = [name for name in (*module.STAGES, module.AGGREGATE) if name not in omit]
-        return {'total_count': len(names),
-                'jobs': [{'name': name, 'conclusion': conclusions.get(name, 'success')} for name in names]}
-
-    def run_publish(self, command, ref, anchor='missing', docs=None, sha=None, ci_runs=None, ci_jobs=None, **env):
+    def run_publish(self, command, ref='', anchor='missing', docs=None, sha=None, ci_runs=None, ci_jobs=None,
+                    next_runs=None, **env):
         for path in (self.out, ):
             for old in path.glob('*'):
                 old.unlink()
@@ -1214,17 +1215,25 @@ esac
         (self.root / 'github_output').write_text('')
         shutil.rmtree(self.root / 'local', ignore_errors=True)
         (self.root / 'local').mkdir()
-        (self.root / 'ci').mkdir(exist_ok=True)
-        (self.root / 'ci/runs.json').write_text(json.dumps(ci_runs if ci_runs is not None else self.ci_runs(self.ci_run())))
-        (self.root / 'ci/jobs.json').write_text(json.dumps(ci_jobs if ci_jobs is not None else self.ci_jobs()))
+        ci = self.root / 'ci'
+        ci.mkdir(exist_ok=True)
+        (ci / 'refreshed').unlink(missing_ok=True)
+        (ci / 'runs.json').write_text(json.dumps(ci_runs if ci_runs is not None else workflow_runs(self.ci_run())))
+        (ci / 'jobs.json').write_text(json.dumps(ci_jobs if ci_jobs is not None else self.ci_jobs()))
+        if next_runs is not None:
+            (ci / 'next-runs.json').write_text(json.dumps(next_runs))
+            env['STUB_CI_NEXT_RUNS'] = str(ci / 'next-runs.json')
+        args = [sha or self.main_sha] if command == 'verify-ci' else []
         completed = subprocess.run(
-            ['bash', str(ROOT / 'deploy/ci/publish.sh'), command], capture_output=True, text=True, check=False, cwd=ROOT,
-            env={'PATH': f'{self.bin}:{os.environ["PATH"]}', 'HOME': str(self.root), 'GIT_DIR': str(self.server),
+            ['bash', str(self.checkout / 'deploy/ci/publish.sh'), command, *args], capture_output=True, text=True,
+            check=False, cwd=self.checkout,
+            env={'PATH': f'{self.bin}:{os.environ["PATH"]}', 'HOME': str(self.root),
                  'GITHUB_REF': ref, 'GITHUB_SHA': sha or self.main_sha, 'GITHUB_OUTPUT': str(self.root / 'github_output'),
-                 'GITHUB_TOKEN': 'token-value', 'GITHUB_ACTOR': 'actor', 'GITHUB_REPOSITORY': 'o/r',
+                 'GITHUB_TOKEN': 'token-value', 'GITHUB_ACTOR': 'actor', 'GITHUB_REPOSITORY': 'tariiq222/liwan',
                  'GITHUB_SERVER_URL': f'file://{self.root}/gh', 'GITHUB_RUN_ID': '7', 'STUB_LOG': str(self.log),
                  'STUB_ANCHOR': anchor, 'STUB_LOCAL': str(self.root / 'local'), 'STUB_DOCDIR': str(docs or self.root), 'STUB_OUT': str(self.out),
-                 'STUB_CI_RUNS': str(self.root / 'ci/runs.json'), 'STUB_CI_JOBS': str(self.root / 'ci/jobs.json'), **env})
+                 'STUB_CI_RUNS': str(ci / 'runs.json'), 'STUB_CI_JOBS': str(ci / 'jobs.json'),
+                 'STUB_CI_REFRESHED': str(ci / 'refreshed'), **env})
         self.assertNotIn('token-value', completed.stdout + completed.stderr + self.log.read_text())
         return completed
 
@@ -1319,7 +1328,7 @@ esac
         self.assertEqual(self.outputs(), {})
 
     def test_a_tag_on_a_commit_whose_ci_run_is_red_is_refused(self):
-        process = self.run_publish('check', self.tag, ci_runs=self.ci_runs(self.ci_run(conclusion='failure')))
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(self.ci_run(conclusion='failure')))
         self.assertEqual(process.returncode, 1)
         self.assertIn('ci run 4242', process.stderr)
         self.assertIn('concluded failure', process.stderr)
@@ -1327,35 +1336,35 @@ esac
         self.assertFalse([call for call in self.calls() if call.startswith('docker buildx build')])
 
     def test_a_tag_on_a_commit_with_only_a_cancelled_ci_run_is_refused(self):
-        process = self.run_publish('check', self.tag, ci_runs=self.ci_runs(self.ci_run(conclusion='cancelled')))
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(self.ci_run(conclusion='cancelled')))
         self.assertEqual(process.returncode, 1)
         self.assertIn('concluded cancelled', process.stderr)
         self.assertEqual(self.outputs(), {})
 
     def test_a_tag_on_a_commit_without_a_completed_ci_run_on_main_is_refused(self):
-        for name, runs in (('in progress', self.ci_runs(self.ci_run(status='in_progress', conclusion=None))),
-                           ('other branch', self.ci_runs(self.ci_run(head_branch='feature'))),
-                           ('other event', self.ci_runs(self.ci_run(event='workflow_dispatch'))),
-                           ('no run', self.ci_runs())):
+        for name, runs in (('in progress', workflow_runs(self.ci_run(status='in_progress', conclusion=None))),
+                           ('other branch', workflow_runs(self.ci_run(head_branch='feature'))),
+                           ('other event', workflow_runs(self.ci_run(event='workflow_dispatch'))),
+                           ('no run', workflow_runs())):
             with self.subTest(run=name):
                 process = self.run_publish('check', self.tag, ci_runs=runs)
                 self.assertEqual(process.returncode, 1)
-                self.assertIn('no completed push run of main', process.stderr)
+                self.assertIn('wait for it to finish' if name == 'in progress' else 'no push run of main', process.stderr)
                 self.assertEqual(self.outputs(), {})
 
     def test_a_green_run_of_another_commit_refuses_the_tag(self):
-        process = self.run_publish('check', self.tag, ci_runs=self.ci_runs(self.ci_run(head_sha=self.other_sha)))
+        process = self.run_publish('check', self.tag, ci_runs=workflow_runs(self.ci_run(head_sha=self.other_sha)))
         self.assertEqual(process.returncode, 1)
-        self.assertIn(f'no completed push run of main for {self.main_sha}', process.stderr)
+        self.assertIn(f'no push run of main for {self.main_sha}', process.stderr)
         self.assertEqual(self.outputs(), {})
 
     def test_a_stage_job_that_is_not_green_refuses_the_tag_and_is_named(self):
         for conclusion in ('failure', 'cancelled', 'skipped'):
             with self.subTest(conclusion=conclusion):
-                process = self.run_publish('check', self.tag, ci_jobs=self.ci_jobs(odoo=conclusion))
+                process = self.run_publish('check', self.tag, ci_jobs=self.ci_jobs(**{'odoo (shard 1)': conclusion}))
                 self.assertEqual(process.returncode, 1)
                 self.assertIn('ci run 4242', process.stderr)
-                self.assertIn(f'stage odoo is not green: odoo concluded {conclusion}', process.stderr)
+                self.assertIn(f'odoo (shard 1) concluded {conclusion}', process.stderr)
                 self.assertEqual(self.outputs(), {})
 
     def test_a_run_without_ci_result_refuses_the_tag(self):
@@ -1376,6 +1385,93 @@ esac
         self.assertIn('ci run 4242', process.stdout)
         self.assertIn('is green', process.stdout)
         self.assertEqual(self.outputs(), {'state': 'build'})
+
+    def test_gate_cli_selects_and_verifies_only_complete_successful_evidence(self):
+        gate = self.checkout / 'deploy/ci/lib/ci_gate.py'
+        runs, jobs = self.root / 'gate-runs.json', self.root / 'gate-jobs.json'
+        runs.write_text(json.dumps(workflow_runs(self.ci_run())))
+        jobs.write_text(json.dumps(self.ci_jobs()))
+
+        def command(mode, *args):
+            return subprocess.run([sys.executable, '-B', str(gate), mode, '--sha', self.main_sha,
+                                   '--runs', str(runs), *args], cwd=self.checkout, capture_output=True, text=True)
+
+        selected = command('select')
+        self.assertEqual((selected.returncode, selected.stdout.strip()), (0, '4242 1'))
+        verified = command('verify', '--jobs', str(jobs))
+        self.assertEqual(verified.returncode, 0, verified.stdout)
+        self.assertIn('ci run 4242', verified.stdout)
+        self.assertIn('attempt 1 is green', verified.stdout)
+
+        runs.write_text(json.dumps(workflow_runs(self.ci_run(conclusion='failure'))))
+        refused = command('verify', '--jobs', str(jobs))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('concluded failure', refused.stdout)
+
+        runs.write_text(json.dumps(workflow_runs(self.ci_run())))
+        answer = self.ci_jobs()
+        answer['total_count'] += 1
+        jobs.write_text(json.dumps(answer))
+        refused = command('verify', '--jobs', str(jobs))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('the job list is truncated', refused.stdout)
+
+    def test_pre_tag_check_reads_actions_only_without_a_ref_or_github_sha(self):
+        process = self.run_publish('verify-ci', GITHUB_SHA='')
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn('is green', process.stdout)
+        self.assertEqual(self.outputs(), {})
+        self.assertEqual(len(self.calls()), 3)
+        self.assertTrue(all('/actions/' in call for call in self.calls()))
+        self.assertIn('/actions/runs/4242/attempts/1/jobs?', self.calls()[1])
+        self.assertNotIn('status=completed', self.calls()[0])
+
+    def test_the_same_sha_on_a_fork_cannot_supply_release_evidence(self):
+        for command, ref in (('verify-ci', ''), ('check', self.tag)):
+            with self.subTest(command=command):
+                process = self.run_publish(command, ref, GITHUB_REPOSITORY='other/liwan')
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('tariiq222/liwan', process.stderr)
+                self.assertEqual(self.outputs(), {})
+                self.assertFalse(any('/actions/' in call or call.startswith('docker') for call in self.calls()))
+
+    def test_pre_tag_check_refuses_dirty_or_mismatched_checkouts(self):
+        dirty = self.checkout / 'tools/ci_scope.py'
+        before = dirty.read_bytes()
+        try:
+            dirty.write_bytes(before + b'\n# local edit\n')
+            process = self.run_publish('verify-ci')
+            self.assertEqual(process.returncode, 1)
+            self.assertIn('clean checkout', process.stderr)
+            self.assertEqual(self.outputs(), {})
+        finally:
+            dirty.write_bytes(before)
+        run = self.ci_run(head_sha=self.previous_sha)
+        process = self.run_publish('verify-ci', sha=self.previous_sha, ci_runs=workflow_runs(run), ci_jobs=self.ci_jobs(run))
+        self.assertEqual(process.returncode, 1)
+        self.assertIn(f'check out {self.previous_sha}', process.stderr)
+
+    def test_tag_check_refuses_a_new_run_or_attempt_seen_after_reading_jobs(self):
+        for later in (self.ci_run(id=4243, status='queued', conclusion=None),
+                      self.ci_run(run_attempt=2, status='in_progress', conclusion=None),
+                      self.ci_run(run_attempt=2)):
+            with self.subTest(run_id=later['id'], attempt=later['run_attempt'], status=later['status']):
+                runs = workflow_runs(later) if later['id'] == 4242 else workflow_runs(self.ci_run(), later)
+                process = self.run_publish('check', self.tag, next_runs=runs)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('wait for it to finish' if later['status'] != 'completed' else 'does not belong to', process.stderr)
+                self.assertEqual(self.outputs(), {})
+                self.assertFalse(any(call.startswith('docker') for call in self.calls()))
+
+    def test_tag_check_refuses_a_paginated_or_malformed_attempt_job_list(self):
+        for count in (None, True, '32', 1, 100):
+            with self.subTest(count=count):
+                jobs = self.ci_jobs()
+                jobs['total_count'] = count
+                process = self.run_publish('check', self.tag, ci_jobs=jobs)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('job list', process.stderr)
+                self.assertEqual(self.outputs(), {})
 
     def tag_digest(self, image):
         """The digest the docker stub answers for the commit tag of an image."""

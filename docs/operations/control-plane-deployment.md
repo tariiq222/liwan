@@ -1,6 +1,6 @@
 # Control plane deployment
 
-The control plane is where sign-up, billing, renewals, customer notices, owner alerts and tenant suspension run. This runbook defines how it and the vendor console run in production. Files: `deploy/control-plane/compose.production.yml`, `compose.host-link.yml`, `Dockerfile`, `env.production.example`, `shared-worker.env.example`, `Caddyfile.snippet`, `liwan-shared-worker.service`, and `deploy/vendor-admin/{env.example,Caddyfile.snippet}`.
+The control plane is where customer creation, billing, renewals, customer notices, owner alerts and tenant suspension run. This runbook defines how it and the vendor console run in production. Files: `deploy/control-plane/compose.production.yml`, `compose.host-link.yml`, `Dockerfile`, `env.production.example`, `shared-worker.env.example`, `Caddyfile.snippet`, `liwan-shared-worker.service`, and `deploy/vendor-admin/{env.example,Caddyfile.snippet}`.
 
 Status (2026-12-06): the definition is written and checked statically (`python3 -B -m unittest deploy/control-plane/test_production_compose.py`, and `docker compose config` renders it). The evidence recorded on this page is that static check and one staging measurement (27 seconds on staging on 2026-12-03, under "New workspace creation"). Beyond it, two statements exist and neither is a check recorded here: the owner stated on 2026-12-05 that production serves release `19.0.1.0.16` or newer and that payroll is in live use there, and the release flow record in `docs/agents/integration-rules.md` ("From task branch to each environment") says the hosts `liwanos-staging` and `liwanos-prod` were registered in the Openship panel on 2026-11-21. Not verified for this status line: that this compose definition is what production runs, which image tag and certificate it runs with, whether an image is published, and which items under "What the owner must provide" are closed. Nothing here is deployment authorization.
 
@@ -26,10 +26,10 @@ Internet
   |-- admin.<domain>   --admin_edge-->      [vendor-console :3100] --control_api_admin--> [control-api :4187 TLS]
   |-- <CONTROL_WEBHOOK_DOMAIN> POST /v1/commercial/payment-events/moyasar ONLY
   |                    --control_api_edge--> [control-api :4187 TLS]   (everything else on this host: 404)
-[web tier (shared stack)] --control_api_web--> [control-api :4187 TLS]  (signed customer BFF, sign-up, invitations)
+[web tier (shared stack)] --control_api_web--> [control-api :4187 TLS]  (signed customer BFF, invitations, contact form, workspace lookup)
 
 [control-api] --control_data(internal)--> [control-db :5432]   (no published port)
-[control-api] --control_egress--> SMTP, Moyasar, Authentica, Turnstile, Telegram
+[control-api] --control_egress--> SMTP, Moyasar, Turnstile, Telegram
 [control-api] --control_egress gateway 172.29.40.1:4188 TLS--> [shared worker on the host] (admin password effect)
 
 Host (systemd): [shared worker] --127.0.0.1:15432 (compose.host-link.yml)--> [control-db]
@@ -81,7 +81,7 @@ On a host run by `deploy/release/release.py` (staging, production), do steps 1 a
 | `ADMIN_DEV_LOGIN_EMAIL` with `NODE_ENV=production` | refuses to start | never set it |
 | `CUSTOMER_COMMERCIAL_SERVICE_KEY` equal to `CONTROL_SERVICE_KEY` or shorter than 32 bytes | refuses to start | start-up log |
 | `INTERNAL_EFFECT_KEY` unset | every invitation acceptance answers 503 | accept a test invitation |
-| Public sign-up values (plan revision, Authentica key and template, legal URL and version, both Turnstile values, mail) incomplete | sign-up stays off; the log says "public signup configuration invalid" | `POST /api/commercial/signup/...` from the web tier |
+| Turnstile values (both) missing or invalid | the contact form and workspace lookup answer 503; the log says "human check configuration invalid" | `POST /api/commercial/public/contact` and `POST /api/invitations/find-workspace` from the web tier |
 | `LIWAN_PAYMENT_PROVIDER=simulator` in production, a missing Moyasar value, or a webhook secret under 32 bytes | the payment adapter is unavailable and payment routes fail closed; the rest of the API runs | start-up log "commercial payment adapter unavailable" |
 | Mail adapter incomplete | the scheduler keeps the jobs that need no mail; notices and invitations do not go out | start-up log "commercial mail adapter unavailable" |
 | Neither alert channel configured | alert rows complete as `skipped: no_channel_configured`; later configuration does not replay them | send a test event, see the Telegram message |
@@ -99,7 +99,7 @@ Health checks:
 - Service health: the Services section of the console overview shows every component as running, and `systemctl list-timers liwan-service-health-alert.timer` lists the host alert timer (see Service health below).
 - Console: `vendor-console` healthy; the admin host serves the sign-in page; sign in with the enrollment link.
 - Webhook: from outside, `POST` to another path of the control host answers 404; `GET` of the event path answers 404; a Moyasar test event reaches the log as an accepted or a named rejection (`signature_invalid`, `merchant_mismatch`, `mode_mismatch`).
-- Mail and alerts: no dry-run command exists. Use test recipients on a test customer, and one Telegram test event. Authentica SMS and Turnstile are exercised by one test sign-up on an authorized deployment.
+- Mail and alerts: no dry-run command exists. Use test recipients on a test customer, and one Telegram test event. Turnstile is exercised by one test contact request on an authorized deployment.
 - Backup: `deploy/control-plane/backup-control-plane.sh check` (see `control-plane-backup-restore.md`).
 
 ## Service health
@@ -252,7 +252,7 @@ Converting a host whose control database predates the roles (staging) is in plac
 
 | Component down | Tenants see | Vendor sees |
 | --- | --- | --- |
-| API | Existing workspaces keep working (R5: the product runs without the control plane). The subscription page, upgrade, payment start, public sign-up and invitation acceptance answer an error. | The console answers 503. Moyasar retries the webhook; payments are re-read once the API is back. |
+| API | Existing workspaces keep working (R5: the product runs without the control plane). The subscription page, upgrade, payment start, contact form and invitation acceptance answer an error. | The console answers 503. Moyasar retries the webhook; payments are re-read once the API is back. |
 | Shared worker | Workspaces work. Suspensions, renewals, notices and refunds are not applied and no mail or alert goes out, until it returns; then they run in order. Registry changes made by the API are not pushed to Odoo. A release does the same from its quiesce until `committed`: the permit is absent and these wait for it. | Console works; scheduler lag is visible by the missing `commercial_scheduler_tick`. |
 | Database | Same as the API, and the worker retries on transient errors. | Console 503. Restore from backup if the volume is lost (RPO one hour, RTO four hours, owner decision 2026-11-06). |
 | Console only | No effect. | No console; the API, billing and alerts continue, and Telegram and email alerts still arrive. |
@@ -272,6 +272,6 @@ These live in files outside this change's ownership and are listed with the exac
 - Domains and DNS: the admin host (`ADMIN_DOMAIN`: `admin.staging.liwanos.com`, `admin.liwan.sa`), the webhook host (`CONTROL_WEBHOOK_DOMAIN`: `hooks.staging.liwanos.com` and `hooks.liwan.sa` are suggestions until DNS exists), the outer edge routes and TLS for both (`environment-bringup.md` section D), the operator addresses for `LIWAN_ADMIN_ALLOW` (space separated, never commas), and the owner's confirmation of the vendor console exposure decision.
 - A private CA and the control API certificate (SAN `control-api`) and the effect channel certificate (SAN `control-host.internal`).
 - A container registry account, so the three images can be published and pinned by digest.
-- Secrets from the operator's store: the database password, `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` and `PAYMENT_TOKEN_KEYS` rings, `INTERNAL_EFFECT_KEY`, the Moyasar keys and webhook secret, the Authentica key and template, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
-- The public monthly plan (`LIWAN_SIGNUP_PLAN_ID`, the plan id, not a revision id; sign-up and public pricing serve its latest published, available revision), the legal pages URL and the terms version.
+- Secrets from the operator's store: the database password, `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` and `PAYMENT_TOKEN_KEYS` rings, `INTERNAL_EFFECT_KEY`, the Moyasar keys and webhook secret, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
+- The Cloudflare Turnstile site key and secret for the contact form and workspace lookup.
 - The decision to publish a loopback database port for the host-run shared worker (`compose.host-link.yml`), or to move the worker's database access another way.

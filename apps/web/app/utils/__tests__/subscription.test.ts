@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { csrfTokenFor, FREE_BASE_BADGE, hasAnnualSignupPricing, rememberTrialActivationCheck, trialActivationCheck, trialActivationReturnPath, trialReadyDestination, initialBundleSelection, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, sameQuoteEconomics, signupOfferTotals, trialDaysRemaining, type SignupOffer } from '../subscription'
+import { csrfTokenFor, FREE_BASE_BADGE, initialBundleSelection, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, sameQuoteEconomics, trialDaysRemaining } from '../subscription'
 
 const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const t = (key: string) => `t:${key}`
@@ -129,102 +129,6 @@ describe('change-page refusals', () => {
   })
 })
 
-describe('signupOfferTotals', () => {
-  const baseOffer: SignupOffer = {
-    offer_revision: '00000000-0000-4000-8000-000000000001',
-    plan_name: 'Starter',
-    trial_days: 14,
-    currency: 'SAR',
-    currency_exponent: 2,
-    base_monthly_minor: 0,
-    tax: { kind: 'none' },
-    included_users: 3,
-    included_storage_mb: 20480,
-    included_extra_branches: 1,
-    included_apps: [],
-    apps: [
-      { id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly_minor: 9900, limits: {} },
-      { id: 'inbox', name_ar: 'رسائل العملاء', name_en: 'Inbox', monthly_minor: 25000, limits: {} },
-      { id: 'projects', name_ar: 'المشاريع', name_en: 'Projects', monthly_minor: 14900, limits: { 'projects.max_projects': 25 } },
-    ],
-  }
-
-  it('sums base price and selected apps with no tax and requires selection when base and included apps are empty', () => {
-    expect(signupOfferTotals(baseOffer, ['crm', 'projects'])).toEqual({
-      subtotalMinor: 24800,
-      taxMinor: 0,
-      totalMinor: 24800,
-      requiresAppSelection: true,
-    })
-    // Ignores duplicate and unknown app ids.
-    expect(signupOfferTotals(baseOffer, ['crm', 'crm', 'unknown'])).toEqual({
-      subtotalMinor: 9900,
-      taxMinor: 0,
-      totalMinor: 9900,
-      requiresAppSelection: true,
-    })
-  })
-
-  it('adds base price and computes 15% vat_exclusive tax using half-up rounding', () => {
-    const taxed: SignupOffer = {
-      ...baseOffer,
-      base_monthly_minor: 10000,
-      tax: { kind: 'vat_exclusive', rate_bps: 1500 },
-    }
-    // 10000 + 9900 = 19900; 15% = 2985; total = 22885.
-    expect(signupOfferTotals(taxed, ['crm'])).toEqual({
-      subtotalMinor: 19900,
-      taxMinor: 2985,
-      totalMinor: 22885,
-      requiresAppSelection: false,
-    })
-    // Odd minor to verify half-up VAT rounding: 10003 * 1500 / 10000 = 1500.45 -> 1500; 10004 * 1500 / 10000 = 1500.6 -> 1501.
-    expect(signupOfferTotals({ ...taxed, base_monthly_minor: 10003 }, [])).toMatchObject({ subtotalMinor: 10003, taxMinor: 1500, totalMinor: 11503 })
-    expect(signupOfferTotals({ ...taxed, base_monthly_minor: 10004 }, [])).toMatchObject({ subtotalMinor: 10004, taxMinor: 1501, totalMinor: 11505 })
-  })
-
-  it('does not require optional app selection when apps are included or there are no optional apps', () => {
-    const withIncluded: SignupOffer = {
-      ...baseOffer,
-      included_apps: [{ id: 'projects', name_ar: 'المشاريع', name_en: 'Projects', limits: { 'projects.max_projects': null } }],
-    }
-    expect(signupOfferTotals(withIncluded, []).requiresAppSelection).toBe(false)
-    expect(signupOfferTotals({ ...baseOffer, apps: [] }, []).requiresAppSelection).toBe(false)
-  })
-
-  it('detects complete annual pricing and computes annual totals with VAT, falling back to monthly when incomplete', () => {
-    expect(hasAnnualSignupPricing(baseOffer)).toBe(false)
-    const annualOffer: SignupOffer = {
-      ...baseOffer,
-      base_monthly_minor: 10000,
-      base_annual_minor: 100000,
-      tax: { kind: 'vat_exclusive', rate_bps: 1500 },
-      apps: [
-        { id: 'crm', name_ar: 'إدارة العملاء', name_en: 'CRM', monthly_minor: 9900, annual_minor: 99000, limits: {} },
-        { id: 'inbox', name_ar: 'رسائل العملاء', name_en: 'Inbox', monthly_minor: 25000, annual_minor: 250000, limits: {} },
-      ],
-    }
-    expect(hasAnnualSignupPricing(annualOffer)).toBe(true)
-    // Annual: 100000 + 99000 = 199000; 15% VAT = 29850; total = 228850.
-    expect(signupOfferTotals(annualOffer, ['crm'], 'year')).toEqual({
-      subtotalMinor: 199000,
-      taxMinor: 29850,
-      totalMinor: 228850,
-      requiresAppSelection: false,
-    })
-    // Incomplete annual pricing (missing one app's annual_minor) reports false and falls back to monthly.
-    const partialAnnual: SignupOffer = {
-      ...annualOffer,
-      apps: [
-        annualOffer.apps[0]!,
-        { id: 'inbox', name_ar: 'رسائل العملاء', name_en: 'Inbox', monthly_minor: 25000, limits: {} },
-      ],
-    }
-    expect(hasAnnualSignupPricing(partialAnnual)).toBe(false)
-    expect(signupOfferTotals(partialAnnual, ['crm'], 'year')).toEqual(signupOfferTotals(partialAnnual, ['crm'], 'month'))
-  })
-})
-
 describe('initialBundleSelection', () => {
   const allowed = new Set(['b-inc', 'b-crm', 'b-hr', 'b-pmo'])
   const included = new Set(['b-inc'])
@@ -272,71 +176,5 @@ describe('initialBundleSelection', () => {
       includedBundleIds: included,
       requestedAddId: null,
     })).toEqual(['b-crm'])
-  })
-})
-
-describe('trialActivationCheck', () => {
-  const cookie = () => ({ value: null as string | null })
-  it('survives a reload: what one visit remembers is what the next one reads', () => {
-    const session = cookie()
-    expect(trialActivationCheck(session)).toBeNull()
-    rememberTrialActivationCheck(session, 42)
-    expect(session.value).toBe('42')
-    expect(trialActivationCheck(session)).toBe(42)
-    rememberTrialActivationCheck(session, null)
-    expect(session.value).toBeNull()
-    expect(trialActivationCheck(session)).toBeNull()
-  })
-  it('reads no identity from a missing, empty or unusable value', () => {
-    expect(trialActivationCheck(null)).toBeNull()
-    for (const raw of ['', '0', '-1', 'not-a-number']) {
-      expect(trialActivationCheck({ value: raw })).toBeNull()
-    }
-  })
-})
-
-describe('trialActivationReturnPath', () => {
-  it('keeps a page of this workspace with its query and hash', () => {
-    for (const next of ['/crm', '/crm?view=board', '/projects/7/tasks/9#comments', '/customers/%D8%B9', '/subscription/activate-later', '/crm/./x'])
-      expect(trialActivationReturnPath(next)).toBe(next)
-  })
-  it('refuses another origin however its separator is written', () => {
-    for (const next of ['//h', '/\\h', '/%2F%2Fh', '/%2f/h', '/%5Ch', '/%5ch', '/crm/%5C%5Ch', 'https://h', 'javascript:alert(1)', 'crm', '', '/%E0%A4%A', '/crm\nx'])
-      expect(trialActivationReturnPath(next), next).toBe('/')
-  })
-  it('never returns to the activation page itself', () => {
-    for (const next of ['/subscription/activate', '/subscription/activate/', '/Subscription/Activate?next=/crm', '/subscription/%61ctivate',
-      '/subscription/./activate', '/subscription/x/../activate', '/./subscription/activate', '/subscription/%2E/activate', '/crm/../subscription/activate?next=/crm'])
-      expect(trialActivationReturnPath(next), next).toBe('/')
-  })
-  it('reads no path from a missing or non-text value', () => {
-    for (const next of [undefined, null, 7, {}]) expect(trialActivationReturnPath(next)).toBe('/')
-    // A repeated query parameter: the first entry is the one judged.
-    expect(trialActivationReturnPath(['/crm', '//h'])).toBe('/crm')
-  })
-})
-
-describe('trialReadyDestination', () => {
-  /** A founder: the root company, may open home, setup, and the CRM, not finance or the inbox. */
-  const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
-  const pages = ['/', '/setup', '/crm', '/finance', '/inbox']
-  const reads = {
-    routeExists: (path: string) => pages.includes(path.split(/[?#]/, 1)[0] ?? ''),
-  }
-  it('follows a deep link the founder chose', async () => {
-    expect(await trialReadyDestination(founder, '/crm?view=board', reads)).toBe('/crm?view=board')
-  })
-  it('lands directly on home `/` for home entry', async () => {
-    expect(await trialReadyDestination(founder, '/', reads)).toBe('/')
-    expect(await trialReadyDestination(founder, undefined, reads)).toBe('/')
-  })
-  it('falls back to home `/` for a stale bookmark or forbidden deep link when home is reachable', async () => {
-    expect(await trialReadyDestination(founder, '/old-module/7', reads)).toBe('/')
-    expect(await trialReadyDestination(founder, '/finance', reads)).toBe('/')
-  })
-  it('keeps home entry queries and falls back safely for untrusted next targets', async () => {
-    expect(await trialReadyDestination(founder, '/?welcome=1', reads)).toBe('/?welcome=1')
-    for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, reads), String(next)).toBe('/')
-    expect(await trialReadyDestination({ capabilities: [] }, '/crm', reads)).toBe('/')
   })
 })

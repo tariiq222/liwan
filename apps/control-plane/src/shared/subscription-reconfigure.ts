@@ -9,6 +9,7 @@ import { pushTrialEndIfStale } from '../commercial/trial-checkout.js'
 import { deliveredEntitlement, observeTenantNext, pushAiIfStale } from '../commercial/ai-ledger.js'
 import { PRE_WRITE_REFUSALS, recoverableTrialPredecessors } from './commercial-recovery.js'
 import { findBlockingJob, lockTenantJobs } from './job-store.js'
+import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
 
 export type SubscriptionRunner = (input: {job:SharedReconfigureJob;action:'observe'|'reconfigure';attemptId:string;fence:number;assertOwned:()=>Promise<void>}) => Promise<unknown>
@@ -229,11 +230,13 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
           WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp() RETURNING id`,
         [id,claim.attemptId,claim.fence,{stage:terminal,operation_id:claim.job.authority.operation_id,error_code:code},terminal,effectReturned || !PRE_WRITE_REFUSALS.includes(code)])
         if(!refused.rowCount)throw Error('shared_lease_lost')
+        if(!claim.job.authority.ai_push)await auditQuarantine(client,id,'reconfigure',quarantineCode(error))
         if(!claim.job.restore && !claim.job.authority.ai_push)await failFulfillmentOn(client,{order_id:claim.job.authority.order_id,code})
         if(!claim.job.restore && code==='tenant_upgrade_required'){
           await client.query('UPDATE tenants SET commercial_expiry_supported=false WHERE id=$1',[claim.job.controlTenantId])
         }
       })
+      if(!claim.job.authority.ai_push)logQuarantine(id,quarantineCode(error))
     }
     throw error
   }

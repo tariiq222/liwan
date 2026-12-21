@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// The Cloudflare Turnstile check of the public sign-up page. The control plane decides whether a token is good; this
+// The Cloudflare Turnstile check of the public "find my workspace" page. The control plane decides whether a token is good; this
 // component only shows the widget, hands the page a fresh token and forgets it when it expires, fails or is reset.
-// The script URL comes from the control plane's sign-up config, so a build that never gets that config loads nothing.
+// The script URL comes from the control plane's human-check settings, so a build that never gets that config loads nothing.
 type TurnstileApi = {
   render: (container: HTMLElement, options: Record<string, unknown>) => string
   reset: (widgetId: string) => void

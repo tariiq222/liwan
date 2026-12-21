@@ -121,7 +121,7 @@ class Connection:
         self.buffer = b''
         self.thread = threading.Thread(target=lambda: self.result.append(gate.run(
             self.in_r, self.out_w, env, stop=self.stop, effects=case.effects, grace=grace,
-            head_timeout=2, euid=kwargs.get('euid', case.euid), argv=kwargs.get('argv', case.argv), lstat=kwargs.get('lstat', case.lstat), clock=kwargs.get('clock', lambda: case.now), validator=kwargs.get('validator', lambda _effect, request: request), scope=kwargs.get('scope', gate.LOCAL_SCOPE))))
+            head_timeout=2, silence=kwargs.get('silence', gate.SILENCE_LIMIT), euid=kwargs.get('euid', case.euid), argv=kwargs.get('argv', case.argv), lstat=kwargs.get('lstat', case.lstat), clock=kwargs.get('clock', lambda: case.now), validator=kwargs.get('validator', lambda _effect, request: request), scope=kwargs.get('scope', gate.LOCAL_SCOPE))))
         self.thread.start()
         if head is not None:
             os.write(self.in_w, head if isinstance(head, bytes) else (json.dumps(head) + '\n').encode())
@@ -1012,6 +1012,25 @@ class KillTests(GateCase):
         self.assertFalse(alive(pid))
         conn.finish()
 
+    def test_an_effect_that_says_nothing_is_stopped_and_named_whatever_the_worker_does(self):
+        conn = self.connect({'effect': 'termexit'}, {}, grace=5, silence=0.5)
+        pid = conn.read_line()['ready']
+        lines, status = conn.finish()
+        self.assertEqual((lines, status), ([{'error_code': 'shared_effect_timeout'}, {'exit': 0}], 0))
+        self.assertFalse(alive(pid))
+
+    def test_an_effect_that_speaks_outlasts_the_silence_limit(self):
+        conn = self.connect({'effect': 'chatter'}, {}, grace=0.2, silence=0.5)
+        pid = conn.read_line()['ready']
+        self.addCleanup(lambda: alive(pid) and os.kill(pid, 9))
+        for _ in range(20):  # a second of ticks, 0.05 s apart
+            self.assertEqual(conn.read_line(), {'tick': 1})
+        conn.close_input()
+        conn.finish()
+
+    def test_the_gates_silence_limit_stands_above_the_workers_and_the_stages(self):
+        self.assertGreater(gate.SILENCE_LIMIT, 30 * 60)  # EFFECT_SILENCE_MS of odoo-adapter.ts
+
     def test_output_write_failure_counts_as_hang_up(self):
         conn = self.connect({'effect': 'chatter'}, {}, grace=0.2)
         pid = conn.read_line()['ready']
@@ -1071,7 +1090,7 @@ def provision_request(**over):
     request = {'action': 'apply', 'job': {'schemaVersion': 1, 'requestId': UUID_A, 'binding': BINDING, 'operation': 'provision',
                                           'catalog': CATALOG, 'policy': POLICY},
                'businessKey': business_key('provision'), 'payloadDigest': DIGEST,
-               'admin': {'name': 'Customer Administrator', 'login': 'admin@example.test', 'mobile': '+966500000000'},
+               'admin': {'name': 'Customer Administrator', 'login': 'admin@example.test'},
                'companyName': 'Acme Trading', 'host': 'tacme.example.test', 'controlTenantId': UUID_C,
                'attemptId': UUID_B, 'fence': 7}
     request.update(over)
@@ -1284,8 +1303,6 @@ VALID = [
     ('subscription_effect', subscription_observe()),
     ('subscription_effect', subscription_observe(restore=subscription_request()['restore'])),
     ('admin_password_effect', password_request()),
-    ('admin_password_effect', {**password_request(), 'remember_device': True}),
-    ('admin_password_effect', {**password_request(), 'remember_device': False}),
     ('tenant_status_effect', status_request()),
     ('tenant_status_effect', status_request(status='active', reason=None)),
 ] + [('tenant_drop_effect', drop_request(action=stage)) for stage in schema.DROP_STAGES] + [
@@ -1430,9 +1447,6 @@ class RequestSchemaTests(unittest.TestCase):
                 ('subscription_effect', subscription_request, ('entitlement', 'compiler_version'), True),
                 ('subscription_effect', subscription_request, ('commercial_valid_until_revision',), -1),
                 ('admin_password_effect', password_request, ('password',), 123), ('admin_password_effect', password_request, ('password',), 'x\x00y' * 6),
-                ('admin_password_effect', password_request, ('remember_device',), 'true'),
-                ('admin_password_effect', password_request, ('remember_device',), 1),
-                ('admin_password_effect', password_request, ('remember_device',), None),
                 ('tenant_status_effect', status_request, ('status',), 'deleted'), ('tenant_status_effect', status_request, ('reason',), 'because'),
                 ('tenant_drop_effect', drop_request, ('dryRun',), 'false'), ('tenant_drop_effect', drop_request, ('dryRun',), 0),
                 ('tenant_drop_effect', drop_request, ('plan', 'schemaVersion'), 2), ('tenant_drop_effect', drop_request, ('plan', 'restoreCopies'), 'x'),

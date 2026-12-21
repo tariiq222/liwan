@@ -1119,21 +1119,19 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(mails.filter(m => m.to === g.login).at(-1)!.text).toContain('The saved payment cards were deleted')
   })
 
-  it('leaves in no table, after the deletion and the anonymisation, the administrator name, email, mobile or address of a fully seeded customer except what the owner keeps', async () => {
+  it('leaves in no table, after the deletion and the anonymisation, the administrator name, email or address of a fully seeded customer except what the owner keeps', async () => {
     const f = await fixture({ card: true, backup: true })
     // Needles that cannot occur anywhere else: long random tokens embedded in each value, so no other suite's rows can match and `LIKE` cannot match a prefix of another value.
     const token = () => randomUUID().replaceAll('-', '')
-    const digits = () => String(Math.floor(Math.random() * 1e9)).padStart(9, '5')
     const group = () => `f${token().slice(0, 3)}`
-    const needles = { email: `adm-${token()}@example.test`, name: `Zainab-${token()}`, mobile: `+966${digits()}${digits()}`, address: `2001:db8:${group()}:${group()}:${group()}::${group()}` }
+    const needles = { email: `adm-${token()}@example.test`, name: `Zainab-${token()}`, address: `2001:db8:${group()}:${group()}:${group()}::${group()}` }
     await pool.query('UPDATE customers SET admin_login=$2 WHERE id=$1', [f.customer, needles.email])
     await pool.query('UPDATE customers SET admin_name=$2 WHERE id=$1', [f.customer, needles.name])
     await pool.query("UPDATE tenant_deletion_requests SET requested_from=$2,confirmed_from=$2 WHERE id=$1", [f.request, needles.address])
     await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name)
       VALUES($1,$2,'i',1,$3,$4,$5,$6,$7,$8)`, [randomUUID(), f.tenant, 'd'.repeat(64), needles.name, needles.email, `${f.slug}.test`, f.slug, f.database])
     await pool.query("INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at) VALUES($1,$2,$3,$4,$5,now() + interval '1 day')", [randomUUID(), f.customer, f.tenant, needles.email, randomUUID()])
-    await pool.query("INSERT INTO public_signups(id,company_name,admin_name,email,mobile,slug,expires_at,sms_digest,sms_expires_at,terms_version,terms_accepted_at,terms_accepted_ip) VALUES($1,'Co',$2,$3,$4,'seeded-slug',now() + interval '1 day','\\x00',now(),'v1',now(),$5)", [randomUUID(), needles.name, needles.email, needles.mobile, needles.address])
-    await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [f.customer, needles.email, needles.mobile])
+    await pool.query('UPDATE customers SET trial_used_at=now() WHERE id=$1', [f.customer])
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'billing.notice',$2,'seed-1',$3::jsonb,'done',now())", [randomUUID(), f.customer, JSON.stringify({ to: needles.email, error: `550 ${needles.email} rejected`, client_address: needles.address, meta: { deep: [{ recipient: needles.email, keep: 1 }], context: { admin_login: needles.email } } })])
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status) VALUES($1,'billing.notice',$2,'seed-2',$3::jsonb,'pending')", [randomUUID(), f.tenant, JSON.stringify({ to: needles.email, customer_id: f.customer })])
     for (const [subject, meta] of [[f.customer, { admin_login: needles.email, client_address: needles.address, nested: { list: [{ email: needles.email }] } }], [f.tenant, { address_hash: needles.address, error: needles.email }]] as const)
@@ -1154,13 +1152,13 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     }
     // The explicit allow-list of what stays, and why.
     const kept = [
-      // The trial claim: the owner keeps it so a trial cannot be reused; its whole content is the email and the mobile.
-      'public_signup_trials.email', 'public_signup_trials.mobile',
       // The deletion request is the proof that the customer asked and confirmed: it keeps the address it was asked and confirmed from.
       'tenant_deletion_requests.confirmed_from', 'tenant_deletion_requests.requested_from',
     ]
     expect([...new Set(hits)].filter(h => !kept.includes(h))).toEqual([])
     for (const h of kept) expect(hits, h).toContain(h)
+    // What stops a second trial is the customer's own mark, which holds no contact data and stays.
+    expect((await pool.query('SELECT trial_used_at FROM customers WHERE id=$1', [f.customer])).rows[0].trial_used_at).not.toBeNull()
   })
 
   it('removes only a backup artifact of this tenant that sits directly under the backup root, and refuses links and paths outside', async () => {

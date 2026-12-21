@@ -9,7 +9,6 @@ import {
 import { owesAtRenewal } from './free-base.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { creditedMinorSql } from './refund-credit.js'
-import { signupFunnel } from './signup-funnel.js'
 import { invoiceDueSql } from './invoice-due.js'
 import { usageOf, type SnapshotRow } from './usage.js'
 
@@ -255,7 +254,6 @@ export async function getAnalytics(pool: Pool, period: Period, now: Date = new D
     current: await figuresFor(pool, book, unit, period, now),
     previous: await figuresFor(pool, book, unit, previous, now),
     trend,
-    signup_funnel: await signupFunnel(pool, period, now),
     snapshot: await snapshotOf(pool, live, book, unit, period, now),
   })
 }
