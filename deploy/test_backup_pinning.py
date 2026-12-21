@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
 from unittest import mock
 
 from deploy.backup import artifact, cli, disk_space, recover
@@ -67,8 +68,24 @@ class BackupPinTest(PipelineCase):
         with (mock.patch('shutil.disk_usage', return_value=available),
               mock.patch.object(self.store, 'get_file', wraps=self.store.get_file) as download,
               self.assertRaises(StorageInsufficientError)):
-            recover.require_retention_survivor(self.store, self.keyring, pin.ref)
+            recover.require_retention_survivor(self.store, self.keyring, pin.ref, self.root / 'work')
         download.assert_not_called()
+
+    def test_retention_survivor_stages_its_download_under_the_work_root(self):
+        pin = self.pin()
+        work_root = self.root / 'work'
+        staged = []
+        download = self.store.get_file
+
+        def get_file(key, destination, **options):
+            staged.append(Path(destination))
+            return download(key, destination, **options)
+
+        with mock.patch.object(self.store, 'get_file', side_effect=get_file):
+            recover.require_retention_survivor(self.store, self.keyring, pin.ref, work_root)
+        self.assertEqual(len(staged), 1)
+        self.assertEqual(staged[0].parent.parent, work_root)
+        self.assertEqual(list(work_root.iterdir()), [])
 
     def test_refuses_foreign_scope_candidate_and_missing_artifact(self):
         pin = self.pin()

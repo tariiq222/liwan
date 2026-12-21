@@ -217,6 +217,7 @@ def prune(
     policy: RetentionPolicy | None = None,
     *,
     keyring: Keyring,
+    work_root: Path,
 ) -> PruneReport:
     """Delete artifacts beyond the window, but never the newest of a kind.
 
@@ -256,7 +257,7 @@ def prune(
     # Trust one listing for the plan, but verify the bytes of every required survivor
     # before deleting anything from either kind.
     for ref in survivors:
-        require_retention_survivor(store, keyring, ref)
+        require_retention_survivor(store, keyring, ref, work_root)
     kept = [PruneAction(key, reasons.get(key, KEEP_UNRECOGNISED))
             for key in sorted(keys) if reasons.get(key) != DELETE_BEYOND_WINDOW]
     deleted: list[PruneAction] = []

@@ -22,7 +22,7 @@ from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import BackupError, require
 from deploy.backup.manifest import (
     BACKUP_KINDS, CAPTURE_KINDS, HALF_FIELDS, STAMP_FORMAT, TENANT_RE, BackupManifest, declared_key_id,
-    parse_stamp, require_backup_kind, require_half_digest, require_tenant,
+    parse_stamp, require_backup_kind, require_half_digest,
 )
 
 if TYPE_CHECKING:
@@ -129,15 +129,16 @@ def _download_ciphertext(store: ObjectStore, ref: artifact.ArtifactRef,
             f'artifact {ref.artifact_key} does not match its manifest: ciphertext digest differs')
 
 
-def require_retention_survivor(store: ObjectStore, keyring: Keyring, ref: artifact.ArtifactRef) -> None:
-    """Prove the surviving stored bytes before removing any older copy."""
+def require_retention_survivor(store: ObjectStore, keyring: Keyring, ref: artifact.ArtifactRef, work_root: Path) -> None:
+    """Prove the surviving stored bytes before removing any older copy; the download is staged under ``work_root``."""
     manifest, digest = _authenticate(store, keyring, ref)
     require(store.head(ref.artifact_key) == manifest.ciphertext_bytes, 'retention survivor ciphertext size differs')
     checksum_key = ref.prefix + artifact.CHECKSUMS_NAME
     expected = artifact.copy_checksums(manifest.ciphertext_sha256, digest)
     require(store.head(checksum_key) == len(expected) and store.get(checksum_key) == expected,
             'retention survivor checksum listing differs from its manifest')
-    with tempfile.TemporaryDirectory(prefix='retention-') as private:
+    work_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='retention-', dir=work_root) as private:
         directory = Path(private)
         require_free_storage(directory, space_for(manifest.ciphertext_bytes, 1))
         watch.cover(manifest.ciphertext_bytes)

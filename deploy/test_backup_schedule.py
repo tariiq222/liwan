@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -136,6 +136,8 @@ class TestRun(unittest.TestCase):
         capture = invoke.calls[2]
         self.assertEqual(capture[capture.index('--kind') + 1], 'hourly')
         self.assertIn('--pg-user', capture)
+        prune = invoke.calls[3]
+        self.assertEqual(prune[prune.index('--work-root') + 1], capture[capture.index('--work-root') + 1])  # the survivor proof stages there
 
     def test_tenants_are_captured_oldest_backup_first_and_one_with_no_backup_before_all(self):
         invoke = Recorder({('age', 'a'): age_reply(100), ('age', 'b'): age_reply(3000),
@@ -539,6 +541,18 @@ class TestRun(unittest.TestCase):
                          alert=lambda argv: seen.append(argv[-1]) or 0)
             self.assertEqual([reason for reason in seen if missed.isoformat() in reason],
                              [f'{schedule.REASON_DAILY_FAILED} ({missed.isoformat()} UTC)'])
+
+    def test_a_daily_marker_with_a_missed_day_and_no_pending_notifications_is_refused(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'daily.json'
+            path.write_text(json.dumps({'day': '2026-12-08', 'state': 'failed', 'attempts': 0, 'missed_day': '2026-12-07'}))
+            with self.assertRaisesRegex(BackupError, 'invalid daily state'):
+                schedule.daily.read(path)
+            marker = schedule.daily.Daily(date(2026, 12, 8), 'failed', missed_day=date(2026, 12, 7),
+                                          pending_missed_days=(date(2026, 12, 7),))
+            schedule.daily.write(path, marker)
+            self.assertEqual(json.loads(path.read_text())['pending_missed_days'], ['2026-12-07'])
+            self.assertEqual(schedule.daily.read(path), marker)
 
     def test_prior_age_gap_does_not_include_the_already_counted_inventory_time(self):
         clock = Clock()

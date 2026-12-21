@@ -421,7 +421,8 @@ class Run:
                         database_bytes=database_bytes, object_bytes=object_bytes)
         prune = OUTCOME_UNKNOWN
         if outcomes:
-            code, raw = self.invoke(['prune', *_source_arguments(source), *self.config.store_arguments()])
+            code, raw = self.invoke(['prune', *_source_arguments(source), '--work-root', str(self.config.work_root),
+                                     *self.config.store_arguments()])
             if code == cli.EXIT_OK and _retired(_document(raw), source):
                 return
             prune = 'ok' if code == cli.EXIT_OK else 'failed'

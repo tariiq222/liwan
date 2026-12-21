@@ -41,8 +41,8 @@ def read(path: Path) -> Daily | None:
         require(state in STATES and type(attempts) is int and 0 <= attempts <= 2, 'invalid daily state')
         missed = date.fromisoformat(payload['missed_day']) if 'missed_day' in payload else None
         require(missed is None or missed <= day, 'invalid missed daily date')
-        # An older marker recorded detection without confirming delivery.
-        pending_raw = payload.get('pending_missed_days', [missed.isoformat()] if missed is not None else [])
+        require(missed is None or 'pending_missed_days' in payload, 'invalid daily state')
+        pending_raw = payload.get('pending_missed_days', [])
         require(isinstance(pending_raw, list), 'invalid missed daily notifications')
         pending = tuple(date.fromisoformat(value) for value in pending_raw)
         require(tuple(sorted(set(pending))) == pending and (not pending or (missed is not None and pending[-1] <= missed)),

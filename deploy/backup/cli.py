@@ -104,6 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     retention = commands.add_parser('prune', help='delete artifacts beyond the retention windows')
     _add_source_arguments(retention)
+    retention.add_argument('--work-root', required=True, type=Path, help='where the survivor proof stages its download')
     retention.add_argument('--now', help='override the current time, ISO 8601 (tests only)')
 
     purge = commands.add_parser(
@@ -427,7 +428,7 @@ def _capture(args: argparse.Namespace, runner) -> int:
 
 def _run_prune(args: argparse.Namespace, _runner, _tools) -> int:
     report = prune(_store(args, deleting=True), _source_name(args), now=_parse_now(args.now),
-                   keyring=keyring_from_environment(os.environ))
+                   keyring=keyring_from_environment(os.environ), work_root=args.work_root)
     _write_json(report.as_dict())
     return EXIT_OK
 
