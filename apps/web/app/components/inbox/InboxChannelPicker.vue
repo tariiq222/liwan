@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { InboxChannelWork } from '@liwan/contracts'
+import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON } from '@/composables/inbox/inboxChannelKind'
 import { useInboxChannels, useInboxChannelWork } from '@/composables/inbox/useInboxSettings'
 
@@ -16,7 +16,9 @@ const allowed = computed(() => canAdmin.value || can(`inbox.${props.section}.man
 const admin = useInboxChannels(computed(() => allowed.value && canAdmin.value))
 const work = useInboxChannelWork(computed(() => allowed.value && !canAdmin.value))
 const source = computed(() => (canAdmin.value ? admin : work))
-const channels = computed<InboxChannelWork[]>(() => (source.value.data.value?.items ?? []).filter(channel => channel.kind === 'whatsapp'))
+const channels = computed(() => (source.value.data.value?.items ?? []).filter(channel =>
+  props.section === 'flows' ? channelCanManageMeta(channel) : channel.kind === 'whatsapp',
+))
 const sectionPath = (id: number) => `/inbox/${props.section}/channels/${id}`
 const settled = computed(() => allowed.value && !source.value.isLoading.value && !source.value.error.value)
 watch([settled, channels], () => {
@@ -29,7 +31,7 @@ watch([settled, channels], () => {
   <SharedForbiddenState v-if="!allowed" />
   <SharedLoadingSkeleton v-else-if="source.isLoading.value || (settled && channels.length === 1)" />
   <SharedPageState v-else-if="source.error.value" :error="source.error.value" @retry="source.refetch()" />
-  <SharedEmptyState v-else-if="!channels.length" icon="i-lucide-plug-zap" bordered :title="t('inbox.settings.channels.pickEmpty')" :description="t('inbox.settings.channels.pickEmptyDescription')" data-testid="inbox-channel-picker-empty">
+  <SharedEmptyState v-else-if="!channels.length" icon="i-lucide-plug-zap" bordered :title="t(props.section === 'flows' ? 'inbox.settings.channels.twilio.flowsEmpty' : 'inbox.settings.channels.pickEmpty')" :description="t(props.section === 'flows' ? 'inbox.settings.channels.twilio.flowsEmptyDescription' : 'inbox.settings.channels.pickEmptyDescription')" data-testid="inbox-channel-picker-empty">
     <template v-if="canAdmin" #action><UButton to="/settings/apps/inbox/channels/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.settings.channels.connect')" data-testid="inbox-channel-picker-connect" /></template>
   </SharedEmptyState>
   <SharedRecordSection v-else variant="list" :description="props.section === 'templates' ? t('inbox.settings.channels.pickTemplatesHint') : t('inbox.settings.channels.pickFlowsHint')">

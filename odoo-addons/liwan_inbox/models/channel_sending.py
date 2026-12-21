@@ -61,8 +61,11 @@ class LiwanInboxChannelSending(models.Model):
     def _liwan_refresh_sending(self):
         """Read the number's tier and quality and the Marketing Messages API onboarding from Meta; a provider error propagates."""
         self.ensure_one()
-        credentials = self._liwan_credentials()
         self._liwan_fetch_health()
+        if self._liwan_is_twilio():
+            self.sending_checked_at = fields.Datetime.now()
+            return
+        credentials = self._liwan_credentials()
         self.write({
             'marketing_onboarding': whatsapp.fetch_marketing_onboarding(credentials),
             'sending_checked_at': fields.Datetime.now(),

@@ -83,6 +83,16 @@ describe('inbox interactive builder', () => {
     expect(buildInteractive({ ...draft, url: 'http://example.test' })).toBeNull()
   })
 
+  it('builds a Twilio link with its standard label and 640-character limit', () => {
+    const draft = {
+      ...emptyInteractiveDraft(), type: 'cta_url' as const, body: 'افتح هذا الرابط', header: 'قديم',
+      displayText: 'فتح الرابط', url: 'https://example.test/a',
+    }
+    expect(buildInteractive(draft, 'whatsapp', true)).toMatchObject({ header: null, display_text: 'فتح الرابط' })
+    expect(buildInteractive({ ...draft, displayText: 'مخصص' }, 'whatsapp', true)).toBeNull()
+    expect(buildInteractive({ ...draft, body: 'x'.repeat(641) }, 'whatsapp', true)).toBeNull()
+  })
+
   it('reads a stored draft defensively', () => {
     expect(normalizeInteractiveDraft({ type: 'nope' })).toBeNull()
     expect(normalizeInteractiveDraft('x')).toBeNull()

@@ -10,7 +10,7 @@ import { windowClosedErrorKey } from '@/composables/inbox/inboxWindow'
 // The message thread of one conversation, oldest first. Inbound messages sit at the start of the line, replies at the
 // end, internal notes are a full-width tinted block that is never sent to the customer. Inside the reply window an agent
 // can quote a message (the `reply` event) and react to it with an emoji; the customer's reaction shows beside it.
-const props = defineProps<{ conversationId: number; channelId?: number; channelKind?: InboxChannelKind; canReply: boolean; windowOpen: boolean }>()
+const props = defineProps<{ conversationId: number; channelId?: number; channelKind?: InboxChannelKind; channelProvider?: 'twilio'; canReply: boolean; windowOpen: boolean }>()
 const emit = defineEmits<{ reply: [target: { id: number; preview: string }] }>()
 const { t, locale } = useI18n()
 const { providerText } = useInboxProviderError()
@@ -115,7 +115,7 @@ function retryMessage(id: number) {
 const loadedIds = computed(() => new Set(items.value.map(item => item.id)))
 // Only a message WhatsApp knows can be quoted or reacted to: every inbound one, and an outbound one once sent.
 const PROVIDER_STATES = new Set<InboxMessage['delivery_state']>(['received', 'sent', 'delivered', 'read'])
-const canAct = (item: InboxMessage) => props.canReply && props.windowOpen && item.direction !== 'note' && PROVIDER_STATES.has(item.delivery_state)
+const canAct = (item: InboxMessage) => props.channelProvider !== 'twilio' && props.canReply && props.windowOpen && item.direction !== 'note' && PROVIDER_STATES.has(item.delivery_state)
 
 function quote(item: InboxMessage) {
   emit('reply', { id: item.id, preview: (item.body || t(`inbox.kinds.${item.kind}`)).slice(0, 80) })

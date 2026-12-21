@@ -30,6 +30,11 @@
       "kind": "public_entry",
       "reason": "liwan_inbox public product image route: `request.env['liwan.inbox.catalog.item'].sudo().search([('id', '=', item_id), ('listed', '=', True)], limit=1)` in `product_image`, whose item and `item.product_id.image_1024` are then read elevated; blocked by the missing ACL of the public user (auth='public', no session) on `liwan.inbox.catalog.item` (the ir.model.access.csv rows give read only to `group_cap_inbox_conversations_read`) and on the product the item names. The item is matched by its id and a constant-time compare of its own random image token, so Meta fetches only the image of a listed item whose address LiwanOS gave it; nothing but the image bytes leaves, and an unlisted item or a wrong token answers the same 404."
     },
+    "odoo-addons/liwan_inbox/controllers/twilio_media.py": {
+      "count": 1,
+      "kind": "public_entry",
+      "reason": "The anonymous Twilio fetcher has no inbox message or private attachment read ACL. The twilio_media controller uses request.env['liwan.inbox.message'].sudo()._liwan_twilio_media_for_token to return only the active sender's outbound media file after verifying an expiring token scoped to the company, channel, message, attachment and checksum."
+    },
     "odoo-addons/liwan_inbox/models/order.py": {
       "count": 1,
       "kind": "required",

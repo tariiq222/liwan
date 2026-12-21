@@ -168,11 +168,13 @@ class LiwanInboxAutomation(models.AbstractModel):
         except LiwanAccessRule:
             Message._liwan_post_system_note(conversation, NOTE_LIMIT)
             return False
-        except ValidationError:
-            # The channel is disabled or the conversation closed: nothing to say. A products message that cannot
-            # be sent (no catalog, a product gone) is explained, and never reaches Meta.
+        except ValidationError as error:
             if auto_message.interactive_type in COMMERCE_TYPES:
                 Message._liwan_post_system_note(conversation, NOTE_NO_CATALOG)
+            elif conversation.channel_id._liwan_is_twilio():
+                Message._liwan_post_system_note(
+                    conversation, self.env._('Twilio did not queue the automatic reply: %s', str(error)),
+                )
             return False
         Message._liwan_post_system_note(conversation, note)
         return True

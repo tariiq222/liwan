@@ -52,3 +52,47 @@ describe('InboxChannelAutomationForm', () => {
     expect(save).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('Twilio automatic messages', () => {
+  it.each(['welcome', 'away'] as const)('blocks overlong %s content, preserves the draft, and saves valid text', (purpose) => {
+    const { state, save } = mount('whatsapp', { ...automation('كيف كانت تجربتك معنا؟'), provider: 'twilio', has_meta: false })
+    state.draft[purpose].enabled = true
+    const original = 'س'.repeat(1601)
+    state.draft[purpose].content.body = original
+    state.submit()
+    expect(save).not.toHaveBeenCalled()
+    expect(state.draft[purpose].content.body).toBe(original)
+    state.draft[purpose].content.body = 'أهلًا'
+    state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ [purpose]: expect.objectContaining({ content: { body: 'أهلًا' } }) }), expect.anything())
+  })
+
+  it('disables an existing Twilio message while retaining its unsupported content', () => {
+    const body = 'س'.repeat(1601)
+    const { state, save } = mount('whatsapp', {
+      ...automation('كيف كانت تجربتك معنا؟'), provider: 'twilio', has_meta: false,
+      welcome: { enabled: true, idle_days: 0, content: { body } },
+    })
+    state.draft.welcome.enabled = false
+    state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      welcome: { enabled: false, idle_days: 0, content: { body } },
+    }), expect.anything())
+  })
+
+  it('preserves an unsupported interactive header for correction and saves the revised buttons', () => {
+    const { state, save } = mount('whatsapp', { ...automation('كيف كانت تجربتك معنا؟'), provider: 'twilio', has_meta: false })
+    state.draft.welcome.enabled = true
+    const content = state.draft.welcome.content
+    content.mode = 'interactive'
+    Object.assign(content.interactive, { header: 'عنوان', body: 'اختر', buttons: ['حجز'] })
+    state.submit()
+    expect(save).not.toHaveBeenCalled()
+    expect(content.interactive.header).toBe('عنوان')
+    content.interactive.header = ''
+    state.submit()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      welcome: expect.objectContaining({ content: { interactive: expect.objectContaining({ type: 'buttons', header: null }) } }),
+    }), expect.anything())
+  })
+})

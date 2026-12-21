@@ -192,7 +192,12 @@ class TestTwilioConnectApi(TwilioCase):
             result = self.connect()
         self.assertEqual(result.status_code, 201, result.text)
         body = result.json()
-        self.assertEqual((body['state'], body['label'], body['webhooks']), ('connected', 'Acme Twilio', []))
+        self.assertEqual((body['state'], body['label']), ('connected', 'Acme Twilio'))
+        hooked_uses = [
+            use for use in self.env['liwan.integration.registry']._liwan_open_uses()
+            if use['provider'] == 'twilio' and use['webhook_path']
+        ]
+        self.assertEqual([hook['use'] for hook in body['webhooks']], [use['key'] for use in hooked_uses])
         self.assertEqual(body['secrets'], [{'name': 'auth_token', 'present': True}])
         self.assertNotIn(AUTH_TOKEN, result.text)
 

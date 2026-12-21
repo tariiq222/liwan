@@ -9,7 +9,7 @@ import { useInboxPickItems, type PickSource } from '@/composables/inbox/useInbox
 // to 30 products in up to 10 titled sections, or the whole catalog (optionally led by one product's image). Every text
 // shows Meta's limit as a live counter; the owner of the draft sends only what buildCommerceContent accepts.
 const draft = defineModel<CommerceDraft>({ required: true })
-const props = defineProps<{ source: PickSource | null }>()
+const props = defineProps<{ source: PickSource | null; twilio?: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const limits = COMMERCE_LIMITS
@@ -24,7 +24,7 @@ const typeItems = computed(() => COMMERCE_TYPES.map(value => ({ value, label: t(
 const isList = computed(() => draft.value.type === 'product_list')
 const max = computed(() => (isList.value ? limits.products : 1))
 const picked = computed(() => pickedIds(draft.value))
-const problem = computed(() => commerceProblem(draft.value))
+const problem = computed(() => commerceProblem(draft.value, props.twilio))
 const counter = (value: string, cap: number) => `${value.length}/${cap}`
 const nameOf = (id: string) => names.get(id) ?? id
 
@@ -72,7 +72,7 @@ function removeSection(index: number) {
       <UButton type="button" class="self-start" color="neutral" variant="outline" icon="i-lucide-list-plus" :label="t('inbox.catalog.picker.addSection')" :disabled="!hydrated || draft.sections.length >= limits.sections" @click="addSection" />
     </template>
 
-    <p v-if="draft.type === 'catalog_message'" class="text-xs text-muted">{{ t('inbox.catalog.picker.thumbnailHint') }}</p>
+    <p v-if="draft.type === 'catalog_message' && !props.twilio" class="text-xs text-muted">{{ t('inbox.catalog.picker.thumbnailHint') }}</p>
     <p class="text-sm font-medium text-highlighted">{{ isList ? t('inbox.catalog.picker.pickFor', { section: draft.sections[activeSection]?.title || String(activeSection + 1) }) : draft.type === 'product' ? t('inbox.catalog.picker.pickOne') : t('inbox.catalog.picker.pickThumbnail') }}</p>
     <InboxProductPicker v-if="props.source" v-model:q="q" :items="items.data.value?.items ?? []" :picked="picked" :max="max" :loading="items.isPending.value" :error="items.error.value" @toggle="onToggle" @retry="items.refetch()" />
     <p v-else class="text-sm text-status-warning-foreground" data-testid="inbox-commerce-no-source">{{ t('inbox.catalog.picker.needsChannel') }}</p>

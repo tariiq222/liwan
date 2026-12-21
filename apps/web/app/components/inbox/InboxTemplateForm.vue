@@ -16,7 +16,7 @@ import { useSaveInboxTemplate, useUploadInboxTemplateSample } from '@/composable
 // template after it is saved, so an invalid draft never leaves the browser (the contract's write schema decides) and a
 // refusal from Meta is shown here with its own words.
 // `sideBySide` puts the preview beside the fields (a full page); in a narrow panel it comes first, above them.
-const props = defineProps<{ channelId: number; template?: InboxTemplate; readonly?: boolean; backTo: RouteLocationRaw; sideBySide?: boolean }>()
+const props = defineProps<{ channelId: number; template?: InboxTemplate; readonly?: boolean; twilio?: boolean; backTo: RouteLocationRaw; sideBySide?: boolean }>()
 const emit = defineEmits<{ saved: [template: InboxTemplate] }>()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
@@ -25,6 +25,7 @@ const { mutateAsync: save, isPending } = useSaveInboxTemplate(() => props.channe
 const { mutateAsync: uploadSample } = useUploadInboxTemplateSample(() => props.channelId)
 
 const draft = reactive(props.template ? draftFromTemplate(props.template, t('inbox.templates.auth.copyCode')) : emptyTemplateDraft(t('inbox.templates.auth.copyCode')))
+if (props.twilio) draft.allowCategoryChange = false
 const initial = JSON.stringify(templateWriteCandidate(draft))
 const attempted = ref(false)
 const saved = ref(false)
@@ -41,12 +42,12 @@ function fieldError(field: string) {
   return attempted.value && invalidFields.value.has(field) ? t(`inbox.templates.invalid.${field}`) : undefined
 }
 
-const categoryItems = computed(() => TEMPLATE_CATEGORIES.map(value => ({ value, label: t(`inbox.templates.category.${value}`) })))
+const categoryItems = computed(() => TEMPLATE_CATEGORIES.filter(value => !props.twilio || value !== 'authentication').map(value => ({ value, label: t(`inbox.templates.category.${value}`) })))
 const languageItems = computed(() => {
   const names = (() => {
     try { return new Intl.DisplayNames([locale.value], { type: 'language' }) } catch { return null }
   })()
-  return TEMPLATE_LANGUAGES.map((code) => {
+  return TEMPLATE_LANGUAGES.filter(code => !props.twilio || code.length === 2).map((code) => {
     const name = names?.of(code.replace('_', '-'))
     return { value: code, label: name && name !== code ? `${name} (${code})` : code }
   })
@@ -126,7 +127,7 @@ defineExpose({ draft })
     <SharedUnsavedChanges :dirty="dirty" />
     <div class="min-w-0 space-y-(--liwan-gap-section)" :class="{ 'order-2': !props.sideBySide }">
       <UAlert v-if="serverError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.templates.serverError')" :description="serverError.message" data-testid="inbox-template-server-error" />
-      <UAlert v-if="props.readonly && props.template" color="info" variant="subtle" icon="i-lucide-lock" :title="t('inbox.templates.readonlyTitle')" :description="props.template.supported ? t('inbox.templates.readonlyDescription') : t('inbox.templates.unsupportedDescription')" data-testid="inbox-template-readonly" />
+      <UAlert v-if="props.readonly && props.template" color="info" variant="subtle" icon="i-lucide-lock" :title="t('inbox.templates.readonlyTitle')" :description="t(!props.template.supported ? 'inbox.templates.unsupportedDescription' : props.twilio ? 'inbox.settings.channels.twilio.templateReadOnly' : 'inbox.templates.readonlyDescription')" data-testid="inbox-template-readonly" />
 
       <SharedFormSection panel :title="t('inbox.templates.form.identity')" :description="t('inbox.templates.form.identityHint')">
         <div class="grid gap-4">
@@ -139,12 +140,12 @@ defineExpose({ draft })
           <UFormField name="language" :label="t('inbox.templates.form.language')" required :error="fieldError('language')">
             <USelect v-model="draft.language" :items="languageItems" class="w-full" :disabled="off || editing" data-testid="inbox-template-language" />
           </UFormField>
-          <UCheckbox v-if="standard" v-model="draft.allowCategoryChange" :label="t('inbox.templates.form.allowCategoryChange')" :description="t('inbox.templates.form.allowCategoryChangeHint')" :disabled="off" />
+          <UCheckbox v-if="standard && !props.twilio" v-model="draft.allowCategoryChange" :label="t('inbox.templates.form.allowCategoryChange')" :description="t('inbox.templates.form.allowCategoryChangeHint')" :disabled="off" />
         </div>
       </SharedFormSection>
 
       <template v-if="standard">
-        <SharedFormSection panel :title="t('inbox.templates.form.headerTitle')" :description="t('inbox.templates.form.headerHint')">
+        <SharedFormSection v-if="!props.twilio" panel :title="t('inbox.templates.form.headerTitle')" :description="t('inbox.templates.form.headerHint')">
           <div class="grid gap-4">
             <UFormField name="headerKind" :label="t('inbox.templates.form.headerType')">
               <USelect v-model="draft.headerKind" :items="headerItems" class="w-full" :disabled="off" data-testid="inbox-template-header-type" />
@@ -175,7 +176,7 @@ defineExpose({ draft })
           </div>
         </SharedFormSection>
 
-        <SharedFormSection panel :title="t('inbox.templates.form.bodyTitle')" :description="t('inbox.templates.form.bodyHint')">
+        <SharedFormSection panel :title="t('inbox.templates.form.bodyTitle')" :description="t(props.twilio ? 'inbox.settings.channels.twilio.templateHint' : 'inbox.templates.form.bodyHint')">
           <div class="grid gap-4">
             <UFormField name="body" :label="t('inbox.templates.form.body')" required :error="fieldError('body')">
               <UTextarea v-model="draft.body" :rows="5" autoresize class="w-full" :maxlength="TEMPLATE_LIMITS.body" :disabled="off" data-testid="inbox-template-body" />
@@ -193,14 +194,14 @@ defineExpose({ draft })
           </div>
         </SharedFormSection>
 
-        <SharedFormSection panel :title="t('inbox.templates.form.footerTitle')" :description="t('inbox.templates.form.footerHint')">
+        <SharedFormSection v-if="!props.twilio" panel :title="t('inbox.templates.form.footerTitle')" :description="t('inbox.templates.form.footerHint')">
           <UFormField name="footer" :label="t('inbox.templates.form.footer')" :error="fieldError('footer')">
             <UInput v-model="draft.footer" class="w-full" :maxlength="TEMPLATE_LIMITS.footer" :disabled="off" data-testid="inbox-template-footer" />
             <template #hint><span class="text-xs text-muted">{{ draft.footer.length }}/{{ TEMPLATE_LIMITS.footer }}</span></template>
           </UFormField>
         </SharedFormSection>
 
-        <SharedFormSection panel :title="t('inbox.templates.form.buttonsTitle')" :description="t('inbox.templates.form.buttonsHint')">
+        <SharedFormSection v-if="!props.twilio" panel :title="t('inbox.templates.form.buttonsTitle')" :description="t('inbox.templates.form.buttonsHint')">
           <InboxTemplateButtonsEditor v-model="draft.buttons" :channel-id="props.channelId" :disabled="off" />
           <p v-if="fieldError('buttons')" class="mt-2 text-sm text-error" role="alert">{{ fieldError('buttons') }}</p>
         </SharedFormSection>
