@@ -13,7 +13,7 @@ import type { PaymentAdapter } from './payment-adapter.js'
 import { removePaymentMethod } from './payment-method-removal.js'
 import { audited, DELETION_SYSTEM_ACTOR, lockCustomerDeletion, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
 import type { ArmBinding, AssertOwned, DeletionEffects, DropStage } from './tenant-deletion-effects.js'
-import { buildDeletionPlan, deletionPrechecks, IMMEDIATE_ALERT_CHECKS, noticeKey, noticeKeySql, planDigestOf, type DeletionPlan, type EffectPlan } from './tenant-deletion-plan.js'
+import { buildDeletionPlan, deletionPrechecks, immediateAlert, noticeKey, noticeKeySql, planDigestOf, type DeletionPlan, type EffectPlan } from './tenant-deletion-plan.js'
 import { enqueueTokenDeletion } from './payment-token-deletion.js'
 import { lockPaymentTokenWrites, openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable, TOKEN_DELETE_KIND } from './payment-token.js'
 
@@ -180,7 +180,7 @@ async function runStep(ctx: Ctx, name: TenantDeletionStepName, intent: string, b
     if ('defer' in outcome) {
       await client.query(`UPDATE tenant_deletion_steps SET state='pending',error_code=$3,next_attempt_at=now() + make_interval(mins => $4),evidence=$5::jsonb WHERE request_id=$1 AND step=$2`,
         [ctx.id, name, outcome.defer, DELETION_DEFER_MINUTES, JSON.stringify(outcome.evidence ?? {})])
-      if (outcome.alert || IMMEDIATE_ALERT_CHECKS.includes(outcome.defer) || (!outcome.bounded && start.info.elapsedHours >= DELETION_STUCK_HOURS)) await markStuck(client, row, name, outcome.defer)
+      if (outcome.alert || immediateAlert(outcome.defer) || (!outcome.bounded && start.info.elapsedHours >= DELETION_STUCK_HOURS)) await markStuck(client, row, name, outcome.defer)
       return 'wait' as const
     }
     const skipReason = 'skip' in outcome ? outcome.skip : null
@@ -496,7 +496,7 @@ async function refreshPlan(ctx: Ctx): Promise<{ row: Row } | { defer: string; al
       await audited(client, SYSTEM, 'tenant_deletion.plan_refrozen', row.customer_id, '', { request_id: ctx.id, plan_digest: digest, cards: fresh.cardIds.length, backups: fresh.effect.backupIds.length })
     }
     const pre = await deletionPrechecks(client, row, tenantId)
-    if (pre.blocked_by) return { defer: pre.blocked_by, alert: IMMEDIATE_ALERT_CHECKS.includes(pre.blocked_by) }
+    if (pre.blocked_by) return { defer: pre.blocked_by, alert: immediateAlert(pre.blocked_by) }
     return { row: (await client.query('SELECT * FROM tenant_deletion_requests WHERE id=$1', [ctx.id])).rows[0] }
   })
 }
@@ -518,7 +518,7 @@ async function commit(ctx: Ctx): Promise<Outcome> {
     const plan = planOf(row)
     if (row.plan_digest !== refreshed.row.plan_digest || planDigestOf(await buildDeletionPlan(client, row)) !== row.plan_digest) return { defer: 'plan_changed' }
     const pre = await deletionPrechecks(client, row, tenantId)
-    if (pre.blocked_by) return { defer: pre.blocked_by, alert: IMMEDIATE_ALERT_CHECKS.includes(pre.blocked_by) }
+    if (pre.blocked_by) return { defer: pre.blocked_by, alert: immediateAlert(pre.blocked_by) }
     if (!(await noticeService(client, ctx.id)).served) return { defer: 'hold_not_served' }
     const binding = (await client.query('SELECT host,tenant_id,database_name,filestore,enabled,retired FROM shared_registry_bindings WHERE control_tenant_id=$1', [tenantId])).rows[0]
     if (!binding || binding.enabled || !binding.retired || binding.tenant_id !== plan.effect.tenantId || binding.database_name !== plan.effect.database

@@ -2,6 +2,7 @@ import { actorHoldsSql } from '../admin-auth/grants.js'
 import type { Pool } from 'pg'
 import { commercialProvisionAuthoritySql } from './commercial-enrollment-authority.js'
 import { recoverCommercialSystemJobs } from './commercial-recovery.js'
+import { releaseSinks } from '../entitlements/providers.js'
 import { blockingJobSql } from './job-store.js'
 import { expireSharedLeases, runSharedJob, type SharedFencedAdapter } from './job-worker.js'
 
@@ -41,21 +42,8 @@ export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapt
   await expireSharedLeases(pool)
   if (adapter.subscriptionRunner) {
     await recoverCommercialSystemJobs(pool)
-    // An expired claim can precede the transaction that records both the
-    // start journal and the order's transition to applying. Put that order
-    // back through normal dispatch. A failed order can also lack a journal
-    // if the worker stopped while recording the refusal, so leave it isolated.
-    await pool.query(`UPDATE shared_jobs job SET state='queued'
-      FROM fulfillment_effects effect
-      JOIN orders purchase ON purchase.id=effect.order_id
-      JOIN subscriptions subscription ON subscription.id=purchase.subscription_id
-      JOIN tenants tenant ON tenant.id=subscription.tenant_id
-      WHERE effect.job_id=job.id AND tenant.id=job.control_tenant_id
-      AND tenant.commercial_mode='saas' AND tenant.operations_enabled=true
-      AND job.payload->>'operation'='reconfigure'
-      AND job.state='needs_intervention' AND job.attempt_id IS NOT NULL AND job.journal IS NULL
-      AND purchase.fulfillment_state='queued' AND purchase.payment_state IN ('paid','not_required')
-      AND NOT purchase.cancelled`)
+    // A claim that expired before anything was recorded goes back through normal dispatch.
+    for (const sink of releaseSinks()) await sink.requeueUnstarted?.(pool)
   }
   const next = await pool.query(NEXT_SHARED_JOB_SQL)
   if (!next.rows.length) return { state: 'idle' }

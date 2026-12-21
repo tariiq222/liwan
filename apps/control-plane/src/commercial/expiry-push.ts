@@ -1,20 +1,32 @@
 import type { PoolClient } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { trialAuthority } from './fulfillment.js'
-import { appliedDeliveryTarget, enqueueAppliedDelivery } from './delivery-target.js'
+import { deliveryTarget, enqueueDelivery } from '../entitlements/delivery.js'
+import { bumpCoverageRevision } from '../entitlements/store.js'
 import { deliveredEntitlement } from './ai-ledger.js'
 import { trialHeld } from './invoice-due.js'
+
+/**
+ * The latest order of the applied revision, applied or not, except a replacement nobody has paid and an order reversed
+ * before it was delivered: neither of them delivers anything. While it is not applied (an outstanding renewal) the push waits.
+ */
+async function newestOrderOfApplied(client: PoolClient, subscription: { id: string; applied_revision_id: string }) {
+  return (await client.query(`SELECT fulfillment_state FROM orders WHERE subscription_id=$1 AND target_revision_id=$2
+    AND NOT (replaces_order_id IS NOT NULL AND payment_state='awaiting_payment') AND NOT (payment_state='reversed' AND fulfillment_state<>'applied')
+    ORDER BY created_at DESC,id DESC LIMIT 1`, [subscription.id, subscription.applied_revision_id])).rows[0] as { fulfillment_state: string } | undefined
+}
 
 /** Update the tenant's trial deadline, or its older commercial expiry during rollout. No deadline holds while the first transfer of an invoice waits for finance. */
 export async function pushCommercialExpiry(client: PoolClient, subscriptionId: string, deadline: string | Date | null) {
   const value = await trialHeld(client, subscriptionId) ? null : deadline
-  const target = await appliedDeliveryTarget(client, subscriptionId)
-  if (!target) return
-  const { row, binding, order } = target
-  if (!binding) throw new CommercialHttpError('tenant_binding_unavailable', 409)
+  const row = (await client.query(`SELECT s.*,r.snapshot FROM subscriptions s JOIN subscription_revisions r ON r.id=s.applied_revision_id
+    WHERE s.id=$1`, [subscriptionId])).rows[0] as Record<string, any> | undefined
+  if (!row) return
+  const target = row.tenant_id ? await deliveryTarget(client, row.tenant_id) : null
+  if (!target?.binding) throw new CommercialHttpError('tenant_binding_unavailable', 409)
+  const order = await newestOrderOfApplied(client, row as { id: string; applied_revision_id: string })
   if (order && order.fulfillment_state !== 'applied') return
   if (!order) throw new CommercialHttpError('trial_order_unavailable', 409)
-  const revision = Number(row.commercial_expiry_revision) + 1
   const legacy = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   const policy = legacy ? {} : value ? await trialAuthority(client, row, row.snapshot, new Date(value)) : { trial_ends_at: null }
   const entitlement = await deliveredEntitlement(client, row.customer_id, { modules: row.snapshot.entitlement.modules,
@@ -23,7 +35,8 @@ export async function pushCommercialExpiry(client: PoolClient, subscriptionId: s
   await client.query(`UPDATE shared_jobs SET state='failed',lease_until=NULL
     WHERE control_tenant_id=$1 AND state='queued' AND payload->>'origin'='trial-end'
     AND payload->'authority'->>'excess_settle' IS DISTINCT FROM 'true'`, [row.tenant_id])
-  await client.query('UPDATE subscriptions SET commercial_expiry_revision=$2,revision=revision+1 WHERE id=$1', [subscriptionId, revision])
-  await enqueueAppliedDelivery(client, { ...target, binding, order }, entitlement,
+  const revision = await bumpCoverageRevision(client, row.tenant_id)
+  await client.query('UPDATE subscriptions SET revision=revision+1 WHERE id=$1', [subscriptionId])
+  await enqueueDelivery(client, { ...target, binding: target.binding }, entitlement,
     { ...policy, commercial_valid_until: legacy ? value : null, commercial_valid_until_revision: revision }, true, false, legacy ? undefined : 'trial-end')
 }

@@ -118,7 +118,8 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
 
   const callVoid = (f: Fixture, over: Partial<Parameters<typeof voidRenewalInvoice>[1]> = {}) =>
     voidRenewalInvoice(pool, { invoice_id: f.invoice, actor: 'account:7', reason: 'Customer will not pay', outcome: 'rebill', ...over } as Parameters<typeof voidRenewalInvoice>[1])
-  const sub = async (id: string) => (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [id])).rows[0]
+  const sub = async (id: string) => (await pool.query(`SELECT s.*,st.status_pushed AS tenant_status_pushed,st.status_pending_since AS tenant_status_pending_since
+    FROM subscriptions s LEFT JOIN entitlement_state st ON st.control_tenant_id=s.tenant_id WHERE s.id=$1`, [id])).rows[0]
   const orderRow = async (id: string) => (await pool.query('SELECT cancelled,automatic_refund,payment_state FROM orders WHERE id=$1', [id])).rows[0]
   const renewalRow = async (id: string) => (await pool.query('SELECT status FROM renewals WHERE id=$1', [id])).rows[0].status
   const dueAt = async (f: Fixture) => new Date((await pool.query('SELECT due_at FROM invoices WHERE id=$1', [f.invoice])).rows[0].due_at)

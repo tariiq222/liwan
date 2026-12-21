@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { migrate, transaction } from '../db.js'
-import { PENDING_TENANT_STATUS_SQL } from '../commercial/suspension.js'
+import { PENDING_STATUS_SQL } from '../entitlements/lifecycle.js'
 import { NEXT_SHARED_JOB_SQL } from '../shared/job-dispatcher.js'
 import { EXPIRE_SHARED_LEASES_SQL } from '../shared/job-worker.js'
 import { url } from './commercial-helpers.js'
@@ -33,10 +33,10 @@ suite('schema_089 index hygiene and invoice number width', () => {
         CASE WHEN n<=10000 THEN now() + (n - 1) * interval '1 hour' END
       FROM generate_series(1,11000) AS g(n);
       INSERT INTO customers(id,name,tenant_id) SELECT gen_random_uuid(),'Index fixture',id FROM tenants;
-      INSERT INTO subscriptions(id,customer_id,tenant_id,state,tenant_status_pushed)
-      SELECT gen_random_uuid(),c.id,c.tenant_id,'active',CASE WHEN t.inventory_target LIKE '%0' THEN NULL ELSE 'active' END
-      FROM customers c JOIN tenants t ON t.id=c.tenant_id;
-      ANALYZE tenants, shared_registry_bindings, shared_jobs, subscriptions`)
+      INSERT INTO subscriptions(id,customer_id,tenant_id,state)
+      SELECT gen_random_uuid(),c.id,c.tenant_id,'active' FROM customers c;
+      UPDATE entitlement_state st SET status_pushed=NULL FROM tenants t WHERE t.id=st.control_tenant_id AND t.inventory_target LIKE '%0';
+      ANALYZE tenants, shared_registry_bindings, shared_jobs, subscriptions, entitlement_state`)
   })
   afterAll(async () => {
     await pool?.end()
@@ -60,9 +60,9 @@ suite('schema_089 index hygiene and invoice number width', () => {
     expect(plan, plan).not.toContain('Seq Scan on shared_jobs')
   })
   it('serves the real pending tenant-status scan from its partial index', async () => {
-    const plan = await explain(pool, PENDING_TENANT_STATUS_SQL)
-    expect(plan, plan).toContain('subscriptions_tenant_status_pending')
-    expect(plan, plan).not.toContain('Seq Scan on subscriptions')
+    const plan = await explain(pool, PENDING_STATUS_SQL)
+    expect(plan, plan).toContain('entitlement_state_status_pending')
+    expect(plan, plan).not.toContain('Seq Scan on entitlement_state')
   })
   it('provides indexes for state counts, effect job lookups, and nonce expiry', async () => {
     // These index eligibility probes have no production selectivity requirement.
