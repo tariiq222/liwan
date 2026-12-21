@@ -337,6 +337,33 @@ class RebuildTest(unittest.TestCase):
                 self.write_record('t1.json', self.tenant_record('t1', 'tenant_one', bucket_references=references))
                 self.refused('tenant_restore_bucket_references')
 
+    def test_matching_object_counts_and_binding_proof_allow_a_bucket_backed_tenant(self):
+        self.waiting()
+        self.write_record('t1.json', self.tenant_record('t1', 'tenant_one', bucket_references=2,
+                                                      bucket_objects_verified=2, bucket_binding_verified=True))
+        self.assertEqual(self.rebuild(), release.EXIT_OK)
+
+    def test_negative_and_wrong_type_bucket_proofs_refuse_to_start(self):
+        self.waiting()
+        for references, verified, binding in ((-1, -1, True), (1, True, True), (2, 1, True), (1, 1, 'true')):
+            with self.subTest(references=references, verified=verified, binding=binding):
+                self.write_record('t1.json', self.tenant_record('t1', 'tenant_one', bucket_references=references,
+                                                              bucket_objects_verified=verified,
+                                                              bucket_binding_verified=binding))
+                self.refused('tenant_restore_bucket_references')
+
+    def test_approved_rebuild_cannot_begin_before_keys_are_confirmed(self):
+        plan = self.case.root.resolve() / 'plan.json'
+        release.write_json(plan, {
+            'version': 1, 'environment': 'staging', 'tag': TAG,
+            'targets': [{'artifact_ref': {'source': 'control-plane', 'scope': 'liwan_control', 'kind': 'hourly',
+                                         'manifest_sha256': 'a' * 64, 'captured_at': '2026-11-29T123456Z'},
+                         'approved_until': '2035-01-01T00:00:00Z'}],
+        })
+        self.assertEqual(self.rebuild('--restore-plan', str(plan)), release.EXIT_REFUSED)
+        self.assertEqual(self.case.result(), 'refused rebuild_keys_confirmation_missing')
+        self.assertFalse(self.case.phase_record())
+
     def test_an_unreadable_record_is_refused(self):
         self.waiting()
         for text in ('{not json', '[]'):

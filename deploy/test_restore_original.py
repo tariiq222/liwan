@@ -109,6 +109,8 @@ class Stack:
         return Completed(stdout=answer)
 
     def answer(self, stage: str, arguments: list[str], kwargs) -> str:
+        if stage == 'inspect-storage':
+            return '-- PostgreSQL database dump\n-- PostgreSQL database dump complete\n'
         if stage == 'exists-db':
             return '1\n' if self.database_exists else '0\n'
         if stage == 'exists-files':
@@ -135,11 +137,15 @@ class Stack:
             return MODULES
         if sql == verify.SQL_STUCK:
             return self.stuck_answer
-        if sql == verify.SQL_ATTACHMENTS:
-            return self.attachments
-        assert sql == tenant_restore.SQL_ATTACHMENT_ROWS
-        names = [name for name in self.attachments.split() if '://' not in name]
-        return json.dumps([[index, name, 'd' * 40, 7] for index, name in enumerate(names, 1)]) + '\n'
+        page = re.search(r'(?:WHERE id > (-?\d+) )?ORDER BY id LIMIT (\d+)', sql)
+        assert page is not None, sql
+        after, size = page.groups()
+        names = self.attachments.splitlines()
+        rows = [[index, name, 'd' * 40, 7] for index, name in enumerate(names, 1)]
+        if len(rows) == 1:
+            rows.insert(0, [1, None, None, None])
+            rows[1][0] = 2
+        return json.dumps([row for row in rows if after is None or row[0] > int(after)][:int(size)]) + '\n'
 
 
 class RestoreCase(test_backup.PipelineCase):
@@ -393,7 +399,8 @@ class TestRestore(RestoreCase):
         code, stdout, stderr = self.run_main()
         self.assertEqual((code, stderr), (EXIT_OK, ''))
         self.assertEqual(self.stack.stages(), [
-            'container-check', 'exists-db', 'exists-files', 'storage', 'container-check', 'exists-db', 'exists-files', 'storage', 'create', 'restore-db', 'restore-ai', 'unpack',
+            'container-check', 'exists-db', 'exists-files', 'storage', 'inspect-storage',
+            'container-check', 'exists-db', 'exists-files', 'storage', 'create', 'restore-db', 'restore-ai', 'unpack',
             'verify-query', 'verify-query', 'verify-query', 'verify-query', 'check-files', 'container-check',
         ])
         self.assertNotIn('drop', self.stack.stages())
@@ -764,6 +771,21 @@ for _stage in ('create', 'restore-db', 'restore-ai', 'unpack', 'verify-query', '
 class TestPieces(unittest.TestCase):
     def test_the_scratch_restore_and_this_one_read_back_through_the_same_function(self):
         self.assertIs(tenant_restore.read_back, verify.read_back)
+
+    def test_filestore_accepts_a_large_member_with_authenticated_totals(self):
+        size = 8 * 1024 ** 3
+        with tempfile.TemporaryDirectory() as raw:
+            archive = Path(raw).resolve() / 'filestore.tar'
+            header = tarfile.TarInfo('ab/cdef')
+            header.size = size
+            # Seek over the payload so the tar has a regular 8 GiB member without allocating 8 GiB on disk.
+            with archive.open('wb') as output:
+                output.write(header.tobuf(format=tarfile.GNU_FORMAT))
+                output.seek(size, os.SEEK_CUR)
+                output.write(bytes(2 * tarfile.BLOCKSIZE))
+            tenant_restore.validate_archive(archive, 1, size)
+            with self.assertRaisesRegex(tenant_restore.ArchiveRefusedError, 'archive_limit'):
+                tenant_restore.validate_archive(archive, 1, size - 1)
 
     def test_the_service_must_be_one_of_the_two_stack_databases(self):
         for service in ('db', 'restore-db'):

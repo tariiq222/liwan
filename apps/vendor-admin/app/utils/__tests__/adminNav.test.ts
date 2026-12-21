@@ -17,17 +17,17 @@ const ROLES: Record<string, string[]> = {
 const caps = (role: string) => ROLES[role]!.map(name => `vendor.${name}`)
 const ids = (capabilities: string[]) => adminNav(capabilities).map(item => item.id)
 
-const READ_SECTIONS = ['overview', 'customers', 'catalog', 'operations', 'releases']
+const READ_SECTIONS = ['overview', 'customers', 'catalog', 'operations', 'backup-status', 'releases']
 const BEFORE_INVOICES = ['overview', 'analytics', 'customers', 'catalog']
 
 describe('adminNav', () => {
   it('shows the owner every section in the fixed order', () => {
-    expect(ids(caps('owner'))).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases', 'audit', 'ai-provider', 'team'])
+    expect(ids(caps('owner'))).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'backup-status', 'releases', 'audit', 'ai-provider', 'team'])
   })
 
   it.each([
-    ['sales_manager', ['overview', 'customers', 'leads', 'catalog', 'invoices', 'operations', 'releases']],
-    ['finance', [...BEFORE_INVOICES, 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases']],
+    ['sales_manager', ['overview', 'customers', 'leads', 'catalog', 'invoices', 'operations', 'backup-status', 'releases']],
+    ['finance', [...BEFORE_INVOICES, 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'backup-status', 'releases']],
     ['product', READ_SECTIONS],
     ['operations', READ_SECTIONS],
     ['support', [...READ_SECTIONS, 'audit']],
@@ -139,7 +139,7 @@ describe('splitRail', () => {
     const { top, applications, utility } = splitRail(items)
     expect(utility.map(item => item.id)).toEqual(['audit', 'ai-provider', 'team'])
     expect(top).toEqual([])
-    expect(applications.map(item => item.id)).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'releases'])
+    expect(applications.map(item => item.id)).toEqual(['overview', 'analytics', 'customers', 'leads', 'catalog', 'invoices', 'billing-settings', 'ai-billing-settings', 'operations', 'backup-status', 'releases'])
     expect([...applications, ...utility]).toHaveLength(items.length)
     expect(splitRail(adminNav(caps('finance'))).utility).toEqual([])
   })
