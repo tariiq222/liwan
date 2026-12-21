@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -280,6 +281,67 @@ class ChainedJobsTest(unittest.TestCase):
         draft = "github.event_name == 'pull_request' && github.event.pull_request.draft"
         self.assertIn(f"name: ${{{{ {draft} && 'ci-draft' || 'ci-result' }}}}", aggregate)
         self.assertIn(f"IS_DRAFT: ${{{{ {draft} }}}}", aggregate)
+
+
+class RestoreDrillJobTest(unittest.TestCase):
+    """The atomic restore needs its own PostgreSQL lock budget verified before the drill."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+
+    def job(self):
+        return re.search(r'(?ms)^  restore-drill:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
+
+    def test_only_the_restore_drill_postgres_service_sets_the_lock_budget(self):
+        self.assertRegex(
+            self.job(),
+            r'(?m)^    services:\n      postgres:\n        image: [^\n]+\n        env:\n'
+            r'(?:          [^\n]+\n)*          POSTGRES_INITDB_ARGS: --set=max_locks_per_transaction=128$',
+        )
+        self.assertEqual(re.findall(r'(?m)^ *POSTGRES_INITDB_ARGS:.*max_locks_per_transaction.*$', self.workflow),
+                         ['          POSTGRES_INITDB_ARGS: --set=max_locks_per_transaction=128'])
+
+    def test_drill_runs_once_only_after_a_successful_lock_budget_check(self):
+        step = re.search(r'(?m)^      - name: Run the atomic restore drill\n'
+                         r'        run: \|\n((?:          [^\n]*\n|\n)+)', self.job())
+        self.assertIsNotNone(step, 'the restore-drill step must check the effective PostgreSQL setting')
+        script = textwrap.dedent(step.group(1))
+
+        cases = (
+            ('128', 0, True),
+            ('64', 0, False),
+            ('1280', 0, False),
+            ('128', 1, False),
+        )
+        for value, psql_exit, should_run in cases:
+            with self.subTest(value=value, psql_exit=psql_exit), tempfile.TemporaryDirectory() as directory:
+                workspace = Path(directory)
+                bin_dir = workspace / 'pg bin'
+                bin_dir.mkdir()
+                psql = bin_dir / 'psql'
+                psql.write_text(
+                    '#!/bin/sh\n'
+                    'printf "psql\\n" >>calls\n'
+                    'printf "%s\\n" "$@" >>calls\n'
+                    'printf "%s\\n" "$PSQL_VALUE"\n'
+                    'exit "$PSQL_EXIT"\n',
+                )
+                psql.chmod(0o755)
+                drill = workspace / 'deploy/ci/restore-drill.sh'
+                drill.parent.mkdir(parents=True)
+                drill.write_text('#!/bin/sh\nprintf "drill\\n" >>calls\n')
+                drill.chmod(0o755)
+
+                result = subprocess.run(
+                    ['/bin/bash', '-e', '-c', script],
+                    cwd=workspace,
+                    env={'PATH': str(bin_dir), 'PG_BIN_DIR': str(bin_dir),
+                         'PSQL_VALUE': value, 'PSQL_EXIT': str(psql_exit)},
+                    capture_output=True, text=True, check=False, timeout=10,
+                )
+                self.assertEqual(result.returncode == 0, should_run, result.stderr)
+                calls = ['psql', '-X', '-At', '-d', 'postgres', '-c', 'SHOW max_locks_per_transaction']
+                if should_run:
+                    calls.append('drill')
+                self.assertEqual((workspace / 'calls').read_text().splitlines(), calls)
 
 
 class PublishCIGateTest(unittest.TestCase):
