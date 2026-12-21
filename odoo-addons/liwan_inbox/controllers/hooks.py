@@ -22,7 +22,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_inbox.adapters import twilio, whatsapp
-from odoo.addons.liwan_inbox.models.channel import twilio_holds
+from odoo.addons.liwan_inbox.models.channel import SENDING_STATES, twilio_holds
 from odoo.addons.liwan_inbox.models.constants import HOOK_PATHS, WHATSAPP_FEATURE
 from odoo.addons.liwan_integrations_sa.providers.twilio import (
     signature as twilio_signature,
@@ -73,10 +73,14 @@ def signed_by(channel, raw, signature):
     return bool(secret) and whatsapp.verify_signature(secret, raw, signature)
 
 
-def has_twilio_sender(Channel, numbers):
-    """Whether a Twilio channel that can verify its own deliveries holds one of the signed NUMBERS."""
-    for number, owner in Channel._liwan_number_owners(numbers).items():
-        if not twilio_holds(owner, number):
+def has_twilio_sender(channel, numbers):
+    """Whether a Twilio channel that can verify its own deliveries holds one of the signed NUMBERS for Meta CHANNEL.
+
+    A draft Twilio holder cannot reply, so it never silences a Meta channel that is live (`connected` or `error`); it
+    takes the number only from a Meta channel that is a draft too.
+    """
+    for number, owner in channel._liwan_number_owners(numbers).items():
+        if not twilio_holds(owner, number) or (owner.state not in SENDING_STATES and channel.state in SENDING_STATES):
             continue
         try:
             if owner._liwan_hook_secret('auth_token'):
@@ -136,7 +140,7 @@ class WhatsAppHookController(http.Controller):
         events = env['liwan.inbox.event'].with_context(**{INBOUND_EVENT_CONTEXT: INBOUND_EVENT_TOKEN})
         for channel in verified:
             routed = whatsapp.without_twilio_inbound(
-                payload, channel.phone_number_id, channel.display_phone_number, lambda numbers: has_twilio_sender(Channel, numbers),
+                payload, channel.phone_number_id, channel.display_phone_number, lambda numbers: has_twilio_sender(channel, numbers),
             )
             events._liwan_store(channel, raw, routed_payload=routed)
         return request.make_response('ok', headers=[('Content-Type', 'text/plain; charset=utf-8')])

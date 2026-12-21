@@ -376,11 +376,12 @@ class LiwanInboxChannel(models.Model):
 
         WhatsApp follows `_liwan_number_owners`: the usable holder of the confirmed number sends (also in `error`: the
         send itself reports a real provider failure) and takes the customer's messages; a draft holder takes them too,
-        to be answered once connected. A Meta channel takes its own deliveries unless a Twilio channel holds the number;
-        then Twilio's copy is the one stored. A Meta channel without a confirmed number yet cannot be ranked and decides
-        alone. A status report settles an earlier send, so every channel takes its own unless it or its connection is
-        disabled. Campaigns need the holder's last check passed on a connected account; they wait while it is in
-        `error`. TikTok sends while its account is connected and its channel is connected or in `error`.
+        to be answered once connected. A Meta channel takes its own deliveries; the webhook drops their customer
+        messages when Twilio holds the signed number (`has_twilio_sender`). A Meta channel without a confirmed number
+        yet cannot be ranked and sends alone. A status report settles an earlier send, so every channel takes its own
+        unless it or its connection is disabled. Campaigns need the holder's last check passed on a connected account;
+        they wait while it is in `error`. TikTok sends while its account is connected and its channel is connected or
+        in `error`.
         """
         self.ensure_one()
         self._liwan_flush_routing()
@@ -399,10 +400,8 @@ class LiwanInboxChannel(models.Model):
         owner = self._liwan_number_owners([number]).get(number) if number else None
         usable = statuses and state in SENDING_STATES
         send = usable and (owner == self if number else True)
-        if is_twilio:
-            messages = owner == self
-        else:
-            messages = statuses and not (owner and owner != self and twilio_holds(owner, number))
+        # A Meta delivery's customer messages are dropped per signed number by the webhook's `has_twilio_sender`.
+        messages = owner == self if is_twilio else statuses
         return Route(send=send, messages=messages, statuses=statuses, campaigns=send and checked)
 
     @api.model

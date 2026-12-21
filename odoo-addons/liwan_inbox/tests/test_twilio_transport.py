@@ -231,6 +231,8 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
     # expected (Twilio sends, Meta sends, Twilio takes the customer message, Meta keeps the customer message,
     # Twilio takes a status, Meta takes a status, stored copies of one customer message sent through both)).
     # Row 12's Meta send is not asserted: a Meta channel with no confirmed number cannot be ranked against Twilio.
+    # Row 15's copies are not asserted: the live Meta channel keeps its messages and the draft Twilio holder, which
+    # cannot see that unranked Meta channel, still stores a copy Twilio sends to it.
     OWNERSHIP_TABLE = (
         ('1 twilio connected alone', ('connected', 'connected'), ('disabled', 'connected', False), (1, 0, 1, 0, 1, 0, 1)),
         ('1 twilio errored alone', ('error', 'connected'), ('disabled', 'connected', False), (1, 0, 1, 0, 1, 0, 1)),
@@ -256,6 +258,8 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
         ('12 twilio errored, meta errored without a number', ('error', 'connected'), ('error', 'connected', False),
          (1, None, 1, 0, 1, 1, 1)),
         ('14 both draft', ('draft', 'connected'), ('draft', 'connected', False), (0, 0, 1, 0, 1, 1, 1)),
+        ('15 twilio draft, meta errored without a number', ('draft', 'connected'), ('error', 'connected', False),
+         (0, 1, 1, 1, 1, 1, None)),
     )
 
     def set_row(self, twilio_state, meta_state):
@@ -297,7 +301,8 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
                 })
                 self.assertEqual(status.status_code, 200 if twilio_status else 403)
                 self.process_pending_events()
-                self.assertEqual(len(self.customer_message_copies(wamid, sid)), copies)
+                if copies is not None:
+                    self.assertEqual(len(self.customer_message_copies(wamid, sid)), copies)
 
     def test_two_meta_channels_of_one_number_send_through_the_lower_id(self):
         """Row 13: a number registered again under a new Meta phone id, both channels in error."""
