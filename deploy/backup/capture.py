@@ -35,6 +35,8 @@ from deploy import s3_client
 from deploy.backup import artifact, snapshot, watch
 from deploy.backup.errors import PurgeIncompleteError, require
 from deploy.backup.manifest import (
+    CONTROL_PLANE_SOURCE,
+    KIND_DAILY,
     KIND_HOURLY,
     BackupManifest,
     as_utc,
@@ -42,7 +44,7 @@ from deploy.backup.manifest import (
     require_kind,
     require_tenant,
 )
-from deploy.backup.recover import latest_artifact
+from deploy.backup.recover import require_retention_survivor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -55,10 +57,6 @@ RPO_SECONDS = 3600
 RTO_SECONDS = 4 * 3600
 HOURLY_KEEP_DAYS = 7
 DAILY_KEEP_DAYS = 30
-
-# The source name of the control plane's own database. Keys are `<source>/<kind>/...`, so
-# this is also the prefix a tenant can never write: a tenant of this name is refused.
-CONTROL_PLANE_SOURCE = 'control-plane'
 
 # The id format of a tenant in the published registry (apps/web/server/utils/tenantHostResolver.ts,
 # `tenantPattern`). A purge is stricter than a capture: it must never accept a name the
@@ -202,15 +200,12 @@ def capture(
             key_id=keyring.current_id,
         )
         manifest_bytes = manifest.to_json(keyring).encode('utf-8')
-        listing = artifact.checksums(
-            (manifest.ciphertext_sha256, artifact.sha256_bytes(manifest_bytes)),
-            (artifact.ARTIFACT_CIPHERTEXT_NAME, artifact.MANIFEST_NAME),
-        )
+        listing = artifact.copy_checksums(manifest.ciphertext_sha256, artifact.sha256_bytes(manifest_bytes))
 
         # The manifest is the success marker: upload it only once the artifact and the
         # checksum listing are durable.
         store.put_file(prefix + artifact.ARTIFACT_CIPHERTEXT_NAME, ciphertext)
-        store.put(prefix + artifact.CHECKSUMS_NAME, listing.encode('utf-8'))
+        store.put(prefix + artifact.CHECKSUMS_NAME, listing)
         store.put(prefix + artifact.MANIFEST_NAME, manifest_bytes)
     return manifest
 
@@ -220,6 +215,9 @@ def prune(
     tenant: str,
     now: datetime | None = None,
     policy: RetentionPolicy | None = None,
+    *,
+    keyring: Keyring,
+    work_root: Path,
 ) -> PruneReport:
     """Delete artifacts beyond the window, but never the newest of a kind.
 
@@ -233,28 +231,46 @@ def prune(
     require_tenant(tenant)
     current = as_utc(now)
     active = policy or RetentionPolicy()
+    keys = artifact.inventory(store, tenant)
     reasons: dict[str, str] = {}
-    for kind, artifacts in artifact.footprints(store, tenant).items():
-        for index, ref in enumerate(artifacts):
-            inside = current - ref.captured_at <= active.keep_window(kind)
-            reason = (
-                KEEP_NEWEST if index == 0
-                else KEEP_INSIDE_WINDOW if inside
-                else DELETE_BEYOND_WINDOW
-            )
-            for key in store.list(ref.prefix):
-                reasons[key] = reason
-
-    kept: list[PruneAction] = []
-    deleted: list[PruneAction] = []
-    for key in store.list(f'{tenant}/'):
-        reason = reasons.get(key, KEEP_UNRECOGNISED)
-        if reason != DELETE_BEYOND_WINDOW:
-            kept.append(PruneAction(key=key, reason=reason))
+    survivors: list[artifact.ArtifactRef] = []
+    deletion_order: list[str] = []
+    for kind, artifacts in artifact.inventory_footprints(keys, tenant).items():
+        require(all(ref.captured_at <= current for ref in artifacts), 'backup inventory contains a future capture')
+        if not artifacts:
             continue
+        newest, *older = artifacts
+        for key in _retention_keys(newest):
+            reasons[key] = KEEP_NEWEST
+        for ref in older:
+            members = _retention_keys(ref)
+            if current - ref.captured_at <= active.keep_window(kind):
+                for key in members:
+                    reasons[key] = KEEP_INSIDE_WINDOW
+                continue
+            deletion_order.extend(members)
+            for key in members:
+                reasons[key] = DELETE_BEYOND_WINDOW
+        if any(reasons[ref.manifest_key] == DELETE_BEYOND_WINDOW for ref in older):
+            survivors.append(newest)
+
+    # Trust one listing for the plan, but verify the bytes of every required survivor
+    # before deleting anything from either kind.
+    for ref in survivors:
+        require_retention_survivor(store, keyring, ref, work_root)
+    kept = [PruneAction(key, reasons.get(key, KEEP_UNRECOGNISED))
+            for key in sorted(keys) if reasons.get(key) != DELETE_BEYOND_WINDOW]
+    deleted: list[PruneAction] = []
+    for key in deletion_order:
         store.delete(key)
-        deleted.append(PruneAction(key=key, reason=reason))
+        deleted.append(PruneAction(key, DELETE_BEYOND_WINDOW))
     return PruneReport(tenant=tenant, kept=tuple(kept), deleted=tuple(deleted))
+
+
+def _retention_keys(ref: artifact.ArtifactRef) -> tuple[str, ...]:
+    # Revoke discoverability before touching the ciphertext. A failed delete
+    # leaves an incomplete group, never a complete-looking broken reference.
+    return ref.manifest_key, ref.artifact_key, ref.prefix + artifact.CHECKSUMS_NAME
 
 
 def purge_tenant(
@@ -294,17 +310,22 @@ def newest_age(
     now: datetime | None = None,
     policy: RetentionPolicy | None = None,
 ) -> dict[str, object]:
-    """How old the newest complete artifact of one source is, and whether that is stale.
+    """Age of the newest complete listing, measured after the inventory finishes.
 
-    A source with no complete artifact is stale with a ``None`` age: nothing was ever
-    proven restorable from it. This is the number the ``backup_stale`` alert needs.
+    No keys are needed for this structural check. It does not authenticate an artifact
+    or prove restoration. With no complete listing, the source is stale with no age.
     """
+    refs = artifact.footprints(store, source)
     current = as_utc(now)
-    ref = latest_artifact(store, source)
+    newest_by_kind = {kind: values[0] for kind, values in refs.items() if values}
+    ref = max(newest_by_kind.values(), key=lambda value: value.captured_at, default=None)
+    daily = newest_by_kind.get(KIND_DAILY)
     age = None if ref is None else (current - ref.captured_at).total_seconds()
     limit = (policy or RetentionPolicy()).rpo_seconds
     return {
         'source': source,
+        'measured_at': current.isoformat(),
+        'newest_daily_captured_at': None if daily is None else daily.captured_at.isoformat(),
         'newest_captured_at': None if ref is None else ref.captured_at.isoformat(),
         'newest_kind': None if ref is None else ref.kind,
         'age_seconds': age,

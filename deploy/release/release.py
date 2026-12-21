@@ -58,6 +58,7 @@ import re
 import shutil
 import stat
 import sys
+import uuid
 import tempfile
 import time
 from dataclasses import dataclass
@@ -68,8 +69,14 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from deploy.backup import cli, lock as backup_lock  # noqa: E402 - path set just above
-from deploy.backup.errors import BackupError  # noqa: E402
-from deploy.release import databases, image_prune, pools, proof  # noqa: E402
+from deploy.backup.control_drill_report import control_exercise  # noqa: E402
+from deploy.backup.dump import valid_database_oid  # noqa: E402
+from deploy.backup.errors import BackupError, ObjectStorageUnsupportedError  # noqa: E402
+from deploy import s3_client  # noqa: E402
+from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
+from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
+from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
+from deploy.release import databases, image_prune, pools, proof, rebuild_recovery  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
@@ -102,7 +109,7 @@ CONTROL_MIGRATE_SERVICE = 'control-migrate'
 ENSURE_ROLES_SCRIPT = 'deploy/control-plane/ensure-roles.sh'
 CONTROL_PRIVATE_DIR_KEY = 'LIWAN_CONTROL_PRIVATE_DIR'
 OWNER_PASSWORD_FILE, APP_PASSWORD_FILE = 'control-db-owner-password', 'control-db-app-password'
-# The scratch database a release restores the control backup into, to migrate that copy before the maintenance window.
+# Prefix for a new rehearsal database and the old fixed name we still refuse to overwrite.
 CONTROL_REHEARSAL_DB = 'liwan_control_rehearsal'
 # The migration gate refuses an empty database unless its creator declares it fresh (apps/control-plane/src/db.ts). Only a
 # host's first deploy may declare it: it has no control database yet, so an empty one is what that release must migrate.
@@ -111,9 +118,16 @@ CONTROL_ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
 # derived from it there, so the password never reaches a command line, and a URL that cannot be pointed at another database
 # refuses instead of migrating production.
 REHEARSAL_MIGRATE_SCRIPT = (
-    'set -e; rehearsal="${CONTROL_MIGRATION_DATABASE_URL%/*}/' + CONTROL_REHEARSAL_DB + '"; '
-    '[ "$rehearsal" != "$CONTROL_MIGRATION_DATABASE_URL" ] || { echo "CONTROL_MIGRATION_DATABASE_URL names no database; refusing" >&2; exit 2; }; '
-    'CONTROL_MIGRATION_DATABASE_URL="$rehearsal" exec node --import tsx src/migrate.ts')
+    'set -e; CONTROL_MIGRATION_DATABASE_URL="$(node -e \''
+    'try { '
+    'const url = new URL(process.env.CONTROL_MIGRATION_DATABASE_URL); '
+    'const target = process.argv[1]; '
+    f'if (!["postgres:", "postgresql:"].includes(url.protocol) || url.pathname !== "/{CONTROL_DB}" || '
+    f'!/^{CONTROL_REHEARSAL_DB}_[a-f0-9]{{32}}$/.test(target) || '
+    'url.searchParams.has("database") || url.searchParams.has("dbname")) throw new Error(); '
+    'url.pathname = "/" + target; process.stdout.write(url.href); '
+    '} catch { console.error("Could not address the rehearsal database"); process.exitCode = 2; }'
+    '\' "$1")"; export CONTROL_MIGRATION_DATABASE_URL; exec node --import tsx src/migrate.ts')
 SHARED_WORKER_UNIT = 'liwan-shared-worker.service'
 APP_SERVICES = ('odoo', 'web', 'ai')
 PROXY_SERVICE = 'proxy'
@@ -746,11 +760,23 @@ class Releaser:
         """The ordinary prepare, then only what the operator's restores need: the release's env, the shared compose file the
         restore tools read, the ``current`` link, the tenant database and the control database up, and the control roles. No
         application starts and no worker permit is written."""
+        if 'recovery' in run:
+            rebuild_recovery.require_empty_registry(self.registry_file())
+            rebuild_recovery.Recovery(self, run, ROOT).require_idle(require_databases=False)
         self.prepare(run)
         checkout = self.checkout(run['commit'])
         self.activate(run['commit'], run['document']['release']['odooCommit'])
         self.start_database(checkout, [])  # the registry is not recovered yet: no database is bound, so none may exist
         self.ensure_control_roles(checkout)
+        if 'recovery' in run:
+            recovery = rebuild_recovery.Recovery(self, run, ROOT)
+            recovery.require_idle()
+            oid = self.database_oid(checkout, CONTROL_DB, True)
+            prior = run['recovery'].get('control_bootstrap_oid', oid)
+            if oid is None or oid != prior:
+                raise ReleaseError('rebuild_control_bootstrap_changed', EXIT_REFUSED)
+            run['recovery']['control_bootstrap_oid'] = oid
+            self.save_run(run)
 
     def pull(self, image: str) -> None:
         """One image, a bounded number of attempts each with a timeout: a stuck or reset connection must not stall the run."""
@@ -929,6 +955,11 @@ class Releaser:
         migration rehearsed on that copy. Both happen before anything enters maintenance."""
         if run['previous'] is None:
             return  # first deploy: no stack has run, so there is no data to copy
+        if 'controlBackup' in run:
+            # The capture phase leaves the old edge open. A process restart loses its hold and
+            # cannot establish that no newer writes occurred after this attempt's pinned copy.
+            raise ReleaseError('control_capture_interrupted',
+                               detail='clear the failed candidate with rollback before a fresh release capture')
         self.assert_runtime_role(self.pool.current.resolve(), self.run_bound(run))  # refused before anything but the worker stopped
         self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
         work = self.file(f'runs/{run["commit"]}/backup')
@@ -940,24 +971,38 @@ class Releaser:
         env = {**self.child_env, 'PYTHONPATH': str(ROOT)}
         try:
             for tenant in run['tenants']:
-                self.run_held_capture(tenant['database'], pipeline + common + [
+                self.run_held_capture(tenant['tenantId'], tenant['database'], pipeline + common + [
                     '--tenant', tenant['tenantId'], '--data-dir', self.config['LIWAN_RELEASE_ODOO_DATA_DIR'],
                     '--pg-host', self.config['LIWAN_RELEASE_PG_HOST'], '--pg-port', self.db_port(TENANT_DB_PORT),
-                    '--pg-user', POSTGRES_ADMIN_ROLE], env)
-            self.run_held_capture(CONTROL_DB, pipeline + common + [
+                    '--pg-user', POSTGRES_ADMIN_ROLE],
+                    {**env, cli.REGISTRY_ENVIRONMENT_VARIABLE: str(self.registry_file())})
+            pin = self.run_held_capture(CONTROL_PLANE_SOURCE, CONTROL_DB, pipeline + common + [
                 '--control-plane', '--db-name', CONTROL_DB, '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
                 '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER], env)
+            run['controlBackup'] = pin.payload()
+            self.save_run(run)
         except CommandFailed as failed:
             # A workspace on object storage is no fault of the host: no second run of this release will capture it either.
-            raise ReleaseError('object_storage_unsupported' if failed.returncode == cli.EXIT_OBJECT_STORAGE else 'backup_failed') from None
+            raise ReleaseError(ObjectStorageUnsupportedError.CODE if failed.returncode == cli.EXIT_OBJECT_STORAGE else 'backup_failed') from None
+        except BackupError:
+            raise ReleaseError('backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
-        self.rehearse_control_migration(run)
+        self.rehearse_control_migration(run, pin)
 
-    def run_held_capture(self, database: str, argv: list[str], env: dict) -> None:
+    def run_held_capture(self, source: str, database: str, argv: list[str], env: dict) -> PinnedArtifact:
         """One of this run's own captures: the child inherits this process's hold on ``database``, so it skips the shared step
         the timer's captures must take, and still takes the exclusive capture lock. See ``backup_lock.holds_exclusively``."""
         descriptor = self.hold.descriptor(database)
-        self.run_command(argv, env={**env, backup_lock.RELEASE_HOLD_FD_ENV: str(descriptor)}, pass_fds=(descriptor,))
+        _code, output = self.run_command(argv, env={**env, backup_lock.RELEASE_HOLD_FD_ENV: str(descriptor)},
+                                         pass_fds=(descriptor,))
+        payload = strict_json(output)
+        if not isinstance(payload, dict) or payload.get('status') != 'captured':
+            raise BackupError('release capture did not return a receipt')
+        pin = PinnedArtifact.from_payload(payload.get('artifact_ref'))
+        pin.require_binding(source, database)
+        if pin.kind != KIND_HOURLY:
+            raise BackupError('release capture returned the wrong kind')
+        return pin
 
     def control_private_dir(self) -> Path:
         """The directory of the control plane's private files (``init-host.sh``), or a refusal: the role passwords are read from it."""
@@ -985,48 +1030,99 @@ class Releaser:
         except CommandFailed:
             raise ReleaseError('control_roles_failed') from None
 
-    def rehearse_control_migration(self, run: dict) -> None:
+    def control_restore_command(self, target: str, scratch: Path, pin: PinnedArtifact) -> list[str]:
+        client_bin = Path(self.config['LIWAN_RELEASE_PG_DUMP']).parent
+        return ['python3', '-B', str(ROOT / 'deploy/control-plane/restore_control_plane.py'), 'restore',
+                '--target-db', target, '--source-db', CONTROL_DB, '--scratch-root', str(scratch),
+                '--artifact-ref', json.dumps(pin.payload()),
+                '--psql', str(client_bin / 'psql'), '--pg-restore', str(client_bin / 'pg_restore'),
+                '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
+                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER,
+                '--owner-role', CONTROL_OWNER_ROLE]
+
+    def rehearse_control_migration(self, run: dict, pin: PinnedArtifact) -> None:
         """Migrate a restored copy of the control backup this run captured, before the maintenance window touches production.
 
         The real migration runs in ``upgrade``, after the stop, so a database the new build refuses, a statement it breaks
         or a lock it waits on would be discovered only inside maintenance, after the snapshot. This rehearsal restores the
         copy into a scratch database with ``restore_control_plane.py`` (the disaster-drill tool, so there is one restore
-        path) and runs the candidate's own ``control-migrate`` on it. The scratch database is dropped whatever the outcome:
-        no plaintext copy of the billing database outlives the rehearsal.
+        path) and runs the candidate's own ``control-migrate`` on it. The rehearsal database has a name unique to this
+        attempt and is dropped after the attempt, its oid checked in the drop transaction, including when the restore
+        tool fails after creating it and prints no record. A database that was already present is never touched and
+        stays for inspection.
         """
         checkout = self.checkout(run['commit'])
-        scratch = self.file(f'runs/{run["commit"]}/backup/rehearsal')
-        shutil.rmtree(scratch, ignore_errors=True)  # a resumed run finds the work directory of the earlier attempt
-        client_bin = Path(self.config['LIWAN_RELEASE_PG_DUMP']).parent  # psql and pg_restore beside the pinned pg_dump
-        drop = f'DROP DATABASE IF EXISTS {identifier(CONTROL_REHEARSAL_DB)};\n'
-        restore = ['python3', '-B', str(checkout / 'deploy/control-plane/restore_control_plane.py'), 'restore',
-                   '--target-db', CONTROL_REHEARSAL_DB, '--scratch-root', str(scratch),
-                   '--psql', str(client_bin / 'psql'), '--pg-restore', str(client_bin / 'pg_restore'),
-                   '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
-                   '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER,
-                   '--owner-role', CONTROL_OWNER_ROLE]
-        if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
-            restore += ['--store-root', self.config['LIWAN_RELEASE_BACKUP_STORE_ROOT']]
+        scratch_root = self.file(f'runs/{run["commit"]}/backup')
+        sync_mkdir(scratch_root)
+        local_store = self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT')
+        # The name is private to this attempt, including the interval between CREATE
+        # DATABASE and the restore tool's first catalog read.
+        target = f'{CONTROL_REHEARSAL_DB}_{uuid.uuid4().hex}'
         # The candidate's image, not the served one: compose takes the image tag from this file for interpolation.
         candidate = self.file(f'runs/{run["commit"]}/rehearsal.env')
         write_atomic(candidate, release_env_text(run['commit'], run['document']['release']['odooCommit']))
         migrate = self.control_compose(checkout, candidate) + [
             '--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T', '--entrypoint', 'sh', CONTROL_MIGRATE_SERVICE,
-            '-c', REHEARSAL_MIGRATE_SCRIPT]
-        self.log(f'rehearsing the control migration on the captured backup in {CONTROL_REHEARSAL_DB}')
-        try:
+            '-c', REHEARSAL_MIGRATE_SCRIPT, 'sh', target]
+        environment = {**self.child_env, 'PYTHONPATH': str(ROOT)}
+        environment.pop(REPORT_DIR_ENV, None)
+        with (tempfile.TemporaryDirectory(prefix='rehearsal-', dir=scratch_root) as temporary,
+              control_exercise(self.child_env, enabled=not local_store) as attempt):
+            attempt.captured_at = pin.ref.captured_at
+            restore = self.control_restore_command(target, Path(temporary) / 'restore', pin)
+            if local_store:
+                restore += ['--store-root', local_store]
+            created_oid = None
+            attempted = False
             try:
-                self.psql(checkout, drop, control=True)
-                self.run_command(restore, env={**self.child_env, 'PYTHONPATH': str(checkout)})
-                self.log_schema_versions(self.run_command(migrate)[1])
-            except CommandFailed:
-                raise ReleaseError('control_migration_rehearsal_failed') from None
-        finally:
-            candidate.unlink(missing_ok=True)
-            try:
-                self.psql(checkout, drop, control=True)
-            except CommandFailed:
-                self.log(f'{CONTROL_REHEARSAL_DB} could not be dropped; the next run drops it before restoring again')
+                try:
+                    if (self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) is not None
+                            or self.database_oid(checkout, target, True) is not None):
+                        raise ReleaseError('control_rehearsal_target_occupied', detail='inspect the existing rehearsal database')
+                    attempted = True
+                    self.log('rehearsing the control migration on the captured backup')
+                    _code, output = self.run_command(restore, env=environment)
+                    try:
+                        record = strict_json(output)
+                    except BackupError:
+                        raise ReleaseError('control_migration_rehearsal_failed') from None
+                    if (not isinstance(record, dict) or record.get('restore_verified') is not True
+                            or record.get('target_db') != target
+                            or not valid_database_oid(record.get('target_db_oid'))):
+                        raise ReleaseError('control_migration_rehearsal_failed')
+                    created_oid = record['target_db_oid']
+                    if self.database_oid(checkout, target, True) != created_oid:
+                        raise ReleaseError('control_rehearsal_target_changed')
+                    self.log_schema_versions(self.run_command(migrate)[1])
+                    attempt.verified = True
+                except CommandFailed:
+                    raise ReleaseError('control_migration_rehearsal_failed') from None
+            finally:
+                candidate.unlink(missing_ok=True)
+                if attempted:
+                    try:
+                        # A restore that fails after its CREATE DATABASE prints no record. The name is private to this attempt and
+                        # was free above, so whatever holds it now was created by this run; the drop still checks the oid.
+                        if created_oid is None:
+                            created_oid = self.database_oid(checkout, target, True)
+                        if created_oid is not None:
+                            self.drop_control_rehearsal(checkout, target, created_oid)
+                    except (CommandFailed, ReleaseError):
+                        attempt.verified = False
+                        raise ReleaseError('control_rehearsal_cleanup_failed',
+                                           detail=f'{target} cleanup was not verified; inspect it before retrying') from None
+
+    def drop_control_rehearsal(self, checkout: Path, target: str, created_oid: int) -> None:
+        """Park the identified database under the release lock before dropping it."""
+        parked = f'{CONTROL_REHEARSAL_DB}_drop_{uuid.uuid4().hex}'
+        name = identifier(parked)
+        # RENAME locks the database until commit. A mismatch aborts the transaction, so a
+        # replacement keeps its original name and never reaches the final DROP (no FORCE).
+        self.psql(checkout,
+                  f'BEGIN;\nALTER DATABASE {identifier(target)} RENAME TO {name};\n'
+                  f'SELECT 1 / count(*) FROM pg_database WHERE datname = {databases.literal(parked)} AND oid = {created_oid};\n'
+                  f'ALTER DATABASE {name} ALLOW_CONNECTIONS false;\nCOMMIT;\nDROP DATABASE {name};\n',
+                  control=True)
 
     def log_schema_versions(self, output: str) -> None:
         """The migration's own record of the version it found and the one it left: the release log names both."""
@@ -2272,12 +2368,14 @@ class Releaser:
         return int(oid) if oid else None
 
     # --- rebuild -----------------------------------------------------------------------------------------
-    def rebuild(self) -> int:
+    def rebuild(self, *, restore_plan: Path | None = None, confirm_keys=False,
+                confirm_financial=False, confirm_services=False) -> int:
         """Operator command, run twice with the same command line. The first call prepares the host and ends ``waiting``; the
         operator then restores the control plane, recovers the registry and restores every tenant; the second call checks
         all of it, refusing with nothing changed when anything is missing, and then runs the ordinary upgrade, start, probes,
         open and commit. A call that finds a rebuild past the wait resumes it like ``run`` resumes its own."""
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag, rebuild=True)
+        approvals = rebuild_recovery.load_plan(restore_plan, self.environment, tag) if restore_plan is not None else None
         credential = Credential.from_environment(self.environ)
         self.platform = f'linux/{host_architecture(self.machine)}'
         self.require_worker_fence()
@@ -2286,13 +2384,34 @@ class Releaser:
         unfinished = self.read_run()
         self.require_rebuildable(unfinished)
         if unfinished is None:
-            return self.begin_rebuild(tag, credential)
+            if confirm_financial or confirm_services:
+                raise ReleaseError('rebuild_confirmation_premature', EXIT_REFUSED)
+            if approvals is not None and not confirm_keys:
+                raise ReleaseError('rebuild_keys_confirmation_missing', EXIT_REFUSED,
+                                   'restore and verify external keys, then rerun with --confirm-recovery-keys')
+            if approvals is None and confirm_keys:
+                raise ReleaseError('rebuild_plan_required', EXIT_REFUSED)
+            return self.begin_rebuild(tag, credential, approvals)
         if unfinished['ref'] != f'refs/tags/{tag}':
             raise ReleaseError('rebuild_tag_mismatch', EXIT_REFUSED,
                                f'the unfinished rebuild is of {unfinished["ref"].removeprefix("refs/tags/")}, not {tag}')
+        automatic = unfinished.get('recovery')
+        if approvals is not None and (automatic is None or automatic.get('targets') != approvals):
+            raise ReleaseError('rebuild_plan_changed', EXIT_REFUSED, 'use the original approved references for this rebuild')
+        if automatic is None and (confirm_keys or confirm_financial or confirm_services):
+            raise ReleaseError('rebuild_plan_required', EXIT_REFUSED)
         if unfinished['phase'] != RESTORING_PHASE:
             self.open_source(tag, credential)
             return self.resume(unfinished)
+        if automatic is not None:
+            try:
+                waiting = rebuild_recovery.Recovery(self, unfinished, ROOT).restore(
+                    financial_confirmed=confirm_financial, serve_confirmed=confirm_services)
+            except (BackupError, s3_client.StorageError, OSError, ValueError, CommandFailed) as error:
+                raise ReleaseError('rebuild_restore_preflight_failed', EXIT_REFUSED,
+                                   'could not verify the pinned backup or restore target configuration') from error
+            if waiting is not None:
+                return waiting
         self.require_restored(unfinished)
         self.set_phase(unfinished, 'quiescing')
         return self.forward(unfinished)
@@ -2308,13 +2427,15 @@ class Releaser:
         if self.file('halted.json').exists():
             raise ReleaseError('halt_record_present', EXIT_REFUSED, 'a halt record exists: fix its cause and run "rollback" first')
 
-    def begin_rebuild(self, tag: str, credential: Credential) -> int:
+    def begin_rebuild(self, tag: str, credential: Credential, approvals: dict | None = None) -> int:
         """The first call: the candidate passes every check an ordinary run applies, the staging proof included, then the host is prepared."""
         self.open_source(tag, credential)
         candidate = self.source.candidate()  # a named tag: GitHub has it or the command refuses
         if (failed := self.failed_before(candidate)) is not None:
             return failed
         run = {**self.candidate_run(candidate, None), 'mode': REBUILD_MODE}
+        if approvals is not None:
+            run['recovery'] = {'targets': approvals, 'completed': {}}
         self.set_phase(run, 'verified')
         return self.forward(run)
 
@@ -2365,10 +2486,11 @@ class Releaser:
                 or record.get('database') != database or type(references) is not int):
             raise ReleaseError('tenant_restore_unverified', EXIT_REFUSED,
                                f'the restore record of tenant {tenant_id} does not show a verified restore of {database}')
-        if references != 0:
+        verified_objects = record.get('bucket_objects_verified', 0)
+        if (references < 0 or type(verified_objects) is not int or verified_objects != references
+                or (references and record.get('bucket_binding_verified') is not True)):
             raise ReleaseError('tenant_restore_bucket_references', EXIT_REFUSED,
-                               f'the restored database of tenant {tenant_id} points at {references} objects in a bucket '
-                               'this host cannot read back')
+                               f'the tenant {tenant_id} restore does not prove read-back of every external object')
         if self.database_oid(checkout, database, False) is None:
             raise ReleaseError('tenant_database_missing', EXIT_REFUSED, f'database {database} of tenant {tenant_id} does not exist')
         if self.psql(checkout, f'SELECT datallowconn FROM pg_database WHERE datname = {databases.literal(database)};\n') == 'f':
@@ -2579,6 +2701,13 @@ def parse_args(argv):
     parser.add_argument('--tag', action='append', help='production, and required by rebuild on every environment: the release/19.0.X.Y.Z tag to apply (once)')
     parser.add_argument('--pool', help='every command but run and rebuild: the pool to report, roll back, prune or restore')
     parser.add_argument('--release', help='emergency-restore only, and required there: the commit or tag whose snapshots are restored')
+    parser.add_argument('--restore-plan', type=Path, help='rebuild only: private JSON plan with pinned restore approvals')
+    parser.add_argument('--confirm-recovery-keys', action='store_true',
+                        help='rebuild only: the independent recovery keys and provider credentials are restored and verified')
+    parser.add_argument('--confirm-financial-reconciliation', action='store_true',
+                        help='rebuild only: reconcile the verified control database before republishing the registry')
+    parser.add_argument('--start-restored-services', action='store_true',
+                        help='rebuild only: start services after verifying all restored targets; DNS remains manual')
     return parser.parse_args(argv)
 
 
@@ -2593,6 +2722,9 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
         if len(tags) > 1:
             raise ReleaseError('tag_repeated', EXIT_REFUSED, '--tag may be given once')
         tag = tags[0] if tags else None
+        if args.command != 'rebuild' and (args.restore_plan is not None or args.confirm_recovery_keys
+                                          or args.confirm_financial_reconciliation or args.start_restored_services):
+            raise ReleaseError('rebuild_option_not_allowed', EXIT_REFUSED, 'restore plan and recovery approvals require rebuild')
         if tag is not None and args.command not in ('run', 'rebuild'):
             raise ReleaseError('tag_not_allowed', EXIT_REFUSED, '--tag belongs to the run and rebuild commands only')
         if args.pool is not None and args.command in ('run', 'rebuild'):
@@ -2632,7 +2764,11 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             if args.command == 'run':
                 return run_pools(releasers)
             releaser = releasers[0]
-            operation = {'rollback': releaser.rollback, 'prune-snapshots': releaser.prune_snapshots, 'rebuild': releaser.rebuild,
+            operation = {'rollback': releaser.rollback, 'prune-snapshots': releaser.prune_snapshots,
+                         'rebuild': lambda: releaser.rebuild(restore_plan=args.restore_plan,
+                                                             confirm_keys=args.confirm_recovery_keys,
+                                                             confirm_financial=args.confirm_financial_reconciliation,
+                                                             confirm_services=args.start_restored_services),
                          'emergency-restore': lambda: releaser.emergency_restore(args.release)}[args.command]
             with Lock(releaser.file('lock')) as pool_held:
                 if not pool_held:

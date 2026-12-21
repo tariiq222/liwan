@@ -8,7 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DOC = (ROOT / 'docs/operations/control-plane-backup-restore.md').read_text(encoding='utf-8')
-SCRIPT = '/opt/liwan/current/deploy/control-plane/backup-control-plane.sh'
+ENTRYPOINT = '/usr/bin/python3 -B -m deploy.backup.schedule control'
 ENV_FILE = '/etc/liwan/control-backup.env'
 
 
@@ -23,7 +23,7 @@ def unit(name):
 class ControlBackupUnits(unittest.TestCase):
     def test_capture_service_runs_the_script_with_the_instance_kind(self):
         service = unit('liwan-control-backup@.service')['Service']
-        self.assertEqual(service['ExecStart'], f'{SCRIPT} %i')
+        self.assertEqual(service['ExecStart'], f'{ENTRYPOINT} %i')
         self.assertEqual(service['EnvironmentFile'], ENV_FILE)
         self.assertEqual(service['Type'], 'oneshot')
         self.assertEqual(service['StateDirectory'], 'liwan-control-backup')
@@ -41,7 +41,7 @@ class ControlBackupUnits(unittest.TestCase):
     def test_check_unit_runs_check_every_ten_minutes(self):
         service = unit('liwan-control-backup-check.service')['Service']
         timer = unit('liwan-control-backup-check.timer')['Timer']
-        self.assertEqual(service['ExecStart'], f'{SCRIPT} check')
+        self.assertEqual(service['ExecStart'], f'{ENTRYPOINT} check')
         self.assertEqual(service['EnvironmentFile'], ENV_FILE)
         self.assertEqual(timer['Unit'], 'liwan-control-backup-check.service')
         self.assertEqual(timer['OnCalendar'], '*-*-* *:00/10:00')
@@ -82,8 +82,8 @@ class ControlBackupUnits(unittest.TestCase):
             self.assertIsNotNone(match, key)
             self.assertTrue(match.group(1).startswith('/var/lib/liwan-control-backup/'), key)
 
-    def test_document_names_the_units_script_and_env_file(self):
-        self.assertIn(SCRIPT, DOC)
+    def test_document_names_the_units_scheduler_and_env_file(self):
+        self.assertIn('python3 -B -m deploy.backup.schedule control', DOC)
         self.assertIn('/etc/liwan/control-backup.env', DOC)
         self.assertIn('every 30 minutes', DOC)
         self.assertIn('02:15 UTC', DOC)
@@ -96,11 +96,13 @@ class ControlBackupUnits(unittest.TestCase):
             self.assertTrue((HERE / name).is_file(), name)
         self.assertNotIn('*/30 * * * *', DOC)
 
-    def test_env_example_covers_the_script_variables(self):
+    def test_env_example_covers_the_control_scheduler_paths(self):
         keys = set(re.findall(r'^#?\s*([A-Z][A-Z0-9_]+)=', (HERE / 'control-backup.env.example').read_text(encoding='utf-8'), re.M))
-        script = (HERE / 'backup-control-plane.sh').read_text(encoding='utf-8')
-        for variable in set(re.findall(r'\b(LIWAN_(?:CONTROL_BACKUP|BACKUP)_[A-Z0-9_]+)', script)):
-            self.assertIn(variable, keys)
+        self.assertTrue({
+            'LIWAN_CONTROL_BACKUP_DB_NAME', 'LIWAN_CONTROL_BACKUP_WORK_ROOT', 'LIWAN_CONTROL_BACKUP_PG_DUMP',
+            'LIWAN_CONTROL_BACKUP_PG_HOST', 'LIWAN_CONTROL_BACKUP_PG_PORT', 'LIWAN_CONTROL_BACKUP_PG_USER',
+            'LIWAN_CONTROL_BACKUP_STATE_DIR', 'LIWAN_CONTROL_BACKUP_STORE_ROOT', 'LIWAN_BACKUP_REPORT_DIR',
+        }.issubset(keys))
 
 
 if __name__ == '__main__':

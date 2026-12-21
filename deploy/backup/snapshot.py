@@ -27,11 +27,11 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from deploy.backup import watch
+from deploy.backup import tenant_storage, watch
 from deploy.backup.artifact import DATABASE_MEMBER, MANIFEST_NAME, sha256_file
 from deploy.backup.bucket import (
     BucketManifest,
@@ -39,7 +39,9 @@ from deploy.backup.bucket import (
     ObjectReference,
     ReferencedObjectsError,
     copy_out,
+    is_external_key,
 )
+from deploy.backup.disk_space import WORKING_COPIES, require_free_storage, space_for
 from deploy.backup.dump import (
     build_pg_dump_argv,
     build_pg_restore_table_argv,
@@ -50,13 +52,14 @@ from deploy.backup.dump import (
     run_checked,
     validate_db_name,
 )
-from deploy.backup.disk_space import WORKING_COPIES, require_free_storage, space_for
-from deploy.backup.errors import BackupError, require
+from deploy.backup.errors import BackupError, ObjectStorageUnsupportedError, require
 from deploy.backup.lock import database_lock
 from deploy.backup.manifest import CONSISTENCY_SNAPSHOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+    from deploy.s3_client import Credentials
 
 # The snapshot has no recovery claim of its own: only a restore proves a copy restores.
 RECOVERY_READY = False
@@ -151,6 +154,7 @@ class CaptureSource:
     pg_port: str | None = None
     pg_user: str | None = None
     transport: DatabaseTransport | None = None
+    attachment_storage: Credentials | None = field(default=None, repr=False)
 
 
 def validate_filestore(path_str: str | Path, db_name: str) -> Path:
@@ -282,6 +286,14 @@ def _copy_once(
         attachments = Path(scratch) / f'{ATTACHMENT_TABLE}.sql'
         transport.table_data(dump_path, ATTACHMENT_TABLE, attachments)
         references, attachment_count = _read_references(attachments, source.bucket)
+        storage = Path(scratch) / 'fs_storage.sql'
+        transport.table_data(dump_path, 'fs_storage', storage)
+        storage_rows = tenant_storage.storage_rows_from_dump(storage)
+        expected = source.attachment_storage
+        if expected is not None:
+            tenant_storage.require_storage_record(storage_rows, expected)
+        elif storage_rows or any(is_external_key(key) for key in references):
+            raise ObjectStorageUnsupportedError('the workspace keeps files on object storage without a trusted capture binding')
     _require_object_room(references, dump_path, destination.parent)
     return copy_out(source.bucket, references, destination), attachment_count
 

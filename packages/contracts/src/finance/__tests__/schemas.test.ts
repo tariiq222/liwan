@@ -139,6 +139,46 @@ describe('the action contract of a finance record', () => {
     expect(FinanceInvoiceDetailSchema.parse(body)).toEqual(body)
   })
 
+  it('carries the fiscal position and approval actions of a draft vendor bill', () => {
+    const draft = {
+      ...detail,
+      move_type: 'in_invoice',
+      state: 'draft',
+      name: null,
+      journal: { id: 7, name: 'Purchases' },
+      fiscal_position: { id: 8, name: 'Approval Mapping' },
+      approval: {
+        ...NO_APPROVAL_DETAIL,
+        required: true,
+        status: 'withdrawn',
+        request_id: 19,
+        revision: 2,
+        document_revision: 5,
+        allowed_actions: ['submit'],
+        cycle: 1,
+        process_revision: 1,
+        steps: [{
+          sequence: 1, name: 'Finance review', resolver: 'finance_reviewers', resolver_label: 'Finance reviewers',
+          reviewers: [{ id: 1, name: 'Mapping reviewer', user_id: 31 }], status: 'waiting',
+        }],
+        events: [
+          {
+            id: 4,
+            actor: { id: 3, name: 'Finance Manager', user_id: 29 },
+            comment: 'Fiscal position mapping changed',
+            created_at: '2026-01-01T00:00:00Z',
+            cycle: 1,
+            kind: 'withdrawn',
+          },
+        ],
+      },
+      allowed_actions: ['edit', 'delete', 'cancel'],
+      blocked_actions: [{ action: 'post', reason: 'approval_required' }],
+    }
+    expect(FinanceInvoiceDetailSchema.parse(draft)).toEqual(draft)
+    expect(() => FinanceInvoiceDetailSchema.parse({ ...draft, fiscal_position: { id: 8 } })).toThrow()
+  })
+
   it('requires both lists and is strict about an action, a reason and an extra key', () => {
     const { allowed_actions: _allowed, ...withoutAllowed } = { ...detail, allowed_actions: [], blocked_actions: [] }
     expect(() => FinanceInvoiceDetailSchema.parse(withoutAllowed)).toThrow()

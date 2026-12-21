@@ -34,9 +34,8 @@ from deploy.backup.manifest import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Sequence
     from datetime import datetime
-
-    from collections.abc import Callable, Sequence
 
     from deploy.backup.store import ObjectStore
 
@@ -44,6 +43,7 @@ ARTIFACT_NAME = 'artifact.tar'
 ARTIFACT_CIPHERTEXT_NAME = 'artifact.tar.enc'
 MANIFEST_NAME = 'manifest.json'
 CHECKSUMS_NAME = 'checksums.sha256'
+_FOOTPRINT_MEMBERS = (ARTIFACT_CIPHERTEXT_NAME, MANIFEST_NAME, CHECKSUMS_NAME)
 # What one artifact may hold: the database half, the index of the bucket half, the objects
 # themselves under their own keys, and the snapshot manifest that pins them. Nothing else.
 DATABASE_MEMBER = 'database.dump'
@@ -101,35 +101,55 @@ def kind_of(tenant: str, key: str) -> tuple[str, datetime] | None:
     if len(parts) != 4 or parts[0] != tenant or parts[1] not in CAPTURE_KINDS:
         return None
     try:
-        return parts[1], parse_stamp(parts[2])
+        captured_at = parse_stamp(parts[2])
     except BackupError:
         return None
+    return (parts[1], captured_at) if parts[2] == captured_at.strftime(STAMP_FORMAT) else None
 
 
 def footprints(store: ObjectStore, tenant: str, *, kinds: Sequence[str] = BACKUP_KINDS) -> dict[str, list[ArtifactRef]]:
     """Every complete artifact of the requested kinds, newest first inside each kind.
 
-    The manifest is uploaded last, so only an artifact whose manifest exists counts:
-    ciphertext whose manifest upload failed is a partial capture. It is neither a restore
-    candidate nor a copy that justifies pruning an older complete one.
+    The manifest is uploaded last. All three objects must be listed together for
+    a copy to count towards structural freshness or be considered for recovery.
+    Their presence alone does not authenticate a copy or justify pruning.
 
     The default is the two retention kinds, so retention and the drill never see an
     operator's ``candidate`` copy; asking for that kind is how a fetch gets it back.
     """
+    return inventory_footprints(inventory(store, tenant), tenant, kinds=kinds)
+
+
+def inventory(store: ObjectStore, tenant: str) -> set[str]:
+    """One fully read listing; reject ambiguous listings before deriving any destructive plan."""
+    require_tenant(tenant)
+    prefix = f'{tenant}/'
+    listed = store.list(prefix)
+    keys = set(listed)
+    require(len(keys) == len(listed) and all(key.startswith(prefix) for key in keys),
+            'backup inventory contains duplicate or foreign keys')
+    return keys
+
+
+def inventory_footprints(
+    keys: Collection[str], tenant: str, *, kinds: Sequence[str] = BACKUP_KINDS,
+) -> dict[str, list[ArtifactRef]]:
+    """Find complete artifacts using an existing inventory."""
     require_tenant(tenant)
     for kind in kinds:
         require_kind(kind)
-    keys = set(store.list(f'{tenant}/'))
     found: dict[str, dict[str, ArtifactRef]] = {kind: {} for kind in kinds}
     for key in keys:
+        parts = key.split('/')
+        if len(parts) != 4 or parts[0] != tenant or parts[1] not in found or parts[3] not in _FOOTPRINT_MEMBERS:
+            continue
         split = kind_of(tenant, key)
-        if split is None or not key.endswith('/' + ARTIFACT_CIPHERTEXT_NAME):
+        require(split is not None, 'backup inventory contains a noncanonical artifact stamp')
+        if parts[3] != ARTIFACT_CIPHERTEXT_NAME:
             continue
         kind, captured_at = split
-        if kind not in found:
-            continue
         prefix = key.rsplit('/', 1)[0] + '/'
-        if prefix + MANIFEST_NAME not in keys:
+        if not all(prefix + member in keys for member in _FOOTPRINT_MEMBERS):
             continue
         found[kind][prefix] = ArtifactRef(
             tenant=tenant,
@@ -150,6 +170,10 @@ def checksums(digests: Sequence[str], object_names: Sequence[str]) -> str:
         f'{digest}{CHECKSUM_LINE_SEPARATOR}{name}\n'
         for digest, name in zip(digests, object_names)
     )
+
+
+def copy_checksums(ciphertext_digest: str, manifest_digest: str) -> bytes:
+    return checksums((ciphertext_digest, manifest_digest), (ARTIFACT_CIPHERTEXT_NAME, MANIFEST_NAME)).encode('utf-8')
 
 
 def archive_snapshot(source_dir: Path, target_tar: Path) -> str:
