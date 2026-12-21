@@ -57,11 +57,22 @@ Detailed packaging, pricing, rollout order, and comparative savings evidence
 remain to be established. A shared platform means connected work inside each
 company; it does not permit sharing data between customer companies.
 
+### How LiwanOS serves customers (2026-12-21)
+
+Owner decision 2026-12-21: the LiwanOS team serves the customer. The team creates
+the customer account, agrees the commercial deal, activates the workspace, and
+handles subscription changes and other requests. Flows where the customer submits
+a request and the LiwanOS team acts on it are valid product designs. After any
+customer request, the interface must clearly tell the customer what happens next.
+Direct online steps that exist in code (for example paying an invoice online or
+cancelling renewal) are optional conveniences; no customer flow is required to
+run without the team.
+
 ## Operating Context
 
 - Customer UI: `apps/web` (Nuxt 4) talking to Odoo through `/api/v1`.
 - Engine: Odoo 19 CE. Foundation: `liwan_core` (capabilities/identity), `liwan_platform` and `liwan_api` (HTTP). Shared services used by several applications: `liwan_directory` (the people picker), `liwan_notify` (the notification bell), `liwan_customers` (customer identity, sharing, privacy and export), `liwan_products` (product definition, pricing and taxes), `liwan_ai`, `liwan_payments` (online payments through the tenant's own gateway account) and `liwan_integrations_sa` (the connections to outside providers, managed at `/settings/integrations`). Application addons: `liwan_tasks` (personal tasks without a project), `liwan_pmo` (projects and project-linked task workflows), `liwan_hr`, `liwan_finance`, `liwan_documents`, `liwan_operations`, `liwan_meetings`, `liwan_chat`, `liwan_crm`, `liwan_sales`, `liwan_helpdesk`, `liwan_inbox`, `liwan_appointments`, `liwan_telephony`, `liwan_inventory` and `liwan_purchase`. Bridge addons (`liwan_<a>_<b>`, for example `liwan_tasks_pmo`, `liwan_meetings_pmo`, `liwan_crm_tasks`, `liwan_helpdesk_sales`, `liwan_sales_finance`, `liwan_inventory_finance`, `liwan_inventory_sales`, `liwan_hr_expense_finance`) link two applications; the full list and ranks are in `tools/arch_layers.json`. The `/ai` workspace calls the separately configured `apps/ai-service`.
-- Primary hosting target: self-service SaaS on shared application services,
+- Primary hosting target: SaaS on shared application services,
   with a separate database and filestore per customer. Managed dedicated and
   customer-hosted deployments remain separate options. See the
   [hosting contract](../../docs/superpowers/specs/liwan-shared-saas-and-sovereign-deployment.md)

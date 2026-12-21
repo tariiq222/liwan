@@ -1,6 +1,6 @@
 # CP0 — عقود ليوان التجارية وفصل النسخة المستقلة
 
-> **حدّ تاريخي:** بنود هذه المسودة التجارية السابقة لا تلغي قرار المنتج الأحدث: SaaS ذاتي الخدمة بخدمات مشتركة وقاعدة وملفات مستقلة، والحكومة غير SaaS؛ fork حكومي مستقبلي مشروط لا ممنوع مطلقًا. راجع [عقد الاتجاه الحالي](liwan-shared-saas-and-sovereign-deployment.md) قبل اعتماد أي بند.
+> **حدّ تاريخي:** بنود هذه المسودة التجارية السابقة لا تلغي قرار المنتج الأحدث: SaaS بخدمات مشتركة وقاعدة وملفات مستقلة، والحكومة غير SaaS؛ fork حكومي مستقبلي مشروط لا ممنوع مطلقًا. راجع [عقد الاتجاه الحالي](liwan-shared-saas-and-sovereign-deployment.md) قبل اعتماد أي بند.
 
 > **ملاحظة حالة 2026-12-19:** قرارات D01–D04 ما زالت غير معتمدة تفصيليًا في هذا الملف، وهذه الملاحظة لا تعتمدها ولا تحسمها. الاتجاه النشط وبواباته معرّفة في [عقد الاستضافة الحالي](liwan-shared-saas-and-sovereign-deployment.md) و[حالة اتجاه الاستضافة SaaS](../../project-closure/saas-hosting-direction-status.md). المراجع مثل `deploy/Caddyfile` و`deploy/provision.sh` تاريخية: الشجرة الحالية أزالتها بلا مقابل مباشر بنفس الاسم.
 
@@ -69,7 +69,7 @@
 |---|---|---|
 | `commercial_mode` | `saas | non_saas` | مطلوب بعد ترحيل معتمد، بلا default صامت للقواعد القديمة |
 | `entitlement_source` | `control_plane | local_policy` | saas ↔ control_plane، non_saas ↔ local_policy في الإصدار الأول |
-| `hosting_model` | `shared_managed | dedicated_managed | customer_hosted` (القيمة القديمة `managed` أُلغيت وحُوّلت صفوفها في `schema_034`) | التسجيل اليدوي من لوحة البائع يقبل `dedicated_managed` و`customer_hosted` فقط؛ `shared_managed` يكتبه الإعداد الذاتي المشترك وحده؛ في deployment inventory/config الموثوق وليس قرار السماح بالميزة |
+| `hosting_model` | `shared_managed | dedicated_managed | customer_hosted` (القيمة القديمة `managed` أُلغيت وحُوّلت صفوفها في `schema_034`) | التسجيل اليدوي من لوحة البائع يقبل `dedicated_managed` و`customer_hosted` فقط؛ `shared_managed` يكتبه مسار التجهيز المشترك (`onboardSharedTenant`) وحده؛ في deployment inventory/config الموثوق وليس قرار السماح بالميزة |
 | `installation_id` | UUID غير مشتق من db_name | هوية محلية مستقرة؛ لا تتطلب تسجيلًا مركزيًا لغير SaaS |
 | `policy_revision` | integer محلي متزايد | موجود؛ يظل مراجعة snapshot المحلي الكامل |
 | `commercial_policy_revision` | integer متزايد مستقل | مقترح لـSaaS فقط؛ آخر إصدار تجاري طُبق، يبدأ 0 |
@@ -163,7 +163,7 @@
 | البديل | النتيجة |
 |---|---|
 | استثناء كل مسارات الفوترة من تعليق Odoo | لا يحل Odoo المتوقف، وقد يفتح جلسات أعمال، مرفوض |
-| السداد عبر الدعم فقط | يناقض إدارة العميل الذاتية المطلوبة كحل دائم |
+| السداد عبر الدعم فقط | يعتمد على تدخل الدعم اليدوي في كل تسوية ولا يتيح للعميل سداد فاتورته مباشرة عند التعليق |
 | هوية تجارية مستقلة + BFF داخل ليوان + بوابة استرداد | موصى به؛ تستمر الفوترة دون قاعدة الأعمال |
 
 ### 6.1 سلطات الهوية

@@ -49,6 +49,10 @@ Keep three claims separate: an approved requirement, implementation present in a
 هي حدود مرحلة تنفيذ، وليست استبعادًا دائمًا من رؤية ليوان. توسيع التعريف لا يجيز
 تنفيذ وحدات جديدة تلقائيًا أو الادعاء بجاهزيتها، وخفض التكلفة هدف يحتاج قياسًا.
 
+قرار المالك 2026-12-21: فريق ليوان يخدم العميل. ينشئ الفريق حساب العميل ويتفق معه
+على الباقة ويفعّل مساحته ويعالج التغييرات والطلبات، ولا يُشترط أن يخدم العميل نفسه.
+التفصيل في [تعريف المنتج](apps/web/PRODUCT.md).
+
 ## واجهة العميل
 
 ابدأ من [DESIGN.md](DESIGN.md): سياسة الواجهة الوحيدة وروابط فهرس المكونات والمرجع التقني.
@@ -92,7 +96,7 @@ Read `docs/parallel-work.md` before parallel work or changing shared files.
 Odoo 19 Community is the engine and `apps/web` (Nuxt 4) is the customer UI,
 with LiwanOS's own identity and experience. The current
 deployment templates run an independent database, Odoo instance, frontend, and
-edge per customer. The **target primary model** is self-service SaaS on shared
+edge per customer. The **target primary model** is SaaS on shared
 application services, retaining a separate database and filestore per customer;
 local integration and acceptance boundaries are recorded in
 [WORKSPACE.md](docs/WORKSPACE.md); they do not establish release approval.
