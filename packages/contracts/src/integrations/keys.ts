@@ -25,7 +25,7 @@ const RATE_LIMIT = z.number().int().min(1).max(600)
 /** `https://host[:port]`, lowercase host, no path, no wildcard, no trailing slash. */
 export const IntegrationKeyOriginSchema = z.string().regex(/^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/)
 
-/** The one record a key is bound to. The model name is the owning part's (P5 names the CRM intake model). */
+/** The one record a key is bound to, in the key's company. The model name is the owning part's (P5 names the CRM intake model). */
 export const IntegrationKeyBindingSchema = z.object({
   model: z.string().min(1),
   id: z.number().int().positive(),
@@ -38,11 +38,18 @@ interface KeyRules {
   kind: z.infer<typeof IntegrationKeyKindSchema>
   scopes: z.infer<typeof IntegrationKeyScopeSchema>[]
   bound_record: z.infer<typeof IntegrationKeyBindingSchema> | null
+  customer_id: number | null
   allowed_origins: string[] | null
 }
 
-/** Publishable: browser-safe scopes only, origins and a bound record required. Secret: no origins. */
+/**
+ * Publishable: browser-safe scopes only, origins and a bound record required, no customer. Secret: no origins.
+ * A key holding `helpdesk.tickets.create` carries the customer its tickets belong to.
+ */
 function checkKindRules(key: KeyRules, ctx: z.RefinementCtx) {
+  if (key.scopes.includes('helpdesk.tickets.create') && key.customer_id === null) {
+    ctx.addIssue({ code: 'custom', path: ['customer_id'], message: 'a ticket key names its customer' })
+  }
   if (key.kind === 'secret') {
     if (key.allowed_origins !== null) ctx.addIssue({ code: 'custom', path: ['allowed_origins'], message: 'a secret key has no origins' })
     return
@@ -54,6 +61,7 @@ function checkKindRules(key: KeyRules, ctx: z.RefinementCtx) {
   })
   if (key.allowed_origins === null) ctx.addIssue({ code: 'custom', path: ['allowed_origins'], message: 'a publishable key needs origins' })
   if (key.bound_record === null) ctx.addIssue({ code: 'custom', path: ['bound_record'], message: 'a publishable key is bound to one intake' })
+  if (key.customer_id !== null) ctx.addIssue({ code: 'custom', path: ['customer_id'], message: 'a publishable key names no customer' })
 }
 
 const keyFields = {
@@ -61,6 +69,8 @@ const keyFields = {
   kind: IntegrationKeyKindSchema,
   scopes: z.array(IntegrationKeyScopeSchema).min(1),
   bound_record: IntegrationKeyBindingSchema.nullable(),
+  /** The customer (`res.partner` id, in the key's company) whose tickets the key creates. */
+  customer_id: z.number().int().positive().nullable(),
   rate_limit_per_minute: RATE_LIMIT,
   allowed_origins: z.array(IntegrationKeyOriginSchema).min(1).max(20).nullable(),
 }
@@ -68,12 +78,14 @@ const keyFields = {
 /** A key as the settings API reads it. The value never appears; `prefix` identifies it in lists. */
 export const IntegrationKeySchema = z.object({
   id: z.number().int().positive(),
+  /** Fixed at create to the creator's current company; every request with the key runs in that company only. */
+  company_id: z.number().int().positive(),
   ...keyFields,
   /** The first 12 characters after `liwan_sk_` or `liwan_pk_`. */
   prefix: z.string().regex(/^[A-Za-z0-9_-]{12}$/),
   active: z.boolean(),
   created_at: z.iso.datetime(),
-  /** Updated at most once a minute. */
+  /** Computed from the key's usage rows, at most once a minute; never written on the key row. */
   last_used_at: z.iso.datetime().nullable(),
   rotated_at: z.iso.datetime().nullable(),
 }).strict().superRefine(checkKindRules)
@@ -86,11 +98,12 @@ export const IntegrationKeyListSchema = z.object({
 export const IntegrationKeyCreateSchema = z.object({
   ...keyFields,
   bound_record: IntegrationKeyBindingSchema.nullable().default(null),
+  customer_id: keyFields.customer_id.default(null),
   rate_limit_per_minute: RATE_LIMIT.default(INTEGRATION_KEY_RATE_LIMIT_DEFAULT),
   allowed_origins: keyFields.allowed_origins.default(null),
 }).strict().superRefine(checkKindRules)
 
-/** Name, limit, origins and the active switch change in place; kind, scopes and binding are fixed at create. */
+/** Name, limit, origins and the active switch change in place; company, kind, scopes, binding and customer are fixed at create. */
 export const IntegrationKeyUpdateSchema = z.object({
   name: keyFields.name.optional(),
   rate_limit_per_minute: RATE_LIMIT.optional(),

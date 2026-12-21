@@ -26,6 +26,7 @@ them and `tools/contract_fixtures.py` never deletes or reports them.
 ## Header scheme
 
 `Liwan-Signature: t=<unix seconds>,v1=<lowercase hex of HMAC-SHA256(secret, t + "." + raw body bytes)>`.
+The HMAC key is the UTF-8 bytes of the whole secret string, `whsec_` prefix included.
 During a secret rotation the sender may send two `v1` entries (new secret first); a receiver accepts when any
 matches. A receiver verifies over the raw body bytes before parsing JSON, compares digests in constant time and
 accepts only `|now - t| <= 300`.

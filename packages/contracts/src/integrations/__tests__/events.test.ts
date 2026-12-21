@@ -123,19 +123,22 @@ describe('signature', () => {
   it('parses the header grammar', () => {
     expect(parseSignatureHeader('t=12,v1=ab')).toEqual({ t: 12, v1: ['ab'] })
     expect(parseSignatureHeader('t=12, v0=x ,v1=ab,v1=cd')).toEqual({ t: 12, v1: ['ab', 'cd'] })
-    for (const bad of ['', 'v1=ab', 't=12', 't=1,t=2,v1=ab', 't=-1,v1=ab', 't=1.5,v1=ab', 't=12,v1=a,v1=b,v1=c', 't=12,v1', 'garbage']) {
+    expect(parseSignatureHeader(' t = 12 ,  v1 = ab ')).toEqual({ t: 12, v1: ['ab'] })
+    expect(parseSignatureHeader('t=0,v1=ab')).toEqual({ t: 0, v1: ['ab'] })
+    for (const bad of ['', 'v1=ab', 't=12', 't=1,t=2,v1=ab', 't=-1,v1=ab', 't=1.5,v1=ab', 't=012,v1=ab', 't=00,v1=ab', 't=+1,v1=ab',
+      't=12,v1=a,v1=b,v1=c', 't=12,v1', ' =x,t=12,v1=ab', 'garbage']) {
       expect(parseSignatureHeader(bad)).toBeNull()
     }
   })
 })
 
 const ENDPOINT = {
-  id: 1, name: 'Control plane', url: 'https://cp.example.com/v1/events', event_types: ['subscription.created'], active: true,
+  id: 1, company_id: 1, name: 'Control plane', url: 'https://cp.example.com/v1/events', event_types: ['subscription.created'], active: true,
   state: 'active', consecutive_failures: 0, last_success_at: null, disabled_at: null,
 }
 const DELIVERY = {
   id: 1, event_id: '6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f', endpoint_id: 1, event_type: 'subscription.created', attempt: 1,
-  manual: false, attempted_at: '2026-12-21T09:00:01Z', status: 'failed', http_status: 503, duration_ms: 120, error: 'HTTP 503',
+  manual: false, attempted_at: '2026-12-21T09:00:01Z', status: 'failed', http_status: 503, duration_ms: 120, error: 'http_503',
   next_attempt_at: '2026-12-21T09:01:01Z',
 }
 
@@ -147,17 +150,22 @@ describe('endpoints and delivery log', () => {
     expect(IntegrationEndpointSchema.safeParse({ ...ENDPOINT, event_types: [] }).success).toBe(false)
   })
 
-  it('parses a delivery row and refuses a long error', () => {
+  it('parses a delivery row and accepts only a fixed error class', () => {
     expect(IntegrationDeliverySchema.parse(DELIVERY)).toEqual(DELIVERY)
-    expect(IntegrationDeliverySchema.safeParse({ ...DELIVERY, error: 'x'.repeat(501) }).success).toBe(false)
+    for (const error of ['timeout', 'tls', 'connect', 'dns', 'blocked_address', null]) {
+      expect(IntegrationDeliverySchema.safeParse({ ...DELIVERY, error }).success).toBe(true)
+    }
+    for (const error of ['HTTP 503', 'http_99', 'http_600', 'timeout: body', '<html>', '']) {
+      expect(IntegrationDeliverySchema.safeParse({ ...DELIVERY, error }).success).toBe(false)
+    }
     expect(IntegrationDeliverySchema.safeParse({ ...DELIVERY, attempt: 0 }).success).toBe(false)
   })
 })
 
 const VALUE = `liwan_pk_${'A'.repeat(43)}`
 const PUBLISHABLE = {
-  id: 7, name: 'Website form', kind: 'publishable', prefix: 'AAAAAAAAAAAA', scopes: ['crm.leads.create'],
-  bound_record: { model: 'crm.lead.intake', id: 3 }, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
+  id: 7, company_id: 1, name: 'Website form', kind: 'publishable', prefix: 'AAAAAAAAAAAA', scopes: ['crm.leads.create'],
+  bound_record: { model: 'crm.lead.intake', id: 3 }, customer_id: null, rate_limit_per_minute: 60, allowed_origins: ['https://www.example.com'],
   active: true, created_at: '2026-12-21T09:00:00Z', last_used_at: null, rotated_at: null,
 }
 const SECRET = { ...PUBLISHABLE, id: 8, name: 'Control plane', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, allowed_origins: null }
@@ -200,9 +208,23 @@ describe('integration keys', () => {
     expect(IntegrationKeySchema.safeParse({ ...SECRET, rate_limit_per_minute: 0 }).success).toBe(false)
   })
 
+  it('requires a customer on a ticket key and refuses one on a publishable key', () => {
+    const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer_id: 318 }
+    expect(IntegrationKeySchema.safeParse(ticketKey).success).toBe(true)
+    expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer_id: null }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer_id: 318 }).success).toBe(false)
+  })
+
+  it('shows the company on a read and takes none on create', () => {
+    const { company_id: _company, ...withoutCompany } = PUBLISHABLE
+    expect(IntegrationKeySchema.safeParse(withoutCompany).success).toBe(false)
+    expect(IntegrationKeyCreateSchema.safeParse({ name: 'CP', kind: 'secret', scopes: ['subscriptions.read'], company_id: 1 }).success).toBe(false)
+  })
+
   it('fills the create defaults and applies the same kind rules', () => {
     expect(IntegrationKeyCreateSchema.parse({ name: 'CP', kind: 'secret', scopes: ['subscriptions.read'] }))
-      .toEqual({ name: 'CP', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, rate_limit_per_minute: 60, allowed_origins: null })
+      .toEqual({ name: 'CP', kind: 'secret', scopes: ['subscriptions.read'], bound_record: null, customer_id: null, rate_limit_per_minute: 60, allowed_origins: null })
+    expect(IntegrationKeyCreateSchema.safeParse({ name: 'T', kind: 'secret', scopes: ['helpdesk.tickets.create'] }).success).toBe(false)
     expect(IntegrationKeyCreateSchema.safeParse({ name: 'Site', kind: 'publishable', scopes: ['crm.leads.create'] }).success).toBe(false)
   })
 })

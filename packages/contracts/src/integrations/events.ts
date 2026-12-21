@@ -9,13 +9,14 @@ import { z } from 'zod'
 export const SIGNATURE_HEADER = 'Liwan-Signature'
 /** A receiver accepts a signature whose `t` is at most this many seconds away from its clock, in both directions. */
 export const SIGNATURE_TOLERANCE_SECONDS = 300
-/** No delivery attempt of an event starts later than this after its first attempt; manual redeliver is exempt. */
+/** No automatic attempt of an event starts later than this after its first attempt; manual redeliver is exempt. */
 export const DELIVERY_RETRY_WINDOW_HOURS = 24
 
 const UUID_V4_LOWERCASE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 /** Two to four dot-separated lowercase words, for example `finance.invoice.paid`. */
 const EVENT_TYPE = /^[a-z][a-z_]*(\.[a-z][a-z_]*){1,3}$/
 const UTC_TIMESTAMP = z.iso.datetime()
+/** The address checks (no private, loopback, link-local, CGNAT, multicast or metadata target) are the server's. */
 const HTTPS_URL = z.url({ protocol: /^https$/ })
 const ID = z.number().int().positive()
 
@@ -95,13 +96,15 @@ export interface ParsedSignatureHeader {
 }
 
 /**
- * Parse `Liwan-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`: comma-separated `key=value`, exactly one `t`
- * of decimal digits, one or two `v1`, unknown keys ignored. Returns null for anything else. Pure string work.
+ * Parse `Liwan-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>]`: comma-separated `key=value` parts, whitespace
+ * around each part and around key and value trimmed, exactly one `t` matching `^(0|[1-9][0-9]*)$`, one or two
+ * `v1`, unknown keys ignored. Returns null for anything else. Pure string work.
  */
 export function parseSignatureHeader(header: string): ParsedSignatureHeader | null {
   const t: string[] = []
   const v1: string[] = []
-  for (const part of header.split(',')) {
+  for (const rawPart of header.split(',')) {
+    const part = rawPart.trim()
     const separator = part.indexOf('=')
     if (separator <= 0) return null
     const key = part.slice(0, separator).trim()
@@ -109,7 +112,7 @@ export function parseSignatureHeader(header: string): ParsedSignatureHeader | nu
     if (key === 't') t.push(value)
     else if (key === 'v1') v1.push(value)
   }
-  if (t.length !== 1 || !/^\d+$/.test(t[0]!) || v1.length < 1 || v1.length > 2) return null
+  if (t.length !== 1 || !/^(0|[1-9][0-9]*)$/.test(t[0]!) || v1.length < 1 || v1.length > 2) return null
   const seconds = Number(t[0])
   return Number.isSafeInteger(seconds) ? { t: seconds, v1 } : null
 }
@@ -120,6 +123,8 @@ export const IntegrationEndpointStateSchema = z.enum(['active', 'disabled_failin
 /** An outbound endpoint as the settings API reads it. The secret is never part of a read. */
 export const IntegrationEndpointSchema = z.object({
   id: ID,
+  /** Fixed at create to the creator's current company; the endpoint receives only that company's events. */
+  company_id: ID,
   name: z.string().min(1),
   url: HTTPS_URL,
   event_types: z.array(IntegrationEventTypeNameSchema).min(1),
@@ -162,6 +167,9 @@ export const IntegrationEndpointWithSecretSchema = z.object({
 
 export const IntegrationDeliveryStatusSchema = z.enum(['delivered', 'failed'])
 
+/** The fixed failure class of an attempt; never response-body bytes, the secret or the request body. */
+export const IntegrationDeliveryErrorSchema = z.string().regex(/^(http_[1-5][0-9]{2}|timeout|tls|connect|dns|blocked_address)$/)
+
 /** One row per delivery attempt, automatic or manual. */
 export const IntegrationDeliverySchema = z.object({
   id: ID,
@@ -175,8 +183,7 @@ export const IntegrationDeliverySchema = z.object({
   status: IntegrationDeliveryStatusSchema,
   http_status: z.number().int().min(100).max(599).nullable(),
   duration_ms: z.number().int().nonnegative(),
-  /** Never the secret or the request body. */
-  error: z.string().max(500).nullable(),
+  error: IntegrationDeliveryErrorSchema.nullable(),
   next_attempt_at: UTC_TIMESTAMP.nullable(),
 }).strict()
 

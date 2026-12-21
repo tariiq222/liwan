@@ -53,15 +53,17 @@ and providers today. An event type that is not registered cannot be emitted or s
 
 ### Sending
 
-- `POST` to the endpoint URL. The URL is `https` only. Redirects are not followed.
+- `POST` to the endpoint URL, under the address rules of section 5 ("Endpoint URL and address rules").
 - `Content-Type: application/json`. The body is the envelope JSON as UTF-8 bytes.
-- Header `Liwan-Signature: t=<unix seconds>,v1=<hex>`, where `<hex>` is the lowercase hex of
-  HMAC-SHA256 keyed with the endpoint secret over the bytes of `t`, then `.`, then the exact raw body bytes as sent.
+- Header `Liwan-Signature: t=<unix seconds>,v1=<hex>`, where `<hex>` is the lowercase hex of HMAC-SHA256 whose key
+  is the UTF-8 bytes of the whole secret string, `whsec_` prefix included, over the bytes of `t`, then `.`, then the
+  exact raw body bytes as sent.
 - A fresh `t` is computed for every attempt, manual redeliver included.
 - During a secret rotation the sender may send two `v1` entries, the new secret first.
 
-Header grammar: comma-separated `key=value` pairs; exactly one `t`, made of decimal digits only; one or two `v1`;
-unknown keys are ignored. Anything else is a malformed header. The pure parser is `parseSignatureHeader` in
+Header grammar: comma-separated `key=value` parts. Whitespace around each part, and around the key and the value
+of a part, is trimmed. Exactly one `t`, matching `^(0|[1-9][0-9]*)$` (decimal, no sign, no leading zero); one or two
+`v1`; unknown keys are ignored. A part without a key before `=` and anything else is a malformed header. The pure parser is `parseSignatureHeader` in
 `integrations/events.ts`; the constants are `SIGNATURE_HEADER`, `SIGNATURE_TOLERANCE_SECONDS` (300) and
 `DELIVERY_RETRY_WINDOW_HOURS` (24).
 
@@ -76,21 +78,46 @@ A receiver (C0 and any customer's own receiver) applies these rules in this orde
    compare bytes of equal length. A `v1` that is not 64 lowercase hex characters fails that comparison without
    throwing. Accept when any `v1` matches.
 4. A refusal of steps 2 and 3 is `401` with no body detail.
-5. Deduplicate by envelope `id`. A receiver keeps seen ids for at least 25 hours (the 24-hour retry window plus the
-   tolerance). A replay of a seen id is a no-op answered `2xx`.
-6. An unknown `type` is answered `2xx` and ignored.
+5. Deduplicate by envelope `id`. A receiver keeps seen ids for at least 31 days (longer than the 30 days in which
+   the sender can redeliver an event). A replay of a seen id is a no-op answered `2xx`.
+6. An unknown `type` is answered `2xx` and the id is recorded as `ignored`.
+7. A validly signed body that is not JSON, or a known type whose `data` fails its schema, is answered `2xx`, the id
+   is recorded as `rejected`, and the receiver raises its own alert. This causes no retry storm and no endpoint
+   disable on the sender's side.
+8. Otherwise the handler runs. The receiver records the id as seen in the same transaction as the handler's side
+   effect. A handler failure answers `5xx` and records nothing, so the sender retries.
+
+Every receiver handler with a side effect is also idempotent on the event's business key, so a redelivery under a
+different attempt, or a second event about the same fact, changes nothing twice:
+
+| Type | Business key |
+| --- | --- |
+| `subscription.*` | `data.id` and `data.revision`: an older or equal revision is ignored |
+| `finance.invoice.paid` | `data.invoice_id` |
+| `crm.lead.created` | `data.lead_id` |
 
 ## 5. Delivery, endpoints and the delivery log
 
 ### Attempts and retries
 
 - An attempt is delivered when the endpoint answers `2xx` within 10 seconds. Anything else is a failed attempt:
-  a non-`2xx` status, a timeout, a TLS or network error, a redirect.
+  a non-`2xx` status, a timeout, a TLS or network error, a redirect, a refused address.
 - After a failed first attempt the retries follow these delays, each measured from the previous attempt:
   1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours, 12 hours. Each of these delays is lengthened by a random
   0 to 10 percent. One last attempt runs at 24 hours after the first attempt, without jitter. No automatic attempt
   runs after that.
 - Delivery order between events is not guaranteed.
+
+### Endpoint URL and address rules
+
+- The URL is `https` only. The TLS certificate is verified. Redirects are not followed.
+- The host must not resolve to a loopback, private (RFC 1918, `fc00::/7`), link-local (`169.254.0.0/16`,
+  `fe80::/10`), carrier-grade NAT (`100.64.0.0/10`), multicast, unspecified or cloud metadata address, for IPv4 and
+  IPv6 alike.
+- The rule is checked at create, on every update of the URL, and on every attempt after DNS resolution. The
+  connection goes to the address that was checked, so DNS rebinding cannot move it to another one.
+- A create or update that breaks the rule is 422 `invalid`, `field: "url"`. An attempt that breaks it fails with the
+  error class `blocked_address`.
 
 ### Endpoint
 
@@ -99,8 +126,9 @@ Read shape `IntegrationEndpointSchema`:
 | Key | Type | Rule |
 | --- | --- | --- |
 | `id` | integer | |
+| `company_id` | integer | fixed at create to the creator's current company; the endpoint receives only that company's events |
 | `name` | string | non-empty |
-| `url` | string | `https` URL |
+| `url` | string | `https` URL under the address rules above |
 | `event_types` | string[] | at least one registered type |
 | `active` | boolean | computed: true exactly when `state` is `active`; never stored apart |
 | `state` | `active`, `disabled_failing`, `disabled` | `disabled_failing` is set by the sender, `disabled` by an operator |
@@ -133,12 +161,12 @@ One row per attempt (`IntegrationDeliverySchema`):
 | `status` | `delivered`, `failed` | |
 | `http_status` | integer or null | null when no HTTP answer came |
 | `duration_ms` | integer | |
-| `error` | string or null | at most 500 characters; never the secret, the signature or the request body |
+| `error` | string or null | a fixed class only: `http_<status>`, `timeout`, `tls`, `connect`, `dns`, `blocked_address`. Never response-body bytes, the secret, the signature or the request body |
 | `next_attempt_at` | UTC timestamp or null | the next automatic attempt, null when none remains |
 
-Manual redeliver creates a new row with `manual: true` and the same `event_id`, signed with a fresh `t`. It is allowed
-for any event in the log, also after the 24-hour window. On an endpoint that is not `active` it is refused with 422
-`invalid`. Events and log rows are kept at least 30 days.
+Events and log rows are kept 30 days. Manual redeliver creates a new row with `manual: true` and the same
+`event_id`, signed with a fresh `t`. It is allowed for an event in the log within those 30 days, also after the
+24-hour retry window. On an endpoint that is not `active` it is refused with 422 `invalid`.
 
 ### Settings routes (session, P1a and P1b)
 
@@ -161,7 +189,10 @@ Session routes of the settings page (`auth='user'`, `type='json2'`, feature `int
 | `DELETE /api/v1/integrations/keys/{id}` | 204 |
 
 Endpoint secret rotation keeps the previous secret valid for signing a second `v1` for 24 hours, so receivers can
-switch without a refused delivery; after that only the new secret signs.
+switch without a refused delivery; after that only the new secret signs. A rotation inside a running 24-hour overlap
+drops the oldest secret at once, so an endpoint never has more than two secrets.
+
+Endpoints and keys are company-scoped: a session lists and changes only the records of its current company.
 
 ## 6. Event catalogue v1
 
@@ -178,6 +209,7 @@ types. One fixture per type is in `packages/contracts/fixtures/events/`.
 
 - `customer_external_ref` is the customer's `res.partner.ref`; `product_code` is `product.product.default_code`
   (part P2). A line without a product code carries `null`.
+- `crm.lead.created` is emitted only when the intake creates a new lead, never on a dedup match (section 12).
 - `source_code` is a stable code on the lead's stock `utm.source` (`source_id`). Stock `utm.source` has only a name;
   the CRM part that emits the event adds the code field to it.
 - In the integrations zod, `data` of the three subscription events is checked only as an object with `id` (int) and
@@ -223,20 +255,23 @@ Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD
 
 ### Read shape
 
-`IntegrationKeySchema`: `{ id, name, kind, prefix, scopes[], bound_record, rate_limit_per_minute, allowed_origins,
-active, created_at, last_used_at, rotated_at }`.
+`IntegrationKeySchema`: `{ id, company_id, name, kind, prefix, scopes[], bound_record, customer_id,
+rate_limit_per_minute, allowed_origins, active, created_at, last_used_at, rotated_at }`.
 
 | Key | Rule |
 | --- | --- |
+| `company_id` | fixed at create to the creator's current company; never part of a create or update body |
 | `scopes` | at least one scope of the v1 list below |
-| `bound_record` | null or `{ model: string, id: integer }` |
+| `bound_record` | null or `{ model: string, id: integer }`, a record of the key's company |
+| `customer_id` | null or a `res.partner` id of the key's company: the customer whose tickets the key creates. Required for a key holding `helpdesk.tickets.create`, forbidden on a publishable key |
 | `rate_limit_per_minute` | integer 1 to 600, default 60 |
 | `allowed_origins` | publishable: 1 to 20 exact origins `https://host[:port]`, lowercase host, no path, no trailing slash, no wildcard. Secret: null |
-| `last_used_at` | null until first use; updated at most once a minute |
+| `last_used_at` | null until first use; computed from the key's usage rows (below), at most once a minute |
 | `rotated_at` | null until the first rotation |
 
-Create body `IntegrationKeyCreateSchema`: `{ name, kind, scopes, bound_record (default null), rate_limit_per_minute
-(default 60), allowed_origins (default null) }`. Kind, scopes and binding are fixed at create; the update body
+Create body `IntegrationKeyCreateSchema`: `{ name, kind, scopes, bound_record (default null), customer_id (default
+null), rate_limit_per_minute (default 60), allowed_origins (default null) }`. Company, kind, scopes, binding and
+customer are fixed at create; the update body
 `IntegrationKeyUpdateSchema` changes `name`, `rate_limit_per_minute`, `allowed_origins` (publishable keys only; the
 server answers 422 for a secret key) and `active`.
 
@@ -259,17 +294,27 @@ the zod entry carries the same note. The owning applications register their scop
 
 Checked by the zod (create and read) and again by the server:
 
-- A publishable key holds browser-safe scopes only (`crm.leads.create`), has `allowed_origins`, and has a
-  `bound_record`.
+- A publishable key holds browser-safe scopes only (`crm.leads.create`), has `allowed_origins`, has a
+  `bound_record`, and has `customer_id: null`.
 - A secret key has `allowed_origins: null`.
+- A key holding `helpdesk.tickets.create` has a `customer_id`.
 
 Checked by the server on create (422 `invalid`):
+
+- A `bound_record` or `customer_id` outside the creator's current company is refused.
 
 - A key that holds `crm.leads.create` is bound to one CRM intake record. The model name is P5's choice
   (for example `crm.lead.intake`); the zod accepts any non-empty model string.
 - A key that holds `helpdesk.tickets.create` is bound to one helpdesk intake record (model name P6a's).
 - A key cannot hold scopes that need two different bindings.
 - `subscriptions.*` keys are unbound (`bound_record: null`); their record checks are the company's records.
+
+### Who writes keys
+
+The session settings routes (section 5) are the only writers of keys. The technical user of section 9 has read-only
+access to the key model (no write ACL), and no `/api/v1/integration/*` route serializes key rows. `last_used_at` and
+the rate counters live in a separate usage model in which the technical user may only create (append) rows; the key
+read shape computes `last_used_at` from it. This is what lets the auth method work with no `sudo()`.
 
 ### Rate limit
 
@@ -278,14 +323,21 @@ Per key per minute, counted on every authenticated request. Above the limit the 
 
 ## 9. Machine auth: `integration_key` (decision F)
 
-- The caller sends `Authorization: Bearer <key value>`, for both kinds.
+- The caller sends `Authorization: Bearer <key value>`, for both kinds. The scheme name is matched without regard
+  to case and is followed by exactly one space; the hashed value is the token after it. A missing header or another
+  scheme is the single refusal below.
+- The AGENTS.md exception that part 0.2 writes covers both flows: server-to-server calls with secret keys, and the
+  browser publishable-key flow, where a browser sends a bearer token and no cookie. AGENTS.md otherwise says browser
+  traffic uses the session cookie, so the exception must name this flow explicitly.
 - Routes live under `/api/v1/integration/*` with `auth='integration_key'`, `save_session=False`, and no cookie is
   read or set. Each is listed in `tools/route_gate_allowlist.json` with its reason, by the orchestrator in the branch
   of the part that adds it.
 - The request runs as one dedicated technical user per database, owned by `liwan_integrations_sa`, with no password
   and no sign-in. Its groups give exactly the ACLs the v1 scopes need, contributed by each owning application from
-  its own addon. The route checks the key's scope and bound record on every call. No `sudo()` anywhere on this path.
-  Precedent: `liwan_inbox/models/ir_http.py:12`.
+  its own addon. The route checks the key's scope, bound record and customer on every call. No `sudo()` anywhere on
+  this path. Precedent: `liwan_inbox/models/ir_http.py:12`.
+- Company scope: the auth method runs every request with `allowed_company_ids = [key.company_id]` and that company
+  as the current company. Every record check uses it, so a key never reads or writes another company's records.
 - Lookup: the server computes the SHA-256 of whatever the header carries (an empty string when the header is missing
   or malformed) and does one indexed lookup by that hash. That lookup is the only lookup before the answer is chosen.
 
@@ -312,10 +364,14 @@ Only after a successful authentication:
 
 Only routes that accept publishable keys (v1: `POST /api/v1/integration/crm/leads`) answer CORS, and only for an
 allowlisted origin of the key: `Access-Control-Allow-Origin` echoes that origin, `Vary: Origin`, allowed method
-`POST`, allowed headers `Authorization, Content-Type`, no credentials. A preflight from any other origin gets the same
-404 as above. Because a preflight carries no `Authorization` header, the preflight answer is chosen by the origin
-alone: an origin found in the allowlist of any active publishable key with that route's scope gets the CORS answer;
-the real request then runs every check above.
+`POST`, allowed headers `Authorization, Content-Type`, `Access-Control-Expose-Headers: Retry-After`, no credentials.
+Because a preflight carries no `Authorization` header, the preflight answer is chosen by the origin alone: it is
+answered only for an origin allowlisted on an active publishable key with that route's scope whose intake and owning
+feature are active. Any other preflight gets the same 404 as above. The real request then runs every check above.
+
+The origin allowlist only constrains browsers. A script can send any `Origin` header, so the allowlist is not an
+authentication of the caller; the per-client limit and the required human check of a web-form intake (section 12)
+are what limit abuse of a publishable key.
 
 ### Logging
 
@@ -328,56 +384,68 @@ every log line, error message and delivery-log `error`.
 | --- | --- | --- | --- |
 | `PUT /api/v1/integration/subscriptions/{id}/delivery` | `subscriptions.delivery.write` | `{ state: pending or delivered or failed, reason?: string (at most 500), workspace_url?: https URL, reported_at: UTC timestamp }` | 200 `{ applied: true, revision }` or 200 `{ applied: false }` |
 | `PUT /api/v1/integration/subscriptions/{id}/usage` | `subscriptions.usage.write` | `{ lines: [{ product_code, used: number >= 0, limit?: number >= 0 }], reported_at: UTC timestamp }` | same |
-| `GET /api/v1/integration/subscriptions?updated_since=<UTC timestamp>&limit=<1..200, default 100>&offset=<int, default 0>` | `subscriptions.read` | | `{ items: SubscriptionSnapshot[], total }` |
+| `GET /api/v1/integration/subscriptions?updated_since=<UTC timestamp>&after_id=<int, default 0>&limit=<1..200, default 100>` | `subscriptions.read` | | `{ items: SubscriptionSnapshot[], total }` |
 
 - Both writes are idempotent; the last write wins by `reported_at`. A `reported_at` older than or equal to the stored
-  one is ignored and answered `{ applied: false }`.
+  one is ignored and answered `{ applied: false }`. A `reported_at` more than 300 seconds ahead of the server's clock
+  is refused with 422 `invalid`, `field: "reported_at"`.
 - A delivery write that changes `delivery_state` bumps the snapshot `revision` and emits `subscription.updated`. A
   usage write bumps nothing and emits no event.
-- The pull orders by `updated_at`, then `id`; `updated_since` is inclusive. The control plane's reconciliation pull
-  (C2) pages until a page is empty.
+- The pull pages by keyset, with no offset: it returns the rows with `(updated_at, id) > (updated_since, after_id)`,
+  ordered by `updated_at`, then `id`. `total` counts the matches remaining from this cursor. The client continues with
+  the last row's `updated_at` and `id` until a page has fewer than `limit` items. The control plane's reconciliation
+  pull (C2) runs it that way.
 
 ## 11. Request to the team (zod: P6a)
 
 1. Browser to the tenant's own web server (P6c, session route): `{ type: feedback or issue or app_trial or
    subscription_change or subscription_cancel, subject: 1 to 200 characters, body: 1 to 5000 characters,
-   application?: string, page: string (a path starting with "/") }`.
-2. The tenant web server adds `{ tenant: { customer_external_ref }, user: { name, email, login } }` from its own
-   configuration and session, never from the browser body, and posts the whole to
-   `POST /api/v1/integration/helpdesk/tickets` on the Liwan instance with a secret key holding
-   `helpdesk.tickets.create` and bound to one helpdesk intake. The intake URL and key are the tenant web server's
-   private runtime configuration; with none configured the entry is hidden.
+   application?: string (at most 64), page: string (a path starting with "/", at most 2048) }`.
+2. The tenant web server adds `{ user: { name, email, login } }` from its session, never from the browser body, and
+   posts the whole to `POST /api/v1/integration/helpdesk/tickets` on the Liwan instance with a secret key holding
+   `helpdesk.tickets.create`, bound to one helpdesk intake and carrying that tenant's `customer_id`. Each tenant gets
+   its own key: P6a issues it, it is delivered to the tenant's web server as operator configuration (private runtime
+   configuration, with the intake URL), and P6c reads it there. C6 may automate the delivery later. A tenant without a
+   key hides the entry (P6c).
 3. Answer 201 `{ ticket_number: string, follow_up_url: string (https), next_step: string }`. `next_step` is the text of
    what happens next, in the requester's language, taken from the `Accept-Language` the tenant web server forwards
    (`ar` when absent).
 
-The ticket's customer is found by `tenant.customer_external_ref` against `res.partner.ref`. An unknown reference still
-creates the ticket, with no customer and the reference kept in the ticket, so no request is lost.
+The ticket's customer is the key's `customer_id`; the body names no customer, so a tenant cannot file a ticket for
+another one.
 
 ## 12. Lead intake (zod: P5, then DG3)
 
 - `POST /api/v1/integration/crm/leads`, scope `crm.leads.create`, key bound to one intake record.
-- Body `{ name: string, email?: string, phone?: string, company?: string, message?: string, page_url?: string,
-  human_check_token?: string }` with at least one of `email` or `phone`.
+- Body `{ name: string (1 to 200), email?: string (a valid address, at most 254), phone?: string (at most 32),
+  company?: string (at most 200), message?: string (at most 5000), page_url?: string (https, at most 2048),
+  human_check_token?: string (at most 2048) }` with at least one of `email` or `phone`.
 - The lead's source is the intake's configured stock `source_id`, never a body field.
 - A publishable key (browser) gets `202 { status: "received" }`: no lead id goes to an anonymous visitor. A secret key
   (server mode) gets `202 { status: "received", lead_id: integer }`.
 - Intake settings, per intake record: `{ name, active, mode: server or web_form, source_id, team_id?, user_id?,
   tag_ids[], dedup: email or phone or email_or_phone, business_email_only: boolean, human_check: off or turnstile,
-  rate_limit_per_minute }`.
-  - `mode: web_form` accepts only publishable keys; `mode: server` only secret keys.
-  - Dedup matches an open lead (not won, not lost, active) by the lowercased email, the normalized phone, or either,
-    and updates it instead of creating a new one.
+  rate_limit_per_minute, per_client_limit_per_minute }`.
+  - `mode: web_form` accepts only publishable keys and requires `human_check: turnstile` (`off` is refused with 422
+    on the settings write). `mode: server` accepts only secret keys and may use `human_check: off`.
+  - `per_client_limit_per_minute` (integer 1 to 60, default 5) applies to publishable-key requests per client IP, on
+    top of the key's and the intake's limits. The client IP is the edge's forwarded address as the platform already
+    trusts it.
+  - Dedup matches an open lead (not won, not lost, active) by the lowercased email, the normalized phone, or either.
+    A match never overwrites a field that is set: it fills empty fields and appends the submission as a message on the
+    lead. A match emits no `crm.lead.created`; only a new lead does.
   - `business_email_only: true` refuses a free-mail address with 422 `invalid`, `field: "email"`. The free-mail list
     moves from `apps/control-plane/src/public-site/free-mail.ts` into `liwan_crm` (P5).
   - `human_check: turnstile` verifies `human_check_token` with Cloudflare Turnstile on the server before the lead is
-    written; a missing or failed token is 422 `invalid`, `field: "human_check"`. The Turnstile site key and secret are
+    written; a missing or failed token is 422 `invalid`, `field: "human_check"`. The `hostname` that Turnstile returns
+    must be the host of one of the key's `allowed_origins`. The Turnstile site key and secret are
     an ordinary connection of `liwan_integrations_sa` (secret write-only), so an intake cannot turn the check on
     without one (422 on the settings write).
-  - The intake's `rate_limit_per_minute` applies on top of the key's limit; either one exceeded answers 429.
+  - The intake's `rate_limit_per_minute` applies on top of the key's limit; any limit exceeded answers 429.
 - Provisional until DG0: the lead reference `{ kind, id, url, state, expires_at, reported_at }`, written with
   `PUT /api/v1/integration/crm/leads/{id}/reference`, scope `crm.leads.reference.write`, last write wins by
-  `reported_at` like the subscription write-back. Owners in sequence: P5, then DG3.
+  `reported_at` like the subscription write-back, including the 422 for a `reported_at` more than 300 seconds ahead.
+  Owners in sequence: P5, then DG3.
 
 ## 13. Statement and buy link (zod: the P7 chain)
 
@@ -400,7 +468,8 @@ Control-plane routes `/v1/platform/*`, signed by the Liwan instance's service ke
 
 The control plane never imports `@liwan/contracts`. Both sides test against the plain JSON files in
 `packages/contracts/fixtures/events/`: the contracts package parses them with `EventV1Schema` and verifies their
-signatures; C0 reads them in its receiver tests (signature, tolerance, replay, unknown type) and C2 in its handler
+signatures; P1b signs them in its Odoo tests and must produce each file's `signed.header` for its `signed.body` and
+`t`; C0 reads them in its receiver tests (signature, tolerance, replay, unknown type) and C2 in its handler
 tests. Each file holds the event, the exact raw body, `t`, the header and a test secret (README in that directory).
 `tools/contract_fixtures.py` and `packages/contracts/src/fixtures.test.ts` skip `events/`, which is not part of the
 recorded Odoo fixtures.
