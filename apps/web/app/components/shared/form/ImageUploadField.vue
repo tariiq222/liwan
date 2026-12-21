@@ -3,7 +3,7 @@ import { IMAGE_UPLOAD_LIMITS, type ImageUpload } from '@liwan/contracts'
 import { IMAGE_ACCEPT, imageBody, imageProblem, type ImageChange, type ImageProblem } from '@/composables/imageUpload'
 
 // The picture of a record (a product's image, a customer's logo): choose a JPEG or PNG, see the new file before saving, or remove the stored one. The API never
-// returns the stored file, so a product that already has an image shows only that it has one. The form sends the image
+// returns the stored file, so a record that already has an image shows only that it has one. The form sends the image
 // only when it changed (`modelValue` is not `keep`). The caller names its own words with `keys`, the locale
 // namespace that holds the `label`, `hint`, `choose`... entries.
 const props = withDefaults(defineProps<{ modelValue: ImageChange; stored: boolean; disabled?: boolean; error?: string; keys: string }>(), {})
@@ -67,11 +67,11 @@ const problemText = computed(() => {
 <template>
   <UFormField :label="t(`${props.keys}.label`)" name="image" :error="problemText" :help="t(`${props.keys}.hint`, { size: n(IMAGE_UPLOAD_LIMITS.bytes / (1024 * 1024)) })">
     <div class="flex flex-wrap items-center gap-3">
-      <img v-if="preview" :src="preview" :alt="t(`${props.keys}.previewAlt`)" class="size-16 rounded-control object-cover ring ring-default" data-testid="product-image-preview">
-      <span class="min-w-0 text-sm text-muted" data-testid="product-image-status">{{ status }}</span>
-      <SharedFileField ref="picker" :accept="IMAGE_ACCEPT" :label="t(`${props.keys}.choose`)" :show-file-name="false" :disabled="props.disabled" data-testid="product-image-file" @change="choose" />
-      <UButton v-if="props.modelValue.kind !== 'keep'" type="button" color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="props.disabled" :label="t(props.modelValue.kind === 'set' ? `${props.keys}.discard` : `${props.keys}.keep`)" data-testid="product-image-undo" @click="setChange({ kind: 'keep' })" />
-      <UButton v-else-if="props.stored" type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :disabled="props.disabled" :label="t(`${props.keys}.remove`)" data-testid="product-image-remove" @click="setChange({ kind: 'remove' })" />
+      <img v-if="preview" :src="preview" :alt="t(`${props.keys}.previewAlt`)" class="size-16 rounded-control object-cover ring ring-default" data-testid="image-upload-preview">
+      <span class="min-w-0 text-sm text-muted" data-testid="image-upload-status">{{ status }}</span>
+      <SharedFileField ref="picker" :accept="IMAGE_ACCEPT" :label="t(`${props.keys}.choose`)" :show-file-name="false" :disabled="props.disabled" data-testid="image-upload-file" @change="choose" />
+      <UButton v-if="props.modelValue.kind !== 'keep'" type="button" color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="props.disabled" :label="t(props.modelValue.kind === 'set' ? `${props.keys}.discard` : `${props.keys}.keep`)" data-testid="image-upload-undo" @click="setChange({ kind: 'keep' })" />
+      <UButton v-else-if="props.stored" type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :disabled="props.disabled" :label="t(`${props.keys}.remove`)" data-testid="image-upload-remove" @click="setChange({ kind: 'remove' })" />
     </div>
   </UFormField>
 </template>

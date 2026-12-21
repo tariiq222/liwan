@@ -120,14 +120,25 @@ const isLogo = value => value !== null && typeof value === 'object' && !Array.is
   && typeof value.name === 'string' && value.name.trim() !== '' && ['image/jpeg', 'image/png'].includes(value.mimetype)
   && typeof value.data === 'string' && value.data !== ''
 
+/** Whether the identity value of a key (as the body gives it) sets something rather than clears it. */
+function givesValue(key, value) {
+  if (key === 'address') return value !== null && typeof value === 'object' && Object.values(value).some(part => part !== null && part !== '' && !(typeof part === 'string' && !part.trim()))
+  if (key === 'logo') return value !== null
+  return typeof value === 'string' ? value.trim() !== '' : value !== null
+}
+
 /**
- * The identity keys of a write as stored, or the 422 the server answers: a contact (a customer with a parent) takes none
- * of them, and a reference already used by another customer is refused on its field.
+ * The identity keys of a write as stored, or the 422 the server answers. `parent` is the parent the customer has after the
+ * write. A contact that keeps its parent takes none of them, null included (clearing one reaches the parent's through the
+ * stock sync); a party given its first parent in this write may only clear them; a new contact takes none. A reference
+ * already used by another customer is refused on its field.
  */
-function parseIdentity(body, current) {
+function parseIdentity(body, current, parent) {
   const stored = {}
   const keys = [...Object.keys(IDENTITY_LIMITS), 'address', 'logo'].filter(key => key in body)
-  if (keys.length && current.parent) return { failure: refusal(422, 'invalid', `${keys[0]} is only for a commercial party`, { field: keys[0] }) }
+  const becomesContact = parent && current.id !== null && !current.parent
+  const refused = parent ? keys.filter(key => !becomesContact || givesValue(key, body[key])) : []
+  if (refused.length) return { failure: refusal(422, 'invalid', `${refused[0]} is only for a commercial party`, { field: refused[0] }) }
   for (const key of Object.keys(IDENTITY_LIMITS)) {
     if (!(key in body)) continue
     const value = body[key]
@@ -197,7 +208,7 @@ function create(body) {
   }
   const parent = resolveParent(body.parent_id)
   if (parent.failure) return parent.failure
-  const identity = parseIdentity(body, { id: null, parent: parent.ref, address: {} })
+  const identity = parseIdentity(body, { id: null, parent: null, address: {} }, parent.ref)
   if (identity.failure) return identity.failure
   const customer = {
     ...identity.stored,
@@ -208,6 +219,12 @@ function create(body) {
   return { status: 201, body: dump(customer) }
 }
 
+/** Whether a customer holds any company identity value: a reference, legal name, tax or registration number, address or logo. */
+function holdsIdentity(customer) {
+  const { street, street2, city, zip, country } = { ...EMPTY_ADDRESS, ...customer.address }
+  return Boolean(customer.has_logo || country || [customer.external_ref, customer.legal_name, customer.tax_number, customer.commercial_registration, street, street2, city, zip].some(Boolean))
+}
+
 function patch(customer, body) {
   if ('phone' in body && body.phone) {
     const phone = normalisePhone(body.phone)
@@ -215,14 +232,15 @@ function patch(customer, body) {
     body = { ...body, phone }
   }
   const { properties, parent_id: parentId, logo: _logo, address: _address, ...identity } = body
-  const parsed = parseIdentity(body, customer)
+  const parent = parentId === undefined ? { ref: customer.parent } : resolveParent(parentId)
+  if (parent.failure) return parent.failure
+  const parsed = parseIdentity(body, customer, parent.ref)
   if (parsed.failure) return parsed.failure
   for (const key of Object.keys(IDENTITY_LIMITS)) delete identity[key]
-  if (parentId !== undefined) {
-    const parent = resolveParent(parentId)
-    if (parent.failure) return parent.failure
-    customer.parent = parent.ref
+  if (parent.ref && !customer.parent && holdsIdentity({ ...customer, ...parsed.stored })) {
+    return refusal(422, 'invalid', 'clear the company identity before making this customer a contact', { field: 'parent_id' })
   }
+  customer.parent = parent.ref
   Object.assign(customer, identity, parsed.stored, { values: { ...customer.values, ...(properties ?? {}) } })
   return { status: 200, body: dump(customer) }
 }

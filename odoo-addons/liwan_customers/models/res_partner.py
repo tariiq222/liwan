@@ -14,7 +14,8 @@ PARTY_GUARDED_FIELDS = frozenset({
     'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'liwan_party', 'properties', 'liwan_non_resident',
 })
 PARTY_DOCUMENT_FIELDS = frozenset({
-    'ref', 'liwan_legal_name', 'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'country_id', 'image_1920',
+    'ref', 'liwan_legal_name', 'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'state_id', 'country_id',
+    'image_1920',
 })
 PARTY_WRITE_FIELDS = PARTY_GUARDED_FIELDS | PARTY_DOCUMENT_FIELDS
 # liwan.customers.privacy.hooks marks the parties it anonymises: the identity fields go through the service marker above, and

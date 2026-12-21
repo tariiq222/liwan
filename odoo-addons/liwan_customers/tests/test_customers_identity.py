@@ -270,3 +270,82 @@ class TestCustomersIdentity(CustomersCase):
                 )
                 # The contact now reads its parent's company identity.
                 self.assertEqual(moved.json()['tax_number'], parent['tax_number'])
+
+    def test_a_contact_moved_to_a_bare_company_leaves_its_old_copies_behind(self):
+        self.sign_in('cu_a_staff')
+        saudi = self.env.ref('base.sa')
+        state = self.env['res.country.state'].create({'name': 'Moved state', 'code': 'MV', 'country_id': saudi.id})
+        old = self.created({
+            'name': 'Old house', 'is_company': True, 'tax_number': '310000000000003', 'commercial_registration': '77',
+            'address': {'street': 'Old St', 'city': 'Dammam', 'zip': '32000', 'country_id': saudi.id},
+        })
+        self.env['res.partner'].browse(old['id']).write({'state_id': state.id})
+        bare = self.created({'name': 'Bare house', 'is_company': True})
+        contact = self.created({'name': 'Mover', 'parent_id': old['id']})
+        self.assertEqual(self.api('GET', f'{CUSTOMERS}/{contact["id"]}').json()['tax_number'], old['tax_number'])
+        moved = self.patch_customer(contact['id'], {'parent_id': bare['id']})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(moved.json()['parent']['id'], bare['id'])
+        self.env.invalidate_all()
+        for partner in self.env['res.partner'].browse((bare['id'], contact['id'])):
+            self.assertFalse(
+                partner.vat or partner.company_registry or partner.street or partner.city or partner.zip
+                or partner.state_id or partner.country_id,
+                partner.name,
+            )
+        self.assertEqual(self.api('GET', f'{CUSTOMERS}/{old["id"]}').json()['tax_number'], old['tax_number'])
+        self.assertEqual(self.api('GET', f'{CUSTOMERS}/{old["id"]}').json()['address'], old['address'])
+        self.assertEqual(self.env['res.partner'].browse(old['id']).state_id, state)
+
+    def test_a_document_key_is_refused_on_a_contact_that_keeps_its_parent_null_included(self):
+        self.sign_in('cu_a_staff')
+        saudi = self.env.ref('base.sa').id
+        house = self.created({
+            'name': 'Kept house', 'is_company': True, 'tax_number': '310000000000003',
+            'address': {'city': 'Dammam', 'country_id': saudi},
+        })
+        contact = self.created({'name': 'Stayer', 'parent_id': house['id']})
+        for key, value in (
+            ('address', {'city': None}), ('address', {'country_id': None}), ('tax_number', None), ('external_ref', None),
+            ('legal_name', None), ('commercial_registration', None), ('logo', None),
+        ):
+            with self.subTest(key=key, value=value):
+                self.assert_refused(self.patch_customer(contact['id'], {key: value}), key)
+                self.assert_refused(
+                    self.patch_customer(contact['id'], {'parent_id': house['id'], key: value}), key,
+                )
+        self.assertEqual(self.api('GET', f'{CUSTOMERS}/{house["id"]}').json(), house)
+
+    def test_the_state_follows_its_country(self):
+        self.sign_in('cu_a_staff')
+        saudi, egypt = self.env.ref('base.sa'), self.env.ref('base.eg')
+        state = self.env['res.country.state'].create({'name': 'Sticky state', 'code': 'ST', 'country_id': saudi.id})
+        party = self.created({'name': 'Stateful', 'address': {'city': 'Riyadh', 'country_id': saudi.id}})
+        partner = self.env['res.partner'].browse(party['id'])
+        partner.write({'state_id': state.id})
+        same = self.patch_customer(party['id'], {'address': {'city': 'Jeddah', 'country_id': saudi.id}})
+        self.assertEqual(same.status_code, 200, same.text)
+        self.env.invalidate_all()
+        self.assertEqual(partner.state_id, state)
+        changed = self.patch_customer(party['id'], {'address': {'country_id': egypt.id}})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.env.invalidate_all()
+        self.assertFalse(partner.state_id)
+        partner.write({'country_id': saudi.id, 'state_id': state.id})
+        emptied = self.patch_customer(party['id'], {'address': {'street': None, 'city': None, 'country_id': None}})
+        self.assertEqual(emptied.status_code, 200, emptied.text)
+        self.env.invalidate_all()
+        self.assertFalse(partner.state_id)
+
+    def test_a_party_with_a_state_must_clear_it_before_it_becomes_a_contact(self):
+        self.sign_in('cu_a_staff')
+        saudi = self.env.ref('base.sa')
+        state = self.env['res.country.state'].create({'name': 'Joining state', 'code': 'JS', 'country_id': saudi.id})
+        house = self.created({'name': 'Joined house', 'is_company': True})
+        party = self.created({'name': 'Stateful joiner', 'address': {'country_id': saudi.id}})
+        self.env['res.partner'].browse(party['id']).write({'state_id': state.id})
+        self.assert_refused(self.patch_customer(party['id'], {'parent_id': house['id']}), 'parent_id')
+        moved = self.patch_customer(party['id'], {'parent_id': house['id'], 'address': {'country_id': None}})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.env.invalidate_all()
+        self.assertFalse(self.env['res.partner'].browse((party['id'], house['id'])).state_id)

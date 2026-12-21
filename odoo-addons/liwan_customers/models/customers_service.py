@@ -29,11 +29,13 @@ DOCUMENT_TEXTS = {
     'commercial_registration': ('company_registry', 32),
 }
 LOGO_FIELD = 'logo'
+# What stock copies from a company down to its contacts (and pushes back up from a contact onto a parent that lacks them).
+SYNCED_COMPANY_FIELDS = (
+    'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'state_id', 'country_id',
+)
 # What a party keeps of its company identity. Given a parent, it must lose them in the same write: stock would otherwise
 # overwrite them from the parent, or push the tax number and the address up onto a parent that has none.
-COMPANY_IDENTITY_FIELDS = (
-    'ref', 'liwan_legal_name', 'image_1920', 'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'country_id',
-)
+COMPANY_IDENTITY_FIELDS = ('ref', 'liwan_legal_name', 'image_1920', *SYNCED_COMPANY_FIELDS)
 ADDRESS_KEY = 'address'
 # The texts of an address, each the res.partner field of the same name, and its country.
 ADDRESS_TEXTS = ('street', 'street2', 'city', 'zip')
@@ -392,14 +394,20 @@ class LiwanCustomersService(models.AbstractModel):
         if 'properties' in values:
             vals[PROPERTIES_FIELD] = self._liwan_property_values(values['properties'], customer)
         vals.update(self._liwan_document_values(values, company, customer))
-        if customer and not customer.parent_id and vals.get('parent_id'):
-            self._liwan_check_becomes_contact(customer, vals)
+        if customer and vals.get('parent_id'):
+            if not customer.parent_id:
+                self._liwan_check_becomes_contact(customer, vals)
+            elif vals['parent_id'] != customer.parent_id.id:
+                # The copies of the old company would otherwise be pushed up onto the new parent by stock.
+                vals.update(dict.fromkeys(SYNCED_COMPANY_FIELDS, False))
         return vals
 
     @api.model
     def _liwan_document_values(self, values, company, customer=None):
         """The ``res.partner`` values of the documents in ``values``: reference, legal name, tax and registration
-        numbers, address and logo. Only a commercial party (no parent, after this write) carries them. A reference
+        numbers, address and logo. Only a commercial party (no parent, after this write) carries them: a party that
+        already has a parent and keeps one refuses every document key, null included (clearing an address key on a contact
+        would reach the parent's through stock); a party given its first parent in this write may only clear them. A reference
         another party of ``company`` (or a shared one) carries is refused before anything is written; the model's own
         check covers the parties the caller cannot see."""
         given = [key for key in DOCUMENT_KEYS if key in values]
@@ -414,17 +422,32 @@ class LiwanCustomersService(models.AbstractModel):
         if LOGO_FIELD in values:
             vals['image_1920'] = parse_image(values[LOGO_FIELD], LOGO_FIELD)
         parent_id = values.get('parent_id', customer.parent_id.id if customer else None)
-        # A contact may only clear them: every value given is empty.
-        setting = [
-            key for key in given
-            if (any(address.values()) if key == ADDRESS_KEY else vals['image_1920' if key == LOGO_FIELD else DOCUMENT_TEXTS[key][0]])
-        ]
-        if parent_id and setting:
-            _refuse_invalid(setting[0], f'{setting[0]} belongs to the commercial party, not to a contact')
+        if parent_id:
+            if customer and not customer.parent_id:
+                # Becoming a contact: it may only clear them, every value given is empty.
+                refused = [
+                    key for key in given
+                    if (any(address.values()) if key == ADDRESS_KEY else vals['image_1920' if key == LOGO_FIELD else DOCUMENT_TEXTS[key][0]])
+                ]
+            else:
+                refused = given
+            if refused:
+                _refuse_invalid(refused[0], f'{refused[0]} belongs to the commercial party, not to a contact')
+        if ADDRESS_KEY in values and customer and customer.state_id and self._liwan_state_is_stale(customer, address):
+            vals['state_id'] = False
         self.env['res.partner']._liwan_check_party_ref_free(vals.get('ref'), company, customer)
         if 'vat' in vals or ADDRESS_COUNTRY in vals:
             self._liwan_check_vat(vals, customer)
         return vals
+
+    @api.model
+    def _liwan_state_is_stale(self, customer, address):
+        """Whether the ``address`` values given leave the state of ``customer`` without its country: the country changes
+        or the whole address ends up empty."""
+        country = address.get(ADDRESS_COUNTRY, customer.country_id.id)
+        if (country or False) != (customer.country_id.id or False):
+            return True
+        return not any(address.get(key, customer[key]) for key in (*ADDRESS_TEXTS, ADDRESS_COUNTRY))
 
     @api.model
     def _liwan_check_vat(self, vals, customer=None):

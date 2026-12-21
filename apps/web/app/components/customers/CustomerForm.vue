@@ -40,8 +40,8 @@ const anyCompany = useCustomerCompanies('', 1)
 const { changed: customChanged, dirty: customDirty, errors: customErrors, change: changeCustomFields } = useCustomerFormFields(() => fields.value)
 // The identity of a commercial party (no parent): the API refuses these inputs on a contact, so the form offers them only while no parent is chosen.
 const identity = ref<CustomerIdentityDraft>(emptyIdentityDraft())
-// A saved customer that still holds any identity value keeps the section while a parent is chosen: the API refuses to make it a contact until the same request clears them.
-const holdsIdentity = computed(() => customerHoldsIdentity(props.customer))
+// A saved party (no parent yet) that still holds any identity value keeps the section while a parent is chosen: the API refuses to make it a contact until the same request clears them. A contact that already has a parent never offers it: the API refuses every identity key on it, cleared ones included.
+const holdsIdentity = computed(() => !props.customer?.parent && customerHoldsIdentity(props.customer))
 const identityOffered = computed(() => parentId.value === null || holdsIdentity.value)
 const nameError = ref<string>()
 watch(name, () => { nameError.value = undefined })
