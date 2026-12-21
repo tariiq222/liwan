@@ -36,8 +36,8 @@ suite('live PostgreSQL void of an unpaid renewal invoice', () => {
     const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Void acceptance' })
     plan = (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Void acceptance' })).body
   })
-  beforeEach(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox') })
-  afterAll(async () => { await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await pool.end() })
+  beforeEach(async () => { await pool.query('TRUNCATE customers, entitlement_state CASCADE'); await pool.query('TRUNCATE commercial_outbox') })
+  afterAll(async () => { await pool.query('TRUNCATE customers, entitlement_state CASCADE'); await pool.query('TRUNCATE commercial_outbox'); await pool.end() })
 
   const origin = fixedReturnOrigin('https://liwan.test')
   const renew = (at: Date = now) => generateRenewals(pool, { now: at, returnOrigin: origin })

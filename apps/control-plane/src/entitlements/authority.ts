@@ -26,7 +26,7 @@ async function lockedRelease(client: PoolClient, job: SharedReconfigureJob): Pro
   const state = release && (await client.query(`SELECT s.status,a.revision_id AS applied_revision_id,a.entitlement AS applied_entitlement
     FROM entitlement_state s LEFT JOIN entitlement_releases a ON a.id=s.applied_release_id
     WHERE s.control_tenant_id=$1 FOR SHARE OF s`, [job.controlTenantId])).rows[0]
-  return state ? { ...release, ...state, seq: Number(release.seq) } : undefined
+  return state ? { ...release, ...state } : undefined
 }
 
 /** The entitlement of the revision the job targets, when the job's release or the applied release carries it. */

@@ -96,7 +96,7 @@ suite('schema 096: public sign-up removal', () => {
 
     await migrate(pool)
 
-    expect((await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version).toBe(96)
+    expect(await migratedVersion()).toBe(96)
     expect(await tableExists('public_signups')).toBe(false)
     expect(await tableExists('public_signup_deliveries')).toBe(false)
     expect(await tableExists('public_signup_trials')).toBe(false)
@@ -450,7 +450,8 @@ suite('schema 096: public sign-up removal', () => {
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$1::uuid::text,'fixture',0,'SAR',2)`, [randomUUID(), f.customer, f.subscription, o.kind ?? 'new', randomUUID(), target, o.payment ?? 'not_required', o.fulfillment ?? 'queued', o.cancelled ?? false])
   }
   const columnExists = async () => (await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='shared_onboardings' AND column_name='admin_mobile'")).rowCount === 1
-  const migratedVersion = async () => (await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version as number
+  /** The newest migration up to 96: later migrations stay applied in the fixture and must not move this boundary. */
+  const migratedVersion = async () => (await pool.query('SELECT max(version)::int AS version FROM schema_migrations WHERE version<=96')).rows[0].version as number
 
   it('drops the administrator mobile column and keeps the rest of a finished onboarding (job set and subscription linked, as the real flow leaves it)', async () => {
     await stateBefore096()

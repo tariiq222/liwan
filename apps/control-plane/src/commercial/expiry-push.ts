@@ -35,8 +35,9 @@ export async function pushCommercialExpiry(client: PoolClient, subscriptionId: s
   await client.query(`UPDATE shared_jobs SET state='failed',lease_until=NULL
     WHERE control_tenant_id=$1 AND state='queued' AND payload->>'origin'='trial-end'
     AND payload->'authority'->>'excess_settle' IS DISTINCT FROM 'true'`, [row.tenant_id])
-  const revision = await bumpCoverageRevision(client, row.tenant_id)
+  // The subscription row is locked before the seam's, the order every billing writer takes (its triggers write the seam).
   await client.query('UPDATE subscriptions SET revision=revision+1 WHERE id=$1', [subscriptionId])
+  const revision = await bumpCoverageRevision(client, row.tenant_id)
   await enqueueDelivery(client, { ...target, binding: target.binding }, entitlement,
     { ...policy, commercial_valid_until: legacy ? value : null, commercial_valid_until_revision: revision }, true, false, legacy ? undefined : 'trial-end')
 }

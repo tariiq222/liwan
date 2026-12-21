@@ -7,15 +7,12 @@ export type ReleaseEntitlement = { modules: unknown; features: Record<string, un
 export type ReleaseSource = 'billing'
 /** One immutable `entitlement_releases` row. */
 export type Release = {
-  id: string; control_tenant_id: string; seq: number; source: ReleaseSource; revision_id: string
+  id: string; control_tenant_id: string; source: ReleaseSource; revision_id: string
   entitlement: ReleaseEntitlement; authorized: boolean; applied_at: Date | null; created_at: Date
 }
 
-const asRelease = (row: Record<string, any>): Release => ({ ...row, seq: Number(row.seq) } as Release)
-
 export async function releaseOf(client: Queryable, id: string): Promise<Release | undefined> {
-  const row = (await client.query('SELECT * FROM entitlement_releases WHERE id=$1', [id])).rows[0]
-  return row ? asRelease(row) : undefined
+  return (await client.query('SELECT * FROM entitlement_releases WHERE id=$1', [id])).rows[0] as Release | undefined
 }
 
 /**

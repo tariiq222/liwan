@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { setup, url } from './commercial-helpers.js'
 import { transaction } from '../db.js'
+import { pushCommercialExpiry } from '../commercial/expiry-push.js'
 import { assertReleaseAuthority } from '../entitlements/authority.js'
 import { deliveryTarget } from '../entitlements/delivery.js'
 import { bumpCoverageRevision, markApplied, releaseOf } from '../entitlements/store.js'
@@ -79,9 +80,8 @@ suite('entitlement seam', () => {
     const second = await order(sub, r2)
     await deliver(second)
     const a = await releaseOf(pool, first), b = await releaseOf(pool, second)
-    expect(a).toMatchObject({ control_tenant_id: t, seq: 1, source: 'billing', revision_id: r1, authorized: true, applied_at: null })
-    expect(b).toMatchObject({ seq: 2, revision_id: r2, entitlement: entitlement(2) })
-    expect((await state(t)).release_seq).toBe('2')
+    expect(a).toMatchObject({ control_tenant_id: t, source: 'billing', revision_id: r1, authorized: true, applied_at: null })
+    expect(b).toMatchObject({ revision_id: r2, entitlement: entitlement(2) })
     // A replayed effect row (fulfillment.ts upserts it) adds no second release.
     await pool.query(`INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,'x') ON CONFLICT(order_id) DO UPDATE SET order_id=EXCLUDED.order_id`, [randomUUID(), second])
     expect((await pool.query('SELECT count(*)::int AS n FROM entitlement_releases WHERE control_tenant_id=$1', [t])).rows[0].n).toBe(2)
@@ -151,7 +151,7 @@ suite('entitlement seam', () => {
     await deliver(id)
     await expect(pool.query('UPDATE entitlement_releases SET revision_id=$2 WHERE id=$1', [id, randomUUID()])).rejects.toThrow(/entitlement_release_immutable/)
     await expect(pool.query(`UPDATE entitlement_releases SET entitlement=entitlement||'{"digest":"x"}' WHERE id=$1`, [id])).rejects.toThrow(/entitlement_release_immutable/)
-    await expect(pool.query('UPDATE entitlement_releases SET seq=seq+10 WHERE id=$1', [id])).rejects.toThrow(/entitlement_release_immutable/)
+    await expect(pool.query('UPDATE entitlement_releases SET created_at=created_at+interval \'1 day\' WHERE id=$1', [id])).rejects.toThrow(/entitlement_release_immutable/)
     await expect(pool.query('DELETE FROM entitlement_releases WHERE id=$1', [id])).rejects.toThrow(/entitlement_release_immutable/)
     await pool.query('UPDATE entitlement_releases SET authorized=false WHERE id=$1', [id])
     await markApplied(pool, id)
@@ -170,6 +170,7 @@ suite('entitlement seam', () => {
     await expect(pool.query("UPDATE entitlement_state SET status='active',ended_at=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
     await expect(pool.query("UPDATE entitlement_state SET status='suspended',suspension_reason='vendor',ended_at=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
     await expect(pool.query("UPDATE entitlement_state SET ended_at=now() - interval '1 day' WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
+    await expect(pool.query('DELETE FROM entitlement_state WHERE control_tenant_id=$1', [t])).rejects.toThrow(/entitlement_ended/)
     // Billing never reopens an ended tenant.
     await setSubscription(sub.id, 'manual_suspension=true')
     await setSubscription(sub.id, 'manual_suspension=false')
@@ -202,25 +203,6 @@ suite('entitlement seam', () => {
     }
     throw new Error('backend never waited on a lock')
   }
-
-  it('gives two concurrent releases of one tenant two release numbers', async () => {
-    const t = await tenant(), sub = await subscription(t), r = await revision(sub.id, 6)
-    const [a, b] = [await order(sub, r), await order(sub, r)]
-    const first = await pool.connect(), second = await pool.connect()
-    try {
-      await first.query('BEGIN')
-      await second.query('BEGIN')
-      const pid = Number((await second.query('SELECT pg_backend_pid() AS pid')).rows[0].pid)
-      await first.query('INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$3)', [randomUUID(), a, randomUUID()])
-      const racing = second.query('INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$3)', [randomUUID(), b, randomUUID()])
-      await waitForLock(pid)
-      await first.query('COMMIT')
-      await racing
-      await second.query('COMMIT')
-    } finally { first.release(); second.release() }
-    expect((await pool.query('SELECT seq FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY seq', [t])).rows.map(r => Number(r.seq))).toEqual([1, 2])
-    expect(Number((await state(t)).release_seq)).toBe(2)
-  })
 
   describe('release authority and delivery target', () => {
     const job = (t: string, release: string, target: string, n: number, over: Partial<SharedReconfigureJob> = {}) => ({
@@ -303,7 +285,7 @@ suite('entitlement seam', () => {
     it('makes an applied order the applied release, also one applied without a delivery', async () => {
       const { t, sub, r1, first } = await appliedTenant()
       const renewal = await order(sub, r1, { fulfillment_state: 'applied' })
-      expect(await releaseOf(pool, renewal)).toMatchObject({ seq: 2, revision_id: r1, authorized: true })
+      expect(await releaseOf(pool, renewal)).toMatchObject({ revision_id: r1, authorized: true })
       expect((await deliveryTarget(pool, t))!.releaseId).toBe(renewal)
       // The worker's record of an earlier release changes nothing.
       await markApplied(pool, first)
@@ -352,7 +334,7 @@ suite('entitlement seam', () => {
        * and has not written yet when the delivery starts; the delivery must wait on the billing row before it locks any
        * seam row, or the writer's trigger and the delivery wait on each other and PostgreSQL kills one of them.
        */
-      async function interleave(billingLock: string, billingWrite: string, params: unknown[], ids: { t: string; release: string; target: string; n: number }) {
+      async function interleave(billingLock: string, billingWrite: string, params: unknown[], start: (worker: PoolClient) => Promise<string>) {
         const writer = await pool.connect(), worker = await pool.connect()
         try {
           await writer.query('BEGIN')
@@ -360,7 +342,7 @@ suite('entitlement seam', () => {
           await worker.query("SET LOCAL lock_timeout='15s'")
           const pid = Number((await worker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid)
           await writer.query(billingLock, params)
-          const delivery = assertReleaseAuthority(worker, job(ids.t, ids.release, ids.target, ids.n)).then(() => 'authorized', (error: Error) => error.message)
+          const delivery = start(worker)
           await waitForLock(pid)
           await writer.query(billingWrite, params)
           await writer.query('COMMIT')
@@ -370,12 +352,27 @@ suite('entitlement seam', () => {
         } finally { writer.release(); worker.release() }
       }
 
+      const authorizing = (ids: { t: string; release: string; target: string; n: number }) => (worker: PoolClient) =>
+        assertReleaseAuthority(worker, job(ids.t, ids.release, ids.target, ids.n)).then(() => 'authorized', (error: Error) => error.message)
+
       it('does not deadlock with a suspension of the subscription', async () => {
         const { t, sub, r1, first } = await appliedTenant()
         const outcome = await interleave('SELECT 1 FROM subscriptions WHERE id=$1 FOR NO KEY UPDATE',
-          "UPDATE subscriptions SET state='suspended',revision=revision+1 WHERE id=$1", [sub.id], { t, release: first, target: r1, n: 11 })
+          "UPDATE subscriptions SET state='suspended',revision=revision+1 WHERE id=$1", [sub.id], authorizing({ t, release: first, target: r1, n: 11 }))
         expect(outcome).toBe('authorized')
         expect((await state(t)).status).toBe('suspended')
+      })
+
+      it('does not deadlock a coverage push with a suspension of the subscription', async () => {
+        const { t, sub } = await appliedTenant()
+        await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision,retired) VALUES($1,$2,$3,$4,$4,true,1,false)',
+          [t, `seam${t.slice(0, 8)}`, `seam${t.slice(0, 8)}.test`, `liwan_scratch_${t.slice(0, 8)}`])
+        const outcome = await interleave('SELECT 1 FROM subscriptions WHERE id=$1 FOR NO KEY UPDATE',
+          "UPDATE subscriptions SET state='suspended',revision=revision+1 WHERE id=$1", [sub.id],
+          worker => pushCommercialExpiry(worker, sub.id, '2027-01-01').then(() => 'pushed', (error: Error) => error.message))
+        expect(outcome).toBe('pushed')
+        expect((await state(t)).status).toBe('suspended')
+        expect((await state(t)).coverage_revision).toBe(1)
       })
 
       async function pendingChange() {
@@ -388,13 +385,13 @@ suite('entitlement seam', () => {
 
       it('does not deadlock with a refund of the release order', async () => {
         const { ids, change } = await pendingChange()
-        expect(await interleave('SELECT 1 FROM orders WHERE id=$1 FOR NO KEY UPDATE', "UPDATE orders SET payment_state='refunded' WHERE id=$1", [change], ids)).toBe('order_not_released')
+        expect(await interleave('SELECT 1 FROM orders WHERE id=$1 FOR NO KEY UPDATE', "UPDATE orders SET payment_state='refunded' WHERE id=$1", [change], authorizing(ids))).toBe('order_not_released')
         expect((await releaseOf(pool, change))!.authorized).toBe(false)
       })
 
       it('does not deadlock with a cancellation of the release order', async () => {
         const { ids, change } = await pendingChange()
-        expect(await interleave('SELECT 1 FROM orders WHERE id=$1 FOR NO KEY UPDATE', 'UPDATE orders SET cancelled=true WHERE id=$1', [change], ids)).toBe('order_not_released')
+        expect(await interleave('SELECT 1 FROM orders WHERE id=$1 FOR NO KEY UPDATE', 'UPDATE orders SET cancelled=true WHERE id=$1', [change], authorizing(ids))).toBe('order_not_released')
         expect((await releaseOf(pool, change))!.authorized).toBe(false)
       })
     })

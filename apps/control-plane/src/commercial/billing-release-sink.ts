@@ -58,10 +58,14 @@ export async function recoverableTrialPredecessors(client: Pick<PoolClient, 'que
   [orderId, PRE_WRITE_REFUSALS])).rows
 }
 
-/** Share-locks the order and its subscription, the billing rows every billing writer locks before it writes the seam. */
+/**
+ * Share-locks the order, then its subscription, in the order the writers lock them (`FOR UPDATE OF o,s` in fulfillment.ts;
+ * PostgreSQL takes the locks in the OF-list order). These billing rows come before the seam's: the caller locks the
+ * release and then the tenant's state after this.
+ */
 async function lock(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
   await client.query(`SELECT 1 FROM subscriptions s JOIN orders o ON o.subscription_id=s.id
-    WHERE s.tenant_id=$1 AND o.id=$2 FOR SHARE OF s,o`, [job.controlTenantId, job.authority.order_id])
+    WHERE s.tenant_id=$1 AND o.id=$2 FOR SHARE OF o,s`, [job.controlTenantId, job.authority.order_id])
 }
 
 /**

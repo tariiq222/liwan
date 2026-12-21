@@ -123,7 +123,6 @@ suite('schema_097 backfills the entitlement seam from billing', () => {
       expect(release).toMatchObject({ control_tenant_id: a.tenant, source: 'billing', revision_id: o.target_revision_id,
         entitlement: { modules: o.entitlement.modules, features: o.entitlement.features, digest: o.entitlement.digest, compiler_version: o.entitlement.compiler_version } })
     }
-    expect([...releases.values()].map(r => Number(r.seq)).sort((x, y) => x - y)).toEqual(expectedReleases.map((_, i) => i + 1))
     expect(releases.get(cases[4]).authorized).toBe(false)
     expect(releases.get(reversedApplied).authorized).toBe(true)
     expect(releases.get(reversedEarly).authorized).toBe(false)
@@ -137,9 +136,6 @@ suite('schema_097 backfills the entitlement seam from billing', () => {
     }
     // The applied release is the newest applied order of the applied revision, a renewal applied without a delivery included.
     expect(states.get(a.tenant).applied_release_id).toBe(renewal)
-    // A later release of a backfilled tenant continues the count.
-    expect(Number(states.get(a.tenant).release_seq)).toBe(expectedReleases.length)
-    for (const s of [vendor, dunning, resumed, unknown]) expect(Number(states.get(s.tenant).release_seq)).toBe(0)
     for (const s of [vendor, dunning, resumed, unknown]) expect(states.get(s.tenant).applied_release_id).toBeNull()
 
     const columns = (await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='subscriptions'")).rows.map(r => r.column_name)
@@ -149,8 +145,8 @@ suite('schema_097 backfills the entitlement seam from billing', () => {
     await expect(pool.query("UPDATE subscriptions SET state='active' WHERE id=$1", [vendor.sub])).rejects.toThrow(/subscription_revision_conflict/)
     await pool.query("UPDATE subscriptions SET state='active',manual_suspension=false,revision=revision+1 WHERE id=$1", [vendor.sub])
     expect((await pool.query('SELECT status,suspension_reason FROM entitlement_state WHERE control_tenant_id=$1', [vendor.tenant])).rows[0]).toEqual({ status: 'active', suspension_reason: null })
-    // A release recorded after the migration takes the next number.
+    // A release recorded after the migration is created beside the backfilled ones.
     const later = await seedDeliveredOrder(a, a2, a1, { payment_state: 'paid', fulfillment_state: 'queued' })
-    expect(Number((await pool.query('SELECT seq FROM entitlement_releases WHERE id=$1', [later])).rows[0].seq)).toBe(expectedReleases.length + 1)
+    expect((await pool.query('SELECT control_tenant_id,authorized FROM entitlement_releases WHERE id=$1', [later])).rows).toEqual([{ control_tenant_id: a.tenant, authorized: true }])
   })
 })

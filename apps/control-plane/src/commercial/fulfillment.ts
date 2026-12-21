@@ -312,8 +312,8 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         const branches=await listBranches(client,order.subscription_id)
         // A pending branch that already has an Odoo company is a restore: its company is reactivated, not created.
         const ordered=branches.items.filter(x=>x.order_id===order.id && x.state==='pending')
-        const expiryRevision = await bumpCoverageRevision(client, order.tenant_id)
         await client.query('UPDATE subscriptions SET revision=revision+1 WHERE id=$1', [order.subscription_id])
+        const expiryRevision = await bumpCoverageRevision(client, order.tenant_id)
         order.trial_ends_at=await startTrialAtDelivery(client,order,new Date())
         const lock = String(order.idempotency_key).startsWith('free-base-lock:')
         const deliveredCutoff = order.trial_lock_cutoff ?? order.trial_ends_at
