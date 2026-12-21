@@ -45,6 +45,11 @@ allowlist entry added to make a run green. The suppression sets only shrink (`AG
   spans tenants is a P0.
 - **Public routes** are only the documented `/api/v1/public/` exception and the Inbox hook
   callbacks, each listed in `tools/route_gate_allowlist.json` with its reason.
+- **Machine-auth routes** are only the documented `/api/v1/integration/*` exception (dedicated
+  `integration_key` auth, own identity and ACLs, no `sudo()`, the same 404 for every refusal), listed in
+  `tools/route_gate_allowlist.json`. A publishable key (decision G) is the only browser caller, from another
+  origin, with the key as a bearer token and no cookie, limited to browser-safe scopes, the intake's origin
+  allowlist and its human check.
 
 ## Active scanning is out of scope here
 
