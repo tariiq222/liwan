@@ -78,10 +78,13 @@ VENDOR_STAGE_PREFIX = 'vendor'
 ARG_REFERENCE = re.compile(r'\$\{(\w+)\}|\$(\w+)')
 # A reference no ARG default resolves (`${TARGETARCH}`, `${X:-y}`): it may stand for anything inside its path segment.
 UNRESOLVED_ARG = re.compile(r'\$\{[^}]*\}|\$\w+')
-# A heredoc opener (`<<EOF`, `<<-'EOF'`, `2<<END-X`): a whole shell word of RUN, COPY or ADD (the only instructions
-# BuildKit reads heredocs on); the lines up to its terminator are a body, not instructions. `<<-` lets the terminator
-# line start with tabs.
-HEREDOC = re.compile(r"""(?:^|\s)\d*<<(-?)(['"]?)([^\s<'"]+)\2(?=\s|$)""")
+# A heredoc opener (`<<EOF`, `<<-'EOF'`, `2<<END-X`): a whole shell word of a shell-form RUN, COPY or ADD (the only
+# instructions BuildKit reads heredocs on); the lines up to its terminator are a body, not instructions. `<<-` lets the
+# terminator line start with tabs.
+HEREDOC = re.compile(r"""\d*<<(-?)(['"]?)([^<'"]+)\2""")
+# A shell word: unquoted characters and quoted runs, quotes kept; whitespace outside quotes splits words, and a quote
+# left open runs to the end of the line.
+SHELL_WORD = re.compile(r"""(?:[^\s'"]|'[^']*'?|"(?:\\.|[^"\\])*"?)+""")
 HEREDOC_INSTRUCTIONS = ('RUN', 'COPY', 'ADD')
 GLOB_CHARS = re.compile(r'[*?\[]')
 # Specifiers the vendor layer check reads beside the import forms.
@@ -1136,10 +1139,12 @@ def dockerfile_instruction(line: str) -> tuple[str, str]:
 
 
 def heredoc_terminators(word: str, arguments: str) -> list[tuple[bool, str]]:
-    """The heredocs an instruction opens, in order: (tabs allowed before the terminator, the terminator)."""
-    if word not in HEREDOC_INSTRUCTIONS:
+    """The heredocs an instruction opens, in order: (tabs allowed before the terminator, the terminator). Only a whole
+    shell word opens one, and a JSON exec form opens none."""
+    if word not in HEREDOC_INSTRUCTIONS or leading_flags(arguments)[1].startswith('['):
         return []
-    return [(match[1] == '-', match[3]) for match in HEREDOC.finditer(arguments)]
+    matches = (HEREDOC.fullmatch(shell_word) for shell_word in SHELL_WORD.findall(arguments))
+    return [(match[1] == '-', match[3]) for match in matches if match]
 
 
 def ends_heredoc(raw: str, strip_tabs: bool, terminator: str) -> bool:
@@ -1148,7 +1153,8 @@ def ends_heredoc(raw: str, strip_tabs: bool, terminator: str) -> bool:
 
 def dockerfile_instructions(text: str) -> list[tuple[str, str]]:
     """The (instruction, arguments) of a Dockerfile: continuation lines joined (a continuation left open at the end of
-    the file still ends its instruction), comments dropped, heredoc bodies skipped."""
+    the file still ends its instruction), comments dropped, heredoc bodies skipped; a ValueError names a heredoc that
+    is never closed."""
     found: list[tuple[str, str]] = []
     pending = ''
     heredocs: list[tuple[bool, str]] = []
@@ -1168,6 +1174,8 @@ def dockerfile_instructions(text: str) -> list[tuple[str, str]]:
         heredocs = heredoc_terminators(*found[-1])
     if pending:
         found.append(dockerfile_instruction(pending))
+    if heredocs:
+        raise ValueError(f'a heredoc <<{heredocs[0][1]} is never closed')
     return found
 
 
@@ -1359,8 +1367,12 @@ class ImageScan:
 
 def customer_image_problems(text: str, rel: str, vendor: dict) -> list[str]:
     """A customer image lacks the vendor layer: no stage but a `vendor*` one takes it in, and the final stage holds none."""
+    try:
+        instructions = dockerfile_instructions(text)
+    except ValueError as error:
+        return [f'{rel}: {error}']
     scan = ImageScan(rel, vendor)
-    for word, arguments in dockerfile_instructions(text):
+    for word, arguments in instructions:
         scan.read(word, arguments)
     return scan.finish()
 

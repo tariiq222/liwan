@@ -817,9 +817,17 @@ class TestCollect(unittest.TestCase):
             'FROM node\nLABEL d="a<<b"\nCOPY vendor /v\n',
             'FROM node\nRUN cat <<END-X\nhi\nEND-X\nCOPY vendor /v\n',
             'FROM node\nRUN cat <<EOF\nhi\n  EOF\nEOF\nCOPY vendor /v\n',
+            'FROM node\nRUN echo "use <<EOF here"\nCOPY vendor /v\n',
+            "FROM node\nRUN echo 'a <<EOF b'\nCOPY vendor /v\n",
+            'FROM node\nRUN ["sh","-c","cat <<EOF x"]\nCOPY vendor /v\n',
         ):
             self.assertEqual(self.image(text), copied, text)
         self.assertEqual(self.image('FROM node\nRUN cat 2<<"END-X" <<-B\nFROM x\nEND-X\nCOPY vendor /v\n\tB\n'), [])
+
+    def test_a_heredoc_never_closed_is_a_problem(self):
+        self.assertEqual(self.image('FROM node\nRUN cat <<EOF\nhi\nCOPY vendor /v\n'), [
+            'apps/web/Dockerfile: a heredoc <<EOF is never closed',
+        ])
 
     def test_a_continuation_open_at_the_end_of_the_file_ends_its_instruction(self):
         self.assertEqual(self.image('FROM node\nCOPY vendor /v \\\n'), [
