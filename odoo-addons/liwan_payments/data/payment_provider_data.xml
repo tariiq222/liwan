@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+
+    <!-- The tenant's own Moyasar merchant account; post_init_hook (and the 19.0.1.9.0 migration) copy it to every
+         root company, as stock does for a provider module. -->
+    <record id="payment_provider_moyasar" model="payment.provider">
+        <field name="name">Moyasar</field>
+        <field name="code">moyasar</field>
+        <field name="module_id" ref="base.module_liwan_payments"/>
+        <field name="redirect_form_view_id" ref="moyasar_redirect_form"/>
+        <field name="payment_method_ids"
+               eval="[Command.set([
+                         ref('payment.payment_method_card'),
+                         ref('payment.payment_method_mada'),
+                     ])]"/>
+    </record>
+
+</odoo>

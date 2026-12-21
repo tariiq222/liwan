@@ -96,10 +96,10 @@ SQL_STUCK_CRONS = (
 )
 # A tenant database without the stock payment module has no checkouts; that is the other absence that is not a failure.
 SQL_HAS_PAYMENT_TRANSACTIONS = "SELECT (to_regclass('payment_transaction') IS NOT NULL)::int"
-# The checkouts the Paymob reconciliation cron still asks about (liwan_payments PAYMOB_CHECKOUT), old enough to be unresolved.
+# The gateway checkouts (Paymob and Moyasar) the reconciliation cron still asks about (liwan_payments), old enough to be unresolved.
 SQL_UNRESOLVED_CHECKOUTS = (
     'SELECT count(*) FROM payment_transaction AS tx JOIN payment_provider AS provider ON provider.id = tx.provider_id'
-    " WHERE provider.code = 'paymob' AND tx.operation = 'online_redirect' AND tx.source_transaction_id IS NULL"
+    " WHERE provider.code IN ('paymob', 'moyasar') AND tx.operation = 'online_redirect' AND tx.source_transaction_id IS NULL"
     " AND tx.provider_reference IS NOT NULL AND tx.state IN ('draft', 'pending', 'error')"
     " AND tx.create_date < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
     " AND tx.create_date >= (now() AT TIME ZONE 'utc') - make_interval(secs => {window_seconds})"
@@ -300,10 +300,10 @@ class AlertEvent(Enum):
     )
     CHECKOUT_UNRESOLVED = EventSpec(
         name='checkout_unresolved',
-        title='دفعات Paymob لم تُحسم',
+        title='دفعات بوابة الدفع لم تُحسم',
         severity=Severity.WARNING,
-        first_action='افتح قسم مطابقة دفعات Paymob في deploy/OPERATIONS.md، وقارن كل طلب في حساب التاجر '
-                     'في Paymob قبل أن تطلب من العميل الدفع مجددًا.',
+        first_action='افتح قسم مطابقة دفعات بوابة الدفع في deploy/OPERATIONS.md، وقارن كل طلب في حساب التاجر '
+                     'لدى البوابة (Paymob أو Moyasar) قبل أن تطلب من العميل الدفع مجددًا.',
     )
     CHECK_FAILED = EventSpec(
         name='check_failed',
@@ -946,7 +946,7 @@ def check_checkouts(probes: Probes, *, psql: str, database: str, timestamp: date
     count = _query_numbers(probes, psql, database,
                            SQL_UNRESOLVED_CHECKOUTS.format(seconds=max_age_seconds,
                                                            window_seconds=window_seconds))[0]
-    return _stuck_message(AlertEvent.CHECKOUT_UNRESOLVED, database=database, counts={'paymob_checkout': count},
+    return _stuck_message(AlertEvent.CHECKOUT_UNRESOLVED, database=database, counts={'gateway_checkout': count},
                           max_age_seconds=max_age_seconds, timestamp=timestamp)
 
 

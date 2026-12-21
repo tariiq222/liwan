@@ -907,7 +907,7 @@ emits exactly seventeen events: failed backup, backup older than the RPO, disk a
 threshold, container unhealthy, restore drill failed, deploy failed (rolled back, deploys
 halted), deploy rollback failed (service left in maintenance), vendor service down and
 recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections at 80%,
-stuck queues, stuck crons, Paymob checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
+stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
 values the owner provides.
@@ -1004,9 +1004,10 @@ use the same-origin `/api/error-reports` tunnel, so the Caddy CSP is unchanged);
 `AI_SENTRY_ENVIRONMENT` (set both or neither). In shared hosting Odoo and the ai service leave only through their egress
 proxies, so the Sentry host must be added to each allowlist before a DSN is set there.
 
-## Paymob checkout reconciliation
+## Gateway checkout reconciliation
 
-Each tenant is its own merchant at Paymob, and a cron of `liwan_payments` asks the gateway about every
+Each tenant is its own merchant at its gateway (Paymob or Moyasar), and one cron of `liwan_payments`
+(`ir_cron_reconcile_gateway_checkouts`) asks the gateway about every
 checkout that is still `draft`, `pending` or `error`. What the cron asks, when, and what it accepts as a
 capture is in the addon's [Reconciliation](../odoo-addons/liwan_payments/README.md#reconciliation). This
 section is what an operator does with its warning.
@@ -1014,7 +1015,7 @@ section is what an operator does with its warning.
 **Where the warning goes.** One line at `WARNING` in the tenant's Odoo log, logger
 `odoo.addons.liwan_payments.models.payment_transaction`. That line is not delivered to anyone. What reaches
 the owner is the alert event `checkout_unresolved` of the Alerts section above: `deploy/alerts.py` counts,
-per tenant database, the Paymob checkouts the cron still asks about (`online_redirect`, no parent
+per tenant database, the Paymob and Moyasar checkouts the cron still asks about (`online_redirect`, no parent
 transaction, a gateway reference, state `draft`, `pending` or `error`) that were created more than a day
 ago (`--max-age-seconds`, default 86400) and less than 7 days ago (`--window-seconds`, default 604800), reading
 `payment_transaction` and `payment_provider` only. The window is there because nothing closes an abandoned checkout
@@ -1031,7 +1032,7 @@ merchant reference or gateway text.
 | --- | --- |
 | `tenant_database` | The tenant's Odoo database, the database the log line comes from. |
 | `company_id` | The company the checkout was started for. |
-| `provider_order_id` | The Paymob order id: look the order up in the merchant's own Paymob account. |
+| `provider_order_id` | The Paymob order id, or the Moyasar invoice id: look it up in the merchant's own Paymob account, or in the merchant's own Moyasar dashboard by invoice id. |
 | `transaction_id` | The `payment.transaction` id in that database. No page or route looks a transaction up by this id; `GET /api/v1/payments/orders/<id>` lists the payments of one online order with both ids. |
 | `reason_code` | Why the inquiry did not confirm the capture: one of the codes in the table below. |
 
@@ -1051,13 +1052,15 @@ amount, currency, company, changed checkout) is written at any age.
 | `checkout_changed`, `already_posted` | The provider or the checkout changed under the inquiry, or the checkout already carries a payment while it is not `done`. | Finance reads the transaction; the cron settles nothing. |
 | `settlement_deferred`, `capture_not_confirmed` | The capture was recognized but not settled: the row was busy, or the settlement did not complete. | The cron asks again; a warning that repeats goes to Finance. |
 
+**Moyasar.** The webhook URL to register in the merchant's Moyasar dashboard is `https://<tenant host>/payment/moyasar/webhook`. The webhook secret token is set on the Moyasar webhook in the merchant's dashboard and entered in the same gateway's settings in LiwanOS; a callback without the matching token settles nothing, and the cron still recovers the payment from the invoice. The codes above apply with "Moyasar invoice" for "Paymob order".
+
 **Rules.** Check the original merchant account and the transaction in Paymob before asking a customer to
 pay again or recording a refund. A capture that matches its checkout is recovered by the cron or by the
 signed callback, never by a parallel manual payment. Finance handles a discrepancy and an external
 refund through its authorized workflow. No action stops the polling of one checkout: never clear its
 reference or force a transaction state to silence the warning.
 
-**The backlog.** The cron picks up every Paymob checkout older than a day that is still `draft`,
+**The backlog.** The cron picks up every Paymob or Moyasar checkout older than a day that is still `draft`,
 `pending` or `error` when it first runs, including the errored ones that were never inquired before.
 Expect one line per unresolved checkout, written for 10 checkouts per run (40 an hour) and for more
 only when younger checkouts leave slots free, and repeated hourly until a capture is confirmed. A
@@ -1075,7 +1078,7 @@ back, not refunded automatically.
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
 | Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). The 1-hour RPO rests on hourly full dumps, not WAL archiving. |
-| Routing of the Paymob reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Paymob checkout reconciliation](#paymob-checkout-reconciliation). |
+| Routing of the gateway reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Gateway checkout reconciliation](#gateway-checkout-reconciliation). |
 
 ## Verification of these files
 

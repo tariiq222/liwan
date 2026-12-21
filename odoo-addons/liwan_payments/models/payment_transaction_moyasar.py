@@ -1,0 +1,236 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+import logging
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+from odoo import api, fields, models
+from odoo.exceptions import ValidationError
+from odoo.tools import urls
+
+from .payer_service import OPEN_CHECKOUT
+from odoo.addons.liwan_payments.controllers.moyasar import FETCH_FAILURES, RETURN_PATH
+from odoo.addons.payment import utils as payment_utils
+
+_logger = logging.getLogger(__name__)
+
+# The invoice metadata key that names the transaction; Moyasar returns an invoice's metadata as the server set it.
+METADATA_REFERENCE = 'liwan_reference'
+CAPTURED = ('paid', 'captured')
+DECLINED = ('failed', 'expired')
+REVERSED = ('refunded', 'voided')
+# The states of an earlier checkout whose hosted invoice may still take the payer's money.
+PAYABLE_STATES = ('draft', 'pending', 'error')
+
+
+def _is_text(value):
+    return isinstance(value, str) and bool(value)
+
+
+def _is_payment(payment, invoice_id):
+    """Whether ``payment`` has the fields settlement reads, of the right types, and belongs to ``invoice_id``."""
+    return (
+        isinstance(payment, dict)
+        and _is_text(payment.get('id'))
+        and _is_text(payment.get('status'))
+        and type(payment.get('amount')) is int and payment['amount'] >= 0
+        and _is_text(payment.get('currency'))
+        and payment.get('invoice_id') in (None, invoice_id)
+    )
+
+
+class PaymentTransaction(models.Model):
+    """A Moyasar checkout is a hosted invoice; it settles only from the invoice Moyasar reports for it."""
+
+    _inherit = 'payment.transaction'
+
+    def _get_specific_rendering_values(self, processing_values):
+        """Create the hosted invoice for exactly this transaction and redirect the payer to it."""
+        if self.provider_code != 'moyasar':
+            return super()._get_specific_rendering_values(processing_values)
+        try:
+            invoice = self._send_api_request('POST', '/invoices', json=self._liwan_moyasar_invoice_payload())
+        except (ValidationError, ValueError):
+            invoice = None
+        if not (isinstance(invoice, dict) and _is_text(invoice.get('id')) and _is_text(invoice.get('url'))
+                and invoice['url'].startswith('https://')):
+            self._set_error(self.env._("Moyasar could not start the payment."))
+            return {}
+        self.provider_reference = invoice['id']
+        # A GET form drops the action's own query, so its parameters travel as the form's fields.
+        checkout = urlsplit(invoice['url'])
+        return {
+            'api_url': urlunsplit(checkout._replace(query='', fragment='')),
+            'url_params': dict(parse_qsl(checkout.query)),
+        }
+
+    def _liwan_moyasar_invoice_payload(self):
+        """The invoice of this transaction: its exact amount in halalas, its reference, its expiry and the return URL.
+
+        The invoice expires when the payer service lets the document start another checkout (``OPEN_CHECKOUT``),
+        so two hosted invoices of one document are never payable at once. The reference in the return URL only
+        tells the return which checkout to fetch from Moyasar. No ``callback_url`` is sent: Moyasar POSTs the
+        invoice there unauthenticated; the webhook, which carries the shared secret, notifies instead.
+        """
+        return_url = (
+            f"{urls.urljoin(self.get_base_url(), RETURN_PATH)}?{urlencode({'reference': self.reference})}"
+        )
+        expires = fields.Datetime.now() + OPEN_CHECKOUT
+        return {
+            'amount': payment_utils.to_minor_currency_units(self.amount, self.currency_id),
+            'currency': self.currency_id.name,
+            'description': self.reference,
+            'success_url': return_url,
+            'back_url': return_url,
+            'expired_at': expires.strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'metadata': {METADATA_REFERENCE: self.reference},
+        }
+
+    @api.model
+    def _liwan_release_earlier_checkouts(self, transactions):
+        """Cancel at Moyasar the hosted invoices among ``transactions`` that the payer could still pay.
+
+        Only a checkout younger than ``OPEN_CHECKOUT`` has an invoice that has not expired. When Moyasar refuses the
+        cancel, the invoice may have been paid meanwhile: it is fetched and settled first, and a paid one is
+        recorded now. An earlier checkout otherwise stays as it is, so a capture that reached it anyway is still
+        recorded (and becomes due back) by its webhook or the reconciliation.
+        """
+        paid = super()._liwan_release_earlier_checkouts(transactions)
+        since = fields.Datetime.now() - OPEN_CHECKOUT
+        payable = transactions.filtered(
+            lambda tx: tx.provider_code == 'moyasar' and tx.operation == 'online_redirect'
+            and not tx.source_transaction_id and tx.provider_reference and tx.state in PAYABLE_STATES
+            and tx.create_date >= since,
+        )
+        for tx in payable:
+            try:
+                tx._send_api_request('PUT', f'/invoices/{quote(tx.provider_reference, safe="")}/cancel')
+            except ValidationError as error:
+                # Moyasar's refusal text is reduced to its HTTP status (``_parse_response_error``), the last line here.
+                _logger.warning('Could not cancel the Moyasar invoice of transaction %s: %s',
+                                tx.reference, str(error).splitlines()[-1])
+                paid = tx._liwan_moyasar_settle_uncancelled() or paid
+            except ValueError:
+                _logger.warning('Could not read the Moyasar answer to cancelling transaction %s', tx.reference)
+        return paid
+
+    def _liwan_moyasar_settle_uncancelled(self):
+        """Settle a checkout whose invoice Moyasar would not cancel; return whether it is paid."""
+        self.ensure_one()
+        try:
+            self._liwan_moyasar_fetch_and_settle()
+        except FETCH_FAILURES as error:
+            _logger.warning('Moyasar gave no usable answer for transaction %s (%s)', self.reference, type(error).__name__)
+            return False
+        self._liwan_post_process_now()
+        return self.state == 'done'
+
+    def _extract_amount_data(self, payment_data):
+        if self.provider_code != 'moyasar':
+            return super()._extract_amount_data(payment_data)
+        return {
+            'amount': payment_utils.to_major_currency_units(payment_data['amount'], self.currency_id),
+            'currency_code': payment_data['currency'],
+        }
+
+    def _apply_updates(self, payment_data):
+        """Only a paid or captured payment confirms the money; a refunded or voided one never does."""
+        if self.provider_code != 'moyasar':
+            return super()._apply_updates(payment_data)
+        status = payment_data['status']
+        if status in CAPTURED:
+            self._set_done()
+        elif status == 'authorized':
+            if self.provider_id.support_manual_capture:
+                self._set_authorized()
+            else:
+                self._set_pending(
+                    state_message=self.env._('Moyasar payment is authorized and awaiting capture.'),
+                    extra_allowed_states=('error',),
+                )
+        elif status in DECLINED:
+            self._set_error(self.env._('Moyasar declined the payment.'))
+        elif status in REVERSED:
+            self._set_error(self.env._('Moyasar payment is voided or refunded and cannot confirm capture.'))
+        else:
+            _logger.info('Moyasar payment of transaction %s is %s; nothing changes.', self.reference, status)
+        return None
+
+    def _liwan_gateway_inquiry(self, provider, identity):
+        if identity.provider_code != 'moyasar':
+            return super()._liwan_gateway_inquiry(provider, identity)
+        return provider._send_api_request(
+            'GET', f'/invoices/{quote(identity.provider_reference, safe="")}', reference=identity.reference,
+        )
+
+    def _liwan_settle_inquiry(self, data):
+        """The reconciliation settles a captured payment only; a decline is left to the webhook."""
+        if self.provider_code != 'moyasar':
+            return super()._liwan_settle_inquiry(data)
+        return self._liwan_moyasar_settle(data)
+
+    def _liwan_moyasar_fetch_and_settle(self, payment_id=None):
+        """Fetch this checkout's invoice with the tenant's secret key and settle from it.
+
+        :param str payment_id: the payment a callback names; its status is applied when no payment is captured.
+        :return: a reason code when nothing is settled, else ``None``.
+        :raise ValidationError: when Moyasar refuses the request or cannot be reached.
+        """
+        self.ensure_one()
+        invoice = self._send_api_request('GET', f'/invoices/{quote(self.provider_reference, safe="")}')
+        return self._liwan_moyasar_settle(invoice, payment_id)
+
+    def _liwan_moyasar_settle(self, invoice, payment_id=None):
+        """Process the deciding payment of ``invoice`` once the invoice proves it is this checkout's.
+
+        The deciding payment is the invoice's paid or captured one; without one, the payment ``payment_id`` names,
+        so a callback records a decline. Nothing is processed unless the invoice and that payment carry this
+        checkout's invoice id, reference, exact amount in halalas and currency.
+
+        :return: a reason code when nothing is processed, else ``None``.
+        """
+        self.ensure_one()
+        reason = self._liwan_moyasar_invoice_rejection(invoice)
+        if reason:
+            return reason
+        payments = invoice['payments']
+        payment = next((item for item in payments if item['status'] in CAPTURED), None) or next(
+            (item for item in payments if payment_id and item['id'] == payment_id), None,
+        )
+        if not payment:
+            return 'not_captured'
+        reason = self._liwan_moyasar_amount_rejection(payment)
+        if reason:
+            return reason
+        self._process('moyasar', {
+            'reference': self.reference,
+            'invoice_id': invoice['id'],
+            'payment_id': payment['id'],
+            'status': payment['status'],
+            'amount': payment['amount'],
+            'currency': payment['currency'],
+        })
+        return None
+
+    def _liwan_moyasar_invoice_rejection(self, invoice):
+        if not isinstance(invoice, dict):
+            return 'invalid_response'
+        metadata, payments = invoice.get('metadata'), invoice.get('payments')
+        if (
+            not _is_text(invoice.get('id'))
+            or not isinstance(metadata, dict)
+            or not isinstance(payments, list)
+            or not all(_is_payment(payment, invoice['id']) for payment in payments)
+        ):
+            return 'invalid_response'
+        if invoice['id'] != self.provider_reference or metadata.get(METADATA_REFERENCE) != self.reference:
+            return 'order_mismatch'
+        return self._liwan_moyasar_amount_rejection(invoice)
+
+    def _liwan_moyasar_amount_rejection(self, record):
+        """Whether an invoice or a payment carries another amount or currency than this transaction."""
+        if type(record.get('amount')) is not int or not _is_text(record.get('currency')):
+            return 'invalid_response'
+        if record['currency'] != self.currency_id.name:
+            return 'currency_mismatch'
+        if record['amount'] != payment_utils.to_minor_currency_units(self.amount, self.currency_id):
+            return 'amount_mismatch'
+        return None

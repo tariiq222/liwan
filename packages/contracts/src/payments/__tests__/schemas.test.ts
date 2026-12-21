@@ -29,6 +29,18 @@ describe('PaymentProviderSchema', () => {
     })).toThrow()
   })
 
+  it('accepts a Moyasar gateway that has no account country', () => {
+    const moyasar = {
+      ...PROVIDER,
+      code: 'moyasar',
+      name: 'Moyasar',
+      credentials: [{ field: 'moyasar_secret_key', present: true }, { field: 'moyasar_webhook_secret', present: false }],
+      account_country: null,
+      account_country_options: [],
+    }
+    expect(PaymentProviderSchema.parse(moyasar)).toEqual(moyasar)
+  })
+
   it('rejects an unknown code or state and a non-ISO account country', () => {
     expect(() => PaymentProviderSchema.parse({ ...PROVIDER, code: 'stripe' })).toThrow()
     expect(() => PaymentProviderSchema.parse({ ...PROVIDER, state: 'paused' })).toThrow()
