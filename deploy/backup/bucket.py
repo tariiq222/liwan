@@ -31,7 +31,6 @@ import os
 import re
 import shutil
 import stat
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Protocol
@@ -57,8 +56,9 @@ INDEX_LINE_SEPARATOR = '  '
 NO_FOLLOW = getattr(os, 'O_NOFOLLOW', 0)
 DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | NO_FOLLOW
 # How an attachment row names its object. In a filestore `store_fname` is the key itself;
-# in a bucket it is `<storage code>://<key>`. One source holds one shape, never both.
+# in a bucket it is `<storage code>://<key>`. A bound tenant may use both.
 BUCKET_REFERENCE_SEPARATOR = '://'
+TENANT_EXTERNAL_PREFIX = '@bucket'
 SHA1_RE = re.compile(r'^[0-9a-f]{40}$')
 
 
@@ -103,16 +103,17 @@ class BucketSource(Protocol):
     """The object operations a capture and a restore need, and nothing else.
 
     A capture uses :meth:`reference_key` and :meth:`get_files`; a restore uses
-    :meth:`put_file` and :meth:`get_file`.
+    :meth:`put_file` and :meth:`readback_sha256`.
     """
 
     def reference_key(self, store_fname: str) -> str:
         """The object key an attachment's ``store_fname`` names here, or a refusal."""
 
-    def get_files(self, sizes: Mapping[str, int], root: Path) -> None:
-        """Copy each object ``sizes`` names, with the bytes its row states, to ``root/<key>``; an absent one is left absent."""
+    def get_files(self, sizes: Mapping[str, int], root: Path) -> set[str]:
+        """Copy referenced objects to ``root/<key>``; return the keys refused for a size mismatch."""
 
-    def get_file(self, key: str, target: Path) -> None: ...
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        """Hash the stored bytes, with the private artifact's file size as the read limit."""
 
     def put_file(self, key: str, source: Path) -> None: ...
 
@@ -155,8 +156,8 @@ class DirectoryBucket:
     def reference_key(self, store_fname: str) -> str:
         return filestore_reference_key(store_fname)
 
-    def get_files(self, sizes: Mapping[str, int], root: Path) -> None:
-        for key in sizes:
+    def get_files(self, sizes: Mapping[str, int], root: Path) -> set[str]:
+        for key, size in sizes.items():
             parts = object_key_parts(key)
             descriptor = _open_object(self._root, parts)
             if descriptor is None:
@@ -165,10 +166,17 @@ class DirectoryBucket:
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with os.fdopen(descriptor, 'rb') as incoming, target.open('xb') as outgoing:
                 # One byte past the stated size is enough for the comparison that follows to find it altered.
-                _copy_at_most(incoming, outgoing, sizes[key] + 1)
+                _copy_at_most(incoming, outgoing, size + 1)
+        return set()
 
-    def get_file(self, key: str, target: Path) -> None:
-        shutil.copyfile(self._path(key), target)
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        descriptor = _open_object(self._root, object_key_parts(key))
+        if descriptor is None:
+            raise s3_client.ObjectNotFound('the stored file is absent')
+        digest = _ReadbackDigest(expected_size)
+        with os.fdopen(descriptor, 'rb') as incoming:
+            _copy_at_most(incoming, digest, expected_size + 1)
+        return digest.hexdigest()
 
     def put_file(self, key: str, source: Path) -> None:
         """Write a new object without following a symlink at the target or at any parent."""
@@ -178,9 +186,6 @@ class DirectoryBucket:
             _write_new_object(parts[-1], parent, source, key)
         finally:
             os.close(parent)
-
-    def _path(self, key: str) -> Path:
-        return self._root.joinpath(*object_key_parts(key))
 
 
 class S3BucketSource:
@@ -207,21 +212,36 @@ class S3BucketSource:
     def reference_key(self, store_fname: str) -> str:
         return bucket_reference_key(store_fname)
 
-    def get_files(self, sizes: Mapping[str, int], root: Path) -> None:
-        for key in sizes:
+    def get_files(self, sizes: Mapping[str, int], root: Path) -> set[str]:
+        altered = set()
+        for key, size in sizes.items():
             target = root.joinpath(*object_key_parts(key))
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:
-                self.get_file(key, target)
-            except s3_client.StorageError:
-                # Left absent on purpose: the capture counts it as a missing reference,
-                # retries with a new dump and refuses when it is still not there.
-                target.unlink(missing_ok=True)
+                # The dump bounds the GET even if the provider's HEAD changes before it.
+                if self._store.head(key) != size:
+                    altered.add(key)
+                    continue
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                self._store.get_file(key, target, expected_size=size)
+            except s3_client.ObjectNotFound:
+                # Left absent so the capture counts it and retries with a new dump.
+                continue
+        return altered
 
-    def get_file(self, key: str, target: Path) -> None:
+    def readback_sha256(self, key: str, expected_size: int) -> str:
         object_key_parts(key)
-        expected_size = self._store.head(key)
-        self._store.get_file(key, target, expected_size=expected_size)
+        if self._store.head(key) != expected_size:
+            raise s3_client.StorageError('stored object size does not match the artifact')
+        digest = _ReadbackDigest(expected_size)
+        self._store.stream_file(key, digest, expected_size=expected_size)
+        return digest.hexdigest()
+
+    def require_empty(self) -> None:
+        try:
+            keys = self._store.list('')
+        except s3_client.StorageError:
+            raise BackupError('the destination attachment bucket could not be inspected') from None
+        require(not keys, 'the destination attachment bucket is not empty')
 
     def put_file(self, key: str, source: Path) -> None:
         object_key_parts(key)
@@ -232,7 +252,76 @@ class S3BucketSource:
         self._store.put_file(key, source)
 
 
-def _copy_at_most(incoming: BinaryIO, outgoing: BinaryIO, limit: int) -> None:
+class TenantBucket:
+    """Artifact keys keep the local filestore and the tenant's external keys disjoint."""
+
+    def __init__(self, local: DirectoryBucket | None, remote: S3BucketSource, storage_code: str) -> None:
+        self.local = local
+        self.remote = remote
+        self.storage_code = storage_code
+
+    def reference_key(self, store_fname: str) -> str:
+        if BUCKET_REFERENCE_SEPARATOR not in store_fname:
+            return filestore_reference_key(store_fname)
+        code, _, _ = store_fname.partition(BUCKET_REFERENCE_SEPARATOR)
+        require(code == self.storage_code, 'attachment storage code does not match the trusted binding')
+        return f'{TENANT_EXTERNAL_PREFIX}/{code}/{bucket_reference_key(store_fname)}'
+
+    def remote_key(self, key: str) -> str:
+        parts = object_key_parts(key)
+        require(len(parts) >= 3 and parts[:2] == (TENANT_EXTERNAL_PREFIX, self.storage_code),
+                'artifact attachment storage code does not match the trusted binding')
+        return '/'.join(parts[2:])
+
+    def get_files(self, sizes: Mapping[str, int], root: Path) -> set[str]:
+        local = {key: size for key, size in sizes.items() if not is_external_key(key)}
+        remote = {self.remote_key(key): size for key, size in sizes.items() if is_external_key(key)}
+        altered = set()
+        if local:
+            require(self.local is not None, 'a local filestore is required for local attachment files')
+            altered.update(self.local.get_files(local, root))
+        if remote:
+            external_root = root / TENANT_EXTERNAL_PREFIX / self.storage_code
+            external_root.mkdir(mode=0o700, parents=True)
+            altered.update(
+                f'{TENANT_EXTERNAL_PREFIX}/{self.storage_code}/{key}'
+                for key in self.remote.get_files(remote, external_root)
+            )
+        return altered
+
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        return self.remote.readback_sha256(self.remote_key(key), expected_size)
+
+    def put_file(self, key: str, source: Path) -> None:
+        self.remote.put_file(self.remote_key(key), source)
+
+
+def is_external_key(key: str) -> bool:
+    return key.partition('/')[0] == TENANT_EXTERNAL_PREFIX
+
+
+class _ReadbackDigest:
+    """Hash at most the authenticated file's bytes, refusing a short or oversized read."""
+
+    def __init__(self, expected_size: int) -> None:
+        self._digest = hashlib.sha256()
+        self._remaining = expected_size
+
+    def write(self, data: bytes) -> int:
+        if len(data) > self._remaining:
+            raise s3_client.StorageError('stored object size does not match the artifact')
+        self._digest.update(data)
+        self._remaining -= len(data)
+        watch.moved()
+        return len(data)
+
+    def hexdigest(self) -> str:
+        if self._remaining:
+            raise s3_client.StorageError('stored object size does not match the artifact')
+        return self._digest.hexdigest()
+
+
+def _copy_at_most(incoming: BinaryIO, outgoing: s3_client.DownloadSink, limit: int) -> None:
     while limit > 0 and (block := incoming.read(min(HASH_BLOCK_BYTES, limit))):
         outgoing.write(block)
         limit -= len(block)
@@ -276,8 +365,10 @@ def filestore_reference_key(store_fname: str) -> str:
     """The key of an attachment stored in a filestore: its ``store_fname`` as it is."""
     require(isinstance(store_fname, str), 'an attachment reference must be text')
     if BUCKET_REFERENCE_SEPARATOR in store_fname:
-        raise ObjectStorageUnsupportedError('the workspace keeps files on object storage, which a capture does not copy')
-    return require_object_key(store_fname)
+        raise ObjectStorageUnsupportedError('the workspace keeps files on object storage without a trusted capture binding')
+    key = require_object_key(store_fname)
+    require(not is_external_key(key), 'a filestore path uses the reserved external object namespace')
+    return key
 
 
 def bucket_reference_key(store_fname: str) -> str:
@@ -475,12 +566,13 @@ def copy_out(
     expected = require_objects([ObjectMeta(key=key, size=reference.size) for key, reference in references.items()])
     objects_root = destination / OBJECTS_DIRECTORY
     objects_root.mkdir(mode=0o700)
-    if expected:
-        _get_files(source, {meta.key: meta.size for meta in expected}, objects_root)
+    refused_sizes = _get_files(source, {meta.key: meta.size for meta in expected}, objects_root) if expected else set()
     missing = altered = 0
     for meta in expected:
         target = objects_root.joinpath(*meta.key.split('/'))
-        if target.is_symlink() or not target.is_file():
+        if meta.key in refused_sizes:
+            altered += 1
+        elif target.is_symlink() or not target.is_file():
             missing += 1
         elif target.stat().st_size != meta.size or sha1_file(target) != references[meta.key].sha1:
             altered += 1
@@ -558,7 +650,9 @@ def parse_index(index: bytes) -> dict[str, str]:
     return digests
 
 
-def populate(source_root: Path, target: BucketSource, expected_sha256: str) -> None:
+def populate(
+    source_root: Path, target: BucketSource, expected_sha256: str, *, external_only: bool = False,
+) -> int:
     """Write an extracted artifact's objects into the bucket, then read each one back.
 
     The local half is checked first: ``objects.index`` must match ``expected_sha256`` from
@@ -589,28 +683,30 @@ def populate(source_root: Path, target: BucketSource, expected_sha256: str) -> N
         f'the artifact holds objects its index does not name: {", ".join(extra)}',
     )
     digests = parse_index(index)
-    with tempfile.TemporaryDirectory(prefix='bucket-readback-') as scratch:
-        readback = Path(scratch) / 'object'
-        for key in sorted(digests):
-            _put(target, key, objects_root.joinpath(*key.split('/')))
-            _get(target, key, readback)
-            require(
-                readback.is_file() and sha256_file(readback) == digests[key],
-                f'the object read back from the bucket is not the one written: {key}',
-            )
-            readback.unlink()
+    keys = sorted(key for key in digests if not external_only or is_external_key(key))
+    for key in keys:
+        source = objects_root.joinpath(*key.split('/'))
+        size = source.stat().st_size
+        _put(target, key, source)
+        require(
+            _readback_sha256(target, key, size) == digests[key],
+            f'the object read back from the bucket is not the one written: {key}',
+        )
+    return len(keys)
 
 
-def _get_files(source: BucketSource, sizes: Mapping[str, int], root: Path) -> None:
+def _get_files(source: BucketSource, sizes: Mapping[str, int], root: Path) -> set[str]:
     try:
-        source.get_files(sizes, root)
+        return source.get_files(sizes, root)
+    except s3_client.TransientStorageError:
+        raise
     except (s3_client.StorageError, OSError) as error:
         raise BackupError(f'the referenced objects could not be read: {type(error).__name__}') from None
 
 
-def _get(source: BucketSource, key: str, target: Path) -> None:
+def _readback_sha256(source: BucketSource, key: str, expected_size: int) -> str:
     try:
-        source.get_file(key, target)
+        return source.readback_sha256(key, expected_size)
     except s3_client.StorageError as error:
         raise BackupError(f'the bucket did not return {key}: {error}') from None
 

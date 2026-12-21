@@ -8,12 +8,12 @@ back, so the growth of a tenant's capture time is visible long before it fills t
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Collection
 from pathlib import Path
 
 from deploy.backup.capture import RPO_SECONDS
 from deploy.backup.errors import BackupError
+from deploy.backup.reports import atomic_json
 
 RUNS_DIRECTORY = 'tenant-runs'
 OUTCOME_STARTED = 'started'  # its captures began; a record that still says so belongs to a run in progress, or to one that was killed
@@ -30,19 +30,14 @@ def write_run(work_root: Path, tenant: str, record: dict[str, object]) -> None:
     """Replace the tenant's record atomically; raises ``OSError`` when the work root cannot be written."""
     path = run_record_path(work_root, tenant)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix('.tmp')
-    with temporary.open('w', encoding='utf-8') as handle:
-        handle.write(json.dumps(record, sort_keys=True) + '\n')
-        handle.flush()
-        os.fsync(handle.fileno())
-    temporary.replace(path)
+    atomic_json(path, record)
 
 
 def held_up_the_last_run(work_root: Path, tenant: str) -> bool:
     """Whether the tenant's previous run failed, never finished or took longer than the RPO; no or an unreadable record is no."""
     try:
         record = json.loads(run_record_path(work_root, tenant).read_text(encoding='utf-8'))
-        return record['outcome'] in (OUTCOME_FAILED, OUTCOME_STARTED) or (record['duration_seconds'] or 0) > RPO_SECONDS
+        return record['outcome'] in (OUTCOME_FAILED, OUTCOME_STARTED) or (record.get('duration_seconds') or 0) > RPO_SECONDS
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

@@ -15,6 +15,7 @@ const ENTRIES: readonly AdminNavEntry[] = [
   { id: 'billing-settings', icon: 'i-lucide-settings-2', capability: 'vendor.billing.manage' },
   { id: 'ai-billing-settings', icon: 'i-lucide-sparkles', capability: 'vendor.billing.manage' },
   { id: 'operations', icon: 'i-lucide-wrench', capability: 'vendor.read' },
+  { id: 'backup-status', icon: 'i-lucide-database-backup', capability: 'vendor.read' },
   { id: 'releases', icon: 'i-lucide-layers', capability: 'vendor.read', to: '/catalog/releases' },
   { id: 'audit', icon: 'i-lucide-history', capability: 'vendor.audit.read' },
   { id: 'ai-provider', icon: 'i-lucide-bot', capability: 'vendor.ai.manage' },

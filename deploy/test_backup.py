@@ -184,6 +184,8 @@ def fake_pg_dump(writes: bool = True, *, filestore: Path | None = None, modules=
             if table == 'ir_module_module':
                 script = copy_script(table, ('id', 'name', 'state'),
                                      [(index, name, state) for index, (name, state) in enumerate(modules, 1)])
+            elif table == 'fs_storage':
+                script = '-- PostgreSQL database dump complete\n'
             else:
                 rows = attachments() if attachments is not None else attachment_rows(filestore)
                 script = copy_script(table, ('id', 'name', 'store_fname', 'file_size', 'checksum'), rows)
@@ -966,12 +968,12 @@ class TestKeyRotation(PipelineCase):
         report = json.loads(stdout.getvalue())
         self.assertEqual(report['keys']['k1'], {'artifacts': 1, 'in_ring': False})
 
-    def test_retention_never_reads_a_manifest(self):
+    def test_read_only_age_and_no_op_prune_do_not_read_a_manifest(self):
         self.capture()
         key = self.keys_of_store()[-1]
         self.store.delete(key)
         self.store.put(key, b'not json at all')
-        report = prune(self.store, TENANT, now=datetime(2026, 11, 8, 12, tzinfo=timezone.utc))
+        report = prune(self.store, TENANT, now=datetime(2026, 11, 8, 12, tzinfo=timezone.utc), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(report.deleted, ())
         age = newest_age(self.store, TENANT, datetime(2026, 11, 8, 12, tzinfo=timezone.utc))
         self.assertEqual(age['age_seconds'], 12 * 3600)
@@ -1062,7 +1064,7 @@ class TestControlPlaneCapture(PipelineCase):
         for stamp in stamps.values():
             self.capture_control_plane(captured_at=parse_stamp(stamp).isoformat())
         self.put_artifact('hourly', datetime.fromisoformat(STAMP))
-        report = prune(self.store, CONTROL_PLANE_SOURCE, now=datetime.fromisoformat('2026-11-08T01:00:00+00:00'))
+        report = prune(self.store, CONTROL_PLANE_SOURCE, now=datetime.fromisoformat('2026-11-08T01:00:00+00:00'), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(sorted({action.key.split('/')[2] for action in report.deleted}), [stamps['old']])
         self.assertEqual(len(self.store.list(f'{TENANT}/')), 3)
 
@@ -1093,13 +1095,17 @@ class TestNewestAge(PipelineCase):
 
 
 class TestPrune(PipelineCase):
+    def put_artifact(self, kind: str, captured_at: datetime) -> str:
+        self.capture(kind=kind, captured_at=captured_at.isoformat())
+        return artifact.artifact_prefix(TENANT, kind, captured_at)
+
     def now(self) -> datetime:
         return datetime(2026, 11, 8, tzinfo=timezone.utc)
 
     def test_the_newest_hourly_and_daily_survive_ancient_timestamps(self):
         hourly = self.put_artifact('hourly', self.now() - timedelta(days=200))
         daily = self.put_artifact('daily', self.now() - timedelta(days=400))
-        report = prune(self.store, TENANT, self.now())
+        report = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(report.deleted, ())
         self.assertEqual(len(self.store.list(hourly)), 3)
         self.assertEqual(len(self.store.list(daily)), 3)
@@ -1107,16 +1113,59 @@ class TestPrune(PipelineCase):
     def test_only_artifacts_beyond_the_window_are_deleted(self):
         fresh = self.put_artifact('hourly', self.now() - timedelta(days=3))
         stale = self.put_artifact('hourly', self.now() - timedelta(days=8))
-        report = prune(self.store, TENANT, self.now())
+        report = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(self.store.list(stale), [])
         self.assertEqual(len(self.store.list(fresh)), 3)
         stale_stamp = (self.now() - timedelta(days=8)).strftime(STAMP_FORMAT)
         self.assertEqual({action.key.split('/')[2] for action in report.deleted}, {stale_stamp})
 
+    def test_an_unhealthy_retention_survivor_never_displaces_a_recoverable_copy(self):
+        old = self.now() - timedelta(days=8)
+        new = self.now() - timedelta(days=1)
+        self.capture(captured_at=old.isoformat())
+        self.capture(captured_at=new.isoformat())
+        prefix = artifact.artifact_prefix(TENANT, 'hourly', new)
+        ciphertext = self.store.get(prefix + artifact.ARTIFACT_CIPHERTEXT_NAME)
+        for name, corrupt in (
+            (artifact.MANIFEST_NAME, b'not JSON'),
+            (artifact.CHECKSUMS_NAME, b'invalid checksum listing'),
+            (artifact.ARTIFACT_CIPHERTEXT_NAME, ciphertext[:1]),
+            (artifact.ARTIFACT_CIPHERTEXT_NAME, bytes([ciphertext[0] ^ 1]) + ciphertext[1:]),
+        ):
+            with self.subTest(name=name, length=len(corrupt)):
+                key = prefix + name
+                good = self.store.get(key)
+                self.store.delete(key)
+                self.store.put(key, corrupt)
+                try:
+                    with self.assertRaises((BackupError, StorageError)):
+                        prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
+                    self.assertEqual(len(self.store.list(artifact.artifact_prefix(TENANT, 'hourly', old))), 3)
+                finally:
+                    self.store.delete(key)
+                    self.store.put(key, good)
+
+    def test_read_only_age_using_clock_at_inventory_completion(self):
+        captured_at = self.now() - timedelta(seconds=3590)
+        self.put_artifact('hourly', captured_at)
+        clock = [self.now()]
+        listing = self.store.list
+
+        def slow_inventory(prefix):
+            clock[0] += timedelta(seconds=30)
+            return listing(prefix)
+
+        with mock.patch.object(self.store, 'list', side_effect=slow_inventory), \
+             mock.patch('deploy.backup.capture.as_utc', side_effect=lambda _now: clock[0]):
+            report = newest_age(self.store, TENANT)
+        self.assertTrue(report['stale'])
+        self.assertEqual(report['age_seconds'], 3620)
+        self.assertEqual(report['measured_at'], clock[0].isoformat())
+
     def test_an_older_artifact_inside_the_window_is_kept(self):
         newest = self.put_artifact('hourly', self.now() - timedelta(hours=1))
         older = self.put_artifact('hourly', self.now() - timedelta(days=6, hours=23))
-        report = prune(self.store, TENANT, self.now())
+        report = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(report.deleted, ())
         self.assertEqual(len(self.store.list(newest)), 3)
         self.assertEqual(len(self.store.list(older)), 3)
@@ -1125,14 +1174,14 @@ class TestPrune(PipelineCase):
         self.put_artifact('daily', self.now() - timedelta(days=1))
         kept = self.put_artifact('daily', self.now() - timedelta(days=29))
         gone = self.put_artifact('daily', self.now() - timedelta(days=31))
-        prune(self.store, TENANT, self.now())
+        prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(len(self.store.list(kept)), 3)
         self.assertEqual(self.store.list(gone), [])
 
     def test_every_decision_is_named_in_the_report(self):
         self.put_artifact('hourly', self.now() - timedelta(days=1))
         self.put_artifact('hourly', self.now() - timedelta(days=40))
-        report = prune(self.store, TENANT, self.now())
+        report = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         reasons = {action.key: action.reason for action in report.kept + report.deleted}
         self.assertEqual(len(reasons), 6)
         self.assertEqual(set(reasons.values()),
@@ -1144,7 +1193,7 @@ class TestPrune(PipelineCase):
         complete = self.put_artifact('hourly', self.now() - timedelta(days=8))
         partial = artifact.artifact_prefix('acme', 'hourly', self.now() - timedelta(hours=1))
         self.store.put(partial + artifact.ARTIFACT_CIPHERTEXT_NAME, b'ciphertext, manifest upload failed')
-        report = prune(self.store, TENANT, self.now())
+        report = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(report.deleted, ())
         self.assertEqual(len(self.store.list(complete)), 3)
         self.assertEqual(self.store.list(partial), [partial + artifact.ARTIFACT_CIPHERTEXT_NAME])
@@ -1154,7 +1203,7 @@ class TestPrune(PipelineCase):
     def test_an_unrecognised_object_is_kept_and_named(self):
         self.put_artifact('hourly', self.now() - timedelta(days=400))
         self.store.put(f'{TENANT}/notes/operator.txt', b'do not delete me')
-        report = prune(self.store, TENANT, self.now())
+        report = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual([action.reason for action in report.kept
                           if action.key.endswith('operator.txt')], [KEEP_UNRECOGNISED])
         self.assertEqual(self.store.get(f'{TENANT}/notes/operator.txt'), b'do not delete me')
@@ -1162,16 +1211,70 @@ class TestPrune(PipelineCase):
     def test_another_tenant_is_untouched(self):
         other = artifact.artifact_prefix('other', 'hourly', self.now() - timedelta(days=400))
         self.store.put(other + artifact.MANIFEST_NAME, b'other tenant')
-        prune(self.store, TENANT, self.now())
+        prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual(self.store.get(other + artifact.MANIFEST_NAME), b'other tenant')
 
     def test_an_empty_tenant_prunes_nothing(self):
-        report = prune(self.store, TENANT, self.now())
+        report = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
         self.assertEqual((report.kept, report.deleted), ((), ()))
+
+    def test_retention_uses_one_inventory_and_never_deletes_unknown_keys(self):
+        fresh = self.put_artifact('hourly', self.now() - timedelta(days=1))
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=8))
+        note = stale + 'operator-note.txt'
+        self.store.put(note, b'keep')
+        with mock.patch.object(self.store, 'list', wraps=self.store.list) as inventory:
+            result = prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
+            inventory.assert_called_once_with(f'{TENANT}/')
+        self.assertEqual(sorted(action.key for action in result.deleted), sorted([
+            stale + artifact.MANIFEST_NAME, stale + artifact.ARTIFACT_CIPHERTEXT_NAME, stale + artifact.CHECKSUMS_NAME,
+        ]))
+        self.assertEqual(self.store.list(stale), [note])
+        self.assertEqual(len(self.store.list(fresh)), 3)
+
+    def test_a_survivor_disappearing_after_listing_prevents_deletion(self):
+        fresh = self.put_artifact('hourly', self.now() - timedelta(days=1))
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=8))
+        listed = self.store.list(f'{TENANT}/')
+        self.store.delete(fresh + artifact.MANIFEST_NAME)
+        with mock.patch.object(self.store, 'list', return_value=listed):
+            with self.assertRaises((BackupError, StorageError)):
+                prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
+        self.assertEqual(len(self.store.list(stale)), 3)
+
+    def test_duplicate_inventory_keys_prevent_deletion(self):
+        self.put_artifact('hourly', self.now() - timedelta(days=1))
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=8))
+        listed = self.store.list(f'{TENANT}/')
+        with mock.patch.object(self.store, 'list', return_value=[*listed, listed[-1]]):
+            with self.assertRaises(BackupError):
+                prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
+        self.assertEqual(len(self.store.list(stale)), 3)
+
+    def test_noncanonical_artifact_stamp_cannot_displace_the_last_canonical_survivor(self):
+        stale = self.put_artifact('hourly', self.now() - timedelta(days=11))
+        alias = f'{TENANT}/hourly/2026-11-1T000000Z/'
+        for name in (artifact.ARTIFACT_CIPHERTEXT_NAME, artifact.MANIFEST_NAME, artifact.CHECKSUMS_NAME):
+            self.store.put(alias + name, b'cannot be a canonical restore reference')
+        with self.assertRaises(BackupError):
+            prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root)
+        self.assertEqual(len(self.store.list(stale)), 3)
+
+    def test_missing_checksums_never_counts_as_fresh_or_justifies_pruning_complete_backup(self):
+        old = self.now() - timedelta(days=31)
+        complete = self.put_artifact('daily', old)
+        partial = artifact.artifact_prefix(TENANT, 'daily', self.now() - timedelta(minutes=10))
+        self.store.put(partial + artifact.ARTIFACT_CIPHERTEXT_NAME, b'dump')
+        self.store.put(partial + artifact.MANIFEST_NAME, b'manifest')
+        age = newest_age(self.store, TENANT, self.now())
+        self.assertEqual(age['newest_daily_captured_at'], old.isoformat())
+        self.assertTrue(age['stale'])
+        self.assertEqual(prune(self.store, TENANT, self.now(), keyring=self.keyring, work_root=self.work_root).deleted, ())
+        self.assertEqual(len(self.store.list(complete)), 3)
 
     def test_an_invalid_tenant_is_refused(self):
         with self.assertRaises(BackupError):
-            prune(self.store, '../escape', self.now())
+            prune(self.store, '../escape', self.now(), keyring=self.keyring, work_root=self.work_root)
 
 
 class TestLatestArtifact(PipelineCase):
@@ -1716,7 +1819,8 @@ class TestCommandLine(PipelineCase):
         self.assertTrue(self.filestore().is_dir())
 
     def test_a_source_is_required_and_the_two_are_exclusive(self):
-        for argv in (['prune'], ['prune', '--tenant', TENANT, '--control-plane']):
+        work = ['--work-root', str(self.work_root)]
+        for argv in (['prune', *work], ['prune', *work, '--tenant', TENANT, '--control-plane']):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 main(argv)
 
@@ -1732,16 +1836,17 @@ class TestCommandLine(PipelineCase):
 
     def test_prune_prints_its_report_as_json(self):
         self.put_artifact('hourly', datetime.fromisoformat(STAMP))
-        code, stdout, _stderr = self.run_main([
-            'prune', '--tenant', TENANT, '--store-root', str(self.root / 'bucket'),
-            '--now', '2026-11-09T00:00:00+00:00',
-        ])
+        with _environment(self.key_environment()):
+            code, stdout, _stderr = self.run_main([
+                'prune', '--tenant', TENANT, '--store-root', str(self.root / 'bucket'),
+                '--work-root', str(self.work_root), '--now', '2026-11-09T00:00:00+00:00',
+            ])
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(json.loads(stdout)['tenant'], TENANT)
 
     def test_a_refusal_exits_two_without_a_traceback(self):
         code, _stdout, stderr = self.run_main([
-            'prune', '--tenant', '../escape', '--store-root', str(self.root / 'bucket'),
+            'prune', '--tenant', '../escape', '--store-root', str(self.root / 'bucket'), '--work-root', str(self.work_root),
         ])
         self.assertEqual(code, EXIT_REFUSED)
         self.assertIn('backup_pipeline:', stderr)
@@ -1798,7 +1903,7 @@ class TestBackupKeySplit(unittest.TestCase):
 
     def test_prune_and_purge_refuse_to_run_without_the_prune_key(self):
         environ = {**BUCKET_ENVIRON, **CAPTURE_KEY_ENVIRON}
-        for argv in (['prune', '--tenant', TENANT], ['purge', '--tenant', TENANT, '--settle-seconds', '0']):
+        for argv in (['prune', '--tenant', TENANT, '--work-root', '/work'], ['purge', '--tenant', TENANT, '--settle-seconds', '0']):
             with self.subTest(command=argv[0]), mock.patch.dict(os.environ, environ, clear=True):
                 stderr = io.StringIO()
                 with contextlib.redirect_stderr(stderr):
@@ -2251,10 +2356,11 @@ class TestSnapshot(PipelineCase):
         snapshot.snapshot(self.source(), self.root / 'snapshot', runner=self.runner)
         dump = str(self.root / 'snapshot' / artifact.DATABASE_MEMBER)
         calls = self.runner.calls_to('pg_restore')
-        self.assertEqual([call[0] for call in calls], [str(self.root / 'pg_restore')] * 2)
+        self.assertEqual([call[0] for call in calls], [str(self.root / 'pg_restore')] * 3)
         self.assertEqual([call[1:4] for call in calls], [
             ['--data-only', '--schema=public', '--table=ir_module_module'],
             ['--data-only', '--schema=public', '--table=ir_attachment'],
+            ['--data-only', '--schema=public', '--table=fs_storage'],
         ])
         self.assertTrue(all(call[-1] == dump for call in calls))
         self.assertFalse(any(flag in call for call in calls for flag in ('-d', '-h', '-U')))
@@ -2378,6 +2484,28 @@ class TestSnapshot(PipelineCase):
         tracemalloc.start()
         self.addCleanup(tracemalloc.stop)
         self.assertEqual(list(copy_rows(script, 'ir_attachment', ('id', 'store_fname'))), [('1', 'ab/cdef'), ('2', 'ab/other')])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 16 * 1024 * 1024)
+
+    def test_a_copy_field_the_capture_reads_is_never_silently_truncated(self):
+        script = self.root / 'fs_storage.sql'
+        wanted = 'x' * 5000
+        script.write_text(copy_script('fs_storage', ('id', 'options'), [(1, wanted)]))
+        with self.assertRaisesRegex(BackupError, 'oversized'):
+            list(copy_rows(script, 'fs_storage', ('options',)))
+
+    def test_large_unused_storage_field_is_streamed_without_holding_the_script(self):
+        from deploy.backup.tenant_storage import storage_rows_from_dump
+
+        script = self.root / 'fs_storage.sql'
+        with script.open('w') as handle:
+            handle.write('COPY public.fs_storage (code, protocol, directory_path, options, eval_options_from_env, name) FROM stdin;\n')
+            handle.write('tenant_files\ts3\tliwan-bucket\t{}\tf\t')
+            for _ in range(32):
+                handle.write('x' * 1024 * 1024)
+            handle.write('\n\\.\n')
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(storage_rows_from_dump(script), [('tenant_files', 's3', 'liwan-bucket', '{}', 'f')])
         self.assertLess(tracemalloc.get_traced_memory()[1], 16 * 1024 * 1024)
 
     def test_a_capture_that_waits_on_its_database_is_ended_at_the_ceiling_under_its_own_name(self):

@@ -100,7 +100,7 @@ Health checks:
 - Console: `vendor-console` healthy; the admin host serves the sign-in page; sign in with the enrollment link.
 - Webhook: from outside, `POST` to another path of the control host answers 404; `GET` of the event path answers 404; a Moyasar test event reaches the log as an accepted or a named rejection (`signature_invalid`, `merchant_mismatch`, `mode_mismatch`).
 - Mail and alerts: no dry-run command exists. Use test recipients on a test customer, and one Telegram test event. Turnstile is exercised by one test contact request on an authorized deployment.
-- Backup: `deploy/control-plane/backup-control-plane.sh check` (see `control-plane-backup-restore.md`).
+- Backup: `python3 -B -m deploy.backup.schedule control check` (see `control-plane-backup-restore.md`).
 
 ## Service health
 
@@ -214,7 +214,24 @@ check. Retain the old key in the operator's secret store for backups made before
 
 ## Upgrade
 
-1. Take a fresh control database backup (`backup-control-plane.sh daily`), and confirm it is complete.
+1. Capture a fresh point with the private control backup environment loaded on the operator host. Use the
+   explicit capture command below from the release checkout. The daily scheduler can return success when today's
+   point already exists. Use a new private receipt path outside the work directory and the release's configured
+   PostgreSQL connection. The example uses the offsite store.
+
+   ```sh
+   umask 077
+   receipt="$(mktemp /var/tmp/liwan-before-upgrade.XXXXXXXX)" || exit 1
+   python3 -B -m deploy.backup capture --control-plane --kind hourly \
+     --db-name "${LIWAN_CONTROL_BACKUP_DB_NAME:?}" --pg-dump "${LIWAN_CONTROL_BACKUP_PG_DUMP:?}" \
+     --work-root "${LIWAN_CONTROL_BACKUP_WORK_ROOT:?}" --pg-host "${LIWAN_CONTROL_BACKUP_PG_HOST:?}" \
+     --pg-port "${LIWAN_CONTROL_BACKUP_PG_PORT:?}" --pg-user "${LIWAN_CONTROL_BACKUP_PG_USER:?}" \
+     > "$receipt" || exit 1
+   ```
+
+   Stop on a hold, an error, a missing `artifact_ref` or a receipt whose `status` differs from `captured`.
+   Retain this exact receipt. Pass its `artifact_ref` JSON to the [control restore drill](control-plane-backup-restore.md#test-the-restore)
+   with `--artifact-ref` and verify a fresh isolated restore before migrating. Do not select a newer upload by time.
 2. Build and tag the new images; set `LIWAN_IMAGE_TAG`.
 3. Roles, then migrate first: `ensure-roles.sh` as in the first deployment, then `... --profile migrate run --rm control-migrate` (no empty-database declaration: this database is
    served and must sit on a version the new build knows, or be older than its newest migration). This order applies only
