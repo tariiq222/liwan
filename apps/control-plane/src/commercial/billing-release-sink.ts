@@ -58,8 +58,14 @@ export async function recoverableTrialPredecessors(client: Pick<PoolClient, 'que
   [orderId, PRE_WRITE_REFUSALS])).rows
 }
 
+/** Share-locks the order and its subscription, the billing rows every billing writer locks before it writes the seam. */
+async function lock(client: PoolClient, job: SharedReconfigureJob): Promise<void> {
+  await client.query(`SELECT 1 FROM subscriptions s JOIN orders o ON o.subscription_id=s.id
+    WHERE s.tenant_id=$1 AND o.id=$2 FOR SHARE OF s,o`, [job.controlTenantId, job.authority.order_id])
+}
+
 /**
- * The subscription's own record of what it may move to, read under the same locks as the delivery: the order must belong
+ * The subscription's own record of what it may move to, read under the locks `lock` took: the order must belong
  * to the tenant's subscription and target one of its revisions. A rejected transfer reversed the order after it was
  * applied: it still authorises the configuration the workspace keeps (the applied revision) until its replacement is due,
  * and nothing else. A restore, an applied order and a renewal reusing the applied revision re-deliver that revision; a
@@ -70,7 +76,7 @@ async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Prom
   const row = (await client.query(`SELECT s.applied_revision_id,s.target_revision_id,o.payment_state,o.fulfillment_state,
       o.idempotency_key,o.expected_applied_revision_id
     FROM subscriptions s JOIN orders o ON o.subscription_id=s.id JOIN subscription_revisions r ON r.id=$3
-    WHERE s.tenant_id=$1 AND o.id=$2 AND r.subscription_id=s.id FOR SHARE OF s,o`, [job.controlTenantId, job.authority.order_id, target])).rows[0]
+    WHERE s.tenant_id=$1 AND o.id=$2 AND r.subscription_id=s.id`, [job.controlTenantId, job.authority.order_id, target])).rows[0]
   if (!row || (row.payment_state === 'reversed' && row.applied_revision_id !== target)) throw Error('order_not_released')
   // A paid trial renewal legitimately reuses the applied revision while the order is still
   // queued, so accepting only `target_revision_id` would mark it stale before the effect runs.
@@ -150,6 +156,7 @@ export const billingReleaseSink: ReleaseSink = {
   async retryQueued(client, releaseId) {
     await client.query("UPDATE orders SET fulfillment_state='queued' WHERE id=$1 AND NOT cancelled AND fulfillment_state IN ('failed','needs_intervention')", [releaseId])
   },
+  lock,
   verifyTarget,
   verifyPredecessors,
   requeueUnstarted,

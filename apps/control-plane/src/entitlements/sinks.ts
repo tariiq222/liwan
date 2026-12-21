@@ -18,10 +18,16 @@ export interface ReleaseSink {
   /** The system queued the release's delivery again (caller's transaction). */
   retryQueued(client: PoolClient, releaseId: string): Promise<void>
   /**
-   * Proves the job's target with the source's own record of its pending change, in place of the seam's target rule:
-   * throws `order_not_released` or `stale_target` (caller's transaction, after the release passed the seam's checks).
+   * Takes the source's own locks on the records `verifyTarget` reads (caller's transaction). The engine calls it before it
+   * locks the seam's rows: a source's writers lock their own records first and the seam's rows after, so the engine must
+   * take them in that order or it can deadlock with a writer.
    */
-  verifyTarget?(client: PoolClient, job: SharedReconfigureJob): Promise<void>
+  lock(client: PoolClient, job: SharedReconfigureJob): Promise<void>
+  /**
+   * Proves the job's target with the source's own record of its pending change: throws `order_not_released` or
+   * `stale_target` (caller's transaction, after `lock` and after the release passed the seam's checks).
+   */
+  verifyTarget(client: PoolClient, job: SharedReconfigureJob): Promise<void>
   /** Proves the recoverable predecessors a job carries (only a source that issues them implements it). */
   verifyPredecessors?(client: PoolClient, job: SharedReconfigureJob): Promise<void>
   /** Queues again the deliveries whose claim expired before anything was recorded for them (dispatcher tick). */

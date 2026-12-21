@@ -7,7 +7,7 @@ export type ReleaseEntitlement = { modules: unknown; features: Record<string, un
 export type ReleaseSource = 'billing'
 /** One immutable `entitlement_releases` row. */
 export type Release = {
-  id: string; control_tenant_id: string; seq: number; source: ReleaseSource; revision_id: string; base_revision_id: string | null
+  id: string; control_tenant_id: string; seq: number; source: ReleaseSource; revision_id: string
   entitlement: ReleaseEntitlement; authorized: boolean; applied_at: Date | null; created_at: Date
 }
 
@@ -15,13 +15,6 @@ const asRelease = (row: Record<string, any>): Release => ({ ...row, seq: Number(
 
 export async function releaseOf(client: Queryable, id: string): Promise<Release | undefined> {
   const row = (await client.query('SELECT * FROM entitlement_releases WHERE id=$1', [id])).rows[0]
-  return row ? asRelease(row) : undefined
-}
-
-/** The release the tenant runs now, or undefined before its first delivery. */
-export async function appliedRelease(client: Queryable, tenantId: string): Promise<Release | undefined> {
-  const row = (await client.query(`SELECT r.* FROM entitlement_state s JOIN entitlement_releases r ON r.id=s.applied_release_id
-    WHERE s.control_tenant_id=$1`, [tenantId])).rows[0]
   return row ? asRelease(row) : undefined
 }
 

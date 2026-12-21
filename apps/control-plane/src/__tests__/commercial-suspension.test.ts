@@ -126,9 +126,8 @@ suite('subscription suspension reaches the tenant', () => {
       await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'not_required','applied',$6,'fixture',0,'SAR',2)`, [order, s.customer, s.id, randomUUID(), revision, randomUUID()])
       await pool.query("UPDATE subscriptions SET applied_revision_id=$2,trial_ends_at=now() - interval '30 days',revision=revision+1 WHERE id=$1", [s.id, revision])
-      await pool.query(`INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,entitlement,authorized,applied_at)
-        VALUES($1,$2,1,'billing',$3,$4,true,now())`, [order, s.tenantId, revision, entitlement])
-      await pool.query('UPDATE entitlement_state SET applied_release_id=$2,coverage_revision=3 WHERE control_tenant_id=$1', [s.tenantId, order])
+      // The applied order is already the tenant's applied release (billing_apply_release).
+      await pool.query('UPDATE entitlement_state SET coverage_revision=3 WHERE control_tenant_id=$1', [s.tenantId])
       await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at,status)
         VALUES($1,$2,$3,'renewal','SAR',2,100,15,115,'2026-10-01','2026-11-01',now() - interval '10 days','issued')`, [randomUUID(), s.customer, s.id])
       await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })

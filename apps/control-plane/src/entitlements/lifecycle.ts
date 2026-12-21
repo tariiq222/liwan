@@ -2,9 +2,11 @@ import type { PoolClient } from 'pg'
 import { tenantRetiringSql } from '../commercial/tenant-deletion-read.js'
 
 type Queryable = Pick<PoolClient, 'query'>
-/** The tenant's lifecycle status (entitlement_state.status). Its transitions are enforced by the database only. */
-export type EntitlementStatus = 'active' | 'suspended' | 'ended'
-/** The status Odoo holds: an ended tenant has nothing to push. */
+/**
+ * The status Odoo holds. `entitlement_state.status` may also be `ended` (terminal, enforced by the database; the delivery
+ * engine refuses to deliver to an ended tenant). Ended is pushed once Odoo has a read-only ended reason (C2): until then
+ * every scan below excludes it, so an ended tenant has nothing to push.
+ */
 export type TenantStatus = 'active' | 'suspended'
 /**
  * Why a tenant is suspended: `non_payment` keeps sign-in and reads open in Odoo and refuses every write until the
@@ -14,7 +16,8 @@ export type SuspensionReason = 'non_payment' | 'vendor'
 export type StatusToPush = { wanted: TenantStatus; reason: SuspensionReason | null; pushed: TenantStatus | null; pushed_reason: SuspensionReason | null }
 
 /**
- * True while Odoo has not confirmed the wanted status and reason (a reason change alone is a change to push). Wrapped in
+ * True while Odoo has not confirmed the wanted status and reason (a reason change alone is a change to push). An ended
+ * tenant is excluded here (ended is pushed once Odoo has a read-only ended reason; C2). Wrapped in
  * CASE so PostgreSQL matches the partial index and extended statistics of schema_097 even without a SQL LIMIT.
  */
 export const statusUndeliveredSql = (alias: string) => `(CASE WHEN (${alias}.status<>'ended' AND (${alias}.status_pushed IS DISTINCT FROM ${alias}.status OR ${alias}.suspension_reason_pushed IS DISTINCT FROM ${alias}.suspension_reason)) THEN true ELSE false END)`

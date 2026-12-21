@@ -5,7 +5,7 @@ import { releaseOf } from '../entitlements/store.js'
 
 const SYSTEM_RETRY_MINUTES = [5, 15, 60, 180, 360]
 export const PRE_WRITE_REFUSALS = ['stale_target', 'order_not_released', 'tenant_binding_mismatch', 'input_invalid',
-  'tenant_upgrade_required', 'recovery_predecessor_invalid', 'commercial_expiry_revision_stale', 'entitlement_invalid', 'features_invalid', 'downgrade_below_usage']
+  'tenant_upgrade_required', 'recovery_predecessor_invalid', 'tenant_ended', 'commercial_expiry_revision_stale', 'entitlement_invalid', 'features_invalid', 'downgrade_below_usage']
 
 /** Terminal stale effects cannot write again. System effects which might have written reuse their immutable operation. */
 export async function recoverCommercialSystemJobs(pool: Pool, now = new Date()) {

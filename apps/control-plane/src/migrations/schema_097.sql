@@ -4,14 +4,14 @@
 
 -- One release per entitlement a source authorized for a tenant. A billing release's id is its order's id, so every stored
 -- job payload (authority.order_id) still names it, and its created_at is the order's (the order every re-delivery took
--- before the seam: newest created first). `seq` only counts the tenant's releases. Nothing but `authorized` and `applied_at` ever changes.
+-- before the seam: newest created first). `seq` counts the tenant's releases from entitlement_state.release_seq. Nothing but
+-- `authorized` and `applied_at` ever changes.
 CREATE TABLE entitlement_releases (
   id uuid PRIMARY KEY,
   control_tenant_id uuid NOT NULL REFERENCES tenants(id),
   seq bigint NOT NULL CHECK (seq >= 1),
   source text NOT NULL CHECK (source IN ('billing')),
   revision_id uuid NOT NULL,
-  base_revision_id uuid,
   entitlement jsonb NOT NULL CHECK (jsonb_typeof(entitlement)='object' AND entitlement ?& ARRAY['modules','features','digest','compiler_version']),
   authorized boolean NOT NULL,
   applied_at timestamptz,
@@ -20,8 +20,9 @@ CREATE TABLE entitlement_releases (
 );
 CREATE INDEX entitlement_releases_revision_idx ON entitlement_releases(control_tenant_id, revision_id, seq DESC);
 
--- One row per tenant: the applied release, the lifecycle status and the delivery state of that status. `coverage_revision`
--- fences commercial expiry pushes (was subscriptions.commercial_expiry_revision); the status_* columns record what Odoo
+-- One row per tenant: the applied release, the lifecycle status and the delivery state of that status. `release_seq` is the
+-- tenant's release counter: a release takes the next value under this row's lock, so two writers never take one number.
+-- `coverage_revision` fences commercial expiry pushes (was subscriptions.commercial_expiry_revision); the status_* columns record what Odoo
 -- confirmed (were subscriptions.tenant_status_* and tenant_suspension_reason_pushed).
 CREATE TABLE entitlement_state (
   control_tenant_id uuid PRIMARY KEY REFERENCES tenants(id),
@@ -29,6 +30,7 @@ CREATE TABLE entitlement_state (
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','ended')),
   suspension_reason text CHECK (suspension_reason IN ('non_payment','vendor')),
   ended_at timestamptz,
+  release_seq bigint NOT NULL DEFAULT 0 CHECK (release_seq >= 0),
   coverage_revision integer NOT NULL DEFAULT 0 CHECK (coverage_revision >= 0),
   status_pushed text DEFAULT 'active' CHECK (status_pushed IN ('active','suspended')),
   suspension_reason_pushed text CHECK (suspension_reason_pushed IN ('non_payment','vendor')),
@@ -54,12 +56,10 @@ CREATE FUNCTION billing_suspension_reason(s subscriptions) RETURNS text LANGUAGE
 $$;
 
 -- Backfill: a release for every order that reached delivery (it has a fulfillment effect) or was applied (a paid renewal
--- that keeps the applied revision is applied without an effect), on a subscription with a tenant. Its base is the applied
--- revision the job was built on (the job's previous revision, else the order's expected one).
-INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,base_revision_id,entitlement,authorized,applied_at,created_at)
+-- that keeps the applied revision is applied without an effect), on a subscription with a tenant.
+INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,entitlement,authorized,applied_at,created_at)
   SELECT o.id, s.tenant_id, row_number() OVER (PARTITION BY s.tenant_id ORDER BY COALESCE(e.created_at, o.created_at), o.created_at, o.id), 'billing',
     o.target_revision_id,
-    COALESCE((j.payload#>>'{authority,previous_revision_id}')::uuid, o.expected_applied_revision_id),
     jsonb_build_object('modules', r.snapshot#>'{entitlement,modules}', 'features', r.snapshot#>'{entitlement,features}',
       'digest', r.snapshot#>'{entitlement,digest}', 'compiler_version', r.snapshot#>'{entitlement,compiler_version}'),
     billing_release_authorized(o),
@@ -69,17 +69,19 @@ INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,bas
   JOIN subscriptions s ON s.id=o.subscription_id
   JOIN subscription_revisions r ON r.id=o.target_revision_id
   LEFT JOIN fulfillment_effects e ON e.order_id=o.id
-  LEFT JOIN shared_jobs j ON j.id=e.job_id
   WHERE s.tenant_id IS NOT NULL AND (e.id IS NOT NULL OR o.fulfillment_state='applied');
 
 -- Backfill: one state row per tenant from its subscription, carrying the delivery state as it is. The applied release is
--- the newest applied order of the applied revision, the order every re-delivery named before the seam.
-INSERT INTO entitlement_state(control_tenant_id,applied_release_id,status,suspension_reason,coverage_revision,status_pushed,
+-- the newest applied order of the applied revision, the order every re-delivery named before the seam. `release_seq`
+-- continues from the highest number the backfilled releases took.
+INSERT INTO entitlement_state(control_tenant_id,applied_release_id,status,suspension_reason,release_seq,coverage_revision,status_pushed,
     suspension_reason_pushed,status_failures,status_next_at,status_pending_since)
   SELECT DISTINCT ON (s.tenant_id) s.tenant_id,
     (SELECT rel.id FROM entitlement_releases rel WHERE rel.control_tenant_id=s.tenant_id
       AND rel.revision_id=s.applied_revision_id AND rel.applied_at IS NOT NULL ORDER BY rel.created_at DESC, rel.id DESC LIMIT 1),
-    billing_tenant_status(s), billing_suspension_reason(s), s.commercial_expiry_revision, s.tenant_status_pushed,
+    billing_tenant_status(s), billing_suspension_reason(s),
+    (SELECT COALESCE(max(rel.seq), 0) FROM entitlement_releases rel WHERE rel.control_tenant_id=s.tenant_id),
+    s.commercial_expiry_revision, s.tenant_status_pushed,
     s.tenant_suspension_reason_pushed, s.tenant_status_failures, s.tenant_status_next_at, s.tenant_status_pending_since
   FROM subscriptions s WHERE s.tenant_id IS NOT NULL
   ORDER BY s.tenant_id, s.created_at DESC, s.id DESC;
@@ -127,8 +129,19 @@ END $$;
 CREATE TRIGGER b_track_status_delivery BEFORE INSERT OR UPDATE ON entitlement_state
   FOR EACH ROW EXECUTE FUNCTION track_status_delivery();
 
+-- Billing writer (D4 drops it): the tenant's next release number. The tenant's state row is created when it does not
+-- exist yet (as billing_write_status does) and locked for the rest of the transaction, so two releases of one tenant never
+-- take the same number. Lock order: the billing row that fired the trigger first, the seam second. Call it only when a
+-- release is about to be inserted, never for an existing one, so a delivery holding that release is not waited on in reverse.
+CREATE FUNCTION billing_next_release_seq(s subscriptions) RETURNS bigint LANGUAGE sql AS $$
+  INSERT INTO entitlement_state(control_tenant_id,status,suspension_reason,release_seq)
+    VALUES (s.tenant_id, billing_tenant_status(s), billing_suspension_reason(s), 1)
+  ON CONFLICT (control_tenant_id) DO UPDATE SET release_seq=entitlement_state.release_seq+1
+  RETURNING release_seq
+$$;
+
 -- Billing writer (D4 drops it): a delivered order becomes a release when its fulfillment effect is first recorded
--- (fulfillment.ts). The base is the subscription's applied revision at that moment.
+-- (fulfillment.ts).
 CREATE FUNCTION billing_record_release() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   o orders;
@@ -137,10 +150,10 @@ BEGIN
   SELECT * INTO o FROM orders WHERE id=NEW.order_id;
   SELECT * INTO s FROM subscriptions WHERE id=o.subscription_id;
   IF s.tenant_id IS NULL THEN RAISE EXCEPTION 'entitlement_release_tenant_required'; END IF;
-  INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,base_revision_id,entitlement,authorized,created_at)
-    SELECT o.id, s.tenant_id,
-      COALESCE((SELECT max(seq) FROM entitlement_releases WHERE control_tenant_id=s.tenant_id), 0) + 1,
-      'billing', o.target_revision_id, s.applied_revision_id,
+  IF EXISTS (SELECT 1 FROM entitlement_releases WHERE id=o.id) THEN RETURN NULL; END IF;
+  INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,entitlement,authorized,created_at)
+    SELECT o.id, s.tenant_id, billing_next_release_seq(s),
+      'billing', o.target_revision_id,
       jsonb_build_object('modules', r.snapshot#>'{entitlement,modules}', 'features', r.snapshot#>'{entitlement,features}',
         'digest', r.snapshot#>'{entitlement,digest}', 'compiler_version', r.snapshot#>'{entitlement,compiler_version}'),
       billing_release_authorized(o), o.created_at
@@ -153,8 +166,7 @@ CREATE TRIGGER billing_record_release AFTER INSERT ON fulfillment_effects
 
 -- Billing writer (D4 drops it): an order that becomes applied is the tenant's applied release, as the newest applied
 -- order of the revision was before the seam. A paid renewal keeping the applied revision is applied without an effect, so
--- its release is created here; its base is the subscription's applied revision (not yet moved: the order is updated
--- first), else the order's expected one. The worker's markApplied records the same values and is a no-op after this.
+-- its release is created here. The worker's markApplied records the same values and is a no-op after this.
 CREATE FUNCTION billing_apply_release() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   s subscriptions;
@@ -163,15 +175,15 @@ BEGIN
   IF NEW.fulfillment_state<>'applied' OR (TG_OP='UPDATE' AND OLD.fulfillment_state='applied') THEN RETURN NULL; END IF;
   SELECT * INTO s FROM subscriptions WHERE id=NEW.subscription_id;
   IF s.tenant_id IS NULL THEN RETURN NULL; END IF;
-  INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,base_revision_id,entitlement,authorized,created_at)
-    SELECT NEW.id, s.tenant_id,
-      COALESCE((SELECT max(seq) FROM entitlement_releases WHERE control_tenant_id=s.tenant_id), 0) + 1,
-      'billing', NEW.target_revision_id, COALESCE(s.applied_revision_id, NEW.expected_applied_revision_id),
-      jsonb_build_object('modules', r.snapshot#>'{entitlement,modules}', 'features', r.snapshot#>'{entitlement,features}',
-        'digest', r.snapshot#>'{entitlement,digest}', 'compiler_version', r.snapshot#>'{entitlement,compiler_version}'),
-      billing_release_authorized(NEW), NEW.created_at
-    FROM subscription_revisions r WHERE r.id=NEW.target_revision_id
-  ON CONFLICT (id) DO NOTHING;
+  IF NOT EXISTS (SELECT 1 FROM entitlement_releases WHERE id=NEW.id) THEN
+    INSERT INTO entitlement_releases(id,control_tenant_id,seq,source,revision_id,entitlement,authorized,created_at)
+      SELECT NEW.id, s.tenant_id, billing_next_release_seq(s), 'billing', NEW.target_revision_id,
+        jsonb_build_object('modules', r.snapshot#>'{entitlement,modules}', 'features', r.snapshot#>'{entitlement,features}',
+          'digest', r.snapshot#>'{entitlement,digest}', 'compiler_version', r.snapshot#>'{entitlement,compiler_version}'),
+        billing_release_authorized(NEW), NEW.created_at
+      FROM subscription_revisions r WHERE r.id=NEW.target_revision_id
+    ON CONFLICT (id) DO NOTHING;
+  END IF;
   UPDATE entitlement_releases SET applied_at=now() WHERE id=NEW.id AND applied_at IS NULL RETURNING * INTO rel;
   IF rel.id IS NOT NULL THEN
     UPDATE entitlement_state SET applied_release_id=rel.id WHERE control_tenant_id=rel.control_tenant_id;

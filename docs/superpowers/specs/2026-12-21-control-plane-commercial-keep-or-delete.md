@@ -103,9 +103,9 @@ Totals: 106 files, 23 keep, 67 delete, 16 split.
 | `telegram-adapter.ts` | keep | Telegram sender used by the vendor alerts | engine |
 | `tenant-deletion-effects.ts` | keep | Effect contract for the deletion run | C1 |
 | `tenant-deletion-notices.ts` | keep | Deletion reminders and last call. It still imports `countText` and `daysText` from `billing-notices.ts` and `TENANT_DELETION_REMINDER_DAYS` from `notice-timings.ts`; D4 moves them in first | C1 |
-| `tenant-deletion-plan.ts` | keep | Deletion plan and prechecks. C1 moved the billing checks and the card list behind `deletionHoldProvider()`; this file now names no billing table. `DeletionPlan.cardIds` stays while the card step exists | C1 |
+| `tenant-deletion-plan.ts` | keep | Deletion plan and prechecks. C1 moved the billing checks and the card list behind `deletionHoldProvider()`; this file now names no billing table. `DeletionPlan.cardIds` stays while the card step exists. Acceptance note: "the deletion plan no longer needs billing tables to run" holds for this file (plan and prechecks) only; the run still reads and writes billing tables, see `tenant-deletion-run.ts` | C1 |
 | `tenant-deletion-read.ts` | keep | Deletion state reads and retiring guards. `assertOrderNotRetiring`, `assertSubscriptionNotRetiring` and `assertOwnerNotRetiring` are used only by `routes-b.ts`; D3 and D4 cut them with it | C1 |
-| `tenant-deletion-run.ts` | keep | Runs the deletion steps. C1 moved only the immediate-alert check to the hold provider. The `delete_cards` step is still here: `removePaymentMethod`, `enqueueTokenDeletion`, `openPaymentToken`, `lockPaymentTokenWrites`, the `paymentAdapter` option and SQL on `payment_methods` and `payment_attempts` (card ids, the `delete_cards` stuck item, the restore plan lines). D4 cuts the step and its five imports | C1 |
+| `tenant-deletion-run.ts` | keep | Runs the deletion steps. C1 moved only the immediate-alert check to the hold provider. The run still uses billing tables beyond `delete_cards`. The `delete_cards` step: `removePaymentMethod`, `enqueueTokenDeletion`, `openPaymentToken`, `lockPaymentTokenWrites`, the `paymentAdapter` option and SQL on `payment_methods` and `payment_attempts` (card ids, the `delete_cards` stuck item, the restore plan lines). Other steps: `:114` locks `subscriptions`; step S12 updates `subscriptions` (`:655`) and `payment_receipts` (`:707`); `ownedIds` (`:666-669`) unions ids from `orders`, `payment_attempts`, `invoices` and `invoice_adjustments`. D4 cannot drop these tables until the run's cleanup steps read their ids through a billing-owned cleanup provider or are re-based; this is a follow-up part that must be cut first (owner: D4 prerequisite), beside the card step and its five imports | C1 |
 | `tenant-deletion.ts` | keep | Customer deletion request, code and confirm, withdraw. C1 moved the renewal stop and the card freeze behind `deletionHoldProvider().onConfirmed`; the file names no billing module now | C1 |
 | `transfer-review-read.ts` | delete | Reads bank transfer reviews | D4 |
 | `transfer-review.ts` | delete | Finance review of bank transfers | D4 |
@@ -130,6 +130,8 @@ Imports of a file marked delete from a file that stays (read from the code after
 
 - `attention.ts`: `refund-credit`, `free-base`, `payment-token-deletion`, `invoice-due`, `payment-token`.
 - `branches.ts`: `free-base` (`unresolvedFreeBaseLock`).
+- `shared/subscription-reconcile.ts` (kept): imports `listBranches` from `branches.ts` (`:7`, used at `:84`), a function this table marks delete; D4 moves it to the kept part of the file or re-bases the reconcile before it cuts `listBranches`.
+- `shared/commercial-enrollment-authority.ts` (kept): `commercialEnrollmentAuthoritySql` joins `orders` (`:17`) and `commercialProvisionAuthoritySql()` is embedded in `NEXT_SHARED_JOB_SQL` in `shared/job-dispatcher.ts:28` and used in `shared/job-worker.ts:30`, so the dispatcher and the worker still read billing tables to authorize a provision. Must be cut first; owner C6: provisioning authority moves onto the seam when C6/C2 give provisioning a source. Not changed by C1.
 - `customer-http.ts`: `quotes`, `trial`, `orders`, `invoices`, `plans`, `bundles`, `catalog-releases`, `bank-transfer`, `trial-preview`, `free-base-lock`, `cancellation`, `payment-methods`, `payment-method-removal`, `auto-renew`, `form-payments`, `payments`, `ai-billing-settings`, `payment-adapter`.
 - `fulfillment.ts`: `auto-renew`, `paid-fulfillment-recovery`, `billing-release-sink`, `catalog-entitlements`, `free-base`, `orders`, `renewals`, `process-log`, `invoice-due`.
 - `http.ts`: `catalog-releases`, `catalog-entitlements`, `bundles`, `default-bundles`, `policies`, `quotes`, `plans`.
@@ -139,7 +141,7 @@ Imports of a file marked delete from a file that stays (read from the code after
 - `subscriptions.ts`: `trial-reopen`, `date-only`, `orders`, `cancellation-rules`, `payment-methods`, `free-base`.
 - `suspension.ts`: `process-log`, `invoice-due`, plus the kept-file imports `fulfillment` and `expiry-push`.
 - `tenant-deletion-notices.ts`: `billing-notices` (`countText`, `daysText`).
-- `tenant-deletion-run.ts`: `payment-adapter`, `payment-method-removal`, `payment-token-deletion`, `payment-token`.
+- `tenant-deletion-run.ts`: `payment-adapter`, `payment-method-removal`, `payment-token-deletion`, `payment-token`, and its direct SQL on the billing tables `subscriptions`, `orders`, `payment_attempts`, `invoices`, `invoice_adjustments` and `payment_receipts` (`:114`, `:655`, `:666-669`, `:707`). The tables cannot be dropped until the run's cleanup steps read their ids through a billing-owned cleanup provider or are re-based: must be cut first (follow-up part, owner D4 prerequisite).
 - `usage-collector.ts`: `trial-policy-order`.
 - `vendor-alerts.ts`: `payment-webhook-verification`, `form-payments`.
 - `src/entitlements/providers.ts`: `billing-release-sink`, `billing-deletion-holds`.
