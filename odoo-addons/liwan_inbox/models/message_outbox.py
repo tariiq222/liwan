@@ -93,6 +93,8 @@ class LiwanInboxMessageOutbox(models.Model):
         channel = conversation.channel_id
         try:
             if channel._liwan_is_twilio():
+                if not channel._liwan_can_send():
+                    return
                 twilio.send_typing(channel._liwan_twilio_access(), inbound.provider_message_id)
             elif channel.kind == 'tiktok':
                 tiktok.send_action(channel._liwan_credentials(), conversation.provider_conversation_id, 'TYPING')
@@ -235,6 +237,8 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_twilio_provider_send(self, conversation):
         channel = conversation.channel_id
+        if not channel._liwan_can_send():
+            raise UserError(self.env._('The channel is not connected.'))
         options = self._liwan_twilio_send_options()
         return twilio.send(
             channel._liwan_twilio_access(), channel.phone_number_id,

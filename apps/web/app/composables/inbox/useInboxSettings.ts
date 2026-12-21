@@ -7,7 +7,7 @@ import {
   InboxChannelListSchema,
   InboxChannelSchema,
   InboxChannelWorkListSchema,
-  InboxWhatsAppChannelRefSchema,
+  InboxChannelProviderRefSchema,
   InboxEventListSchema,
   InboxEventSchema,
   InboxDepartmentListSchema,
@@ -282,7 +282,7 @@ export function useInboxChannelRef(id: MaybeRefOrGetter<number | null>) {
     queryKey: computed(() => inboxSettingsKeys.channelRef(toValue(id) ?? 0)),
     enabled: computed(() => !!toValue(id)),
     retry: false,
-    queryFn: () => $api(`/api/v1/inbox/channels/${toValue(id)}/ref`, { schema: InboxWhatsAppChannelRefSchema }),
+    queryFn: () => $api(`/api/v1/inbox/channels/${toValue(id)}/ref`, { schema: InboxChannelProviderRefSchema }),
   })
 }
 

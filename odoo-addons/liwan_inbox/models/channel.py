@@ -5,7 +5,13 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
 from .access_service import MANAGE_CHANNELS
-from .constants import CHANNEL_FEATURES, CHANNEL_USES, TWILIO_PHONE, TWILIO_USE
+from .constants import (
+    CHANNEL_FEATURES,
+    CHANNEL_USES,
+    CSAT_OPTIONS,
+    TWILIO_PHONE,
+    TWILIO_USE,
+)
 from .integration_registry import CHANNEL_PROVIDERS, USE_PROVIDERS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, tiktok, twilio_sender, whatsapp
@@ -95,7 +101,7 @@ class LiwanInboxChannel(models.Model):
     )
 
     _meta_destination_unique = models.UniqueIndex(
-        "(COALESCE(meta_phone_number_id, phone_number_id)) WHERE kind = 'whatsapp'",
+        "(COALESCE(meta_phone_number_id, phone_number_id)) WHERE kind = 'whatsapp' AND state != 'disabled'",
         'The Meta phone number id is already used by a WhatsApp channel.',
     )
     _confirmed_number_unique = models.UniqueIndex(
@@ -116,6 +122,17 @@ class LiwanInboxChannel(models.Model):
                 not 1 <= len(label) <= 20 for label in (channel.csat_good, channel.csat_neutral, channel.csat_bad)
             ):
                 raise ValidationError(self.env._('The survey question is at most 1024 characters and each answer 1 to 20.'))
+            self.env['liwan.inbox.message']._liwan_check_twilio_content(channel, channel._liwan_csat_values())
+
+    def _liwan_csat_values(self):
+        self.ensure_one()
+        return {
+            'kind': 'interactive', 'interactive_type': 'buttons', 'body': self.csat_question,
+            'option_ids': [
+                (0, 0, {'sequence': index, 'option_id': option_id, 'title': self[label_field]})
+                for index, (option_id, label_field, _score) in enumerate(CSAT_OPTIONS)
+            ],
+        }
 
     @api.constrains('kind', 'phone_number_id', 'connection_id')
     def _check_phone_number_id(self):
@@ -380,9 +397,10 @@ class LiwanInboxChannel(models.Model):
     def _liwan_set_auto_message(self, purpose, content):
         """Store the welcome or away content (model values; None removes it)."""
         self.ensure_one()
-        self.env['liwan.inbox.auto.message']._liwan_upsert(
-            self._liwan_auto_message(purpose), {'purpose': purpose, 'channel_id': self.id}, content,
-        )
+        Auto = self.env['liwan.inbox.auto.message']
+        if self[f'{purpose}_enabled']:
+            Auto._liwan_check_twilio_content(self, content)
+        Auto._liwan_upsert(self._liwan_auto_message(purpose), {'purpose': purpose, 'channel_id': self.id}, content)
 
     def _liwan_fill_automation(self, welcome, away):
         """Set the welcome and away messages that the channel does not have yet (a sector preset); they stay as switched."""

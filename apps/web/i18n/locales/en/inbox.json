@@ -892,6 +892,8 @@
       "invalid": "Check the fields: an enabled message needs valid content and every option label is required.",
       "channelTitle": "Automatic messages: {name}",
       "content": {
+        "twilioBodyLimit": "A Twilio message can contain up to {max} characters.",
+        "twilioRemoveField": "Clear this field to use the message with Twilio.",
         "text": "Text",
         "interactive": "Interactive",
         "commerce": "Products",

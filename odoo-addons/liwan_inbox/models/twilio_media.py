@@ -4,6 +4,7 @@ from time import time
 from urllib.parse import urlencode
 
 from odoo import api, models
+from odoo.exceptions import UserError
 from odoo.tools.misc import (
     limited_field_access_token,
     verify_limited_field_access_token,
@@ -53,6 +54,8 @@ class LiwanInboxTwilioMedia(models.Model):
         url = twilio.callback_url(self.get_base_url(), f'{MEDIA_ROOT}/{self.id}')
         if not attachment or not url:
             return None
+        if not media_rules.twilio_can_send(attachment.mimetype):
+            raise UserError(self.env._('This file type cannot be sent through Twilio.'))
         expiry = hex(int(time()) + TOKEN_LIFETIME_SECONDS)
         token = limited_field_access_token(self, 'id', expiry, scope=self._liwan_twilio_media_scope(attachment))
         return f'{url}?{urlencode({"access_token": token})}'
@@ -71,7 +74,7 @@ class LiwanInboxTwilioMedia(models.Model):
         if not message:
             return empty
         attachment = message._liwan_twilio_media_attachment()
-        if attachment and verify_limited_field_access_token(
+        if attachment and media_rules.twilio_can_send(attachment.mimetype) and verify_limited_field_access_token(
             message, 'id', token, scope=message._liwan_twilio_media_scope(attachment),
         ):
             return attachment

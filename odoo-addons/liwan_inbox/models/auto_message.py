@@ -12,6 +12,12 @@ CLEARED = {
 }
 
 
+def _message_kind(interactive_type):
+    if not interactive_type:
+        return 'text'
+    return interactive_type if interactive_type in COMMERCE_TYPES else 'interactive'
+
+
 class LiwanInboxAutoMessage(models.Model):
     """What the automation says: the welcome or away message of a channel, or the reply of a rule."""
     _name = 'liwan.inbox.auto.message'
@@ -43,6 +49,15 @@ class LiwanInboxAutoMessage(models.Model):
                 raise ValidationError(self.env._('An automatic message belongs to a channel (welcome, away) or to a rule.'))
 
     @api.model
+    def _liwan_check_twilio_content(self, channels, content):
+        if content is None:
+            return
+        values = {**content, 'kind': _message_kind(content.get('interactive_type'))}
+        Message = self.env['liwan.inbox.message']
+        for channel in channels:
+            Message._liwan_check_twilio_content(channel, values)
+
+    @api.model
     def _liwan_upsert(self, existing, owner_values, content):
         """Store `content` (model values: a `body`, plus interactive fields) as the one message of an owner; None removes it."""
         if content is None:
@@ -63,7 +78,7 @@ class LiwanInboxAutoMessage(models.Model):
         if not self.interactive_type:
             return {'kind': 'text', 'body': self.body}
         return {
-            'kind': self.interactive_type if self.interactive_type in COMMERCE_TYPES else 'interactive',
+            'kind': _message_kind(self.interactive_type),
             'body': self.body, 'interactive_type': self.interactive_type,
             'interactive_header': self.interactive_header, 'interactive_footer': self.interactive_footer,
             'interactive_button': self.interactive_button, 'cta_display_text': self.cta_display_text,

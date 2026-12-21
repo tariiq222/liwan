@@ -233,14 +233,14 @@ class LiwanInboxMessage(models.Model):
         self._liwan_require_sendable(conversation)
         self._liwan_require_window(conversation)
         self._liwan_check_tiktok_content(conversation, values, attachment)
-        self._liwan_check_twilio_content(conversation, values, attachment, reply_to)
+        self._liwan_check_twilio_content(conversation.channel_id, values, attachment, reply_to)
         if reply_to:
             self._liwan_require_reply_target(conversation, reply_to)
         if values.get('kind') in COMMERCE_TYPES:
             values = self._liwan_prepare_commerce(conversation, values)
         values = {**values, 'reply_to_id': reply_to.id if reply_to else False}
         if values.get('interactive_type') == 'flow':
-            self._liwan_require_flow(conversation, self.env['liwan.inbox.flow'].browse(values.get('flow_id')))
+            self._liwan_require_flow(conversation.channel_id, self.env['liwan.inbox.flow'].browse(values.get('flow_id')))
             values['flow_token'] = secrets.token_urlsafe(24)
         if attachment:
             values['kind'] = self._liwan_attachment_kind(attachment)
@@ -251,9 +251,9 @@ class LiwanInboxMessage(models.Model):
         return message
 
     @api.model
-    def _liwan_require_flow(self, conversation, flow):
+    def _liwan_require_flow(self, channel, flow):
         """The form of a message must be a published, unblocked form of the conversation's channel."""
-        if not flow._liwan_sendable_in(conversation.channel_id):
+        if not flow._liwan_sendable_in(channel):
             raise ValidationError(self.env._('The form is not a published form of this conversation channel.'))
 
     def _liwan_prepare_commerce(self, conversation, values):
@@ -360,9 +360,14 @@ class LiwanInboxMessage(models.Model):
             raise LiwanAccessRule(
                 INVALID, self.env._('The conversation is closed; reopen it first.'), details={'reason': 'inbox_conversation_closed'},
             )
-        if conversation.channel_id.state == 'disabled':
+        channel = conversation.channel_id
+        if channel.state == 'disabled':
             raise LiwanAccessRule(
                 INVALID, self.env._('The channel is disabled.'), details={'reason': 'inbox_channel_disabled'},
+            )
+        if channel._liwan_is_twilio() and not channel._liwan_can_send():
+            raise LiwanAccessRule(
+                INVALID, self.env._('The channel is not connected.'), details={'reason': 'inbox_channel_not_connected'},
             )
 
     @api.model
@@ -403,18 +408,20 @@ class LiwanInboxMessage(models.Model):
         ])
 
     @api.model
-    def _liwan_check_twilio_content(self, conversation, values, attachment=None, reply_to=None):
-        if not conversation.channel_id._liwan_is_twilio():
+    def _liwan_check_twilio_content(self, channel, values, attachment=None, reply_to=None):
+        if not channel._liwan_is_twilio():
             return
         if reply_to:
             raise ValidationError(self.env._('Twilio does not support quoting a message in this inbox.'))
         kind = values.get('kind', 'text')
         if attachment:
             kind = self._liwan_attachment_kind(attachment)
+            if not media_rules.twilio_can_send(attachment.mimetype):
+                raise ValidationError(self.env._('This file type cannot be sent through Twilio.'))
             if kind != 'image' and values.get('body') not in (False, None, '', f'[{kind}]'):
                 raise ValidationError(self.env._('Twilio only supports captions on images.'))
         elif kind == 'interactive' or kind in COMMERCE_TYPES:
-            self._liwan_check_twilio_interactive(conversation, values)
+            self._liwan_check_twilio_interactive(channel, values)
         elif kind not in ('text', 'location'):
             raise ValidationError(self.env._('This message type cannot be sent through Twilio.'))
         if kind in ('text', 'image') and len(values.get('body') or '') > twilio.TEXT_MAX:
@@ -510,7 +517,7 @@ class LiwanInboxMessage(models.Model):
         if not button:
             return {}
         if button.flow_id:
-            self._liwan_require_flow(conversation, button.flow_id)
+            self._liwan_require_flow(conversation.channel_id, button.flow_id)
         return {'flow_id': button.flow_id.id, 'flow_token': secrets.token_urlsafe(24)}
 
     @api.model

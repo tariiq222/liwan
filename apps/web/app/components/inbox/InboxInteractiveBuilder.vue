@@ -52,13 +52,13 @@ function removeRow(section: number, row: number) {
 <template>
   <SharedSubCard tone="tinted" class="flex flex-col gap-2" data-testid="inbox-interactive-builder">
     <SharedSegmentedControl v-if="typeItems.length > 1" v-model="draft.type" class="self-start" :items="typeItems" :label="t('inbox.composer.interactive.type')" />
-    <UFormField v-if="!tiktok && !props.twilio" :label="t('inbox.composer.interactive.header')" :hint="counter(draft.header, limits.header)">
+    <UFormField v-if="!tiktok && (!props.twilio || draft.header.trim())" :label="t('inbox.composer.interactive.header')" :error="props.twilio ? t('inbox.automation.content.twilioRemoveField') : undefined" :hint="counter(draft.header, limits.header)">
       <UInput v-model="draft.header" class="w-full" :maxlength="limits.header" :disabled="!hydrated" />
     </UFormField>
     <UFormField :label="tiktok ? t('inbox.composer.interactive.cardTitle') : t('inbox.composer.interactive.body')" :hint="counter(draft.body, limits.body)" required>
       <UTextarea v-model="draft.body" class="w-full" :rows="2" autoresize :maxrows="6" :maxlength="limits.body" :disabled="!hydrated" :data-testid="tiktok ? 'inbox-interactive-card-title' : undefined" />
     </UFormField>
-    <UFormField v-if="!tiktok && !props.twilio" :label="t('inbox.composer.interactive.footer')" :hint="counter(draft.footer, limits.footer)">
+    <UFormField v-if="!tiktok && (!props.twilio || draft.footer.trim())" :label="t('inbox.composer.interactive.footer')" :error="props.twilio ? t('inbox.automation.content.twilioRemoveField') : undefined" :hint="counter(draft.footer, limits.footer)">
       <UInput v-model="draft.footer" class="w-full" :maxlength="limits.footer" :disabled="!hydrated" />
     </UFormField>
 
@@ -78,11 +78,11 @@ function removeRow(section: number, row: number) {
       </UFormField>
       <p class="text-xs text-muted" data-testid="inbox-interactive-rows">{{ t('inbox.composer.interactive.rows', { n: rows, max: limits.rows }) }}</p>
       <SharedSubCard v-for="(section, sectionIndex) in draft.sections" :key="sectionIndex" class="flex flex-col gap-2">
-        <div v-if="!props.twilio || draft.sections.length > 1" class="flex items-end gap-2">
-          <UFormField v-if="!props.twilio" class="min-w-0 flex-1" :label="t('inbox.composer.interactive.sectionTitle')" :hint="counter(section.title, limits.sectionTitle)">
-            <UInput v-model="section.title" class="w-full" :maxlength="limits.sectionTitle" :disabled="!hydrated" />
+        <div v-if="!props.twilio || draft.sections.length > 1 || section.title.trim()" class="flex items-end gap-2">
+          <UFormField v-if="!props.twilio || section.title.trim()" class="min-w-0 flex-1" :label="t('inbox.composer.interactive.sectionTitle')" :error="props.twilio ? t('inbox.automation.content.twilioRemoveField') : undefined" :hint="counter(section.title, limits.sectionTitle)">
+            <UInput v-model="section.title" class="w-full" :maxlength="props.twilio ? 0 : limits.sectionTitle" :disabled="!hydrated" />
           </UFormField>
-          <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :aria-label="t('inbox.composer.interactive.removeSection')" @click="removeSection(sectionIndex)" />
+          <UButton v-if="!props.twilio || draft.sections.length > 1" type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :aria-label="t('inbox.composer.interactive.removeSection')" @click="removeSection(sectionIndex)" />
         </div>
         <div v-for="(row, rowIndex) in section.rows" :key="rowIndex" class="flex items-end gap-2">
           <UFormField class="min-w-0 flex-1" :label="t('inbox.composer.interactive.rowTitle')" :hint="counter(row.title, limits.rowTitle)" required>

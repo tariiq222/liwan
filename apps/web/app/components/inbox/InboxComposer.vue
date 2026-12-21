@@ -4,6 +4,7 @@ import type { InboxAttachment, InboxConversationDetail, InboxReplyCreate, InboxT
 import InboxTemplatePicker from '@/components/inbox/InboxTemplatePicker.vue'
 import { ApiError } from '@/composables/useApi'
 import { useInboxCannedReplies, useInboxTyping, useSendInboxNote, useSendInboxReply, useUploadInboxFile } from '@/composables/inbox/useInbox'
+import { TWILIO_TEXT_MAX } from '@/composables/inbox/inboxAutomation'
 import { INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadAccept, inboxUploadProblem } from '@/composables/inbox/inboxAttachments'
 import { channelCarriesTemplates, inboxComposerActions } from '@/composables/inbox/inboxComposerKind'
 import { inboxTikTokErrorKey } from '@/composables/inbox/inboxTikTok'
@@ -35,7 +36,6 @@ const { can } = useAccess()
 const canCreateTemplate = computed(() => can('inbox.templates.manage'))
 const newTemplatePath = computed(() => `/inbox/templates/channels/${props.conversation.channel.id}/new`)
 const kind = computed(() => props.conversation.channel.kind)
-const TWILIO_TEXT_MAX = 1600
 const twilio = computed(() => props.conversation.channel.provider === 'twilio')
 const tiktok = computed(() => kind.value === 'tiktok')
 // TikTok takes images only, and limits them to some country pairs: where it refuses, the attachment control is off.
@@ -231,7 +231,7 @@ async function onFilePicked(event: Event) {
   fileField.value?.reset()
   if (!file) return
   discardUpload()
-  const problem = inboxUploadProblem(file, kind.value)
+  const problem = inboxUploadProblem(file, kind.value, twilio.value)
   if (problem) {
     uploadError.value = t(`inbox.composer.upload.${problem.reason}`, { name: file.name, limit: problem.reason === 'tooLarge' ? problem.limitMb : 0 })
     return
@@ -570,7 +570,7 @@ async function submit() {
         <span v-if="mode === 'reply'" aria-hidden="true" class="mx-0.5 h-4 w-px bg-(--ui-border)" />
         <div v-if="mode === 'reply'" class="flex min-w-0 flex-wrap items-center gap-1" role="toolbar" :aria-label="t('inbox.composer.attachments')">
           <UTooltip v-if="actions.includes('attach')" :text="imageBlocked ? t('inbox.composer.imageUnavailable') : t('inbox.composer.attach')">
-            <span class="inline-flex [&_button]:min-h-(--liwan-control-h-sm) [&_button]:min-w-(--liwan-control-h-sm) [&_button]:border-0 [&_button]:bg-transparent [&_button]:shadow-none [&_button]:ring-0 [&_button]:hover:bg-elevated"><SharedFileField ref="fileField" icon-only :accept="inboxUploadAccept(kind)" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || uploading || imageBlocked" data-testid="inbox-attach" @change="onFilePicked" /></span>
+            <span class="inline-flex [&_button]:min-h-(--liwan-control-h-sm) [&_button]:min-w-(--liwan-control-h-sm) [&_button]:border-0 [&_button]:bg-transparent [&_button]:shadow-none [&_button]:ring-0 [&_button]:hover:bg-elevated"><SharedFileField ref="fileField" icon-only :accept="inboxUploadAccept(kind, twilio)" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || uploading || imageBlocked" data-testid="inbox-attach" @change="onFilePicked" /></span>
           </UTooltip>
           <UTooltip v-if="actions.includes('location')" :text="t('inbox.composer.location.title')">
             <UButton type="button" size="sm" square :color="panel === 'location' ? 'primary' : 'neutral'" :variant="panel === 'location' ? 'soft' : 'ghost'" icon="i-lucide-map-pin" :aria-label="t('inbox.composer.location.title')" :aria-pressed="panel === 'location'" :disabled="!hydrated || sending" data-testid="inbox-location-toggle" @click="togglePanel('location')" />

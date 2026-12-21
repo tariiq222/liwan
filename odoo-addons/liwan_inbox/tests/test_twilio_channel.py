@@ -9,6 +9,7 @@ from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 
+from .automation_common import RULE_BODY
 from .common import CHANNEL_KEYS, LiwanInboxCase
 from odoo.addons.liwan_inbox.adapters import twilio_sender, whatsapp
 from odoo.addons.liwan_inbox.serializers.settings import dump_channel_work
@@ -109,6 +110,93 @@ class TestTwilioChannel(LiwanInboxCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsNone(response.json()['meta_connection'])
         self.assertFalse(dump_channel_work(channel)['has_meta'])
+
+    def test_disabled_direct_meta_can_share_its_history_with_a_new_twilio_channel(self):
+        old_channel = self.channel
+        conversation = self.make_conversation(channel=old_channel)
+        old_channel.state = 'disabled'
+        with patch.object(whatsapp, 'account_phone_number', return_value=NUMBER):
+            response = self.create_twilio(meta_connection_id=self.meta.id, meta_phone_number_id=old_channel.phone_number_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        twilio_id = response.json()['id']
+        self.assertEqual(self.api('POST', f'{CHANNELS}/{twilio_id}/test', {}).json()['state'], 'connected')
+        health = twilio_sender.sender_health({}, NUMBER)
+        with patch.object(whatsapp, 'fetch_phone_health', return_value=health):
+            refused = self.api('POST', f'{CHANNELS}/{old_channel.id}/test', {})
+        self.assertError(refused, 422, 'invalid')
+        self.assertEqual(old_channel.state, 'disabled')
+        self.assertEqual(conversation.channel_id, old_channel)
+
+    def test_twilio_automation_validates_provider_content_before_saving(self):
+        response = self.create_twilio()
+        self.assertEqual(response.status_code, 200, response.text)
+        channel_id = response.json()['id']
+        path = f'{CHANNELS}/{channel_id}/automation'
+        interactive = {
+            'type': 'buttons', 'body': 'Choose', 'header': 'Unsupported', 'footer': None,
+            'buttons': [{'id': 'one', 'title': 'One'}],
+        }
+        for purpose, content in (
+            ('welcome', {'body': 'a' * 1601}), ('away', {'interactive': interactive}),
+        ):
+            rejected = self.api('PATCH', path, {purpose: {'enabled': True, 'content': content}})
+            self.assertError(rejected, 422, 'invalid')
+        before = self.get(path).json()
+        self.assertIsNone(before['welcome']['content'])
+        self.assertIsNone(before['away']['content'])
+        self.assertEqual(before['provider'], 'twilio')
+        disabled = self.api('PATCH', path, {'away': {'enabled': False, 'content': {'interactive': interactive}}})
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertError(self.api('PATCH', path, {'away': {'enabled': True}}), 422, 'invalid')
+        accepted = self.api('PATCH', path, {
+            'welcome': {'enabled': True, 'content': {'body': 'a' * 1600}},
+            'csat': {'enabled': True, 'question': 'a' * 1024, 'good': 'a' * 20},
+        })
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        meta = self.api('PATCH', f'{CHANNELS}/{self.channel.id}/automation', {
+            'welcome': {'enabled': True, 'content': {'body': 'a' * 1601}},
+            'away': {'enabled': True, 'content': {'interactive': interactive}},
+        })
+        self.assertEqual(meta.status_code, 200, meta.text)
+
+    def test_a_reply_saved_before_a_twilio_channel_exists_reports_its_failure(self):
+        reply = self.api('POST', '/api/v1/inbox/rules', {
+            **RULE_BODY, 'channel_id': None, 'reply': {'body': 'a' * 1601},
+        })
+        # The account fixture already exists, but the company has no Twilio channel yet.
+        self.assertEqual(reply.status_code, 201, reply.text)
+        result = self.create_twilio()
+        self.assertEqual(result.status_code, 200, result.text)
+        channel = self.env['liwan.inbox.channel'].browse(result.json()['id'])
+        self.assertEqual(self.api('POST', f'{CHANNELS}/{channel.id}/test', {}).json()['state'], 'connected')
+        conversation = self.make_conversation(channel=channel)
+        rule = self.env['liwan.inbox.rule'].browse(reply.json()['id'])
+        Automation = self.env['liwan.inbox.automation']
+        message = conversation.message_ids.filtered(lambda row: row.direction == 'in')
+        self.assertFalse(Automation._liwan_send(conversation, message, rule.reply_ids, 'Replied'))
+        notes = conversation.message_ids.filtered(lambda message: message.direction == 'note')
+        self.assertTrue(any('1600' in note.body for note in notes))
+        self.assertFalse(conversation.message_ids.filtered(lambda message: message.direction == 'out'))
+
+    def test_rules_validate_replies_in_their_current_and_new_twilio_scope(self):
+        response = self.create_twilio()
+        self.assertEqual(response.status_code, 200, response.text)
+        channel_id = response.json()['id']
+        rules = '/api/v1/inbox/rules'
+        incompatible = {'body': 'a' * 1601}
+        meta = self.api('POST', rules, {**RULE_BODY, 'channel_id': self.channel.id, 'reply': incompatible})
+        self.assertEqual(meta.status_code, 201, meta.text)
+        path = f'{rules}/{meta.json()["id"]}'
+        for scope in (None, channel_id):
+            self.assertError(self.api('POST', rules, {**RULE_BODY, 'channel_id': scope, 'reply': incompatible}), 422, 'invalid')
+            self.assertError(self.api('PATCH', path, {'channel_id': scope}), 422, 'invalid')
+        self.assertEqual(self.get(path).json()['channel']['id'], self.channel.id)
+        disable = self.api('PATCH', path, {'channel_id': channel_id, 'active': False})
+        self.assertEqual(disable.status_code, 200, disable.text)
+        self.assertError(self.api('PATCH', path, {'active': True}), 422, 'invalid')
+        fixed = self.api('PATCH', path, {'active': True, 'reply': {'body': 'Hello'}})
+        self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual(fixed.json()['channel']['id'], channel_id)
 
     def test_another_company_cannot_activate_the_same_confirmed_number_twice(self):
         company = self.env['res.company'].create({'name': 'Separate WhatsApp company'})

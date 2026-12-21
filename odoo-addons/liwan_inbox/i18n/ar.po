@@ -227,3 +227,24 @@ msgstr "يمكنك حذف قالب تويليو من هنا إذا أُنشئ ف
 #: model.constraint:liwan_inbox.constraint_liwan_inbox_channel_confirmed_number_unique
 msgid "This WhatsApp number already has an active channel. Disable that channel before connecting this one."
 msgstr "لهذا الرقم قناة واتساب نشطة. عطّل القناة الحالية قبل ربط هذه القناة."
+
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/automation.py:0
+#, python-format
+msgid "Twilio did not queue the automatic reply: %s"
+msgstr "تعذّرت جدولة الرد الآلي عبر Twilio. السبب: %s"
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+#: code:addons/liwan_inbox/models/message_outbox.py:0
+#: code:addons/liwan_inbox/models/campaign_dispatch.py:0
+msgid "The channel is not connected."
+msgstr "القناة غير متصلة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/controllers/conversation_files.py:0
+#: code:addons/liwan_inbox/models/message.py:0
+#: code:addons/liwan_inbox/models/twilio_media.py:0
+msgid "This file type cannot be sent through Twilio."
+msgstr "يتعذّر إرسال هذا النوع من الملفات عبر Twilio."

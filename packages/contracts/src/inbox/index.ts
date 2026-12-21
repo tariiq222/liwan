@@ -32,8 +32,10 @@ const InboxChannelRefFields = {
   kind: InboxChannelKindSchema,
   ...InboxChannelProviderFields,
 }
-export const InboxWhatsAppChannelRefSchema = InboxRefSchema.extend(InboxChannelProviderFields).strict()
-  .refine(({ provider, has_meta }) => (provider === 'twilio') === (has_meta !== undefined))
+const completeProviderRef = ({ provider, has_meta }: { provider?: 'twilio'; has_meta?: boolean }) =>
+  (provider === 'twilio') === (has_meta !== undefined)
+export const InboxChannelProviderRefSchema = InboxRefSchema.extend(InboxChannelProviderFields).strict().refine(completeProviderRef)
+export const InboxAutomationChannelListSchema = list(InboxChannelProviderRefSchema)
 const validChannelProviderRef = (value: { kind: string; provider?: string; has_meta?: boolean }) => value.provider === 'twilio'
   ? value.kind === 'whatsapp' && value.has_meta !== undefined
   : value.has_meta === undefined
@@ -677,7 +679,7 @@ export const InboxChannelCreateSchema = z.discriminatedUnion('kind', [
     ...metaLinkFields,
   }).strict()
     .refine(completeMetaLink, { path: ['meta_phone_number_id'] })
-    .refine(value => value.meta_connection_id == null || InboxTwilioPhoneNumberSchema.safeParse(value.phone_number_id).success, { path: ['meta_connection_id'] }),
+    .refine(value => value.meta_connection_id === undefined || InboxTwilioPhoneNumberSchema.safeParse(value.phone_number_id).success, { path: ['meta_connection_id'] }),
   z.object({
     name: z.string().min(1).max(128),
     kind: z.literal('tiktok'),
@@ -723,7 +725,7 @@ export const InboxAutoContentSchema = z.union([
   z.object({ commerce: InboxCommerceContentSchema }).strict(),
 ])
 
-export const InboxChannelAutomationSchema = z.object({
+export const InboxChannelAutomationWriteSchema = z.object({
   welcome: z.object({
     enabled: z.boolean(),
     // Also greet a returning customer whose last message is at least this many days old; 0 greets new conversations only.
@@ -747,6 +749,9 @@ export const InboxChannelAutomationSchema = z.object({
   automation => (!automation.welcome.enabled || automation.welcome.content) && (!automation.away.enabled || automation.away.content),
   'an enabled automatic message needs content',
 )
+
+export const InboxChannelAutomationSchema = InboxChannelAutomationWriteSchema.safeExtend(InboxChannelProviderFields)
+  .refine(completeProviderRef)
 
 export const InboxRuleMatchKindSchema = z.enum(['any', 'contains', 'exact', 'starts_with', 'option', 'flow', 'order'])
 export const InboxRuleHoursSchema = z.enum(['any', 'inside', 'outside'])
@@ -895,6 +900,7 @@ export type InboxUnavailableRelease = z.infer<typeof InboxUnavailableReleaseSche
 export type InboxWorkingHours = z.infer<typeof InboxWorkingHoursSchema>
 export type InboxAutoContent = z.infer<typeof InboxAutoContentSchema>
 export type InboxChannelAutomation = z.infer<typeof InboxChannelAutomationSchema>
+export type InboxChannelAutomationWrite = z.infer<typeof InboxChannelAutomationWriteSchema>
 export type InboxRuleMatchKind = z.infer<typeof InboxRuleMatchKindSchema>
 export type InboxRule = z.infer<typeof InboxRuleSchema>
 export type InboxRuleWrite = z.infer<typeof InboxRuleWriteSchema>

@@ -55,9 +55,16 @@ class LiwanInboxRule(models.Model):
     def _liwan_set_reply(self, content):
         """Store the reply of the rule (model values; None removes it)."""
         self.ensure_one()
-        self.env['liwan.inbox.auto.message']._liwan_upsert(
-            self.reply_ids, {'purpose': 'rule', 'rule_id': self.id}, content,
-        )
+        Auto = self.env['liwan.inbox.auto.message']
+        if self.active and content is not None:
+            Auto._liwan_check_twilio_content(self._liwan_reply_channels(), content)
+        Auto._liwan_upsert(self.reply_ids, {'purpose': 'rule', 'rule_id': self.id}, content)
+
+    def _liwan_reply_channels(self):
+        self.ensure_one()
+        return self.channel_id or self.flow_id.channel_id or self.env['liwan.inbox.channel'].search([
+            ('owner_company_id', '=', self.company_id.id), ('kind', '=', 'whatsapp'), ('connection_id.provider', '=', 'twilio'),
+        ])
 
     @staticmethod
     def _liwan_flow_condition_problem(flow, field_key, answer_value):

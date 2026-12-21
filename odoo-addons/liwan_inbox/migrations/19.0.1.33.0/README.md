@@ -1,4 +1,4 @@
-The ORM adds nullable Meta management fields and enforces one channel per Meta phone id, whether direct or linked. Existing channels derive their provider from their current account and keep their data.
+The ORM adds nullable Meta management fields and reserves a Meta phone id to one non-disabled channel, whether direct or linked. Disabling a channel releases the Meta phone id and retains its history. Existing channels derive their provider from their current account and keep their data.
 
 The ORM adds the Twilio template ownership marker. Existing records are unowned, and synchronisation never grants remote deletion authority to an imported template.
 

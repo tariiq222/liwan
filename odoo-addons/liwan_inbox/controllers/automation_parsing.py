@@ -167,6 +167,9 @@ def parse_message_block(channel, payload, purpose, setting, low, high):
     has_content = contents[purpose] is not None if purpose in contents else bool(channel._liwan_auto_message(purpose))
     if enabled and not has_content:
         reject(f'{purpose} needs content to be enabled', purpose)
+    if values.get(f'{purpose}_enabled') and purpose not in contents:
+        stored = channel._liwan_auto_message(purpose)
+        request.env['liwan.inbox.message']._liwan_check_twilio_content(channel, stored._liwan_message_values())
     return values, contents
 
 

@@ -9,9 +9,11 @@ from odoo.tests.common import BaseCase
 
 from . import whatsapp_payloads as wa
 from .common import PHONE_ID, LiwanInboxCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import (
     errors,
     media_download,
+    media_rules,
     twilio,
     twilio_sender,
     whatsapp,
@@ -32,15 +34,15 @@ CONTENT = 'HX' + '4' * 32
 INBOUND = {'AccountSid': ACCOUNT, 'MessageSid': MESSAGE, 'From': 'whatsapp:' + CUSTOMER, 'To': 'whatsapp:' + SENDER}
 
 
-def make_twilio_channel(env):
+def make_twilio_channel(env, *, account=ACCOUNT, sender=SENDER):
     connection = env['liwan.integration.connection'].create({
-        'provider': 'twilio', 'external_id': ACCOUNT, 'state': 'connected',
+        'provider': 'twilio', 'external_id': account, 'state': 'connected',
     })
     connection._liwan_store_secrets({'auth_token': TOKEN})
     with patch.object(twilio_sender, 'find_sender', return_value={'status': 'ONLINE'}):
         return env['liwan.inbox.channel'].create({
             'name': 'Twilio WhatsApp', 'kind': 'whatsapp', 'state': 'connected',
-            'phone_number_id': SENDER, 'connection_id': connection.id,
+            'phone_number_id': sender, 'connection_id': connection.id,
         })
 
 
@@ -101,6 +103,11 @@ class TestTwilioTransportPayloads(BaseCase):
         check.reset_mock()
         self.assertIsNone(whatsapp.without_twilio_inbound(incoming, '987654321', None, check))
         check.assert_not_called()
+
+    def test_plain_text_upload_is_a_whatsapp_document_but_not_a_twilio_file(self):
+        self.assertEqual(media_rules.kind_of('text/plain'), 'document')
+        self.assertFalse(media_rules.twilio_can_send('text/plain; charset=utf-8'))
+        self.assertTrue(media_rules.twilio_can_send('application/pdf'))
 
     def test_media_must_belong_to_the_signed_account_and_message(self):
         url = f'{client.API_BASE}/Accounts/{ACCOUNT}/Messages/{MESSAGE}/Media/{MEDIA}'
@@ -343,6 +350,46 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
                 event._liwan_process()
                 self.assertEqual(event.state, 'done')
                 self.assertEqual(bool(Message.search([('provider_message_id', '=', sid)])), should_ingest)
+
+    def test_disconnected_twilio_refuses_staff_automation_and_campaign_queueing(self):
+        Message = self.env['liwan.inbox.message']
+        conversation = self.make_conversation(self.twilio_channel)
+        template = self.make_template(channel=self.twilio_channel, provider_template_id=CONTENT)
+        self.twilio_channel.state = 'error'
+
+        for enqueue in (
+            lambda: Message._liwan_queue_free_form(conversation, {'kind': 'text', 'body': 'reply'}),
+            lambda: Message._liwan_queue_automated(conversation, {'body': 'automatic'}),
+            lambda: Message._liwan_queue_template(conversation, template, extra={'automated': True}, wake=False),
+        ):
+            with self.assertRaises(LiwanAccessRule) as raised:
+                enqueue()
+            self.assertEqual(raised.exception.details['reason'], 'inbox_channel_not_connected')
+        self.assertFalse(conversation.message_ids.filtered(lambda message: message.direction == 'out'))
+
+    def test_outbox_refuses_text_and_typing_after_twilio_loses_readiness(self):
+        Message = self.env['liwan.inbox.message']
+        conversation = self.make_conversation(self.twilio_channel)
+        queued = Message._liwan_queue_free_form(conversation, {'kind': 'text', 'body': 'Before health failure'})
+        typing_thread = self.make_conversation(self.twilio_channel)
+        inbound = typing_thread.message_ids
+        inbound.provider_message_id = 'SM' + '6' * 32
+        typing_thread.write({'typing_pending': True, 'typing_requested_at': fields.Datetime.now()})
+
+        self.twilio_channel.state = 'error'
+        with (
+            patch.object(twilio, 'send') as send,
+            patch.object(twilio, 'send_typing') as typing,
+            patch.object(whatsapp, 'send_text') as graph,
+            patch.object(whatsapp, 'mark_read') as graph_read,
+        ):
+            Message._liwan_run_outbox()
+        send.assert_not_called()
+        typing.assert_not_called()
+        graph.assert_not_called()
+        graph_read.assert_not_called()
+        self.assertEqual(queued.delivery_state, 'failed')
+        self.assertFalse(queued.provider_message_id or typing_thread.typing_pending or inbound.read_receipt)
 
     def test_outbox_sends_twilio_text_without_using_meta(self):
         Message = self.env['liwan.inbox.message']

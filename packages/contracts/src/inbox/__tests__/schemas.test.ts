@@ -102,6 +102,9 @@ describe('WhatsApp provider channel payloads', () => {
     expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '+0966500000000' }).success).toBe(false)
     expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '+966500000000', meta_connection_id: 4 }).success).toBe(false)
     expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '100000000001', ...link }).success).toBe(false)
+    const detached = { meta_connection_id: null, meta_phone_number_id: null }
+    expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '100000000001', ...detached }).success).toBe(false)
+    expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '+966500000000', ...detached }).success).toBe(true)
     expect(InboxChannelCreateSchema.safeParse({ ...base, kind: 'tiktok', ...link }).success).toBe(false)
   })
 

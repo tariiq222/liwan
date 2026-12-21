@@ -44,3 +44,16 @@ def migrate(cr, version):
     if not index or not index[0]:
         message = 'liwan_inbox 19.0.1.33.0: the unique index for confirmed WhatsApp numbers was not installed.'
         raise RuntimeError(message)
+
+    cr.execute(
+        '''
+        SELECT indisunique AND indisvalid AND pg_get_expr(indpred, indrelid) LIKE %s
+          FROM pg_index
+         WHERE indexrelid = to_regclass(%s)
+        ''',
+        ['%disabled%', 'liwan_inbox_channel_meta_destination_unique'],
+    )
+    index = cr.fetchone()
+    if not index or not index[0]:
+        message = 'liwan_inbox 19.0.1.33.0: the unique index for non-disabled Meta destinations was not installed.'
+        raise RuntimeError(message)

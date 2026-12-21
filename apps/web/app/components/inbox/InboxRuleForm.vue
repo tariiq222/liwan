@@ -31,7 +31,12 @@ const saved = ref(false)
 const attempted = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
 const off = computed(() => !hydrated.value || isPending.value)
-const write = computed(() => ruleWrite(draft))
+const twilio = computed(() => {
+  const scoped = (channels.data.value?.items ?? []).filter(channel => channel.provider === 'twilio'
+    && (draft.channelId === null || channel.id === draft.channelId))
+  return scoped.length ? { hasMeta: scoped.every(channel => channel.has_meta === true) } : undefined
+})
+const write = computed(() => ruleWrite(draft, twilio.value))
 
 const isText = computed(() => TEXT_MATCH_KINDS.includes(draft.matchKind))
 const ANY = 'any'
@@ -226,7 +231,7 @@ async function submit() {
         <USwitch v-model="draft.replyEnabled" :disabled="off" data-testid="inbox-rule-reply-enabled" />{{ t('inbox.automation.rules.replyAction') }}
       </label>
       <template v-if="draft.replyEnabled">
-        <InboxAutoContentEditor v-model="draft.reply" :label="t('inbox.automation.rules.replyAction')" :channel-id="draft.channelId" />
+        <InboxAutoContentEditor v-model="draft.reply" :label="t('inbox.automation.rules.replyAction')" :channel-id="draft.channelId" :twilio="draft.active ? twilio : undefined" />
         <UAlert v-if="draft.reply.mode === 'commerce' && !draft.channelId" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('inbox.catalog.picker.allChannelsWarning')" data-testid="inbox-rule-commerce-warning" />
         <p v-if="replyError ?? fieldError('reply')" class="text-sm text-error" role="alert">{{ replyError ?? fieldError('reply') }}</p>
       </template>

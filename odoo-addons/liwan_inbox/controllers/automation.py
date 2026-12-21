@@ -33,7 +33,10 @@ from odoo.addons.liwan_inbox.serializers.automation import (
     dump_channel_automation,
     dump_rule,
 )
-from odoo.addons.liwan_inbox.serializers.conversation import dump_ref
+from odoo.addons.liwan_inbox.serializers.conversation import (
+    dump_channel_provider,
+    dump_ref,
+)
 
 HOURS = '/api/v1/inbox/working-hours'
 SEQUENCE_STEP = 10
@@ -119,7 +122,10 @@ class AutomationController(http.Controller):
         domain = [('owner_company_id', 'in', sorted(companies))]
         Channel = request.env['liwan.inbox.channel']
         return {
-            'items': [dump_ref(channel) for channel in Channel.search(domain, limit=limit, offset=offset)],
+            'items': [
+                {**dump_ref(channel), **dump_channel_provider(channel)}
+                for channel in Channel.search(domain, limit=limit, offset=offset)
+            ],
             'total': Channel.search_count(domain),
         }
 
@@ -182,6 +188,8 @@ class AutomationController(http.Controller):
         rule.write(parsed.values)
         if parsed.set_reply:
             rule._liwan_set_reply(parsed.reply)
+        elif rule.active and rule.reply_ids and ({'channel_id', 'flow_id'} & parsed.values.keys() or parsed.values.get('active')):
+            rule.reply_ids._liwan_check_twilio_content(rule._liwan_reply_channels(), rule.reply_ids._liwan_message_values())
         return dump_rule(rule)
 
     @http.route('/api/v1/inbox/rules/<int:rule_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)
