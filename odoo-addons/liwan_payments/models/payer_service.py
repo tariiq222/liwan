@@ -71,6 +71,10 @@ class CheckoutOpen(UserError):
     """Another checkout of this document is open or being started right now."""
 
 
+class PaidMeanwhile(UserError):
+    """An earlier checkout of this document turned out paid while a new one was being started."""
+
+
 class LiwanPaymentsPayer(models.AbstractModel):
     """What an anonymous payer may do with one payable document once its access token is checked.
 
@@ -124,6 +128,8 @@ class LiwanPaymentsPayer(models.AbstractModel):
 
         :return: ``{'method', 'url', 'fields'}`` of the stock redirect form.
         :raise CheckoutOpen: when another start holds the document or a recent checkout is open.
+        :raise PaidMeanwhile: when releasing an earlier checkout finds it paid; that payment is recorded and must
+            be kept, so the caller answers without rolling back.
         :raise UserError: when the pair is not offered or the gateway refuses to start.
         """
         try:
@@ -137,6 +143,8 @@ class LiwanPaymentsPayer(models.AbstractModel):
             raise UserError(self.env._("This payment method is not available for this document."))
         provider, method = options[provider_id, payment_method_id]
         Transaction = self.env['payment.transaction']
+        if Transaction._liwan_release_earlier_checkouts(document.transaction_ids):
+            raise PaidMeanwhile(self.env._("This document was paid meanwhile."))
         link = document._liwan_pay_link()
         # The payer cannot create transactions (system-only ACL); every value below is the document's.
         transaction = Transaction.sudo().create({

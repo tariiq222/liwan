@@ -7,6 +7,7 @@
       "meta": "واتساب للأعمال (Meta)",
       "tiktok": "TikTok",
       "paymob": "Paymob",
+      "moyasar": "ميسّر (Moyasar)",
       "zatca": "هيئة الزكاة والضريبة والجمارك",
       "twilio": "Twilio"
     },
@@ -21,7 +22,8 @@
       },
       "payments": {
         "gateway": {
-          "paymob": "بوابة الدفع"
+          "paymob": "بوابة الدفع",
+          "moyasar": "بوابة الدفع"
         }
       },
       "twilio": {

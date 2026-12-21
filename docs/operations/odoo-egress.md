@@ -37,6 +37,7 @@ page describes the route and how to add a host. It states what the files do; it 
 | `mms.twiliocdn.com` | `liwan_inbox/adapters/twilio.py` for redirected incoming media. The download sends Twilio credentials only to `api.twilio.com`. |
 | `content.twilio.com` | `odoo-addons/liwan_integrations_sa/providers/twilio/messaging.py:12` (`CONTENT_API`, the message templates a send names) |
 | `ksa.paymob.com`, `uae.paymob.com`, `accept.paymob.com`, `oman.paymob.com` | stock `payment_paymob/const.py` `API_MAPPING`, one per account country that `liwan_payments` offers (default `SA`) |
+| `api.moyasar.com` | `odoo-addons/liwan_payments/models/payment_provider_moyasar.py` (`MOYASAR_API`, invoices and payments of the tenant's own Moyasar account) |
 | `gw-fatoora.zatca.gov.sa` | stock `l10n_sa_edi/models/account_journal.py` (`sandbox`, `preprod` simulation and `prod` Fatoora phase 2 gateway, called via `liwan_finance`) |
 | `ctrl.email.me-jeddah-1.oci.oraclecloud.com` | `liwan_notify` tenant mail domain verification (OCI Email control API: create the email domain, DKIM and return path, read their status) |
 | `logging.me-jeddah-1.oci.oraclecloud.com` | `liwan_notify` tenant mail domain verification (create the per-domain email log, read delivery status with SearchLogs) |

@@ -132585,7 +132585,8 @@
       "PaymentProviderCodeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
-          "paymob"
+          "paymob",
+          "moyasar"
         ],
         "type": "string"
       },
@@ -132637,7 +132638,8 @@
                 },
                 "code": {
                   "enum": [
-                    "paymob"
+                    "paymob",
+                    "moyasar"
                   ],
                   "type": "string"
                 },
@@ -132742,7 +132744,8 @@
           },
           "code": {
             "enum": [
-              "paymob"
+              "paymob",
+              "moyasar"
             ],
             "type": "string"
           },
@@ -132845,7 +132848,8 @@
               },
               "code": {
                 "enum": [
-                  "paymob"
+                  "paymob",
+                  "moyasar"
                 ],
                 "type": "string"
               },
@@ -225209,6 +225213,60 @@
           "handler": "supervision",
           "readonly": true,
           "route_type": "json2"
+        }
+      }
+    },
+    "/payment/moyasar/return": {
+      "get": {
+        "operationId": "liwan_payments.MoyasarController.moyasar_return_from_checkout.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "Settle the payer's checkout from the invoice as Moyasar reports it; the query only names what to fetch.",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": false,
+          "auth": "public",
+          "contract_namespace": null,
+          "controller": "MoyasarController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "moyasar_return_from_checkout",
+          "readonly": null,
+          "route_type": "http"
+        }
+      }
+    },
+    "/payment/moyasar/webhook": {
+      "post": {
+        "operationId": "liwan_payments.MoyasarController.moyasar_webhook.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "Settle the checkout the notification names, from the invoice as Moyasar reports it.",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": false,
+          "auth": "public",
+          "contract_namespace": null,
+          "controller": "MoyasarController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "moyasar_webhook",
+          "readonly": null,
+          "route_type": "http"
         }
       }
     }

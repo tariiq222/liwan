@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const PaymentProviderCodeSchema = z.enum(['paymob'])
+export const PaymentProviderCodeSchema = z.enum(['paymob', 'moyasar'])
 export const PaymentProviderStateSchema = z.enum(['disabled', 'test', 'enabled'])
 
 /** One credential field of the tenant's gateway account. Only its presence travels; the value never does. */

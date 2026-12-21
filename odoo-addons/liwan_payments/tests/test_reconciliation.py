@@ -83,7 +83,7 @@ class TestPaymobReconciliation(LiwanOrderCase):
         }
 
     def reconcile(self):
-        self.env['payment.transaction']._liwan_cron_reconcile_paymob()
+        self.env['payment.transaction']._liwan_cron_reconcile_checkouts()
         self.env.invalidate_all()
 
     def assert_safe_warning(self, logs, tx):
@@ -146,6 +146,12 @@ class TestPaymobReconciliation(LiwanOrderCase):
         tx.provider_id.write({'state': 'disabled', 'is_published': False})
         self.env.invalidate_all()
         self.assertFalse(cron.active)
+
+        def failing(transactions):
+            message = 'post-processing failed'
+            raise RuntimeError(message)
+        # A switched-off gateway keeps its journal, so the recording itself is made to fail here.
+        self.patch(type(self.env['payment.transaction']), '_post_process', failing)
         self.answer = self.paymob_answer(tx)
         self.reconcile()
         self.assertEqual((tx.state, tx.is_post_processed), ('done', False))
@@ -199,7 +205,13 @@ class TestPaymobReconciliation(LiwanOrderCase):
         self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', tx.id)]), 1)
 
     def test_overdue_pending_warns_and_later_capture_settles(self):
-        young = self.checkout(aged=RECONCILE_AFTER - timedelta(minutes=1))
+        young = self.checkout(aged=timedelta())
+        # ``create_date`` is the test transaction's start, which a slow run leaves minutes behind the cron's clock:
+        # place the young checkout on the wall clock so it stays under RECONCILE_AFTER.
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE payment_transaction SET create_date = %s WHERE id = %s',
+                            [fields.Datetime.now() - RECONCILE_AFTER + timedelta(minutes=1), young.id])
+        self.env.invalidate_all()
         tx = self.checkout(aged=SETTLE_WINDOW + timedelta(minutes=1))
         tx._set_pending()
         self.answer = self.paymob_answer(tx, success=False)
@@ -362,7 +374,7 @@ class TestPaymobReconciliation(LiwanOrderCase):
         self.answer = self.paymob_answer(tx)
         self.reconcile()
         self.assertEqual(self.queries, [])
-        tx._liwan_reconcile_paymob()
+        tx._liwan_reconcile_checkout()
         self.assertEqual(tx.state, 'done')
 
     def test_an_answer_for_another_order_is_not_processed(self):
@@ -541,7 +553,7 @@ class TestPaymobCommittedCursors(TransactionCase):
                 webhook_tx = webhook_env['payment.transaction'].browse(checkout.tx_id)
                 inquiry_tx = inquiry_env['payment.transaction'].browse(checkout.tx_id)
                 self.assertEqual((webhook_tx.state, inquiry_tx.state), ('draft', 'draft'))
-                self.assertIsNone(inquiry_tx._liwan_apply_paymob_inquiry(inquiry_tx._liwan_paymob_identity(), answer))
+                self.assertIsNone(inquiry_tx._liwan_apply_inquiry(inquiry_tx._liwan_checkout_identity(), answer))
                 self.assertEqual((inquiry_tx.state, inquiry_tx.is_post_processed), ('done', True))
                 inquiry_cursor.commit()
 
@@ -590,7 +602,7 @@ class TestPaymobCommittedCursors(TransactionCase):
             with patch.object(provider_type, '_send_api_request', send_api_request):
                 with self.registry.cursor() as cursor:
                     env = api.Environment(cursor, SUPERUSER_ID, checkout.context)
-                    env['payment.transaction']._liwan_cron_reconcile_paymob()
+                    env['payment.transaction']._liwan_cron_reconcile_checkouts()
                     cursor.commit()
             with self.registry.cursor() as cursor:
                 env = api.Environment(cursor, SUPERUSER_ID, checkout.context)

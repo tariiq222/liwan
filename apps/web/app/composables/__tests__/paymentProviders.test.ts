@@ -13,7 +13,7 @@ import {
   replaceProvider,
 } from '../paymentProviders'
 
-const FIELDS = ['paymob_public_key', 'paymob_secret_key', 'paymob_hmac_key', 'paymob_api_key']
+const FIELDS = ['paymob_public_key', 'paymob_secret_key', 'paymob_hmac_key', 'paymob_api_key', 'moyasar_secret_key', 'moyasar_webhook_secret']
 
 function provider(id: number, state: PaymentProvider['state'] = 'disabled'): PaymentProvider {
   return PaymentProviderSchema.parse({
@@ -54,7 +54,7 @@ describe('credentialsPatch', () => {
 })
 
 describe('credentialLabelKey', () => {
-  it('names the four Paymob keys and leaves a field a newer server adds to its own name', () => {
+  it('names the Paymob and Moyasar keys and leaves a field a newer server adds to its own name', () => {
     for (const field of FIELDS) expect(credentialLabelKey(field)).toBe(`payments.credentials.${field}`)
     expect(credentialLabelKey('stripe_key')).toBeUndefined()
     expect(credentialLabelKey('constructor')).toBeUndefined()
