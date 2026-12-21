@@ -1,268 +1,441 @@
-# 24-Hour Disposable Demo System — Design Specification
+# 24-hour disposable demo: design
 
-> **Status — 2026-12-21:**
-> - **Approved requirements:** Owner decisions recorded on 2026-12-21 (§1) and cross-layer contracts locked in §2.
-> - **Implementation state:** Phase 1 foundation (`deploy-demo-foundation`, branched from `origin/main` at `66fab0085`) is in progress for this spec, the golden demo template builder, the Saudi Arabic demo seeder, `demo_effect`, and host-init / systemd `demo-registry` plumbing. Phases 2–4 are approved design targets queued behind active prerequisite branches (§3).
-> - **Verification & release boundary:** No end-to-end live-stack demo acceptance has been recorded yet. Neither this specification nor local checks authorize a release tag, staging/production deployment, or enabling `LIWAN_DEMO_ENABLED=true` on a live host (see [Integration rules](../../agents/integration-rules.md)).
-> - **Supersedes:** [AC-09 public signup](2026-11-09-ac09-public-signup-design.md) for the SaaS public visitor entry path (`/register` is removed by `cp-remove-self-signup` and replaced by `/demo`).
-> - **Direction update — 2026-12-21:** the lead destination (control-plane `/leads`) and the vendor-admin `/demos` screens named in this specification are superseded by the owner's 2026-12-21 direction, which demolishes `apps/vendor-admin` and sends the demo lead to Liwan's own CRM; the remaining rows of the decision table await re-confirmation in the demo design pass; phase 1 (golden template builder, Saudi seeder, `demo_effect`) is unaffected.
+> **Status, 2026-12-21:**
+> - **Approved requirement:** the owner decisions of 2026-12-19 and 2026-12-21 in section 1. The owner approved every parameter of section 1 on 2026-12-21, and no parameter stays open. The table D1 to D8 of the earlier draft of this document was not confirmed as a whole. Each row was confirmed, changed or dropped on its own on 2026-12-21: D1 changed (the lead goes to Liwan's CRM), D2 changed (business email, the human check and one emailed code replace the SMS code), D3 confirmed, D4 changed (re-entry is by email with a fresh code, and a full pool keeps the lead), D5 changed (cooldown by email, and the operator commands move to the control-plane CLI), D6 confirmed, D7 changed (the lead carries a quote tag and a note, and no owner email is sent), D8 confirmed except its vendor-admin items, which are dropped.
+> - **Implementation state:** phase 1 is on `main`: PR #1211 (merge commit `9a1b89c11`) carries the golden template builder, the sample-data seeder, `demo_effect` and the host-init plumbing, together with the earlier draft of this document. This document rewrites that draft in place. Nothing else of the demo exists in the code.
+> - **Verification and release boundary:** no live-stack demo acceptance is recorded. Neither this document nor green checks allow a release tag, a staging or production deployment, or `LIWAN_DEMO_ENABLED=true` on a live host ([integration rules](../../agents/integration-rules.md)). `LIWAN_DEMO_ENABLED` is not turned on anywhere before the template build lock of section 9 is released.
+> - **Supersedes:** [AC-09 public signup](2026-11-09-ac09-public-signup-design.md) for the public visitor entry. `/register` is already absent on `main`.
+> - **Order with the plan:** the parts DG1 to DG4c and their rows are in [the runs-on-itself plan](../plans/2026-12-21-liwan-runs-on-itself.md), sections 5 and 6. The contracts of the CRM intake and the integration keys are in [the integration contract](2026-12-21-integration-keys-and-events-contract.md) (part 0.1, merged in PR #1221).
 
 ---
 
-## 1. Owner Decisions (2026-12-21)
+## 1. Owner decisions
 
-| # | Area | Approved Decision |
+All rows are owner decisions. The numbers are operator config under the key named in the row, so changing one changes no other section.
+
+| # | Decision | Source |
 | --- | --- | --- |
-| D1 | Public visitor funnel | Single public visitor path: `/demo` (24-hour disposable demo workspace) leading to a Quote Request (`source = 'demo_quote'`) in `apps/vendor-admin` `/leads`. Legacy 14-day public self-signup (`/register`) is completely removed; paying tenants are created manually in `apps/vendor-admin`. |
-| D2 | Visitor verification | Collect Name, Company, Email (**any valid email** — no free-mail block), and Saudi mobile (`+9665xxxxxxxx`), protected by Cloudflare Turnstile (fail-closed) + Authentica SMS OTP + PostgreSQL HMAC delivery budget. |
-| D3 | Database topology & concurrency | One sealed golden demo template DB (`liwan_demo_template_<image_key>_<modules_key>`) per release image + up to **10 concurrent** ephemeral demo DBs (`liwan_demo_<12hex>` served on `demo-<12hex>.<domain>`, configurable via `LIWAN_DEMO_MAX_CONCURRENT = 10`), auto-dropped at 24h. |
-| D4 | Same-mobile re-entry & capacity full | Returning with the same verified Saudi mobile within an active 24h demo mints a fresh 5-minute one-time handoff link into the **same** workspace without consuming a new slot. When all 10 slots are occupied, the verified visitor is still captured as a lead in `public_contact_requests` (`source = 'demo'`) with an owner email notice and shown a friendly busy screen with a direct quote CTA (no cooldown consumed). |
-| D5 | Repeat cooldown & vendor override | 30-day cooldown per normalized mobile or email (`demo_claims`). Operators in `apps/vendor-admin` `/demos` can extend an active/expired demo or drop a demo immediately with an optional `clear_cooldown` override. |
-| D6 | Demo workspace scope | All shipped core and business applications open with pre-seeded Saudi Arabic data (`شركة الروابي للحلول التقنية` + `فرع جدة`), **zero outward communications** across all 6 external channels, and **capped platform AI** (`5` assistant + `5` assist messages, `50,000` cost units / $0.50 hard ceiling, `5` tool calls/run, `1024` output tokens/run, `ai.knowledge = false`, zero BYOK or external sends). |
-| D7 | Lead capture & urgent quotes | Every demo start creates a linked lead (`source = 'demo'`) + owner email notice. Submitting a quote from the in-demo countdown banner (`/demo/quote`) or `/demo-expired` creates or upgrades the lead to `source = 'demo_quote'` + urgent owner email notice. |
-| D8 | Governance & architecture invariants | `commercial_mode` remains strictly `'saas'` / `'non_saas'` (R6); **zero** new `sudo()` sites (R7); **zero** additions to `tools/arch_layers.json` (`commercial.allowed`) or `tools/arch_baseline.json` (R1–R10, UI1, VA1); **zero** `<UModal>` business overlays ([DESIGN.md](../../../DESIGN.md) §5, `tools/ui_policy.py`); demo DBs are never backed up, upgraded, or included in paid-tenant health alerts. |
+| D1 | The public funnel is the site's demo page. Every demo request is a lead in Liwan's CRM. A quote request from the demo or from the site's expired page updates the same lead | Owner, 2026-12-21 |
+| D2 | The visitor gives name, company, business email and mobile. The CRM intake refuses free-mail domains. The visitor passes the human check and confirms one emailed code. The mobile number is required and unverified, kept on the lead for sales, and used for no identity, re-entry or cooldown | Owner, 2026-12-21 |
+| D3 | Registration data is kept and demo data is wiped at 24 hours. There are no public prices. The owner activates a customer after a demo | Owner, 2026-12-19 |
+| D4 | The engine is in the control plane. Nothing goes into `apps/vendor-admin`, and the control plane gets no leads or demos screen. The Liwan instance never calls the control plane | Owner, 2026-12-21 |
+| D5 | The demo is separate from the founding period and from a single-application trial | Owner, 2026-12-21 |
+| D6 | At most 10 live demos at once (`LIWAN_DEMO_MAX_CONCURRENT`, 10). When the pool is full, the visitor is a lead and sees a busy screen with a quote button | Owner, 2026-12-21 |
+| D7 | Cooldown of 30 days per email (`LIWAN_DEMO_COOLDOWN_DAYS`, 30). The same email during a live demo re-enters the same workspace with a fresh emailed code and takes no new slot | Owner, 2026-12-21 |
+| D8 | The operator extends or drops a demo with `control-admin` commands now. The platform center adds the same action at milestone M5 through the C5 read models | Owner, 2026-12-21 |
+| D9 | The visitor types the code on the site, is redirected with a 5-minute one-time link to `/demo/enter`, and gets a 24-hour session. Nothing is sent from inside a demo | Owner, 2026-12-21 |
+| D10 | Automatic deletion at 24 hours is an exemption written into the hosting contract (lifecycle item 5) and the status log, which landed in PR #1220. Demo databases are never backed up | Owner, 2026-12-21 |
+| D11 | The in-demo banner is fixed: time left, sample data that will be deleted, do not type real data | Owner, 2026-12-21 |
+| D12 | A demo never becomes a customer workspace. No code path converts it | Owner, 2026-12-21 |
+| D13 | Demos run on the shared Odoo service, in databases `liwan_demo_<12hex>`. The choice is revisited when customers share that pool under load | Owner, 2026-12-21 |
+| D14 | AI in a demo is capped: 5 assistant and 5 assist messages and 50,000 cost units | Owner, 2026-12-21 |
+| D15 | All applications are open with seeded data. Outward channels are fenced. The quote button appears in the demo and on the site's expired page, and updates the same lead | Owner, 2026-12-21 |
+| D16 | The lead is created at form submit, after the human check and before the code is confirmed. If the CRM cannot be reached, no code is sent and the request is kept to become a lead by retry | Owner, 2026-12-21 |
+| D17 | Governance: `commercial_mode` stays `saas \| non_saas`. No new `sudo()`. No change to `tools/arch_layers.json` or `tools/arch_baseline.json`. No business overlay. Demo databases are never backed up, upgraded or counted in tenant health | Owner, 2026-12-21 |
 
----
+## 2. Flow and the owner of the entry
 
-## 2. Architecture & Locked Cross-Layer Contracts
-
-### 2.1 High-Level Flow & 12-Hex Identifier Binding
+### 2.1 The flow
 
 ```mermaid
 flowchart LR
-  V["Visitor on /demo (Prospect Host)"] -->|"Turnstile + Authentica OTP"| CP["Control Plane (control-api + worker)"]
-  CP -->|"demo_effect: clone / rotate / extend / drop"| EG["Effect Gate (liwan-effect.socket)"]
-  EG -->|"FILE_COPY from liwan_demo_template_*"| PG["PostgreSQL + Filestore (liwan_demo_12hex)"]
-  CP -->|"Atomic publish (snapshotRevision)"| REG["demo-registry/registry.json"]
-  REG -->|"Read-only bind mount"| EDGE["Edge Guard + Web BFF + AI Service"]
-  V -->|"5-min one-time #token -> /demo/enter"| EDGE
-  EDGE -->|"2-hop auth + 24h __Host-session_id"| ODOO["Shared Odoo (is_demo=True, zero outward)"]
-  V -->|"Quote CTA (/demo/quote or /demo-expired)"| CP
-  CP -->|"Leads + /demos management"| VA["Vendor Admin"]
+  V["Visitor on the site /demo"] -->|"form + Turnstile token, CORS POST"| BFF["apps/web relay on the prospect host"]
+  BFF -->|"service signature + visitor address"| CP["Control plane src/demo"]
+  CP -->|"integration key: create or match the lead"| CRM["liwan_crm intake in Liwan's workspace"]
+  CP -->|"mail-adapter: 6-digit code"| M["Visitor mailbox"]
+  V -->|"types the code on the site"| BFF
+  CP -->|"demo_effect clone / rotate / extend / drop"| EG["Effect gate"]
+  EG --> PG["liwan_demo_12hex database and filestore"]
+  CP -->|"atomic publish"| REG["demo-registry/registry.json"]
+  REG --> EDGE["Edge guard, web, AI service"]
+  V -->|"5-minute link /demo/enter#token"| EDGE
+  EDGE --> ODOO["Shared Odoo, is_demo, nothing outward"]
+  CP -->|"integration key: PUT lead reference"| CRM
 ```
 
-Every active disposable workspace binds one random lowercase 12-hex identifier (`[a-f0-9]{12}`) across all layers:
+Steps:
 
-| Artifact | Canonical Format | Validation Regex |
+1. The site's `/demo` page collects name, company, business email, mobile, the Turnstile token and the language, and posts them cross-origin to `https://<prospect host>/api/commercial/demo/start`. The page URL, with its UTM query string, travels as `page_url`.
+2. The relay checks `Origin` against `NUXT_MARKETING_SITE_ORIGINS` (the list the contact relay uses, `apps/web/server/utils/customer-commercial.ts:307-314`), strips cookies, signs the body and the visitor address, and forwards to `POST /v1/customer/demo/start`.
+3. The control plane runs `start`, cheapest check first: signature and nonce, per-address budget, shape (including the mobile format), Turnstile (fails closed), mail budget reservation, the CRM intake call, then the code mail. A 422 on the field `email` from the intake (the control plane has already checked the shape) shows the visitor `business_email_required`. A bad mobile shape shows `invalid_mobile` before any call. On success the lead id is stored on the request row and a reference `{state: pending}` is queued. The answer is `{challenge_id, resend_after_seconds}` and is the same whether or not the email is in cooldown.
+4. `resend` checks the budget, sends, then rotates the stored digest. A failed send keeps the old code valid.
+5. `verify {challenge_id, code}`: a wrong code commits the attempt count and answers 422 `invalid_code`. A right code takes the allocation lock and resolves in this order:
+   1. A live session for this email (provisioning or active, not expired): a `reenter` handoff, no new slot, outcome `preparing`.
+   2. A live cooldown claim for this email: outcome `cooldown`. The lead changes only by the note the intake call already added.
+   3. Live sessions at the limit: outcome `busy`, reference `{state: refused, detail: capacity}`, no claim.
+   4. Otherwise: a new session `demo_<12hex>`, an `initial` handoff, a 30-day claim, and outcome `preparing` with `{session_id, status_secret}`.
+6. The worker runs `demo_effect clone` with `database`, `host`, `expires_at` (allocation time plus 24 hours), `login` (the visitor's email), `admin_name` and `company_name`. On success it seals the credentials in the handoff, publishes the demo registry, sets `registry_published`, marks the session `active` and queues the reference `{state: active, expires_at}`. On failure it marks the session `failed`, revokes the claim and queues `{state: failed}`. For a `reenter` handoff it runs `rotate_credentials`.
+7. The site polls `status {session_id, status_secret}` and gets `preparing`, `ready {enter_url}`, `failed` or `expired`. The secret lives in `sessionStorage`, so the prospect host stays cookie-free.
+8. The browser opens `https://demo-<12hex>.<domain>/demo/enter#token=<raw>`. The page removes the hash and posts the token to `/api/commercial/demo/enter`. The relay calls `POST /v1/customer/demo/redeem`, which returns the credentials once and wipes both sealed boxes in the same transaction. The relay signs in with the two hops the login route uses (`apps/web/server/api/auth/login.post.ts:78` and `apps/web/server/api/auth/device.post.ts:7`) and sets the 24-hour session cookie and the device cookie.
+9. Inside the demo the banner shows. "Request a quote" opens `/demo/quote`. The relay proves `me.platform.is_demo`, and the control plane calls the quote intake (the same lead, by email match) and queues the reference detail `quote_requested`.
+10. At `expires_at` Odoo locks the workspace (`demo_expired`). The 60-second job marks the session `dropping`, unpublishes the host, runs `demo_effect drop`, marks it `dropped`, queues `{state: ended}` and clears the visitor's fields on the request row.
+11. A later visit to the dead host gets a redirect to the site's `/demo-expired`, which carries the site's normal quote form. That form posts to the CRM intake like the contact form (decision G of the integration contract), and the email match lands on the same lead.
+
+### 2.2 Who owns the entry
+
+The control plane owns the public demo endpoints. After the human check it creates or matches the lead through the CRM intake with an integration key, and it reports the demo on the lead with a second scope.
+
+- The visitor waits on a synchronous answer four times: code sent, code accepted, busy or cooldown, ready. The code check, the mail budget, the concurrency lock and the status secret need one transactional owner.
+- A lead exists after every outcome, because the intake call is the first effect of `start`.
+- `liwan_crm` gains only general features: a lead reference that an external system attaches, and the rule that a lead keeps the intakes that created or matched it. No CRM code names the demo.
+- The Liwan instance calls nothing. The control plane calls Liwan with a key, which the owner allowed (decision F of the integration contract).
+- The demo needs no event. The merged catalogue lists `crm.lead.created` and its fixture `packages/contracts/fixtures/events/crm.lead.created.json` is on `main`. The demo does not consume that event and no part emits it. Part DG3 removes it (section 15).
+- The event receiver core C0 has no demo handler. Only the demo handler that an earlier plan draft gave C0 was dropped. The receiver core never depended on the demo.
+- P1b has no demo dependency. Its delivery job checks `_liwan_may_act_outward()` like every outward cron, which also fences it in a demo.
+
+If the CRM cannot be reached, `start` fails closed: no code is sent, the visitor sees "try again shortly", the request row is kept, and an outbox job retries the intake for 24 hours so the request still becomes a lead. At launch the Liwan workspace and the demos share one Odoo service (D13), so a CRM outage is a demo outage anyway. After `start`, nothing waits on the CRM: reference writes are queued and retried, and the last write wins by `reported_at`.
+
+## 3. What the demo uses from the CRM contract
+
+The contract is the merged integration contract (`2026-12-21-integration-keys-and-events-contract.md`, sections 8, 9 and 12). The demo adds only what is listed under "Additions" here, and part P5 and part DG3 implement them.
+
+### 3.1 Calls the control plane makes
+
+| Call | Shape |
+| --- | --- |
+| Create or match a lead | `POST /api/v1/integration/crm/leads` with `Authorization: Bearer <secret key>` and scope `crm.leads.create`. Body `{name, email, phone, company, message?, page_url}`. Answer `202 {status: "received", lead_id}` |
+| Refusals the control plane maps | 422 `invalid` on field `email` after its own shape check is `business_email_required`. 422 on field `phone` is `invalid_mobile`. 429 `rate_limited` and any 5xx show "try again shortly" and queue the retry. The uniform 404 (a wrong key, a disabled intake or feature) also fails closed and raises an operator alert |
+| Write the demo state | `PUT /api/v1/integration/crm/leads/{lead_id}/reference` with scope `crm.leads.reference.write`. Body `{kind, id, title, state, detail?, url?, expires_at?, reported_at}`. Answer `200 {applied: boolean}`. A `reported_at` older than or equal to the stored one gives `{applied: false}`, and one more than 300 seconds ahead gives 422 `invalid` on `reported_at`, as in the subscription write-back |
+
+The reference shape for kind `demo`:
+
+| Key | Value |
+| --- | --- |
+| `kind` | `demo` |
+| `id` | the demo request's UUID, the same for every write of that request |
+| `title` | «تجربة النظام» |
+| `state` | `pending` (waiting for the code, or preparing), `active`, `ended`, `failed` or `refused` (capacity) |
+| `detail` | a short code: `capacity`, `quote_requested`, or empty |
+| `url` | empty: a seller has no entry to a demo |
+| `expires_at` | the demo's end, set while `active` |
+| `reported_at` | the control plane's clock at the write |
+
+A lead holds one reference per kind. A later demo of the same lead replaces the earlier one by the last-write rule.
+
+### 3.2 Configuration in Liwan's workspace
+
+Two intake records and two secret keys, all configuration and no code:
+
+| Intake | Mode and rules | Key |
+| --- | --- | --- |
+| Site demo | `mode: server`, source «تجربة الموقع», `business_email_only: true`, `human_check: off`, dedup `email_or_phone` | Holds `crm.leads.create` and `crm.leads.reference.write`, bound to this intake |
+| Demo quote request | `mode: server`, the same source, tag «طلب عرض سعر», `business_email_only: true`, dedup `email_or_phone` | Holds `crm.leads.create`, bound to this intake |
+
+The site's own quote form (the expired page and the normal quote form) posts browser-direct to the site's web-form intake with a publishable key (decision G). That intake carries the same tag.
+
+### 3.3 Additions to P5 and DG3
+
+- A lead keeps every intake that created or matched it. A key bound to an intake writes a reference only on a lead that intake created or matched. Any other lead gives the uniform 404. Without this rule a visitor already known from the contact form could not get a demo state on the lead.
+- On a dedup match the intake's tags are added to the lead, and no other field is overwritten. The quote intake relies on this to mark the lead.
+- The reference write, its table and its card are part DG3. Part P5 owns the intake and the stored intakes of a lead.
+
+## 4. Placement of pages and relay
+
+| Piece | Home | Why |
+| --- | --- | --- |
+| `/demo`: form, code entry, waiting, busy, cooldown, failed, each with the quote button (WS1) | The website repository, outside this repository | The site owns its design and its Turnstile site key |
+| `/demo-expired` with the quote form (WS1) | The website repository | It is the site's ordinary quote form, with no product code |
+| Relay `POST /api/commercial/demo/{start,resend,verify,status}` with the CORS preflight | `apps/web/server/api/commercial/demo/**`, served on the prospect host | Inside `commercial.allowed` (`apps/web/server/api/commercial/`). The control plane is never public |
+| `POST /api/commercial/demo/enter` and `POST /api/commercial/demo/quote` | The same directory, served on demo hosts only | They need the tenant session hop |
+| `/demo/enter` and `/demo/quote` | `apps/web/app/pages/demo/` | They run on the demo host, import no commercial contract and call the relay with plain `$fetch` |
+| The shared relay helpers (signing, origin check) | New functions in `apps/web/server/utils/customer-commercial.ts` | It is the only allowed helper file. A new helper file would grow `commercial.allowed` and need the owner's `Architecture-approved-by:` trailer |
+
+`tools/arch_layers.json` does not change. `web_apps` lists application folders for R3, and `pages/demo/` is a platform folder like `pages/account`. `layers_weakened` (`tools/arch_policy.py:788`) flags only a grown `allowed` list, a changed page gate or a moved application folder, and the page loop is at `tools/arch_policy.py:953`. The demo pages return 404 outside a demo host through a page middleware that reads `me.platform.is_demo`, which also hides them in `non_saas` (R8).
+
+The demo request schemas live in `packages/commercial-contracts/src/demo.ts` (new), outside `src/commercial/**`, so the cleanup of part D5 does not touch them.
+
+## 5. Identifier binding
+
+One random lowercase 12-hex id binds every layer.
+
+| Artifact | Format | Regex |
 | --- | --- | --- |
 | Slug | `demo-<12hex>` | `^demo-[a-f0-9]{12}$` |
-| Public host | `demo-<12hex>.<domainSuffix>` | `^demo-[a-f0-9]{12}\.[a-z0-9-]+(?:\.[a-z0-9-]+)+$` |
-| Tenant ID | `demo_<12hex>` | `^demo_[a-f0-9]{12}$` |
-| Database & filestore | `liwan_demo_<12hex>` | `^liwan_demo_[a-f0-9]{12}$` |
-| Golden template DB | `liwan_demo_template_<img16>_<mod16>` | `^liwan_demo_template_([0-9a-f]{16})_[0-9a-f]{16}(?:_build)?$` (53 chars; `_build` = 59 ≤ 63) |
+| Host | `demo-<12hex>.<domain suffix>` | `^demo-[a-f0-9]{12}\.[a-z0-9-]+(?:\.[a-z0-9-]+)+$` |
+| Tenant id | `demo_<12hex>` | `^demo_[a-f0-9]{12}$` |
+| Database and filestore | `liwan_demo_<12hex>` | `^liwan_demo_[a-f0-9]{12}$` |
+| Golden template | `liwan_demo_template_<img16>_<mod16>` | `^liwan_demo_template_([0-9a-f]{16})_[0-9a-f]{16}(?:_build)?$` (53 characters, 59 with `_build`) |
 
-`'demo-'` is added to `RESERVED_PREFIXES` in `packages/commercial-contracts/src/workspace-slug.ts` so no paying tenant can claim a `demo-*` hostname.
+`'demo-'` joins `RESERVED_PREFIXES` in `packages/commercial-contracts/src/workspace-slug.ts:10`, so no paying tenant can claim a `demo-*` host.
 
----
+## 6. Odoo demo mode and outward fences (DG2a, DG2b)
 
-### 2.2 Odoo Foundation, Outward Fences & Shared Contracts
+### 6.1 `liwan_platform` (DG2a)
 
-#### `liwan_platform` (`19.0.1.18.0`, layered on `platform-drop-post-trial` `19.0.1.17.0`)
-- **Schema & constraints** (`odoo-addons/liwan_platform/models/tenant_profile.py`, with `migrations/19.0.1.18.0/README.md` per [Migrations](../../migrations.md) §3):
-  - `is_demo = fields.Boolean(default=False, required=True, copy=False)`
-  - `demo_expires_at = fields.Datetime(copy=False)` (naive UTC matching `fields.Datetime.now()`; `NULL` in the sealed golden template, stamped to `now + 24h` on clone).
-  - SQL constraints:
-    - `_demo_expires_requires_demo`: `CHECK (is_demo OR demo_expires_at IS NULL)`
-    - `_demo_requires_saas`: `CHECK (NOT is_demo OR commercial_mode = 'saas')`
-  - Both fields are added to `POLICY_FIELDS` in `entitlement_service.py` so `LiwanTenantProfile.write()` rejects any write outside `OPERATOR_CONTEXT` (`'liwan_platform.operator_policy'`).
-- **Hard 24h lockout** (`entitlement_service.py`, `ir_http.py`, `ir_binary.py`, `ir_websocket.py`, `read_only_guard.py`):
-  - `LOCKED_STATES = frozenset({'suspended', 'demo_expired'})` and `class LiwanDemoExpired(AccessDenied)`.
-  - `_liwan_effective_state()` returns `'demo_expired'` whenever `profile.is_demo and profile.demo_expires_at and profile.demo_expires_at <= fields.Datetime.now()` (precedence: `suspended` → `demo_expired` → `payment_suspended` → `expired` → `active`). In the sealed template (`demo_expires_at = False`), effective state stays `'active'` so seeding works while outward comms are already blocked.
-  - `_liwan_assert_login_allowed(user)` raises `LiwanDemoExpired` (after password verification, matching `LiwanTenantSuspended`).
-  - `_liwan_session_forbidden`, `_liwan_guard_api`, `_liwan_assert_lifecycle`, `ir_http`, `ir_websocket`, `read_only_guard`, and `ir_binary` (including signed `access_token` attachment downloads) enforce `LOCKED_STATES` and emit `403 { code: 'demo_expired' }` on API/session/login paths (logging out the expired session).
-- **Two-predicate outward model (zero new `sudo()`, R7-clean)**:
-  - `_liwan_external_comms_allowed(profile=None) -> bool`: returns `False` **only** when `profile.is_demo` is `True` (reuses `_liwan_profile()`'s existing documented `sudo()`, with `try/except UserError` when `not self.env.registry.ready`). Paid tenants in `payment_suspended` or `expired` states keep `_liwan_external_comms_allowed() == True` so login codes and password resets continue to work.
-  - `_liwan_may_act_outward() -> bool`: `self._liwan_external_comms_allowed() and self._liwan_effective_state() == 'active'`. Automatically fences all background/business outward callers in demo DBs as well as non-active paid tenants.
-- **R1/R4 layering (`liwan_core` untouched)**:
-  - `liwan_platform` inherits `liwan.outbound.mail` and `ir.mail_server` (`models/outbound_mail.py`), `liwan.sms.gateway` (`models/sms_gateway.py`), and `liwan.access.service` (`models/access_service.py`, overriding `_liwan_mobile_required` to return `False` when `profile.is_demo` so visitor-created demo users are not trapped by the SMS mobile gate).
+The version is the next free one after `19.0.1.16.0` at implementation time (expected `19.0.1.17.0`), with `migrations/<version>/`. The part does not stack on the archived `platform-drop-post-trial`, and the `post_trial_*` fields stay untouched until X1.
 
-#### Zero-Outward Fence Matrix (All 6 External Channels + AI & Cron)
+Schema on `liwan.tenant.profile` (`models/tenant_profile.py`):
 
-Every external channel is guarded at both the API/controller surface (`403 { code: 'demo_external_disabled' }` or graceful skip) and the low-level transport layer:
+- `is_demo`: Boolean, required, default False, `copy=False`.
+- `demo_expires_at`: Datetime, naive UTC like `fields.Datetime.now()`, empty in the sealed template.
+- SQL constraints: `CHECK (is_demo OR demo_expires_at IS NULL)` and `CHECK (NOT is_demo OR commercial_mode = 'saas')`.
+- Both names join `POLICY_FIELDS` (`models/entitlement_service.py:16`), so only `OPERATOR_CONTEXT` (`'liwan_platform.operator_policy'`) writes them.
 
-| Channel | Primary Transport Fence | Secondary / API / Cron Guard | Demo Behavior |
+State and lock:
+
+- A constant `LOCKED_STATES = frozenset({'suspended', 'demo_expired'})` replaces the literal `'suspended'` tests in `_liwan_assert_login_allowed` and `_liwan_session_forbidden` (`entitlement_service.py:114-131`) and the matching tests in `ir_http.py`, `ir_binary.py`, `ir_websocket.py` and `read_only_guard.py`.
+- `_liwan_effective_state()` (`entitlement_service.py:72`) returns, in order: `suspended`, `demo_expired` (when `is_demo` and `demo_expires_at <= now`), `payment_suspended`, `expired`, `active`. In the sealed template `demo_expires_at` is empty, so the state stays `active` and seeding works while outward channels are already blocked.
+- `class LiwanDemoExpired(AccessDenied)` is raised after the password check, as `LiwanTenantSuspended` is. A vendor-support user gets no bypass for `demo_expired`.
+- API, session, websocket and signed attachment paths (`ir_binary`, including `access_token` downloads) answer 403 `demo_expired`, and the expired session is logged out.
+
+Outward predicates (zero new `sudo()`):
+
+- `_liwan_external_comms_allowed(profile=None) -> bool` returns False only when `profile.is_demo`. It reuses `_liwan_profile()` (`entitlement_service.py:52`) and its documented `sudo()`, and it tolerates `not self.env.registry.ready`. Paid tenants in `payment_suspended` or `expired` keep it True, so their login codes and password resets still work.
+- `_liwan_may_act_outward()` exists today as "state is active" (`entitlement_service.py:86-93`). It becomes "external comms allowed and state is active". That one change fences every existing caller.
+- `liwan_platform` inherits `liwan.outbound.mail` and `ir.mail_server` (new `models/outbound_mail.py`) and `liwan.sms.gateway` (new `models/sms_gateway.py`) to stop transport in a demo before a socket opens. It overrides `_liwan_mobile_required` (defined in `liwan_core/models/access_service.py:763`) in `models/access_service.py` to return False in a demo. `liwan_core` is not touched (R1, R4).
+- The two `is_demo` conditionals of the seeder (`deploy/demo/seed_demo.py:643-645` and `:2040-2042`) and the phase 1 test that expects their absence (`deploy/test_demo_seed.py:169-179`) become unconditional in DG2a. The seeder tolerates a missing field today, but `demo_effect` clone and drop need it (`tools/shared_saas_lifecycle/demo_effect.py:65` for the drop check and `:291` for the clone write). No demo can be cloned or dropped before an image with DG2a is released.
+
+### 6.2 Fence matrix (DG2b)
+
+Each channel is guarded at the transport and at the API or cron surface. The API answer is `403 {code: 'demo_external_disabled'}`.
+
+| Channel | Transport fence | API or cron guard | Demo behavior |
 | --- | --- | --- | --- |
-| 1. Email (Account SMTP & Business / OCI Mail) | `liwan_platform/models/outbound_mail.py` blocks `ir.mail_server.send_email` **before** stock `_connect__()` opens a TCP socket; `_liwan_sender() -> None`; `_liwan_send_after_commit` no-op. | `liwan_notify/models/{mail_send,mail_mail,mail_domain,mail_domain_oci}.py`; `controllers/mail_domain.py` returns `403 demo_external_disabled`. | Zero SMTP sockets or OCI HTTP calls; business actions (`sales`, `helpdesk`, `meetings`, `hr`, `telephony`) skip mail cleanly; mail domain config/test returns `403`. |
-| 2. SMS & OTP (Authentica) | `liwan_platform/models/sms_gateway.py`: `_liwan_sms_available() -> False`; `_liwan_send` & `_liwan_send_authentica` raise `ValidationError('channel_unavailable')`. | `_liwan_mobile_required() -> False` in demo (`liwan_platform/models/access_service.py`). | Zero outbound SMS HTTP calls; internal demo users are never blocked by the mobile verification gate. |
-| 3. Social & Messaging (`liwan_integrations_sa`, `liwan_inbox`) | `liwan_integrations_sa/models/{connection,connection_oauth}.py` and `liwan_inbox/models/{channel,channel_tiktok}.py` refuse OAuth/probe/connect/bind. | `messaging`/`message`/`voice`, `message_outbox`/`channel_health`/`catalog_sync`/`tiktok_*` gated by `_liwan_may_act_outward()`; `adapters/media_download.py` guarded; write controllers return `403 demo_external_disabled`. | Zero Meta/WhatsApp/TikTok/Twilio HTTP or media fetches; `inbox.enabled` and `integrations.enabled` set `False` in demo policy. |
-| 4. Telephony PBX (`liwan_telephony`) | `models/agent_client.py`: `_liwan_config() -> (None, None)`, `_liwan_request()` raises `403 demo_external_disabled`, `_liwan_request_after_commit()` no-op. | `models/telephony_cron.py` guarded by `_liwan_may_act_outward()`. | Zero PBX HTTP calls or post-commit hooks; `telephony.enabled` set `False` in demo policy. |
-| 5. ZATCA Phase-2 / Fatoora (`liwan_finance`) | `models/zatca_runtime.py`: `AccountEdiFormat._is_compatible_with_journal` returns `False` and `_get_move_applicability` returns `None` for `sa_zatca` when demo; `ZatcaOtpWizard.validate` raises `UserError`. | `models/zatca_service.py` (`_liwan_request_environment`, `_liwan_onboard`, `_liwan_submit`) returns `403 demo_external_disabled`. | Saudi 15% VAT invoices & credit notes post cleanly with Phase-1 TLV QR codes and zero `account.edi.document` rows; onboarding/submission returns `403`. |
-| 6. Payment Gateways (`liwan_payments`) | `models/payment_provider.py`: `_send_api_request` (all providers) and `_liwan_payments_sync` raise `UserError` when demo. | `controllers/providers.py` checks `_liwan_external_comms_allowed()` upfront before `SYNC_FAILURES` catches `ValidationError`/`LiwanAccessRule` and returns `403 demo_external_disabled`; `payer_service.py` (`_liwan_options() -> []`, `_liwan_start()` → `403`); `payment_transaction.py` reconcile cron no-op. | Zero Paymob/gateway HTTP calls; `payments.enabled` set `False` in demo policy. |
-| Capped Platform AI (`liwan_ai`) | `models/knowledge_indexer.py` stays gated by `_liwan_may_act_outward()` + `ai.knowledge = False` + `knowledge_enabled = False`. | `models/ai_audit.py` switches from `_liwan_may_act_outward()` to `_liwan_effective_state() == 'active'`; `controllers/settings.py` refuses `provider_mode='tenant_key'`, `external_send='approve'`, `knowledge_enabled=True`, and `POST /api/v1/ai/config/authorize` with `403 demo_external_disabled`. | Platform AI assistant runs in active demos strictly within caps (`5+5` msgs, `50,000` cost units / $0.50, `5` tool calls, `1024` output tokens); zero indexing, BYOK, or external sends. |
-| Odoo Cron Worker (`liwan_shared_dbselect`) | `odoo-addons/liwan_shared_dbselect/__init__.py`: `list_cron_dbs()` skips every database with prefix `liwan_demo_` **before** calling `database_schema_problem()`. | `list_connectable_dbs()` continues serving `liwan_demo_<12hex>` over HTTP. | Cron workers never connect to demo DBs or emit schema-gate warnings for them. |
+| Mail (account SMTP and business OCI mail) | `liwan_platform/models/outbound_mail.py` blocks `ir.mail_server.send_email` before stock `_connect__()` opens a socket, `_liwan_sender()` returns None, and `_liwan_send_after_commit` does nothing | `liwan_notify/models/{mail_send,mail_mail,mail_domain,mail_domain_oci}.py` and `controllers/mail_domain.py` answer 403 | No SMTP socket or OCI call. Business actions skip mail cleanly |
+| SMS and sign-in codes | `liwan_platform/models/sms_gateway.py`: `_liwan_sms_available()` returns False, `_liwan_send` and `_liwan_send_authentica` raise `ValidationError('channel_unavailable')` | `_liwan_mobile_required()` returns False in a demo (`liwan_platform/models/access_service.py`) | No SMS call. No user is blocked by the mobile gate |
+| Social and messaging | `liwan_integrations_sa/models/{connection,connection_oauth}.py` and `liwan_inbox/models/{channel,channel_tiktok}.py` refuse OAuth, probe, connect and bind | Write controllers answer 403. The crons already check `_liwan_may_act_outward()`. `liwan_inbox/adapters/media_download.py` is guarded | No Meta, WhatsApp, TikTok or Twilio call or media fetch |
+| Telephony | `liwan_telephony/models/agent_client.py`: `_liwan_config()` returns `(None, None)`, `_liwan_request()` raises 403, the post-commit hook does nothing | `models/telephony_cron.py` | No PBX call |
+| ZATCA | `liwan_finance/models/zatca_runtime.py`: for `sa_zatca` the journal compatibility is False and the move applicability is None in a demo, and the OTP wizard raises `UserError` | `models/zatca_service.py` answers 403 | A 15% VAT invoice posts with Phase 1 TLV QR codes and no `account.edi.document` row |
+| Payment gateways | `liwan_payments/models/payment_provider.py`: `_send_api_request` and `_liwan_payments_sync` raise `UserError` in a demo | `controllers/providers.py` checks first and answers 403. `payer_service.py` returns no options and its start answers 403. `payment_transaction.py` reconcile does nothing | No gateway call |
+| Signed outbound events (P1b) | P1b's delivery job checks `_liwan_may_act_outward()` | Acceptance line of P1b, no DG file | No event leaves a demo |
+| AI | `liwan_ai/models/knowledge_indexer.py` stays behind `_liwan_may_act_outward()`, `ai.knowledge = False` and `knowledge_enabled = False` | `models/ai_audit.py` uses `_liwan_effective_state() == 'active'` in place of `_liwan_may_act_outward()`. `controllers/settings.py` refuses `provider_mode='tenant_key'`, `external_send='approve'`, `knowledge_enabled=True` and `POST /api/v1/ai/config/authorize` | The platform assistant runs inside the caps of D14 and nothing else |
+| Cron | `liwan_shared_dbselect/__init__.py`: `list_cron_dbs()` (`:91`) skips every database with prefix `liwan_demo_` before `database_schema_problem()` (`:80`) | `list_connectable_dbs()` (`:46`) still serves them over HTTP | Cron workers never connect to a demo database |
 
-#### `/api/v1/me`, Auth Controller & `@liwan/contracts`
-- `odoo-addons/liwan_api/controllers/auth.py`: maps `LiwanDemoExpired` → `ApiError(403, 'demo_expired', 'this demo workspace has expired')`.
-- `odoo-addons/liwan_api/serializers/user.py`: `dump_platform()` always emits `is_demo: bool` and `demo_expires_at: string | null` (ISO-8601 UTC via `iso()`), and `state` emits `'demo_expired'` once expired.
-- `packages/contracts/src/common/me.ts`: `TenantStateSchema` adds `'demo_expired'`; `MePlatformSchema` (`.strict()`) adds `is_demo: z.boolean().optional()` and `demo_expires_at: z.string().nullable().optional()` (explicitly **without `.default()`** so legacy fixtures in `packages/contracts/src/common/__tests__/commercial.test.ts` retain exact round-trip equality).
-- `packages/contracts/src/auth/two-step.ts`: `DOUBLE_STEP_ERROR_CODES` adds `'demo_expired'`.
+The seeder sets the demo policy (already on `main`): `inbox`, `telephony`, `payments` and `integrations` off, and the AI caps of D14.
 
----
+## 7. The `me` contract (DG2a)
 
-### 2.3 Golden Template, Seeder & `demo_effect`
+- `liwan_api/serializers/user.py` `dump_platform()` (`:90`) always emits `is_demo: bool` and `demo_expires_at: string | null` (ISO-8601 UTC), and `state` emits `demo_expired` once expired.
+- `packages/contracts/src/common/me.ts`: `TenantStateSchema` (`:29`) adds `demo_expired`. `MePlatformSchema` (`:30`, strict) adds `is_demo: z.boolean()` and `demo_expires_at: z.string().nullable()`, both required. Existing fixtures and tests are updated. The serializer and the schema match exactly, because the product is pre-release and keeps no optional field for old fixtures.
+- `liwan_api/controllers/auth.py` maps `LiwanDemoExpired` to `ApiError(403, 'demo_expired', ...)`.
+- `packages/contracts/src/auth/two-step.ts`: `demo_expired` joins `DOUBLE_STEP_ERROR_CODES`.
 
-#### Prerequisite Sealing Fix (`deploy/release/tenant_template.py`)
-- Seeding meetings and appointments creates `calendar.attendee` rows with a stored callable-default `access_token` field. Without listing it, `tenant_template.build_check_script()` fails sealing with `template_identity_unlisted`.
-- Add `('calendar.attendee', 'access_token')` to `IDENTITY_RECORD_TOKENS` in `deploy/release/tenant_template.py` so `build_check_script()` allows it at seal time and `identity_script()` regenerates every `calendar.attendee.access_token` on every clone.
+## 8. Golden template, seeder and `demo_effect` (phase 1, on `main`)
 
-#### Golden Demo Seeder (`deploy/demo/seed_demo.py`)
-- Executed by piping `deploy/demo/seed_demo.py` on stdin to `odoo shell -c /etc/odoo/odoo.conf -d <build_db> --no-http` with a `saas` `LIWAN_COMMERCIAL_CONFIG` JSON (matching `release.py`'s stdin script pattern since `deploy/odoo/Dockerfile` does not bake `deploy/demo/` into the image). Pure constants/helpers (`DEMO_FEATURES`, `DEMO_USERS`, `SEED_MARKER = 'LIWAN_DEMO_SEED:ok'`, IBAN check) remain importable without Odoo for static unit tests (`deploy/test_demo_seed.py`).
-- **Tenant policy & AI caps**: writes `commercial_mode='saas'`, `entitlement_source='control_plane'`, `is_demo=True` (when the field exists on `liwan.tenant.profile`), `demo_expires_at=False`, `status='active'`, `solution='platform'`, `tier='enterprise'` under imported `OPERATOR_CONTEXT`, validating `DEMO_FEATURES` against `env['liwan.feature.registry']._liwan_feature_map()`:
+### 8.1 Sealing fix (`deploy/release/tenant_template.py`)
+
+Seeding meetings and appointments creates `calendar.attendee` rows with a stored callable-default `access_token`. `('calendar.attendee', 'access_token')` is in `IDENTITY_RECORD_TOKENS` (`tenant_template.py:73`), so `build_check_script()` accepts it at seal time and `identity_script()` regenerates every `calendar.attendee.access_token` on each clone.
+
+### 8.2 Seeder (`deploy/demo/seed_demo.py`)
+
+- It runs by piping `deploy/demo/seed_demo.py` on stdin to `odoo shell -c /etc/odoo/odoo.conf -d <build_db> --no-http` with a `saas` `LIWAN_COMMERCIAL_CONFIG` JSON, matching the stdin script pattern of `release.py`, because `deploy/odoo/Dockerfile` does not bake `deploy/demo/` into the image. Pure constants and helpers (`DEMO_FEATURES`, `DEMO_USERS`, `SEED_MARKER = 'LIWAN_DEMO_SEED:ok'`, the IBAN check) import without Odoo for the static tests in `deploy/test_demo_seed.py`.
+- Tenant policy and AI caps: it writes `commercial_mode='saas'`, `entitlement_source='control_plane'`, `is_demo=True`, `demo_expires_at=False`, `status='active'`, `solution='platform'` and `tier='enterprise'` under `OPERATOR_CONTEXT`, and validates `DEMO_FEATURES` against `env['liwan.feature.registry']._liwan_feature_map()`.
   - Platform limits: `users.limit=25`, `branches.extra_limit=5`, `storage.limit_mb=2048`.
-  - Open business applications (`platform_v5.json`): `pmo.*` (`projects.max_projects=100`), `tasks.enabled`, `hr.*` (all sub-features), `crm.*`, `sales.enabled`, `finance.enabled`, `inventory.enabled`, `purchase.enabled`, `helpdesk.*`, `meetings.enabled`, `appointments.enabled`, `chat.enabled`, plus base apps `liwan_documents` & `liwan_operations` and shared services `liwan_customers` & `liwan_products`.
-  - External-only channels disabled in demo policy: `inbox.enabled=False`, `telephony.enabled=False`, `payments.enabled=False`, `integrations.enabled=False` (still transport-fenced by §2.2).
+  - Open applications: `pmo.*` (`projects.max_projects=100`), `tasks.enabled`, `hr.*` (all sub-features), `crm.*`, `sales.enabled`, `finance.enabled`, `inventory.enabled`, `purchase.enabled`, `helpdesk.*`, `meetings.enabled`, `appointments.enabled`, `chat.enabled`, the base applications `liwan_documents` and `liwan_operations`, and the shared services `liwan_customers` and `liwan_products`.
+  - Outward-only channels off: `inbox.enabled=False`, `telephony.enabled=False`, `payments.enabled=False`, `integrations.enabled=False`. They are also fenced at the transport (section 6).
   - Capped AI: `ai.enabled=True`, `ai.messages.monthly=5`, `ai.assist.monthly=5`, `ai.balance.granted=50000`, `ai.allowance.trial=0`, `ai.allowance.monthly=0`, `ai.tool_calls.per_run=5`, `ai.output_tokens.per_run=1024`, `ai.tokens.monthly=0`, `ai.knowledge=False`.
-- **19-step deterministic Saudi Arabic dataset**:
-  - Root company `شركة الروابي للحلول التقنية` (Riyadh, SAR, Saudi 15% VAT `310123456700003`, `l10n_sa_api_mode='sandbox'`) + active branch `فرع جدة — شركة الروابي` (`liwan.tenant.branch`).
-  - 8 internal users (`base.user_admin` + 7 colleagues) with `@alrawabi.demo.liwanos.com` logins, `Asia/Riyadh`, verified synthetic Saudi mobiles (`+966500000001`..`+966500000008`), and ISO 13616 (`mod 97 == 1`) synthetic Saudi IBANs. `base.user_admin` is active, **stripped of `liwan_core.group_vendor_support`** (so it never bypasses `demo_expired`), and holds all `_liwan_entitled_admin_roles()` + `role_employee` across root and Jeddah branch.
-  - Relative-dated records across all open apps: 6 customers + 3 vendors (`liwan_party=True`), 8 products/services (`liwan_product=True`), validated stock receipts/deliveries, 3 purchase orders, posted 15% VAT invoices/bills/payments + annual `mis.budget.by.account`, 5 sales orders (`liwan_staff_document=True`), 6 CRM leads (unique phones), 3 PMO projects + objectives/milestones/tasks + pending change request for `admin`, 4 personal tasks created as `env(user=admin.id)` (not `SUPERUSER_ID`), 4 HR departments + 8 employees + compensation + leaves + payroll run + pending expense claim, 5 support tickets, 4 `liwan.document` records with small UTF-8 `.txt` files (<100 KB), 2 approval processes + 3 operation requests, 3 meetings + resolutions, 2 booking types + 3 appointments, 3 chat channels + messages, `liwan.ai.settings` (`provider_mode='platform'`, `monthly_spend_ceiling=50000`, `external_send='draft_only'`, `knowledge_enabled=False`) + pre-signed `liwan.ai.consent`.
-- **Sealing hygiene & exit contract**: never writes `web.base.url`, `web.base.url.freeze`, or any secret `ir.config_parameter`; verifies non-empty counts across every seeded app, AI caps, `mail.mail.search_count([]) == 0`, and `account.edi.document.search_count([]) == 0`; commits only after all assertions pass and prints `LIWAN_DEMO_SEED:ok` as its final stdout line.
+- The deterministic Saudi Arabic dataset:
+  - A root company `شركة الروابي للحلول التقنية` (Riyadh, SAR, Saudi 15% VAT `310123456700003`, `l10n_sa_api_mode='sandbox'`) and an active Jeddah branch (`liwan.tenant.branch`).
+  - Eight internal users (`base.user_admin` and seven colleagues) with `@alrawabi.demo.liwanos.com` logins, `Asia/Riyadh`, synthetic Saudi mobiles (`+966500000001` to `+966500000008`) and ISO 13616 synthetic IBANs. `base.user_admin` is active, has `liwan_core.group_vendor_support` removed (so it never bypasses `demo_expired`), and holds every `_liwan_entitled_admin_roles()` role plus `role_employee` across the root and the Jeddah branch.
+  - Relative-dated records across the open applications: 6 customers and 3 vendors, 8 products and services, validated stock receipts and deliveries, 3 purchase orders, posted 15% VAT invoices, bills and payments with an annual `mis.budget.by.account`, 5 sales orders, 6 CRM leads with unique phones, 3 PMO projects with objectives, milestones, tasks and a pending change request, 4 personal tasks created as `env(user=admin.id)`, 4 HR departments with 8 employees, compensation, leaves, a payroll run and a pending expense claim, 5 support tickets, 4 documents with small UTF-8 text files (under 100 KB), 2 approval processes with 3 operation requests, 3 meetings with resolutions, 2 booking types with 3 appointments, 3 chat channels with messages, `liwan.ai.settings` (`provider_mode='platform'`, `monthly_spend_ceiling=50000`, `external_send='draft_only'`, `knowledge_enabled=False`) and a pre-signed `liwan.ai.consent`.
+- Sealing hygiene: it never writes `web.base.url`, `web.base.url.freeze` or any secret `ir.config_parameter`. It checks non-empty counts for every seeded application, the AI caps, `mail.mail.search_count([]) == 0` and `account.edi.document.search_count([]) == 0`. It commits only after every assertion passes and prints `LIWAN_DEMO_SEED:ok` as its last stdout line.
+- The seeder's `is_demo` branches become unconditional in DG2a (section 6.1).
 
-#### Golden Demo Template Builder (`deploy/release/demo_template.py`)
-- Reuses `deploy/release/tenant_template.py` primitives (zero duplication) to build and prune `liwan_demo_template_<image_key:16>_<modules_key:16>` (container suffix `-demo-template-build`, ending with `-template-build` so `odoo_effect.assert_no_effect_containers()` detects active builds).
-- **`ensure()` pipeline**:
-  1. Ensure base sealed `liwan_template_<image>_<modules>` exists first.
-  2. Clone base template → `<name>_build` (`STRATEGY FILE_COPY`) + copy filestore + write temporary `saas` classification JSON.
-  3. Pipe `deploy/demo/seed_demo.py` via stdin into `odoo shell` and require `LIWAN_DEMO_SEED:ok`.
+### 8.3 Template builder (`deploy/release/demo_template.py`)
+
+- It reuses the primitives of `deploy/release/tenant_template.py` to build and prune `liwan_demo_template_<image_key:16>_<modules_key:16>`. The container suffix is `-demo-template-build`, which ends with `-template-build`, so `odoo_effect.assert_no_effect_containers()` sees an active build.
+- `ensure()`:
+  1. Ensure the base sealed `liwan_template_<image>_<modules>` exists first.
+  2. Clone it to `<name>_build` (`STRATEGY FILE_COPY`), copy the filestore and write a temporary `saas` classification JSON.
+  3. Pipe `deploy/demo/seed_demo.py` into `odoo shell` and require `LIWAN_DEMO_SEED:ok`.
   4. Run `tenant_template.build_check_script(modules)` and `tenant_template.require_build(...)`.
-  5. Bootstrap AI tenant schema **once in the golden template** (`deploy/ai/tenant_schema.sql` + conditional `ai` `--initialize-control` and `--initialize-tenant <build>` when the `ai` service has `AI_DATABASE_URL`; `apps/ai-service/src/liwan_ai_service/store.py` writes only schema DDL and DB-independent defaults).
-  6. Seal via `demo_seal_sql(build, name)`: set `ALLOW_CONNECTIONS false`, terminate backends, revoke `CONNECT` from **both** `odoo` and `liwan_ai`, rename `<build>` → `<name>`, and seal the filestore.
-- **`demo_clone_sql(name, database)`**: executes `CREATE DATABASE "<database>" TEMPLATE "<name>" STRATEGY FILE_COPY`, applies `tenant_isolation_sql(database, ODOO_RUNTIME_ROLE)`, and conditionally re-grants `CONNECT ON DATABASE "<database>" TO "liwan_ai"` — giving every clone a ready `liwan_ai` schema in seconds with **zero** per-demo `ai` container spin-up.
-- **`prune(keep_tags)`**: drops unkept `liwan_demo_template_*` databases and filestores using the same `keep_image_keys` resolution as `TenantTemplates.prune`, never touching `liwan_demo_<12hex>` or `liwan_template_*`.
+  5. Bootstrap the AI tenant schema once in the template (`deploy/ai/tenant_schema.sql`, and the `ai` `--initialize-control` and `--initialize-tenant <build>` steps when the `ai` service has `AI_DATABASE_URL`).
+  6. Seal with `demo_seal_sql(build, name)`: `ALLOW_CONNECTIONS false`, terminate backends, revoke `CONNECT` from both `odoo` and `liwan_ai`, rename `<build>` to `<name>`, and seal the filestore.
+- `demo_clone_sql(name, database)` runs `CREATE DATABASE "<database>" TEMPLATE "<name>" STRATEGY FILE_COPY`, applies `tenant_isolation_sql(database, ODOO_RUNTIME_ROLE)` and grants `CONNECT` to `liwan_ai` again. Every clone has a ready `liwan_ai` schema with no per-demo `ai` container.
+- `prune(keep_tags)` drops unkept `liwan_demo_template_*` databases and filestores with the same `keep_image_keys` resolution as `TenantTemplates.prune`. It never touches `liwan_demo_<12hex>` or `liwan_template_*`.
+- `deploy/release/release.py` has no call to this file yet (section 9.3).
+- Template build lock: `build_lock` is an advisory `flock` on the classification directory (mode 0755, `deploy/release/demo_template.py:68-70`). Any local account that can open that directory can hold the lock and delay a lazy build until `demo_template_failed`. PR #1211 records this under "Known limits, deliberately left". The hardened form belongs to DG4b: a lock path created at install time by `deploy/control-plane/init-host.sh` with a fixed owner and group, used by `build_lock`. `LIWAN_DEMO_ENABLED` is not turned on anywhere before it is released.
 
-#### `demo_effect` & Effect Gate (`tools/shared_saas_lifecycle/demo_effect.py`, `effect_schema.py`, `effect_gate.py`)
-- Registered in `effect_gate.py` as `'demo_effect': 'tools.shared_saas_lifecycle.demo_effect'` in `EFFECTS` (with `local` scope enforced in `check_effect_scope()`) and classified under `NOT_A_DELETION` in `test_effect_gate.py` (separate from `tenant_drop_effect`'s 72h deletion ledger because every action is strictly regex-locked to `^liwan_demo_[a-f0-9]{12}$` and `drop` verifies `is_demo = true` inside PostgreSQL).
-- **Host/isolation safety**:
-  - Never acquires `<stateDir>/runtime-gate` (a failed demo never blocks paying tenants or releases), and refuses `runtime_busy` before mutating (including immediately after any lazy template build) if `runtime-gate` already exists.
-  - One-off containers (including any lazy template build invoked from `demo_effect`) carry `-effect-demo-` in their name so `release.py` `drain_worker()` detects and drains them, and the signal handler blocks re-entrant termination signals so rollback/cleanup finishes cleanly.
-  - Validates `host == f'demo-{hex12}.{domain_suffix}'` against `shared-runtime.json`, derives release modules from `catalog_check.current_release(root)`, and never logs raw stdout containing credentials.
-  - `effect_gate.check_state_dir` validates `demo-registry` identically to `restore-registry`; `deploy/control-plane/init-host.sh` provisions `$STATE/demo-registry` (`0775 $EFFECT:$WORKER_GROUP`); `deploy/control-plane/liwan-effect-network@.service` adds `-/srv/liwan/control/state/demo-registry` to `InaccessiblePaths=`.
-- **Locked 4-action schema (`effect_schema.py` → `demo_effect`)**:
+### 8.4 `demo_effect` and the effect gate
 
-| Action | Request Payload | Behavior & Response (`{"result": ...}`) |
+- `demo_effect` is registered in `tools/shared_saas_lifecycle/effect_gate.py` (`EFFECTS`, with `local` scope) and in `apps/control-plane/src/shared/effect-channel.ts:20` (`EFFECT_NAMES`). `test_effect_gate.py` classifies it under `NOT_A_DELETION`, apart from the 72-hour ledger of `tenant_drop_effect`, because every action is locked to `^liwan_demo_[a-f0-9]{12}$` and `drop` verifies `is_demo = true` inside PostgreSQL.
+- Host and isolation safety:
+  - It never takes `<stateDir>/runtime-gate`, so a failed demo never blocks paying tenants or releases. It refuses `runtime_busy` before mutating (also right after a lazy template build) when `runtime-gate` exists.
+  - Its one-off containers, including a lazy template build, carry `-effect-demo-` in the name, so `release.py` `drain_worker()` (`Releaser.drain_worker`) sees and drains them. The signal handler blocks re-entrant termination so cleanup finishes.
+  - It checks `host == f'demo-{hex12}.{domain_suffix}'` against `shared-runtime.json`, takes the release modules from `catalog_check.current_release(root)` and never logs stdout that holds credentials.
+  - `effect_gate.check_state_dir` validates `demo-registry` like `restore-registry`. `deploy/control-plane/init-host.sh` creates `$STATE/demo-registry` (0775, `$EFFECT:$WORKER_GROUP`). `deploy/control-plane/liwan-effect-network@.service` lists `-/srv/liwan/control/state/demo-registry` in `InaccessiblePaths=`.
+- The four actions (`effect_schema.py`):
+
+| Action | Request | Behavior and response (`{"result": ...}`) |
 | --- | --- | --- |
-| `clone` | `database` (`DEMO_DATABASE`), `host` (`DEMO_HOST`, matching 12-hex), `expires_at` (`DEMO_EXPIRES_AT` UTC ISO), optional `login`, `admin_name`, `company_name` | Ensures golden template exists, re-checks `runtime-gate`, writes classification JSON, executes `demo_clone_sql` + `copy_filestore_script`, runs static stdin-piped `build_clone_script()` (inlining identity regeneration using shared `tenant_template` constants for `database.secret`/`database.uuid`/`discuss.channel.uuid`/`calendar.attendee.access_token`, writing `is_demo=True` & naive-UTC `demo_expires_at` under `OPERATOR_CONTEXT`, calling `_liwan_set_public_origin(host)`, generating `password = secrets.token_urlsafe(32)`, revoking prior devices, and issuing `liwan.login.device._liwan_issue(admin, 'demo')` capped to `demo_expires_at`). Rolls back DB/filestore/classification on any error. Returns `{ database, host, expires_at, login, password, device_token }`. |
-| `rotate_credentials` | `database` (`DEMO_DATABASE`) | Refuses `demo_database_missing` if DB absent; asserts `is_demo=True` and unexpired; rotates `base.user_admin` password (intentionally invalidating older sessions), revokes prior devices, issues fresh `demo` device token capped to `demo_expires_at`. Returns `{ database, login, password, device_token }`. |
-| `extend` | `database` (`DEMO_DATABASE`), `expires_at` (`DEMO_EXPIRES_AT`) | Asserts `is_demo=True`, updates `demo_expires_at` under `OPERATOR_CONTEXT`, extends active unrevoked `demo` devices to `new_expires_at`. Returns `{ database, expires_at }`. |
-| `drop` | `database` (`DEMO_DATABASE`) | If DB exists and `datallowconn='t'`, connects as `odoo` role (never superuser into a tenant DB) and asserts `SELECT count(*) FROM liwan_tenant_profile WHERE is_demo = true` == `'1'` (else refuses `demo_drop_refused_not_demo`). Fences (`ALLOW_CONNECTIONS false`, `REVOKE CONNECT` from `PUBLIC`/`odoo`/`liwan_ai`, `pg_terminate_backend`, `DROP DATABASE ... WITH (FORCE)`), removes filestore atomically by piping `tenant_drop_files` with `filestore_payload(...)` (using a deterministic UUIDv5 per database for crash-resumable retries), and removes classification JSON. Idempotent when DB is already absent. Returns `{ database, dropped: true, database_state: 'dropped' | 'absent' }`. |
+| `clone` | `database`, `host` (matching the 12 hex), `expires_at` (UTC ISO), optional `login`, `admin_name`, `company_name` | Ensures the golden template exists, re-checks `runtime-gate`, writes the classification JSON, runs `demo_clone_sql` and `copy_filestore_script`, then the static stdin script `build_clone_script()`. That script regenerates the identities (`database.secret`, `database.uuid`, `discuss.channel.uuid`, `calendar.attendee.access_token`), writes `is_demo=True` and a naive-UTC `demo_expires_at` under `OPERATOR_CONTEXT`, calls `_liwan_set_public_origin(host)`, sets `password = secrets.token_urlsafe(32)`, revokes earlier devices and issues `liwan.login.device._liwan_issue(admin, 'demo')` capped to `demo_expires_at`. It rolls back the database, filestore and classification on any error. Returns `{database, host, expires_at, login, password, device_token}` |
+| `rotate_credentials` | `database` | Refuses `demo_database_missing` when the database is absent. Asserts `is_demo=True` and not expired. Rotates the `base.user_admin` password (which invalidates older sessions on purpose), revokes earlier devices and issues a fresh `demo` device token capped to `demo_expires_at`. Returns `{database, login, password, device_token}` |
+| `extend` | `database`, `expires_at` | Asserts `is_demo=True`, updates `demo_expires_at` under `OPERATOR_CONTEXT` and extends the active `demo` devices to the new time. Returns `{database, expires_at}` |
+| `drop` | `database` | When the database exists and `datallowconn='t'`, connects as the `odoo` role (never a superuser into a tenant database) and requires `SELECT count(*) FROM liwan_tenant_profile WHERE is_demo = true` to be `1`, else `demo_drop_refused_not_demo`. Then `ALLOW_CONNECTIONS false`, `REVOKE CONNECT` from `PUBLIC`, `odoo` and `liwan_ai`, `pg_terminate_backend`, `DROP DATABASE ... WITH (FORCE)`, filestore removal through `tenant_drop_files` with `filestore_payload(...)` (a deterministic UUIDv5 per database, so a retry resumes), and removal of the classification JSON. Idempotent when the database is gone. Returns `{database, dropped: true, database_state: 'dropped' \| 'absent'}` |
 
----
+## 9. Registry, edge, stack, AI service, host checks, release (DG4b)
 
-### 2.4 Edge Guard, `demo-registry`, AI Service, Host Checks & Release Lifecycle
+### 9.1 The demo registry
 
-#### `demo-registry/registry.json` Contract
-- Published atomically by the control-plane worker (`.pending` barrier + temp file + `fsync` + `rename` + directory `fsync`, mode `0o644`) into `<stateDir>/demo-registry/registry.json`, completely separate from paying-tenant `registry.json` and `restore-registry`.
-- **Empty snapshot rule**: when zero active demos exist, MUST write `{"schemaVersion":1,"snapshotRevision":0,"targets":[]}` (required by `apps/web/server/utils/tenantRegistry.ts`). When non-empty, `snapshotRevision >= 1`.
-- **Per-target `registryRevision: 1` invariant**: every demo target carries a stable `registryRevision: 1` for its lifetime (never set to `snapshotRevision`), because `deploy/shared/guard.mjs` validates `data[3] !== tenant.registryRevision` on every request — mutating sibling targets' `registryRevision` when another demo starts or expires would drop live demo sessions.
+- `demo-registry/registry.json` is published atomically by the control-plane worker (a `.pending` barrier, a temp file, `fsync`, `rename`, a directory `fsync`, mode 0644) into `<stateDir>/demo-registry/registry.json`, apart from the tenant registry and the restore registry.
+- With no active demo the file is `{"schemaVersion":1,"snapshotRevision":0,"targets":[]}` (`apps/web/server/utils/tenantRegistry.ts` requires it). With demos, `snapshotRevision >= 1`.
+- Every target keeps `registryRevision: 1` for its whole life, because the guard compares it on each request (`deploy/shared/guard.mjs:93`). Changing a sibling's revision when another demo starts or ends would drop live sessions.
 
-#### Edge Guard, Security Headers, Caddy, Compose & Nuxt Host Utilities
-- **`apps/web/server/utils/tenantHostResolver.ts`**: adds `isDemoHost(host)` and `isDemoTarget(target)` enforcing exact 12-hex match across `host`, `tenantId`, `database`, and `filestore`.
-- **`deploy/shared/guard.mjs` & `deploy/shared/start.mjs`**:
-  - Optional `LIWAN_DEMO_REGISTRY_PATH` (missing file = zero active demos; never blocks startup or paying tenants).
-  - `readDemoTargets()` clash-checks every demo target against **both** main and restore registries; `demoRegistryPath` is wired into both `plan(req)` and `socketStillAllowed(req, p)` (keeping demo WebSockets alive past `SOCKET_RECHECK_MS`); `releaseRoutesDir` rejects demo targets (`demo_release_routes_unsupported`).
-  - **Session cookie TTL**: `DEMO_SESSION_TTL = 86400` (24h) for `isDemoHost` targets while paying tenants stay strictly at `SESSION_TTL = 3600` (1h).
-  - **Expired/dropped `demo-*` redirect preserving AC-01**: when `plan(req)` throws `tenant_host_unavailable` on a non-internal HTTP `GET`/`HEAD` request whose host matches `isDemoHost(host)` and `prospectHost` is configured, reply `302 https://<prospectHost>/demo-expired` (`Cache-Control: no-store`, without `auditRefusal`). All non-demo unknown hosts, `POST`s, internal hops, WebSocket upgrades, and `demo_registry_unavailable` errors keep AC-01 `403 tenant_boundary_rejected` byte-for-byte.
-  - **`prospectPlan`**: admits `GET|HEAD` `/demo`, `/demo-expired` and `POST /api/commercial/demo/(start|resend|verify|status|quote)` with `X-Liwan-Client-Ip`, no query strings, cookie stripping preserved (`delete headers.cookie`), and body caps of `4096` B (`start|resend|verify|status`) and `12288` B (`quote`, matching `PUBLIC_CONTACT_BODY_LIMIT`).
-  - **Demo-host `requestPlan`**: adds `GET|HEAD /demo/enter` and `POST /api/commercial/demo/enter` to `recovery`; adds `POST /api/commercial/demo/enter` to `writeDevice` (strictly scoped to `isDemoHost`) so `__Host-liwan_device` + `__Host-session_id` issue atomically; adds `/api/commercial/demo/{enter,quote}` to `clientAddressPaths`.
-- **`deploy/shared/securityHeaders.mjs`**: extends Turnstile CSP (`https://challenges.cloudflare.com`) to `/demo` and `/demo-expired` only (never emitted in `non_saas`).
-- **`apps/web/server/utils/{tenantRequest,prospectHost}.ts` & `middleware/tenant-boundary.ts`**: resolves `LIWAN_DEMO_REGISTRY_PATH` for `isDemoHost` (mapping `demo_registry_unavailable` to `403`, never `503`); admits `/demo`, `/demo-expired`, and public demo APIs on prospect host; returns `404` for `/demo` and `/demo-expired` on tenant hosts, and `404` for `/demo/enter` and `/demo/quote` on non-demo tenant hosts.
-- **`deploy/stack/Caddyfile`**: adds `@demoApi path /api/commercial/demo/*` `X-Liwan-Client-Ip {client_ip}` and `zone liwan_demo` (`30 events / 1m` per client IP / IPv6 `/64`, 12 zones total). Existing `*.<domain>` wildcard TLS serves `demo-<12hex>.<domain>` automatically.
-- **`deploy/stack/compose.yml`, `golden/deltas.json`, `deploy/environments/*` & `deploy/release/bringup.py`**:
-  - Adds tracked `deploy/data/demo-registry/.gitkeep`.
-  - Mounts `${LIWAN_DEMO_REGISTRY_DIR:-./data/demo-registry}:/etc/liwan-demo:ro` and sets `LIWAN_DEMO_REGISTRY_PATH: /etc/liwan-demo/registry.json` on `guard` (`volumes[2]`), `web` (`volumes[3]`, placed **after `# @endif`** so `control-ca.pem` stays at `[2]`), and `ai` (`volumes[3]`), declared solely in `deploy/stack/golden/deltas.json` (zero edits to `golden/{production,staging}.json`).
-  - Adds `LIWAN_DEMO_REGISTRY_DIR` to `staging.env.example`, `production.env.example`, `deploy/environments/README.md`, `test_environments.py` (`VALUE_ALLOWLIST`), and `bringup.py`.
+### 9.2 Edge, web host utilities, stack
 
-#### AI Service (`apps/ai-service`)
-- `settings.py`, `tenancy.py`, `service.py`: adds optional `LIWAN_DEMO_REGISTRY_PATH` (shared mode only). `RegistryDirectory.database_for(tenant)` resolves main registry first, then falls back fail-closed to `demo-registry` for `^demo_[a-f0-9]{12}$` → `^liwan_demo_[a-f0-9]{12}$` (checking `.pending` barrier, 12-hex match, and no clash against main registry; a missing/corrupt demo registry returns `None` for demos without ever affecting paying tenants).
-- `RegistryDirectory.databases()` stays **main-tenants-only** so `cleanup.py` and `tenant_egress.py` never trip on ephemeral demo DBs or create orphaned egress `.hosts` files; idle demo DB pools evict naturally via LRU (`idle_seconds = 300`, `MAX_OPEN_POOLS = 32`).
+- `apps/web/server/utils/tenantHostResolver.ts` gains `isDemoHost(host)` and `isDemoTarget(target)` beside `isRestoreHost` (`:25`). They require the same 12 hex in `host`, `tenantId`, `database` and `filestore`. `apps/web/server/utils/tenantRequest.ts` reads `LIWAN_DEMO_REGISTRY_PATH` for demo hosts the way it reads the restore registry (`:35-41`) and maps an unreadable demo registry to a 403, never a 503.
+- `deploy/shared/guard.mjs` and `deploy/shared/start.mjs`:
+  - `LIWAN_DEMO_REGISTRY_PATH` is optional. A missing file means no demos and blocks nothing.
+  - `readDemoTargets()` clash-checks every demo target against the tenant and restore registries. The demo path is wired into `plan(req)` and `socketStillAllowed(req, p)` (`:395`), so demo websockets live past `SOCKET_RECHECK_MS`. Demo targets get no release routes (`demo_release_routes_unsupported`).
+  - Session TTL: the literal `3600` (`guard.mjs:57,86,93`) becomes two named constants, `SESSION_TTL = 3600` and `DEMO_SESSION_TTL = 86400`, chosen by `isDemoHost`.
+  - Demo-host routes: `GET|HEAD /demo/enter`, `POST /api/commercial/demo/enter` (allowed before a session and allowed to write the device cookie, in `requestPlan` `recovery` and `writeDevice`), and `POST /api/commercial/demo/quote`. The two POST paths join `clientAddressPaths` (`:20`).
+  - Prospect routes in `prospectRoutes` (`:108`): `POST|OPTIONS /api/commercial/demo/(start|resend|verify|status)`, addressed with the visitor IP, no query string, body cap 4096 bytes.
+  - Expired or dropped demo host, `GET|HEAD`: 302 to `LIWAN_DEMO_EXPIRED_URL` (the site's `/demo-expired`) with `no-store` and no `auditRefusal`. With the variable unset, the AC-01 403 stays. Unknown non-demo hosts, POSTs, internal hops, websocket upgrades and `demo_registry_unavailable` keep the AC-01 `403 tenant_boundary_rejected` unchanged.
+  - The prospect host gets no `/demo` or `/demo-expired` page and no Turnstile CSP change in `securityHeaders.mjs`, because the widget runs on the site.
+- `apps/web/server/utils/prospectHost.ts` and `apps/web/server/middleware/tenant-boundary.ts` admit the public demo APIs on the prospect host, and return 404 for `/demo/enter` and `/demo/quote` on non-demo tenant hosts.
+- `deploy/stack/Caddyfile`: `X-Liwan-Client-Ip {client_ip}` on `/api/commercial/demo/*` and a twelfth zone `liwan_demo` of 30 events per minute per address (eleven zones exist today). The wildcard TLS of `*.<domain>` already serves `demo-<12hex>.<domain>`.
+- `deploy/stack/compose.yml` mounts `${LIWAN_DEMO_REGISTRY_DIR:-./data/demo-registry}:/etc/liwan-demo:ro` and sets `LIWAN_DEMO_REGISTRY_PATH: /etc/liwan-demo/registry.json` on `guard`, `web` and `ai`, declared in `deploy/stack/golden/deltas.json` only. The variable joins `deploy/environments/{staging,production}.env.example`, `deploy/environments/README.md`, `deploy/environments/test_environments.py` (`VALUE_ALLOWLIST`) and `deploy/release/bringup.py`, next to `LIWAN_RESTORE_REGISTRY_DIR`. `LIWAN_DEMO_EXPIRED_URL` is declared the same way. The web server reads the site URLs `NUXT_DEMO_SITE_URL` and `NUXT_DEMO_EXPIRED_URL` (section 11).
+- AI service (`apps/ai-service/src/liwan_ai_service/{settings,tenancy,service}.py`): `RegistryDirectory.database_for` (`tenancy.py:77`) falls back to the demo registry for `^demo_[a-f0-9]{12}$` to `^liwan_demo_[a-f0-9]{12}$`, fail closed (the `.pending` barrier, the 12-hex match, no clash with the main registry). A missing or corrupt demo registry returns None for demos and never affects paying tenants. `databases()` (`:84`) stays tenants only, so `cleanup.py` and `tenant_egress.py` never see a demo database. Idle demo pools leave by the existing LRU.
 
-#### Host Checks (`deploy/host_checks.py`) & Release Lifecycle (`deploy/release/release.py`)
-- **`deploy/host_checks.py`**: adds optional `LIWAN_DEMO_REGISTRY_PATH` (`host-checks.env.example`), unioning validated `^liwan_demo_[a-f0-9]{12}$` names into `registered_databases()` **only** (never `registered_tenants()`). Active demos suppress false `unbound_database_granted` alerts while orphaned `liwan_demo_*` DBs still alert, and demos never trigger paid-tenant queue/cron/checkout/backup alerts. `is_template_build()` and `worst_case_seconds()` recognize `liwan_demo_template_*_build` with `DEMO_BUILD_WORST_CASE_SECONDS`.
-- **`deploy/release/release.py`**:
-  1. **`drop_ephemeral_demos(run)`** runs in **both** `quiesce(run)` and `roll_back(run)` (essential for `emergency-restore` hours after commit), immediately after `drain_worker()` and before `assert_runtime_role`: executes best-effort `control-admin demo-drain`, atomically resets `demo-registry/registry.json` to `EMPTY_DEMO_REGISTRY` (`snapshotRevision: 0`), and drops all `liwan_demo_<12hex>` DBs plus stray `liwan_demo_template_*_build` DBs, filestores, and classifications (never dropping sealed `liwan_demo_template_*`).
-  2. **`build_demo_template(run)`** runs best-effort in `prepare_commit(run)` right after `build_tenant_template(run)` (failures log a warning and never fail a committed release).
-  3. **`prune_demo_templates(run, keep)`** runs best-effort in `prune(run)` alongside `prune_tenant_templates(run, keep)`, before `image_prune.prune_images(...)`.
+### 9.3 Host checks and release
 
----
+- `deploy/host_checks.py` reads an optional `LIWAN_DEMO_REGISTRY_PATH` (declared in `deploy/control-plane/host-checks.env.example`). Validated demo names join `registered_databases()` (`:482`) only, never `registered_tenants()` (`:473`). An active demo raises no `unbound_database_granted` alert, an orphan `liwan_demo_*` database does, and demos never raise a paid-tenant queue, cron, checkout or backup alert. `is_template_build()` and `worst_case_seconds()` recognize `liwan_demo_template_*_build` with `DEMO_BUILD_WORST_CASE_SECONDS`.
+- `deploy/release/release.py`:
+  1. `drop_ephemeral_demos(run)` runs in `quiesce` and in `roll_back` (needed for `emergency-restore` hours after a commit), right after `drain_worker()`, before `quiesce` takes its tenant inventory and before `roll_back` restores. It runs `control-admin demo-drain` best effort, resets `demo-registry/registry.json` to the empty snapshot, and drops every `liwan_demo_<12hex>` database and stray `liwan_demo_template_*_build` database with their filestores and classifications. It never drops a sealed `liwan_demo_template_*`. A session dropped by a drain has its cooldown claim revoked.
+  2. `build_demo_template(run)` runs best effort in `prepare_commit(run)` right after `build_tenant_template(run)`. A failure logs a warning and never fails a committed release.
+  3. `prune_demo_templates(run, keep)` runs best effort in `prune(run)` next to `prune_tenant_templates(run, keep)`, before the image prune.
+- The rollback budget of `demo_effect` (drop 90 seconds, filestore 300 seconds) exceeds the gate's `KILL_GRACE` (60, `effect_gate.py:48`). A SIGKILL can leave an orphan database. The release drain and the host check above remove or report it.
+- Template build lock (the hardened form of section 8.3): `deploy/control-plane/init-host.sh` creates the lock path at install time with a fixed owner (the effect account) and group (the worker group), and `build_lock` in `deploy/release/demo_template.py` takes it in place of the classification directory. An account outside that group cannot open it, so it cannot hold it. `deploy/test_host_init.py` and `deploy/release/test_demo_template.py` cover it.
 
-### 2.5 Control Plane, Customer Web UI & Vendor Admin
+## 10. Control plane (DG4a)
 
-#### `packages/commercial-contracts`
-- `src/workspace-slug.ts`: add `'demo-'` to `RESERVED_PREFIXES`.
-- `src/commercial/demo.ts` (new): `demoMobileSchema` (Saudi E.164 `+9665xxxxxxxx`, normalizing Arabic/Persian digits), `demoEmailSchema` (any valid email, trimmed/lowercased), `demoStartSchema`, `demoStartResponseSchema`, `demoResendSchema`, `demoVerifySchema`, `demoVerifyResponseSchema` (`preparing | busy | cooldown`), `demoStatusRequestSchema`, `demoStatusResponseSchema`, `demoRedeemRequestSchema`, `demoRedeemResponseSchema`, `demoSessionQuoteSchema`, `demoPublicQuoteSchema`, `demoQuoteResponseSchema`, and vendor `/v1/demos` schemas (`demoListQuerySchema`, `demoSessionItemSchema`, `demoListResponseSchema`, `demoExtendBodySchema`, `demoDropBodySchema`).
-- `src/leads.ts`: extend `LEAD_SOURCES` to `['website', 'tenant_change', 'demo', 'demo_quote']`; add `leadDemoSummarySchema` (`{ id, host, state, expires_at }`) and `demo` field on `leadListItemSchema` / `leadDetailSchema`.
-- `src/audit.ts`: add `'demo.extended'`, `'demo.dropped'` to `AUDIT_ACTIONS` and `'demo'` to `auditSubjectKindSchema`.
+### 10.1 Schema
 
-#### `apps/control-plane`
-- **SQL migration** (`apps/control-plane/src/migrations/schema_<NEXT>.sql`, assigned next free sequential slot post-`schema_097.sql` on the target merge base — `schema_099.sql` on `design-p2` or `schema_103.sql` after `acct-w1`):
-  - `demo_deliveries`: PG HMAC SMS delivery budget (`channel='sms'`, `destination_key`, `source_key`, `issued_at`).
-  - `demo_challenges`: 30-min OTP challenges (name, company, email, mobile, lang, utm, HMAC `sms_digest`, 5-min `sms_expires_at`, `sms_attempts` 0..5, `verified_at`).
-  - `demo_sessions`: `slug`, `host`, `tenant_id`, `database_name`, visitor fields, `state` (`provisioning | active | expired | dropping | dropped | failed`), `registry_revision` (default `1`), `registry_published`, HMAC `status_digest` + 30-min `status_expires_at`, `expires_at`, `applied_expires_at`, `extended_count`, `drop_requested_at`, `dropped_at`, `last_error`.
-  - `demo_handoffs`: ephemeral 5-min one-time handoffs (`purpose`: `initial | reenter`, `state`: `pending | ready | consumed | expired | failed`, `token_hash` SHA-256 unique, AES-256-GCM `credentials_box` sealing `{ login, password, device_token }` and `enter_token_box` sealing raw token, `expires_at`, `consumed_at`).
-  - `demo_claims`: 30-day cooldown per normalized mobile & email (`cooldown_until`, `revoked_at`).
-  - `demo_registry_state`: singleton monotonic revision counter (`revision >= 0`).
-  - `ALTER TABLE public_contact_requests`: drop and recreate `public_contact_requests_source_check` with `('website', 'tenant_change', 'demo', 'demo_quote')` (never re-adding `source`, which landed in `schema_097.sql`) and add `demo_session_id uuid REFERENCES demo_sessions(id) ON DELETE SET NULL` with a unique partial index.
-- **Configuration** (`src/config.ts`, documented across `deploy/control-plane/{env.example,env.production.example,shared-worker.env.example}` with `# [SECRET]` above secret keys to satisfy `test_production_compose.py`):
-  - `LIWAN_DEMO_ENABLED` (default `'false'`, allowed in `shared` tenancy mode only), `LIWAN_DEMO_SECRET` (`# [SECRET]`, ≥ 32 bytes, distinct from service/effect keys), `LIWAN_DEMO_AUTHENTICA_KEY` (`# [SECRET]`), `LIWAN_DEMO_AUTHENTICA_TEMPLATE_ID`, `LIWAN_DEMO_MAX_CONCURRENT` (default `10`, `1..50`), `LIWAN_DEMO_SMS_DAILY_LIMIT` (default `100`, `1..10000`), `LIWAN_DEMO_REGISTRY_PATH` (defaults to `<stateDir>/demo-registry/registry.json`). Reuses existing `LIWAN_SIGNUP_TURNSTILE_SITE_KEY`, `LIWAN_SIGNUP_TURNSTILE_SECRET_KEY`, `CONTACT_NOTIFY_EMAIL`, and `LIWAN_SHARED_RUNTIME_CONFIG`.
-- **Service, crypto, worker & CLI** (`src/demo/{authentica,crypto,registry,service,worker,http}.ts`, `src/admin.ts`, `src/public-site/contact-requests.ts`):
-  - `start` / `resend`: verifies Turnstile fail-closed first, reserves PG HMAC SMS budget (`1/min`, `3/hr`, `5/day` per mobile; `10/hr`, `20/day` per IPv4 `/32` or IPv6 `/64`; global daily cap), sends 6-digit OTP via `AuthenticaSmsAdapter` (`POST https://api.authentica.sa/api/v2/send-otp`, 8s timeout, `redirect: 'error'`; on `resend`, sends before rotating `sms_digest`).
-  - `verify`: commits mismatched `sms_attempts` increments before throwing `422 invalid_code`; on match acquires `DEMO_ALLOCATION_LOCK` and resolves in strict order: (1) existing active/provisioning session for same mobile → `purpose = 'reenter'` handoff (no new slot), (2) active 30-day `demo_claims` → `cooldown`, (3) `active_count >= maxConcurrent` → capture lead (`source = 'demo'`) + owner email + return `busy` (no cooldown), (4) allocate new `demo_<12hex>` slot + `demo_handoffs(initial)` + 30-day `demo_claims` + lead (`source = 'demo'`) + owner email → return `preparing` with `status_secret`.
-  - `redeem`: single `FOR UPDATE OF h` transaction verifying `token_hash`, `tenant_id`, active unexpired session, and unexpired unconsumed handoff; decrypts AES-256-GCM `credentials_box` (AAD `demo-handoff|creds|<handoff_id>|<session_id>`) and **immediately wipes** `state = 'consumed', consumed_at = now(), credentials_box = NULL, enter_token_box = NULL` before returning `{ login, password, device_token, expires_at }`.
-  - Worker fast pass (2s when pending, gated by `ReleaseAdmission` and `runtime-gate`): dispatches `demo_effect` (`clone` / `rotate_credentials` / `extend` / `drop`); on `clone`, publishes `demo-registry/registry.json` **before** flipping `registry_published = true` so the browser never races `guard.mjs`; on clone failure, revokes `demo_claims` so visitors are never penalized for infra errors; on `rotate_credentials` returning `demo_database_missing`, marks stale session `dropped` and revokes its claim cleanly.
-  - 60-second `demo-expiry` scheduler job: scrubs expired/consumed handoff boxes, prunes old challenges/deliveries, and executes safe drop order: **mark `dropping` + `registry_published = false` → publish `demo-registry` (immediately removing host) → `demo_effect(drop)` → mark `dropped`**.
-  - `control-admin demo-drain`: marks all non-dropped `demo_sessions` `dropped`, wipes all handoff boxes, and publishes empty `demo-registry` (`snapshotRevision: 0`).
-  - Bilingual email notices (`contact-requests.ts` via `commercial/mail-layout.ts`): distinct templates for `demo` started, `demo` capacity-full (`busy`), and urgent `demo_quote` requests. Vendor mutations (`demo.extended`, `demo.dropped`) write `audit_events` with host/hours/reason only (zero PII) and resolve in `audit-feed.ts`.
+One migration, `apps/control-plane/src/migrations/schema_<next>.sql` (the next free number after `schema_096.sql` when the part is implemented, allocated by the orchestrator):
 
-#### `apps/web` (R5-Clean & `DESIGN.md` / `tools/ui_policy.py` Compliant)
-- **BFF routes (all inside already-allowed `apps/web/server/api/commercial/`, zero `tools/arch_layers.json` edits)**:
-  - `apps/web/server/api/commercial/demo/[action].post.ts`: proxies prospect-host actions (`start | resend | verify | status | quote` → CP `/v1/customer/demo/*`, cookie-free, `Origin`/`Sec-Fetch-Site`/IP checked) and authenticated demo-host `quote` (verified via Odoo `/api/v1/me` `platform.is_demo === true` + CSRF double-submit).
-  - `apps/web/server/api/commercial/demo/enter.post.ts`: validates `demo_<12hex>` host, redeems one-time token via CP `POST /v1/customer/demo/redeem`, executes the exact two-hop `signInDemoUser` flow (`/web/session/authenticate` → `/api/v1/auth/device`), forwards auth cookies (`__Host-session_id`), sets `liwan_device` (`__Host-liwan_device`, 24h `maxAge`), ensures CSRF cookie, and returns `200 { ok: true }` without echoing any secret.
-  - `customerPrincipal()` in `customer-commercial.ts` returns `404` when `me.platform?.is_demo === true`, blocking all `/api/commercial/v1/**` subscription calls.
-- **Pages & UX (zero `<UModal>` business overlays)**:
-  - `/demo` (`apps/web/app/pages/demo/index.vue`): `SharedStandalonePage variant="split"` with 4-state flow (`form` with Turnstile → 6-digit `otp` → `preparing` polling `status` using `sessionStorage` `status_secret` so prospect host stays cookie-free → redirect to `enter_url`, or `busy`/`cooldown`/`failed` with direct quote CTA).
-  - `/demo/enter` (`apps/web/app/pages/demo/enter.vue`): `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; reads `#token=` on mount, strips hash immediately via `history.replaceState`, never renders token in template (`SECRET_RENDER`), POSTs `/api/commercial/demo/enter`, hard-loads `/`.
-  - `/demo/quote` (`apps/web/app/pages/demo/quote.vue`): routed authenticated page inside demo shell (`SharedPageContainer` + `SharedPageHeader` + `SharedFormSection` + `SharedFormActions` + `SharedUnsavedChanges`), 404 outside demo sessions.
-  - `/demo-expired` (`apps/web/app/pages/demo-expired.vue`): `SharedStandalonePage variant="split"` with Turnstile-protected quote form (forwarding optional validated `?demo=<uuid>` to link the quote to the expired demo session).
-  - `/login` on a `demo-*` host shows an informational alert linking back to `${prospectOrigin}/demo` to re-enter via SMS OTP.
-- **In-app countdown banner (`ShellNoticeBar`) & `/subscription` hiding**:
-  - `shellNotices.ts` / `useShellNotice.ts`: top-priority, non-dismissible `demo_active` notice with live `HH:MM` countdown (30s ticker, switches `info` → `warning` ≤ 2h, triggers `reportDemoExpired()` at 00:00, links to `/demo/quote`, bypasses `commercialMode === 'non_saas'`); adds `DemoActive` story in `apps/web/stories/shell/ShellNoticeBar.stories.ts`.
-  - `sessionCustomerCapabilities()` returns `[]` and `customerCommercial.ts` middleware aborts `/subscription*` with `404` when `me.platform?.is_demo === true`.
-- **`403 demo_expired` propagation**: wired across `apiSessionAdmission.ts`, `login.post.ts`, `loginFlow.ts` (`ERROR_KEYS['demo_expired']`), `useMe.ts`, `tenantSuspension.ts`, `useApi.ts`, `vue-query.ts`, and `auth.global.ts`, clearing session caches/drafts/toasts and redirecting to permanent `${prospectOrigin}/demo-expired` (`external: true` when cross-origin) so quote submission never fails during subdomain teardown.
-- **Locales**: `apps/web/i18n/locales/{ar,en}/demo.json` (strict `ar`/`en` parity, zero forbidden Arabic glossary terms) and `common.json` additions (`errors.codes.demo_expired`, `errors.codes.demo_external_disabled`, `auth.demoExpired`).
+- `demo_requests`: the visitor's fields (name, company, email, mobile, lang, `page_url`), the email HMAC, `lead_id`, the code digest, the code expiry, the attempt count and `verified_at`. The visitor fields are set to null when the session ends, or 24 hours after the request when no session was made, once the lead exists.
+- `demo_deliveries`: mail budget rows keyed by the HMAC of the destination and of the source address.
+- `demo_sessions`: slug, host, tenant id, database, request id, state (`provisioning | active | dropping | dropped | failed`), `registry_published`, the status digest and its expiry, `expires_at`, `applied_expires_at`, `extended_count`, `dropped_at`, `last_error`.
+- `demo_handoffs`: purpose (`initial | reenter`), state, `token_hash`, the AES-256-GCM `credentials_box` and `enter_token_box`, a 5-minute expiry and `consumed_at`.
+- `demo_claims`: the email HMAC, `cooldown_until`, `revoked_at`.
+- `demo_registry_state`: a singleton revision counter.
+- `public_contact_requests` is not changed, because part D1 deletes it.
 
-#### `apps/vendor-admin` (VA1-Compliant)
-- `server/utils/proxy.ts`: allowlists and method-binds `GET /v1/demos`, `POST /v1/demos/:id/extend`, `POST /v1/demos/:id/drop`.
-- `app/utils/adminNav.ts`: adds `demos` entry (`vendor.leads.manage`) directly below `leads`.
-- `/leads` (`vendorLeads.ts`, `pages/leads/[id].vue`): adds `demo` (`primary`) and `demo_quote` (`warning`) badges, filter values, and linked demo section pointing to `/demos?q=<host>`.
-- `/demos` (`pages/demos/index.vue`): `SharedListPage` with `SharedKpiStrip` showing active slots (`N / 10`), search/state filters, table linking each row to `/leads/[id]`, and inline `<SharedInlineConfirm>` actions for **Extend +24h** (required reason) and **Drop Now** (required reason + optional `clear_cooldown` checkbox) — zero `<UModal>`, zero native `confirm()`.
+### 10.2 Configuration
 
----
+In `apps/control-plane/src/config.ts`, documented in `deploy/control-plane/{env.example,env.production.example,shared-worker.env.example}` with `# [SECRET]` above secrets (as `test_production_compose.py` requires):
 
-## 3. Phased Delivery & Acceptance Criteria
+| Key | Meaning |
+| --- | --- |
+| `LIWAN_DEMO_ENABLED` | Default false, allowed in shared mode only |
+| `LIWAN_DEMO_SECRET` [SECRET] | At least 32 bytes, distinct from the service and effect keys. Keys the HMACs |
+| `LIWAN_DEMO_MAX_CONCURRENT` | 10 |
+| `LIWAN_DEMO_COOLDOWN_DAYS` | 30 |
+| `LIWAN_DEMO_MAIL_DAILY_LIMIT` | 300 |
+| `LIWAN_DEMO_REGISTRY_PATH` | Defaults to `<stateDir>/demo-registry/registry.json` |
+| `LIWAN_DEMO_CRM_URL` | Base URL of Liwan's workspace |
+| `LIWAN_DEMO_CRM_KEY` [SECRET] | The key of the Site demo intake (section 3.2) |
+| `LIWAN_DEMO_CRM_QUOTE_KEY` [SECRET] | The key of the Demo quote request intake |
 
-### 3.1 Phased Delivery Plan & Status Separation
+The Turnstile keys are the ones the human check reads today. The key values bind the intake, so no intake id is configured.
 
-Per [AGENTS.md](../../../AGENTS.md), approved requirements, branch implementation, and verification evidence are tracked separately:
+### 10.3 Code
 
-| Phase | Scope & Target Base | Status |
+All under `apps/control-plane/src/demo/`:
+
+- `http.ts`: six routes under `/v1/customer/demo/` (`start`, `resend`, `verify`, `status`, `redeem`, `quote`).
+- `service.ts`, `crypto.ts`, `registry.ts`, `worker.ts`, `scheduler.ts`.
+- `mail.ts`: the code mail, built with `commercial/mail-layout.ts` (one bilingual section, the `code` block) and sent with `sendMail` through `commercial/mail-adapter.ts`, the path `public-site/contact-requests.ts:5-6,66` uses today.
+- `crm-client.ts`: the two calls of section 3.1. Lead writes after `start` go through `commercial/outbox.ts` (`enqueueOutbox`, `claimOutbox`).
+- `effect-runner.ts`: modelled on `shared/tenant-deletion-effects-runner.ts`. The effect name `demo_effect` is already in `EFFECT_NAMES`.
+- The Turnstile verifier is imported from where part D1 leaves it, `apps/control-plane/src/human-check.ts` (today `src/public-site/human-check.ts`, imported at `src/http.ts:14` and used for the contact form and find-workspace at `src/http.ts:414-419`).
+- Registration lines only, in `src/http.ts`, `src/shared-worker-main.ts` (a `demo` step beside `commercial-scheduler` in the `maintenance` list, `:99`, with no edit to `commercial/scheduler.ts`) and `src/admin.ts`.
+- `packages/commercial-contracts/src/demo.ts` (new): the request and answer schemas, `demoMobileSchema` (international format, digits normalized), `demoEmailSchema` (trimmed, lowercased). `src/workspace-slug.ts` gets the `demo-` prefix, and `src/audit.ts` gets `demo.extended` and `demo.dropped` in `AUDIT_ACTIONS` (`:14`) and `demo` in `auditSubjectKindSchema` (`:67`). All three are in `packages/commercial-contracts`.
+- Why `tenant-deletion` is not reused: its plan is built from `customers JOIN shared_registry_bindings` (`commercial/tenant-deletion-plan.ts:61-77`), it prechecks payments (`:32-41`) and it holds for 72 hours. A demo has no customer, no payment and no hold. The control plane uses the `demo_effect` drop path of phase 1.
+
+### 10.4 Jobs
+
+- A fast pass for pending sessions and handoffs, gated by `ReleaseAdmission` and the runtime gate, one demo effect at a time.
+- `demo-expiry` every 60 seconds: mark `dropping`, unpublish the host, `demo_effect drop`, mark `dropped`, queue `{state: ended}`, scrub the handoff boxes, purge old requests and deliveries.
+- `demo-lead-outbox`: intake retries and reference writes, with last write wins by `reported_at`.
+
+### 10.5 Operator CLI (D8)
+
+`control-admin demo-list` (slug, request id, state, expiry), `demo-extend <slug> --hours <1..24> --reason <text>`, `demo-drop <slug> --reason <text> [--clear-cooldown]` and `demo-drain`. Each writes an audit row with the slug, the hours and the reason only. At milestone M5 the platform center adds extend and drop through the C5 read models and the `operations.manage` capability.
+
+## 11. Sign-in and link delivery
+
+- The handoff is steps 6 to 8 of section 2.1. The raw token exists only in the redirect URL fragment and in `enter_token_box` until redeemed.
+- `/demo/enter` (`apps/web/app/pages/demo/enter.vue`) sets `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, reads `#token=` on mount, removes the hash at once with `history.replaceState`, never renders the token, posts `/api/commercial/demo/enter` and hard-loads `/`. The relay returns `200 {ok: true}` and echoes no secret.
+- The device token from `clone` and `rotate_credentials` is meant to skip the code step in the two-hop sign-in. This is not verified in the code and is checked in the staging proof (AC-DEMO-11).
+- The `/login` page on a demo host shows a notice that links to the site's demo page (`NUXT_DEMO_SITE_URL`). No code and no mail is sent from a demo.
+- A `403 demo_expired` anywhere in the web app clears the session caches, drafts and toasts and redirects to `NUXT_DEMO_EXPIRED_URL` (`external: true`), so a quote request never fails during host teardown.
+
+## 12. Web (DG4c)
+
+- Relay routes, all inside `apps/web/server/api/commercial/`: `demo/[action].post.ts` for the prospect-host actions (`start`, `resend`, `verify`, `status`, cookie-free, origin and address checked) and for the demo-host `quote` (proved by `me.platform.is_demo === true` and a CSRF double-submit), and `demo/enter.post.ts`.
+- `customerPrincipal()` in `apps/web/server/utils/customer-commercial.ts:223` returns 404 when `me.platform?.is_demo === true`, which blocks `/api/commercial/v1/**`. `sessionCustomerCapabilities()` in `apps/web/app/utils/customerCapabilities.ts` returns `[]` in a demo, and `apps/web/app/middleware/customerCommercial.ts` aborts `/subscription*` with 404 there.
+- `/demo/quote` (`apps/web/app/pages/demo/quote.vue`) is a routed page in the demo shell (`SharedPageContainer`, `SharedPageHeader`, `SharedFormSection`, `SharedFormActions`, `SharedUnsavedChanges`), 404 outside a demo session. No `<UModal>` business overlay is used ([DESIGN.md](../../../DESIGN.md) section 5).
+- The banner is a top-priority, non-dismissible `demo_active` notice in `ShellNoticeBar` (`apps/web/app/utils/shellNotices.ts`, `apps/web/app/composables/useShellNotice.ts`). It shows the time left as `HH:MM` on a 30-second tick, the text of D11 ("sample data, deleted when the time ends, do not enter real data"), the `warning` tone in the last two hours, a link to `/demo/quote`, and it applies when `commercialMode` is `non_saas` as well. At 00:00 it reports `demo_expired`. A story `DemoActive` is added in `apps/web/stories/shell/ShellNoticeBar.stories.ts`.
+- Error handling for `demo_expired`: `apps/web/server/utils/apiSessionAdmission.ts`, `apps/web/server/api/auth/login.post.ts`, `apps/web/app/components/auth/loginFlow.ts` (`ERROR_KEYS['demo_expired']`), `apps/web/app/composables/useMe.ts`, `apps/web/app/utils/tenantSuspension.ts`, `apps/web/app/composables/useApi.ts`, `apps/web/app/plugins/vue-query.ts` and `apps/web/app/middleware/auth.global.ts`.
+- Locale files: `apps/web/i18n/locales/{ar,en}/demo.json` with strict `ar` and `en` parity, and error keys in `common.json` (`errors.codes.demo_expired`, `errors.codes.demo_external_disabled`, `auth.demoExpired`).
+
+## 13. The lead in CRM
+
+- The source of the lead is the intake's own source. The control plane never names a source.
+- The reference card on the lead page shows the title «تجربة النظام», the state, the detail, the expiry and the link when there is one. States: `pending` (waiting for the code, or preparing), `active`, `ended`, `failed`, `refused` (capacity).
+- A quote request adds the quote tag «طلب عرض سعر» and a note with the visitor's message to the same lead.
+- Deleting the lead deletes its references.
+- No owner mail is sent by the control plane. The lead's salesperson or team is notified by the CRM's own rules.
+
+## 14. Expiry and deletion
+
+- Expiry follows step 10 of section 2.1: Odoo locks the workspace at `expires_at`, the 60-second job unpublishes the host before it drops the database, and the visitor's fields are cleared.
+- The hosting contract allows the deletion by an explicit exemption in lifecycle item 5 of `liwan-shared-saas-and-sovereign-deployment.md`, with its status-log row (PR #1220). The exemption covers only a database that carries `is_demo` and is named `liwan_demo_<12hex>`, and the drop path refuses any other.
+- A demo database is never backed up and never upgraded. Registration data stays in the CRM lead, and demo data is wiped.
+- A release drain drops live demos and revokes their cooldown claims (section 9.3).
+
+## 15. Phases mapped to parts
+
+| Phase | Part | State |
 | --- | --- | --- |
-| **Phase 1 — Foundation** (`deploy-demo-foundation` on `origin/main`) | This specification; `deploy/release/tenant_template.py` (`calendar.attendee.access_token`); `deploy/release/demo_template.py`; `deploy/demo/seed_demo.py` + `deploy/test_demo_seed.py`; `tools/shared_saas_lifecycle/demo_effect.py` + `effect_schema.py` + `effect_gate.py`; `init-host.sh` & `liwan-effect-network@.service` `demo-registry` plumbing. Zero file overlap with active commercial or backup trains. | Implementation & scratch-DB verification in progress on `deploy-demo-foundation`. |
-| **Phase 2 — Odoo Demo Mode, Outward Fences & Contracts** (stacked on `platform-drop-post-trial` / `liwan_platform 19.0.1.17.0`) | `liwan_platform 19.0.1.18.0` (`is_demo`, `demo_expires_at`, `LiwanDemoExpired`, two-predicate outward guards, `outbound_mail`, `sms_gateway`, `_liwan_mobile_required`); outward fences in `liwan_notify`, `liwan_integrations_sa`, `liwan_inbox`, `liwan_telephony`, `liwan_finance`, `liwan_payments`, `liwan_ai`; `liwan_shared_dbselect`; `liwan_api`; `packages/contracts`. | Approved requirement; not yet implemented or verified. |
-| **Phase 3 — Edge Guard, Stack, AI Service, Host Checks & Release** (stacked post-`cp-remove-self-signup`, `tools-restore-large-workspace`, `codex/deploy-unified-backups`) | `deploy/shared/guard.mjs`, `start.mjs`, `securityHeaders.mjs`; Nuxt `tenantHostResolver.ts`, `tenantRequest.ts`, `prospectHost.ts`, `tenant-boundary.ts`; `apps/ai-service`; `deploy/stack/{Caddyfile,compose.yml,golden/deltas.json}`; `deploy/environments/*` + `bringup.py`; `deploy/host_checks.py`; `deploy/release/release.py`. | Approved requirement; not yet implemented or verified. |
-| **Phase 4 — Control Plane, Customer Web UI & Vendor Admin** (stacked post-commercial SQL migration train) | `packages/commercial-contracts`; `apps/control-plane` SQL migration (`schema_099.sql` or `schema_103.sql`), `src/demo/*`, `control-admin demo-drain`, lead email templates & audit feed; `apps/web` `/demo*` pages, BFF routes, `ShellNoticeBar` countdown, `/subscription` hiding, `403 demo_expired` propagation; `apps/vendor-admin` `/leads` updates & `/demos` console. | Approved requirement; not yet implemented or verified. |
+| 1: template, seeder, effect | DG1 | Done by PR #1211. Leftovers: the seeder's `is_demo` conditionals go in DG2a, the release calls and the lock hardening go in DG4b |
+| 2: Odoo demo mode and fences | DG2a (`liwan_platform`, `liwan_api`, `liwan_shared_dbselect`, `me` contract), then DG2b (the seven application addons) | Not implemented |
+| 3: edge, stack, host checks, release | DG4b | Not implemented |
+| 4: CRM reference, engine, web, site | DG3, DG4a, DG4c, WS1 | Not implemented |
 
-### 3.2 Acceptance Criteria
+Part DG3 also removes the unused event. The files are `packages/contracts/src/integrations/events.ts` (the type in `EventTypeV1Schema`, `LeadCreatedEventDataSchema` and its entry in `EventV1Schema`), `packages/contracts/src/integrations/__tests__/events.test.ts`, `packages/contracts/fixtures/events/crm.lead.created.json`, the sections of the integration contract that describe it (sections 4, 6, 12, 16 and 17 of `2026-12-21-integration-keys-and-events-contract.md`), and the regenerated `docs/api/openapi.json` (`python3 -B tools/api_surface.py`). A contract with no emitter and no consumer is accumulation. The same part writes the final lead reference shape of section 3.1 into the zod and the contract in place of the draft shape in that contract, and removes the draft-status comment on `crm.leads.reference.write` in `packages/contracts/src/integrations/keys.ts`.
 
-Every criterion below requires fresh automated test evidence (unit/integration/scratch-DB) in its phase PR, plus a separate staging live-stack proof before any owner authorization to enable `LIWAN_DEMO_ENABLED=true` in production (mirroring [Hosting and acceptance contract](liwan-shared-saas-and-sovereign-deployment.md)):
+## 16. Acceptance criteria
 
-1. **AC-DEMO-01 — Verification, Abuse Budget & Free-Mail Acceptance**: `/demo` accepts any valid email (including free-mail domains) + Saudi mobile, fails closed when Turnstile is unavailable or rejected before reserving SMS budget, enforces PostgreSQL HMAC per-mobile/per-IP/daily SMS limits, preserves existing OTP codes on SMS transport failure, and commits failed OTP attempt counts.
-2. **AC-DEMO-02 — Concurrency Cap, Same-Mobile Re-Entry & 30-Day Cooldown**: At `active_count == LIWAN_DEMO_MAX_CONCURRENT`, verified visitors are captured in `public_contact_requests` (`source = 'demo'`) with an owner email and receive `outcome = 'busy'` without creating a `demo_claims` cooldown. Re-verifying the same mobile during an active 24h demo triggers `rotate_credentials` and enters the same workspace without consuming a slot. A second demo within 30 days for the same mobile or email returns `outcome = 'cooldown'` unless cleared by vendor-admin `drop(clear_cooldown=true)`.
-3. **AC-DEMO-03 — Ephemeral 5-Minute Handoff & 24h Demo Session**: `demo_handoffs.credentials_box` and `enter_token_box` (AES-256-GCM) are wiped to `NULL` atomically on first `POST /v1/customer/demo/redeem` (rejecting replay with `400 invalid_handoff`) or by the 60s expiry sweep. `/demo/enter` strips `#token=` from the URL hash immediately, never echoes secrets, and establishes a 24h `__Host-session_id` + `__Host-liwan_device` while paying tenants remain on a 1h session TTL and sibling demo sessions survive concurrent starts/drops (`registryRevision: 1`).
-4. **AC-DEMO-04 — Hard 24h Lockout, Safe Drop Order & AC-01 Non-Enumeration**: At `demo_expires_at <= now`, Odoo refuses logins (`LiwanDemoExpired` → `403 demo_expired`), API/session calls, websockets, and signed `ir_binary` downloads; the web UI redirects to `${prospectOrigin}/demo-expired`. The 60s `demo-expiry` job unpublishes the host from `demo-registry/registry.json` **before** running `demo_effect(drop)`. Dropped `demo-<12hex>.<domain>` `GET`/`HEAD` visits receive `302 https://<prospectHost>/demo-expired` (`no-store`), while unknown non-demo hosts, `POST`s, and WebSocket upgrades continue returning AC-01 `403 tenant_boundary_rejected`.
-5. **AC-DEMO-05 — Zero Outward Communications & Paid-Tenant Parity**: In a demo DB (`is_demo=True`), zero SMTP sockets, OCI mail calls, Authentica SMS calls, Meta/WhatsApp/TikTok/Twilio calls, PBX calls, ZATCA Fatoora submissions, or Paymob gateway calls can execute (external endpoints return `403 demo_external_disabled`), Saudi 15% VAT invoices post cleanly with zero `account.edi.document` rows, `liwan_shared_dbselect` excludes `liwan_demo_*` from `list_cron_dbs`, and `payment_suspended` / `expired` paid tenants still send login codes and password resets.
-6. **AC-DEMO-06 — Capped Platform AI & `ai-service` Isolation**: Active demos run the platform AI assistant strictly within `5+5` messages, `50,000` cost units ($0.50), `5` tool calls/run, and `1024` output tokens/run, with `ai.knowledge=false` and BYOK/external-send writes returning `403 demo_external_disabled`. `apps/ai-service` resolves `demo_<12hex>` fail-closed from `LIWAN_DEMO_REGISTRY_PATH` (clash-checked against main registry) while keeping `databases()` main-only.
-7. **AC-DEMO-07 — Golden Template Sealing, Seeder Completeness & `demo_effect` Safety**: `deploy/demo/seed_demo.py` seeds all shipped apps on a real Odoo 19 scratch DB, strips `group_vendor_support` from `base.user_admin`, leaves zero queued `mail.mail` / `account.edi.document` / secret params, emits `LIWAN_DEMO_SEED:ok`, and passes `tenant_template.build_check_script(modules)` (with `calendar.attendee.access_token` regenerated on clone). `demo_effect` rejects any DB outside `^liwan_demo_[a-f0-9]{12}$`, verifies `is_demo = true` as the `odoo` role before dropping, respects `runtime-gate`, and drops DB + filestore + classification cleanly.
-8. **AC-DEMO-08 — Release & Host-Checks Safety**: `release.py` invokes `drop_ephemeral_demos()` in both `quiesce()` and `roll_back()`, builds the golden demo template best-effort in `prepare_commit()`, and prunes old demo templates in `prune()`. `host_checks.py` unions active demo DBs into `registered_databases()` without adding them to `registered_tenants()`, suppressing false unbound-DB alerts while catching orphaned `liwan_demo_*` DBs.
-9. **AC-DEMO-09 — Funnel, Banner, `/subscription` Hiding & Vendor Admin**: Active demos show a non-dismissible `ShellNoticeBar` `HH:MM` countdown linking to `/demo/quote` and hide all `/subscription*` navigation and endpoints (`404`). Quotes create or upgrade `public_contact_requests` to `source = 'demo_quote'` with an urgent bilingual email notice. Vendor-admin `/leads` displays `demo` and `demo_quote` badges + linked demo cards, and `/demos` shows `N / 10` capacity and executes audited `extend` and `drop` actions (zero PII in `audit_events`).
-10. **AC-DEMO-10 — Static & Governance Gates**: All phases pass `tools/arch_policy.py --base origin/main` (zero `commercial.allowed` growth), `tools/sudo_gate.py --base origin/main` (zero new `sudo()`), `tools/ui_policy.py` (zero `<UModal>` business overlays, strict RTL/locale parity), `tools/docs_policy.py`, `tools/forbidden_terms.py`, `tools/secret_guard.py`, `deploy/stack/test_golden.py`, and `deploy/control-plane/test_production_compose.py`.
-11. **AC-DEMO-11 — Live-Provider & Staging Proof Gate**: Simulated OTP/Turnstile tests remain separate from live staging verification with real Authentica SMS, Cloudflare Turnstile, golden template build/clone, 24h expiry teardown, and release cutover drain before any production enablement.
+Every criterion needs fresh automated test evidence in its part's PR. A separate staging live-stack proof is required before the owner authorizes `LIWAN_DEMO_ENABLED=true` in production ([hosting and acceptance contract](liwan-shared-saas-and-sovereign-deployment.md)).
+
+1. **AC-DEMO-01, verification and abuse budget.** A free-mail address is refused by the CRM intake and gets no code. An unreachable or failed human check stops before any mail, budget or CRM call. The per-email, per-address and daily mail limits hold. A failed send keeps the previous code valid. Failed attempts are committed. The mobile number is stored on the lead and used for nothing else.
+2. **AC-DEMO-02, concurrency, re-entry, cooldown.** At the limit a verified visitor gets `busy`, the lead's reference reads `refused` and no claim is made. The same email during a live demo enters the same workspace through `rotate_credentials` with no new slot. A second demo for the same email inside the cooldown answers `cooldown`, unless an operator ran `demo-drop --clear-cooldown`.
+3. **AC-DEMO-03, handoff and session.** `credentials_box` and `enter_token_box` (AES-256-GCM) become NULL in the same transaction as the first `POST /v1/customer/demo/redeem`, which rejects a replay with `400 invalid_handoff`, or at the latest at the 60-second sweep. `/demo/enter` removes `#token=` from the URL at once and never echoes a secret. A demo host gets a 24-hour `__Host-session_id` and `__Host-liwan_device`, paying tenants keep the 1-hour session, and sibling demo sessions survive concurrent starts and drops (`registryRevision: 1`).
+4. **AC-DEMO-04, lockout, drop order, non-enumeration.** At `demo_expires_at <= now` Odoo refuses logins (`LiwanDemoExpired` gives `403 demo_expired`), API and session calls, websockets and signed `ir_binary` downloads, and the web app redirects to the configured site URL. The 60-second job unpublishes the host from `demo-registry/registry.json` before it runs `demo_effect(drop)`. A `GET` or `HEAD` to a dropped `demo-<12hex>.<domain>` gets `302` to the configured site URL (`no-store`). Unknown non-demo hosts, POSTs and websocket upgrades keep the AC-01 `403 tenant_boundary_rejected`.
+5. **AC-DEMO-05, zero outward communication and paid-tenant parity.** In a demo database no SMTP socket, OCI mail call, SMS call, Meta, WhatsApp, TikTok or Twilio call, PBX call, ZATCA submission, gateway call or signed outbound event (P1b) can run, and the external endpoints answer `403 demo_external_disabled`. A 15% VAT invoice posts with no `account.edi.document` row. `list_cron_dbs` omits `liwan_demo_*`. `payment_suspended` and `expired` paid tenants still send login codes and password resets.
+6. **AC-DEMO-06, capped AI and ai-service isolation.** An active demo runs the platform assistant within 5 and 5 messages, 50,000 cost units, 5 tool calls per run and 1024 output tokens per run, with `ai.knowledge=false`. Own-key and external-send writes answer `403 demo_external_disabled`. `apps/ai-service` resolves `demo_<12hex>` fail closed from `LIWAN_DEMO_REGISTRY_PATH`, clash-checked against the main registry, and `databases()` stays tenants only.
+7. **AC-DEMO-07, template, seeder, effect.** `deploy/demo/seed_demo.py` seeds every shipped application on a real Odoo 19 scratch database, removes `group_vendor_support` from `base.user_admin`, leaves no queued `mail.mail`, no `account.edi.document` and no secret parameter, prints `LIWAN_DEMO_SEED:ok`, and passes `tenant_template.build_check_script(modules)` with `calendar.attendee.access_token` regenerated on clone. `demo_effect` rejects a database outside `^liwan_demo_[a-f0-9]{12}$`, verifies `is_demo = true` as the `odoo` role before a drop, respects `runtime-gate`, and drops the database, filestore and classification.
+8. **AC-DEMO-08, release and host checks.** `release.py` runs `drop_ephemeral_demos()` in `quiesce()` and `roll_back()`, builds the template best effort in `prepare_commit()` and prunes in `prune()`. `host_checks.py` adds active demo databases to `registered_databases()` and not to `registered_tenants()`, so an orphan `liwan_demo_*` database still alerts. The template build lock is a path created by host init with a fixed owner and group, and an account outside that group cannot hold it.
+9. **AC-DEMO-09, funnel and seller view.** Every accepted form is a lead in Liwan's CRM with the demo source. Each demo outcome reaches the lead's reference, by retry when the CRM was unreachable. A quote request from the banner or from the site's expired page lands on the same lead with the quote tag. An active demo shows the fixed banner and hides `/subscription*`. `control-admin demo-extend` and `demo-drop` write audit rows without personal data. No vendor-admin or control-plane screen exists.
+10. **AC-DEMO-10, static and governance gates.** Every part passes `tools/arch_policy.py --base origin/main` (no growth of `commercial.allowed`), `tools/sudo_gate.py --base origin/main` (no new `sudo()`), `tools/ui_policy.py` (no `<UModal>` business overlay, `ar` and `en` parity), `tools/docs_policy.py`, `tools/forbidden_terms.py`, `tools/secret_guard.py`, `deploy/stack/test_golden.py` and `deploy/control-plane/test_production_compose.py`.
+11. **AC-DEMO-11, staging proof.** A real Turnstile, a real mail code, the template build and clone, the 24-hour expiry and drop, a release drain, the device token skipping the code step at entry, and the lead with its reference visible in a staging CRM, all before any production enablement. Simulated checks stay separate from this proof.
+12. **AC-DEMO-12, registration data.** After the drop the control plane holds no visitor name, company, email or mobile for that session. The cooldown key is an HMAC of the lowercase email with any `+tag` removed from the local part.
+
+## 17. Limits
+
+- The human check (Turnstile) is verified first. An unreachable or failed check stops before any budget, mail or CRM call.
+- Per visitor address (IPv4 /32, IPv6 /64, `apps/control-plane/src/client-address-bucket.ts`): 5 `start` calls in 10 minutes.
+- Mail budget in PostgreSQL: per email 1 per minute, 3 per hour and 5 per day. Per address 10 per hour and 20 per day. A global daily cap.
+- Code: 6 digits, 10 minutes, 5 attempts committed before the answer, constant-time compare, HMAC digest only.
+- Cooldown key: the lowercase email with any `+tag` removed from the local part.
+- `status`: an HMAC secret valid for 30 minutes, covered by the Caddy zone.
+- Handoff: 5 minutes, single use, boxes wiped on redeem or by the sweep.
+- No SMS is sent by the control plane.
+
+## 18. Removed from the earlier draft
+
+- SMS and the Authentica adapter: the adapter, its config keys, the SMS budget and the `sms_*` columns.
+- Saudi-mobile identity, same-mobile re-entry and cooldown by mobile.
+- Acceptance of free-mail addresses.
+- `public_contact_requests` as the lead store with the sources `demo` and `demo_quote`, and its migration.
+- Owner email notices from the control plane and `CONTACT_NOTIFY_EMAIL` for the demo.
+- The `apps/vendor-admin` `/leads` badges and the `/demos` console, with its proxy and navigation entries.
+- The vendor `/v1/demos` schemas and the `leads.ts` additions.
+- The prospect-host pages `/demo` and `/demo-expired` and their Turnstile CSP.
+- The optional `me` fields.
+- The bases `platform-drop-post-trial`, `cp-remove-self-signup`, `design-p2` and `acct-w1`, and the migration numbers 099 and 103.
+- The public quote route with `?demo=<uuid>`.
+- The event `crm.lead.created` as a demo dependency, and a `source_code` column on `utm.source`.
+- The tracked `deploy/data/demo-registry/.gitkeep`: no registry directory is tracked, and an unset `LIWAN_DEMO_REGISTRY_DIR` mounts a directory inside the release checkout like the restore registry.
