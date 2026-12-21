@@ -33,6 +33,8 @@ page describes the route and how to add a host. It states what the files do; it 
 | `.tiktokcdn.com`, `.tiktokcdn-us.com`, `.tiktokv.com` | `odoo-addons/liwan_inbox/adapters/tiktok.py:47` (`MEDIA_DOMAINS`; the media URL is named by TikTok's answer, so these are domain suffixes) |
 | `api.twilio.com` | `odoo-addons/liwan_integrations_sa/providers/twilio/client.py:13` (`API_BASE`, the account API of every SMS and voice call) |
 | `lookups.twilio.com` | `odoo-addons/liwan_integrations_sa/providers/twilio/lookup.py:11` (`LOOKUP_BASE`, phone-number lookup before a message is sent) |
+| `messaging.twilio.com` | `liwan_inbox/adapters/twilio_sender.py` and `liwan_inbox/adapters/twilio.py` for WhatsApp sender verification, profile updates and typing indicators |
+| `mms.twiliocdn.com` | `liwan_inbox/adapters/twilio.py` for redirected incoming media. The download sends Twilio credentials only to `api.twilio.com`. |
 | `content.twilio.com` | `odoo-addons/liwan_integrations_sa/providers/twilio/messaging.py:12` (`CONTENT_API`, the message templates a send names) |
 | `ksa.paymob.com`, `uae.paymob.com`, `accept.paymob.com`, `oman.paymob.com` | stock `payment_paymob/const.py` `API_MAPPING`, one per account country that `liwan_payments` offers (default `SA`) |
 | `gw-fatoora.zatca.gov.sa` | stock `l10n_sa_edi/models/account_journal.py` (`sandbox`, `preprod` simulation and `prod` Fatoora phase 2 gateway, called via `liwan_finance`) |

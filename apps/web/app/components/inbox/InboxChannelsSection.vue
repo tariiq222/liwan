@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { InboxChannelWork } from '@liwan/contracts'
+import { channelCanManageMeta } from '@/composables/inbox/inboxChannelConnection'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { useInboxFlowsEnabled, useInboxTemplatesEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
@@ -19,8 +21,8 @@ const admin = useInboxChannels(computed(() => canManage.value))
 const work = useInboxChannelWork(computed(() => !canManage.value))
 // A reference row is offered only when the viewer can do one of its actions; a templates manager never sees a TikTok
 // row it cannot open, and automation alone opens both kinds.
-const workable = (channel: { kind: string }) => can('inbox.automation.manage')
-  || (channel.kind === 'whatsapp' && ((templatesOn.value && can('inbox.templates.manage')) || (flowsOn.value && can('inbox.flows.manage'))))
+const workable = (channel: InboxChannelWork) => can('inbox.automation.manage')
+  || (channel.kind === 'whatsapp' && ((templatesOn.value && can('inbox.templates.manage')) || (channelCanManageMeta(channel) && flowsOn.value && can('inbox.flows.manage'))))
 const adminRows = computed(() => (canManage.value ? admin.data.value?.items ?? [] : []))
 const workRows = computed(() => (canManage.value ? [] : (work.data.value?.items ?? []).filter(workable)))
 const hasRows = computed(() => adminRows.value.length > 0 || workRows.value.length > 0)
@@ -53,6 +55,7 @@ const refetch = () => (canManage.value ? admin.refetch() : work.refetch())
               {{ t(channelKindLabelKey(channel.kind)) }} ·
               <bdi v-if="channel.kind === 'tiktok' && channel.connection.label" dir="ltr">@{{ channel.connection.label }}</bdi>
               <bdi v-else-if="channel.phone_number_id" dir="ltr">{{ channel.phone_number_id }}</bdi>
+              <template v-if="channel.kind === 'whatsapp'"> · {{ t(`integrations.provider.${channel.connection.provider}`) }}</template>
               <template v-if="channel.department"> · {{ channel.department.name }}</template>
             </span>
           </span>
@@ -74,7 +77,7 @@ const refetch = () => (canManage.value ? admin.refetch() : work.refetch())
         </span>
         <span class="flex flex-wrap items-center gap-2">
           <UButton v-if="channel.kind === 'whatsapp' && templatesOn && can('inbox.templates.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel.id}`" :label="t('inbox.templates.title')" :data-testid="`inbox-work-templates-${channel.id}`" />
-          <UButton v-if="channel.kind === 'whatsapp' && flowsOn && can('inbox.flows.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel.id}`" :label="t('inbox.flows.title')" :data-testid="`inbox-work-flows-${channel.id}`" />
+          <UButton v-if="channelCanManageMeta(channel) && flowsOn && can('inbox.flows.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel.id}`" :label="t('inbox.flows.title')" :data-testid="`inbox-work-flows-${channel.id}`" />
           <UButton v-if="can('inbox.automation.manage')" size="sm" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel.id}`" :label="t('inbox.automation.messages.title')" :data-testid="`inbox-work-automation-${channel.id}`" />
         </span>
       </div>

@@ -1,8 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Wire shapes of the inbox settings, lists and channels."""
 from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_inbox.adapters import twilio
+from odoo.addons.liwan_inbox.models.constants import HOOK_PATHS
 from odoo.addons.liwan_inbox.serializers.channel_health import dump_health
-from odoo.addons.liwan_inbox.serializers.conversation import dump_attachment, dump_ref
+from odoo.addons.liwan_inbox.serializers.conversation import (
+    dump_attachment,
+    dump_channel_provider,
+    dump_ref,
+)
 
 
 def dump_settings(settings):
@@ -105,6 +111,7 @@ def dump_template(template):
         'param_count': template.param_count,
         'editable': template.editable,
         'supported': template.supported,
+        **({'can_delete': template._liwan_can_delete_twilio()} if template.channel_id._liwan_is_twilio() else {}),
     }
 
 
@@ -115,6 +122,7 @@ def dump_channel_work(channel):
     """
     return {
         'id': channel.id, 'name': channel.name, 'kind': channel.kind, 'department': dump_ref(channel.department_id),
+        **dump_channel_provider(channel),
     }
 
 
@@ -138,13 +146,18 @@ def dump_connection(connection):
 def dump_channel(channel):
     """The channel for its administrator.
 
-    The provider account, its secrets and its webhook address belong to the connection and are managed on the
-    integrations page; the channel reports the account it serves. A TikTok channel is its account, so it has no
-    phone number id. `health` reads "unknown" until its provider health is read (Meta's number health for WhatsApp).
+    The provider account and secrets are managed in Integrations. The Twilio channel also exposes the tenant's
+    pinned callback URL for configuring its WhatsApp sender. TikTok channels have no phone number.
     """
     tiktok = channel.kind == 'tiktok'
     connection = channel.connection_id
+    twilio_details = {
+        'twilio_webhook_url': twilio.callback_url(channel.get_base_url(), HOOK_PATHS['whatsapp']),
+        'meta_connection': dump_connection(channel.meta_connection_id) if channel.meta_connection_id else None,
+        'meta_phone_number_id': channel.meta_phone_number_id or None,
+    } if channel._liwan_is_twilio() else {}
     return {
+        **twilio_details,
         'id': channel.id,
         'name': channel.name,
         'kind': channel.kind,

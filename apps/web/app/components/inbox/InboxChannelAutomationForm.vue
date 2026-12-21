@@ -24,7 +24,8 @@ watch(() => props.automation, (automation) => {
   initial.value = JSON.stringify(draft.value)
 })
 const dirty = computed(() => JSON.stringify(draft.value) !== initial.value)
-const write = computed(() => automationWrite(draft.value, props.kind))
+const twilio = computed(() => props.automation.provider === 'twilio' ? { hasMeta: props.automation.has_meta === true } : undefined)
+const write = computed(() => automationWrite(draft.value, props.kind, twilio.value))
 const tiktok = computed(() => props.kind === 'tiktok')
 const csatQuestionMax = computed(() => (tiktok.value ? TIKTOK_SURVEY_QUESTION_MAX : 1024))
 // TikTok sends the survey as a button card, so its question is that card's title: a stored question longer than the
@@ -71,6 +72,7 @@ function submit() {
             :label="t('inbox.automation.welcome.title')"
             :channel-id="props.channelId"
             :kind="props.kind"
+            :twilio="twilio"
             :allowed="tiktok ? WELCOME_TEXT_ONLY : undefined"
             :text-max="tiktok ? TIKTOK_WELCOME_MAX : undefined"
           />
@@ -93,6 +95,7 @@ function submit() {
             :label="t('inbox.automation.away.title')"
             :channel-id="props.channelId"
             :kind="props.kind"
+            :twilio="twilio"
             :allowed="tiktok ? AWAY_TEXT_OR_CARD : undefined"
           />
           <p v-if="missing('away')" class="text-sm text-error" role="alert">{{ t('inbox.automation.contentRequired') }}</p>

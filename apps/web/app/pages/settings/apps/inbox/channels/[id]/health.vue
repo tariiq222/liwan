@@ -8,6 +8,7 @@ import InboxChannelFailedDeliveries from '@/components/inbox/InboxChannelFailedD
 import InboxChannelHealthCard from '@/components/inbox/InboxChannelHealthCard.vue'
 import InboxChannelSending from '@/components/inbox/campaigns/InboxChannelSending.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
+import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
 import InboxWebhookFields from '@/components/inbox/InboxWebhookFields.vue'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
 import { useInboxCampaignsEnabled } from '@/composables/inbox/useInboxCampaigns'
@@ -27,6 +28,7 @@ const id = computed(() => {
 const campaignsOn = useInboxCampaignsEnabled()
 const query = useInboxChannel(id)
 const channel = query.data
+const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
 const { mutate: refresh, isPending: refreshing } = useTestInboxChannel(() => id.value ?? 0)
 const backTo = '/settings/apps/inbox#channels'
 
@@ -34,9 +36,10 @@ const QUALITY_TAG_TONE = { green: 'success', yellow: 'warning', red: 'error', un
 const tags = computed(() => {
   const value = channel.value
   if (!value) return []
+  const state = statusTag({ tone: CHANNEL_STATE_TONE[value.state], label: t(`inbox.channelStates.${value.state}`) })
   const { health } = value
   return [
-    statusTag({ tone: CHANNEL_STATE_TONE[value.state], label: t(`inbox.channelStates.${value.state}`) }),
+    state,
     { label: `${t('inbox.health.tiles.quality')}: ${t(`inbox.health.quality.${health.quality_rating}`)}`, tone: QUALITY_TAG_TONE[health.quality_rating], testId: 'inbox-health-quality-tag' },
     { label: `${t('inbox.health.tiles.limit')}: ${t(`inbox.health.limit.${health.messaging_limit}`)}`, kind: 'count' as const },
   ]
@@ -44,7 +47,9 @@ const tags = computed(() => {
 const checked = computed(() => channel.value?.health.checked_at ? t('inbox.health.checkedAt', { time: formatDateTime(channel.value.health.checked_at) }) : t('inbox.health.neverChecked'))
 function runRefresh() {
   refresh(undefined, {
-    onSuccess: () => toast.add({ title: t('inbox.health.refreshed'), color: 'success' }),
+    onSuccess: (value) => value.state === 'connected' || !isTwilio.value
+      ? toast.add({ title: t(isTwilio.value ? 'inbox.settings.channels.tested' : 'inbox.health.refreshed'), color: 'success' })
+      : toast.add({ title: t('inbox.settings.channels.testFailed'), color: 'error' }),
     onError: e => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }),
   })
 }
@@ -61,19 +66,25 @@ function runRefresh() {
     @retry="hydrated && query.refetch()"
   >
     <template v-if="channel" #actions>
-      <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="refreshing" :disabled="!hydrated || refreshing" :label="t('inbox.health.refresh')" data-testid="inbox-health-refresh" @click="runRefresh" />
+      <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="refreshing" :disabled="!hydrated || refreshing" :label="t(isTwilio ? 'inbox.settings.channels.test' : 'inbox.health.refresh')" data-testid="inbox-health-refresh" @click="runRefresh" />
     </template>
 
     <template v-if="channel && id">
       <InboxChannelTabs :channel-id="id" :kind="channel.kind" />
       <p class="text-sm text-muted" data-testid="inbox-health-checked">{{ checked }}</p>
       <UAlert v-if="channel.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.settings.channels.lastError')" :description="providerText(channel.last_error)" data-testid="inbox-channel-error" />
-      <InboxChannelHealthCard :health="channel.health" />
+      <InboxChannelHealthCard :health="channel.health" :twilio="isTwilio" />
       <InboxChannelSending v-if="campaignsOn" :channel-id="id" can-edit />
       <InboxChannelAlerts :channel-id="id" />
       <InboxChannelFailedDeliveries v-if="channel.kind === 'whatsapp'" :channel-id="id" />
-      <InboxWebhookFields />
-      <InboxChannelActions :channel="channel" />
+      <template v-if="isTwilio">
+        <InboxTwilioWebhook :url="channel.twilio_webhook_url ?? null" />
+        <p class="text-sm text-muted">{{ t('inbox.settings.channels.twilio.healthHint') }}</p>
+      </template>
+      <template v-else>
+        <InboxWebhookFields />
+        <InboxChannelActions :channel="channel" />
+      </template>
     </template>
   </SharedRecordPage>
 </template>

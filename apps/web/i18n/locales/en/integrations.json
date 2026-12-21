@@ -12,6 +12,7 @@
     },
     "use": {
       "inbox": {
+        "twilio": "Customer messages: WhatsApp through Twilio",
         "whatsapp": "Customer messages: WhatsApp",
         "tiktok": "Customer messages: TikTok"
       },

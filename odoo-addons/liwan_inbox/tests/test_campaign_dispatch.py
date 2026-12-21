@@ -300,6 +300,35 @@ class TestCampaignDispatch(CampaignCase):
         self.run_campaigns()
         self.assertEqual((campaign.state, campaign.pause_reason), ('paused', 'channel_disabled'))
 
+    def test_disconnected_sender_pauses_before_snapshot_and_media_upload(self):
+        self.make_contact()
+        template = self.make_template(category='marketing', body='Hi {{1}}', header_type='image')
+        attachment = self.env['ir.attachment'].create({
+            'name': 'offer.png', 'raw': PNG, 'mimetype': 'image/png', 'res_model': 'liwan.inbox.campaign', 'res_id': 0,
+        })
+        campaign = self.launched(template=template, header_attachment_id=attachment.id)
+        self.channel.state = 'draft'
+
+        with patch.object(requests, 'request') as request:
+            self.run_campaigns()
+            self.env['liwan.inbox.message']._liwan_run_outbox()
+        request.assert_not_called()
+        self.assertEqual((campaign.state, campaign.pause_reason, campaign.pause_detail),
+                         ('paused', 'token', 'The channel is not connected.'))
+        self.assertFalse(campaign.snapshot_done or campaign.recipient_ids or campaign.header_media_id)
+
+    def test_an_errored_owner_holds_the_campaign_and_it_resumes_once_connected(self):
+        contact = self.make_contact()
+        campaign = self.launched()
+        self.channel.state = 'error'
+        self.run_campaigns()
+        self.assertEqual((campaign.state, campaign.pause_reason), ('running', False))
+        self.assertFalse(campaign.snapshot_done or campaign.recipient_ids)
+        self.channel.state = 'connected'
+        self.run_campaigns()
+        self.assertEqual(campaign.state, 'running')
+        self.assertEqual(self.recipient_of(campaign, contact).state, 'queued')
+
     def test_the_campaign_cron_does_nothing_when_the_feature_is_off(self):
         contact = self.make_contact()
         campaign = self.launched()

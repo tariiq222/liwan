@@ -16,7 +16,7 @@ const meta = {
   component: InboxChannelOpportunityMode,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/apps/inbox/channels/[id]/index.vue:173', 'إعداد القناة الذي يحدد هل تفتح أول رسالة في محادثة جديدة فرصة مبيعات تلقائيًا أم يدويًا. يظهر لمن يدير القناة وإعدادات المبيعات فقط وحين يكون تطبيق المبيعات مفعّلًا.'),
+    ...storyContext('apps/web/app/pages/settings/apps/inbox/channels/[id]/index.vue:224', 'إعداد القناة الذي يحدد هل تفتح أول رسالة في محادثة جديدة فرصة مبيعات تلقائيًا أم يدويًا. يظهر لمن يدير القناة وإعدادات المبيعات فقط وحين يكون تطبيق المبيعات مفعّلًا.'),
     ...setting('manual').parameters,
   },
   args: { channelId: 4 },
