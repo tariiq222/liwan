@@ -92,7 +92,7 @@ class LiwanInboxMessageOutbox(models.Model):
                 or conversation._liwan_replied_since(conversation.typing_requested_at)):
             return
         channel = conversation.channel_id
-        if channel.kind == 'whatsapp' and not channel._liwan_can_send():
+        if channel.kind == 'whatsapp' and not channel._liwan_route().send:
             return
         try:
             if channel._liwan_is_twilio():
@@ -359,7 +359,7 @@ class LiwanInboxMessageOutbox(models.Model):
     def _liwan_send_reaction(self):
         self.ensure_one()
         channel = self.conversation_id.channel_id
-        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_can_send()):
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
             self._liwan_reaction_failed(retryable=False)
             return
         try:
@@ -385,7 +385,7 @@ class LiwanInboxMessageOutbox(models.Model):
         self.ensure_one()
         conversation = self.conversation_id
         channel = conversation.channel_id
-        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_can_send()):
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
             self._liwan_receipt_failed(retryable=False)
             return
         try:

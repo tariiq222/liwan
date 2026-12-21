@@ -29,7 +29,7 @@ class LiwanInboxTwilioMedia(models.Model):
         channel = conversation.channel_id
         if (
             self.direction != 'out' or self.kind not in media_rules.MAX_BYTES
-            or not channel._liwan_is_twilio() or not channel._liwan_can_send()
+            or not channel._liwan_is_twilio() or not channel._liwan_route().send
             or not self.company_id or self.company_id != conversation.company_id
             or self.company_id != channel.owner_company_id
         ):

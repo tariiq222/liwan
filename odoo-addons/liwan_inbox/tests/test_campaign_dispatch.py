@@ -307,7 +307,7 @@ class TestCampaignDispatch(CampaignCase):
             'name': 'offer.png', 'raw': PNG, 'mimetype': 'image/png', 'res_model': 'liwan.inbox.campaign', 'res_id': 0,
         })
         campaign = self.launched(template=template, header_attachment_id=attachment.id)
-        self.channel.state = 'error'
+        self.channel.state = 'draft'
 
         with patch.object(requests, 'request') as request:
             self.run_campaigns()

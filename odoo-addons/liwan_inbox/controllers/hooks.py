@@ -22,6 +22,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_inbox.adapters import twilio, whatsapp
+from odoo.addons.liwan_inbox.models.channel import twilio_holds
 from odoo.addons.liwan_inbox.models.constants import HOOK_PATHS, WHATSAPP_FEATURE
 from odoo.addons.liwan_integrations_sa.providers.twilio import (
     signature as twilio_signature,
@@ -73,13 +74,12 @@ def signed_by(channel, raw, signature):
 
 
 def has_twilio_sender(Channel, numbers):
-    destinations = [f'+{number}' for number in numbers]
-    lines = Channel.search([
-        ('kind', '=', 'whatsapp'), ('state', '=', 'connected'), ('phone_number_id', 'in', destinations),
-    ])
-    for line in lines:
+    """Whether a Twilio channel that can verify its own deliveries holds one of the signed NUMBERS."""
+    for number, owner in Channel._liwan_number_owners(numbers).items():
+        if not twilio_holds(owner, number):
+            continue
         try:
-            if line._liwan_hook_secret('auth_token'):
+            if owner._liwan_hook_secret('auth_token'):
                 return True
         except UserError:
             continue

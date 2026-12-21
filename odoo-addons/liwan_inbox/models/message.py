@@ -368,7 +368,7 @@ class LiwanInboxMessage(models.Model):
             raise LiwanAccessRule(
                 INVALID, self.env._('The channel is disabled.'), details={'reason': 'inbox_channel_disabled'},
             )
-        if channel.kind == 'whatsapp' and not channel._liwan_can_send():
+        if channel.kind == 'whatsapp' and not channel._liwan_route().send:
             raise LiwanAccessRule(
                 INVALID, self.env._('The channel is not connected.'), details={'reason': 'inbox_channel_not_connected'},
             )
@@ -596,7 +596,7 @@ class LiwanInboxMessage(models.Model):
         """Queue the read receipt of this inbound message unless one was already queued or sent."""
         channel = self.conversation_id.channel_id
         # Twilio only marks the message as read when a typing indicator is sent.
-        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_can_send()):
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
             return
         if self.direction == 'in' and self.provider_message_id and not self.read_receipt:
             self.read_receipt = 'pending'
@@ -625,8 +625,11 @@ class LiwanInboxMessage(models.Model):
             domain.append(('conversation_id.channel_id', '=', channel.id))
         message = self.search([*domain, ('provider_message_id', '=', update.provider_id)], limit=1)
         is_twilio = channel and channel._liwan_is_twilio()
-        if not message and is_twilio and self.search_count([*domain, ('send_token', '!=', False)], limit=1):
-            # Twilio can post a status before the send transaction stores the Message SID.
+        if not message and is_twilio and self.search_count([
+            *domain, ('send_token', '!=', False), ('send_started_at', '<=', update.sent_at),
+        ], limit=1):
+            # Twilio can post a status before the send transaction stores the Message SID. A send that started after the
+            # status arrived cannot be its message, and with no send in flight the SID is not one this inbox sent.
             raise UserError(self.env._('A Twilio send is still being recorded.'))
         if not message or message.delivery_state == 'failed':
             return message

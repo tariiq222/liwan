@@ -1,9 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import json
+from datetime import timedelta
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from odoo import fields
+from odoo.exceptions import UserError
 from odoo.tests import tagged
 from odoo.tests.common import BaseCase
 
@@ -225,21 +227,103 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
                 self.assertError(self.post(form, url), 403, 'forbidden')
         self.assertFalse(self.events())
 
-    def test_unready_channels_refuse_inbound_but_accept_status_callbacks(self):
+    # The number-ownership decision table: (row, Twilio (state, connection), Meta (state, connection, confirmed number),
+    # expected (Twilio sends, Meta sends, Twilio takes the customer message, Meta keeps the customer message,
+    # Twilio takes a status, Meta takes a status, stored copies of one customer message sent through both)).
+    # Row 12's Meta send is not asserted: a Meta channel with no confirmed number cannot be ranked against Twilio.
+    OWNERSHIP_TABLE = (
+        ('1 twilio connected alone', ('connected', 'connected'), ('disabled', 'connected', False), (1, 0, 1, 0, 1, 0, 1)),
+        ('1 twilio errored alone', ('error', 'connected'), ('disabled', 'connected', False), (1, 0, 1, 0, 1, 0, 1)),
+        ('1 meta connected alone', ('disabled', 'connected'), ('connected', 'connected', True), (0, 1, 0, 1, 0, 1, 1)),
+        ('1 meta errored alone', ('disabled', 'connected'), ('error', 'connected', True), (0, 1, 0, 1, 0, 1, 1)),
+        ('2 twilio on an errored account', ('connected', 'error'), ('disabled', 'connected', False), (1, 0, 1, 0, 1, 0, 1)),
+        ('2 meta on an errored account', ('disabled', 'connected'), ('error', 'error', True), (0, 1, 0, 1, 0, 1, 1)),
+        ('3 twilio on a disabled account', ('connected', 'disabled'), ('disabled', 'connected', False), (0, 0, 0, 0, 0, 0, 0)),
+        ('3 meta on a disabled account', ('disabled', 'connected'), ('connected', 'disabled', True), (0, 0, 0, 0, 0, 0, 0)),
+        ('4 twilio draft alone', ('draft', 'connected'), ('disabled', 'connected', False), (0, 0, 1, 0, 1, 0, 1)),
+        ('4 meta draft alone', ('disabled', 'connected'), ('draft', 'connected', False), (0, 0, 0, 1, 0, 1, 1)),
+        ('5 twilio connected, meta errored', ('connected', 'connected'), ('error', 'connected', True), (1, 0, 1, 0, 1, 1, 1)),
+        ('5 both errored', ('error', 'connected'), ('error', 'connected', True), (1, 0, 1, 0, 1, 1, 1)),
+        ('5 twilio on an errored account', ('connected', 'error'), ('error', 'connected', True), (1, 0, 1, 0, 1, 1, 1)),
+        ('6 connected twilio on a disabled account', ('connected', 'disabled'), ('error', 'connected', True), (0, 1, 0, 1, 0, 1, 1)),
+        ('6 errored twilio on a disabled account', ('error', 'disabled'), ('connected', 'connected', True), (0, 1, 0, 1, 0, 1, 1)),
+        ('7 meta connected, twilio errored', ('error', 'connected'), ('connected', 'connected', True), (0, 1, 0, 1, 1, 1, 1)),
+        ('8 connected meta on a disabled account', ('error', 'connected'), ('connected', 'disabled', True), (1, 0, 1, 0, 1, 0, 1)),
+        ('9 errored meta on a disabled account', ('error', 'connected'), ('error', 'disabled', True), (1, 0, 1, 0, 1, 0, 1)),
+        ('10 twilio draft, meta connected', ('draft', 'connected'), ('connected', 'connected', True), (0, 1, 0, 1, 1, 1, 1)),
+        ('10 twilio draft, meta errored', ('draft', 'connected'), ('error', 'connected', True), (0, 1, 0, 1, 1, 1, 1)),
+        ('11 twilio connected, meta draft', ('connected', 'connected'), ('draft', 'connected', False), (1, 0, 1, 0, 1, 1, 1)),
+        ('12 twilio errored, meta errored without a number', ('error', 'connected'), ('error', 'connected', False),
+         (1, None, 1, 0, 1, 1, 1)),
+        ('14 both draft', ('draft', 'connected'), ('draft', 'connected', False), (0, 0, 1, 0, 1, 1, 1)),
+    )
+
+    def set_row(self, twilio_state, meta_state):
+        (self.twilio_channel | self.channel).write({'state': 'disabled'})
+        (self.twilio_channel | self.channel).connection_id.write({'state': 'connected'})
+        self.env.flush_all()  # the previous row's connected channel leaves before this row's one takes the number
+        state, connection = twilio_state
+        self.twilio_channel.write({'state': state})
+        self.twilio_channel.connection_id.state = connection
+        state, connection, confirmed = meta_state
+        self.channel.write({'state': state, 'display_phone_number': SENDER[1:] if confirmed else False})
+        self.channel.connection_id.state = connection
+
+    def test_number_ownership_follows_the_decision_table(self):
+        Event = self.env['liwan.inbox.event']
+        for number, (row, twilio_state, meta_state, expected) in enumerate(self.OWNERSHIP_TABLE, start=20):
+            with self.subTest(row=row):
+                self.set_row(twilio_state, meta_state)
+                twilio_send, meta_send, twilio_message, meta_message, twilio_status, meta_status, copies = expected
+                self.assertEqual(self.twilio_channel._liwan_route().send, bool(twilio_send))
+                if meta_send is not None:
+                    self.assertEqual(self.channel._liwan_route().send, bool(meta_send))
+                self.assertEqual(self.channel._liwan_route().statuses, bool(meta_status))
+
+                wamid, sid = f'wamid.TABLE{number}', f'SM{number:032d}'
+                delivery = wa.inbound_text(provider_id=wamid)
+                delivery['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = SENDER
+                raw = wa.body_of(delivery)
+                meta = self.url_open(HOOK, data=raw, method='POST', headers={
+                    'Content-Type': 'application/json', 'X-Hub-Signature-256': wa.sign(raw),
+                })
+                stored = Event.search([('channel_id', '=', self.channel.id), ('dedupe_key', '=', Event._liwan_dedupe_key(self.channel, raw))])
+                self.assertEqual(meta.status_code == 200 and stored.payload.encode() == raw, bool(meta_message))
+                inbound = self.post({**INBOUND, 'MessageSid': sid, 'Body': 'مرحبا', 'SmsStatus': 'received'})
+                self.assertEqual(inbound.status_code, 200 if twilio_message else 403)
+                status = self.post({
+                    **INBOUND, 'MessageSid': f'SM{number + 500:032d}', 'From': 'whatsapp:' + SENDER,
+                    'To': 'whatsapp:' + CUSTOMER, 'MessageStatus': 'delivered',
+                })
+                self.assertEqual(status.status_code, 200 if twilio_status else 403)
+                self.process_pending_events()
+                self.assertEqual(len(self.customer_message_copies(wamid, sid)), copies)
+
+    def test_two_meta_channels_of_one_number_send_through_the_lower_id(self):
+        """Row 13: a number registered again under a new Meta phone id, both channels in error."""
+        self.twilio_channel.state = 'disabled'
+        self.channel.write({'state': 'error', 'display_phone_number': SENDER[1:]})
+        again = self.make_channel(phone_id='100000000013', display_phone_number=SENDER[1:])
+        again.state = 'error'
+        self.assertEqual((self.channel._liwan_route().send, again._liwan_route().send), (True, False))
+        self.assertEqual((self.channel._liwan_route().statuses, again._liwan_route().statuses), (True, True))
+        self.assertEqual(self.env['liwan.inbox.channel']._liwan_number_owners([SENDER[1:]]), {SENDER[1:]: self.channel})
+
+    def test_a_disabled_channel_and_a_bad_signature_are_refused(self):
         inbound = {**INBOUND, 'Body': 'مرحبا', 'SmsStatus': 'received'}
-        status = {**INBOUND, 'From': 'whatsapp:' + SENDER, 'To': 'whatsapp:' + CUSTOMER}
-        for index, (state, delivery) in enumerate((('draft', 'sent'), ('error', 'delivered')), 1):
-            self.twilio_channel.state = state
-            with self.subTest(state=state):
-                self.assertError(self.post(inbound), 403, 'forbidden')
-                self.assertEqual(len(self.events()), index - 1)
-                response = self.post({**status, 'MessageStatus': delivery})
-                self.assertEqual((response.status_code, response.text), (200, '<Response/>'))
-                self.assertEqual(len(self.events()), index)
+        status = {**INBOUND, 'From': 'whatsapp:' + SENDER, 'To': 'whatsapp:' + CUSTOMER, 'MessageStatus': 'read'}
         self.twilio_channel.state = 'disabled'
         self.assertError(self.post(inbound), 403, 'forbidden')
-        self.assertError(self.post({**status, 'MessageStatus': 'read'}), 403, 'forbidden')
-        self.assertEqual(len(self.events()), 2)
+        self.assertError(self.post(status), 403, 'forbidden')
+        for state in ('error', 'connected'):
+            self.twilio_channel.state = state
+            for signed in ({'X-Twilio-Signature': 'forged'}, {}):
+                with self.subTest(state=state, signature=signed):
+                    refused = self.url_open(HOOK, data=urlencode(inbound), method='POST', headers={
+                        'Content-Type': 'application/x-www-form-urlencoded', **signed,
+                    })
+                    self.assertError(refused, 403, 'forbidden')
+        self.assertFalse(self.events())
 
     def test_reordered_form_replay_creates_one_message_and_empty_twiml(self):
         form = {**INBOUND, 'Body': 'مرحبا', 'ProfileName': 'عميل', 'SmsStatus': 'received'}
@@ -288,6 +372,133 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
         event = self.pending_meta_event()
         event._liwan_process()
         self.assertEqual(event.state, 'done')
+
+    def test_an_unknown_status_sid_is_ignored_unless_a_send_that_could_be_it_is_in_flight(self):
+        Message = self.env['liwan.inbox.message']
+        sid = 'SM' + '7' * 32
+        arrived = fields.Datetime.now()
+        update = whatsapp.StatusUpdate(sid, 'delivered', arrived, None)
+        self.assertFalse(Message._liwan_apply_status(update, channel=self.twilio_channel))
+        sending = Message._liwan_queue_free_form(self.make_conversation(self.twilio_channel), {'kind': 'text', 'body': 'x'})
+        sending.write({'send_token': 'token', 'send_started_at': arrived + timedelta(seconds=30)})
+        self.assertFalse(Message._liwan_apply_status(update, channel=self.twilio_channel), 'a send that began later cannot be it')
+        sending.send_started_at = arrived - timedelta(seconds=30)
+        with self.assertRaises(UserError):
+            Message._liwan_apply_status(update, channel=self.twilio_channel)
+        sending.write({'send_token': False, 'send_started_at': False, 'provider_message_id': sid, 'delivery_state': 'sent'})
+        self.assertEqual(Message._liwan_apply_status(update, channel=self.twilio_channel), sending)
+        self.assertEqual(sending.delivery_state, 'delivered')
+
+    def test_a_twilio_channel_whose_health_check_failed_still_sends(self):
+        Message = self.env['liwan.inbox.message']
+        message = Message._liwan_queue_free_form(self.make_conversation(self.twilio_channel), {'kind': 'text', 'body': 'x'})
+        self.twilio_channel.state = 'error'
+        queued = Message._liwan_queue_free_form(self.make_conversation(self.twilio_channel), {'kind': 'text', 'body': 'y'})
+        sids = ['SM' + '8' * 32, 'SM' + '9' * 32]
+        with patch.object(client, 'call', side_effect=[{'sid': sid, 'status': 'queued'} for sid in sids]):
+            Message._liwan_run_outbox()
+        self.assertEqual((message.delivery_state, queued.delivery_state), ('sent', 'sent'))
+        self.assertEqual(set((message | queued).mapped('provider_message_id')), set(sids))
+
+    def process_pending_events(self):
+        for event in self.env['liwan.inbox.event'].search([('state', '=', 'pending')]):
+            event._liwan_process()
+
+    def customer_message_copies(self, *provider_ids):
+        return self.env['liwan.inbox.message'].search([('provider_message_id', 'in', provider_ids), ('direction', '=', 'in')])
+
+    def deliver_both(self, number, *, meta_first):
+        """One customer message arriving through Meta and through Twilio; returns its stored copies."""
+        wamid, sid = f'wamid.COPY{number}', f'SM{number:032d}'
+        delivery = wa.inbound_text(provider_id=wamid)
+        delivery['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = SENDER
+        deliveries = [
+            lambda: self.post_meta(wa.body_of(delivery)),
+            lambda: self.post({**INBOUND, 'MessageSid': sid, 'Body': 'مرحبا', 'SmsStatus': 'received'}),
+        ]
+        for deliver in (deliveries if meta_first else deliveries[::-1]):
+            deliver()
+        self.process_pending_events()
+        return self.customer_message_copies(wamid, sid), sid
+
+    def test_one_copy_of_a_customer_message_is_stored_when_twilio_is_errored_next_to_an_idle_meta_channel(self):
+        self.twilio_channel.state = 'error'
+        number = 0
+        for meta_state in ('draft', 'error'):
+            for meta_first in (True, False):
+                number += 1
+                with self.subTest(meta_state=meta_state, meta_first=meta_first):
+                    self.channel.state = meta_state
+                    copies, sid = self.deliver_both(number, meta_first=meta_first)
+                    self.assertEqual(copies.mapped('provider_message_id'), [sid], 'the Twilio channel owns the number')
+
+    def test_a_connected_twilio_channel_still_owns_the_number_and_a_draft_one_leaves_the_meta_copy(self):
+        self.channel.state = 'draft'
+        copies, sid = self.deliver_both(5, meta_first=True)
+        self.assertEqual(copies.mapped('provider_message_id'), [sid])
+        self.twilio_channel.state = 'draft'
+        self.channel.write({'state': 'connected', 'display_phone_number': SENDER[1:]})
+        for meta_first in (True, False):
+            with self.subTest(meta_first=meta_first):
+                number = 6 if meta_first else 7
+                wamid = f'wamid.COPY{number}'
+                delivery = wa.inbound_text(provider_id=wamid)
+                delivery['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = SENDER
+                self.post_meta(wa.body_of(delivery))
+                refused = self.post({**INBOUND, 'MessageSid': f'SM{number:032d}', 'Body': 'مرحبا', 'SmsStatus': 'received'})
+                self.assertError(refused, 403, 'forbidden')
+                self.process_pending_events()
+                self.assertEqual(self.customer_message_copies(wamid).mapped('provider_message_id'), [wamid])
+
+    def test_a_connected_meta_channel_keeps_the_number_from_an_errored_twilio_channel(self):
+        self.twilio_channel.state = 'error'
+        self.channel.display_phone_number = SENDER[1:]
+        for meta_first in (True, False):
+            with self.subTest(meta_first=meta_first):
+                number = 8 if meta_first else 9
+                wamid = f'wamid.COPY{number}'
+                delivery = wa.inbound_text(provider_id=wamid)
+                delivery['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = SENDER
+                self.post_meta(wa.body_of(delivery))
+                refused = self.post({**INBOUND, 'MessageSid': f'SM{number:032d}', 'Body': 'مرحبا', 'SmsStatus': 'received'})
+                self.assertError(refused, 403, 'forbidden')
+                self.process_pending_events()
+                self.assertEqual(self.customer_message_copies(wamid).mapped('provider_message_id'), [wamid])
+
+    def test_an_errored_twilio_channel_alone_sends_and_receives_for_a_number_an_errored_meta_channel_shares(self):
+        Message = self.env['liwan.inbox.message']
+        meta_conversation = self.make_conversation()
+        old = Message._liwan_queue_free_form(meta_conversation, {'kind': 'text', 'body': 'queued before the error'})
+        self.twilio_channel.state = 'error'
+        self.channel.write({'state': 'error', 'display_phone_number': SENDER[1:]})
+
+        self.assertEqual((self.twilio_channel._liwan_route().send, self.channel._liwan_route().send), (True, False))
+        with self.assertRaises(LiwanAccessRule):
+            Message._liwan_queue_free_form(meta_conversation, {'kind': 'text', 'body': 'reply'})
+        with patch.object(whatsapp, 'send_text') as send_text:
+            Message._liwan_run_outbox()
+        send_text.assert_not_called()
+        self.assertEqual(old.delivery_state, 'failed')
+        for number, meta_first in ((10, True), (11, False)):
+            with self.subTest(meta_first=meta_first):
+                copies, sid = self.deliver_both(number, meta_first=meta_first)
+                self.assertEqual(copies.mapped('provider_message_id'), [sid])
+
+    def test_an_errored_meta_channel_cannot_send_next_to_a_connected_twilio_channel_with_its_number(self):
+        self.channel.write({'state': 'error', 'display_phone_number': SENDER[1:]})
+        self.assertEqual((self.twilio_channel._liwan_route().send, self.channel._liwan_route().send), (True, False))
+        with self.assertRaises(LiwanAccessRule):
+            self.env['liwan.inbox.message']._liwan_queue_free_form(self.make_conversation(), {'kind': 'text', 'body': 'reply'})
+
+    def test_an_errored_twilio_channel_still_hands_its_number_to_a_connected_meta_channel(self):
+        self.twilio_channel.state = 'error'
+        self.channel.display_phone_number = SENDER[1:]
+        self.assertEqual((self.twilio_channel._liwan_route().send, self.channel._liwan_route().send), (False, True))
+        with self.assertRaises(LiwanAccessRule):
+            self.env['liwan.inbox.message']._liwan_queue_free_form(
+                self.make_conversation(self.twilio_channel), {'kind': 'text', 'body': 'reply'},
+            )
+        self.env['liwan.inbox.message']._liwan_queue_free_form(self.make_conversation(), {'kind': 'text', 'body': 'reply'})
 
     def test_connected_twilio_suppresses_conflicting_meta_messages_and_reactions_only(self):
         Message = self.env['liwan.inbox.message']
@@ -368,6 +579,7 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
         )
 
         self.channel.state = 'error'
+        self.env.flush_all()  # the connected Meta channel lets the number go before Twilio connects to it
         self.twilio_channel.state = 'connected'
         for state in ('error', 'draft'):
             self.channel.state = state
@@ -413,6 +625,7 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
         self.assertEqual((inbound.read_receipt, inbound.agent_reaction_pending, conversation.typing_pending), ('pending', True, True))
 
         self.channel.state = 'error'
+        self.env.flush_all()  # the connected Meta channel lets the number go before Twilio connects to it
         self.twilio_channel.state = 'connected'
         with patch.object(whatsapp, 'mark_read') as read, patch.object(whatsapp, 'send_reaction') as react:
             self.env['liwan.inbox.message']._liwan_run_outbox()
@@ -429,7 +642,7 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
         Message = self.env['liwan.inbox.message']
         conversation = self.make_conversation(self.twilio_channel)
         template = self.make_template(channel=self.twilio_channel, provider_template_id=CONTENT)
-        self.twilio_channel.state = 'error'
+        self.twilio_channel.state = 'draft'
 
         for enqueue in (
             lambda: Message._liwan_queue_free_form(conversation, {'kind': 'text', 'body': 'reply'}),
@@ -450,7 +663,7 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
         inbound.provider_message_id = 'SM' + '6' * 32
         typing_thread.write({'typing_pending': True, 'typing_requested_at': fields.Datetime.now()})
 
-        self.twilio_channel.state = 'error'
+        self.twilio_channel.state = 'draft'
         with (
             patch.object(twilio, 'send') as send,
             patch.object(twilio, 'send_typing') as typing,

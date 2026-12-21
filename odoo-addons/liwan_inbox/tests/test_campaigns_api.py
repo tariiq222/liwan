@@ -142,7 +142,7 @@ class TestCampaignsApi(CampaignCase):
         ):
             with self.subTest(label):
                 self.invalid(self.api('POST', path(campaign), {}))
-        self.channel.state = 'error'
+        self.channel.state = 'draft'
         self.invalid(self.api('POST', path(self.make_campaign()), {}))
         self.channel.state = 'connected'
 
