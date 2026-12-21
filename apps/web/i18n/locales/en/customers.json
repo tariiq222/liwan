@@ -114,7 +114,7 @@
         "address_zip": "The postal code is not valid",
         "address_country_id": "The country is not valid"
       },
-      "identityBeforeParent": "A contact has no company identity. Clear the reference, legal name and logo to link this customer to a company."
+      "identityBeforeParent": "A contact has no company identity. Clear every value in this section, including the logo, to link this customer to a company."
     },
     "conflict": {
       "title": "Customers with this number exist",

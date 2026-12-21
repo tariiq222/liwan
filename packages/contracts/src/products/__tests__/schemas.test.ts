@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  PRODUCT_LIMITS,
   ProductCreateSchema,
   ProductListSchema,
   ProductPatchSchema,
@@ -10,6 +9,7 @@ import {
   ProductSettingsSchema,
   ProductTaxChoiceListSchema,
 } from '../index'
+import { IMAGE_UPLOAD_LIMITS } from '../../common/imageUpload'
 
 const PRICE = {
   unit_price: 100, amount_untaxed: 100, amount_tax: 15, amount_total: 115,
@@ -98,7 +98,7 @@ describe('ProductCreateSchema', () => {
 
 const IMAGE = { name: 'p.png', mimetype: 'image/png', data: 'iVBORw0KGgo=' }
 
-describe('ProductImageSchema', () => {
+describe('the product image', () => {
   it('takes a named JPEG or PNG with base64 data, on create, and null to clear it on an edit', () => {
     expect(ProductCreateSchema.parse({ name: 'Oil', type: 'goods', image: IMAGE }).image).toEqual(IMAGE)
     expect(ProductPatchSchema.parse({ image: IMAGE }).image).toEqual(IMAGE)
@@ -106,7 +106,7 @@ describe('ProductImageSchema', () => {
     expect(() => ProductCreateSchema.parse({ name: 'Oil', type: 'goods', image: null })).toThrow()
     expect(() => ProductPatchSchema.parse({ image: { ...IMAGE, mimetype: 'image/gif' } })).toThrow()
     expect(() => ProductPatchSchema.parse({ image: { ...IMAGE, data: '' } })).toThrow()
-    expect(() => ProductPatchSchema.parse({ image: { ...IMAGE, data: 'A'.repeat(PRODUCT_LIMITS.imageData + 1) } })).toThrow()
+    expect(() => ProductPatchSchema.parse({ image: { ...IMAGE, data: 'A'.repeat(IMAGE_UPLOAD_LIMITS.data + 1) } })).toThrow()
     expect(() => ProductPatchSchema.parse({ image: { name: 'p.png', data: IMAGE.data } })).toThrow()
     expect(() => ProductPatchSchema.parse({ image: { ...IMAGE, extra: 1 } })).toThrow()
   })

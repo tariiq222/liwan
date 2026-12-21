@@ -19,6 +19,17 @@ export const emptyIdentityDraft = (): CustomerIdentityDraft => ({
   externalRef: '', legalName: '', taxNumber: '', commercialRegistration: '', street: '', street2: '', city: '', zip: '', countryId: null, logo: { kind: 'keep' },
 })
 
+/**
+ * Whether a saved customer holds any identity value (a reference, legal name, tax number, registration, any address part or a
+ * logo). The API refuses to make such a party a contact unless the same request clears them all, so the form keeps the
+ * identity section open for it while a parent is chosen.
+ */
+export function customerHoldsIdentity(customer: Customer | null | undefined): boolean {
+  if (!customer) return false
+  const { street, street2, city, zip, country } = customer.address
+  return customer.has_logo || [customer.external_ref, customer.legal_name, customer.tax_number, customer.commercial_registration, street, street2, city, zip].some(Boolean) || country !== null
+}
+
 /** The identity of a saved customer as the form holds it. */
 export function identityDraftOf(customer: Customer | null | undefined): CustomerIdentityDraft {
   if (!customer) return emptyIdentityDraft()

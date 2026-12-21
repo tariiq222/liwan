@@ -7,7 +7,7 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 import { customerConflictCandidates, customerFormField, customerPropertyError, type CustomerIdentityField } from '@/composables/customers/customerErrors'
 import { shouldResetCustomerDraft, topAlertVisible, useCustomerFormFields, useShownCustomerFields } from '@/composables/customers/customerFormState'
 import { emptyCustomerFields, parentPickerOffered, partyKindForm } from '@/composables/customers/customerPartyKind'
-import { customerCreateBody, customerPatchBody, emptyIdentityDraft, identityDraftOf, type CustomerDraft, type CustomerIdentityDraft } from '@/composables/customers/customerPayload'
+import { customerCreateBody, customerHoldsIdentity, customerPatchBody, emptyIdentityDraft, identityDraftOf, type CustomerDraft, type CustomerIdentityDraft } from '@/composables/customers/customerPayload'
 import { useCustomerCompanies } from '@/composables/customers/useCustomerCompanies'
 import { useCustomerCountries } from '@/composables/customers/useCustomerCountries'
 import { useCreateCustomer, useUpdateCustomer } from '@/composables/customers/useCustomers'
@@ -40,8 +40,8 @@ const anyCompany = useCustomerCompanies('', 1)
 const { changed: customChanged, dirty: customDirty, errors: customErrors, change: changeCustomFields } = useCustomerFormFields(() => fields.value)
 // The identity of a commercial party (no parent): the API refuses these inputs on a contact, so the form offers them only while no parent is chosen.
 const identity = ref<CustomerIdentityDraft>(emptyIdentityDraft())
-// A saved customer that still holds a reference, a legal name or a logo keeps the section while a parent is chosen: the API refuses to make it a contact until the same request clears them.
-const holdsIdentity = computed(() => !!props.customer && (!!props.customer.external_ref || !!props.customer.legal_name || props.customer.has_logo))
+// A saved customer that still holds any identity value keeps the section while a parent is chosen: the API refuses to make it a contact until the same request clears them.
+const holdsIdentity = computed(() => customerHoldsIdentity(props.customer))
 const identityOffered = computed(() => parentId.value === null || holdsIdentity.value)
 const nameError = ref<string>()
 watch(name, () => { nameError.value = undefined })

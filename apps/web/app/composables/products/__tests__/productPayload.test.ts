@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Product, ProductImage } from '@liwan/contracts'
+import type { ImageUpload, Product } from '@liwan/contracts'
 import { productCreateBody, productPatchBody, type ProductDraft } from '../productPayload'
 
 const product: Product = {
@@ -7,7 +7,7 @@ const product: Product = {
   price: { unit_price: 120, amount_untaxed: 120, amount_tax: 18, amount_total: 138, currency: { id: 2, name: 'SAR', symbol: 'ر.س' } },
   company: null, active: true, taxes: [{ id: 11, name: 'VAT', amount: 15 }],
 }
-const image: ProductImage = { name: 'a.png', mimetype: 'image/png', data: 'AAAA' }
+const image: ImageUpload = { name: 'a.png', mimetype: 'image/png', data: 'AAAA' }
 const saved = (): ProductDraft => ({ name: product.name, code: '', type: product.type, description: product.description ?? '', price: product.list_price, taxId: null, image: { kind: 'keep' }, trackInventory: null, invoicePolicy: null })
 const both = { manage: true, prices: true }
 const manager = { manage: true, prices: false }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Customer } from '@liwan/contracts'
-import type { ProductImage } from '@liwan/contracts'
-import { customerCreateBody, customerPatchBody, emptyIdentityDraft, identityDraftOf, type CustomerDraft } from '../customerPayload'
+import type { ImageUpload } from '@liwan/contracts'
+import { customerCreateBody, customerHoldsIdentity, customerPatchBody, emptyIdentityDraft, identityDraftOf, type CustomerDraft } from '../customerPayload'
 
 const customer: Customer = { id: 4, name: 'منى العتيبي', erased: false, phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, active: true, company: null, external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, address: { street: null, street2: null, city: null, zip: null, country: null }, has_logo: false, properties: [] }
 const draft: CustomerDraft = { name: customer.name, phone: customer.phone!, email: customer.email!, isCompany: false, canChoosePartyKind: false, parentId: null, changedFields: {}, identity: null }
@@ -52,7 +52,7 @@ describe('customerPatchBody', () => {
   })
 })
 
-const logo: ProductImage = { name: 'logo.png', mimetype: 'image/png', data: 'AAAA' }
+const logo: ImageUpload = { name: 'logo.png', mimetype: 'image/png', data: 'AAAA' }
 const company: Customer = {
   ...customer, is_company: true, external_ref: 'CUS-9', legal_name: 'شركة النخيل', tax_number: '3000', commercial_registration: '1010',
   address: { street: 'الملك فهد', street2: null, city: 'جدة', zip: '21442', country: { id: 191, name: 'السعودية' } }, has_logo: true,
@@ -86,5 +86,30 @@ describe('the identity of a commercial party', () => {
     })
     expect(customerPatchBody(company, { ...draft, name: company.name, identity: { ...saved, logo: { kind: 'remove' } } })).toEqual({ logo: null })
     expect(customerPatchBody(company, { ...draft, name: company.name, identity: { ...saved, logo: { kind: 'set', image: logo } } })).toEqual({ logo })
+  })
+})
+
+describe('customerHoldsIdentity', () => {
+  it('is false for no customer and for one with no identity value', () => {
+    expect(customerHoldsIdentity(null)).toBe(false)
+    expect(customerHoldsIdentity(customer)).toBe(false)
+  })
+
+  it('is true for any one identity value', () => {
+    const address = customer.address
+    for (const held of [
+      { external_ref: 'A' }, { legal_name: 'A' }, { tax_number: '1' }, { commercial_registration: '1' }, { has_logo: true },
+      { address: { ...address, street: 's' } }, { address: { ...address, street2: 's' } }, { address: { ...address, city: 'c' } },
+      { address: { ...address, zip: '1' } }, { address: { ...address, country: { id: 1, name: 'x' } } },
+    ]) expect(customerHoldsIdentity({ ...customer, ...held })).toBe(true)
+  })
+
+  it('sends every cleared value as null together with the parent', () => {
+    const held: Customer = { ...company, parent: null }
+    const cleared = { ...identityDraftOf(held), externalRef: '', legalName: '', taxNumber: '', commercialRegistration: '', street: '', street2: '', city: '', zip: '', countryId: null, logo: { kind: 'remove' as const } }
+    expect(customerPatchBody(held, { ...draft, name: held.name, parentId: 2, identity: cleared })).toEqual({
+      parent_id: 2, external_ref: null, legal_name: null, tax_number: null, commercial_registration: null,
+      address: { street: null, city: null, zip: null, country_id: null }, logo: null,
+    })
   })
 })

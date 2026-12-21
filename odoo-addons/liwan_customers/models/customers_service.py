@@ -29,8 +29,11 @@ DOCUMENT_TEXTS = {
     'commercial_registration': ('company_registry', 32),
 }
 LOGO_FIELD = 'logo'
-# What a party keeps of its company identity: given a parent, it must lose them in the same write.
-COMPANY_IDENTITY_FIELDS = ('ref', 'liwan_legal_name', 'image_1920')
+# What a party keeps of its company identity. Given a parent, it must lose them in the same write: stock would otherwise
+# overwrite them from the parent, or push the tax number and the address up onto a parent that has none.
+COMPANY_IDENTITY_FIELDS = (
+    'ref', 'liwan_legal_name', 'image_1920', 'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'country_id',
+)
 ADDRESS_KEY = 'address'
 # The texts of an address, each the res.partner field of the same name, and its country.
 ADDRESS_TEXTS = ('street', 'street2', 'city', 'zip')
@@ -389,7 +392,7 @@ class LiwanCustomersService(models.AbstractModel):
         if 'properties' in values:
             vals[PROPERTIES_FIELD] = self._liwan_property_values(values['properties'], customer)
         vals.update(self._liwan_document_values(values, company, customer))
-        if customer and vals.get('parent_id'):
+        if customer and not customer.parent_id and vals.get('parent_id'):
             self._liwan_check_becomes_contact(customer, vals)
         return vals
 
@@ -406,14 +409,15 @@ class LiwanCustomersService(models.AbstractModel):
             field: _document_text(values[key], key, limit)
             for key, (field, limit) in DOCUMENT_TEXTS.items() if key in values
         }
-        if ADDRESS_KEY in values:
-            vals.update(self._liwan_address_values(values[ADDRESS_KEY]))
+        address = self._liwan_address_values(values[ADDRESS_KEY]) if ADDRESS_KEY in values else {}
+        vals.update(address)
         if LOGO_FIELD in values:
             vals['image_1920'] = parse_image(values[LOGO_FIELD], LOGO_FIELD)
         parent_id = values.get('parent_id', customer.parent_id.id if customer else None)
+        # A contact may only clear them: every value given is empty.
         setting = [
             key for key in given
-            if key == ADDRESS_KEY or vals['image_1920' if key == LOGO_FIELD else DOCUMENT_TEXTS[key][0]]
+            if (any(address.values()) if key == ADDRESS_KEY else vals['image_1920' if key == LOGO_FIELD else DOCUMENT_TEXTS[key][0]])
         ]
         if parent_id and setting:
             _refuse_invalid(setting[0], f'{setting[0]} belongs to the commercial party, not to a contact')
@@ -442,8 +446,8 @@ class LiwanCustomersService(models.AbstractModel):
 
     @api.model
     def _liwan_check_becomes_contact(self, customer, vals):
-        """422 ``invalid`` on ``parent_id`` when a party given a parent keeps its company identity (reference, legal
-        name or logo) after this write."""
+        """422 ``invalid`` on ``parent_id`` when a commercial party given a parent keeps any of its company identity
+        (``COMPANY_IDENTITY_FIELDS``) after this write."""
         stored = customer.with_context(bin_size=True)
         if any(vals.get(field, stored[field]) for field in COMPANY_IDENTITY_FIELDS):
             _refuse_invalid('parent_id', 'clear the company identity before making this customer a contact')

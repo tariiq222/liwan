@@ -15,6 +15,7 @@ import {
   CustomerSettingsPatchSchema,
   CustomerSettingsSchema,
 } from '../index'
+import { IMAGE_UPLOAD_LIMITS } from '../../common/imageUpload'
 
 const CUSTOMER = {
   id: 7, name: 'Mother', erased: false, phone: '+966501234567', email: null, is_company: false,
@@ -93,6 +94,7 @@ describe('customer writes', () => {
     expect(() => CustomerPatchSchema.parse({ address: { state: 'Riyadh' } })).toThrow()
     expect(() => CustomerPatchSchema.parse({ address: { street: 'x'.repeat(129) } })).toThrow()
     expect(() => CustomerPatchSchema.parse({ logo: { ...logo, mimetype: 'image/gif' } })).toThrow()
+    expect(() => CustomerPatchSchema.parse({ logo: { ...logo, data: 'A'.repeat(IMAGE_UPLOAD_LIMITS.data + 1) } })).toThrow()
     expect(() => CustomerSchema.parse({ ...CUSTOMER, address: { ...CUSTOMER.address, state: null } })).toThrow()
   })
 

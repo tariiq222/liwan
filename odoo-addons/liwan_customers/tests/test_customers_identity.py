@@ -191,11 +191,13 @@ class TestCustomersIdentity(CustomersCase):
         self.env.cr.execute("UPDATE res_partner SET ref = '   ' WHERE id = %s", (blank.id,))
         module.clear_blank_party_refs(self.env.cr)
         renamed = module.dedupe_party_refs(self.env.cr)
-        self.assertEqual(renamed, [same_company.id, shared.id, other_branch.id])
+        # The other branch collides only with the shared party, which was renamed before it: it keeps its reference.
+        self.assertEqual(renamed, [same_company.id, shared.id])
         self.env.invalidate_all()
         self.assertEqual(older.ref, 'DUP')
         self.assertEqual(same_company.ref, f'DUP-{same_company.id}')
         self.assertEqual(shared.ref, f'DUP-{shared.id}')
+        self.assertEqual(other_branch.ref, 'DUP')
         self.assertFalse(blank.ref)
         self.assertEqual(module.dedupe_party_refs(self.env.cr), [])
 
@@ -244,3 +246,27 @@ class TestCustomersIdentity(CustomersCase):
         self.assertEqual(module.dedupe_party_refs(self.env.cr), [second.id])
         self.env.invalidate_all()
         self.assertEqual((first.ref, second.ref, taken.ref), ('X', f'X-{second.id}-2', f'X-{second.id}'))
+
+    def test_a_party_given_a_parent_must_clear_its_tax_number_and_address(self):
+        self.sign_in('cu_a_staff')
+        bare = self.created({'name': 'Bare parent', 'is_company': True})
+        saudi = self.env.ref('base.sa').id
+        own = self.created({
+            'name': 'Own parent', 'is_company': True, 'tax_number': '310000000000003',
+            'address': {'city': 'Dammam', 'country_id': saudi},
+        })
+        for parent in (bare, own):
+            with self.subTest(parent=parent['name']):
+                party = self.created({'name': f'Joins {parent["name"]}', 'tax_number': '320000000000003', 'address': {'city': 'Riyadh'}})
+                self.assert_refused(self.patch_customer(party['id'], {'parent_id': parent['id']}), 'parent_id')
+                self.assertEqual(self.api('GET', f'{CUSTOMERS}/{parent["id"]}').json(), parent)
+                moved = self.patch_customer(party['id'], {
+                    'parent_id': parent['id'], 'tax_number': None, 'address': {'city': None},
+                })
+                self.assertEqual(moved.status_code, 200, moved.text)
+                after = self.api('GET', f'{CUSTOMERS}/{parent["id"]}').json()
+                self.assertEqual(
+                    (after['tax_number'], after['address']), (parent['tax_number'], parent['address']),
+                )
+                # The contact now reads its parent's company identity.
+                self.assertEqual(moved.json()['tax_number'], parent['tax_number'])

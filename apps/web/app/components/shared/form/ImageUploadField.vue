@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PRODUCT_LIMITS, type ProductImage } from '@liwan/contracts'
+import { IMAGE_UPLOAD_LIMITS, type ImageUpload } from '@liwan/contracts'
 import { IMAGE_ACCEPT, imageBody, imageProblem, type ImageChange, type ImageProblem } from '@/composables/imageUpload'
 
 // The picture of a record (a product's image, a customer's logo): choose a JPEG or PNG, see the new file before saving, or remove the stored one. The API never
@@ -29,7 +29,7 @@ async function choose(event: Event) {
   problem.value = imageProblem(file)
   if (problem.value) { picker.value?.reset(); return }
   const mine = ++turn
-  let image: ProductImage
+  let image: ImageUpload
   try {
     image = await imageBody(file)
   } catch {
@@ -58,14 +58,14 @@ const status = computed(() => {
 const problemText = computed(() => {
   if (problem.value === 'type') return t(`${props.keys}.badType`)
   if (problem.value === 'empty') return t(`${props.keys}.empty`)
-  if (problem.value === 'tooLarge') return t(`${props.keys}.tooLarge`, { size: n(PRODUCT_LIMITS.imageBytes / (1024 * 1024)) })
+  if (problem.value === 'tooLarge') return t(`${props.keys}.tooLarge`, { size: n(IMAGE_UPLOAD_LIMITS.bytes / (1024 * 1024)) })
   if (problem.value === 'unreadable') return t(`${props.keys}.unreadable`)
   return props.error
 })
 </script>
 
 <template>
-  <UFormField :label="t(`${props.keys}.label`)" name="image" :error="problemText" :help="t(`${props.keys}.hint`, { size: n(PRODUCT_LIMITS.imageBytes / (1024 * 1024)) })">
+  <UFormField :label="t(`${props.keys}.label`)" name="image" :error="problemText" :help="t(`${props.keys}.hint`, { size: n(IMAGE_UPLOAD_LIMITS.bytes / (1024 * 1024)) })">
     <div class="flex flex-wrap items-center gap-3">
       <img v-if="preview" :src="preview" :alt="t(`${props.keys}.previewAlt`)" class="size-16 rounded-control object-cover ring ring-default" data-testid="product-image-preview">
       <span class="min-w-0 text-sm text-muted" data-testid="product-image-status">{{ status }}</span>

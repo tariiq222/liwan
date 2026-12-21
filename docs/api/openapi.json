@@ -20816,6 +20816,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "data": {
+                    "maxLength": 6990508,
                     "minLength": 1,
                     "type": "string"
                   },
@@ -21643,34 +21644,6 @@
         ],
         "type": "object"
       },
-      "CustomerLogoInputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "data": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "mimetype": {
-            "enum": [
-              "image/jpeg",
-              "image/png"
-            ],
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "mimetype",
-          "data"
-        ],
-        "type": "object"
-      },
       "CustomerPartyKindsSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -21800,6 +21773,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "data": {
+                    "maxLength": 6990508,
                     "minLength": 1,
                     "type": "string"
                   },
@@ -82141,6 +82115,43 @@
         ],
         "type": "object"
       },
+      "ImageUploadMimetypeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "image/jpeg",
+          "image/png"
+        ],
+        "type": "string"
+      },
+      "ImageUploadSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "maxLength": 6990508,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mimetype": {
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mimetype",
+          "data"
+        ],
+        "type": "object"
+      },
       "InboxAccountStateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -131379,43 +131390,6 @@
           "id",
           "name",
           "symbol"
-        ],
-        "type": "object"
-      },
-      "ProductImageMimetypeSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "enum": [
-          "image/jpeg",
-          "image/png"
-        ],
-        "type": "string"
-      },
-      "ProductImageSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "data": {
-            "maxLength": 6990508,
-            "minLength": 1,
-            "type": "string"
-          },
-          "mimetype": {
-            "enum": [
-              "image/jpeg",
-              "image/png"
-            ],
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "mimetype",
-          "data"
         ],
         "type": "object"
       },

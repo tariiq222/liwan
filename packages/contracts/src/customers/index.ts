@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ApiErrorSchema } from '../common/error'
+import { ImageUploadSchema } from '../common/imageUpload'
 import {
   CustomFieldDefinitionPatchItemSchema,
   CustomFieldDefinitionSchema,
@@ -128,12 +129,6 @@ export const CustomerAddressInputSchema = z.object({
   country_id: z.number().int().positive().nullable().optional(),
 }).strict()
 
-export const CustomerLogoInputSchema = z.object({
-  name: z.string().min(1).max(255),
-  mimetype: z.enum(['image/jpeg', 'image/png']),
-  data: z.string().min(1),
-}).strict()
-
 const IdentityFields = {
   phone: z.string().min(1).nullable().optional(),
   email: z.string().min(1).max(254).nullable().optional(),
@@ -148,7 +143,7 @@ const IdentityFields = {
   commercial_registration: z.string().max(32).nullable().optional(),
   address: CustomerAddressInputSchema.optional(),
   // A JPEG or PNG of at most 5 MB, base64; null removes the logo.
-  logo: CustomerLogoInputSchema.nullable().optional(),
+  logo: ImageUploadSchema.nullable().optional(),
 }
 
 export const CustomerCreateSchema = z.object({
@@ -227,7 +222,6 @@ export type CustomerSharing = z.infer<typeof CustomerSharingSchema>
 export type CustomerPartyKinds = z.infer<typeof CustomerPartyKindsSchema>
 export type CustomerAddress = z.infer<typeof CustomerAddressSchema>
 export type CustomerAddressInput = z.infer<typeof CustomerAddressInputSchema>
-export type CustomerLogoInput = z.infer<typeof CustomerLogoInputSchema>
 export type Customer = z.infer<typeof CustomerSchema>
 export type CustomerList = z.infer<typeof CustomerListSchema>
 export type CustomerCandidate = z.infer<typeof CustomerCandidateSchema>

@@ -21,23 +21,26 @@ def _free_ref(cr, ref, partner_id):
 
 
 def dedupe_party_refs(cr):
-    """Keep a shared reference on the oldest party and rename every later one that collides with an older one (same
-    company, or either shared) to a free ``<ref>-<id>``. Answers the renamed ids."""
+    """Walk the parties by id: a party whose reference collides with one already kept (same company, or either shared)
+    gets a free ``<ref>-<id>``; any other keeps its reference. Answers the renamed ids."""
     cr.execute("""
-        SELECT p.id, p.ref FROM res_partner p
-         WHERE p.liwan_party AND p.ref IS NOT NULL AND p.ref <> ''
-           AND EXISTS (
-               SELECT 1 FROM res_partner q
-                WHERE q.liwan_party AND q.ref = p.ref AND q.id < p.id
-                  AND (q.company_id IS NULL OR p.company_id IS NULL OR q.company_id = p.company_id))
-         ORDER BY p.id
+        SELECT id, ref, company_id FROM res_partner
+         WHERE liwan_party AND ref IS NOT NULL AND ref <> ''
+         ORDER BY id
     """)
-    duplicates = cr.fetchall()
-    for partner_id, ref in duplicates:
+    kept = {}
+    renamed_ids = []
+    for partner_id, ref, company_id in cr.fetchall():
+        holders = kept.setdefault(ref, [])
+        if not any(holder is None or company_id is None or holder == company_id for holder in holders):
+            holders.append(company_id)
+            continue
         renamed = _free_ref(cr, ref, partner_id)
         cr.execute('UPDATE res_partner SET ref = %s WHERE id = %s', (renamed, partner_id))
         _logger.info('liwan_customers: party %s external reference %r renamed to %r', partner_id, ref, renamed)
-    return [partner_id for partner_id, _ref in duplicates]
+        kept.setdefault(renamed, []).append(company_id)
+        renamed_ids.append(partner_id)
+    return renamed_ids
 
 
 def migrate(cr, version):
