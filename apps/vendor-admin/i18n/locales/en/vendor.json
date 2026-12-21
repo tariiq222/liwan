@@ -776,6 +776,10 @@
           "withdraw": "Plan withdrawn from sale",
           "withdrawn_by_publish": "Plan withdrawn by a newer revision"
         },
+        "platform_actor": {
+          "granted": "Platform center access granted",
+          "revoked": "Platform center access revoked"
+        },
         "registry": {
           "recovery_requested": "Workspace registry recovery requested"
         },

@@ -28,6 +28,7 @@ import { STEP_UP_CAPABILITIES } from './admin-auth/roles.js'
 import { adminAuthHttp } from './admin-auth/routes.js'
 import { accountsHttp } from './admin-auth/accounts-http.js'
 import { leadsHttp } from './leads/http.js'
+import { platformHttp } from './platform/http.js'
 import { aiProviderHttp } from './ai-provider/http.js'
 import { defaultWebAuthn, type WebAuthnLib } from './admin-auth/webauthn.js'
 import { enqueueSharedJob } from './shared/job-store.js'
@@ -478,6 +479,8 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       if(customerResponse)return respond(res,customerResponse.status,customerResponse.data)
       const eventResponse=await paymentEventsHttp(pool,{method,pathname,raw,headers:req.headers},paymentRuntime)
       if(eventResponse)return respond(res,eventResponse.status,eventResponse.data)
+      const platformResponse=await platformHttp(pool,config.platform,{method,pathname,path,raw,headers:req.headers,remoteAddress:req.socket.remoteAddress})
+      if(platformResponse)return respond(res,platformResponse.status,platformResponse.data)
       const auth = await authorize(pool, req, upload?.content ?? raw, config)
       const accountsResponse = await accountsHttp(pool, { method, pathname, raw, auth, requireCapability, fail: (status, code) => new ApiError(status, code, code) })
       if (accountsResponse) {

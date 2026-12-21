@@ -776,6 +776,10 @@
           "withdraw": "سحب باقة من البيع",
           "withdrawn_by_publish": "سحب باقة بنشر إصدار أحدث"
         },
+        "platform_actor": {
+          "granted": "منح صلاحية في مركز المنصة",
+          "revoked": "سحب صلاحية في مركز المنصة"
+        },
         "registry": {
           "recovery_requested": "طلب استرداد سجل المساحات"
         },

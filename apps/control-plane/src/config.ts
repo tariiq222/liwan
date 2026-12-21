@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { normalizeEmail } from './admin-auth/accounts.js'
 import { parseKeyring, type Keyring } from './shared/keyring.js'
+import { platformConfig, type PlatformConfig } from './platform/config.js'
 
 export type AdminConfig = { keyring: Keyring; rpId: string; origin: string; rpName: 'LiwanOS'; /** Development only: the one account the dev sign-in routes may open. */ devLoginEmail?: string }
 
@@ -9,6 +10,8 @@ export type Config = {
   admin?: AdminConfig
   customerCommercialIssuer?: string
   customerCommercialServiceKey?: string
+  /** The Liwan instance's identity for the platform API (`/v1/platform/*`); unset: the namespace answers 404. */
+  platform?: PlatformConfig
   sharedRuntimeConfigPath?: string
   /** `LIWAN_TENANT_STORAGE_ENABLED=true`: the shared worker gives each SaaS tenant its own object-storage bucket and key (tenant_storage_effect). Unset: nothing runs. */
   tenantStorageEnabled?: true
@@ -52,6 +55,7 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   if (customerCommercialIssuer && customerCommercialIssuer === installationId) throw new Error('CUSTOMER_COMMERCIAL_ISSUER must be distinct from vendor issuer')
   const internalEffect = internalEffectConfig(key, customerCommercialServiceKey)
   const admin = adminConfig(process.env)
+  const platform = platformConfig(process.env)
   const tokenRing = paymentTokenKeyring(process.env)
   const contactNotifyEmail = contactNotifyEmailConfig(process.env)
   const inventoryPath = required('LIWAN_CLI_INVENTORY')
@@ -70,7 +74,7 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const tlsKey = process.env.CONTROL_TLS_KEY
   const tlsCert = process.env.CONTROL_TLS_CERT
   if (!isLoopbackHost(host) && (!tlsKey || !tlsCert)) throw new Error('HTTPS is required outside loopback')
-  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
+  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(platform ? { platform } : {}), ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
     tls: tlsKey && tlsCert ? { key: readFileSync(tlsKey), cert: readFileSync(tlsCert) } : undefined }
 }
 

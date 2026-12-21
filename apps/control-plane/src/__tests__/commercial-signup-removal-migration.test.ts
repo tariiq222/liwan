@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Pool } from 'pg'
-import { migrate } from '../db.js'
+import { loadMigrations, migrate } from '../db.js'
 import { sendVendorAlerts, VENDOR_ALERT_KIND } from '../commercial/vendor-alerts.js'
 import { claimOutbox, completeOutbox } from '../commercial/outbox.js'
 import { onSubscriptionActivated, sendInvitationOutbox } from '../commercial/invitations.js'
@@ -96,7 +96,7 @@ suite('schema 096: public sign-up removal', () => {
 
     await migrate(pool)
 
-    expect((await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version).toBe(96)
+    expect((await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version).toBe(await newestVersion())
     expect(await tableExists('public_signups')).toBe(false)
     expect(await tableExists('public_signup_deliveries')).toBe(false)
     expect(await tableExists('public_signup_trials')).toBe(false)
@@ -450,6 +450,9 @@ suite('schema 096: public sign-up removal', () => {
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$1::uuid::text,'fixture',0,'SAR',2)`, [randomUUID(), f.customer, f.subscription, o.kind ?? 'new', randomUUID(), target, o.payment ?? 'not_required', o.fulfillment ?? 'queued', o.cancelled ?? false])
   }
   const columnExists = async () => (await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='shared_onboardings' AND column_name='admin_mobile'")).rowCount === 1
+  const newestVersion = async () => Math.max(...(await loadMigrations()).keys())
+  /** Whether schema 96 is recorded: a refused migration rolls back whole, so 96 stays unrecorded even when a newer version is. */
+  const recorded96 = async () => (await pool.query('SELECT 1 FROM schema_migrations WHERE version=96')).rowCount === 1
   const migratedVersion = async () => (await pool.query('SELECT max(version)::int AS version FROM schema_migrations')).rows[0].version as number
 
   it('drops the administrator mobile column and keeps the rest of a finished onboarding (job set and subscription linked, as the real flow leaves it)', async () => {
@@ -483,7 +486,7 @@ suite('schema 096: public sign-up removal', () => {
 
     await expect(migrate(pool)).rejects.toThrow(new RegExp(`shared_onboarding_unfinished_with_mobile${requests.map(request => `(?=.*${request})`).join('')}`))
 
-    expect(await migratedVersion()).toBe(95)
+    expect(await recorded96()).toBe(false)
     expect(await columnExists()).toBe(true)
     expect(await tableExists('public_signup_trials')).toBe(true)
   })
@@ -496,11 +499,11 @@ suite('schema 096: public sign-up removal', () => {
     await unlink(f)
 
     await expect(migrate(pool)).rejects.toThrow(new RegExp(`shared_onboarding_unfinished_with_mobile.*${request}`))
-    expect(await migratedVersion()).toBe(95)
+    expect(await recorded96()).toBe(false)
 
     await pool.query('UPDATE subscriptions SET tenant_id=$2,revision=revision+1 WHERE id=$1', [f.subscription, f.tenant])
     await migrate(pool)
-    expect(await migratedVersion()).toBe(96)
+    expect(await migratedVersion()).toBe(await newestVersion())
     expect(await columnExists()).toBe(false)
   })
 
@@ -535,7 +538,7 @@ suite('schema 096: public sign-up removal', () => {
     expect(detached.rows).toEqual([{ request_id: request }])
     await migrate(pool)
 
-    expect(await migratedVersion()).toBe(96)
+    expect(await migratedVersion()).toBe(await newestVersion())
     expect(await columnExists()).toBe(false)
     expect((await pool.query('SELECT enrollment_request_id FROM customers WHERE id=$1', [f.customer])).rows).toEqual([{ enrollment_request_id: null }])
     expect(await onboardingRow(request)).toEqual([{ request_id: request, job_id: null, admin_name: null, admin_login: null }])
