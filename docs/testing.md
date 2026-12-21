@@ -299,6 +299,36 @@ with `GITHUB_TOKEN` already set. This command only checks evidence. A nonzero
 exit blocks the tag. A successful exit still requires owner authorization.
 The publisher independently checks the same evidence on the tag.
 
+### Measure CI and publication time
+
+Run from a checkout with Git history and an authenticated GitHub CLI. This reads
+Actions metadata only. Store the report outside tracked files.
+
+```sh
+(
+  set -e
+  evidence=.scratch/liwan-prepared-release/evidence
+  mkdir -p "$evidence"
+  sample=$(mktemp -d "$evidence/sample.XXXXXXXX")
+  python3 -B tools/release_timings.py --main-runs 20 --publish-attempts 10 > "$sample/timings.tmp"
+  mv "$sample/timings.tmp" "$sample/timings.json"
+  echo "$sample/timings.json"
+)
+```
+
+Compare attempts by commit, event, run ID and attempt number. Separate queue
+time from elapsed execution and cumulative runner time. Parallel jobs overlap.
+A selective rerun can include earlier jobs under new IDs, so compare its own
+work separately from a full run. Without a distinct request timestamp, a
+rerun contributes no queue or request-to-verdict observation. Percentiles use
+the nearest rank and exclude unknown values. Check sample sizes before comparing
+outcomes or image platforms. Cache temperature requires separate evidence.
+
+A successful staging notification measures delivery of the request only.
+Use the operator timestamps for server startup, write and frontend downtime,
+worker recovery and acceptance. Missing observations stay unknown. This report
+never determines release eligibility or triggers a deployment.
+
 ### Documentation-only static checks
 
 A pull request that only adds or edits ordinary Markdown under `docs/` or the root
