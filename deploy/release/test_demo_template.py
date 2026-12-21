@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -352,6 +354,28 @@ class CommandLineTests(unittest.TestCase):
             images={'liwan-odoo:' + 'c' * 40: IMAGE, 'liwan-odoo:' + 'd' * 40: OTHER_IMAGE},
         )
         self.assertEqual(self.main(['prune', *self.ARGUMENTS, '--keep-tag', 'c' * 40], stack), (0, f'{stale} dropped\n', ''))
+
+    def test_build_waits_on_the_state_directory_lock_the_effect_uses_and_gives_up_after_one_build(self):
+        base_name = tenant_template.template_name(IMAGE, MODULES)
+        with tempfile.TemporaryDirectory() as raw:
+            state = Path(raw)
+            classifications = state / 'classifications'
+            classifications.mkdir()
+            seed = state / 'seed_demo.py'
+            seed.write_text('# synthetic demo seed\n', encoding='utf-8')
+            args = ['build', *self.ARGUMENTS, '--classification-dir', str(classifications),
+                    '--modules', 'liwan_core,liwan_api', '--seed-script', str(seed)]
+            holder = os.open(state / demo_template.TEMPLATE_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(holder, fcntl.LOCK_EX)  # a lazy effect build is running
+                stack = FakeStack(databases=[base_name])
+                with mock.patch.object(demo_template, 'DEMO_BUILD_WORST_CASE_SECONDS', 0.05), \
+                        mock.patch.object(demo_template, 'TEMPLATE_LOCK_POLL_SECONDS', 0.01):
+                    self.assertEqual(self.main(args, stack), (1, '', 'demo template: template_lock_timeout\n'))
+                self.assertEqual(stack.calls, [])  # nothing dropped or built while the lock is held
+            finally:
+                os.close(holder)
+            self.assertEqual(self.main(args, FakeStack(databases=[base_name]))[0], 0)  # free again, and released after
 
     def test_failed_build_exits_1_with_closed_code(self):
         with tempfile.TemporaryDirectory() as raw:

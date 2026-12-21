@@ -216,6 +216,9 @@ class ActionFlowTests(unittest.TestCase):
         self.root = Path(os.path.realpath(self.tmp.name))
         self.config = _config(self.root)
         self.state = Path(self.config['stateDir'])
+        # A clone rollback ignores the termination signals for the rest of the process and only main() restores them.
+        for sig in effect.TERMINATION_SIGNALS:
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
 
     def test_all_four_actions_refuse_runtime_busy_and_never_create_runtime_gate(self):
         gate_path = self.state / GATE_NAME
@@ -590,7 +593,7 @@ class TemplateBuildLockTests(unittest.TestCase):
         seed.write_text('# synthetic\n', encoding='utf-8')
         for patcher in (
             patch.object(demo_template, 'SEED_SCRIPT_PATH', seed),
-            patch.object(effect, 'TEMPLATE_LOCK_POLL_SECONDS', 0.01),
+            patch.object(demo_template, 'TEMPLATE_LOCK_POLL_SECONDS', 0.01),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -663,7 +666,7 @@ class TemplateBuildLockTests(unittest.TestCase):
         self.assertFalse(any('shell' in args or 'run' in args for args, _ in world.calls['a']))
 
     def test_a_waiter_gives_up_after_one_build_and_the_lock_is_released_on_every_exit(self):
-        holder = os.open(self.state / effect.TEMPLATE_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+        holder = os.open(self.state / demo_template.TEMPLATE_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
         self.addCleanup(lambda: os.close(holder) if holder is not None else None)
         fcntl.flock(holder, fcntl.LOCK_EX)
         ticks = []
@@ -674,15 +677,14 @@ class TemplateBuildLockTests(unittest.TestCase):
         self.assertTrue(ticks)
         os.close(holder)
         holder = None
-        with runner.template_lock():  # the failed waiter left nothing locked
+        with demo_template.build_lock(self.state / 'classifications'):  # the failed waiter left nothing locked
             pass
 
     def test_a_symlinked_lock_file_is_refused(self):
         (self.root / 'elsewhere').write_text('', encoding='utf-8')
-        (self.state / effect.TEMPLATE_LOCK_NAME).symlink_to(self.root / 'elsewhere')
-        with self.assertRaisesRegex(DemoEffectError, '^runtime_invalid$'):
-            with self.runner(TemplateWorld(), 'a').template_lock():
-                self.fail('the lock must not be taken through a symlink')
+        (self.state / demo_template.TEMPLATE_LOCK_NAME).symlink_to(self.root / 'elsewhere')
+        with self.assertRaisesRegex(DemoEffectError, '^demo_template_failed$'):
+            self.runner(TemplateWorld(sealed=[BASE_TEMPLATE]), 'a').ensure_demo_template(HEX)
 
 
 class OdooShellScriptTests(unittest.TestCase):

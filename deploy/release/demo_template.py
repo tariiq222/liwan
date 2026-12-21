@@ -7,9 +7,9 @@ disposable demo database is cloned from it.
 
 One implementation, two callers: ``tools/shared_saas_lifecycle/demo_effect.py`` builds the template lazily when
 missing (never the base template) and clones it; the command line below pre-builds and prunes demo templates across
-releases. ``deploy/release/release.py`` does not call it yet, so ``prune`` has no production caller until the later
-release step of the demo work; ``demo_effect`` uses ``DEMO_BUILD_WORST_CASE_SECONDS`` as the longest a waiter for the
-build lock waits::
+releases. Both take the same state-directory lock (``build_lock``, beside the classification directory), which waits
+at most ``DEMO_BUILD_WORST_CASE_SECONDS``. ``deploy/release/release.py`` does not call this file yet, so ``prune`` and
+``build`` have no production caller until the later release step of the demo work::
 
     python3 -B deploy/release/demo_template.py build --project P --compose-file F --env-file E \\
         --classification-dir D --modules a,b,c [--seed-script S]
@@ -18,10 +18,14 @@ build lock waits::
 from __future__ import annotations
 
 import argparse
+import errno
+import fcntl
 import json
 import os
 import re
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +62,42 @@ DEMO_BUILD_WORST_CASE_SECONDS = (
     + 2 * tenant_template.AI_SETUP_TIMEOUT_SECONDS
     + 12 * tenant_template.COMMAND_TIMEOUT_SECONDS
 )
+
+# One golden template build at a time, across the effect and the command line: both drop ``<name>_build`` first and seal
+# it by name, so a second build would drop the first one's database and the first would then seal an unseeded one.
+# The lock file sits in the state directory, the parent of the classification directory both callers pass; the kernel
+# drops the lock when its holder dies.
+TEMPLATE_LOCK_NAME = 'demo-template.lock'
+TEMPLATE_LOCK_POLL_SECONDS = 10
+
+
+@contextmanager
+def build_lock(classification_dir: Path, progress=lambda: None):
+    """Hold the build lock beside ``classification_dir``; wait for it at most one worst-case build, calling ``progress``
+    on every poll so a waiting caller is never silent."""
+    try:
+        fd = os.open(
+            Path(classification_dir).parent / TEMPLATE_LOCK_NAME,
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+        )
+    except OSError:
+        raise TemplateError('template_lock_unavailable') from None
+    try:
+        deadline = time.monotonic() + DEMO_BUILD_WORST_CASE_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as error:
+                if error.errno not in (errno.EAGAIN, errno.EACCES):
+                    raise TemplateError('template_lock_unavailable') from None
+            if time.monotonic() >= deadline:
+                raise TemplateError('template_lock_timeout')
+            progress()
+            time.sleep(TEMPLATE_LOCK_POLL_SECONDS)
+        yield
+    finally:
+        os.close(fd)
 
 
 def demo_template_name(image_id: str, modules: list[str]) -> str:
@@ -315,12 +355,13 @@ def main(argv=None, run=tenant_template.run_command) -> int:
     templates = DemoTemplates(compose, run)
     try:
         if args.action == 'build':
-            name, built = templates.ensure(
-                args.modules.split(','),
-                project=args.project,
-                classification_dir=Path(args.classification_dir),
-                seed_script=Path(args.seed_script) if args.seed_script else None,
-            )
+            with build_lock(Path(args.classification_dir)):
+                name, built = templates.ensure(
+                    args.modules.split(','),
+                    project=args.project,
+                    classification_dir=Path(args.classification_dir),
+                    seed_script=Path(args.seed_script) if args.seed_script else None,
+                )
             print(f'{name} built' if built else f'{name} exists')
         else:
             repository = templates.base.odoo_image().rsplit(':', 1)[0]

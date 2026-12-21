@@ -21,10 +21,8 @@ the gate and the worker see a running effect.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from datetime import datetime
-import errno
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -34,7 +32,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 import uuid
 
 from deploy.release import demo_template, tenant_template
@@ -71,10 +68,6 @@ SHELL_TIMEOUT_SECONDS = 180
 FILES_TIMEOUT_SECONDS = 300
 COMMAND_TIMEOUT_SECONDS = 90
 TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-# A lazy golden-template build holds this advisory lock (the kernel drops it when the effect dies). A waiter gives up
-# after one full build, and writes a progress line each poll so the gate's silence limit never ends a waiting effect.
-TEMPLATE_LOCK_NAME = 'demo-template.lock'
-TEMPLATE_LOCK_POLL_SECONDS = 10
 PROGRESS_LINE = '{"progress":true}'
 
 ERROR_CODES = frozenset({
@@ -686,43 +679,18 @@ class ComposeRunner:
         modules = self.resolve_modules()
         classifications = self.ensure_classifications_dir()
         prefix = f'{self.project}-effect-demo-tpl-{hex12}-{secrets.token_hex(4)}'
-        with self.template_lock():
-            # ``ensure`` looks for the sealed template first, so a caller that waited finds the finished one and never
-            # drops the build of the caller that held the lock.
-            try:
+        # The build lock is shared with the ``demo_template.py build`` command (``demo_template.build_lock``): a waiter
+        # writes a progress line each poll, and ``ensure`` looks for the sealed template first, so a caller that waited
+        # finds the finished one and never drops the build of the caller that held the lock.
+        try:
+            with demo_template.build_lock(classifications, self.progress):
                 template_name, _ = self.templates.ensure(
                     modules, project=self.project, classification_dir=classifications, container_prefix=prefix,
                     build_base=False,
                 )
-            except TemplateError:
-                raise DemoEffectError('demo_template_failed') from None
+        except TemplateError:
+            raise DemoEffectError('demo_template_failed') from None
         return template_name
-
-    @contextmanager
-    def template_lock(self):
-        """One lazy template build at a time: both builds drop ``<name>_build`` first and seal it by name, so a second
-        one would drop the first one's build and the first would then seal the second one's unseeded database."""
-        try:
-            path = no_symlink(self.state_dir / TEMPLATE_LOCK_NAME)
-            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        except (EffectError, OSError):
-            raise DemoEffectError('runtime_invalid') from None
-        try:
-            deadline = time.monotonic() + demo_template.DEMO_BUILD_WORST_CASE_SECONDS
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError as error:
-                    if error.errno not in (errno.EAGAIN, errno.EACCES):
-                        raise DemoEffectError('runtime_invalid') from None
-                if time.monotonic() >= deadline:
-                    raise DemoEffectError('demo_template_failed')
-                self.progress()
-                time.sleep(TEMPLATE_LOCK_POLL_SECONDS)
-            yield
-        finally:
-            os.close(fd)
 
     def ensure_classifications_dir(self) -> Path:
         entry = self.state_dir / 'classifications'
