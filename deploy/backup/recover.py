@@ -131,6 +131,7 @@ def _download_ciphertext(store: ObjectStore, ref: artifact.ArtifactRef,
 
 def require_retention_survivor(store: ObjectStore, keyring: Keyring, ref: artifact.ArtifactRef, work_root: Path) -> None:
     """Prove the surviving stored bytes before removing any older copy; the download is staged under ``work_root``."""
+    require(work_root.is_absolute(), 'the work root must be an absolute path')
     manifest, digest = _authenticate(store, keyring, ref)
     require(store.head(ref.artifact_key) == manifest.ciphertext_bytes, 'retention survivor ciphertext size differs')
     checksum_key = ref.prefix + artifact.CHECKSUMS_NAME

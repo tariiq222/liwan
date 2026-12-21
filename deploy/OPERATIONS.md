@@ -785,7 +785,7 @@ To return to the hourly default, remove just these overrides and reload. Budget 
 The 7-day periodic and 30-day daily windows remain unchanged. A single complete inventory feeds each prune. With the
 separate prune identity, only the expired, recognized members are eligible. The newest complete copy of each kind is
 retained. Before the first deletion, authenticate each affected survivor and verify the listing, size and
-ciphertext digest. Budget private temporary space and bandwidth for these reads. A missing key, changed
+ciphertext digest. Budget bandwidth for these reads and private space for them in the work root. A missing key, changed
 object or failed transfer prevents deletion. The independent age probe does not download the archive. Unknown or incomplete objects need operator review.
 Retired-tenant purge remains a separate authorized operation.
 

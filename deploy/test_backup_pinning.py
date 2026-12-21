@@ -87,6 +87,13 @@ class BackupPinTest(PipelineCase):
         self.assertEqual(staged[0].parent.parent, work_root)
         self.assertEqual(list(work_root.iterdir()), [])
 
+    def test_retention_survivor_refuses_a_relative_work_root(self):
+        pin = self.pin()
+        with mock.patch.object(self.store, 'get_file') as download:
+            with self.assertRaisesRegex(BackupError, 'the work root must be an absolute path'):
+                recover.require_retention_survivor(self.store, self.keyring, pin.ref, Path('work'))
+        download.assert_not_called()
+
     def test_refuses_foreign_scope_candidate_and_missing_artifact(self):
         pin = self.pin()
         for changes in ({'scope': 'another_database'}, {'source': 'other'}, {'source': TENANT + '\n'},

@@ -1046,8 +1046,10 @@ class Releaser:
         The real migration runs in ``upgrade``, after the stop, so a database the new build refuses, a statement it breaks
         or a lock it waits on would be discovered only inside maintenance, after the snapshot. This rehearsal restores the
         copy into a scratch database with ``restore_control_plane.py`` (the disaster-drill tool, so there is one restore
-        path) and runs the candidate's own ``control-migrate`` on it. A database proven to be created by this run is
-        dropped after the migration attempt. Anything already present or with uncertain ownership stays for inspection.
+        path) and runs the candidate's own ``control-migrate`` on it. The rehearsal database has a name unique to this
+        attempt and is dropped after the attempt, its oid checked in the drop transaction, including when the restore
+        tool fails after creating it and prints no record. A database that was already present is never touched and
+        stays for inspection.
         """
         checkout = self.checkout(run['commit'])
         scratch_root = self.file(f'runs/{run["commit"]}/backup')
