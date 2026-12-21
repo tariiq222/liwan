@@ -47,9 +47,9 @@
 # As root nothing is settled through a symbolic link: a link, or anything but a regular file or real directory, stops the script, and the
 # directory holding a settled path must be root-owned and not writable by group or other. LIWAN_ROOT_UID (default 0) is the uid counted as
 # root; it exists so the tests can run as an ordinary account. Never set it on a host.
-#   restore-registry                created when absent, owned by the effect account, group worker, 0775 (the worker writes files in it and cannot
-#                                   replace the directory; the sticky state directory lets only an entry's owner rename it, so a worker-owned one
-#                                   could become a link that dockerd follows when it bind-mounts it into the guard and restore-odoo containers)
+#   restore-registry, demo-registry created when absent, owned by the effect account, group worker, 0775 (the worker writes files in them and cannot
+#                                   replace either directory; the sticky state directory lets only an entry's owner rename it, so a worker-owned one
+#                                   could become a link that dockerd follows when it bind-mounts it into the guard, web, ai or restore-odoo containers)
 # The effect account must exist and is the only `docker` member.
 # Files are never written through a path a less trusted account can influence: they are built in a root-owned work directory and copied
 # in by `place` (exclusive create, final mode from the umask, chown -h, no-clobber rename), and every existing link is refused.
@@ -370,21 +370,23 @@ if [[ "$(id -u)" == 0 ]]; then
     settle "$directory" d "${entry##*:}" "$EFFECT" "$WORKER_GROUP"
     printf 'created %s\n' "$directory"
   done
-  # restore-registry is bind-mounted read-only into the guard and restore-odoo containers, and the worker publishes files in it. The
-  # worker must not own the directory: in the sticky state directory the owner of an entry may rename or remove it, so a worker-owned
-  # one could be replaced by a link that dockerd follows to a host directory of the worker's choosing. It belongs to the effect
-  # account instead (0775, group worker: the worker creates files in it, cannot replace the directory; the containers read it as others).
-  directory="$STATE/restore-registry"
-  if [[ -e "$directory" || -L "$directory" ]]; then
-    plain "$directory" d
-    [[ "$(owner_of "$directory")" == "$EFFECT_UID" ]] && (( (8#$(mode_of "$directory") & 002) == 0 )) \
-      || die "Refusing: $directory must be owned by $EFFECT and not writable by other (a worker-owned one can be swapped for a link). Review its content, then chown $EFFECT:$WORKER_GROUP and chmod 0775 it"
-    printf 'kept    %s\n' "$directory"
-  else
-    (umask 022; mkdir "$directory")
-    settle "$directory" d 0775 "$EFFECT" "$WORKER_GROUP"
-    printf 'created %s\n' "$directory"
-  fi
+  # restore-registry and demo-registry are bind-mounted read-only into containers, and the worker publishes files in them. The
+  # worker must not own either directory: in the sticky state directory the owner of an entry may rename or remove it, so a worker-owned
+  # one could be replaced by a link that dockerd follows to a host directory of the worker's choosing. They belong to the effect
+  # account instead (0775, group worker: the worker creates files in them, cannot replace the directory; the containers read them as others).
+  for registry_name in restore-registry demo-registry; do
+    directory="$STATE/$registry_name"
+    if [[ -e "$directory" || -L "$directory" ]]; then
+      plain "$directory" d
+      [[ "$(owner_of "$directory")" == "$EFFECT_UID" ]] && (( (8#$(mode_of "$directory") & 002) == 0 )) \
+        || die "Refusing: $directory must be owned by $EFFECT and not writable by other (a worker-owned one can be swapped for a link). Review its content, then chown $EFFECT:$WORKER_GROUP and chmod 0775 it"
+      printf 'kept    %s\n' "$directory"
+    else
+      (umask 022; mkdir "$directory")
+      settle "$directory" d 0775 "$EFFECT" "$WORKER_GROUP"
+      printf 'created %s\n' "$directory"
+    fi
+  done
   if [[ -e "$SHARED_ENV_FILE" || -L "$SHARED_ENV_FILE" ]]; then
     plain "$SHARED_ENV_FILE" f
     trusted_parent "$SHARED_ENV_FILE"
