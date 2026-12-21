@@ -6,7 +6,10 @@ bootstrapped with the ``liwan_ai`` schema, and sealed so neither ``odoo`` nor ``
 disposable demo database is cloned from it.
 
 One implementation, two callers: ``tools/shared_saas_lifecycle/demo_effect.py`` builds the template lazily when
-missing and clones it; the release command invokes this file to pre-build and prune demo templates across releases::
+missing (never the base template) and clones it; the command line below pre-builds and prunes demo templates across
+releases. ``deploy/release/release.py`` does not call it yet, so ``prune`` has no production caller until the later
+release step of the demo work; ``demo_effect`` uses ``DEMO_BUILD_WORST_CASE_SECONDS`` as the longest a waiter for the
+build lock waits::
 
     python3 -B deploy/release/demo_template.py build --project P --compose-file F --env-file E \\
         --classification-dir D --modules a,b,c [--seed-script S]
@@ -25,10 +28,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deploy.release import tenant_template  # noqa: E402 - path set just above
-from deploy.release.databases import literal  # noqa: E402
-from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, identifier  # noqa: E402
-from deploy.release.tenant_template import TemplateError, TenantTemplates  # noqa: E402
+from deploy.release import tenant_template  # noqa: E402 -- path set above so the script runs from any directory
+from deploy.release.databases import literal  # noqa: E402 -- path set above
+from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, identifier  # noqa: E402 -- path set above
+from deploy.release.tenant_template import TemplateError, TenantTemplates  # noqa: E402 -- path set above
 
 DEMO_TEMPLATE_PREFIX = 'liwan_demo_template_'
 # `liwan_demo_template_<image key>_<modules key>`, with `_build` while it is being seeded (max 59 <= 63 chars).
@@ -242,8 +245,13 @@ class DemoTemplates:
         classification_dir: Path,
         seed_script: Path | None = None,
         container_prefix: str | None = None,
+        build_base: bool = True,
     ) -> tuple[str, bool]:
-        """The sealed golden demo template for ``modules`` and whether this call had to build it."""
+        """The sealed golden demo template for ``modules`` and whether this call had to build it.
+
+        The release command may build the missing base tenant template first. ``demo_effect`` runs beside the provision
+        effect and never builds it (``build_base=False``): a missing base template is a ``template_base_missing`` stop.
+        """
         name = self.name(modules)
         if self.base.exists(name):
             return name, False
@@ -252,9 +260,14 @@ class DemoTemplates:
             raise TemplateError('demo_seed_script_missing')
         seed_text = seed_file.read_text(encoding='utf-8')
         prefix = container_prefix or project
-        base_name, _ = self.base.ensure(
-            modules, prefix + tenant_template.BUILD_CONTAINER_SUFFIX, Path(classification_dir),
-        )
+        if build_base:
+            base_name, _ = self.base.ensure(
+                modules, prefix + tenant_template.BUILD_CONTAINER_SUFFIX, Path(classification_dir),
+            )
+        else:
+            base_name = self.base.name(modules)
+            if not self.base.exists(base_name):
+                raise TemplateError('template_base_missing')
         self.build(
             name, base_name, modules,
             project=project, classification_dir=Path(classification_dir), seed_text=seed_text,

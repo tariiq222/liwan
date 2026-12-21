@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime, timedelta, timezone
+import fcntl
 import io
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import stat
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -484,7 +487,7 @@ class ComposeTransportTests(unittest.TestCase):
             def __init__(self, compose, run):
                 pass
 
-            def ensure(self, modules, *, project, classification_dir, container_prefix=None):
+            def ensure(self, modules, *, project, classification_dir, container_prefix=None, build_base=True):
                 raise TemplateError('demo_seed_script_missing')
 
         failing = effect.ComposeRunner(
@@ -513,7 +516,8 @@ class ComposeTransportTests(unittest.TestCase):
                         'ai': {'environment': {'AI_DATABASE_URL': 'postgresql://liwan_ai@db/liwan_ai'}},
                     }})
                 if '-At' in args:
-                    return '0\n'
+                    # The base tenant template is sealed; the demo template is not built yet.
+                    return '1\n' if "'liwan_template_" in args[-1] else '0\n'
                 if 'shell' in args:
                     if 'template_build' in stdin:
                         return tenant_template.BUILD_MARKER + '{"installed": true, "unlisted_tokens": [], "unlisted_parameters": []}\n'
@@ -523,12 +527,162 @@ class ComposeTransportTests(unittest.TestCase):
             with patch.object(demo_template, 'SEED_SCRIPT_PATH', seed), patch.object(runner, 'command', side_effect=fake_command):
                 runner.ensure_demo_template(HEX)
 
-        self.assertEqual(len(tracked_containers), 6)
+        self.assertEqual(len(tracked_containers), 4)
         self.assertIsNone(runner.current_container)
         for arg_name, active_name in tracked_containers:
             self.assertEqual(arg_name, active_name)
             self.assertIn(f'-effect-demo-tpl-{HEX}-', arg_name)
             self.assertTrue(arg_name.endswith(tenant_template.BUILD_CONTAINER_SUFFIX))
+
+
+IMAGE = 'sha256:' + 'a' * 64
+TEMPLATE_MODULES = ['liwan_api', 'liwan_core']
+BASE_TEMPLATE = tenant_template.template_name(IMAGE, TEMPLATE_MODULES)
+DEMO_TEMPLATE = demo_template.demo_template_name(IMAGE, TEMPLATE_MODULES)
+
+
+class TemplateWorld:
+    """A thread-safe stand-in for the compose stack: which templates are sealed, and what every runner executed."""
+
+    def __init__(self, sealed=()):
+        self.sealed = set(sealed)
+        self.calls: dict[str, list[tuple[list[str], str]]] = {}
+        self.guard = threading.Lock()
+        self.seed_started = threading.Event()
+        self.release_seed = threading.Event()
+
+    def command_for(self, label):
+        def command(args, *, stdin='', timeout=90, stdout_only=True):
+            with self.guard:
+                self.calls.setdefault(label, []).append((args, stdin))
+            if args[:3] == ['docker', 'image', 'inspect']:
+                return IMAGE + '\n'
+            if 'config' in args:
+                return json.dumps({'name': 'liwan-shared-test', 'services': {'odoo': {'image': 'liwan-odoo:' + 'c' * 40}}})
+            if '-At' in args:
+                with self.guard:
+                    return ('1' if any(f"'{name}'" in args[-1] for name in self.sealed) else '0') + '\n'
+            if 'shell' in args:
+                if 'template_build' in stdin:
+                    return tenant_template.BUILD_MARKER + '{"installed": true, "unlisted_tokens": [], "unlisted_parameters": []}\n'
+                self.seed_started.set()
+                assert self.release_seed.wait(10), 'the test never released the seed step'
+                return demo_template.SEED_MARKER + '\n'
+            renamed = re.search(r'RENAME TO "([^"]+)"', stdin)
+            if renamed:
+                with self.guard:
+                    self.sealed.add(renamed.group(1))
+            return ''
+        return command
+
+    def statements(self, label, text):
+        return [stdin for _, stdin in self.calls.get(label, []) if text in stdin]
+
+
+class TemplateBuildLockTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(os.path.realpath(self.tmp.name))
+        self.config = _config(self.root)
+        self.state = Path(self.config['stateDir'])
+        seed = self.root / 'seed_demo.py'
+        seed.write_text('# synthetic\n', encoding='utf-8')
+        for patcher in (
+            patch.object(demo_template, 'SEED_SCRIPT_PATH', seed),
+            patch.object(effect, 'TEMPLATE_LOCK_POLL_SECONDS', 0.01),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def runner(self, world, label, progress=lambda: None):
+        runner = effect.ComposeRunner(self.config, resolve_modules=lambda: TEMPLATE_MODULES, progress=progress)
+        runner.command = world.command_for(label)
+        return runner
+
+    def overlapping_builds(self):
+        """Caller A is inside the seed step of the build when caller B starts and has to wait for the lock."""
+        world = TemplateWorld(sealed=[BASE_TEMPLATE])
+        waiting, progress = threading.Event(), {'a': 0, 'b': 0}
+
+        def a_progress():
+            progress['a'] += 1
+
+        def b_progress():
+            progress['b'] += 1
+            waiting.set()
+
+        results = {}
+
+        def run(label, runner):
+            try:
+                results[label] = runner.ensure_demo_template(HEX)
+            except DemoEffectError as error:
+                results[label] = error
+
+        first = threading.Thread(target=run, args=('a', self.runner(world, 'a', a_progress)))
+        first.start()
+        self.assertTrue(world.seed_started.wait(10))
+        second = threading.Thread(target=run, args=('b', self.runner(world, 'b', b_progress)))
+        second.start()
+        self.assertTrue(waiting.wait(10))
+        world.release_seed.set()
+        for thread in (first, second):
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+        return world, results, progress
+
+    def test_two_overlapping_lazy_builds_seal_exactly_one_template(self):
+        world, results, _progress = self.overlapping_builds()
+        self.assertEqual(results, {'a': DEMO_TEMPLATE, 'b': DEMO_TEMPLATE})
+        self.assertEqual(world.sealed, {BASE_TEMPLATE, DEMO_TEMPLATE})
+        renames = world.statements('a', 'RENAME TO') + world.statements('b', 'RENAME TO')
+        self.assertEqual(len(renames), 1)
+        self.assertEqual(len(world.statements('a', 'template_build')), 1)  # the seed ran once, in the first caller
+
+    def test_the_second_caller_rechecks_under_the_lock_and_never_drops_the_first_build(self):
+        world, _results, _progress = self.overlapping_builds()
+        build_drop = f'DROP DATABASE IF EXISTS "{DEMO_TEMPLATE}_build" WITH (FORCE);\n'
+        self.assertEqual(world.statements('a', build_drop), [build_drop])
+        for text in ('DROP DATABASE', 'CREATE DATABASE', 'RENAME TO', 'template_build'):
+            self.assertEqual(world.statements('b', text), [], text)
+        self.assertFalse(any('shell' in args for args, _ in world.calls['b']))
+
+    def test_every_template_command_and_every_lock_wait_writes_a_progress_signal(self):
+        _world, _results, progress = self.overlapping_builds()
+        self.assertGreater(progress['a'], 10)  # one per command of the build (clone, seed, check, seal, AI schema ...)
+        self.assertGreater(progress['b'], 0)  # the waiter was not silent
+
+    def test_a_missing_base_template_is_refused_and_never_built_by_the_demo_effect(self):
+        world = TemplateWorld()
+        with self.assertRaisesRegex(DemoEffectError, '^demo_template_failed$'):
+            self.runner(world, 'a').ensure_demo_template(HEX)
+        self.assertEqual(world.sealed, set())
+        for text in ('CREATE DATABASE', 'DROP DATABASE', 'RENAME TO', 'template_build'):
+            self.assertEqual(world.statements('a', text), [], text)
+        self.assertFalse(any('shell' in args or 'run' in args for args, _ in world.calls['a']))
+
+    def test_a_waiter_gives_up_after_one_build_and_the_lock_is_released_on_every_exit(self):
+        holder = os.open(self.state / effect.TEMPLATE_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(lambda: os.close(holder) if holder is not None else None)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        ticks = []
+        runner = self.runner(TemplateWorld(sealed=[BASE_TEMPLATE]), 'a', lambda: ticks.append(1))
+        with patch.object(demo_template, 'DEMO_BUILD_WORST_CASE_SECONDS', 0.05):
+            with self.assertRaisesRegex(DemoEffectError, '^demo_template_failed$'):
+                runner.ensure_demo_template(HEX)
+        self.assertTrue(ticks)
+        os.close(holder)
+        holder = None
+        with runner.template_lock():  # the failed waiter left nothing locked
+            pass
+
+    def test_a_symlinked_lock_file_is_refused(self):
+        (self.root / 'elsewhere').write_text('', encoding='utf-8')
+        (self.state / effect.TEMPLATE_LOCK_NAME).symlink_to(self.root / 'elsewhere')
+        with self.assertRaisesRegex(DemoEffectError, '^runtime_invalid$'):
+            with self.runner(TemplateWorld(), 'a').template_lock():
+                self.fail('the lock must not be taken through a symlink')
 
 
 class OdooShellScriptTests(unittest.TestCase):
@@ -875,6 +1029,48 @@ class MainProtocolTests(unittest.TestCase):
             self.assertEqual(signal.getsignal(signal.SIGTERM), previous_handlers[signal.SIGTERM])
             self.assertEqual({sig: signal.getsignal(sig) for sig in effect.TERMINATION_SIGNALS}, previous_handlers)
             self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, ()), previous_mask)
+
+    def test_main_writes_progress_lines_before_the_result(self):
+        with tempfile.TemporaryDirectory() as raw:
+            cfg = _config(Path(os.path.realpath(raw)))
+            req = {'action': 'drop', 'database': DEMO_DB, 'config': cfg}
+
+            def fake_execute(_request, runner):
+                runner.progress()
+                runner.progress()
+                return {'database': DEMO_DB}
+
+            out = io.StringIO()
+            with patch.object(effect, 'execute', side_effect=fake_execute):
+                code = effect.main(io.StringIO(json.dumps(req) + '\n'), out)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [json.loads(line) for line in out.getvalue().splitlines()],
+            [{'progress': True}, {'progress': True}, {'result': {'database': DEMO_DB}}],
+        )
+
+    def test_a_termination_signal_during_the_clone_rollback_cannot_interrupt_it(self):
+        class SignalOnDropRunner(FakeRunner):
+            def psql_admin(self, sql, *, timeout=effect.COMMAND_TIMEOUT_SECONDS):
+                if 'DROP DATABASE' in sql:
+                    os.kill(os.getpid(), signal.SIGTERM)  # arrives while the rollback runs
+                super().psql_admin(sql, timeout=timeout)
+
+        with tempfile.TemporaryDirectory() as raw:
+            cfg = _config(Path(os.path.realpath(raw)))
+            req = {'action': 'clone', 'database': DEMO_DB, 'host': DEMO_HOST, 'expires_at': FUTURE_EXPIRY, 'config': cfg}
+            runner = SignalOnDropRunner(cfg, shell_error=DemoEffectError('demo_script_failed'))
+            previous_handlers = {sig: signal.getsignal(sig) for sig in effect.TERMINATION_SIGNALS}
+            out = io.StringIO()
+            with patch.object(effect, 'ComposeRunner', return_value=runner):
+                code = effect.main(io.StringIO(json.dumps(req) + '\n'), out)
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(out.getvalue()), {'error_code': 'demo_script_failed'})
+            kinds = [event[0] for event in runner.events]
+            self.assertIn(('psql_admin', tenant_template.drop_sql(DEMO_DB), effect.COMMAND_TIMEOUT_SECONDS), runner.events)
+            self.assertEqual(kinds[-2:], ['psql_admin', 'remove_filestore'])
+            self.assertFalse((Path(cfg['stateDir']) / 'classifications' / f'{DEMO_DB}.json').exists())
+            self.assertEqual({sig: signal.getsignal(sig) for sig in effect.TERMINATION_SIGNALS}, previous_handlers)
 
     def test_main_unblocks_termination_signals_before_restoring_handlers(self):
         with tempfile.TemporaryDirectory() as raw:

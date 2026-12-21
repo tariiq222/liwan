@@ -104,7 +104,7 @@ class SqlAndScriptTests(unittest.TestCase):
             link = root / demo_template.demo_template_name('sha256:' + 'c' * 64, MODULES)
             link.symlink_to(outside)
             with mock.patch.object(tenant_template, 'FILESTORE_ROOT', str(root)):
-                exec(demo_template.prune_demo_filestores_script([tenant_template.image_key(IMAGE)]), {})  # noqa: S102
+                exec(demo_template.prune_demo_filestores_script([tenant_template.image_key(IMAGE)]), {})  # noqa: S102 -- the module's own fixed script
             self.assertEqual(
                 sorted(path.name for path in root.iterdir()),
                 sorted([kept, kept + '_build', base_tpl, live_demo, 'liwan_demo_template_manual', link.name]),
@@ -212,6 +212,31 @@ class StepTests(unittest.TestCase):
         self.assertEqual(ai_calls[1][-2:], ['--initialize-tenant', build_name])
         # Final seal revokes both odoo and liwan_ai and renames to sealed demo name
         self.assertEqual(stack.sql()[-1], demo_template.demo_seal_sql(build_name, demo_name))
+
+    def test_ensure_without_build_base_refuses_a_missing_base_template_and_builds_nothing(self):
+        stack = FakeStack()
+        with tempfile.TemporaryDirectory() as raw:
+            raw_path = Path(raw)
+            seed = self.make_seed(raw_path)
+            with self.assertRaisesRegex(TemplateError, '^template_base_missing$'):
+                DemoTemplates(COMPOSE, stack).ensure(
+                    MODULES, project='liwan', classification_dir=raw_path, seed_script=seed, build_base=False,
+                )
+        self.assertEqual(stack.sql(), [])
+        self.assertFalse(any('shell' in argv for argv, _, _ in stack.calls))
+
+    def test_ensure_without_build_base_builds_the_demo_template_from_an_existing_base(self):
+        base_name = tenant_template.template_name(IMAGE, MODULES)
+        demo_name = demo_template.demo_template_name(IMAGE, MODULES)
+        stack = FakeStack(databases=[base_name])
+        with tempfile.TemporaryDirectory() as raw:
+            raw_path = Path(raw)
+            seed = self.make_seed(raw_path)
+            result = DemoTemplates(COMPOSE, stack).ensure(
+                MODULES, project='liwan', classification_dir=raw_path, seed_script=seed, build_base=False,
+            )
+        self.assertEqual(result, (demo_name, True))
+        self.assertFalse(any(f'CREATE DATABASE "{base_name}"' in sql for sql in stack.sql()))
 
     def test_container_prefix_applies_to_base_demo_and_ai_build_containers(self):
         prefix = 'liwan-effect-demo-tpl-0123456789ab-deadbeef'
