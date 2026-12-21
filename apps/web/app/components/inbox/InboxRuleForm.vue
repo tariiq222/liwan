@@ -31,10 +31,10 @@ const saved = ref(false)
 const attempted = ref(false)
 const serverError = ref<{ field?: string; message: string } | null>(null)
 const off = computed(() => !hydrated.value || isPending.value)
+// Global rules run in their owning company. The picker also lists visible branches, so the server validates that scope.
 const twilio = computed(() => {
-  const scoped = (channels.data.value?.items ?? []).filter(channel => channel.provider === 'twilio'
-    && (draft.channelId === null || channel.id === draft.channelId))
-  return scoped.length ? { hasMeta: scoped.every(channel => channel.has_meta === true) } : undefined
+  const selected = channels.data.value?.items.find(channel => channel.id === draft.channelId)
+  return selected?.provider === 'twilio' ? { hasMeta: selected.has_meta === true } : undefined
 })
 const write = computed(() => ruleWrite(draft, twilio.value))
 

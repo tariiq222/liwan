@@ -360,12 +360,15 @@ class LiwanInboxMessage(models.Model):
             raise LiwanAccessRule(
                 INVALID, self.env._('The conversation is closed; reopen it first.'), details={'reason': 'inbox_conversation_closed'},
             )
-        channel = conversation.channel_id
+        self._liwan_require_sending_channel(conversation.channel_id)
+
+    @api.model
+    def _liwan_require_sending_channel(self, channel):
         if channel.state == 'disabled':
             raise LiwanAccessRule(
                 INVALID, self.env._('The channel is disabled.'), details={'reason': 'inbox_channel_disabled'},
             )
-        if channel._liwan_is_twilio() and not channel._liwan_can_send():
+        if channel.kind == 'whatsapp' and not channel._liwan_can_send():
             raise LiwanAccessRule(
                 INVALID, self.env._('The channel is not connected.'), details={'reason': 'inbox_channel_not_connected'},
             )
@@ -591,8 +594,10 @@ class LiwanInboxMessage(models.Model):
 
     def _liwan_request_read_receipt(self):
         """Queue the read receipt of this inbound message unless one was already queued or sent."""
-        if self.conversation_id.channel_id._liwan_is_twilio():
-            return  # Twilio only marks the message as read when a typing indicator is sent.
+        channel = self.conversation_id.channel_id
+        # Twilio only marks the message as read when a typing indicator is sent.
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_can_send()):
+            return
         if self.direction == 'in' and self.provider_message_id and not self.read_receipt:
             self.read_receipt = 'pending'
             self._liwan_wake_outbox()

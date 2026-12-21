@@ -16,6 +16,7 @@ from .constants import (
     OUTBOX_BATCH,
     TYPING_MAX_AGE,
 )
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, tiktok, twilio, whatsapp
 
 _logger = logging.getLogger(__name__)
@@ -91,10 +92,10 @@ class LiwanInboxMessageOutbox(models.Model):
                 or conversation._liwan_replied_since(conversation.typing_requested_at)):
             return
         channel = conversation.channel_id
+        if channel.kind == 'whatsapp' and not channel._liwan_can_send():
+            return
         try:
             if channel._liwan_is_twilio():
-                if not channel._liwan_can_send():
-                    return
                 twilio.send_typing(channel._liwan_twilio_access(), inbound.provider_message_id)
             elif channel.kind == 'tiktok':
                 tiktok.send_action(channel._liwan_credentials(), conversation.provider_conversation_id, 'TYPING')
@@ -181,14 +182,12 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_send(self, answered=None):
         self.ensure_one()
-        conversation = self.conversation_id
-        if conversation.channel_id.state == 'disabled':
-            self._liwan_record_failure(self.env._('The channel is disabled.'), retryable=False)
-            return
         try:
             sent = self._liwan_provider_send()
         except errors.ProviderError as error:
             self._liwan_record_failure(str(error), error.retryable, error.code, unconfirmed=error.unconfirmed)
+        except LiwanAccessRule as error:
+            self._liwan_record_failure(error.message, retryable=False)
         except UserError as error:
             self._liwan_record_failure(str(error), retryable=False)
         else:
@@ -206,11 +205,13 @@ class LiwanInboxMessageOutbox(models.Model):
     def _liwan_provider_send(self):
         """Send this message and return the whatsapp.SendResult (provider message id, held for a quality check)."""
         conversation = self.conversation_id
-        if conversation.channel_id.kind == 'tiktok':
+        channel = conversation.channel_id
+        self._liwan_require_sending_channel(channel)
+        if channel.kind == 'tiktok':
             return self._liwan_tiktok_provider_send(conversation)
-        if conversation.channel_id._liwan_is_twilio():
+        if channel._liwan_is_twilio():
             return self._liwan_twilio_provider_send(conversation)
-        credentials = conversation.channel_id._liwan_credentials()
+        credentials = channel._liwan_credentials()
         to = conversation.identity_id.address
         context_id = self.reply_to_id.provider_message_id or None
         if self.template_name:
@@ -237,8 +238,6 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_twilio_provider_send(self, conversation):
         channel = conversation.channel_id
-        if not channel._liwan_can_send():
-            raise UserError(self.env._('The channel is not connected.'))
         options = self._liwan_twilio_send_options()
         return twilio.send(
             channel._liwan_twilio_access(), channel.phone_number_id,
@@ -360,7 +359,7 @@ class LiwanInboxMessageOutbox(models.Model):
     def _liwan_send_reaction(self):
         self.ensure_one()
         channel = self.conversation_id.channel_id
-        if channel._liwan_is_twilio():
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_can_send()):
             self._liwan_reaction_failed(retryable=False)
             return
         try:
@@ -386,7 +385,7 @@ class LiwanInboxMessageOutbox(models.Model):
         self.ensure_one()
         conversation = self.conversation_id
         channel = conversation.channel_id
-        if channel._liwan_is_twilio():
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_can_send()):
             self._liwan_receipt_failed(retryable=False)
             return
         try:

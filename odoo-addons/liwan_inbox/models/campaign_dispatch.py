@@ -96,6 +96,8 @@ class LiwanInboxCampaignDispatch(models.Model):
             self._liwan_pause('channel_disabled')
         elif self.channel_id.account_state in ACCOUNT_BLOCKED:
             self._liwan_pause('account_restricted', self.env._('The WhatsApp account is %(state)s.', state=self.channel_id.account_state))
+        elif not self.channel_id._liwan_can_send():
+            self._liwan_pause('token', self.env._('The channel is not connected.'))
         else:
             return True
         return False

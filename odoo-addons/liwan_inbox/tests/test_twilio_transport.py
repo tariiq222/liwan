@@ -351,6 +351,80 @@ class TestTwilioTransportWebhook(LiwanInboxCase):
                 self.assertEqual(event.state, 'done')
                 self.assertEqual(bool(Message.search([('provider_message_id', '=', sid)])), should_ingest)
 
+    def test_meta_handoff_rejects_replies_and_settles_queued_messages_without_sending(self):
+        Message = self.env['liwan.inbox.message']
+        self.twilio_channel.state = 'disabled'
+        self.channel.display_phone_number = SENDER[1:]
+        conversation = self.make_conversation()
+        template = self.make_template()
+        attachment = self.env['ir.attachment'].create({
+            'name': 'sample.pdf', 'mimetype': 'application/pdf', 'type': 'binary', 'raw': b'%PDF-1.4\nsample',
+            'company_id': conversation.company_id.id, 'res_model': conversation._name, 'res_id': conversation.id,
+        })
+        queued = (
+            Message._liwan_queue_free_form(conversation, {'kind': 'text', 'body': 'old text'})
+            | Message._liwan_queue_template(conversation, template)
+            | Message._liwan_queue_free_form(conversation, {'kind': 'document', 'body': '[document]'}, attachment=attachment)
+        )
+
+        self.channel.state = 'error'
+        self.twilio_channel.state = 'connected'
+        for state in ('error', 'draft'):
+            self.channel.state = state
+            with self.subTest(state=state):
+                with self.assertRaises(LiwanAccessRule) as raised:
+                    Message._liwan_queue_free_form(conversation, {'kind': 'text', 'body': 'after handoff'})
+                self.assertEqual(raised.exception.details['reason'], 'inbox_channel_not_connected')
+                with self.assertRaises(LiwanAccessRule):
+                    Message._liwan_queue_template(conversation, template)
+        self.channel.state = 'error'
+
+        separate = self.make_conversation(self.make_channel(phone_id='100000000009', display_phone_number='966500000009'))
+        control = Message._liwan_queue_free_form(separate, {'kind': 'text', 'body': 'independent Meta line'})
+        with (
+            patch.object(whatsapp, 'send_text', return_value='wamid.CONTROL') as send_text,
+            patch.object(whatsapp, 'send_template') as send_template,
+            patch.object(whatsapp, 'upload_media') as upload_media,
+            patch.object(whatsapp, 'send_media') as send_media,
+            patch.object(twilio, 'send') as twilio_send,
+        ):
+            Message._liwan_run_outbox()
+
+        self.assertEqual(set(queued.mapped('delivery_state')), {'failed'})
+        self.assertEqual(set(queued.mapped('error')), {'The channel is not connected.'})
+        self.assertFalse(any(queued.mapped('provider_message_id')))
+        send_text.assert_called_once()
+        self.assertEqual(send_text.call_args.args[2], 'independent Meta line')
+        self.assertEqual((control.delivery_state, control.provider_message_id), ('sent', 'wamid.CONTROL'))
+        send_template.assert_not_called()
+        upload_media.assert_not_called()
+        send_media.assert_not_called()
+        twilio_send.assert_not_called()
+
+    def test_meta_handoff_drops_pending_typing_receipt_and_reaction(self):
+        self.twilio_channel.state = 'disabled'
+        self.channel.display_phone_number = SENDER[1:]
+        conversation = self.make_conversation()
+        inbound = conversation.message_ids
+        inbound.provider_message_id = 'wamid.BEFORE_HANDOFF'
+        inbound._liwan_request_read_receipt()
+        inbound._liwan_react('👍')
+        conversation._liwan_request_typing()
+        self.assertEqual((inbound.read_receipt, inbound.agent_reaction_pending, conversation.typing_pending), ('pending', True, True))
+
+        self.channel.state = 'error'
+        self.twilio_channel.state = 'connected'
+        with patch.object(whatsapp, 'mark_read') as read, patch.object(whatsapp, 'send_reaction') as react:
+            self.env['liwan.inbox.message']._liwan_run_outbox()
+        read.assert_not_called()
+        react.assert_not_called()
+        self.assertEqual((inbound.read_receipt, inbound.agent_reaction_pending, conversation.typing_pending), ('failed', False, False))
+        inbound.read_receipt = False
+        inbound._liwan_request_read_receipt()
+        self.assertFalse(inbound.read_receipt)
+        with self.assertRaises(LiwanAccessRule):
+            inbound._liwan_react('👍')
+
     def test_disconnected_twilio_refuses_staff_automation_and_campaign_queueing(self):
         Message = self.env['liwan.inbox.message']
         conversation = self.make_conversation(self.twilio_channel)
