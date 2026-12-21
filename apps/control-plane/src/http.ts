@@ -1,4 +1,3 @@
-import { isSignupEndpoint, SIGNUP_BODY_LIMIT, signupFromEnv, signupHttp } from './signup/http.js'
 import {requestRestorePublication,restorePublication} from './shared/restore-publication.js'
 import { accountCapabilities, vendorActorIssuer } from './admin-auth/grants.js'
 import { commercialHttp } from './commercial/http.js'
@@ -12,7 +11,7 @@ import { CommercialHttpError } from './commercial/lifecycle.js'
 import { assertCatalogCompatible, CatalogGateError, catalogGatePayload } from './commercial/catalog-gate.js'
 import { invitationPublicHttp, invitationVendorHttp, verifiedAcceptTenant } from './commercial/invitation-http.js'
 import { FIND_WORKSPACE_BODY_LIMIT, FIND_WORKSPACE_PATH, workspaceLookupHandler } from './commercial/workspace-lookup-http.js'
-import { humanCheckFromEnv, type HumanCheck } from './signup/human-check.js'
+import { humanCheckFromEnv, type HumanCheck, type HumanCheckSettings } from './public-site/human-check.js'
 import { odooSetPassword } from './commercial/invitation-odoo.js'
 import type { SetPassword } from './commercial/invitations.js'
 import { internalEffectPasswordAdapter } from './commercial/invitation-effect-client.js'
@@ -353,8 +352,8 @@ async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tena
 }
 
 /** The Nuxt server is the only caller of the public invitation routes, so the socket address is always its own. The real
- * visitor's address is trusted only when the BFF signed it with the customer service key (domain-separated from the signup
- * signature); anything else, including a forged or stale header, falls back to the socket address. */
+ * visitor's address is trusted only when the BFF signed it with the customer service key (domain-separated from the other
+ * public signatures); anything else, including a forged or stale header, falls back to the socket address. */
 const INVITATION_CLIENT_HEADER = 'x-liwan-client-ip'
 function invitationClientAddress(req: IncomingMessage, pathname: string, service: { issuer?: string; key?: string }): string {
   const claimed = req.headers[INVITATION_CLIENT_HEADER]
@@ -390,13 +389,9 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
   const effect = config.internalEffect
   const setPassword: SetPassword | undefined = process.env.LIWAN_TENANCY_MODE === 'shared' && effect?.url && effect.ca
     ? odooSetPassword(internalEffectPasswordAdapter({ url: effect.url, key: effect.key, ca: effect.ca })) : undefined
-  const signupKey = config.customerCommercialServiceKey
-  const signupIssuer = config.customerCommercialIssuer
-  let signup: ReturnType<typeof signupFromEnv>
-  if (signupKey !== config.key && signupIssuer && signupIssuer !== config.installationId) {
-    try { signup = signupFromEnv(pool, signupKey) } catch { console.error('[control-plane] public signup configuration invalid') }
-  }
-  const bffService = signupKey !== config.key && signupIssuer !== config.installationId ? { issuer: signupIssuer, key: signupKey } : {}
+  const bffKey = config.customerCommercialServiceKey
+  const bffIssuer = config.customerCommercialIssuer
+  const bffService = bffKey !== config.key && bffIssuer !== config.installationId ? { issuer: bffIssuer, key: bffKey } : {}
   let invitationsInFlight = 0
   let uploadsInFlight = 0
   const invitationAttempts = new Map<string, { count: number; expiresAt: number }>()
@@ -415,13 +410,12 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
     }
     return ++attempt.count > limit.max
   }
-  // The Turnstile check serves the contact form whether or not public sign-up is open; a missing or invalid key leaves it undefined and the form fails closed.
-  let humanCheck = deps?.humanCheck
-  if (!humanCheck) { try { humanCheck = humanCheckFromEnv(process.env).verify } catch { console.error('[control-plane] human check configuration invalid') } }
-  // The "find my workspace" check shares it but exists only where public sign-up is configured.
-  const workspaceLookup = workspaceLookupHandler(pool, { service: bffService, humanCheck: deps?.humanCheck ?? (signup ? humanCheck : undefined), overLimit, bucket: clientAddressBucket })
-  const pricingPlan = z.uuid().safeParse(process.env.LIWAN_SIGNUP_PLAN_ID)
-  const publicSite = publicSiteHandler(pool, { service: bffService, humanCheck, planId: pricingPlan.success ? pricingPlan.data : undefined, notifyEmail: config.contactNotifyEmail, overLimit, bucket: clientAddressBucket })
+  // The Turnstile check serves the contact form and "find my workspace"; a missing or invalid key leaves it undefined and both fail closed.
+  let humanCheckSettings: HumanCheckSettings | undefined
+  try { humanCheckSettings = humanCheckFromEnv(process.env) } catch { console.error('[control-plane] human check configuration invalid') }
+  const humanCheck = deps?.humanCheck ?? humanCheckSettings?.verify
+  const workspaceLookup = workspaceLookupHandler(pool, { service: bffService, humanCheck, overLimit, bucket: clientAddressBucket })
+  const publicSite = publicSiteHandler(pool, { service: bffService, humanCheck, widget: humanCheckSettings, notifyEmail: config.contactNotifyEmail, overLimit, bucket: clientAddressBucket })
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const method = req.method ?? ''
@@ -465,12 +459,6 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       if (isPublicSiteEndpoint(pathname)) {
         const answer = await publicSite(pathname, method, await bodyBytes(req, PUBLIC_CONTACT_BODY_LIMIT), req.headers)
         return respond(res, answer.status, answer.data)
-      }
-      if (isSignupEndpoint(pathname)) {
-        const result = await signupHttp(pool, { issuer: signupIssuer, key: signupKey }, {
-          method, path, raw: signup ? await bodyBytes(req, SIGNUP_BODY_LIMIT) : '', headers: req.headers,
-        }, signup)
-        return respond(res, result.status, result.data)
       }
       let upload: { content: Buffer; media_type: string | undefined } | undefined
       if (method === 'POST' && RECEIPT_UPLOAD_PATH.test(pathname)) {

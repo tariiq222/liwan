@@ -27,7 +27,7 @@ STACK_COMPOSE = ROOT / 'deploy' / 'stack' / 'compose.yml'
 LOCAL_ENV = ROOT / 'deploy' / 'environments' / 'local.env.example'
 
 ZONES = ('liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image',
-         'liwan_odoo', 'liwan_signup', 'liwan_public_site', 'liwan_websocket', 'liwan_web', 'liwan_tiktok')
+         'liwan_odoo', 'liwan_public_site', 'liwan_websocket', 'liwan_web', 'liwan_tiktok')
 SHARED_CADDYFILE = ROOT / 'deploy' / 'stack' / 'Caddyfile'
 RESERVED_PROXY = '192.0.2.1/32'  # TEST-NET-1: the default trusted list trusts no real peer
 CADDY_IMAGE_REPOSITORY = 'liwan-caddy-test'
@@ -51,8 +51,7 @@ SHARED_ZONE_CASES = (
     ('/web/binary/company_logo/../session/authenticate', {'liwan_odoo'}),
     ('/web/session/authenticate', {'liwan_auth'}),
     ('/api/auth/login', {'liwan_auth'}),
-    ('/api/commercial/signup/start', {'liwan_signup', 'liwan_web'}),
-    ('/api/commercial/public/pricing', {'liwan_public_site', 'liwan_web'}),
+    ('/api/commercial/public/human-check', {'liwan_public_site', 'liwan_web'}),
     ('/api/commercial/public/contact', {'liwan_public_site', 'liwan_web'}),
     ('/api/commercial/payment-callback', {'liwan_web'}),
     ('/web/image/res.company/1/logo', {'liwan_odoo_image'}),
@@ -550,11 +549,7 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
 
         zones = _tenant_rate_limits(adapted)
 
-        signup = zones['liwan_signup']
-        self.assertEqual(signup['max_events'], 30)
-        self.assertEqual(signup['window'], 60000000000)
-        self.assertEqual(signup['key'], '{http.vars.client_ip}')
-        self.assertEqual(signup['match'], [{'path': ['/api/commercial/signup/*']}])
+        self.assertNotIn('liwan_signup', zones)
 
         public_site = zones['liwan_public_site']
         self.assertEqual(public_site['max_events'], 30)
@@ -898,8 +893,7 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
     """A routing header is the edge's to write: the internal ones are refused, client forwarding headers are removed, and the client address reaches its routes only."""
 
     HOST = 'a.example.test'
-    FORGED = ({'X-Liwan-Client-Ip': '203.0.113.9'}, {'X-Liwan-Signup-Client': '203.0.113.9'},
-              {'X-Liwan-Proxy-Token': 'forged'}, {'X-Liwan-Tenant-Revision': '1'})
+    FORGED = ({'X-Liwan-Client-Ip': '203.0.113.9'}, {'X-Liwan-Proxy-Token': 'forged'}, {'X-Liwan-Tenant-Revision': '1'})
     FORWARDING = ({'X-Forwarded-For': '203.0.113.9'}, {'X-Forwarded-Host': 'evil.example.test'}, {'X-Forwarded-Proto': 'https'},
                   {'X-Forwarded-Port': '8443'}, {'X-Forwarded-Server': 'evil.example.test'}, {'Forwarded': 'for=203.0.113.9'})
     ADDRESSED = ('/api/invitations/check', '/api/invitations/accept', '/api/invitations/find-workspace',
@@ -915,14 +909,14 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
 
     def test_a_forged_routing_header_is_answered_403(self) -> None:
         """Behavioral: with no trusted proxy, every internal routing header a client sends is refused before the hop."""
-        paths = ('/', '/api/v1/me', '/api/invitations/check', '/api/commercial/signup/start', '/websocket')
+        paths = ('/', '/api/v1/me', '/api/invitations/check', '/api/commercial/public/human-check', '/websocket')
         cases = [(headers, path) for headers in self.FORGED for path in paths]
         self.assertEqual([status for status, _ in self._probe(cases)], [403] * len(cases))
         self.assertEqual([status for status, _ in self._probe([({}, path) for path in paths])], [200] * len(paths))
 
     def test_a_client_forwarding_header_is_served_and_never_reaches_the_hop(self) -> None:
         """Behavioral (owner decision 2026-12-08): X-Forwarded-* and Forwarded from an untrusted peer are removed, not refused."""
-        paths = ('/', '/api/v1/me', '/api/invitations/check', '/api/commercial/signup/start', '/websocket')
+        paths = ('/', '/api/v1/me', '/api/invitations/check', '/api/commercial/public/human-check', '/websocket')
         cases = [(headers, path) for headers in self.FORWARDING for path in paths]
         results = self._probe(cases)
         self.assertEqual([status for status, _ in results], [200] * len(cases))
@@ -958,9 +952,8 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
         forwarded = {'X-Forwarded-For': '203.0.113.9', 'X-Forwarded-Host': self.HOST, 'X-Forwarded-Proto': 'https'}
         results = self._probe([(forwarded, '/api/invitations/check'), (forwarded, '/'),
                                ({**forwarded, 'X-Liwan-Client-Ip': '198.51.100.7'}, '/api/invitations/check'),
-                               ({**forwarded, 'X-Liwan-Signup-Client': '198.51.100.7'}, '/api/commercial/signup/start'),
                                ({**forwarded, 'X-Liwan-Proxy-Token': 'forged'}, '/')], env=trusted)
-        self.assertEqual([status for status, _ in results], [200, 200, 403, 403, 403])
+        self.assertEqual([status for status, _ in results], [200, 200, 403, 403])
         # The address the route receives is the one the trusted edge appended, not a header of the client's.
         self.assertEqual(results[0][1].get(SEEN_CLIENT_HEADER), '203.0.113.9')
         self.assertEqual(results[1][1].get(SEEN_CLIENT_HEADER, ''), '')

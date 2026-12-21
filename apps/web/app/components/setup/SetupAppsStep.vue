@@ -24,7 +24,7 @@ const showCommercialAddons = computed(() => isSaas.value && canRead.value)
 const commercialLoading = computed(() => addonsLoading.value || catalogLoading.value)
 const commercialFailed = computed(() => addonsFailed.value || catalogFailed.value)
 // Multi-select checkboxes feed Step 3's startTrial() builder only when the workspace has no applied subscription yet.
-// Once a subscription (or signup trial) is already applied, adding an add-on opens /subscription/change?add=<bundleId>.
+// Once a subscription (or trial) is already applied, adding an add-on opens /subscription/change?add=<bundleId>.
 const canSelectForTrial = computed(() => (
   showCommercialAddons.value
   && canManage.value
@@ -207,7 +207,7 @@ const subtotalYearly = computed(() => subtotalFor('year'))
         </label>
       </div>
 
-      <!-- Existing applied subscription (including signup trial) or read-only viewer: direct link to /subscription/change?add=<bundleId> -->
+      <!-- Existing applied subscription (including a trial) or read-only viewer: direct link to /subscription/change?add=<bundleId> -->
       <div v-else class="grid gap-3 sm:grid-cols-2" data-testid="setup-apps-upgrade-list">
         <article
           v-for="addon in availableAddons"

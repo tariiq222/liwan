@@ -14,7 +14,6 @@
     "directPlaceholder": "company",
     "directPreview": "You will go to: {address}",
     "directSubmit": "Go to sign in",
-    "noWorkspace": "No workspace yet? Start your free trial",
     "errors": {
       "emailInvalid": "Enter a valid email address.",
       "slugInvalid": "Use lowercase letters, digits and single hyphens, 3 to 30 characters.",

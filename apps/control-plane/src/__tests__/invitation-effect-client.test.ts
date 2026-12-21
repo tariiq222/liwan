@@ -57,13 +57,6 @@ describe('internal effect client', () => {
     expect(outside.includes(PASSWORD)).toBe(false)
     expect(outside.includes(TOKEN)).toBe(false)
   })
-  it('forwards remember_device: true in the signed body and returns device_token', async () => {
-    let capturedBody = ''
-    const resultWithDevice = { ...RESULT, device_token: 'dev-token-1' }
-    const adapter = await serve((_req, res, body) => { capturedBody = body; json(res, 200, { result: resultWithDevice }) })
-    expect(await adapter.setAdminPassword({ ...input, remember_device: true })).toEqual(resultWithDevice)
-    expect(JSON.parse(capturedBody)).toEqual({ ...input, remember_device: true })
-  })
   it('times out as unavailable and destroys the socket', async () => {
     let closed = false
     const adapter = await serve(req => { req.socket.on('close', () => { closed = true }) })

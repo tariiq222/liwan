@@ -14,7 +14,6 @@
     "directPlaceholder": "company",
     "directPreview": "ستنتقل إلى: {address}",
     "directSubmit": "الانتقال إلى تسجيل الدخول",
-    "noWorkspace": "لا تملك مساحة عمل؟ ابدأ تجربتك المجانية",
     "errors": {
       "emailInvalid": "اكتب بريدًا إلكترونيًا صحيحًا.",
       "slugInvalid": "استخدم حروفًا إنجليزية صغيرة وأرقامًا وشرطة مفردة، من 3 إلى 30 حرفًا.",

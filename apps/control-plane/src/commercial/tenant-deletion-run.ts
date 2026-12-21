@@ -699,8 +699,6 @@ async function anonymiseContacts(ctx: Ctx): Promise<Outcome> {
     const evidence = {
       closed: (await client.query(`UPDATE commercial_outbox SET status='failed',processed_at=now(),payload=payload || '{"error":"workspace_deleted"}'::jsonb WHERE status='pending' AND kind <> $3 AND kind <> $4
         AND (aggregate_id=ANY($1::text[]) OR payload->>'customer_id'=$2)`, [ids, row.customer_id, TENANT_DELETION_NOTICE_KIND, TOKEN_DELETE_KIND])).rowCount,
-      signups: (await client.query(`DELETE FROM public_signups WHERE email=(SELECT admin_login FROM customers WHERE id=$1)
-        OR mobile=(SELECT mobile FROM public_signup_trials WHERE customer_id=$1)`, [row.customer_id])).rowCount,
       customers: (await client.query('UPDATE customers SET admin_name=NULL,admin_login=NULL WHERE id=$1', [row.customer_id])).rowCount,
       onboardings: (await client.query('UPDATE shared_onboardings SET admin_name=NULL,admin_login=NULL,admin_mobile=NULL WHERE control_tenant_id=$1', [tenantId])).rowCount,
       invitations: (await client.query('UPDATE admin_invitations SET admin_login=NULL WHERE tenant_id=$1', [tenantId])).rowCount,

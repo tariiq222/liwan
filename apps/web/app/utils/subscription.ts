@@ -1,33 +1,4 @@
-import { daysBetween, MAX_USERS, riyadhDate, vat, type EmailCheckResult, type Money, type Order, type Quote, type SignupApp, type SignupIncludedApp, type SignupOffer, type SignupOptionalApp, type SignupSetupDraft, type SignupStatus, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
-export type { EmailCheckResult, SignupApp, SignupIncludedApp, SignupOffer, SignupOptionalApp, SignupSetupDraft, SignupStatus }
-
-export type SignupBillingCadence = 'month' | 'year'
-
-/** True when the signup offer quotes annual prices for both the base plan and every optional application. */
-export function hasAnnualSignupPricing(offer: SignupOffer): boolean {
-  return offer.base_annual_minor !== undefined && offer.apps.every(app => app.annual_minor !== undefined)
-}
-
-/** Post-trial totals (monthly or annual when available) and app-selection requirement for a dynamic signup offer. */
-export function signupOfferTotals(
-  offer: SignupOffer,
-  selectedApps: readonly SignupApp[],
-  cadence: SignupBillingCadence = 'month',
-) {
-  const useAnnual = cadence === 'year' && hasAnnualSignupPricing(offer)
-  const selected = new Set(selectedApps)
-  const baseMinor = useAnnual ? (offer.base_annual_minor ?? offer.base_monthly_minor) : offer.base_monthly_minor
-  const appsMinor = offer.apps.reduce((sum, app) => {
-    if (!selected.has(app.id)) return sum
-    return sum + (useAnnual ? (app.annual_minor ?? app.monthly_minor) : app.monthly_minor)
-  }, 0)
-  const subtotalMinor = baseMinor + appsMinor
-  const taxMinor = offer.tax.kind === 'vat_exclusive' ? vat(subtotalMinor, offer.tax.rate_bps) : 0
-  const totalMinor = subtotalMinor + taxMinor
-  const requiresAppSelection = offer.apps.length > 0 && offer.included_apps.length === 0 && offer.base_monthly_minor === 0
-  return { subtotalMinor, taxMinor, totalMinor, requiresAppSelection }
-}
-
+import { daysBetween, MAX_USERS, riyadhDate, type Money, type Order, type Quote, type SubscriptionDisplayState, type SubscriptionState, type SubscriptionView, type TrialEndPreview, type UsageMetric, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
 import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
 import { canReachPath, type AccessIdentity } from './accessPolicy'

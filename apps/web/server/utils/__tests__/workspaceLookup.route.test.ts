@@ -12,12 +12,11 @@ let answer: { status: number; body: unknown } = { status: 202, body: { ok: true 
 const KEY = 'k'.repeat(40)
 const TOKEN = 'p'.repeat(40)
 const saved = { mode: process.env.LIWAN_TENANCY_MODE, token: process.env.LIWAN_SHARED_PROXY_TOKEN }
-let signupEnabled = true
 
 beforeAll(async () => {
   for (const [name, value] of Object.entries({ createError, defineEventHandler, getHeader, getRequestURL, readRawBody, setResponseHeader, setResponseStatus })) vi.stubGlobal(name, value)
   vi.stubGlobal('useRuntimeConfig', () => ({
-    customerCommercialEnabled: true, publicSignupEnabled: signupEnabled, customerCommercialPublicOrigin: base, customerCommercialControlUrl: controlUrl,
+    customerCommercialEnabled: true, customerCommercialPublicOrigin: base, customerCommercialControlUrl: controlUrl,
     customerCommercialIssuer: 'liwan-web', customerCommercialServiceKey: KEY,
   }))
   vi.stubGlobal('$fetch', Object.assign(async () => { throw new Error('unused') }, {
@@ -47,7 +46,7 @@ afterAll(async () => {
 })
 beforeEach(() => {
   process.env.LIWAN_TENANCY_MODE = 'shared'; process.env.LIWAN_SHARED_PROXY_TOKEN = TOKEN
-  calls = []; answer = { status: 202, body: { ok: true } }; signupEnabled = true
+  calls = []; answer = { status: 202, body: { ok: true } }
 })
 afterEach(() => {
   for (const [name, value] of [['LIWAN_TENANCY_MODE', saved.mode], ['LIWAN_SHARED_PROXY_TOKEN', saved.token]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
@@ -79,12 +78,10 @@ describe('POST /api/invitations/find-workspace', () => {
     expect(verifyServiceRequest({ method: 'POST', path: '/v1/customer/find-workspace', body: `liwan-find-workspace:203.0.113.7\n${body}`, headers, key: KEY, anonymous: true })).toMatchObject({ issuer: 'liwan-web' })
     expect(verifyServiceRequest({ method: 'POST', path: '/v1/customer/find-workspace', body: `liwan-find-workspace:203.0.113.8\n${body}`, headers, key: KEY, anonymous: true })).toBeNull()
   })
-  it('is served on the common host only: another host, no proxy token or sign-up switched off is a 404', async () => {
+  it('is served on the common host only: another host, no proxy token or a dedicated deployment is a 404', async () => {
     expect((await post(valid, { 'x-liwan-client-ip': '203.0.113.7' })).status).toBe(404)
     expect((await post(valid, { ...edge, 'x-liwan-proxy-token': 'x'.repeat(40) })).status).toBe(404)
     process.env.LIWAN_TENANCY_MODE = 'dedicated'
-    expect((await post(valid)).status).toBe(404)
-    process.env.LIWAN_TENANCY_MODE = 'shared'; signupEnabled = false
     expect((await post(valid)).status).toBe(404)
     expect(calls).toEqual([])
   })

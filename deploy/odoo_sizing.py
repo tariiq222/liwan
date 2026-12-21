@@ -101,7 +101,7 @@ MAINTENANCE_WORK_MEM_MIB = 256
 
 # Every service of the two compose files is classified here, and `deploy/test_odoo_sizing.py` fails when a service is
 # in no group or a group names a service that does not exist. The limits below are ASSUMPTIONS, not measurements:
-# drill H12 measures the real footprint of each and corrects them. Nothing enforces capacity at signup yet.
+# drill H12 measures the real footprint of each and corrects them. Nothing enforces capacity when a customer is created yet.
 DEPLOY_DIRECTORY = Path(__file__).resolve().parent
 STACK_COMPOSE = DEPLOY_DIRECTORY / 'stack' / 'compose.yml'
 CONTROL_PLANE_COMPOSE = DEPLOY_DIRECTORY / 'control-plane' / 'compose.production.yml'
