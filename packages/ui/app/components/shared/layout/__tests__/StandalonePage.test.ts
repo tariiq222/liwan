@@ -24,7 +24,7 @@ describe('SharedStandalonePage', () => {
 
   it('split is the page main with the ink brand half, the headline and the form column', async () => {
     const html = await renderShared('StandalonePage', { variant: 'split', title: 'Start', subtitle: 'Fill in', headline: 'One system', lead: 'Try it' }, {
-      ...body, 'brand-extra': () => h('div', { 'data-extra': '' }), 'topbar-start': () => h('a', 'edit'), 'topbar-end': () => h('button', 'EN'),
+      ...body, 'topbar-start': () => h('a', 'edit'), 'topbar-end': () => h('button', 'EN'),
     })
     expect(html.startsWith('<main')).toBe(true)
     expect(html).toContain('data-variant="split"')
@@ -35,14 +35,12 @@ describe('SharedStandalonePage', () => {
     expect(html).toMatch(/<p[^>]*>One system<\/p>/)
     expect(html).toMatch(/<h1[^>]*tabindex="-1"[^>]*>Start<\/h1>/)
     expect(html).toContain('>Fill in<')
-    expect(html).toContain('data-extra')
     expect(html.indexOf('>edit<')).toBeLessThan(html.indexOf('data-body'))
   })
 
-  it('split draws no subtitle or extra panel when they are not given', async () => {
+  it('split draws no headline when it is not given', async () => {
     const html = await renderShared('StandalonePage', { variant: 'split', title: 'Sign in' }, body)
     expect(html).not.toContain('font-display text-2xl font-bold leading-snug')
-    expect(html).not.toContain('data-extra')
   })
 
   it('print is an article inside the shell main, black-on-white class, display h1, footer not printed', async () => {

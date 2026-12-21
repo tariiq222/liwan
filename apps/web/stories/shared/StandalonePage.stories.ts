@@ -73,7 +73,6 @@ export const Split: Story = {
     components: { StandalonePage },
     setup: () => ({ t: useI18n().t }),
     template: `<StandalonePage variant="split" :headline="t('auth.brandHeadline')" :title="t('findWorkspace.title')" :subtitle="t('findWorkspace.intro')">
-      <template #brand-extra><p class="max-w-md rounded-card bg-white/6 p-6 ring ring-white/12">{{ t('findWorkspace.directTitle') }}</p></template>
       <form class="grid gap-5" @submit.prevent>
         <UFormField :label="t('findWorkspace.email')" name="email"><UInput id="story-split-email" size="xl" class="w-full" dir="ltr" autocomplete="email" /></UFormField>
         <UButton type="submit" size="xl" class="w-full justify-center" :label="t('findWorkspace.submit')" />
