@@ -33,7 +33,7 @@ export function parseSignatureHeader(value: string): SignatureHeader | null {
 export function verifySignature(input: { secret: string; header: string | string[] | undefined; body: Buffer; now: number }): boolean {
   if (typeof input.header !== 'string') return false
   const parsed = parseSignatureHeader(input.header)
-  if (!parsed || Math.abs(input.now - Number(parsed.t)) > SIGNATURE_TOLERANCE_SECONDS) return false
+  if (!parsed || !(Math.abs(input.now - Number(parsed.t)) <= SIGNATURE_TOLERANCE_SECONDS)) return false
   const expected = createHmac('sha256', Buffer.from(input.secret, 'utf8')).update(Buffer.concat([Buffer.from(`${parsed.t}.`), input.body])).digest()
   // Every entry is compared, so the answer does not depend on which one matched.
   return parsed.v1.map(candidate => digestMatches(expected, candidate)).includes(true)

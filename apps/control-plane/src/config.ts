@@ -96,7 +96,7 @@ export function liwanEventsConfig(env: Record<string, string | undefined>): Conf
   if (!secret && !sourceUrl) return undefined
   if (!secret) throw new Error('LIWAN_EVENTS_SECRET is required when LIWAN_SOURCE_URL is set')
   if (!sourceUrl) throw new Error('LIWAN_SOURCE_URL is required when LIWAN_EVENTS_SECRET is set')
-  if (!secret.startsWith('whsec_') || Buffer.byteLength(secret) < 32) throw new Error('LIWAN_EVENTS_SECRET must start with whsec_ and contain at least 32 bytes')
+  if (!/^whsec_[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error('LIWAN_EVENTS_SECRET must be the endpoint secret the Liwan instance showed: whsec_ followed by 43 URL-safe characters')
   const serviceKeys = [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]
   if (serviceKeys.includes(secret)) throw new Error('LIWAN_EVENTS_SECRET must be distinct from every service key')
   return { secret, sourceUrl: liwanSourceUrl(sourceUrl) }

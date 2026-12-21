@@ -65,6 +65,9 @@ describe('verifySignature', () => {
     expect(verify(`t=${t},v1=${good}`, { now: t + 301 })).toBe(false)
     expect(verify(`t=${t},v1=${good}`, { now: t - 301 })).toBe(false)
   })
+  it('refuses when now is not a number', () => {
+    expect(verify(`t=${t},v1=${good}`, { now: Number.NaN })).toBe(false)
+  })
   it('refuses a missing, repeated or malformed header', () => {
     expect(verify(undefined)).toBe(false)
     expect(verify([`t=${t},v1=${good}`, `t=${t},v1=${good}`])).toBe(false)

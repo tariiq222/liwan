@@ -174,6 +174,13 @@ else describe('Liwan event receiver', () => {
     expect(calls).toEqual([])
   })
 
+  it('records an invalid envelope whose type holds a NUL character as rejected with an empty type', async () => {
+    const origin = await start()
+    const event = fixture('subscription.created').event
+    expect(await deliverBody(origin, JSON.stringify({ ...event, type: 'a\u0000b' }))).toMatchObject({ status: 200, body: { received: true } })
+    expect(await rows()).toEqual([{ id: event.id, type: '', status: 'rejected', reason: 'invalid_envelope' }])
+  })
+
   it('records an invalid envelope with a valid id as rejected, and keeps nothing for one without an id or for non-JSON', async () => {
     const origin = await start()
     const event = fixture('subscription.created').event

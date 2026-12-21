@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { liwanEventsConfig } from '../../config.js'
 
-const SECRET = `whsec_${'s'.repeat(40)}`
+const SECRET = `whsec_${'s'.repeat(43)}`
 const SOURCE = 'https://liwan.example.com'
 const config = (env: Record<string, string | undefined>) => () => liwanEventsConfig(env)
 /** Runs the config and returns its error message, which must never carry the secret's value. */
@@ -26,6 +26,9 @@ describe('liwanEventsConfig', () => {
   it('refuses a secret without the prefix, shorter than 32 bytes, or equal to a service key', () => {
     expect(failure({ LIWAN_EVENTS_SECRET: 's'.repeat(40), LIWAN_SOURCE_URL: SOURCE })).toMatch(/^LIWAN_EVENTS_SECRET/)
     expect(failure({ LIWAN_EVENTS_SECRET: 'whsec_short', LIWAN_SOURCE_URL: SOURCE })).toMatch(/^LIWAN_EVENTS_SECRET/)
+    expect(failure({ LIWAN_EVENTS_SECRET: 'whsec_test_fixture_only_not_a_secret', LIWAN_SOURCE_URL: SOURCE })).toMatch(/^LIWAN_EVENTS_SECRET/)
+    expect(failure({ LIWAN_EVENTS_SECRET: ` ${SECRET} `, LIWAN_SOURCE_URL: SOURCE })).toMatch(/^LIWAN_EVENTS_SECRET/)
+    expect(failure({ LIWAN_EVENTS_SECRET: `whsec_${'s'.repeat(44)}`, LIWAN_SOURCE_URL: SOURCE })).toMatch(/^LIWAN_EVENTS_SECRET/)
     for (const key of ['CONTROL_SERVICE_KEY', 'CUSTOMER_COMMERCIAL_SERVICE_KEY', 'INTERNAL_EFFECT_KEY']) {
       expect(failure({ LIWAN_EVENTS_SECRET: SECRET, LIWAN_SOURCE_URL: SOURCE, [key]: SECRET })).toMatch(/distinct from every service key/)
     }

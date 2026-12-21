@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
 import { logCode, logText } from '../log-text.js'
-import { EVENT_ID_PATTERN, envelopeSchema, type Envelope } from './envelope.js'
+import { EVENT_ID_PATTERN, EVENT_TYPE_PATTERN, envelopeSchema, type Envelope } from './envelope.js'
 import { EventRejected, handlerRegistry, type EventHandler } from './handler.js'
 import { eventHandlers } from './handlers.js'
 import { SIGNATURE_HEADER, verifySignature } from './signature.js'
@@ -85,7 +85,7 @@ async function refuseEnvelope(pool: Pool, value: unknown): Promise<EventAnswer> 
   const fields = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
   const id = typeof fields.id === 'string' && EVENT_ID_PATTERN.test(fields.id) ? fields.id : undefined
   if (id) {
-    const type = typeof fields.type === 'string' ? fields.type.slice(0, STORED_TYPE_MAX) : ''
+    const type = typeof fields.type === 'string' && EVENT_TYPE_PATTERN.test(fields.type) ? fields.type.slice(0, STORED_TYPE_MAX) : ''
     try {
       await transaction(pool, async (client) => {
         await lockEvent(client, id)
