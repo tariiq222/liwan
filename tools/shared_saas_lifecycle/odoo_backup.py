@@ -244,6 +244,7 @@ class ComposeFilestore:
 
     def get_files(self, sizes, root):
         self.runner.copy_filestore_objects(sizes, root)
+        return set()
 
 
 def unpack_objects(archive, keys, root):

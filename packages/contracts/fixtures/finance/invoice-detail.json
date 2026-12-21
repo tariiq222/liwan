@@ -1,52 +1,65 @@
 {
   "allowed_actions": [
-    "edit",
-    "delete",
-    "cancel"
+    "reset_to_draft",
+    "cancel",
+    "pdf",
+    "debit_note",
+    "credit_note",
+    "register_payment"
   ],
-  "amount_residual": 1000.0,
-  "amount_tax": 0.0,
-  "amount_total": 1000.0,
-  "amount_untaxed": 1000.0,
+  "amount_residual": 300.0,
+  "amount_tax": 39.13,
+  "amount_total": 300.0,
+  "amount_untaxed": 260.87,
   "approval": {
-    "allowed_actions": [
-      "submit"
-    ],
+    "allowed_actions": [],
     "blocked_actions": [],
     "cycle": 1,
-    "document_revision": 5,
+    "document_revision": 6,
     "events": [
       {
         "actor": {
-          "id": 3,
-          "name": "Finance Manager",
-          "user_id": 289
+          "id": 4,
+          "name": "ivf_owner",
+          "user_id": 577
         },
         "comment": "",
         "created_at": "2026-01-01T00:00:00Z",
         "cycle": 1,
-        "id": 2,
+        "id": 3,
         "kind": "submitted"
       },
       {
         "actor": {
-          "id": 3,
-          "name": "Finance Manager",
-          "user_id": 289
+          "id": 2,
+          "name": "ivf_reviewer",
+          "user_id": 582
         },
-        "comment": "Fiscal position mapping changed",
+        "comment": "",
         "created_at": "2026-01-01T00:00:00Z",
         "cycle": 1,
-        "id": 4,
-        "kind": "withdrawn"
+        "id": 5,
+        "kind": "approved"
+      },
+      {
+        "actor": {
+          "id": 2,
+          "name": "ivf_reviewer",
+          "user_id": 582
+        },
+        "comment": "",
+        "created_at": "2026-01-01T00:00:00Z",
+        "cycle": 1,
+        "id": 6,
+        "kind": "executed"
       }
     ],
     "frozen": false,
     "process_revision": 1,
-    "request_id": 19,
+    "request_id": 91,
     "required": true,
     "revision": 2,
-    "status": "withdrawn",
+    "status": "approved",
     "steps": [
       {
         "name": "Finance review",
@@ -55,72 +68,69 @@
         "reviewers": [
           {
             "id": 1,
-            "name": "mapping_reviewer",
-            "user_id": 291
+            "name": "ivf_finance_only",
+            "user_id": 579
+          },
+          {
+            "id": 2,
+            "name": "ivf_reviewer",
+            "user_id": 582
           }
         ],
         "sequence": 1,
-        "status": "waiting"
+        "status": "approved"
       }
     ]
   },
-  "blocked_actions": [
-    {
-      "action": "post",
-      "reason": "approval_required"
-    }
-  ],
+  "blocked_actions": [],
   "credit_origin": null,
   "currency": "SAR",
-  "date": "2026-10-31",
+  "date": "2026-12-21",
   "debit_origin": null,
-  "fiscal_position": {
-    "id": 8,
-    "name": "Approval Mapping"
-  },
-  "id": 5,
-  "invoice_date": "2026-10-18",
-  "invoice_date_due": "2026-12-17",
+  "fiscal_position": null,
+  "id": 7,
+  "invoice_date": "2026-12-21",
+  "invoice_date_due": "2026-12-21",
   "journal": {
-    "id": 7,
-    "name": "Purchases"
+    "id": 9,
+    "name": "Sales"
   },
   "lines": [
     {
       "account": {
-        "id": 10,
-        "name": "400001 Cost of Goods Sold in Trading"
+        "id": 11,
+        "name": "500001 Sales Account"
       },
       "analytic_distribution": [],
       "asset": null,
       "asset_profile": null,
       "discount": 0.0,
-      "id": 9,
-      "name": "Mapped local service",
-      "price_subtotal": 1000.0,
-      "price_total": 1000.0,
-      "price_unit": 1000.0,
+      "id": 10,
+      "name": "Cogs goods",
+      "price_subtotal": 260.87,
+      "price_total": 300.0,
+      "price_unit": 100.0,
       "product": null,
       "purchase_nature": null,
-      "quantity": 1.0,
+      "quantity": 3.0,
       "taxes": [
         {
-          "id": 11,
-          "name": "Approval Dest One 0%",
+          "id": 9,
+          "name": "15%",
           "withholding": null
         }
       ]
     }
   ],
-  "move_type": "in_invoice",
-  "name": null,
+  "move_type": "out_invoice",
+  "name": "INV/2026/00001",
   "partner": {
-    "id": 6,
-    "name": "ZATCA Customs"
+    "id": 8,
+    "name": "Cogs customer"
   },
   "payment_state": "not_paid",
   "payment_term": null,
-  "ref": "",
+  "ref": "S00011",
   "schedule": {
     "author": null,
     "auto_post": "no",
@@ -129,7 +139,21 @@
     "until": null
   },
   "source_order": null,
-  "state": "draft",
-  "zatca": null,
+  "state": "posted",
+  "zatca": {
+    "confirmation_datetime": "2026-01-01T00:00:00Z",
+    "qr_code": "AQpNeSBDb21wYW55Ag8zMDAwMDAwMDAwMDAwMDMDEzIwMjYtMTItMjFUMTA6MDk6NDAEBjMwMC4wMAUFMzkuMTM=",
+    "submission": {
+      "environment": null,
+      "errors": [],
+      "last_attempt_at": null,
+      "mode": null,
+      "next_retry_at": null,
+      "qr_present": true,
+      "retry_count": 0,
+      "state": "not_applicable",
+      "warnings": []
+    }
+  },
   "zatca_environment": null
 }

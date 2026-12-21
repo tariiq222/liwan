@@ -9,8 +9,8 @@ checkouts for every tenant the published registry still binds.
 ``python3 -B -m deploy.host_checks watch`` (``liwan-host-watch.timer``) runs on the OTHER host (owner decision D1: the two
 Oracle VMs watch each other) with bucket and HTTPS probes only: the watched host's public health addresses must answer over
 HTTPS with a valid certificate, and its newest tenant and control plane backups in the bucket must be fresh. It opens no
-database and reads no registry of the watched host: what to probe comes from its own environment file, and it alerts through
-its own channels. A Jeddah-wide outage takes both hosts down and nobody watches then.
+database. An optional trusted local copy of the watched host's published registry checks source coverage.
+The watch list and alert channels come from its own environment file. A Jeddah-wide outage takes both hosts down and nobody watches then.
 
 Each check goes through ``alerts.dispatch``, so a threshold crossed, a check that cannot measure and a delivery that fails are
 exactly what the single command already does; this module decides which commands run and how their outcomes add up.
@@ -44,6 +44,7 @@ import http.client
 import json
 import os
 import ssl
+import subprocess
 import sys
 import tempfile
 import urllib.error
@@ -55,9 +56,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import alerts
-from deploy.backup import cli, schedule
+from deploy.backup import cli, reports, schedule
 from deploy.backup.errors import BackupError
-from deploy.backup.manifest import require_tenant
+from deploy.backup.manifest import CONTROL_PLANE_SOURCE, require_tenant
 from deploy.release import tenant_postgres, tenant_template
 
 if TYPE_CHECKING:
@@ -102,6 +103,8 @@ ENV_WATCH_NAME = 'LIWAN_HOST_WATCH_NAME'
 ENV_WATCH_URLS = 'LIWAN_HOST_WATCH_URLS'
 ENV_WATCH_SOURCES = 'LIWAN_HOST_WATCH_BACKUP_SOURCES'
 ENV_WATCH_STATE_FILE = 'LIWAN_HOST_WATCH_STATE_FILE'
+ENV_WATCH_EXPECTED_REGISTRY = 'LIWAN_HOST_WATCH_EXPECTED_REGISTRY_PATH'
+ENV_WATCH_REPORT_DIR = 'LIWAN_HOST_WATCH_REPORT_DIR'
 
 REASON_TENANT_LIST = 'the list of tenants could not be read'
 REASON_TENANT_BINDING = 'the database of the tenant could not be read from the registry'
@@ -115,6 +118,8 @@ CODE_TENANT_LIST = 'tenant_list'
 CODE_TENANT_BINDING = 'tenant_binding'
 CODE_HTTPS_PROBE = 'https_probe'
 CODE_BACKUP_AGE = 'backup_age'
+CODE_BACKUP_COVERAGE = 'backup_coverage'
+CODE_BACKUP_EVIDENCE = 'backup_watch_evidence'
 CODE_BOUND_DATABASES = 'bound_databases'
 CODE_UNBOUND_DATABASES = 'unbound_databases'
 CODE_STATE_FILE = 'state_file'
@@ -577,6 +582,8 @@ class WatchConfig:
     name: str
     urls: tuple[str, ...]
     sources: tuple[str, ...]
+    expected_registry: Path | None = None
+    report_dir: Path | None = None
 
     @classmethod
     def from_environment(cls, env: Mapping[str, str]) -> WatchConfig:
@@ -590,7 +597,40 @@ class WatchConfig:
             raise ConfigError(f'{ENV_WATCH_SOURCES} names a source that is not a tenant id or control-plane') from error
         if not urls or not sources:
             raise ConfigError(f'{ENV_WATCH_URLS} and {ENV_WATCH_SOURCES} must each name at least one entry')
-        return cls(name=optional(env, ENV_WATCH_NAME), urls=urls, sources=sources)
+        raw_registry = optional(env, ENV_WATCH_EXPECTED_REGISTRY)
+        registry = Path(raw_registry) if raw_registry else None
+        if registry is not None and not registry.is_absolute():
+            raise ConfigError(f'{ENV_WATCH_EXPECTED_REGISTRY} must be an absolute path')
+        raw_report = optional(env, ENV_WATCH_REPORT_DIR)
+        report_dir = Path(raw_report) if raw_report else None
+        if report_dir is not None and not report_dir.is_absolute():
+            raise ConfigError(f'{ENV_WATCH_REPORT_DIR} must be an absolute path')
+        return cls(name=optional(env, ENV_WATCH_NAME), urls=urls, sources=sources, expected_registry=registry,
+                   report_dir=report_dir)
+
+
+def expected_backup_sources(path: Path) -> dict[str, str | None]:
+    """Resolve the binding digests from a trusted local registry copy."""
+    try:
+        if not path.is_file():
+            raise BackupError('the expected backup registry copy is missing')
+        code, raw = cli.resolve_registry(['node', str(cli.REGISTRY_RESOLVER), '--list', str(path)])
+        if code != 0:
+            raise BackupError('the expected backup registry could not be read')
+        entries = json.loads(raw)
+        if not isinstance(entries, list):
+            raise BackupError('the expected backup registry is malformed')
+        sources: dict[str, str | None] = {CONTROL_PLANE_SOURCE: None}
+        for entry in entries:
+            source = require_tenant(entry['tenantId'])
+            database = entry['database']
+            if (source in sources or not isinstance(database, str) or not tenant_postgres.IDENTIFIER.fullmatch(database)
+                    or entry['filestore'] != database):
+                raise BackupError('the expected backup registry binding is ambiguous or invalid')
+            sources[source] = reports.binding_digest(source, entry)
+        return sources
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:
+        raise BackupError('the expected backup registry could not be read') from error
 
 
 @dataclass(frozen=True)
@@ -620,12 +660,78 @@ def probe_address(url: str) -> None:
         raise ProbeError(f'the address answered HTTP {status}')
 
 
+def _watch_registry(config: WatchConfig, session: Session) -> dict[str, str | None]:
+    if config.expected_registry is not None:
+        try:
+            expected = expected_backup_sources(config.expected_registry)
+        except BackupError as error:
+            session.failed(CODE_BACKUP_COVERAGE, config.name, 'expected backup sources are unavailable', error)
+        else:
+            session.passed(CODE_BACKUP_COVERAGE, config.name)
+            return expected
+    elif config.report_dir is not None and any(source != CONTROL_PLANE_SOURCE for source in config.sources):
+        session.failed(CODE_BACKUP_COVERAGE, config.name, 'tenant backup evidence needs the watched registry copy')
+    return {CONTROL_PLANE_SOURCE: None}
+
+
+def _watch_backup_age(session: Session, source: str, invoke: schedule.Invoke) -> str:
+    reported = False
+
+    def report(target: str, reason: str, alert_arguments: list[str] | None = None) -> None:
+        nonlocal reported
+        reported = True
+        session.check(alert_arguments or ['backup_failed', '--database', target, '--reason', reason])
+
+    try:
+        age = schedule.check_freshness(BucketStore(), source, invoke, report)
+    except UNEXPECTED_FAILURE as error:
+        session.failed(CODE_BACKUP_AGE, source, REASON_FRESHNESS, error)
+        return 'unknown'
+    if not reported:
+        session.memory.clear((alerts.AlertEvent.BACKUP_STALE.value.name, source))
+        session.memory.clear((alerts.AlertEvent.BACKUP_FAILED.value.name, source))
+        session.passed(CODE_BACKUP_AGE, source)
+    if not age.known or age.retired:
+        return 'unknown'
+    return 'stale' if age.age is None or age.age > schedule.RPO_SECONDS else 'fresh'
+
+
+def _publish_watch_evidence(
+    config: WatchConfig, session: Session, expected: Mapping[str, str | None],
+    observed: Mapping[str, tuple[str, datetime]],
+) -> None:
+    if config.report_dir is None:
+        return
+    # Resolve again after the probes. A newer binding must not inherit the previous measurement.
+    current = _watch_registry(config, session) if config.expected_registry is not None else expected
+    for source, digest in expected.items():
+        if source not in current or current[source] != digest:
+            session.failed(CODE_BACKUP_EVIDENCE, source, 'backup binding changed during the watch run')
+            continue
+        result, checked_at = observed[source]
+        try:
+            reports.write_watch_report(config.report_dir, source, binding_sha256=digest, checked_at=checked_at, status=result)
+        except (OSError, BackupError, ValueError) as error:
+            session.failed(CODE_BACKUP_EVIDENCE, source, 'backup watch evidence could not be written', error)
+        else:
+            session.passed(CODE_BACKUP_EVIDENCE, source)
+
+
 def watch(config: WatchConfig, dispatch: Dispatch, memory: Announcements, *,
           probe: Callable[[str], None] = probe_address,
           invoke: schedule.Invoke = schedule.invoke_cli) -> int:
     """Probe the watched host's addresses and backups; every probe runs whatever the others found."""
     session = Session(dispatch, memory)
     session.report_state()
+    expected = _watch_registry(config, session)
+    configured = set(config.sources)
+    observations: dict[str, tuple[str, datetime]] = {}
+    if config.expected_registry is not None or config.report_dir is not None:
+        for source in sorted(expected.keys() - configured):
+            session.failed(CODE_BACKUP_COVERAGE, source, 'expected source is missing from the backup watch list')
+            observations[source] = ('uncovered', datetime.now(timezone.utc))
+        for source in sorted(expected.keys() & configured):
+            session.passed(CODE_BACKUP_COVERAGE, source)
     for url in config.urls:
         label = address_label(url)
         try:
@@ -635,21 +741,9 @@ def watch(config: WatchConfig, dispatch: Dispatch, memory: Announcements, *,
         else:
             session.passed(CODE_HTTPS_PROBE, f'{config.name} {label}')
     for source in config.sources:
-        reported: list[str] = []
-
-        def report(target: str, reason: str, alert_arguments: list[str] | None = None) -> None:
-            reported.append(target)
-            session.check(alert_arguments or ['backup_failed', '--database', target, '--reason', reason])
-
-        try:
-            schedule.check_freshness(BucketStore(), source, invoke, report)
-        except UNEXPECTED_FAILURE as error:
-            session.failed(CODE_BACKUP_AGE, source, REASON_FRESHNESS, error)
-            continue
-        if not reported:
-            session.memory.clear((alerts.AlertEvent.BACKUP_STALE.value.name, source))
-            session.memory.clear((alerts.AlertEvent.BACKUP_FAILED.value.name, source))
-            session.passed(CODE_BACKUP_AGE, source)
+        status = _watch_backup_age(session, source, invoke)
+        observations[source] = (status, datetime.now(timezone.utc))
+    _publish_watch_evidence(config, session, expected, observations)
     return session.finish()
 
 

@@ -58,6 +58,11 @@ COPY_READ_CHARACTERS = 1024 * 1024
 COPY_FIELD_CHARACTERS = 4096
 
 
+def valid_database_oid(value: object) -> bool:
+    """PostgreSQL OIDs are nonzero unsigned 32-bit identifiers."""
+    return type(value) is int and 0 < value <= 0xffffffff
+
+
 def validate_db_name(name: str) -> str:
     """A database name that may be copied: not a live-looking one and a safe identifier."""
     if not name or name != name.strip():
@@ -198,17 +203,22 @@ def build_pg_restore_table_argv(
     return [command, *argv, '-f', str(output_file), str(dump_file)]
 
 
-def copy_rows(script: Path, table: str, columns: Sequence[str]) -> Iterator[tuple[str | None, ...]]:
+def copy_rows(
+    script: Path, table: str, columns: Sequence[str], *, allow_absent: bool = False,
+) -> Iterator[tuple[str | None, ...]]:
     """The named columns of every row in the ``COPY`` block of one table's data script.
 
     A value is the raw ``COPY`` text, never unescaped: a caller accepts only values of a
     fixed shape, and an escape sequence is not one of them. A script without the table's
     block, without one of the columns, or cut short before the terminator is a refusal,
-    because a short read would pass as a table with fewer rows.
+    because a short read would pass as a table with fewer rows. An optional table may
+    be absent only if pg_restore completed and printed just the usual metadata.
     """
     header = COPY_HEADER.format(table=table)
     names: list[str] | None = None
     positions: list[int] = []
+    metadata_only = True
+    complete = False
     with script.open(encoding='utf-8', errors='surrogateescape', newline='\n') as handle:
         for line in _short_lines(handle):
             if names is None:
@@ -217,20 +227,28 @@ def copy_rows(script: Path, table: str, columns: Sequence[str]) -> Iterator[tupl
                     require(all(column in names for column in columns),
                             f'the dump holds no {table} table with the columns a capture reads')
                     positions = [names.index(column) for column in columns]
+                elif allow_absent:
+                    metadata_only &= not line or line.startswith(('--', 'SET ', 'SELECT ', '\\'))
+                    complete |= line == '-- PostgreSQL database dump complete'
                 continue
             if line == COPY_TERMINATOR:
                 return
             fields = line.split('\t')
             require(len(fields) == len(names), f'the dump holds a malformed {table} row')
-            yield tuple(None if fields[position] == COPY_NULL else fields[position] for position in positions)
+            values = tuple(fields[position] for position in positions)
+            require(all(len(value) <= COPY_FIELD_CHARACTERS for value in values),
+                    f'the dump holds an oversized {table} field required for capture')
+            yield tuple(None if value == COPY_NULL else value for value in values)
+    if allow_absent and names is None and metadata_only and complete:
+        return
     raise BackupError(f'the dump holds no complete {table} data: the listing was cut short or the table is absent')
 
 
 def _short_lines(handle: TextIO) -> Iterator[str]:
-    """Every line without its newline, each field cut to :data:`COPY_FIELD_CHARACTERS`; no line is ever held whole."""
+    """Bound memory for large fields, retaining one excess character to detect oversize."""
     line = ''
     while piece := handle.readline(COPY_READ_CHARACTERS):
-        line = '\t'.join(field[:COPY_FIELD_CHARACTERS] for field in (line + piece.removesuffix('\n')).split('\t'))
+        line = '\t'.join(field[:COPY_FIELD_CHARACTERS + 1] for field in (line + piece.removesuffix('\n')).split('\t'))
         if piece.endswith('\n'):
             yield line
             line = ''

@@ -399,7 +399,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual(['-/etc/liwan/effect.env', '-/etc/liwan/effect-network.env'], self.values(self.network['Service'], 'EnvironmentFile'))
         state = '/srv/liwan/control/state'
         hidden = ' '.join(f'-{state}/{name}' for name in ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
-                                                         'runtime-gate-history', 'tenant-storage', 'backups', 'restore-registry', 'backup-locks'))
+                                                         'runtime-gate-history', 'tenant-storage', 'backups', 'restore-registry', 'demo-registry', 'backup-locks'))
         self.assertEqual([f'-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys {hidden}'], self.values(self.network['Service'], 'InaccessiblePaths'))
         text = NETWORK_UNIT.read_text(encoding='utf-8')
         for unit in (self.network, self.effect):
@@ -425,8 +425,8 @@ class EffectBoundaryUnits(unittest.TestCase):
 
     def test_the_hidden_state_directories_are_every_gate_state_directory_but_the_ones_the_network_instance_uses(self):
         # The gate's own values, not a pattern over its source: a name added to EFFECT_STATE_DIRS (a constant or a literal) must be hidden here too.
-        # `restore-registry` is checked by the gate apart from that list (registry_checked).
-        names = set(effect_gate.EFFECT_STATE_DIRS) | {'restore-registry'}
+        # `restore-registry` and `demo-registry` are checked by the gate apart from that list (registry_checked).
+        names = set(effect_gate.EFFECT_STATE_DIRS) | {'restore-registry', 'demo-registry'}
         used = set(effect_gate.NETWORK_STATE_DIRS)
         hidden = {path.rsplit('/', 1)[1] for value in self.values(self.network['Service'], 'InaccessiblePaths') for path in value.split()
                   if path.startswith('-/srv/liwan/control/state/')}

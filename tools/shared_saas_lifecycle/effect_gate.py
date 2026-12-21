@@ -36,7 +36,7 @@ from tools.shared_saas_lifecycle.effect_schema import SchemaError, validate
 
 EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect',
-    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect')}
+    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect', 'tenant_deletion_arm_effect', 'demo_effect')}
 
 MAX_REQUEST = 65536
 MAX_HEAD_LINE = 1024
@@ -203,7 +203,7 @@ def check_state_dir(path, euid, lstat=os.lstat, subdirectories=EFFECT_STATE_DIRS
     """Ancestors as for a file. The directory may be group-writable only with the sticky bit; its effect
     subdirectories, where they exist, belong to the gate's own account and are writable by it alone (group and
     other may read: `backups` is 0750 so the worker can read manifests, `classifications` 0755 for the containers).
-    `restore-registry`, where it exists, must be a real directory owned by the gate's account (group-writable for the worker)."""
+    `restore-registry` and `demo-registry`, where they exist, must be real directories owned by the gate's account (group-writable for the worker)."""
     if not isinstance(path, str) or not path.startswith('/') or os.path.normpath(path) != path:
         raise Refusal('runtime_untrusted')
     for directory in _ancestors(path):
@@ -224,20 +224,21 @@ def check_state_dir(path, euid, lstat=os.lstat, subdirectories=EFFECT_STATE_DIRS
             raise Refusal('runtime_untrusted') from None
         if not stat.S_ISDIR(sub.st_mode) or sub.st_uid != euid or _group_other_writable(sub):
             raise Refusal('runtime_untrusted')
-    # restore-registry is bind-mounted into containers and the worker publishes files in it (group-writable), so it must be a
-    # real directory owned by the gate's account: in the sticky state directory only the owner of an entry (or the
-    # directory's owner) may rename or remove it, so a worker-owned one could be swapped for a link dockerd would follow
-    # to a host directory of the worker's choosing.
+    # restore-registry and demo-registry are bind-mounted into containers and the worker publishes files in them
+    # (group-writable), so each must be a real directory owned by the gate's account: in the sticky state directory only
+    # the owner of an entry (or the directory's owner) may rename or remove it, so a worker-owned one could be swapped
+    # for a link dockerd would follow to a host directory of the worker's choosing.
     if not registry_checked:
         return
-    try:
-        registry = lstat(path + '/restore-registry')
-    except FileNotFoundError:
-        registry = None
-    except OSError:
-        raise Refusal('runtime_untrusted') from None
-    if registry is not None and (not stat.S_ISDIR(registry.st_mode) or registry.st_uid != euid or registry.st_mode & stat.S_IWOTH):
-        raise Refusal('runtime_untrusted')
+    for name in ('restore-registry', 'demo-registry'):
+        try:
+            registry = lstat(path + '/' + name)
+        except FileNotFoundError:
+            registry = None
+        except OSError:
+            raise Refusal('runtime_untrusted') from None
+        if registry is not None and (not stat.S_ISDIR(registry.st_mode) or registry.st_uid != euid or registry.st_mode & stat.S_IWOTH):
+            raise Refusal('runtime_untrusted')
 
 
 def load_config(env, euid, lstat=os.lstat, scope=LOCAL_SCOPE):
