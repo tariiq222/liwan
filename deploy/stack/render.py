@@ -110,7 +110,7 @@ def sizing_plan(env: dict[str, str]) -> odoo_sizing.Sizing:
     """The sizing plan of one env file: the box profile comes from ``LIWAN_BOX_PROFILE`` and the tenants it may serve
     from ``LIWAN_TENANT_CAPACITY``; ``LIWAN_SIZING_SERVICES`` names the optional containers the plan reserves (tiktok, tenant-storage, restore);
     without any key the plan's own default applies. A box that cannot serve that many
-    tenants is refused here by name: a plan that quietly serves fewer than the declared capacity is a lie to the signup."""
+    tenants is refused here by name: a plan that quietly serves fewer than the declared capacity is a lie to the customer."""
     try:
         tenants = pools.capacity(env)
         plan = odoo_sizing.plan_for_profile(env.get(odoo_sizing.BOX_PROFILE_KEY), tenants=tenants,
