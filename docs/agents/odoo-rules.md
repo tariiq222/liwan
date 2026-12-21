@@ -28,6 +28,10 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   WhatsApp `GET` checks the provider verification token. Both `POST` operations verify the
   provider signature. The callbacks run as the dedicated hook identity without session
   authentication. The allowlist records the reason for each callback.
+  The integration namespace `/api/v1/integration/*` is a further exception (owner decision F, 2026-12-21):
+  its routes use `auth='integration_key'` and `save_session=False`, run as a dedicated machine identity with
+  its own ACLs and no `sudo()` path, and a scoped key may be bound to one record. Every refusal is the same
+  404, each route is listed in `tools/route_gate_allowlist.json`, and the browser never calls it with a session.
 - An application registers its capabilities by extending `liwan.access.service`
   through `super()`: `_liwan_capability_definitions` (with `owner` set to the
   addon), `_liwan_permission_dependencies`, `_liwan_builtin_role_grants`, and when

@@ -45,6 +45,9 @@ allowlist entry added to make a run green. The suppression sets only shrink (`AG
   spans tenants is a P0.
 - **Public routes** are only the documented `/api/v1/public/` exception and the Inbox hook
   callbacks, each listed in `tools/route_gate_allowlist.json` with its reason.
+- **Machine-auth routes** are only the documented `/api/v1/integration/*` exception (dedicated
+  `integration_key` auth, own identity and ACLs, no `sudo()`, the same 404 for every refusal), listed in
+  `tools/route_gate_allowlist.json`.
 
 ## Active scanning is out of scope here
 
