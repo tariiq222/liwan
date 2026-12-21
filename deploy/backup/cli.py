@@ -23,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
@@ -58,6 +59,7 @@ from deploy.release import tenant_postgres
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from typing import TextIO
 
     from deploy.backup.store import ObjectStore
 
@@ -71,6 +73,8 @@ EXIT_HELD = 75  # EX_TEMPFAIL: try again later
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
 REGISTRY_TIMEOUT_SECONDS = 10
+
+_JSON_OUTPUT: ContextVar[TextIO | None] = ContextVar('backup_cli_json_output', default=None)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -183,8 +187,10 @@ def main(
     argv: Sequence[str] | None = None,
     runner=watch.run,
     tools: RestoreTools | None = None,
+    *,
+    stdout: TextIO | None = None,
 ) -> int:
-    """Run one subcommand; ``runner`` and ``tools`` are the seams the offline tests replace."""
+    """Run one subcommand; an in-process caller can supply its own stream for the JSON result."""
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     handlers = {
         'capture': _run_capture,
@@ -199,6 +205,7 @@ def main(
         'restore-original': _run_restore_original,
         'keys': _run_keys,
     }
+    output_token = _JSON_OUTPUT.set(stdout)
     try:
         return handlers[args.command](args, runner, tools)
     except PurgeIncompleteError as error:
@@ -222,6 +229,8 @@ def main(
         # s3_client's message carries no credential; this line never adds one.
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return EXIT_REFUSED
+    finally:
+        _JSON_OUTPUT.reset(output_token)
 
 
 def _add_source_arguments(parser: argparse.ArgumentParser) -> None:
@@ -379,7 +388,8 @@ def _parse_now(raw: str | None) -> datetime | None:
 
 
 def _write_json(payload: Mapping[str, object]) -> None:
-    sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + '\n')
+    stdout = _JSON_OUTPUT.get()
+    (sys.stdout if stdout is None else stdout).write(json.dumps(payload, indent=2, sort_keys=True) + '\n')
 
 
 def _store(args: argparse.Namespace, *, deleting: bool = False) -> ObjectStore:

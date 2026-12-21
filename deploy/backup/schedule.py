@@ -7,7 +7,6 @@ The control check and the cross-host watcher can measure age without write acces
 """
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import io
 import json
@@ -151,8 +150,7 @@ def _source_arguments(source: str) -> list[str]:
 def invoke_cli(argv: list[str]) -> tuple[int, str]:
     """Run one backup command in this process; its JSON report is returned, not printed."""
     stdout = io.StringIO()
-    with contextlib.redirect_stdout(stdout):
-        code = cli.main(argv)
+    code = cli.main(argv, stdout=stdout)
     return code, stdout.getvalue()
 
 

@@ -16,12 +16,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from deploy import alerts
 from deploy.backup import cli, reports, schedule
 from deploy.backup.errors import BackupError
 from deploy.backup.lock import DEFAULT_LOCK_DIR, LOCK_DIR_ENV, LOCK_DIR_NAME
@@ -184,6 +186,40 @@ class TestRun(unittest.TestCase):
             schedule.run(dataclasses.replace(CONFIG, work_root=Path(work)), now=NOON, tenants=lambda: ['a', 'b', 'c'], invoke=slow,
                          alert=lambda argv: alerts.append(argv) or 0, clock=clock)
         self.assertEqual([call[2] for call in seen], ['a', 'b'])
+
+    def test_an_alert_during_capture_cannot_enter_the_capture_receipt(self):
+        capture_started = threading.Event()
+        alert_written = threading.Event()
+        receipt = {'status': 'captured', 'tenant': 'a', 'kind': 'hourly', 'captured_at': '2026-12-08T011500Z'}
+        deliveries = []
+
+        def capture(_args, _runner, _tools):
+            capture_started.set()
+            self.assertTrue(alert_written.wait(5), 'the waiting alert did not finish during capture')
+            cli._write_json(receipt)
+            return cli.EXIT_OK
+
+        def alert_waiting_tenant():
+            if capture_started.wait(5):
+                try:
+                    alerts.main(['backup_stale', '--database', 'b', '--age-seconds', '4000'], now=BEFORE_DAILY,
+                                env={'LIWAN_ALERT_SMTP_HOST': 'smtp.example', 'LIWAN_ALERT_SMTP_FROM': 'backup@example.com',
+                                     'LIWAN_ALERT_SMTP_TO': 'owner@example.com'},
+                                transports=alerts.Transports(email=deliveries.append))
+                finally:
+                    alert_written.set()
+
+        with contextlib.redirect_stdout(io.StringIO()) as stdout, mock.patch.object(cli, '_run_capture', capture):
+            waiter = threading.Thread(target=alert_waiting_tenant)
+            waiter.start()
+            try:
+                code, output = schedule.invoke_cli(CONFIG.capture_arguments('a', 'hourly'))
+            finally:
+                waiter.join(timeout=5)
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertEqual(len(deliveries), 1)
+        self.assertEqual(output, json.dumps(receipt, indent=2, sort_keys=True) + '\n')
+        self.assertEqual(json.loads(stdout.getvalue())['target'], 'b')
 
     def test_success_without_a_receipt_for_this_source_and_kind_is_a_failed_capture(self):
         for payload in ({}, {'status': 'captured', 'tenant': 'b', 'kind': 'hourly'},
