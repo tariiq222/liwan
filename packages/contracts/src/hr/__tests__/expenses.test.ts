@@ -91,7 +91,12 @@ const CUSTODY = {
   issued_at: '2026-12-02T08:00:00Z',
   balance: 800,
   currency: 'SAR',
-  returns: [{ id: 1, date: '2026-12-05', amount: 200, note: null, finance: null }],
+  returns: [
+    {
+      id: 1, date: '2026-12-05', amount: 200, note: null,
+      finance: { entry_id: null, entry_name: null, payment_id: 9, payment_name: 'PAY/0009' },
+    },
+  ],
   allowed_actions: ['return', 'close'],
   finance: { entry_id: null, entry_name: null, payment_id: 8, payment_name: 'PAY/0008' },
   revision: 2,
@@ -140,8 +145,18 @@ describe('expense categories', () => {
 })
 
 describe('expense claims', () => {
-  it('parses a submitted claim with its lines, receipts and approval', () => {
-    expect(HrExpenseClaimSchema.parse(CLAIM).lines[0]?.attachments).toHaveLength(1)
+  it('parses a submitted claim with approval pending and no decision yet', () => {
+    const submitted = HrExpenseClaimSchema.parse(CLAIM)
+    expect(submitted.lines[0]?.attachments).toHaveLength(1)
+    expect(submitted).toMatchObject({
+      state: 'submitted',
+      approval: { state: 'pending' },
+      decided_by: null,
+      decided_at: null,
+    })
+    const { decided_by: _by, decided_at: _at, ...withoutDecision } = CLAIM
+    expect(() => HrExpenseClaimSchema.parse({ ...withoutDecision, decided_by: null })).toThrow()
+    expect(() => HrExpenseClaimSchema.parse({ ...withoutDecision, decided_at: null })).toThrow()
     const draft = { ...CLAIM, state: 'draft', approval_mode: null, submitted_at: null, approval: null, lines: [], line_count: 0, total: 0 }
     expect(HrExpenseClaimSchema.parse(draft).approval).toBeNull()
   })
@@ -223,7 +238,14 @@ describe('posting preview', () => {
 
 describe('custody', () => {
   it('parses an issued custody with its returns and finance link', () => {
-    expect(HrCustodyListSchema.parse({ items: [CUSTODY], total: 1 }).items[0]?.balance).toBe(800)
+    const issued = HrCustodyListSchema.parse({ items: [CUSTODY], total: 1 }).items[0]
+    expect(issued?.balance).toBe(800)
+    expect(issued?.finance).toMatchObject({ payment_id: 8, payment_name: 'PAY/0008' })
+    expect(issued?.returns[0]?.finance).toMatchObject({ payment_id: 9, payment_name: 'PAY/0009' })
+    const [returned] = CUSTODY.returns
+    expect(() => HrCustodySchema.parse({
+      ...CUSTODY, returns: [{ ...returned, finance: { ...returned.finance, payment_id: '9' } }],
+    })).toThrow()
     expect(HrCustodySchema.parse({ ...CUSTODY, state: 'draft', issued_at: null, returns: [], finance: null, allowed_actions: ['edit', 'cancel'] }).issued_at).toBeNull()
     expect(() => HrCustodySchema.parse({ ...CUSTODY, state: 'open' })).toThrow()
   })
