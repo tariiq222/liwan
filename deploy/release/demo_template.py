@@ -7,7 +7,7 @@ disposable demo database is cloned from it.
 
 One implementation, two callers: ``tools/shared_saas_lifecycle/demo_effect.py`` builds the template lazily when
 missing (never the base template) and clones it; the command line below pre-builds and prunes demo templates across
-releases. Both take the same state-directory lock (``build_lock``, beside the classification directory), which waits
+releases. Both take the same lock (``build_lock``, a ``flock`` on the classification directory), which waits
 at most ``DEMO_BUILD_WORST_CASE_SECONDS``. ``deploy/release/release.py`` does not call this file yet, so ``prune`` and
 ``build`` have no production caller until the later release step of the demo work::
 
@@ -65,23 +65,23 @@ DEMO_BUILD_WORST_CASE_SECONDS = (
 
 # One golden template build at a time, across the effect and the command line: both drop ``<name>_build`` first and seal
 # it by name, so a second build would drop the first one's database and the first would then seal an unseeded one.
-# The lock file sits in the state directory, the parent of the classification directory both callers pass; the kernel
+# The lock is an advisory ``flock`` on the classification directory itself: neither the effect account nor root creates a
+# file for it, so no owner or mode can lock the other out, and every path to the same directory shares it. The kernel
 # drops the lock when its holder dies.
-TEMPLATE_LOCK_NAME = 'demo-template.lock'
 TEMPLATE_LOCK_POLL_SECONDS = 10
+LOCK_UNAVAILABLE = 'template_lock_unavailable'
 
 
 @contextmanager
 def build_lock(classification_dir: Path, progress=lambda: None):
-    """Hold the build lock beside ``classification_dir``; wait for it at most one worst-case build, calling ``progress``
-    on every poll so a waiting caller is never silent."""
+    """Hold the build lock on the absolute directory ``classification_dir``; wait for it at most one worst-case build,
+    calling ``progress`` on every poll so a waiting caller is never silent."""
+    if not Path(classification_dir).is_absolute():
+        raise TemplateError(LOCK_UNAVAILABLE)
     try:
-        fd = os.open(
-            Path(classification_dir).parent / TEMPLATE_LOCK_NAME,
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
-        )
+        fd = os.open(classification_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError:
-        raise TemplateError('template_lock_unavailable') from None
+        raise TemplateError(LOCK_UNAVAILABLE) from None
     try:
         deadline = time.monotonic() + DEMO_BUILD_WORST_CASE_SECONDS
         while True:
@@ -90,7 +90,7 @@ def build_lock(classification_dir: Path, progress=lambda: None):
                 break
             except OSError as error:
                 if error.errno not in (errno.EAGAIN, errno.EACCES):
-                    raise TemplateError('template_lock_unavailable') from None
+                    raise TemplateError(LOCK_UNAVAILABLE) from None
             if time.monotonic() >= deadline:
                 raise TemplateError('template_lock_timeout')
             progress()

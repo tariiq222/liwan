@@ -15,7 +15,7 @@ JSON stdin/stdout through ``effect_gate`` (local scope). Never acquires
 stdout, stderr, passwords, or device tokens on error.
 
 A missing golden template is built lazily from the sealed base template, one build at a time (an advisory
-lock in the state directory), and a missing base template is refused: the paying tenants' ``liwan_template_*``
+lock on the classification directory), and a missing base template is refused: the paying tenants' ``liwan_template_*``
 is built only by the release command and the provision effect. The build writes ``{"progress":true}`` lines so
 the gate and the worker see a running effect.
 """
@@ -679,9 +679,10 @@ class ComposeRunner:
         modules = self.resolve_modules()
         classifications = self.ensure_classifications_dir()
         prefix = f'{self.project}-effect-demo-tpl-{hex12}-{secrets.token_hex(4)}'
-        # The build lock is shared with the ``demo_template.py build`` command (``demo_template.build_lock``): a waiter
-        # writes a progress line each poll, and ``ensure`` looks for the sealed template first, so a caller that waited
-        # finds the finished one and never drops the build of the caller that held the lock.
+        # The build lock (``demo_template.build_lock``, a ``flock`` on the classification directory) is shared with the
+        # ``demo_template.py build`` command: a waiter writes a progress line each poll, and ``ensure`` looks for the
+        # sealed template first, so a caller that waited finds the finished one and never drops the build of the caller
+        # that held the lock.
         try:
             with demo_template.build_lock(classifications, self.progress):
                 template_name, _ = self.templates.ensure(

@@ -666,7 +666,9 @@ class TemplateBuildLockTests(unittest.TestCase):
         self.assertFalse(any('shell' in args or 'run' in args for args, _ in world.calls['a']))
 
     def test_a_waiter_gives_up_after_one_build_and_the_lock_is_released_on_every_exit(self):
-        holder = os.open(self.state / demo_template.TEMPLATE_LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+        (self.state / 'classifications').mkdir(exist_ok=True)
+        (self.state / 'demo-template.lock').write_text('stray', encoding='utf-8')  # a leftover file locks nothing
+        holder = os.open(self.state / 'classifications', os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(lambda: os.close(holder) if holder is not None else None)
         fcntl.flock(holder, fcntl.LOCK_EX)
         ticks = []
@@ -680,10 +682,10 @@ class TemplateBuildLockTests(unittest.TestCase):
         with demo_template.build_lock(self.state / 'classifications'):  # the failed waiter left nothing locked
             pass
 
-    def test_a_symlinked_lock_file_is_refused(self):
-        (self.root / 'elsewhere').write_text('', encoding='utf-8')
-        (self.state / demo_template.TEMPLATE_LOCK_NAME).symlink_to(self.root / 'elsewhere')
-        with self.assertRaisesRegex(DemoEffectError, '^demo_template_failed$'):
+    def test_a_symlinked_classification_directory_is_refused(self):
+        (self.root / 'elsewhere').mkdir()
+        (self.state / 'classifications').symlink_to(self.root / 'elsewhere')
+        with self.assertRaisesRegex(DemoEffectError, '^runtime_invalid$'):
             self.runner(TemplateWorld(sealed=[BASE_TEMPLATE]), 'a').ensure_demo_template(HEX)
 
 
