@@ -207,10 +207,9 @@ async function enrollNewOrder(pool: Pool, orderId: string, runtime?: EnrollmentR
     // mandatory applications; reconfigure applies the purchased entitlement later.
     // A self sign-up customer carries the mobile its SMS code verified; the administrator then skips the first-login gate.
     const adminMobile = signupAdminMobile((await client.query('SELECT mobile FROM public_signup_trials WHERE customer_id=$1', [customer.id])).rows[0]?.mobile)
-    // The host label: the slug the customer's earlier sign-up chose, or a label derived from the request for a company created by the team.
-    const chosen = (await client.query("SELECT slug FROM workspace_slugs WHERE customer_id=$1 AND state='active'", [customer.id])).rows[0]?.slug as string | undefined
+    // The host label is derived from the request: a customer with an active slug of its own already has an onboarding row and returned above.
     return { input: { request_id: requestId, name: customer.name, admin_name: customer.admin_name ?? customer.name.slice(0,120), admin_login: customer.admin_login,
-      ...(adminMobile ? { admin_mobile: adminMobile } : {}), slug: chosen ?? `w${requestId.replaceAll('-','').slice(0,12)}`,
+      ...(adminMobile ? { admin_mobile: adminMobile } : {}), slug: `w${requestId.replaceAll('-','').slice(0,12)}`,
       catalog_version: catalog.catalog_version, catalog_tier: 'core', reason: `Enroll paid subscription ${sub.id}` }, customerId, subscriptionId: sub.id }
   })
   if (!reservation || 'reason' in reservation) return reservation

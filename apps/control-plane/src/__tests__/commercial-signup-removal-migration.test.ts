@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { migrate } from '../db.js'
 import { sendVendorAlerts, VENDOR_ALERT_KIND } from '../commercial/vendor-alerts.js'
+import { claimOutbox, completeOutbox } from '../commercial/outbox.js'
+import { onSubscriptionActivated, sendInvitationOutbox } from '../commercial/invitations.js'
 import { url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
@@ -44,7 +46,34 @@ suite('schema 096: public sign-up removal', () => {
   const alertKeys = async () => (await pool.query("SELECT dedupe_key FROM commercial_outbox WHERE kind=$1 ORDER BY dedupe_key", [VENDOR_ALERT_KIND])).rows.map(r => r.dedupe_key as string)
   const tableExists = async (name: string) => (await pool.query('SELECT to_regclass($1) IS NOT NULL AS present', [name])).rows[0].present as boolean
 
-  it('drops the sign-up challenge and delivery tables, keeps the trial claim, turns handoff links into sent ones and releases held workspace slugs', async () => {
+  /** An earlier sign-up customer (or a vendor-created one) with a workspace, its administrator and a subscription; `activated` gives the subscription an applied revision. */
+  async function founder(o: { signup?: boolean; activated?: boolean; adminLogin?: string | null; tenantStatus?: string; retiredBinding?: boolean; subscriptionState?: string } = {}) {
+    const tenant = randomUUID(), customer = randomUUID(), subscription = randomUUID(), adminLogin = o.adminLogin === undefined ? 'a@acme.test' : o.adminLogin
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [tenant, `t-${tenant}`])
+    if (o.tenantStatus) await pool.query('UPDATE tenants SET status=$2 WHERE id=$1', [tenant, o.tenantStatus])
+    if (o.retiredBinding) await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision,retired) VALUES($1,$2,$3,$4,$4,false,1,true)', [tenant, `r${tenant.slice(0, 8)}`, `r${tenant.slice(0, 8)}.test`, `liwan_scratch_${tenant.slice(0, 8)}`])
+    await pool.query('INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Co', tenant, adminLogin])
+    if (o.signup ?? true) await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login) VALUES($1,$2,$3,true)', [customer, `${customer}@acme.test`, `+9665${customer.replace(/\D/g, '').padEnd(8, '0').slice(0, 8)}`])
+    const revision = randomUUID(), c = await pool.connect()
+    try {
+      await c.query('BEGIN')
+      await c.query('INSERT INTO subscriptions(id,customer_id,tenant_id,applied_revision_id,state) VALUES($1,$2,$3,$4,$5)', [subscription, customer, tenant, o.activated === false ? null : revision, o.subscriptionState ?? 'pending'])
+      await c.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, subscription, '{}', randomUUID()])
+      await c.query('COMMIT')
+    } catch (e) { await c.query('ROLLBACK'); throw e } finally { c.release() }
+    return { tenant, customer, subscription, adminLogin }
+  }
+  const handoff = (f: { tenant: string; customer: string; adminLogin: string | null }, hash: string, consumed: boolean, revoked = false) =>
+    pool.query(`INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,consumed_at,revoked_at,delivery_status)
+      VALUES($1,$2,$3,$4,$5,now() + interval '1 hour',CASE WHEN $6 THEN now() END,CASE WHEN $7 THEN now() END,'handoff')`, [randomUUID(), f.customer, f.tenant, f.adminLogin, hash, consumed, revoked])
+  /** An emailed (non-handoff) invitation row of the founder's workspace. */
+  const emailed = (f: { tenant: string; customer: string; adminLogin: string | null }, hash: string, o: { revoked?: boolean; expired?: boolean; consumed?: boolean } = {}) =>
+    pool.query(`INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,revoked_at,consumed_at,delivery_status)
+      VALUES($1,$2,$3,$4,$5,now() + CASE WHEN $6 THEN interval '-1 hour' ELSE interval '1 hour' END,CASE WHEN $7 THEN now() END,CASE WHEN $8 THEN now() END,'sent')`, [randomUUID(), f.customer, f.tenant, f.adminLogin, hash, o.expired ?? false, o.revoked ?? false, o.consumed ?? false])
+  const invitations = async () => (await pool.query('SELECT token_hash,delivery_status FROM admin_invitations ORDER BY token_hash')).rows
+  const issueRows = async () => (await pool.query("SELECT aggregate_id,dedupe_key,payload,status,attempts FROM commercial_outbox WHERE kind='invitation.issue' ORDER BY aggregate_id")).rows
+
+  it('drops the sign-up challenge and delivery tables, keeps the trial claim, turns accepted handoff links into sent ones and releases held workspace slugs', async () => {
     await stateBefore096()
     const tenant = randomUUID(), customer = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)", [tenant, `t-${tenant}`])
@@ -70,6 +99,185 @@ suite('schema 096: public sign-up removal', () => {
     await expect(pool.query("INSERT INTO workspace_slugs(slug,state) VALUES('again-co','held')")).rejects.toMatchObject({ code: '23514' })
     await expect(pool.query("UPDATE admin_invitations SET delivery_status='handoff'")).rejects.toMatchObject({ code: '23514' })
     for (const status of ['queued', 'sent', 'failed', 'local_capture']) await pool.query('UPDATE admin_invitations SET delivery_status=$1 WHERE token_hash=$2', [status, 'h2'])
+  })
+
+  it('deletes an unaccepted handoff link of an activated sign-up customer and queues its first-activation invitation email', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await handoff(f, 'open', false)
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([])
+    expect(await issueRows()).toEqual([{ aggregate_id: f.subscription, dedupe_key: 'first-activation', payload: { subscription_id: f.subscription }, status: 'pending', attempts: 0 }])
+  })
+
+  it('keeps an accepted handoff link as sent and queues no invitation for its customer', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await handoff(f, 'used', true)
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([{ token_hash: 'used', delivery_status: 'sent' }])
+    expect(await issueRows()).toEqual([])
+  })
+
+  it('queues one invitation for an activated sign-up customer without any invitation and none for a customer without an administrator login', async () => {
+    await stateBefore096()
+    const bare = await founder(), noLogin = await founder({ adminLogin: null })
+
+    await migrate(pool)
+
+    expect((await issueRows()).map(r => r.aggregate_id)).toEqual([bare.subscription])
+    expect(noLogin.subscription).not.toBe(bare.subscription)
+  })
+
+  it('re-arms a finished first-activation row as one pending row and leaves a pending one as it is', async () => {
+    await stateBefore096()
+    const done = await founder(), failed = await founder(), pending = await founder()
+    for (const [f, status] of [[done, 'done'], [failed, 'failed'], [pending, 'pending']] as const)
+      await pool.query(`INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,attempts,processed_at,next_attempt_at)
+        VALUES($1,'invitation.issue',$2,'first-activation',$3::jsonb,$4,3,CASE WHEN $4<>'pending' THEN now() END,now() + interval '1 day')`,
+        [randomUUID(), f.subscription, JSON.stringify({ subscription_id: f.subscription, ...(status === 'failed' ? { error: 'not_ready' } : {}) }), status])
+
+    await migrate(pool)
+
+    const rows = await pool.query(`SELECT aggregate_id,status,attempts,payload,processed_at IS NULL AS open,next_attempt_at <= now() AS due FROM commercial_outbox WHERE kind='invitation.issue'`)
+    const row = (f: { subscription: string }) => rows.rows.filter(r => r.aggregate_id === f.subscription)
+    expect(rows.rowCount).toBe(3)
+    for (const f of [done, failed]) expect(row(f)).toEqual([{ aggregate_id: f.subscription, status: 'pending', attempts: 0, payload: { subscription_id: f.subscription }, open: true, due: true }])
+    expect(row(pending)).toEqual([{ aggregate_id: pending.subscription, status: 'pending', attempts: 3, payload: { subscription_id: pending.subscription }, open: true, due: false }])
+  })
+
+  it('deletes an unaccepted handoff link of a subscription that is not activated yet and queues nothing', async () => {
+    await stateBefore096()
+    const f = await founder({ activated: false })
+    await handoff(f, 'open', false)
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([])
+    expect(await issueRows()).toEqual([])
+  })
+
+  it('leaves a customer that did not sign up untouched and queues nothing for an activated one that already has an invitation', async () => {
+    await stateBefore096()
+    const team = await founder({ signup: false }), invited = await founder()
+    await pool.query("INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,delivery_status) VALUES($1,$2,$3,$4,'mailed',now() + interval '1 hour','sent')", [randomUUID(), invited.customer, invited.tenant, invited.adminLogin])
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([{ token_hash: 'mailed', delivery_status: 'sent' }])
+    expect(await issueRows()).toEqual([])
+    expect(team.subscription).not.toBe(invited.subscription)
+  })
+
+  it('queues no invitation for a deleting, a deleted or a retired workspace but does for a suspended one', async () => {
+    await stateBefore096()
+    const deleting = await founder({ tenantStatus: 'deleting' }), deleted = await founder({ tenantStatus: 'deleted' }), retired = await founder({ retiredBinding: true }), live = await founder({ subscriptionState: 'suspended' })
+
+    await migrate(pool)
+
+    expect((await issueRows()).map(r => r.aggregate_id)).toEqual([live.subscription])
+    expect([deleting, deleted, retired]).toHaveLength(3)
+  })
+
+  it('deletes the dead emailed rows next to an unaccepted handoff link so the new invitation is not blocked', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await emailed(f, 'revoked', { revoked: true }); await emailed(f, 'expired', { expired: true, revoked: true }); await handoff(f, 'open', false)
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([])
+    expect((await issueRows()).map(r => r.aggregate_id)).toEqual([f.subscription])
+  })
+
+  it('keeps a live emailed invitation, drops the handoff link next to it and queues nothing', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await emailed(f, 'live'); await emailed(f, 'revoked', { revoked: true }); await handoff(f, 'open', false, true)
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([{ token_hash: 'live', delivery_status: 'sent' }, { token_hash: 'revoked', delivery_status: 'sent' }])
+    expect(await issueRows()).toEqual([])
+  })
+
+  it('does not touch the expired emailed row of a workspace that never held a handoff link', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await emailed(f, 'expired', { expired: true })
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([{ token_hash: 'expired', delivery_status: 'sent' }])
+    expect(await issueRows()).toEqual([])
+  })
+
+  it('lets the worker path issue and queue the email for a back-filled customer', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await emailed(f, 'revoked', { revoked: true }); await handoff(f, 'open', false)
+
+    await migrate(pool)
+
+    const rows = await claimOutbox(pool, ['invitation.issue'], 20)
+    expect(rows).toHaveLength(1)
+    const id = await onSubscriptionActivated(pool, (rows[0].payload as { subscription_id: string }).subscription_id)
+    const invitation = (await pool.query('SELECT id,delivery_status,consumed_at,revoked_at,expires_at > now() AS live FROM admin_invitations WHERE tenant_id=$1', [f.tenant])).rows
+    expect(invitation).toEqual([{ id, delivery_status: 'queued', consumed_at: null, revoked_at: null, live: true }])
+    await completeOutbox(pool, rows[0].id)
+    expect((await pool.query("SELECT status FROM commercial_outbox WHERE kind='invitation.issue'")).rows).toEqual([{ status: 'done' }])
+    expect((await pool.query("SELECT status FROM commercial_outbox WHERE kind='invitation.send' AND aggregate_id=$1", [id])).rows).toEqual([{ status: 'pending' }])
+  })
+
+  it('queues nothing for a workspace whose manager accepted an invitation before the login was changed', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await emailed(f, 'old-accepted', { consumed: true })
+    await pool.query("UPDATE customers SET admin_login='new@acme.test' WHERE id=$1", [f.customer])
+    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status) VALUES($1,'invitation.issue',$2,'first-activation',$3::jsonb,'done')",
+      [randomUUID(), f.subscription, JSON.stringify({ subscription_id: f.subscription })])
+
+    await migrate(pool)
+
+    expect(await issueRows()).toEqual([{ aggregate_id: f.subscription, dedupe_key: 'first-activation', payload: { subscription_id: f.subscription }, status: 'done', attempts: 0 }])
+  })
+
+  it('keeps the dead rows of a workspace with an accepted invitation and drops only its unaccepted handoff link', async () => {
+    await stateBefore096()
+    const f = await founder()
+    await emailed(f, 'accepted', { consumed: true }); await emailed(f, 'revoked', { revoked: true }); await handoff(f, 'open', false)
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([{ token_hash: 'accepted', delivery_status: 'sent' }, { token_hash: 'revoked', delivery_status: 'sent' }])
+    expect(await issueRows()).toEqual([])
+  })
+
+  it('closes a pending send of a deleted invitation as done without mailing anything', async () => {
+    await stateBefore096()
+    const f = await founder(), dead = randomUUID()
+    await pool.query("INSERT INTO admin_invitations(id,customer_id,tenant_id,admin_login,token_hash,expires_at,revoked_at,delivery_status) VALUES($1,$2,$3,$4,'dead',now() + interval '1 hour',now(),'queued')", [dead, f.customer, f.tenant, f.adminLogin])
+    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,'invitation.send',$2,$2,$3::jsonb)", [randomUUID(), dead, JSON.stringify({ invitation_id: dead, token: 'secret-token-secret-token' })])
+    await handoff(f, 'open', false)
+
+    await migrate(pool)
+
+    expect(await invitations()).toEqual([])
+    const calls: unknown[] = []
+    const mail = { async send(m: unknown) { calls.push(m); return { accepted: true, provider_message_id: 'p' } } }
+    expect(await sendInvitationOutbox(pool, { mail: mail as never, returnOrigin: async () => 'https://app.liwan.test' })).toEqual({ sent: 0, failed: 0 })
+    expect(calls).toEqual([])
+    expect((await pool.query("SELECT status,payload ? 'token' AS has_token FROM commercial_outbox WHERE kind='invitation.send'")).rows).toEqual([{ status: 'done', has_token: false }])
+  })
+
+  it('really inserts the retired binding the deletion test relies on', async () => {
+    await stateBefore096()
+    const f = await founder({ retiredBinding: true })
+    expect((await pool.query('SELECT retired,enabled FROM shared_registry_bindings WHERE control_tenant_id=$1', [f.tenant])).rows).toEqual([{ retired: true, enabled: false }])
   })
 
   it('deletes the stored owner alerts of the sign-up event in every state and leaves the other alerts', async () => {
