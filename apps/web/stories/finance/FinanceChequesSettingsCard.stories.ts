@@ -9,6 +9,8 @@ import { storyContext } from '../support/context'
 const settings = FinanceSettingsSchema.parse({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: true, approvals: false },
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
@@ -45,7 +47,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:149', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:150', 'مفتاح الشيكات المؤجلة في تبويب أقسام إعدادات المالية، بجانب بطاقة قفل الفترة.'),
   },
   render: args => ({
     components: { FinanceChequesSettingsCard },

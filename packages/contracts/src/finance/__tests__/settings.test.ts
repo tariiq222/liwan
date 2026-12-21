@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   FINANCE_MODULE_KEYS,
+  FINANCE_PAYMENT_REMINDER_MAX_COUNT,
+  FINANCE_PAYMENT_REMINDER_OFFSET_MAX,
+  FINANCE_PAYMENT_REMINDER_OFFSET_MIN,
+  FinancePaymentReminderOffsetsSchema,
   FinanceSectionsSchema,
   FinanceSettingsPatchSchema,
   FinanceSettingsPresetListSchema,
@@ -29,6 +33,8 @@ const SETTINGS = {
   credit_limit_mode: 'off',
   credit_open_cheques: 'count',
   account_default_credit_limit: 0,
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   branch_policy: 'inherit_parent',
   payment_posting_mode: 'immediate',
   approved_invoice_max_age_days: null,
@@ -250,5 +256,24 @@ describe('finance settings contract', () => {
     }
     const { credit_open_cheques: _omitted, ...without } = SETTINGS
     expect(() => FinanceSettingsSchema.parse(without)).toThrow()
+  })
+
+  it('validates the payment reminder switch and schedule on GET and PATCH', () => {
+    expect([FINANCE_PAYMENT_REMINDER_OFFSET_MIN, FINANCE_PAYMENT_REMINDER_OFFSET_MAX, FINANCE_PAYMENT_REMINDER_MAX_COUNT])
+      .toEqual([-30, 90, 6])
+    expect(FinancePaymentReminderOffsetsSchema.parse([-30, 0, 90])).toEqual([-30, 0, 90])
+    for (const bad of [[], [-31], [91], [1.5], [0, 0], [1, 2, 3, 4, 5, 6, 7]]) {
+      expect(() => FinancePaymentReminderOffsetsSchema.parse(bad)).toThrow()
+    }
+    expect(FinanceSettingsSchema.parse({ ...SETTINGS, payment_reminders_enabled: true }).payment_reminders_enabled).toBe(true)
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, payment_reminders_enabled: 'yes' })).toThrow()
+    expect(() => FinanceSettingsSchema.parse({ ...SETTINGS, payment_reminder_offsets: [] })).toThrow()
+    const { payment_reminder_offsets: _offsets, ...withoutOffsets } = SETTINGS
+    expect(() => FinanceSettingsSchema.parse(withoutOffsets)).toThrow()
+    const patch = { payment_reminders_enabled: true, payment_reminder_offsets: [-7, 0, 14], revision: 2 }
+    expect(FinanceSettingsPatchSchema.parse(patch)).toEqual(patch)
+    expect(FinanceSettingsPatchSchema.parse({ payment_reminders_enabled: false, revision: 2 })).toEqual({ payment_reminders_enabled: false, revision: 2 })
+    expect(() => FinanceSettingsPatchSchema.parse({ payment_reminder_offsets: [3, 3], revision: 2 })).toThrow()
+    expect(() => FinanceSettingsPatchSchema.parse({ payment_reminder_offsets: [120], revision: 2 })).toThrow()
   })
 })
