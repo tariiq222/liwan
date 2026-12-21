@@ -9,7 +9,8 @@ from markupsafe import Markup
 
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
-from odoo.fields import Command
+from odoo.fields import Command, Domain
+from odoo.tools import email_normalize
 
 from .mail_domain import LiwanMailRefused
 from .mail_mail import (
@@ -30,12 +31,21 @@ SLOT_LOCK_KEY = 0x6C69_7761  # 'liwa'
 NEAR_CEILING_SHARE = 0.9
 
 
+def deliverable_email(text):
+    """Whether ``text`` holds exactly one address the mail queue can send to. The queue itself splits the field with
+    ``email_split`` (``getaddresses``), so ``email_normalize`` (strict: one address, none otherwise) decides; what it
+    still lets through, such as ``a@b@c`` read as ``@c``, needs a local part and a domain."""
+    local, _, domain = (email_normalize(text) or '').partition('@')
+    return bool(local and domain and '@' not in domain)
+
+
 class LiwanMailSend(models.AbstractModel):
     """The one way tenant business mail leaves: a ``mail.mail`` row with our ``Message-Id``, then the stock send.
 
     The row is the queue, the failure record and the link to the business document. The caller needs no
-    outgoing-mail right: the contract creates, counts, scrubs, holds back and (for stock rows without a kind) deletes
-    the rows, and cancels their ``mail.notification`` rows, in one elevated environment (``_liwan_outbox``), and nothing
+    outgoing-mail right: the contract creates, counts, scrubs, holds back, cancels the queued rows of a record
+    (``_liwan_cancel_queued``) and (for stock rows without a kind) deletes the rows, and cancels their
+    ``mail.notification`` rows, in one elevated environment (``_liwan_outbox``), and nothing
     else here elevates. The sender is never taken from the caller.
 
     Caller gate: the contract checks nothing about the caller's right to the business record or to the
@@ -129,6 +139,21 @@ class LiwanMailSend(models.AbstractModel):
         else:
             mail.send_after_commit()
         return mail.with_env(self.env)
+
+    @api.model
+    def _liwan_cancel_queued(self, model, res_ids, kind):
+        """Cancel the rows of ``kind`` about ``model``/``res_ids`` that may still leave: those waiting to be sent
+        (``outgoing``, deferred ones included) and the failed ones ``_liwan_retry_failed`` would queue again (held back
+        or a transient failure under the attempt cap). Sent rows and final failures stay as they are, for their log.
+
+        Caller gate: as ``_liwan_send``, the caller must have checked its right to the records and the feature.
+        """
+        if not res_ids:
+            return
+        outbox = self._liwan_outbox()
+        records = Domain([('liwan_kind', '=', kind), ('model', '=', model), ('res_id', 'in', list(res_ids))])
+        may_leave = Domain('state', '=', 'outgoing') | Domain(outbox._liwan_retry_domain())
+        outbox.search(records & may_leave).write({'state': 'cancel'})
 
     @api.model
     def _liwan_addresses(self, recipients):

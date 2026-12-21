@@ -1539,6 +1539,34 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   `finance.payments.read` in the root company and is a member of it; `0` when no check applies: mode off, a customer with
   no ceiling, `ignore`).
 
+## Payment reminders
+
+- **Setting.** `payment_reminders_enabled` (default off) and `payment_reminder_offsets` (default `[-3, 0, 7]`) on
+  `GET/PATCH /api/v1/finance/settings`, per company (`finance.setup.read` / `finance.setup.manage`, same revision and
+  audit as the other settings; a new branch starts with a copy of its parent's). An offset is a whole number of days
+  from -30 to 90 relative to the invoice due date (negative before, 0 on, positive after); 1 to 6 unique offsets, stored
+  as `liwan.finance.payment.reminder.step` rows and returned sorted. Anything else is 422 `invalid` naming the field.
+- **Daily run.** `models/payment_reminder.py` (cron as `base.user_root`, no `sudo()`): for each company whose schedule
+  is on and whose tenant has `finance.enabled`, every posted `out_invoice` of exactly that company with
+  `payment_state` `not_paid` or `partial`, a residual and a due date. At most one mail per invoice per run: the latest
+  step whose day (`due date + offset`, company timezone) has come, only when that day is at most 3 days old (switching
+  reminders on never sends old steps) and the step was not sent for this due date; a step whose day lies before the
+  invoice date is ignored. The invoice is locked (a busy one waits for the next run) and its payment state read again
+  just before sending. The mails are committed after each company and every 50 invoices, and the run stops once the
+  cron's time is up.
+- **Mail.** Through `liwan.mail.send._liwan_send` (kind `finance.payment_reminder`, the tenant's own sender), to the
+  invoice partner's email or its commercial partner's; no deliverable email skips the invoice. The bilingual body
+  (`views/payment_reminder_mail.xml`, Arabic then English) carries the amount due, the due date, the days late or left
+  and, when the tenant has `payments.enabled` and the invoice is payable, the pay link
+  `/pay/invoice/<id>?access_token=…` of `liwan_payments`. A reminder that may still leave (queued, held back or
+  waiting for a retry) is cancelled through `liwan.mail.send._liwan_cancel_queued` when the invoice is paid or in
+  payment (`_invoice_paid_hook`), reset to draft or cancelled (`button_draft`, which `button_cancel` goes through), or
+  settled in full by a credit note (`reversed`, `account.move.line._reconcile_post_hook`). A refused domain or no sender stops the
+  company for this run and nothing is logged, so the step is retried the next day.
+- **Log.** `liwan.finance.payment.reminder` (read with `finance.setup.read`, written by the cron only) keeps one row per
+  step sent, unique on `(move_id, offset_days, due_date)`: two overlapping runs cannot send the same step twice, and a
+  changed due date starts its steps again.
+
 ## Fiscal positions and Saudi import VAT
 
 - `GET /fiscal-positions[?q=&archived=&limit=&offset=]` and `GET /fiscal-positions/<id>` (`finance.taxes.read`), plus
