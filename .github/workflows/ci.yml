@@ -435,6 +435,8 @@ jobs:
         env:
           POSTGRES_USER: odoo
           POSTGRES_PASSWORD: odoo
+          # pg_restore holds the full schema's locks until its single transaction commits.
+          POSTGRES_INITDB_ARGS: --set=max_locks_per_transaction=128
         ports:
           - 5432:5432
         options: >-
@@ -451,7 +453,15 @@ jobs:
           node: 'true'
           npm-ci: 'false'
           odoo: 'true'
-      - run: deploy/ci/restore-drill.sh
+      - name: Run the atomic restore drill
+        run: |
+          set -euo pipefail
+          locks="$("$PG_BIN_DIR/psql" -X -At -d postgres -c 'SHOW max_locks_per_transaction')"
+          if [ "$locks" != 128 ]; then
+            echo "::error::Expected max_locks_per_transaction=128 for the restore drill, got $locks"
+            exit 1
+          fi
+          deploy/ci/restore-drill.sh
         env:
           PG_BIN_DIR: /usr/lib/postgresql/16/bin
       - uses: ./.github/actions/stage-pass
