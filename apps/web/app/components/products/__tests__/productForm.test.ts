@@ -92,7 +92,7 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
       '@/composables/products/useProductTaxChoices': {
         useProductTaxChoices: () => ({ data: Vue.ref({ items: [] }) }),
       },
-      './ProductImageField.vue': { __esModule: true, default: Vue.defineComponent({ setup: () => () => null }) },
+      '@/components/shared/form/ImageUploadField.vue': { __esModule: true, default: Vue.defineComponent({ setup: () => () => null }) },
       './ProductTaxField.vue': { __esModule: true, default: Vue.defineComponent({ setup: () => () => null }) },
     },
   })

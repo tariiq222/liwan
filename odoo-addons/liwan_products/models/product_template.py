@@ -2,6 +2,7 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import is_marked_write
 
 # liwan.products.service marks the templates it writes; the caller's uid while it creates one.
@@ -13,6 +14,9 @@ DEFINITION_FIELDS = frozenset({
     'name', 'type', 'list_price', 'description_sale', 'image_1920', 'active', 'company_id', 'liwan_product',
     'default_code',
 })
+
+# The fields whose write can make two service products share a code.
+CODE_FIELDS = frozenset({'default_code', 'liwan_product', 'company_id'})
 
 
 def refuse(model, operation, vals):
@@ -27,6 +31,33 @@ class ProductTemplate(models.Model):
     # A product created or adopted through liwan.products.service: the rows its lists, picks and writes reach. Stock
     # modules' own products (a down payment, a delivery fee) never carry it.
     liwan_product = fields.Boolean(index=True, copy=False)
+
+    # Two service products of one company never share a code, whatever a concurrent request does; the constraint below
+    # adds the shared-vs-company case, which no index can express.
+    _liwan_code_per_company = models.UniqueIndex(
+        "(default_code, COALESCE(company_id, 0)) WHERE liwan_product AND default_code IS NOT NULL AND default_code <> ''",
+    )
+
+    @api.constrains('default_code', 'liwan_product', 'company_id')
+    def _check_liwan_default_code(self):
+        """No two service products (archived included) carry the same code when they have the same company or either
+        is shared. Odoo runs it as the superuser, so it sees every company's products; it is the only guard of the
+        shared-vs-company case."""
+        for product in self:
+            product._liwan_require_free_code(product.default_code, product.liwan_product, product.company_id)
+
+    def _liwan_require_free_code(self, code, liwan_product, company):
+        """422 ``invalid`` on ``code`` when ``code`` is a service product's and another service product (archived
+        included) of ``company`` (empty when shared) or a shared one already carries it."""
+        if not code or not liwan_product:
+            return
+        domain = [('default_code', '=', code), ('liwan_product', '=', True), ('id', '!=', self.id)]
+        if company:
+            domain.append(('company_id', 'in', [False, company.id]))
+        if self.with_context(active_test=False).search_count(domain, limit=1):
+            error = 'invalid'
+            msg = 'this product code is already used by another product'
+            raise LiwanAccessRule(error, msg, field='code', status=422)
 
     @api.model
     def _liwan_product_extension_specs(self):
@@ -73,6 +104,13 @@ class ProductTemplate(models.Model):
         return self.env.uid in self.env.cr.precommit.data.get(PRODUCT_CREATE_MARKER, set())
 
     def write(self, vals):
+        # Before the write reaches the database, whose unique index would answer with a bare integrity error.
+        if CODE_FIELDS.intersection(vals):
+            for product in self:
+                company = self.env['res.company'].browse(vals['company_id']) if 'company_id' in vals else product.company_id
+                product._liwan_require_free_code(
+                    vals.get('default_code', product.default_code), vals.get('liwan_product', product.liwan_product), company,
+                )
         if not self.env.is_superuser():
             guarded = self._liwan_product_definition_fields()
             if (

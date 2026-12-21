@@ -2,13 +2,13 @@
 from markupsafe import Markup
 
 from odoo import api, models
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import email_normalize
 
 from .access_service import CUSTOMERS_READ
 from .customers_settings import PROPERTIES_FIELD
-from .party_logo import LOGO_FIELD, parse_logo
 from .res_partner import PARTY_CREATE_MARKER, PARTY_MARKER
+from odoo.addons.liwan_api.serializers.image import parse_image
 from odoo.addons.liwan_api.serializers.properties import parse_values, read_items
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
@@ -28,6 +28,9 @@ DOCUMENT_TEXTS = {
     'tax_number': ('vat', 32),
     'commercial_registration': ('company_registry', 32),
 }
+LOGO_FIELD = 'logo'
+# What a party keeps of its company identity: given a parent, it must lose them in the same write.
+COMPANY_IDENTITY_FIELDS = ('ref', 'liwan_legal_name', 'image_1920')
 ADDRESS_KEY = 'address'
 # The texts of an address, each the res.partner field of the same name, and its country.
 ADDRESS_TEXTS = ('street', 'street2', 'city', 'zip')
@@ -54,7 +57,7 @@ def _document_text(value, field, limit):
     ``limit`` characters."""
     if value is None:
         return False
-    if not isinstance(value, str) or len(value.strip()) > limit:
+    if not isinstance(value, str) or len(value.strip()) > limit or '\x00' in value:
         _refuse_invalid(field, f'{field} must be text of at most {limit} characters, or null')
     return value.strip() or False
 
@@ -386,6 +389,8 @@ class LiwanCustomersService(models.AbstractModel):
         if 'properties' in values:
             vals[PROPERTIES_FIELD] = self._liwan_property_values(values['properties'], customer)
         vals.update(self._liwan_document_values(values, company, customer))
+        if customer and vals.get('parent_id'):
+            self._liwan_check_becomes_contact(customer, vals)
         return vals
 
     @api.model
@@ -397,19 +402,51 @@ class LiwanCustomersService(models.AbstractModel):
         given = [key for key in DOCUMENT_KEYS if key in values]
         if not given:
             return {}
-        parent_id = values.get('parent_id', customer.parent_id.id if customer else None)
-        if parent_id:
-            _refuse_invalid(given[0], f'{given[0]} belongs to the commercial party, not to a contact')
         vals = {
             field: _document_text(values[key], key, limit)
             for key, (field, limit) in DOCUMENT_TEXTS.items() if key in values
         }
-        self.env['res.partner']._liwan_check_party_ref_free(vals.get('ref'), company, customer)
         if ADDRESS_KEY in values:
             vals.update(self._liwan_address_values(values[ADDRESS_KEY]))
         if LOGO_FIELD in values:
-            vals['image_1920'] = parse_logo(values[LOGO_FIELD])
+            vals['image_1920'] = parse_image(values[LOGO_FIELD], LOGO_FIELD)
+        parent_id = values.get('parent_id', customer.parent_id.id if customer else None)
+        setting = [
+            key for key in given
+            if key == ADDRESS_KEY or vals['image_1920' if key == LOGO_FIELD else DOCUMENT_TEXTS[key][0]]
+        ]
+        if parent_id and setting:
+            _refuse_invalid(setting[0], f'{setting[0]} belongs to the commercial party, not to a contact')
+        self.env['res.partner']._liwan_check_party_ref_free(vals.get('ref'), company, customer)
+        if 'vat' in vals or ADDRESS_COUNTRY in vals:
+            self._liwan_check_vat(vals, customer)
         return vals
+
+    @api.model
+    def _liwan_check_vat(self, vals, customer=None):
+        """422 ``invalid`` on ``tax_number`` when the stock check of the party's country (``_run_vat_checks``, which
+        base_vat fills in when installed) refuses the tax number this write leaves. The write runs the same check; it
+        runs here first so the refusal names its field."""
+        partners = self.env['res.partner']
+        if not hasattr(partners, '_run_vat_checks'):
+            return
+        vat = vals.get('vat', customer.vat if customer else False)
+        if ADDRESS_COUNTRY in vals:
+            country = self.env['res.country'].browse(vals[ADDRESS_COUNTRY])
+        else:
+            country = customer.country_id if customer else self.env['res.country']
+        try:
+            partners._run_vat_checks(country, vat)
+        except ValidationError as error:
+            _refuse_invalid('tax_number', str(error))
+
+    @api.model
+    def _liwan_check_becomes_contact(self, customer, vals):
+        """422 ``invalid`` on ``parent_id`` when a party given a parent keeps its company identity (reference, legal
+        name or logo) after this write."""
+        stored = customer.with_context(bin_size=True)
+        if any(vals.get(field, stored[field]) for field in COMPANY_IDENTITY_FIELDS):
+            _refuse_invalid('parent_id', 'clear the company identity before making this customer a contact')
 
     @api.model
     def _liwan_address_values(self, address):

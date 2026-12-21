@@ -11,7 +11,7 @@ import { customerCreateBody, customerPatchBody, emptyIdentityDraft, identityDraf
 import { useCustomerCompanies } from '@/composables/customers/useCustomerCompanies'
 import { useCustomerCountries } from '@/composables/customers/useCustomerCountries'
 import { useCreateCustomer, useUpdateCustomer } from '@/composables/customers/useCustomers'
-import ProductImageField from '@/components/products/ProductImageField.vue'
+import ImageUploadField from '@/components/shared/form/ImageUploadField.vue'
 import CustomerConflictStep from './CustomerConflictStep.vue'
 
 // The create and edit form of a customer. The tenant's party kinds decide whether the person/company choice is offered;
@@ -40,7 +40,9 @@ const anyCompany = useCustomerCompanies('', 1)
 const { changed: customChanged, dirty: customDirty, errors: customErrors, change: changeCustomFields } = useCustomerFormFields(() => fields.value)
 // The identity of a commercial party (no parent): the API refuses these inputs on a contact, so the form offers them only while no parent is chosen.
 const identity = ref<CustomerIdentityDraft>(emptyIdentityDraft())
-const identityOffered = computed(() => parentId.value === null)
+// A saved customer that still holds a reference, a legal name or a logo keeps the section while a parent is chosen: the API refuses to make it a contact until the same request clears them.
+const holdsIdentity = computed(() => !!props.customer && (!!props.customer.external_ref || !!props.customer.legal_name || props.customer.has_logo))
+const identityOffered = computed(() => parentId.value === null || holdsIdentity.value)
 const nameError = ref<string>()
 watch(name, () => { nameError.value = undefined })
 
@@ -231,7 +233,8 @@ function openExisting(id: number) {
           <USelectMenu :model-value="identity.countryId === null ? NO_COUNTRY : String(identity.countryId)" value-key="value" :items="countryItems" :search-input="{ placeholder: t('customers.form.countrySearch') }" :loading="countries.isFetching.value" :aria-label="t('customers.form.country')" class="w-full" :disabled="disabled || countries.isError.value" data-testid="customer-country" @update:model-value="chooseCountry" />
         </UFormField>
       </div>
-      <ProductImageField v-model="identity.logo" keys="customers.form.logo" :stored="customer?.has_logo ?? false" :disabled="disabled" :error="identityError('logo')" />
+      <UAlert v-if="parentId !== null" color="warning" variant="subtle" icon="i-lucide-info" :title="t('customers.form.identityBeforeParent')" data-testid="customer-identity-before-parent" />
+      <ImageUploadField v-model="identity.logo" keys="customers.form.logo" :stored="customer?.has_logo ?? false" :disabled="disabled" :error="identityError('logo')" />
     </SharedFormSection>
     <SharedFormSection v-if="fields.length" panel :title="t('customers.form.fields')" :description="t('customers.form.fieldsHint')">
       <dl class="divide-y divide-default">

@@ -3,11 +3,12 @@ from odoo import api, models
 from odoo.exceptions import AccessError
 
 from .access_service import PRODUCTS_MANAGE, PRODUCTS_PRICES_MANAGE, PRODUCTS_READ
-from .product_image import IMAGE_FIELD, parse_image
 from .product_template import PRODUCT_CREATE_MARKER, PRODUCT_MARKER
+from odoo.addons.liwan_api.serializers.image import parse_image
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
 
+IMAGE_FIELD = 'image'
 NAME_MAX = 200
 CODE_MAX = 64
 # PostgreSQL stores no NUL character in text: it would answer 500.
@@ -334,7 +335,7 @@ class LiwanProductsService(models.AbstractModel):
                 _refuse_invalid('code', f'code must be text, at most {CODE_MAX} characters')
             vals['default_code'] = (code or '').strip() or False
         if IMAGE_FIELD in values:
-            vals['image_1920'] = parse_image(values[IMAGE_FIELD])
+            vals['image_1920'] = parse_image(values[IMAGE_FIELD], IMAGE_FIELD)
         extensions = {
             name: spec['parse'](self.env, values[name], company) for name, spec in specs.items() if name in values
         }

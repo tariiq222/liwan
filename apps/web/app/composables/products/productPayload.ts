@@ -1,7 +1,5 @@
-import type { Product, ProductCreate, ProductImage, ProductInvoicePolicy, ProductPatch, ProductType } from '@liwan/contracts'
-
-/** The image the user did with the file: nothing, took a new one, or removed the stored one. */
-export type ProductImageChange = { kind: 'keep' } | { kind: 'remove' } | { kind: 'set'; image: ProductImage }
+import type { Product, ProductCreate, ProductInvoicePolicy, ProductPatch, ProductType } from '@liwan/contracts'
+import type { ImageChange } from '@/composables/imageUpload'
 
 /** What the product form holds. `taxId` is null until the user picks a tax; `price` is null while the field is empty. */
 export interface ProductDraft {
@@ -11,7 +9,7 @@ export interface ProductDraft {
   description: string
   price: number | null
   taxId: number | null
-  image: ProductImageChange
+  image: ImageChange
   /** Whether stock is kept for the product; null while the form does not offer the switch (no inventory), so it is never sent. */
   trackInventory: boolean | null
   /** What a goods product is invoiced on; null while the form does not offer the select (see `invoicePolicyOffered`), so it is never sent. */

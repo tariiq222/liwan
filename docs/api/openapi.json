@@ -20344,6 +20344,132 @@
         ],
         "type": "object"
       },
+      "CustomerAddressInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "country_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "street": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "street2": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "zip": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "CustomerAddressSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "street": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "street2": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "zip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "street",
+          "street2",
+          "city",
+          "zip",
+          "country"
+        ],
+        "type": "object"
+      },
       "CustomerAlreadyLinkedErrorSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -20571,6 +20697,79 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "additionalProperties": false,
+            "properties": {
+              "city": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "country_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "street": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "street2": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "zip": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "commercial_registration": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "create_new": {
             "type": "boolean"
           },
@@ -20586,8 +20785,64 @@
               }
             ]
           },
+          "external_ref": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "is_company": {
             "type": "boolean"
+          },
+          "legal_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "data": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "mimetype": {
+                    "enum": [
+                      "image/jpeg",
+                      "image/png"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "mimetype",
+                  "data"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "maxLength": 200,
@@ -20645,6 +20900,17 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "tax_number": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -21091,6 +21357,74 @@
                 "active": {
                   "type": "boolean"
                 },
+                "address": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "city": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "country": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "street": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "street2": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "zip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "street",
+                    "street2",
+                    "city",
+                    "zip",
+                    "country"
+                  ],
+                  "type": "object"
+                },
+                "commercial_registration": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "company": {
                   "anyOf": [
                     {
@@ -21125,6 +21459,15 @@
                 "erased": {
                   "type": "boolean"
                 },
+                "external_ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "has_logo": {
+                  "type": "boolean"
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -21132,6 +21475,12 @@
                 },
                 "is_company": {
                   "type": "boolean"
+                },
+                "legal_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "name": {
                   "minLength": 1,
@@ -21252,6 +21601,12 @@
                     "type": "object"
                   },
                   "type": "array"
+                },
+                "tax_number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -21264,6 +21619,12 @@
                 "parent",
                 "active",
                 "company",
+                "external_ref",
+                "legal_name",
+                "tax_number",
+                "commercial_registration",
+                "address",
+                "has_logo",
                 "properties"
               ],
               "type": "object"
@@ -21282,6 +21643,34 @@
         ],
         "type": "object"
       },
+      "CustomerLogoInputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "mimetype": {
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mimetype",
+          "data"
+        ],
+        "type": "object"
+      },
       "CustomerPartyKindsSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -21295,6 +21684,79 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "additionalProperties": false,
+            "properties": {
+              "city": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "country_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "street": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "street2": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "zip": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "commercial_registration": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "email": {
             "anyOf": [
               {
@@ -21307,8 +21769,64 @@
               }
             ]
           },
+          "external_ref": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "is_company": {
             "type": "boolean"
+          },
+          "legal_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "data": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "mimetype": {
+                    "enum": [
+                      "image/jpeg",
+                      "image/png"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "mimetype",
+                  "data"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "maxLength": 200,
@@ -21366,6 +21884,17 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "tax_number": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -21551,6 +22080,74 @@
           "active": {
             "type": "boolean"
           },
+          "address": {
+            "additionalProperties": false,
+            "properties": {
+              "city": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "country": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "street": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "street2": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "zip": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "street",
+              "street2",
+              "city",
+              "zip",
+              "country"
+            ],
+            "type": "object"
+          },
+          "commercial_registration": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "company": {
             "anyOf": [
               {
@@ -21585,6 +22182,15 @@
           "erased": {
             "type": "boolean"
           },
+          "external_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_logo": {
+            "type": "boolean"
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -21592,6 +22198,12 @@
           },
           "is_company": {
             "type": "boolean"
+          },
+          "legal_name": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "minLength": 1,
@@ -21712,6 +22324,12 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "tax_number": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -21724,6 +22342,12 @@
           "parent",
           "active",
           "company",
+          "external_ref",
+          "legal_name",
+          "tax_number",
+          "commercial_registration",
+          "address",
+          "has_logo",
           "properties"
         ],
         "type": "object"
@@ -130641,6 +131265,17 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -130803,6 +131438,12 @@
                 "active": {
                   "type": "boolean"
                 },
+                "code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "company": {
                   "anyOf": [
                     {
@@ -130948,6 +131589,7 @@
               "required": [
                 "id",
                 "name",
+                "code",
                 "type",
                 "description",
                 "has_image",
@@ -130976,6 +131618,17 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -131081,6 +131734,12 @@
                   "minimum": 0,
                   "type": "number"
                 },
+                "code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "currency": {
                   "additionalProperties": false,
                   "properties": {
@@ -131128,6 +131787,7 @@
               "required": [
                 "id",
                 "name",
+                "code",
                 "type",
                 "unit_price",
                 "amount_untaxed",
@@ -131166,6 +131826,12 @@
           "amount_untaxed": {
             "minimum": 0,
             "type": "number"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "currency": {
             "additionalProperties": false,
@@ -131214,6 +131880,7 @@
         "required": [
           "id",
           "name",
+          "code",
           "type",
           "unit_price",
           "amount_untaxed",
@@ -131282,6 +131949,12 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "company": {
             "anyOf": [
@@ -131428,6 +132101,7 @@
         "required": [
           "id",
           "name",
+          "code",
           "type",
           "description",
           "has_image",
@@ -168835,7 +169509,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "The countries the phone country can be set to, by name in the session's language. The page that changes the",
+        "summary": "The countries by name in the session's language: the settings page sets the phone country from them, and the",
         "tags": [
           "liwan_customers"
         ],

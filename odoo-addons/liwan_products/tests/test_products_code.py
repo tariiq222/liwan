@@ -1,11 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The product code (stock ``default_code``): its wire form and its uniqueness among service products."""
+import importlib.util
+from pathlib import Path
+
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_products.tests.common import PICK, PRODUCTS, ProductsCase
 
+MIGRATION = Path(__file__).parent.parent / 'migrations' / '19.0.1.2.0' / 'pre-product-code.py'
 TAKEN = 'this product code is already used by another product'
 
 
@@ -69,9 +73,8 @@ class TestProductsCode(ProductsCase):
     def test_the_model_refuses_a_duplicate_written_outside_the_routes(self):
         first = self.created({'name': 'First', 'type': 'goods', 'code': 'MODEL'})
         other = self.created({'name': 'Other', 'type': 'goods'})
-        variant = self.env['product.template'].browse(other['id']).product_variant_id
         with self.assertRaises(ValidationError) as caught, self.env.cr.savepoint():
-            variant.sudo().default_code = 'MODEL'
+            self.env['product.template'].browse(other['id']).default_code = 'MODEL'
         self.assertIsInstance(caught.exception, LiwanAccessRule)
         self.assertEqual(self.env['product.template'].browse(first['id']).default_code, 'MODEL')
 
@@ -91,3 +94,49 @@ class TestProductsCode(ProductsCase):
                 self.assertRefused(self.api('POST', PRODUCTS, {'name': 'X', 'type': 'goods', 'code': 'N-1'}), 403, 'forbidden')
                 self.assertRefused(self.api('PATCH', f'{PRODUCTS}/{product["id"]}', {'code': 'N-2'}), 403, 'forbidden')
         self.assertEqual(self.env['product.template'].browse(product['id']).default_code, 'G-1')
+
+    def test_adopting_a_product_with_a_taken_code_is_refused(self):
+        self.created({'name': 'Held', 'type': 'goods', 'code': 'ADOPT'})
+        stock = self.env['product.template'].create({'name': 'Stock made', 'default_code': 'ADOPT'})
+        with self.assertRaises(LiwanAccessRule), self.env.cr.savepoint():
+            self.env['liwan.products.service']._liwan_adopt(stock)
+        free = self.env['product.template'].create({'name': 'Stock free', 'default_code': 'FREE'})
+        self.assertTrue(self.env['liwan.products.service']._liwan_adopt(free).liwan_product)
+
+    def test_the_migration_keeps_the_oldest_code_renames_the_others_and_blanks_whitespace(self):
+        spec = importlib.util.spec_from_file_location('liwan_products_pre_product_code_19_0_1_2_0', MIGRATION)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        templates = self.env['product.template']
+        make = {'liwan_product': True}
+        older = templates.create({'name': 'Older', 'company_id': self.branch_a.id, **make})
+        same_company = templates.create({'name': 'Same company', 'company_id': self.branch_a.id, **make})
+        shared = templates.create({'name': 'Shared', **make})
+        other_branch = templates.create({'name': 'Other branch', 'company_id': self.branch_b.id, **make})
+        blank = templates.create({'name': 'Blank', **make})
+        taken = templates.create({'name': 'Taken', 'default_code': 'DUP-%d' % shared.product_variant_id.id, **make})
+        everyone = older | same_company | shared | other_branch | blank | taken
+        self.env.flush_all()
+        # Data from before the index: written below the ORM, as an older version could hold it.
+        self.env.cr.execute("SELECT indexname FROM pg_indexes WHERE tablename = 'product_template' AND indexname LIKE '%liwan_code_per_company%'")
+        for (index,) in self.env.cr.fetchall():
+            self.env.cr.execute('DROP INDEX %s' % index)
+        for template, code in (
+            (older, 'DUP'), (same_company, 'DUP'), (shared, 'DUP'), (other_branch, 'DUP'), (blank, '   '),
+        ):
+            self.env.cr.execute('UPDATE product_template SET default_code = %s WHERE id = %s', (code, template.id))
+            self.env.cr.execute(
+                'UPDATE product_product SET default_code = %s WHERE product_tmpl_id = %s', (code, template.id),
+            )
+        module.migrate(self.env.cr, '19.0.1.1.0')
+        self.env.invalidate_all()
+        self.assertEqual(older.default_code, 'DUP')
+        self.assertEqual(same_company.default_code, 'DUP-%d' % same_company.product_variant_id.id)
+        self.assertEqual(other_branch.default_code, 'DUP')
+        self.assertFalse(blank.default_code)
+        self.assertFalse(blank.product_variant_id.default_code)
+        self.assertEqual(same_company.product_variant_id.default_code, same_company.default_code)
+        # The shared product collides with the oldest, and its natural new name is held by another product.
+        self.assertNotIn(shared.default_code, ('DUP', taken.default_code))
+        self.assertTrue(shared.default_code.startswith('DUP-%d' % shared.product_variant_id.id))
+        self.assertEqual(len(everyone.exists()), 6)

@@ -1,22 +1,22 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import { ref } from 'vue'
-import ProductImageField from '../../app/components/products/ProductImageField.vue'
+import ImageUploadField from '../../app/components/shared/form/ImageUploadField.vue'
 import { storyContext } from '../support/context'
 
 const meta = {
-  title: 'Products/ProductImageField',
-  component: ProductImageField,
+  title: 'Shared/ImageUploadField',
+  component: ImageUploadField,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/components/products/ProductForm.vue:219', 'صورة المنتج: اختيار ملف JPEG أو PNG ومعاينته قبل الحفظ، أو حذف الصورة المحفوظة. الخادم لا يعيد الملف المحفوظ فلا معاينة له، وغير المعدّلة لا تُرسل.'),
+    ...storyContext('apps/web/app/components/products/ProductForm.vue:225', 'حقل صورة مشترك (صورة المنتج وشعار العميل): اختيار ملف JPEG أو PNG ومعاينته قبل الحفظ، أو حذف الصورة المحفوظة. الخادم لا يعيد الملف المحفوظ فلا معاينة له، وغير المعدّلة لا تُرسل.'),
   },
-  args: { modelValue: { kind: 'keep' }, stored: false },
+  args: { modelValue: { kind: 'keep' }, stored: false, keys: 'products.form.image' },
   render: args => ({
-    components: { ProductImageField },
+    components: { ImageUploadField },
     setup: () => ({ args, change: ref(args.modelValue) }),
-    template: '<div class="max-w-xl"><ProductImageField v-bind="args" v-model="change" /></div>',
+    template: '<div class="max-w-xl"><ImageUploadField v-bind="args" v-model="change" /></div>',
   }),
-} satisfies Meta<typeof ProductImageField>
+} satisfies Meta<typeof ImageUploadField>
 export default meta
 type Story = StoryObj<typeof meta>
 

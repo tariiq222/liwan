@@ -3,6 +3,8 @@
 numbers, address and logo, the uniqueness of the reference, and the migration that makes existing references unique."""
 import base64
 import importlib.util
+import struct
+import zlib
 from pathlib import Path
 
 from odoo.tests import tagged
@@ -13,6 +15,17 @@ from odoo.addons.liwan_customers.tests.common import CUSTOMERS, CustomersCase
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='
 LOGO = {'name': 'logo.png', 'mimetype': 'image/png', 'data': PNG}
 NOT_FOUND = 999999999
+
+
+def png_chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+
+# The header of a PNG naming more pixels (8000 x 8000) than Odoo resizes; its data is never decoded.
+HUGE_PNG = base64.b64encode(
+    b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', 8000, 8000, 8, 2, 0, 0, 0))
+    + png_chunk(b'IDAT', zlib.compress(b'\0' * 10)) + png_chunk(b'IEND', b''),
+).decode()
 MIGRATION = Path(__file__).parent.parent / 'migrations' / '19.0.1.5.0' / 'pre-migrate.py'
 
 
@@ -118,7 +131,8 @@ class TestCustomersIdentity(CustomersCase):
         for logo in (
             'logo.png', {'name': 'logo.png', 'data': PNG}, {**LOGO, 'mimetype': 'image/gif'},
             {**LOGO, 'mimetype': 'image/jpeg'}, {**LOGO, 'data': text}, {**LOGO, 'data': '***'}, {**LOGO, 'name': ''},
-            {**LOGO, 'data': 'A' * (4 * ((5 * 1024 * 1024 + 2) // 3) + 4)},
+            {**LOGO, 'data': 'A' * (4 * ((5 * 1024 * 1024 + 2) // 3) + 4)}, {**LOGO, 'name': 'lo\x00go.png'},
+            {**LOGO, 'data': HUGE_PNG},
         ):
             with self.subTest(logo=str(logo)[:60]):
                 self.assert_refused(self.patch_customer(customer['id'], {'logo': logo}), 'logo')
@@ -184,3 +198,49 @@ class TestCustomersIdentity(CustomersCase):
         self.assertEqual(shared.ref, f'DUP-{shared.id}')
         self.assertFalse(blank.ref)
         self.assertEqual(module.dedupe_party_refs(self.env.cr), [])
+
+    def test_a_party_given_a_parent_must_clear_its_company_identity_in_the_same_write(self):
+        self.sign_in('cu_a_staff')
+        house = self.created({'name': 'Parent house', 'is_company': True})
+        for key, value in (('external_ref', 'P-1'), ('legal_name', 'Former LLC'), ('logo', LOGO)):
+            with self.subTest(key=key):
+                party = self.created({'name': f'Former {key}', key: value})
+                refused = self.patch_customer(party['id'], {'parent_id': house['id']})
+                self.assert_refused(refused, 'parent_id')
+                self.assertIsNone(self.api('GET', f'{CUSTOMERS}/{party["id"]}').json()['parent'])
+                moved = self.patch_customer(party['id'], {'parent_id': house['id'], key: None})
+                self.assertEqual(moved.status_code, 200, moved.text)
+                self.assertEqual(moved.json()['parent']['id'], house['id'])
+
+    def test_a_nul_character_is_refused_in_every_text(self):
+        self.sign_in('cu_a_staff')
+        customer = self.created({'name': 'Nul'})
+        for key in ('external_ref', 'legal_name', 'tax_number', 'commercial_registration'):
+            with self.subTest(key=key):
+                self.assert_refused(self.patch_customer(customer['id'], {key: 'A\x00B'}), key)
+        for key in ('street', 'street2', 'city', 'zip'):
+            with self.subTest(key=key):
+                self.assert_refused(self.patch_customer(customer['id'], {'address': {key: 'A\x00B'}}), f'address.{key}')
+
+    def test_a_tax_number_the_stock_vat_check_refuses_names_its_field(self):
+        if self.env['ir.module.module']._get('base_vat').state != 'installed':
+            self.skipTest('base_vat is not installed')
+        self.sign_in('cu_a_staff')
+        belgium = self.env.ref('base.be').id
+        customer = self.created({'name': 'Belgian', 'is_company': True, 'address': {'country_id': belgium}})
+        self.assert_refused(self.patch_customer(customer['id'], {'tax_number': 'BE0000000000'}), 'tax_number')
+        accepted = self.patch_customer(customer['id'], {'tax_number': 'BE0477472701'})
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+
+    def test_the_migration_never_renames_onto_a_taken_reference(self):
+        module = load_migration()
+        make = self.env['res.partner'].create
+        first = make({'name': 'First', 'liwan_party': True})
+        second = make({'name': 'Second', 'liwan_party': True})
+        taken = make({'name': 'Taken', 'liwan_party': True, 'company_id': self.branch_a.id})
+        self.env.cr.execute('DROP INDEX IF EXISTS res_partner_liwan_party_ref_unique')
+        self.env.cr.execute('UPDATE res_partner SET ref = %s WHERE id IN %s', ('X', (first.id, second.id)))
+        self.env.cr.execute('UPDATE res_partner SET ref = %s WHERE id = %s', (f'X-{second.id}', taken.id))
+        self.assertEqual(module.dedupe_party_refs(self.env.cr), [second.id])
+        self.env.invalidate_all()
+        self.assertEqual((first.ref, second.ref, taken.ref), ('X', f'X-{second.id}-2', f'X-{second.id}'))

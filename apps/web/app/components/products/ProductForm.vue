@@ -6,10 +6,11 @@ import { productInventoryRefusalKey, productManagedReason, productPolicyRefusalK
 import { useProductInventoryOffered } from '@/composables/products/productInventory'
 import { INVOICE_POLICIES, invoicePolicyOffered } from '@/composables/products/productInvoicePolicy'
 import { useNewProductManagedElsewhere, useProductManagedElsewhere } from '@/composables/products/productManagement'
-import { productCreateBody, productPatchBody, type ProductAbilities, type ProductDraft, type ProductImageChange } from '@/composables/products/productPayload'
+import { productCreateBody, productPatchBody, type ProductAbilities, type ProductDraft } from '@/composables/products/productPayload'
+import type { ImageChange } from '@/composables/imageUpload'
 import { useCreateProduct, useUpdateProduct } from '@/composables/products/useProducts'
 import { useProductTaxChoices } from '@/composables/products/useProductTaxChoices'
-import ProductImageField from './ProductImageField.vue'
+import ImageUploadField from '@/components/shared/form/ImageUploadField.vue'
 import ProductTaxField from './ProductTaxField.vue'
 
 // The create and edit form of a product. What a user may change follows two separate rights: the definition
@@ -35,7 +36,7 @@ const price = ref<number | null>(null)
 const priceInput = ref('')
 const priceError = ref<string>()
 const taxId = ref<number | null>(null)
-const image = ref<ProductImageChange>({ kind: 'keep' })
+const image = ref<ImageChange>({ kind: 'keep' })
 const trackInventory = ref(false)
 // The switch exists for goods while the tenant has inventory; a service is never tracked.
 const inventoryOffered = useProductInventoryOffered(() => props.product)
@@ -222,7 +223,7 @@ const typeItems = computed(() => [
       <UFormField v-if="policyOffered" name="product-invoice-policy" :label="t('products.form.invoicePolicy')" :help="t('products.form.invoicePolicyHint')" :error="errorAt('invoice_policy')">
         <USelect v-model="invoicePolicy" :items="policyItems" class="w-full" :disabled="definitionOff" :aria-label="t('products.form.invoicePolicy')" data-testid="product-invoice-policy" />
       </UFormField>
-      <ProductImageField v-model="image" :stored="props.product?.has_image ?? false" :disabled="definitionOff" :error="errorAt('image')" />
+      <ImageUploadField v-model="image" keys="products.form.image" :stored="props.product?.has_image ?? false" :disabled="definitionOff" :error="errorAt('image')" />
     </SharedFormSection>
     <SharedFormActions>
       <UButton type="button" color="neutral" variant="outline" :to="props.backTo" :label="t('app.cancel')" />

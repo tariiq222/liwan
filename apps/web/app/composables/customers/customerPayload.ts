@@ -1,8 +1,5 @@
 import type { Customer, CustomerCreate, CustomerPatch, CustomFieldValues } from '@liwan/contracts'
-import type { ProductImageChange as LogoChange } from '@/composables/products/productPayload'
-
-/** What the user did with the logo file: nothing, took a new one, or removed the stored one (the product image's three states). */
-export type CustomerLogoChange = LogoChange
+import type { ImageChange } from '@/composables/imageUpload'
 
 /** The identity inputs of a commercial party; a country is its id, null for none. */
 export interface CustomerIdentityDraft {
@@ -15,7 +12,7 @@ export interface CustomerIdentityDraft {
   city: string
   zip: string
   countryId: number | null
-  logo: CustomerLogoChange
+  logo: ImageChange
 }
 
 export const emptyIdentityDraft = (): CustomerIdentityDraft => ({

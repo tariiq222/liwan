@@ -67,7 +67,20 @@ no application.
   checks the capability in the working and the root company. The one `sudo()` of the addon counts and clears values
   that the company fence hides from the root manager (`_liwan_every_party`).
 - `GET /api/v1/customers/settings/countries` lists the countries (`{id, code, name}`, by name in the session's
-  language, no paging) the phone country can be set to; it needs `customers.settings.manage` in the working company.
+  language, no paging) for the phone country setting and the country of a customer's address; it needs
+  `customers.manage` or `customers.settings.manage` in the working company.
+- A commercial party (no parent) carries its company identity on stock columns plus one field of this addon:
+  `external_ref` (`ref`), `legal_name` (`liwan_legal_name`), `tax_number` (`vat`), `commercial_registration`
+  (`company_registry`), `address` (`street`, `street2`, `city`, `zip`, `country_id`) and a logo (`image_1920`, JPEG
+  or PNG up to 5 MB, parsed by `liwan_api/serializers/image.py`; the wire says only `has_logo`). Texts are trimmed and
+  an empty one clears; a contact refuses them, and a party given a parent must clear its reference, legal name and
+  logo in the same write. A tax number refused by the stock VAT check (base_vat, when installed) is `422 invalid` on
+  `tax_number`. The service writes them under its marker; liwan_finance may write the tax, registry and address
+  fields under its own.
+- A non-empty `external_ref` is unique among parties, archived included, of the same company or when either party is
+  shared (`422 invalid` on `external_ref`). The service checks what the caller sees before writing, a constraint on
+  `res.partner` checks every branch, and the unique index `res_partner_liwan_party_ref_unique` covers the same
+  company and two shared parties under concurrent writes.
 - The list and the export also filter on `is_company=true|false` (anything else is `422 invalid`), so a form can search
   company customers to pick a parent.
 - `customers.enabled` is a derived key, not an entitlement: `liwan.entitlement.service` of this addon adds it to
