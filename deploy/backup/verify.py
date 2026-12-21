@@ -34,25 +34,28 @@ from deploy.backup.artifact import (
     OBJECTS_DIRECTORY,
     sha256_file,
 )
-from deploy.backup.dump import validate_db_name, validate_existing_file
+from deploy.backup.dump import COPY_FIELD_CHARACTERS, validate_db_name, validate_existing_file
 from deploy.backup.errors import BackupError, require
 from deploy.backup.tenant_storage import STORAGE_CODE, TenantStorage, drill_shell, verify_odoo_bucket
-from deploy.backup.manifest import CONSISTENCY_SNAPSHOT, is_real_sha256, is_valid_contents_totals
+from deploy.backup.manifest import CONSISTENCY_SNAPSHOT, is_non_negative_int, is_real_sha256, is_valid_contents_totals
 from deploy.release.tenant_postgres import (
     ODOO_RUNTIME_ROLE, identifier, tenant_bootstrap_sql, tenant_create_database_sql, tenant_isolation_sql,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Iterator
 
 VERIFICATION_NAME = 'restore-verification.json'
 RESTORE_TOOLS = ('pg_restore', 'psql')
 SQL_INSTALLED_NAMES = "SELECT name FROM ir_module_module WHERE name LIKE 'liwan\\_%' AND state = 'installed' ORDER BY name"
 SQL_STUCK = "SELECT count(*) FROM ir_module_module WHERE state IN ('to upgrade', 'to install', 'to remove')"
 SQL_ATTACHMENTS = 'SELECT DISTINCT store_fname FROM ir_attachment WHERE store_fname IS NOT NULL ORDER BY 1'
-SQL_ATTACHMENT_ROWS = (
-    "SELECT coalesce(json_agg(json_build_array(id, store_fname, checksum, coalesce(file_size, 0)) ORDER BY id), '[]'::json) "
-    'FROM ir_attachment WHERE store_fname IS NOT NULL'
+# Limit both rows and field sizes before psql captures a page. One extra character distinguishes an invalid value.
+ATTACHMENT_PAGE_SIZE = 1024
+SQL_ATTACHMENT_PAGE = (
+    "SELECT coalesce(json_agg(json_build_array(id, left(store_fname, {name_limit}), left(checksum, 41), file_size) "
+    "ORDER BY id), '[]'::json) FROM (SELECT id, store_fname, checksum, file_size FROM ir_attachment "
+    "{where}ORDER BY id LIMIT {limit}) AS page"
 )
 # The role a restore connects as runs what the tenant planted in its own tables (functions, triggers, index expressions), so
 # it may hold no power over the server, itself or through a role it can become (deploy/OPERATIONS.md, "Database roles").
@@ -217,22 +220,21 @@ def validate_target_db(name: str) -> str:
 
 def read_back(
     query: Callable[[str], str],
-    missing_attachments: Callable[[list[str]], list[str]],
+    check_attachments: Callable[[], tuple[int, list[str]]],
     integrity: dict[str, object],
 ) -> dict[str, object]:
     """What a restored database must show, read back through ``query`` (SQL in, the client's stdout out).
 
     Every release module installed, no module stuck mid-transition, every referenced attachment present
-    (``missing_attachments`` names the ones that are not, in whatever way its caller can see the files), and the
-    integrity comparison of the artifact clean. The scratch restore and the restore under the original name read
+    as reported by the attachment check, and the integrity comparison of the artifact clean.
+    The scratch restore and the restore under the original name read
     back through this one function, so the two cannot disagree on what verified means.
     """
     installed_names = [line for line in query(SQL_INSTALLED_NAMES).splitlines() if line]
     expected = expected_modules()
     missing_modules = sorted(set(expected) - set(installed_names))
     stuck = int(query(SQL_STUCK).strip() or 0)
-    referenced = [line for line in query(SQL_ATTACHMENTS).splitlines() if line]
-    missing = missing_attachments(referenced)
+    referenced, missing = check_attachments()
     return {
         'verified': (
             bool(expected) and not missing_modules and stuck == 0 and not missing
@@ -247,21 +249,58 @@ def read_back(
             'liwan_modules_expected': len(expected),
             'missing_modules': missing_modules,
             'modules_stuck_mid_transition': stuck,
-            'attachment_files_referenced': len(referenced),
+            'attachment_files_referenced': referenced,
             'missing_attachment_files': missing,
         },
     }
 
 
-def require_attachment_bytes(artifact: Path, index: dict[str, str], rows: list, target: bucket.TenantBucket) -> None:
-    """Match the restored DB's full reference set and byte checks against the authenticated tree."""
+def attachment_rows(query: Callable[[str], str], count: object) -> Iterator[tuple[str, bucket.ObjectReference]]:
+    """Read stored references in bounded ID order and prove the authenticated count of all attachment rows."""
+    require(is_non_negative_int(count), 'the snapshot manifest does not pin the attachment count')
+    after = None
+    remaining = count
+    while True:
+        expected = min(ATTACHMENT_PAGE_SIZE, remaining)
+        where = '' if after is None else f'WHERE id > {after} '
+        sql = SQL_ATTACHMENT_PAGE.format(name_limit=COPY_FIELD_CHARACTERS + 1, where=where, limit=expected or 1)
+        try:
+            rows = json.loads(query(sql))
+        except (ValueError, RecursionError) as error:
+            raise BackupError('restored attachment rows are malformed') from error
+        require(isinstance(rows, list) and len(rows) == expected,
+                'restored attachment count differs from the snapshot manifest')
+        if not expected:
+            return
+        for row in rows:
+            require(isinstance(row, list) and len(row) == 4, 'restored attachment row is malformed')
+            row_id, name, checksum, size = row
+            require(type(row_id) is int and (after is None or row_id > after),
+                    'restored attachment IDs are out of order')
+            after = row_id
+            if name is not None:
+                require(isinstance(name, str) and 0 < len(name) <= COPY_FIELD_CHARACTERS,
+                        'restored attachment name is malformed')
+                yield name, bucket.ObjectReference(checksum, size)
+        remaining -= expected
+
+
+def attachment_references(
+    index: dict[str, str], rows: Iterable[tuple[str, bucket.ObjectReference]], reference_key: Callable[[str], str],
+) -> dict[str, bucket.ObjectReference]:
+    """Deduplicate rows only for known object keys, so the retained map cannot exceed the authenticated index."""
     references = {}
-    for _, name, checksum, size in rows:
-        key = target.reference_key(name)
-        reference = bucket.ObjectReference(checksum, size)
+    for name, reference in rows:
+        key = reference_key(name)
+        require(key in index, 'restored database and artifact name different attachment objects')
         require(references.setdefault(key, reference) == reference,
                 'restored database has conflicting attachment references')
     require(index.keys() == references.keys(), 'restored database and artifact name different attachment objects')
+    return references
+
+
+def require_attachment_bytes(artifact: Path, references: dict[str, bucket.ObjectReference]) -> None:
+    """Check the extracted object's size and SHA-1 against the restored database once per distinct object."""
     for key, reference in references.items():
         path = artifact / OBJECTS_DIRECTORY / key
         require(path.stat().st_size == reference.size and bucket.sha1_file(path) == reference.sha1,
@@ -372,11 +411,12 @@ def restore_verified(
     def query(sql: str) -> str:
         return run([str(psql), *conn, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1', '-c', sql])
 
-    def missing_attachments(referenced: list[str]) -> list[str]:
+    def check_attachments() -> tuple[int, list[str]]:
         if mixed_target is not None:
-            return []  # Verified against the rows, original checksum and destination below.
+            return len(index), []  # The complete distinct reference set was checked against this index below.
+        referenced = [line for line in query(SQL_ATTACHMENTS).splitlines() if line]
         if verified_bucket_keys is not None:
-            return [name for name in referenced if target_bucket.reference_key(name) not in verified_bucket_keys]
+            return len(referenced), [name for name in referenced if target_bucket.reference_key(name) not in verified_bucket_keys]
         assert destination is not None
         missing = []
         for name in referenced:
@@ -384,7 +424,7 @@ def restore_verified(
                 missing.append(name)
             elif not (destination / bucket.filestore_reference_key(name)).is_file():
                 missing.append(name)
-        return missing
+        return len(referenced), missing
 
     run(admin, input=create)
     try:
@@ -398,10 +438,9 @@ def restore_verified(
         run([str(pg_restore), *conn, '--no-owner', '--no-acl', '-n', 'public', '--exit-on-error',
              '--single-transaction', '-d', db, str(dump)])
         if mixed_target is not None:
-            try:
-                require_attachment_bytes(backup_path, index, json.loads(query(SQL_ATTACHMENT_ROWS)), mixed_target)
-            except (ValueError, TypeError, KeyError) as error:
-                raise BackupError('restored attachment rows are malformed') from error
+            rows = attachment_rows(query, source_manifest.get('attachment_count'))
+            references = attachment_references(index, rows, mixed_target.reference_key)
+            require_attachment_bytes(backup_path, references)
             assert destination is not None
             destination.mkdir(mode=0o700, parents=True)
             created_filestore = True
@@ -419,7 +458,7 @@ def restore_verified(
             shutil.copytree(objects, destination)
             created_filestore = True
 
-        readback = read_back(query, missing_attachments, integrity)
+        readback = read_back(query, check_attachments, integrity)
         if readback['verified'] and mixed_target is not None:
             attempted_objects = True
             remote_count = bucket.populate(backup_path, mixed_target, str(source_manifest['contents_sha256']),

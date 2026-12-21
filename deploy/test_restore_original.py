@@ -137,11 +137,15 @@ class Stack:
             return MODULES
         if sql == verify.SQL_STUCK:
             return self.stuck_answer
-        if sql == verify.SQL_ATTACHMENTS:
-            return self.attachments
-        assert sql == tenant_restore.SQL_ATTACHMENT_ROWS
-        names = [name for name in self.attachments.split() if '://' not in name]
-        return json.dumps([[index, name, 'd' * 40, 7] for index, name in enumerate(names, 1)]) + '\n'
+        page = re.search(r'(?:WHERE id > (-?\d+) )?ORDER BY id LIMIT (\d+)', sql)
+        assert page is not None, sql
+        after, size = page.groups()
+        names = self.attachments.splitlines()
+        rows = [[index, name, 'd' * 40, 7] for index, name in enumerate(names, 1)]
+        if len(rows) == 1:
+            rows.insert(0, [1, None, None, None])
+            rows[1][0] = 2
+        return json.dumps([row for row in rows if after is None or row[0] > int(after)][:int(size)]) + '\n'
 
 
 class RestoreCase(test_backup.PipelineCase):

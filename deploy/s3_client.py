@@ -24,7 +24,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import parse_qsl, quote, urlsplit
 from xml.etree import ElementTree as ET
 
@@ -96,6 +96,10 @@ class ObjectNotFound(StorageError):
     """The provider returned HTTP 404 when reading an object."""
 
 
+class DownloadSink(Protocol):
+    def write(self, data: bytes, /) -> int: ...
+
+
 @dataclass(frozen=True)
 class HttpRequest:
     """One signed HTTP request handed to a transport, which may be a test double."""
@@ -104,7 +108,7 @@ class HttpRequest:
     url: str
     headers: dict[str, str]
     body: bytes
-    download: BinaryIO | None = None
+    download: DownloadSink | None = None
     expected_size: int | None = None
 
 
@@ -345,7 +349,7 @@ class FilesystemStore:
         return path
 
 
-def _copy_exact(source: BinaryIO, target: BinaryIO, expected_size: int) -> None:
+def _copy_exact(source: BinaryIO, target: DownloadSink, expected_size: int) -> None:
     remaining = expected_size
     while remaining > 0:
         data = source.read(min(DOWNLOAD_BLOCK_BYTES, remaining))
@@ -505,13 +509,14 @@ class S3Store:
         return ET.tostring(parts)
 
     def get_file(self, key: str, target: Path, *, expected_size: int) -> None:
-        def download(handle: BinaryIO) -> None:
-            status, _headers, _body = self._send(
-                'GET', relative_key_parts(key), download=handle, expected_size=expected_size,
-            )
-            self._require_success(status, key, 'download')
+        _write_download(target, lambda handle: self.stream_file(key, handle, expected_size=expected_size), expected_size)
 
-        _write_download(target, download, expected_size)
+    def stream_file(self, key: str, target: DownloadSink, *, expected_size: int) -> None:
+        """Read an object into a writer with the production transport's exact byte limit."""
+        status, _headers, _body = self._send(
+            'GET', relative_key_parts(key), download=target, expected_size=expected_size,
+        )
+        self._require_success(status, key, 'download')
 
     def get(self, key: str) -> bytes:
         status, _headers, body = self._send('GET', relative_key_parts(key))
@@ -566,7 +571,7 @@ class S3Store:
         body: bytes = b'',
         extra_headers: Mapping[str, str] | None = None,
         query: str = '',
-        download: BinaryIO | None = None,
+        download: DownloadSink | None = None,
         expected_size: int | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         url = self._url(key_parts, query)

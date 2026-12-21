@@ -5,6 +5,8 @@ import json
 import logging
 import sys
 
+ATTACHMENT_BATCH_SIZE = 1024
+
 
 def rebind(env, settings):
     from odoo.tools import config
@@ -27,22 +29,29 @@ def rebind(env, settings):
     })
     attachment = env['ir.attachment'].with_context(active_test=False)
     prefix = settings['code'] + '://'
-    attachments = attachment.search([('store_fname', '=like', prefix + '%')], order='id')
+    after = 0
     seen = set()
-    for record in attachments:
-        if not record.store_fname.startswith(prefix):
-            raise ValueError('scratch_attachment_storage_mismatch')
-        if record.store_fname in seen:
-            continue
-        size = 0
-        checksum = hashlib.sha1()  # Odoo's stored attachment checksum.
-        with record.open('rb') as stream:
-            while block := stream.read(1024 * 1024):
-                size += len(block)
-                checksum.update(block)
-        if size != record.file_size or checksum.hexdigest() != record.checksum:
-            raise ValueError('scratch_attachment_bytes_mismatch')
-        seen.add(record.store_fname)
+    while records := attachment.search(
+            [('id', '>', after), ('store_fname', '=like', prefix + '%')], order='id', limit=ATTACHMENT_BATCH_SIZE):
+        for record in records:
+            name = record.store_fname
+            if not name.startswith(prefix):
+                raise ValueError('scratch_attachment_storage_mismatch')
+            if name in seen:
+                continue
+            if len(seen) >= settings['expected']:
+                raise ValueError('scratch_attachment_set_mismatch')
+            size = 0
+            checksum = hashlib.sha1()  # Odoo's stored attachment checksum.
+            with record.open('rb') as stream:
+                while block := stream.read(1024 * 1024):
+                    size += len(block)
+                    checksum.update(block)
+            if size != record.file_size or checksum.hexdigest() != record.checksum:
+                raise ValueError('scratch_attachment_bytes_mismatch')
+            seen.add(name)
+        after = records[-1].id
+        env.invalidate_all()
     if len(seen) != settings['expected']:
         raise ValueError('scratch_attachment_set_mismatch')
     env.cr.commit()

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tarfile
 from pathlib import Path
 from unittest.mock import patch
@@ -51,6 +52,9 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.write_config()
         self.code = 'tenant_files'
         self.external_attachment = True
+        self.duplicate_attachment = False
+        self.attachment_pages = []
+        self.change_read_back = lambda rows: rows
         self.shell = self.root / 'odoo-drill'
         self.shell.touch(mode=0o700)
         self.shell_attestation = 'LIWAN_DRILL_BUCKET_VERIFIED 1\n'
@@ -90,7 +94,10 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
             local = test_backup.attachment_rows(self.filestore())
             if not self.external_attachment:
                 return local
-            return [*local, (47, 'External invoice', f'{self.code}://{EXTERNAL}', len(PAYLOAD), hashlib.sha1(PAYLOAD).hexdigest())]
+            external = (47, 'External invoice', f'{self.code}://{EXTERNAL}', len(PAYLOAD), hashlib.sha1(PAYLOAD).hexdigest())
+            if self.duplicate_attachment:
+                return [*local, external, (48, *external[1:])]
+            return [*local, external]
         return self.postgres(attachments=rows)(argv, **kwargs)
 
     def storage_options(self):
@@ -176,12 +183,24 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         if sql == verify.SQL_STUCK:
             return test_backup.Completed(stdout='0\n')
         if 'checksum' in sql:
-            return test_backup.Completed(stdout=json.dumps([
-                [1, LOCAL, hashlib.sha1(LOCAL_PAYLOAD).hexdigest(), len(LOCAL_PAYLOAD)],
-                *([[47, f'tenant_files://{EXTERNAL}', hashlib.sha1(PAYLOAD).hexdigest(), len(PAYLOAD)]]
-                  if self.external_attachment else []),
-            ]))
+            return test_backup.Completed(stdout=self.attachment_answer(sql))
         return test_backup.Completed()
+
+    def attachment_answer(self, sql):
+        rows = [[1, None, hashlib.sha1(b'abc').hexdigest(), 3],
+                [2, LOCAL, hashlib.sha1(LOCAL_PAYLOAD).hexdigest(), len(LOCAL_PAYLOAD)]]
+        if self.external_attachment:
+            external = [47, f'tenant_files://{EXTERNAL}', hashlib.sha1(PAYLOAD).hexdigest(), len(PAYLOAD)]
+            rows.append(external)
+            if self.duplicate_attachment:
+                rows.append([48, *external[1:]])
+        rows = self.change_read_back(rows)
+        page = re.search(r'(?:WHERE id > (-?\d+) )?ORDER BY id LIMIT (\d+)', sql)
+        self.assertIsNotNone(page, sql)
+        after, size = page.groups()
+        after, size = None if after is None else int(after), int(size)
+        self.attachment_pages.append((after, size))
+        return json.dumps([row for row in rows if after is None or row[0] > after][:size])
 
     def drill_cli(self):
         self.restore_sql = []
@@ -202,6 +221,30 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.assertEqual((code, err), (0, ''))
         self.assertTrue(json.loads(out)['restore_verified'])
         self.assertEqual(self.drill_objects.objects, {EXTERNAL: PAYLOAD})
+
+    def test_drill_verifies_duplicates_across_bounded_pages(self):
+        self.duplicate_attachment = True
+        self.assertEqual(self.capture_cli()[0], 0)
+        with patch.object(verify, 'ATTACHMENT_PAGE_SIZE', 1):
+            code, out, err = self.drill_cli()
+        self.assertEqual((code, err), (0, ''))
+        self.assertTrue(json.loads(out)['restore_verified'])
+        self.assertEqual(self.attachment_pages, [(None, 1), (1, 1), (2, 1), (47, 1), (48, 1)])
+        self.assertEqual(self.drill_objects.objects, {EXTERNAL: PAYLOAD})
+
+    def test_drill_refuses_short_and_excess_rows_before_writing_objects(self):
+        self.assertEqual(self.capture_cli()[0], 0)
+        changes = {'missing inline row': lambda rows: rows[1:],
+                   'extra inline row': lambda rows: [*rows, [99, None, None, None]]}
+        for change_name, change in changes.items():
+            with self.subTest(change=change_name):
+                self.change_read_back = change
+                with patch.object(verify, 'ATTACHMENT_PAGE_SIZE', 1):
+                    code, out, err = self.drill_cli()
+                self.assertEqual(code, cli.EXIT_REFUSED, (out, err))
+                self.assertIn('attachment count', err)
+                self.assertTrue(any('DROP DATABASE' in sql for sql in self.restore_sql))
+                self.assertEqual(self.drill_objects.objects, {})
 
     def test_drill_fails_closed_without_odoo_attestation_and_does_not_forward_shell_output(self):
         self.assertEqual(self.capture_cli()[0], 0)
@@ -310,11 +353,7 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
                     ('code', 'protocol', 'directory_path', 'options', 'eval_options_from_env'),
                     [('tenant_files', 's3', self.live_bucket, json.dumps(self.storage_options()), 'f')])
             if stage == 'verify-query' and 'checksum' in arguments[-1]:
-                return json.dumps([
-                    [1, LOCAL, hashlib.sha1(LOCAL_PAYLOAD).hexdigest(), len(LOCAL_PAYLOAD)],
-                    *([[47, f'tenant_files://{EXTERNAL}', hashlib.sha1(PAYLOAD).hexdigest(), len(PAYLOAD)]]
-                  if self.external_attachment else []),
-                ])
+                return self.attachment_answer(arguments[-1])
             return answer(stage, arguments, kwargs)
         stack.answer = fake_stack
         command = [
@@ -336,13 +375,17 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
             return self.run_command(command, runner=stack)
 
     def test_restore_original_mixed_capture_reads_back_objects_and_enables_database(self):
+        self.duplicate_attachment = True
         command, stack = self.original_setup()
-        code, out, err = self.restore_original_cli(command, stack)
+        with patch.object(verify, 'ATTACHMENT_PAGE_SIZE', 1):
+            code, out, err = self.restore_original_cli(command, stack)
         self.assertEqual((code, err), (0, ''))
         record = json.loads(out)
         self.assertTrue(record['restore_verified'])
         self.assertTrue(record['bucket_binding_verified'])
         self.assertEqual(record['bucket_objects_verified'], 1)
+        self.assertEqual(record['checks']['attachment_files_referenced'], 2)
+        self.assertEqual(self.attachment_pages, [(None, 1), (1, 1), (2, 1), (47, 1), (48, 1)])
         self.assertEqual(self.original_objects.objects, {EXTERNAL: PAYLOAD})
         with tarfile.open(fileobj=io.BytesIO(stack.unpacked)) as unpacked:
             self.assertEqual(unpacked.getnames(), [LOCAL])
@@ -350,6 +393,19 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.assertEqual(self.source_objects.objects, {EXTERNAL: PAYLOAD})
         self.assertTrue(stack.classification.exists())
         self.assertNotIn('fixture-secret-key', out)
+
+    def test_restore_original_rolls_back_when_attachment_rows_are_missing(self):
+        command, stack = self.original_setup()
+        self.change_read_back = lambda rows: rows[1:]
+
+        code, out, err = self.restore_original_cli(command, stack)
+
+        self.assertEqual(code, cli.EXIT_NOT_VERIFIED, (out, err))
+        self.assertIn('attachment count', json.loads(out)['failure']['reason'])
+        self.assertFalse(stack.database_exists)
+        self.assertFalse(stack.files_exist)
+        self.assertFalse(stack.classification.exists())
+        self.assertEqual(self.original_objects.objects, {})
 
     def test_restore_original_refuses_a_nonempty_attachment_bucket_before_database_create(self):
         command, stack = self.original_setup()

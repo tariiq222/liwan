@@ -29,6 +29,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -48,7 +49,9 @@ from deploy.backup.tenant_storage import (
     STORAGE_CODE, TenantStorage, require_storage_record, storage_rows_from_dump,
 )
 from deploy.backup.verify import (
-    SQL_ATTACHMENT_ROWS,
+    ATTACHMENT_PAGE_SIZE,
+    attachment_references,
+    attachment_rows,
     check_backup_integrity,
     load_manifest_integrity,
     read_back,
@@ -242,8 +245,8 @@ print(json.dumps([os.stat('/var/lib/odoo').st_dev,usage.total,usage.free]))
 def check_files_script(database: str) -> str:
     """The script the ``odoo`` container runs to check every attachment file of ``database`` against its row.
 
-    Every referenced file gets SHA1, size and containment checks. The rows (``[id, store_fname, checksum, size]``)
-    arrive on stdin as JSON: one argv string is capped at 128 KiB and the list grows with the tenant. A row that
+    Every referenced file gets SHA1, size and containment checks. Rows carry an ID, name, checksum and size.
+    They arrive on stdin as JSON because one argv string is capped at 128 KiB. A row that
     names a path of another shape, such as a bucket object (``<storage code>://<key>``), is a refusal, never a skip.
     A dot on stderr for every 64 MiB or 1000 files read tells the caller the check still moves.
     """
@@ -820,10 +823,7 @@ class _OriginalRestore:
             stack.db_script('restore-ai', restore_ai_script(DB_SERVICE), database, stdin=dump)
         self.unpack_files(fetched, work, index)
         try:
-            rows = json.loads(self.query(SQL_ATTACHMENT_ROWS)) if target is not None else None
-            if target is not None:
-                require_attachment_bytes(artifact_dir, index, rows, target)
-            checks = read_back(self.query, lambda names: self.missing_attachments(names, rows), integrity)
+            checks = read_back(self.query, lambda: self.check_attachments(fetched, index, target), integrity)
             if checks['verified'] and target is not None:
                 self.require_still_not_served()
                 target.remote.require_empty()
@@ -859,15 +859,34 @@ class _OriginalRestore:
     def query(self, sql: str) -> str:
         return self.stack.psql('verify-query', ODOO_RUNTIME_ROLE, self.database, sql)
 
-    def missing_attachments(self, referenced: list[str], verified_rows: list | None) -> list[str]:
-        """Check runtime filestore bytes and surface any references without a trusted bucket."""
-        buckets = [name for name in referenced if BUCKET_REFERENCE_SEPARATOR in name]
-        self.bucket_references = len(buckets)
-        attachments = json.loads(self.query(SQL_ATTACHMENT_ROWS)) if verified_rows is None else verified_rows
-        rows = [row for row in attachments if BUCKET_REFERENCE_SEPARATOR not in row[1]]
-        if rows:
-            self.stack.odoo_script('check-files', check_files_script(self.database), input=json.dumps(rows, separators=(',', ':')))
-        return buckets if verified_rows is None else []
+    def check_attachments(
+        self, fetched: FetchedArtifact, index: dict[str, str], target: bucket.TenantBucket | None,
+    ) -> tuple[int, list[str]]:
+        """Check the pinned inventory and the local runtime bytes in bounded batches."""
+        rows = attachment_rows(self.query, fetched.manifest.attachment_count)
+        missing = []
+
+        def local_rows():
+            for name, reference in rows:
+                if BUCKET_REFERENCE_SEPARATOR in name:
+                    if not missing:
+                        missing.append(name)  # One unexpected reference suffices to fail the restore.
+                else:
+                    yield name, reference
+
+        if target is not None:
+            references = attachment_references(index, rows, target.reference_key)
+            require_attachment_bytes(fetched.artifact_dir, references)
+            self.bucket_references = sum(bucket.is_external_key(key) for key in references)
+        else:
+            references = attachment_references(index, local_rows(), bucket.filestore_reference_key)
+            self.bucket_references = len(missing)
+
+        local = ((key, ref.sha1, ref.size) for key, ref in references.items() if not bucket.is_external_key(key))
+        numbered = ((number, *row) for number, row in enumerate(local, 1))
+        while batch := list(islice(numbered, ATTACHMENT_PAGE_SIZE)):
+            self.stack.odoo_script('check-files', check_files_script(self.database), input=json.dumps(batch, separators=(',', ':')))
+        return len(references) + len(missing), missing
 
     def write_classification(self) -> None:
         """The last write of the restore: the file that lets Odoo start the tenant."""

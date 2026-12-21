@@ -31,7 +31,6 @@ import os
 import re
 import shutil
 import stat
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Protocol
@@ -104,7 +103,7 @@ class BucketSource(Protocol):
     """The object operations a capture and a restore need, and nothing else.
 
     A capture uses :meth:`reference_key` and :meth:`get_files`; a restore uses
-    :meth:`put_file` and :meth:`get_file`.
+    :meth:`put_file` and :meth:`readback_sha256`.
     """
 
     def reference_key(self, store_fname: str) -> str:
@@ -113,7 +112,8 @@ class BucketSource(Protocol):
     def get_files(self, sizes: Mapping[str, int], root: Path) -> set[str]:
         """Copy referenced objects to ``root/<key>``; return the keys refused for a size mismatch."""
 
-    def get_file(self, key: str, target: Path) -> None: ...
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        """Hash the stored bytes, with the private artifact's file size as the read limit."""
 
     def put_file(self, key: str, source: Path) -> None: ...
 
@@ -169,8 +169,14 @@ class DirectoryBucket:
                 _copy_at_most(incoming, outgoing, size + 1)
         return set()
 
-    def get_file(self, key: str, target: Path) -> None:
-        shutil.copyfile(self._path(key), target)
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        descriptor = _open_object(self._root, object_key_parts(key))
+        if descriptor is None:
+            raise s3_client.ObjectNotFound('the stored file is absent')
+        digest = _ReadbackDigest(expected_size)
+        with os.fdopen(descriptor, 'rb') as incoming:
+            _copy_at_most(incoming, digest, expected_size + 1)
+        return digest.hexdigest()
 
     def put_file(self, key: str, source: Path) -> None:
         """Write a new object without following a symlink at the target or at any parent."""
@@ -180,9 +186,6 @@ class DirectoryBucket:
             _write_new_object(parts[-1], parent, source, key)
         finally:
             os.close(parent)
-
-    def _path(self, key: str) -> Path:
-        return self._root.joinpath(*object_key_parts(key))
 
 
 class S3BucketSource:
@@ -225,10 +228,13 @@ class S3BucketSource:
                 continue
         return altered
 
-    def get_file(self, key: str, target: Path) -> None:
+    def readback_sha256(self, key: str, expected_size: int) -> str:
         object_key_parts(key)
-        expected_size = self._store.head(key)
-        self._store.get_file(key, target, expected_size=expected_size)
+        if self._store.head(key) != expected_size:
+            raise s3_client.StorageError('stored object size does not match the artifact')
+        digest = _ReadbackDigest(expected_size)
+        self._store.stream_file(key, digest, expected_size=expected_size)
+        return digest.hexdigest()
 
     def require_empty(self) -> None:
         try:
@@ -283,8 +289,8 @@ class TenantBucket:
             )
         return altered
 
-    def get_file(self, key: str, target: Path) -> None:
-        self.remote.get_file(self.remote_key(key), target)
+    def readback_sha256(self, key: str, expected_size: int) -> str:
+        return self.remote.readback_sha256(self.remote_key(key), expected_size)
 
     def put_file(self, key: str, source: Path) -> None:
         self.remote.put_file(self.remote_key(key), source)
@@ -294,7 +300,28 @@ def is_external_key(key: str) -> bool:
     return key.partition('/')[0] == TENANT_EXTERNAL_PREFIX
 
 
-def _copy_at_most(incoming: BinaryIO, outgoing: BinaryIO, limit: int) -> None:
+class _ReadbackDigest:
+    """Hash at most the authenticated file's bytes, refusing a short or oversized read."""
+
+    def __init__(self, expected_size: int) -> None:
+        self._digest = hashlib.sha256()
+        self._remaining = expected_size
+
+    def write(self, data: bytes) -> int:
+        if len(data) > self._remaining:
+            raise s3_client.StorageError('stored object size does not match the artifact')
+        self._digest.update(data)
+        self._remaining -= len(data)
+        watch.moved()
+        return len(data)
+
+    def hexdigest(self) -> str:
+        if self._remaining:
+            raise s3_client.StorageError('stored object size does not match the artifact')
+        return self._digest.hexdigest()
+
+
+def _copy_at_most(incoming: BinaryIO, outgoing: s3_client.DownloadSink, limit: int) -> None:
     while limit > 0 and (block := incoming.read(min(HASH_BLOCK_BYTES, limit))):
         outgoing.write(block)
         limit -= len(block)
@@ -657,16 +684,14 @@ def populate(
     )
     digests = parse_index(index)
     keys = sorted(key for key in digests if not external_only or is_external_key(key))
-    with tempfile.TemporaryDirectory(prefix='bucket-readback-') as scratch:
-        readback = Path(scratch) / 'object'
-        for key in keys:
-            _put(target, key, objects_root.joinpath(*key.split('/')))
-            _get(target, key, readback)
-            require(
-                readback.is_file() and sha256_file(readback) == digests[key],
-                f'the object read back from the bucket is not the one written: {key}',
-            )
-            readback.unlink()
+    for key in keys:
+        source = objects_root.joinpath(*key.split('/'))
+        size = source.stat().st_size
+        _put(target, key, source)
+        require(
+            _readback_sha256(target, key, size) == digests[key],
+            f'the object read back from the bucket is not the one written: {key}',
+        )
     return len(keys)
 
 
@@ -679,9 +704,9 @@ def _get_files(source: BucketSource, sizes: Mapping[str, int], root: Path) -> se
         raise BackupError(f'the referenced objects could not be read: {type(error).__name__}') from None
 
 
-def _get(source: BucketSource, key: str, target: Path) -> None:
+def _readback_sha256(source: BucketSource, key: str, expected_size: int) -> str:
     try:
-        source.get_file(key, target)
+        return source.readback_sha256(key, expected_size)
     except s3_client.StorageError as error:
         raise BackupError(f'the bucket did not return {key}: {error}') from None
 
