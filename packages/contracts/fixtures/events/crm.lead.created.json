@@ -1,0 +1,25 @@
+{
+  "event": {
+    "id": "ad5e6f7a-8b9c-4dae-8f10-4b5c6d7e8f90",
+    "type": "crm.lead.created",
+    "version": 1,
+    "sequence": 103,
+    "occurred_at": "2026-12-21T10:15:00Z",
+    "data": {
+      "lead_id": 552,
+      "source_code": "website",
+      "contact": {
+        "name": "خالد القحطاني",
+        "email": "khaled@nakheel.example.sa",
+        "phone": "+966500000002",
+        "company": "مؤسسة النخيل"
+      }
+    }
+  },
+  "signed": {
+    "secret": "whsec_test_fixture_only_not_a_secret",
+    "t": 1797848101,
+    "body": "{\"id\":\"ad5e6f7a-8b9c-4dae-8f10-4b5c6d7e8f90\",\"type\":\"crm.lead.created\",\"version\":1,\"sequence\":103,\"occurred_at\":\"2026-12-21T10:15:00Z\",\"data\":{\"lead_id\":552,\"source_code\":\"website\",\"contact\":{\"name\":\"خالد القحطاني\",\"email\":\"khaled@nakheel.example.sa\",\"phone\":\"+966500000002\",\"company\":\"مؤسسة النخيل\"}}}",
+    "header": "t=1797848101,v1=c78d8d59a9927208fac0bf3b6534bcb40e1b7483e9dc6aca5afb4c5fe28d5d38"
+  }
+}
