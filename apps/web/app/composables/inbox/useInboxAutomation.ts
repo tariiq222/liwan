@@ -1,14 +1,14 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
+  InboxAutomationChannelListSchema,
   InboxChannelAutomationSchema,
   InboxDepartmentWorkingHoursSchema,
-  InboxRefListSchema,
   InboxRuleListSchema,
   InboxRuleSchema,
   InboxRuleTestResultSchema,
   InboxWorkingHoursSchema,
-  type InboxChannelAutomation,
+  type InboxChannelAutomationWrite,
   type InboxRuleTest,
   type InboxRuleWrite,
   type InboxWorkingHours,
@@ -25,13 +25,13 @@ export const inboxAutomationKeys = {
   rule: (id: number) => ['inbox', 'rules', id] as const,
 }
 
-/** The channels an automation manager may pick (id and name only): the channel list itself needs the channel-admin capability. */
+/** The channels an automation manager may pick (id, name and provider capabilities): the channel list itself needs the channel-admin capability. */
 export function useInboxAutomationChannels() {
   const { $api } = useApi()
   return useQuery({
     queryKey: inboxAutomationKeys.channels,
     retry: false,
-    queryFn: () => $api('/api/v1/inbox/automation/channels', { schema: InboxRefListSchema }),
+    queryFn: () => $api('/api/v1/inbox/automation/channels', { schema: InboxAutomationChannelListSchema }),
   })
 }
 
@@ -89,7 +89,7 @@ export function useSaveInboxChannelAutomation(channelId: MaybeRefOrGetter<number
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: InboxChannelAutomation) => $api(`/api/v1/inbox/channels/${toValue(channelId)}/automation`, { method: 'PATCH', body, schema: InboxChannelAutomationSchema }),
+    mutationFn: (body: InboxChannelAutomationWrite) => $api(`/api/v1/inbox/channels/${toValue(channelId)}/automation`, { method: 'PATCH', body, schema: InboxChannelAutomationSchema }),
     onSuccess: automation => qc.setQueryData(inboxAutomationKeys.automation(toValue(channelId)), automation),
   })
 }

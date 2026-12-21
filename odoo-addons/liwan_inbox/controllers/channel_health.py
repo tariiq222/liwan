@@ -12,7 +12,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_inbox.adapters import errors, whatsapp
+from odoo.addons.liwan_inbox.adapters import errors, twilio_sender, whatsapp
 from odoo.addons.liwan_inbox.controllers.conversation_files import parse_upload
 from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
@@ -96,7 +96,17 @@ def provider_call(call, *args, **kwargs):
 
 def profile_of(channel):
     require_kind(channel, 'whatsapp')
+    if channel._liwan_is_twilio():
+        access = provider_call(channel._liwan_twilio_access)
+        sender = provider_call(channel._liwan_twilio_sender, access, details=True)
+        return twilio_sender.business_profile(sender, whatsapp.BUSINESS_VERTICALS)
     return provider_call(whatsapp.get_business_profile, channel._liwan_credentials())
+
+
+def require_direct_meta(channel):
+    require_kind(channel, 'whatsapp')
+    if channel._liwan_is_twilio():
+        reject(request.env._('This operation is available for numbers delivered directly through Meta.'))
 
 
 class ChannelHealthController(http.Controller):
@@ -131,7 +141,12 @@ class ChannelHealthController(http.Controller):
         channel = get_channel(channel_id, MANAGE_CHANNELS)
         require_kind(channel, 'whatsapp')
         values = parse_profile(payload)
-        provider_call(whatsapp.update_business_profile, channel._liwan_credentials(), values)
+        if channel._liwan_is_twilio():
+            access = provider_call(channel._liwan_twilio_access)
+            sender = provider_call(channel._liwan_twilio_sender, access, details=True)
+            provider_call(twilio_sender.update_business_profile, access, sender, values)
+        else:
+            provider_call(whatsapp.update_business_profile, channel._liwan_credentials(), values)
         return profile_of(channel)
 
     @http.route(
@@ -148,10 +163,10 @@ class ChannelHealthController(http.Controller):
         name, raw, mimetype = parse_upload(payload)
         if mimetype not in PICTURE_MIMETYPES:
             reject('the profile picture must be a JPEG or PNG image', 'data')
-        app_id = channel.connection_id.app_id
+        credentials = channel._liwan_credentials()
+        app_id = channel._liwan_meta_connection().app_id
         if not app_id:
             reject('the connection needs the Meta app id to upload a picture', 'app_id')
-        credentials = channel._liwan_credentials()
         handle = provider_call(whatsapp.upload_resumable, credentials, app_id, name, mimetype, raw)
         provider_call(whatsapp.update_business_profile, credentials, {}, picture_handle=handle)
         return profile_of(channel)
@@ -162,7 +177,7 @@ class ChannelHealthController(http.Controller):
     @requires_capability(MANAGE_CHANNELS)
     def request_display_name(self, channel_id, **payload):
         channel = get_channel(channel_id, MANAGE_CHANNELS)
-        require_kind(channel, 'whatsapp')
+        require_direct_meta(channel)
         check_fields(payload, {'name'}, required=('name',))
         name = parse_text(payload, 'name', 128, minimum=3)
         provider_call(whatsapp.request_display_name, channel._liwan_credentials(), name)
@@ -176,7 +191,7 @@ class ChannelHealthController(http.Controller):
     @requires_capability(MANAGE_CHANNELS)
     def set_pin(self, channel_id, **payload):
         channel = get_channel(channel_id, MANAGE_CHANNELS)
-        require_kind(channel, 'whatsapp')
+        require_direct_meta(channel)
         pin = parse_pin(payload)
         claim_action(channel, 'pin_attempted_at')
         provider_call(whatsapp.set_two_step_pin, channel._liwan_credentials(), pin)
@@ -188,7 +203,7 @@ class ChannelHealthController(http.Controller):
     @requires_capability(MANAGE_CHANNELS)
     def register_number(self, channel_id, **payload):
         channel = get_channel(channel_id, MANAGE_CHANNELS)
-        require_kind(channel, 'whatsapp')
+        require_direct_meta(channel)
         pin = parse_pin(payload)
         claim_action(channel, 'register_attempted_at')
         provider_call(whatsapp.register, channel._liwan_credentials(), pin)
@@ -203,7 +218,7 @@ class ChannelHealthController(http.Controller):
     @requires_capability(MANAGE_CHANNELS)
     def enable_template_insights(self, channel_id, **payload):
         channel = get_channel(channel_id, MANAGE_CHANNELS)
-        require_kind(channel, 'whatsapp')
+        require_direct_meta(channel)
         if payload:
             reject('no fields are accepted')
         provider_call(request.env['liwan.inbox.meta.analytics']._liwan_enable_template_insights, channel)
@@ -217,7 +232,7 @@ class ChannelHealthController(http.Controller):
     @requires_capability(MANAGE_CHANNELS)
     def sync_analytics(self, channel_id, **payload):
         channel = get_channel(channel_id, MANAGE_CHANNELS)
-        require_kind(channel, 'whatsapp')
+        require_direct_meta(channel)
         if payload:
             reject('no fields are accepted')
         if not request.env['liwan.inbox.meta.analytics']._liwan_request(channel):

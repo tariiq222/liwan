@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """/api/v1/inbox automation: working hours, the channels' automatic messages and survey, and the rules."""
 from odoo import http
+from odoo.exceptions import AccessError, ValidationError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
@@ -33,7 +34,10 @@ from odoo.addons.liwan_inbox.serializers.automation import (
     dump_channel_automation,
     dump_rule,
 )
-from odoo.addons.liwan_inbox.serializers.conversation import dump_ref
+from odoo.addons.liwan_inbox.serializers.conversation import (
+    dump_channel_provider,
+    dump_ref,
+)
 
 HOURS = '/api/v1/inbox/working-hours'
 SEQUENCE_STEP = 10
@@ -50,6 +54,18 @@ def find_rule(rule_id):
 def rule_scope():
     """Rules including the switched-off ones: the settings list shows them all."""
     return request.env['liwan.inbox.rule'].with_context(active_test=False)
+
+
+def save_rule_reply(rule, parsed):
+    try:
+        if parsed.set_reply:
+            rule._liwan_set_reply(parsed.reply)
+        elif rule.active and rule.reply_ids and ({'channel_id', 'flow_id'} & parsed.values.keys() or parsed.values.get('active')):
+            rule.reply_ids._liwan_check_twilio_content(rule._liwan_reply_channels(), rule.reply_ids._liwan_message_values())
+    except AccessError:
+        raise
+    except ValidationError as error:
+        reject(str(error), 'reply')
 
 
 # The rules page is read whole (the reorder sends every id), so its cap is the reorder's: InboxRuleReorderSchema max.
@@ -119,7 +135,10 @@ class AutomationController(http.Controller):
         domain = [('owner_company_id', 'in', sorted(companies))]
         Channel = request.env['liwan.inbox.channel']
         return {
-            'items': [dump_ref(channel) for channel in Channel.search(domain, limit=limit, offset=offset)],
+            'items': [
+                {**dump_ref(channel), **dump_channel_provider(channel)}
+                for channel in Channel.search(domain, limit=limit, offset=offset)
+            ],
             'total': Channel.search_count(domain),
         }
 
@@ -162,7 +181,7 @@ class AutomationController(http.Controller):
         Rule = rule_scope()
         last = Rule.search([], order='sequence desc, id desc', limit=1)
         rule = Rule.create({**parsed.values, 'sequence': last.sequence + SEQUENCE_STEP})
-        rule._liwan_set_reply(parsed.reply)
+        save_rule_reply(rule, parsed)
         return request.make_json_response(dump_rule(rule), status=201)
 
     @http.route('/api/v1/inbox/rules/<int:rule_id>', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -180,8 +199,7 @@ class AutomationController(http.Controller):
         rule = find_rule(rule_id)
         parsed = parse_rule(payload, rule)
         rule.write(parsed.values)
-        if parsed.set_reply:
-            rule._liwan_set_reply(parsed.reply)
+        save_rule_reply(rule, parsed)
         return dump_rule(rule)
 
     @http.route('/api/v1/inbox/rules/<int:rule_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)

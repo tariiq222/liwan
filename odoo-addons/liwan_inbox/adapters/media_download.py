@@ -23,8 +23,8 @@ DNS_HOST = re.compile(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0
 
 
 def _trusted(url, allowed_host):
-    parts = urlsplit(url)
     try:
+        parts = urlsplit(url)
         port = parts.port
     except ValueError:
         return False
@@ -36,14 +36,15 @@ def _trusted(url, allowed_host):
     )
 
 
-def _get(url, allowed_host, headers, timeout):
+def _get(url, allowed_host, headers, timeout, redirect_allowed_host):
     """The first non-redirect response from `url`, following at most `MAX_REDIRECTS` trusted hops."""
     for _hop in range(MAX_REDIRECTS + 1):
         if not _trusted(url, allowed_host):
             message = 'media url is not a trusted provider host'
             raise errors.ProviderError(message, retryable=False)
         try:
-            response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False, stream=True)
+            hop_headers = headers(urlsplit(url).hostname) if callable(headers) else headers
+            response = requests.get(url, headers=hop_headers, timeout=timeout, allow_redirects=False, stream=True)
         except requests.RequestException as error:
             # A download is a read: a retry is safe. The message carries the exception name only, never the headers.
             raise errors.ProviderError(f'provider unreachable: {type(error).__name__}', retryable=True) from None
@@ -55,19 +56,21 @@ def _get(url, allowed_host, headers, timeout):
             message = 'media download redirected without a location'
             raise errors.ProviderError(message, retryable=False)
         url = urljoin(url, location)
+        allowed_host = redirect_allowed_host or allowed_host
     message = 'media download redirected too many times'
     raise errors.ProviderError(message, retryable=False)
 
 
-def download(url, allowed_host, headers, timeout, deadline_seconds, max_bytes):
+def download(url, allowed_host, headers, timeout, deadline_seconds, max_bytes, *, redirect_allowed_host=None):
     """Return `(content, Content-Type header)` of `url`.
 
-    `allowed_host(host)` says whether a lowercased host may receive `headers`; `timeout` is per socket operation and
+    `allowed_host(host)` checks the initial lowercased host. `redirect_allowed_host` can restrict subsequent hops,
+    and callable `headers(host)` can choose credentials for each hop. `timeout` is per socket operation.
     `deadline_seconds` bounds the whole download. A refusal or failure is a `ProviderError`: a read, so retryable
     when the provider or the network may recover, not when the URL, redirects or size are wrong.
     """
     deadline = time.monotonic() + deadline_seconds
-    response = _get(url, allowed_host, headers, timeout)
+    response = _get(url, allowed_host, headers, timeout, redirect_allowed_host)
     try:
         if response.status_code >= 400:
             retryable = response.status_code == 429 or response.status_code >= 500

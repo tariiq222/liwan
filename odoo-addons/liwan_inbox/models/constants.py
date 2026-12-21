@@ -16,6 +16,8 @@ AUTHENTICATED_KINDS = ('whatsapp',)
 HOOK_PATHS = {'whatsapp': '/api/v1/inbox/hooks/whatsapp', 'tiktok': '/api/v1/inbox/hooks/tiktok'}
 # The uses of liwan.integration.registry that a channel of each kind holds (provider `meta` and `tiktok`).
 CHANNEL_USES = {'whatsapp': 'inbox.whatsapp', 'tiktok': 'inbox.tiktok'}
+TWILIO_USE = 'inbox.twilio'
+TWILIO_PHONE = re.compile(r'\+[1-9][0-9]{6,14}')
 # A TikTok event this young waits one cron run: the outbox may not have stored its provider message id yet, so
 # its own send would look like a message from another client and be stored twice (D6).
 TIKTOK_ECHO_SETTLE = timedelta(seconds=30)

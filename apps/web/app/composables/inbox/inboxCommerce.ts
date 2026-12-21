@@ -44,7 +44,8 @@ export function commerceProductCount(draft: CommerceDraft): number {
 }
 
 /** The wire content, or null while the draft is empty or breaks a limit. */
-export function buildCommerceContent(draft: CommerceDraft): InboxCommerceContent | null {
+export function buildCommerceContent(draft: CommerceDraft, twilio = false): InboxCommerceContent | null {
+  if (twilio && draft.type === 'catalog_message' && !draft.thumbnailId) return null
   let candidate: unknown
   if (draft.type === 'product') {
     candidate = { type: 'product', body: orNull(draft.body), footer: orNull(draft.footer), product_retailer_id: draft.productId }
@@ -80,9 +81,12 @@ export function commerceToDraft(content: InboxCommerceContent): CommerceDraft {
 }
 
 /** The first reason a draft cannot be sent yet, as a locale key under `inbox.catalog.picker.problems`; null when it can. */
-export function commerceProblem(draft: CommerceDraft): string | null {
+export function commerceProblem(draft: CommerceDraft, twilio = false): string | null {
   if (draft.type === 'product') return draft.productId ? null : 'productRequired'
-  if (draft.type === 'catalog_message') return draft.body.trim() ? null : 'bodyRequired'
+  if (draft.type === 'catalog_message') {
+    if (!draft.body.trim()) return 'bodyRequired'
+    return twilio && !draft.thumbnailId ? 'thumbnailRequired' : null
+  }
   const used = draft.sections.filter(section => section.ids.length)
   if (!used.length) return 'productsRequired'
   if (commerceProductIds(draft).length > COMMERCE_LIMITS.products) return 'tooManyProducts'

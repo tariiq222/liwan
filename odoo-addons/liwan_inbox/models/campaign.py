@@ -14,6 +14,7 @@ from .constants import (
     ROLLING_DAY,
 )
 from .template import APPROVED
+from odoo.addons.liwan_inbox.adapters.twilio_templates import CONTENT_SID
 
 EDITABLE_STATES = ('draft', 'scheduled', 'paused')
 STAT_KEYS = ('pending', 'skipped', 'queued', 'sent', 'delivered', 'read', 'failed')
@@ -185,6 +186,10 @@ class LiwanInboxCampaign(models.Model):
             return self.env._('The template belongs to another channel.')
         if template.status != APPROVED or not template.supported:
             return template.status_reason or self.env._('The template is %(status)s, not approved.', status=template.status)
+        if self.channel_id._liwan_is_twilio() and (
+            not CONTENT_SID.fullmatch(template.provider_template_id or '') or not template._liwan_twilio_text_supported()
+        ):
+            return self.env._('A Twilio campaign needs a supported text template from its Twilio account.')
         if template.category == 'authentication':
             return self.env._('An authentication template cannot be used in a campaign.')
         if template.header_type == 'location':
@@ -205,7 +210,7 @@ class LiwanInboxCampaign(models.Model):
         problem = self._liwan_template_problem() or self._liwan_params_problem()
         if problem:
             raise ValidationError(problem)
-        if not self.channel_id._liwan_can_send():
+        if not self.channel_id._liwan_route().campaigns:
             raise ValidationError(self.env._('The channel is not connected.'))
         if self.scheduled_at and self.scheduled_at < fields.Datetime.now():
             raise ValidationError(self.env._('scheduled_at is in the past.'))

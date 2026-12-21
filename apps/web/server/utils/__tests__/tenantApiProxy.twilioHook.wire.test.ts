@@ -94,32 +94,41 @@ async function fixture(mode: 'shared' | 'dedicated', guarded: boolean) {
 }
 
 describe('hookSignatureHeader', () => {
-  it('owns x-twilio-signature for the Twilio callback paths only, and keeps the exact inbox entries', () => {
+  it('selects the signature by exact route and WhatsApp body type', () => {
     expect(hookSignatureHeader('/api/v1/public/integrations/hooks/twilio/12/message-status?x=1')).toBe('x-twilio-signature')
     expect(hookSignatureHeader('/api/v1/public/integrations/hooks/twilio/12/call-status')).toBe('x-twilio-signature')
     for (const path of ['/api/v1/public/integrations/hooks/twilio/abc/message-status', '/api/v1/public/integrations/hooks/meta/12/message-status',
       '/api/v1/public/integrations/hooks/twilio/12/message-status/extra', '/api/v1/public/payments/hooks/paymob/webhook']) {
       expect(hookSignatureHeader(path)).toBeUndefined()
     }
-    expect(hookSignatureHeader('/api/v1/inbox/hooks/whatsapp')).toBe('x-hub-signature-256')
+    const form = 'application/x-www-form-urlencoded; charset=UTF-8'
+    expect(hookSignatureHeader('/api/v1/inbox/hooks/whatsapp', 'application/json')).toBe('x-hub-signature-256')
+    expect(hookSignatureHeader('/api/v1/inbox/hooks/whatsapp', form)).toBe('x-twilio-signature')
+    expect(hookSignatureHeader('/api/v1/inbox/hooks/tiktok', form)).toBe('tiktok-signature')
+    expect(hookSignatureHeader('/api/v1/inbox/hooks/whatsapp/extra', form)).toBeUndefined()
   })
 })
 
 // Twilio signs the exact URL plus the sorted form fields with the auth token, so the form body, its content type,
 // the query and the signature header must all reach Odoo unchanged, without a session and without other signatures.
-// The shared guard's Odoo hop still accepts JSON bodies only, so a guarded shared tenant is not covered here: the BFF
-// hop is proven unguarded in shared mode and through the real guard in dedicated mode.
-it.each([['shared', false], ['dedicated', true]] as const)('%s (guarded: %s) forwards a signed Twilio status callback unchanged', async (mode, guarded) => {
-  const wire = await fixture(mode, guarded)
+it.each([
+  ['shared', '/api/v1/inbox/hooks/whatsapp'],
+  ['dedicated', '/api/v1/inbox/hooks/whatsapp'],
+  ['shared', '/api/v1/public/integrations/hooks/twilio/12/message-status?attempt=1'],
+  ['dedicated', '/api/v1/public/integrations/hooks/twilio/12/message-status?attempt=1'],
+] as const)('%s forwards a signed Twilio form unchanged on %s', async (mode, path) => {
+  const wire = await fixture(mode, true)
   try {
     const form = Buffer.from('MessageSid=SMtwiliotestmessage&MessageStatus=delivered&To=%2B966500000000&Body=%D9%85%D8%B1%D8%AD%D8%A8%D8%A7')
-    const path = '/api/v1/public/integrations/hooks/twilio/12/message-status?attempt=1'
     const response = await wire.call(path, form, {
       'content-type': 'application/x-www-form-urlencoded', 'x-twilio-signature': 'c2lnbmF0dXJlPQ==',
-      'x-hub-signature-256': 'sha256=00',
+      'x-hub-signature-256': 'sha256=00', cookie: 'session_id=must-not-reach-odoo',
     })
     expect(response.status, JSON.stringify(response.body)).toBe(200)
-    expect(response.body).toEqual({
+    // Shared mode can emit an empty Cookie header after removing the tenant session.
+    const { cookie, ...received } = response.body
+    expect(cookie ?? '').toBe('')
+    expect(received).toEqual({
       url: path, bytes: form.length, digest: createHash('sha256').update(form).digest('hex'),
       contentType: 'application/x-www-form-urlencoded', twilio: 'c2lnbmF0dXJlPQ==',
     })

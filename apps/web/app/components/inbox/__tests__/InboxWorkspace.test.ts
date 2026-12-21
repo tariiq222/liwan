@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
+import type { InboxConversationDetail } from '@liwan/contracts'
 import { isWhatsAppChannel } from '../../../composables/inbox/inboxChannelKind'
 import { mountScript } from './scriptHarness'
 
@@ -8,7 +9,7 @@ const filename = new URL('../InboxWorkspace.vue', import.meta.url)
 
 // Orders and the catalog are WhatsApp only: the server refuses them on a TikTok conversation (422
 // `inbox_channel_kind_unsupported`), so the commerce query is not asked for and the orders toggle and panel stay out.
-function mount(kind: 'whatsapp' | 'tiktok', ordersOpen = true) {
+function mount(channel: Omit<InboxConversationDetail['channel'], 'id' | 'name'>, ordersOpen = true) {
   const commerceEnabled = vi.fn()
   const kpisEnabled = vi.fn()
   const { state } = mountScript(filename, {
@@ -18,7 +19,7 @@ function mount(kind: 'whatsapp' | 'tiktok', ordersOpen = true) {
     useInboxCatalogEnabled: () => Vue.ref(true),
     useInboxWhatsAppEnabled: () => Vue.ref(true),
     useInboxChannelCommerce: (_id: unknown, enabled: () => boolean) => { commerceEnabled.mockImplementation(enabled); return { data: Vue.ref(null) } },
-    useInboxConversation: () => ({ data: Vue.ref({ id: 5, can_reply: true, unread: false, contact: {}, channel: { id: 1, kind } }), error: Vue.ref(null), refetch: vi.fn() }),
+    useInboxConversation: () => ({ data: Vue.ref({ id: 5, can_reply: true, unread: false, contact: {}, channel: { id: 1, name: 'Support', ...channel } }), error: Vue.ref(null), refetch: vi.fn() }),
     useInboxConversations: () => ({ data: Vue.ref({ items: [], total: 1 }) }),
     useMarkInboxConversationRead: () => ({ mutate: vi.fn() }),
     useKpiVisibility: () => ({ shown: Vue.ref(true) }),
@@ -35,21 +36,28 @@ function mount(kind: 'whatsapp' | 'tiktok', ordersOpen = true) {
 
 describe('InboxWorkspace orders', () => {
   it('offers the orders toggle and panel and asks for the commerce answer on a WhatsApp conversation', () => {
-    const { state, commerceEnabled } = mount('whatsapp')
+    const { state, commerceEnabled } = mount({ kind: 'whatsapp' })
     expect(state.ordersAvailable).toBe(true)
     expect(state.ordersOpen).toBe(true)
     expect(commerceEnabled()).toBe(true)
   })
 
   it('asks for no KPI counts while a conversation is open', () => {
-    expect(mount('whatsapp').kpisEnabled()).toBe(false)
+    expect(mount({ kind: 'whatsapp' }).kpisEnabled()).toBe(false)
   })
 
   it('offers none of them on a TikTok conversation', () => {
-    const { state, commerceEnabled } = mount('tiktok')
+    const { state, commerceEnabled } = mount({ kind: 'tiktok' })
     expect(state.ordersAvailable).toBe(false)
     expect(state.ordersOpen).toBe(false)
     expect(commerceEnabled()).toBe(false)
+  })
+
+  it.each([false, true])('uses the working Meta link for Twilio orders (has_meta=%s)', (has_meta) => {
+    const { state, commerceEnabled } = mount({ kind: 'whatsapp', provider: 'twilio', has_meta })
+    expect(state.ordersAvailable).toBe(has_meta)
+    expect(state.ordersOpen).toBe(has_meta)
+    expect(commerceEnabled()).toBe(has_meta)
   })
 
   it('gates the orders toggle on that same answer', () => {

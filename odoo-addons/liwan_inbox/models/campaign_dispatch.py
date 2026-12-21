@@ -87,17 +87,25 @@ class LiwanInboxCampaignDispatch(models.Model):
         return (self._liwan_select_batch(run) if self.snapshot_done else None) or none
 
     def _liwan_pause_if_blocked(self):
-        """True when the campaign may send; otherwise pauses it with the reason."""
+        """True when the campaign may send now; otherwise pauses it with the reason, or holds it for this run.
+
+        A channel that no longer holds its number pauses the campaign. One that holds it while its last health check or
+        its account is in `error` only holds it: the campaign stays running and advances again on the run after a
+        passing check.
+        """
         self.ensure_one()
         problem = self._liwan_template_problem()
+        route = self.channel_id._liwan_route()
         if problem:
             self._liwan_pause('template_unavailable', problem)
         elif self.channel_id.state == 'disabled':
             self._liwan_pause('channel_disabled')
         elif self.channel_id.account_state in ACCOUNT_BLOCKED:
             self._liwan_pause('account_restricted', self.env._('The WhatsApp account is %(state)s.', state=self.channel_id.account_state))
+        elif not route.send:
+            self._liwan_pause('token', self.env._('The channel is not connected.'))
         else:
-            return True
+            return route.campaigns
         return False
 
     # snapshot
@@ -199,7 +207,7 @@ class LiwanInboxCampaignDispatch(models.Model):
     def _liwan_header_media(self):
         """The WhatsApp media id of the campaign's header file, uploaded once (None for a template without a media header)."""
         self.ensure_one()
-        if self.template_id.header_type not in ('image', 'video', 'document'):
+        if self.channel_id._liwan_is_twilio() or self.template_id.header_type not in ('image', 'video', 'document'):
             return None
         stale = self.header_media_uploaded_at and self.header_media_uploaded_at < fields.Datetime.now() - relativedelta(days=MEDIA_MAX_AGE_DAYS)
         if not self.header_media_id or stale:
@@ -289,7 +297,7 @@ class LiwanInboxCampaignDispatch(models.Model):
         problem = self._liwan_template_problem() or self._liwan_params_problem()
         if problem:
             raise ValidationError(problem)
-        if not self.channel_id._liwan_can_send():
+        if not self.channel_id._liwan_route().send:
             raise ValidationError(self.env._('The channel is not connected.'))
         identity = contact.identity_ids.filtered(lambda row: row.channel_kind == 'whatsapp')[:1]
         if not identity:

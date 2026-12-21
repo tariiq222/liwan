@@ -83030,6 +83030,50 @@
           }
         ]
       },
+      "InboxAutomationChannelListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "has_meta": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "twilio",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
       "InboxBusinessProfilePatchSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -86387,6 +86431,7 @@
                 "provider": {
                   "enum": [
                     "meta",
+                    "twilio",
                     "tiktok"
                   ],
                   "type": "string"
@@ -86740,6 +86785,1127 @@
         "type": "object"
       },
       "InboxChannelAutomationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "away": {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "body": {
+                            "maxLength": 4096,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "body"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interactive": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "buttons": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "maxLength": 200,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "maxLength": 20,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "title"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 3,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "buttons",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "buttons"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "button": {
+                                    "maxLength": 20,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "sections": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "rows": {
+                                          "items": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "description": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 72,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              },
+                                              "id": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "maxLength": 24,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "title",
+                                              "description"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          "maxItems": 10,
+                                          "minItems": 1,
+                                          "type": "array"
+                                        },
+                                        "title": {
+                                          "anyOf": [
+                                            {
+                                              "maxLength": 24,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "title",
+                                        "rows"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 10,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "type": {
+                                    "const": "list",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "button",
+                                  "sections"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "display_text": {
+                                    "maxLength": 20,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "cta_url",
+                                    "type": "string"
+                                  },
+                                  "url": {
+                                    "format": "uri",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "display_text",
+                                  "url"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "cta": {
+                                    "maxLength": 30,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "flow_id": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "flow",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "flow_id",
+                                  "cta"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "interactive"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commerce": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 1024,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "product_retailer_id": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "pattern": "^[A-Za-z0-9._-]+$",
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "const": "product",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "footer",
+                                  "product_retailer_id"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "maxLength": 60,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "sections": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "product_retailer_ids": {
+                                          "items": {
+                                            "maxLength": 100,
+                                            "minLength": 1,
+                                            "pattern": "^[A-Za-z0-9._-]+$",
+                                            "type": "string"
+                                          },
+                                          "maxItems": 30,
+                                          "minItems": 1,
+                                          "type": "array"
+                                        },
+                                        "title": {
+                                          "maxLength": 24,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "title",
+                                        "product_retailer_ids"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 10,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "type": {
+                                    "const": "product_list",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "header",
+                                  "body",
+                                  "footer",
+                                  "sections"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "thumbnail_product_retailer_id": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 100,
+                                        "minLength": 1,
+                                        "pattern": "^[A-Za-z0-9._-]+$",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "catalog_message",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "footer",
+                                  "thumbnail_product_retailer_id"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "commerce"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "repeat_hours": {
+                "maximum": 168,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enabled",
+              "repeat_hours",
+              "content"
+            ],
+            "type": "object"
+          },
+          "csat": {
+            "additionalProperties": false,
+            "properties": {
+              "bad": {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "good": {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              "neutral": {
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              },
+              "question": {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "enabled",
+              "question",
+              "good",
+              "neutral",
+              "bad"
+            ],
+            "type": "object"
+          },
+          "has_meta": {
+            "type": "boolean"
+          },
+          "provider": {
+            "const": "twilio",
+            "type": "string"
+          },
+          "welcome": {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "body": {
+                            "maxLength": 4096,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "body"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "interactive": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "buttons": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "maxLength": 200,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "maxLength": 20,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "title"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 3,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "buttons",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "buttons"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "button": {
+                                    "maxLength": 20,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "sections": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "rows": {
+                                          "items": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "description": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 72,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              },
+                                              "id": {
+                                                "maxLength": 200,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "maxLength": 24,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "title",
+                                              "description"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          "maxItems": 10,
+                                          "minItems": 1,
+                                          "type": "array"
+                                        },
+                                        "title": {
+                                          "anyOf": [
+                                            {
+                                              "maxLength": 24,
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "title",
+                                        "rows"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 10,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "type": {
+                                    "const": "list",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "button",
+                                  "sections"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "display_text": {
+                                    "maxLength": 20,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "cta_url",
+                                    "type": "string"
+                                  },
+                                  "url": {
+                                    "format": "uri",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "display_text",
+                                  "url"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "cta": {
+                                    "maxLength": 30,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "flow_id": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "flow",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "header",
+                                  "footer",
+                                  "flow_id",
+                                  "cta"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "interactive"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commerce": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 1024,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "product_retailer_id": {
+                                    "maxLength": 100,
+                                    "minLength": 1,
+                                    "pattern": "^[A-Za-z0-9._-]+$",
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "const": "product",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "footer",
+                                  "product_retailer_id"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "header": {
+                                    "maxLength": 60,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "sections": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "product_retailer_ids": {
+                                          "items": {
+                                            "maxLength": 100,
+                                            "minLength": 1,
+                                            "pattern": "^[A-Za-z0-9._-]+$",
+                                            "type": "string"
+                                          },
+                                          "maxItems": 30,
+                                          "minItems": 1,
+                                          "type": "array"
+                                        },
+                                        "title": {
+                                          "maxLength": 24,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "title",
+                                        "product_retailer_ids"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 10,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "type": {
+                                    "const": "product_list",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "header",
+                                  "body",
+                                  "footer",
+                                  "sections"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "body": {
+                                    "maxLength": 1024,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "footer": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 60,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "thumbnail_product_retailer_id": {
+                                    "anyOf": [
+                                      {
+                                        "maxLength": 100,
+                                        "minLength": 1,
+                                        "pattern": "^[A-Za-z0-9._-]+$",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "const": "catalog_message",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "body",
+                                  "footer",
+                                  "thumbnail_product_retailer_id"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "commerce"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "idle_days": {
+                "maximum": 365,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enabled",
+              "idle_days",
+              "content"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "welcome",
+          "away",
+          "csat"
+        ],
+        "type": "object"
+      },
+      "InboxChannelAutomationWriteSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
@@ -87961,6 +89127,7 @@
           "provider": {
             "enum": [
               "meta",
+              "twilio",
               "tiktok"
             ],
             "type": "string"
@@ -88016,14 +89183,45 @@
                 "const": "whatsapp",
                 "type": "string"
               },
+              "meta_connection_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "meta_phone_number_id": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{5,32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "name": {
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
               },
               "phone_number_id": {
-                "pattern": "^\\d{5,32}$",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{5,32}$",
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^\\+[1-9]\\d{6,14}$",
+                    "type": "string"
+                  }
+                ]
               }
             },
             "required": [
@@ -88314,6 +89512,7 @@
                     "provider": {
                       "enum": [
                         "meta",
+                        "twilio",
                         "tiktok"
                       ],
                       "type": "string"
@@ -88557,6 +89756,71 @@
                     }
                   ]
                 },
+                "meta_connection": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "app_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "external_id": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "enum": [
+                            "meta",
+                            "twilio",
+                            "tiktok"
+                          ],
+                          "type": "string"
+                        },
+                        "state": {
+                          "enum": [
+                            "pending",
+                            "connected",
+                            "error",
+                            "disabled"
+                          ],
+                          "type": "string"
+                        },
+                        "status_message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "provider",
+                        "external_id",
+                        "label",
+                        "app_id",
+                        "state",
+                        "status_message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "meta_phone_number_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "name": {
                   "type": "string"
                 },
@@ -88602,6 +89866,17 @@
                     }
                   ],
                   "default": null
+                },
+                "twilio_webhook_url": {
+                  "anyOf": [
+                    {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -88652,6 +89927,29 @@
               }
             ]
           },
+          "meta_connection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta_phone_number_id": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{5,32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "maxLength": 128,
             "minLength": 1,
@@ -88662,6 +89960,32 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "InboxChannelProviderRefSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "has_meta": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "const": "twilio",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
         "type": "object"
       },
       "InboxChannelSchema": {
@@ -88691,6 +90015,7 @@
               "provider": {
                 "enum": [
                   "meta",
+                  "twilio",
                   "tiktok"
                 ],
                 "type": "string"
@@ -88934,6 +90259,71 @@
               }
             ]
           },
+          "meta_connection": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "app_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "external_id": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "enum": [
+                      "meta",
+                      "twilio",
+                      "tiktok"
+                    ],
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "pending",
+                      "connected",
+                      "error",
+                      "disabled"
+                    ],
+                    "type": "string"
+                  },
+                  "status_message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "provider",
+                  "external_id",
+                  "label",
+                  "app_id",
+                  "state",
+                  "status_message"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta_phone_number_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -88979,6 +90369,17 @@
               }
             ],
             "default": null
+          },
+          "twilio_webhook_url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -89147,6 +90548,9 @@
                     }
                   ]
                 },
+                "has_meta": {
+                  "type": "boolean"
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -89160,6 +90564,10 @@
                   "type": "string"
                 },
                 "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "twilio",
                   "type": "string"
                 }
               },
@@ -89214,6 +90622,9 @@
               }
             ]
           },
+          "has_meta": {
+            "type": "boolean"
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -89227,6 +90638,10 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "provider": {
+            "const": "twilio",
             "type": "string"
           }
         },
@@ -90032,6 +91447,9 @@
           "channel": {
             "additionalProperties": false,
             "properties": {
+              "has_meta": {
+                "type": "boolean"
+              },
               "id": {
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
@@ -90045,6 +91463,10 @@
                 "type": "string"
               },
               "name": {
+                "type": "string"
+              },
+              "provider": {
+                "const": "twilio",
                 "type": "string"
               }
             },
@@ -90353,6 +91775,9 @@
                 "channel": {
                   "additionalProperties": false,
                   "properties": {
+                    "has_meta": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991,
@@ -90366,6 +91791,10 @@
                       "type": "string"
                     },
                     "name": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "const": "twilio",
                       "type": "string"
                     }
                   },
@@ -90743,6 +92172,9 @@
           "channel": {
             "additionalProperties": false,
             "properties": {
+              "has_meta": {
+                "type": "boolean"
+              },
               "id": {
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
@@ -90756,6 +92188,10 @@
                 "type": "string"
               },
               "name": {
+                "type": "string"
+              },
+              "provider": {
+                "const": "twilio",
                 "type": "string"
               }
             },
@@ -100823,6 +102259,11 @@
         ],
         "type": "string"
       },
+      "InboxMetaPhoneNumberIdSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^\\d{5,32}$",
+        "type": "string"
+      },
       "InboxNameStatusSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -108669,6 +110110,9 @@
                   },
                   "type": "array"
                 },
+                "can_delete": {
+                  "type": "boolean"
+                },
                 "category": {
                   "enum": [
                     "marketing",
@@ -109051,6 +110495,9 @@
               ]
             },
             "type": "array"
+          },
+          "can_delete": {
+            "type": "boolean"
           },
           "category": {
             "enum": [
@@ -110230,6 +111677,11 @@
           "done",
           "failed"
         ],
+        "type": "string"
+      },
+      "InboxTwilioPhoneNumberSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^\\+[1-9]\\d{6,14}$",
         "type": "string"
       },
       "InboxUnavailableReleaseSchema": {
@@ -216838,6 +218290,46 @@
           ],
           "feature_operation": "read",
           "handler": "product_image",
+          "readonly": null,
+          "route_type": "http"
+        }
+      }
+    },
+    "/api/v1/public/inbox/twilio/media/{message_id}": {
+      "get": {
+        "operationId": "liwan_inbox.TwilioMediaController.twilio_media.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "twilio_media",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": false,
+          "auth": "public",
+          "contract_namespace": null,
+          "controller": "TwilioMediaController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.whatsapp"
+          ],
+          "feature_operation": "read",
+          "handler": "twilio_media",
           "readonly": null,
           "route_type": "http"
         }
