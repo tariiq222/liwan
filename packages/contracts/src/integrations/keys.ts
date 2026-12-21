@@ -44,11 +44,15 @@ interface KeyRules {
 
 /**
  * Publishable: browser-safe scopes only, origins and a bound record required, no customer. Secret: no origins.
- * A key holding `helpdesk.tickets.create` carries the customer its tickets belong to.
+ * A key holding `helpdesk.tickets.create` carries the customer its tickets belong to; no other key carries one.
  */
 function checkKindRules(key: KeyRules, ctx: z.RefinementCtx) {
-  if (key.scopes.includes('helpdesk.tickets.create') && key.customer_id === null) {
+  const createsTickets = key.scopes.includes('helpdesk.tickets.create')
+  if (createsTickets && key.customer_id === null) {
     ctx.addIssue({ code: 'custom', path: ['customer_id'], message: 'a ticket key names its customer' })
+  }
+  if (!createsTickets && key.customer_id !== null) {
+    ctx.addIssue({ code: 'custom', path: ['customer_id'], message: 'only a ticket key names a customer' })
   }
   if (key.kind === 'secret') {
     if (key.allowed_origins !== null) ctx.addIssue({ code: 'custom', path: ['allowed_origins'], message: 'a secret key has no origins' })
@@ -61,7 +65,6 @@ function checkKindRules(key: KeyRules, ctx: z.RefinementCtx) {
   })
   if (key.allowed_origins === null) ctx.addIssue({ code: 'custom', path: ['allowed_origins'], message: 'a publishable key needs origins' })
   if (key.bound_record === null) ctx.addIssue({ code: 'custom', path: ['bound_record'], message: 'a publishable key is bound to one intake' })
-  if (key.customer_id !== null) ctx.addIssue({ code: 'custom', path: ['customer_id'], message: 'a publishable key names no customer' })
 }
 
 const keyFields = {
@@ -85,7 +88,7 @@ export const IntegrationKeySchema = z.object({
   prefix: z.string().regex(/^[A-Za-z0-9_-]{12}$/),
   active: z.boolean(),
   created_at: z.iso.datetime(),
-  /** Computed from the key's usage rows, at most once a minute; never written on the key row. */
+  /** Read from the key's usage row (written at most once a minute by the technical user); never written on the key row. */
   last_used_at: z.iso.datetime().nullable(),
   rotated_at: z.iso.datetime().nullable(),
 }).strict().superRefine(checkKindRules)

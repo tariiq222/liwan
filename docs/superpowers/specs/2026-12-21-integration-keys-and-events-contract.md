@@ -42,7 +42,7 @@ Every event is one JSON object with exactly these keys, and no other:
 | `id` | string | UUID version 4, lowercase. The idempotency key of the event. A redelivery carries the same `id` |
 | `type` | string | Matches `^[a-z][a-z_]*(\.[a-z][a-z_]*){1,3}$` |
 | `version` | literal `1` | The envelope and catalogue version |
-| `sequence` | integer, at least 1 | Strictly increasing per emitting instance (one Odoo database) across all event types. An ordering hint and a gap detector only; it is never the ordering rule of a subscription, which is the snapshot `revision` |
+| `sequence` | integer, at least 1 | Strictly increasing per company (the company of the endpoints that receive it) across all event types, so a company-scoped endpoint sees no false gaps. An ordering hint and a gap detector only; it is never the ordering rule of a subscription, which is the snapshot `revision` |
 | `occurred_at` | string | ISO-8601 UTC ending in `Z` |
 | `data` | object | The shape of the event type (section 6) |
 
@@ -79,12 +79,14 @@ A receiver (C0 and any customer's own receiver) applies these rules in this orde
    throwing. Accept when any `v1` matches.
 4. A refusal of steps 2 and 3 is `401` with no body detail.
 5. Deduplicate by envelope `id`. A receiver keeps seen ids for at least 31 days (longer than the 30 days in which
-   the sender can redeliver an event). A replay of a seen id is a no-op answered `2xx`.
+   the sender can redeliver an event). A replay of a `handled` id is a no-op answered `2xx`. Only `handled` ids
+   short-circuit a delivery: an id recorded as `rejected` or `ignored` is processed again when it is delivered
+   again (for example after the receiver learned the type or fixed its schema).
 6. An unknown `type` is answered `2xx` and the id is recorded as `ignored`.
 7. A validly signed body that is not JSON, or a known type whose `data` fails its schema, is answered `2xx`, the id
    is recorded as `rejected`, and the receiver raises its own alert. This causes no retry storm and no endpoint
    disable on the sender's side.
-8. Otherwise the handler runs. The receiver records the id as seen in the same transaction as the handler's side
+8. Otherwise the handler runs. The receiver records the id as `handled` in the same transaction as the handler's side
    effect. A handler failure answers `5xx` and records nothing, so the sender retries.
 
 Every receiver handler with a side effect is also idempotent on the event's business key, so a redelivery under a
@@ -263,7 +265,7 @@ rate_limit_per_minute, allowed_origins, active, created_at, last_used_at, rotate
 | `company_id` | fixed at create to the creator's current company; never part of a create or update body |
 | `scopes` | at least one scope of the v1 list below |
 | `bound_record` | null or `{ model: string, id: integer }`, a record of the key's company |
-| `customer_id` | null or a `res.partner` id of the key's company: the customer whose tickets the key creates. Required for a key holding `helpdesk.tickets.create`, forbidden on a publishable key |
+| `customer_id` | null or a `res.partner` id of the key's company: the customer whose tickets the key creates. Required for a key holding `helpdesk.tickets.create` and refused on any other key (so never on a publishable key) |
 | `rate_limit_per_minute` | integer 1 to 600, default 60 |
 | `allowed_origins` | publishable: 1 to 20 exact origins `https://host[:port]`, lowercase host, no path, no trailing slash, no wildcard. Secret: null |
 | `last_used_at` | null until first use; computed from the key's usage rows (below), at most once a minute |
@@ -297,7 +299,7 @@ Checked by the zod (create and read) and again by the server:
 - A publishable key holds browser-safe scopes only (`crm.leads.create`), has `allowed_origins`, has a
   `bound_record`, and has `customer_id: null`.
 - A secret key has `allowed_origins: null`.
-- A key holding `helpdesk.tickets.create` has a `customer_id`.
+- A key holding `helpdesk.tickets.create` has a `customer_id`, and a key without that scope has `customer_id: null`.
 
 Checked by the server on create (422 `invalid`):
 
@@ -312,13 +314,22 @@ Checked by the server on create (422 `invalid`):
 ### Who writes keys
 
 The session settings routes (section 5) are the only writers of keys. The technical user of section 9 has read-only
-access to the key model (no write ACL), and no `/api/v1/integration/*` route serializes key rows. `last_used_at` and
-the rate counters live in a separate usage model in which the technical user may only create (append) rows; the key
-read shape computes `last_used_at` from it. This is what lets the auth method work with no `sudo()`.
+access to the key model (no create, write or unlink), and no `/api/v1/integration/*` route serializes key rows.
+Usage lives in separate usage models, on which the technical user has read, create and write, and never unlink:
+
+- one usage row per key holds `last_used_at`, written at most once a minute; the key read shape takes
+  `last_used_at` from it;
+- rate counters are one bucket row per key per minute, and for publishable keys also one per key and client IP per
+  minute; a request increments its bucket, it never adds a row per request;
+- a cron, running as the cron's own user, deletes buckets older than 24 hours.
+
+This is what lets the auth method work with no `sudo()`.
 
 ### Rate limit
 
-Per key per minute, counted on every authenticated request. Above the limit the answer is 429 `rate_limited`
+Per key per minute, counted on every authenticated request. For a publishable key a request counts against the
+key's and the intake's limits only after its human check passes; before that only the per-client limit of the
+intake applies (section 12). Above a limit the answer is 429 `rate_limited`
 (`ApiErrorSchema` body) with a `Retry-After` header in whole seconds.
 
 ## 9. Machine auth: `integration_key` (decision F)
@@ -338,7 +349,7 @@ Per key per minute, counted on every authenticated request. Above the limit the 
   this path. Precedent: `liwan_inbox/models/ir_http.py:12`.
 - Company scope: the auth method runs every request with `allowed_company_ids = [key.company_id]` and that company
   as the current company. Every record check uses it, so a key never reads or writes another company's records.
-- Lookup: the server computes the SHA-256 of whatever the header carries (an empty string when the header is missing
+- Lookup: the server computes the SHA-256 of the token after the scheme (the empty string when the header is missing
   or malformed) and does one indexed lookup by that hash. That lookup is the only lookup before the answer is chosen.
 
 ### The single refusal
@@ -395,6 +406,9 @@ every log line, error message and delivery-log `error`.
   ordered by `updated_at`, then `id`. `total` counts the matches remaining from this cursor. The client continues with
   the last row's `updated_at` and `id` until a page has fewer than `limit` items. The control plane's reconciliation
   pull (C2) runs it that way.
+- Each reconciliation pass starts from the previous pass's last `updated_at` minus 10 minutes, with `after_id=0`.
+  Odoo's `write_date` is the transaction start, so a transaction that commits late can land below a cursor already
+  passed; the overlap catches it. Rows seen twice are harmless because receivers ignore an older or equal `revision`.
 
 ## 11. Request to the team (zod: P6a)
 
@@ -404,9 +418,9 @@ every log line, error message and delivery-log `error`.
 2. The tenant web server adds `{ user: { name, email, login } }` from its session, never from the browser body, and
    posts the whole to `POST /api/v1/integration/helpdesk/tickets` on the Liwan instance with a secret key holding
    `helpdesk.tickets.create`, bound to one helpdesk intake and carrying that tenant's `customer_id`. Each tenant gets
-   its own key: P6a issues it, it is delivered to the tenant's web server as operator configuration (private runtime
-   configuration, with the intake URL), and P6c reads it there. C6 may automate the delivery later. A tenant without a
-   key hides the entry (P6c).
+   its own key, issued by P6a. The web service is shared, so its operator configuration holds one intake URL and key
+   per tenant host, keyed by that host; P6c owns that configuration and picks the entry by the request's tenant host.
+   C6 may automate the delivery later. A host without an entry hides the entry point (P6c).
 3. Answer 201 `{ ticket_number: string, follow_up_url: string (https), next_step: string }`. `next_step` is the text of
    what happens next, in the requester's language, taken from the `Accept-Language` the tenant web server forwards
    (`ar` when absent).
@@ -441,7 +455,9 @@ another one.
     must be the host of one of the key's `allowed_origins`. The Turnstile site key and secret are
     an ordinary connection of `liwan_integrations_sa` (secret write-only), so an intake cannot turn the check on
     without one (422 on the settings write).
-  - The intake's `rate_limit_per_minute` applies on top of the key's limit; any limit exceeded answers 429.
+  - The intake's `rate_limit_per_minute` applies on top of the key's limit; any limit exceeded answers 429. A
+    publishable-key request counts against the key and intake limits only after its human check passes; before that
+    only `per_client_limit_per_minute` applies, so failed checks cannot use up the form's limit.
 - Provisional until DG0: the lead reference `{ kind, id, url, state, expires_at, reported_at }`, written with
   `PUT /api/v1/integration/crm/leads/{id}/reference`, scope `crm.leads.reference.write`, last write wins by
   `reported_at` like the subscription write-back, including the 422 for a `reported_at` more than 300 seconds ahead.

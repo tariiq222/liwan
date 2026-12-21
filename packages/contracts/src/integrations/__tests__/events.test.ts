@@ -208,11 +208,12 @@ describe('integration keys', () => {
     expect(IntegrationKeySchema.safeParse({ ...SECRET, rate_limit_per_minute: 0 }).success).toBe(false)
   })
 
-  it('requires a customer on a ticket key and refuses one on a publishable key', () => {
+  it('requires a customer on a ticket key and refuses one on any other key', () => {
     const ticketKey = { ...SECRET, scopes: ['helpdesk.tickets.create'], bound_record: { model: 'helpdesk.intake', id: 2 }, customer_id: 318 }
     expect(IntegrationKeySchema.safeParse(ticketKey).success).toBe(true)
     expect(IntegrationKeySchema.safeParse({ ...ticketKey, customer_id: null }).success).toBe(false)
     expect(IntegrationKeySchema.safeParse({ ...PUBLISHABLE, customer_id: 318 }).success).toBe(false)
+    expect(IntegrationKeySchema.safeParse({ ...SECRET, customer_id: 318 }).success).toBe(false)
   })
 
   it('shows the company on a read and takes none on create', () => {

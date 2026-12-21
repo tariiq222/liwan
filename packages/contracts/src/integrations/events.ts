@@ -28,7 +28,7 @@ export const IntegrationEventEnvelopeSchema = z.object({
   id: z.string().regex(UUID_V4_LOWERCASE),
   type: IntegrationEventTypeNameSchema,
   version: z.literal(1),
-  /** Strictly increasing per emitting instance across all event types. Never the ordering rule of a subscription. */
+  /** Strictly increasing per company across all event types, so a company-scoped endpoint sees no gaps. Never the ordering rule of a subscription. */
   sequence: z.number().int().min(1),
   occurred_at: UTC_TIMESTAMP,
   data: z.record(z.string(), z.unknown()),
