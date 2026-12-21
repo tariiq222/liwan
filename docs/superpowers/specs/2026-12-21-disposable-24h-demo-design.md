@@ -5,6 +5,7 @@
 > - **Implementation state:** Phase 1 foundation (`deploy-demo-foundation`, branched from `origin/main` at `66fab0085`) is in progress for this spec, the golden demo template builder, the Saudi Arabic demo seeder, `demo_effect`, and host-init / systemd `demo-registry` plumbing. Phases 2–4 are approved design targets queued behind active prerequisite branches (§3).
 > - **Verification & release boundary:** No end-to-end live-stack demo acceptance has been recorded yet. Neither this specification nor local checks authorize a release tag, staging/production deployment, or enabling `LIWAN_DEMO_ENABLED=true` on a live host (see [Integration rules](../../agents/integration-rules.md)).
 > - **Supersedes:** [AC-09 public signup](2026-11-09-ac09-public-signup-design.md) for the SaaS public visitor entry path (`/register` is removed by `cp-remove-self-signup` and replaced by `/demo`).
+> - **Direction update — 2026-12-21:** the lead destination (control-plane `/leads`) and the vendor-admin `/demos` screens named in this specification are superseded by the owner's 2026-12-21 direction, which demolishes `apps/vendor-admin` and sends the demo lead to Liwan's own CRM; the remaining rows of the decision table await re-confirmation in the demo design pass; phase 1 (golden template builder, Saudi seeder, `demo_effect`) is unaffected.
 
 ---
 
