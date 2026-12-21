@@ -2356,6 +2356,34 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.control_migrations(), [])  # production was never migrated
         self.assertTrue(any('DROP DATABASE "liwan_control_rehearsal_drop_' in sql for sql in self.sql))
 
+    def failed_restore_leaves_no_rehearsal_database(self, exit_code):
+        """The restore tool exits non-zero after its CREATE DATABASE; the copy of the billing database must not stay."""
+        original = self.runner.answer
+        target = None
+
+        def fail_after_create(argv, stdin):
+            nonlocal target
+            if any(word.endswith('restore_control_plane.py') for word in argv):
+                _code, output = original(argv, stdin)  # the database now exists, as it does once the tool has created it
+                target = argv[argv.index('--target-db') + 1]
+                return exit_code, output if exit_code == 3 else 'pg_restore failed'
+            return original(argv, stdin)
+
+        self.runner.answer = fail_after_create
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back control_migration_rehearsal_failed')
+        self.assertRegex(target, r'^liwan_control_rehearsal_[a-f0-9]{32}$')
+        self.assertFalse([name for name in self.postgres.databases if name.startswith(release.CONTROL_REHEARSAL_DB)])
+        self.assertTrue(any(f'ALTER DATABASE "{target}" RENAME TO' in sql for sql in self.sql))
+        self.assertFalse(any(release.REHEARSAL_MIGRATE_SCRIPT in call for call in self.runner.calls))
+        self.assertEqual(self.served(), OLD)
+
+    def test_a_restore_that_fails_after_creating_the_database_drops_it(self):
+        self.failed_restore_leaves_no_rehearsal_database(2)
+
+    def test_a_restore_whose_checks_fail_drops_the_database_it_created(self):
+        self.failed_restore_leaves_no_rehearsal_database(3)
+
     def test_an_existing_rehearsal_database_is_not_replaced_or_dropped(self):
         self.postgres.databases.add(release.CONTROL_REHEARSAL_DB)
         self.assertEqual(self.main(), release.EXIT_FAILED)

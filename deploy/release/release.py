@@ -1071,11 +1071,13 @@ class Releaser:
             if local_store:
                 restore += ['--store-root', local_store]
             created_oid = None
+            attempted = False
             try:
                 try:
                     if (self.database_oid(checkout, CONTROL_REHEARSAL_DB, True) is not None
                             or self.database_oid(checkout, target, True) is not None):
                         raise ReleaseError('control_rehearsal_target_occupied', detail='inspect the existing rehearsal database')
+                    attempted = True
                     self.log('rehearsing the control migration on the captured backup')
                     _code, output = self.run_command(restore, env=environment)
                     try:
@@ -1095,9 +1097,14 @@ class Releaser:
                     raise ReleaseError('control_migration_rehearsal_failed') from None
             finally:
                 candidate.unlink(missing_ok=True)
-                if created_oid is not None:
+                if attempted:
                     try:
-                        self.drop_control_rehearsal(checkout, target, created_oid)
+                        # A restore that fails after its CREATE DATABASE prints no record. The name is private to this attempt and
+                        # was free above, so whatever holds it now was created by this run; the drop still checks the oid.
+                        if created_oid is None:
+                            created_oid = self.database_oid(checkout, target, True)
+                        if created_oid is not None:
+                            self.drop_control_rehearsal(checkout, target, created_oid)
                     except (CommandFailed, ReleaseError):
                         attempt.verified = False
                         raise ReleaseError('control_rehearsal_cleanup_failed',
