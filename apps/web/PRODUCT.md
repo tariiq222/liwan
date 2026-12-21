@@ -61,7 +61,9 @@ company; it does not permit sharing data between customer companies.
 
 Owner decision 2026-12-21: the LiwanOS team serves the customer. The team creates
 the customer account, agrees the commercial deal, activates the workspace, and
-handles subscription changes and other requests. Flows where the customer submits
+handles subscription changes and other requests. Some customers start with a free
+founding period whose length the sales team sets, and the paid subscription starts
+after it. Flows where the customer submits
 a request and the LiwanOS team acts on it are valid product designs. After any
 customer request, the interface must clearly tell the customer what happens next.
 Direct online steps that exist in code (for example paying an invoice online or
