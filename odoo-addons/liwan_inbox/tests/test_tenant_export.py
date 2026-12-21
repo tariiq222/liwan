@@ -23,6 +23,9 @@ class TestInboxTenantExport(TransactionCase):
         for secret in ('access_token_enc', 'app_secret_enc', 'verify_token_enc'):
             self.assertNotIn(secret, header)
 
+    def test_templates_exclude_the_twilio_deletion_grant(self):
+        self.assertNotIn('twilio_created_here', datasets_by_key(self.env)['inbox_templates']['header'])
+
     def test_messages_carry_their_files(self):
         self.assertTrue(datasets_by_key(self.env)['inbox_messages']['files'])
 

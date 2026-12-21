@@ -186,7 +186,7 @@
       ]
     },
     {
-      "reason": "WhatsApp webhook (machine to machine): Meta signs every POST with HMAC-SHA256 over the raw body and the GET handshake carries the channel verify token; the route runs as the inactive inbox hook identity that may only read channels and create raw events, so there is no user to hold a capability.",
+      "reason": "WhatsApp machine callbacks run as the restricted inbox hook identity without a user session. Meta signs the raw JSON and verifies the GET handshake with a token. Twilio signs the configured URL and form fields with the auth token of the account matching the WhatsApp number.",
       "routes": [
         "liwan_inbox/controllers/hooks.py:receive",
         "liwan_inbox/controllers/hooks.py:verify"
@@ -196,6 +196,12 @@
       "reason": "TikTok webhook (machine to machine): TikTok signs every POST with HMAC-SHA256 over the timestamp and raw body using the app secret; the route runs as the inactive inbox hook identity that may only read channels and create raw events.",
       "routes": [
         "liwan_inbox/controllers/tiktok_hooks.py:receive"
+      ]
+    },
+    {
+      "reason": "A Twilio media fetcher has no user session or capability. The public route requires a short-lived token bound to the outbound WhatsApp message and its private attachment, and rejects inactive senders.",
+      "routes": [
+        "liwan_inbox/controllers/twilio_media.py:twilio_media"
       ]
     },
     {

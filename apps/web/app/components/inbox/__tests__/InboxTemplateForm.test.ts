@@ -15,7 +15,7 @@ const STORED: InboxTemplate = {
 }
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
-function mountForm(props: { template?: InboxTemplate; readonly?: boolean } = {}) {
+function mountForm(props: { template?: InboxTemplate; readonly?: boolean; twilio?: boolean } = {}) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-template-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const save = vi.fn(async (_input: { id?: number; body: unknown }) => ({ ...STORED, id: 9 }))
@@ -42,6 +42,18 @@ const fill = (state: ReturnType<typeof mountForm>['state']) => {
 }
 
 describe('InboxTemplateForm', () => {
+  it('submits a Twilio text template with positional variables and an account-compatible language', async () => {
+    const { state, save } = mountForm({ twilio: true })
+    fill(state)
+    await Vue.nextTick()
+    expect(state.languageItems.some((item: { value: string }) => item.value === 'en_US')).toBe(false)
+    expect(state.categoryItems.some((item: { value: string }) => item.value === 'authentication')).toBe(false)
+    await state.submit()
+    expect(save).toHaveBeenCalledWith({ id: undefined, body: expect.objectContaining({
+      allow_category_change: false, body: 'Hi {{1}}', body_examples: ['Sara'],
+    }) })
+  })
+
   it('turns a typed name into a Meta name', () => {
     const { state } = mountForm()
     state.onName('Order Ready')

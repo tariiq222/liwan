@@ -4,7 +4,7 @@
     "can_review": false,
     "mode": "process",
     "request_id": 7,
-    "state": "pending",
+    "state": "done",
     "steps": [
       {
         "name": "Direct manager",
@@ -28,16 +28,19 @@
           }
         ],
         "sequence": 2,
-        "status": "pending"
+        "status": "approved"
       }
     ]
   },
   "approval_mode": "process",
   "currency": "SAR",
   "custody": null,
-  "date": "2026-12-18",
-  "decided_at": null,
-  "decided_by": null,
+  "date": "2026-12-21",
+  "decided_at": "2026-01-01T00:00:00Z",
+  "decided_by": {
+    "id": 6,
+    "name": "clm_hr"
+  },
   "employee": {
     "id": 2,
     "name": "Clm Claimant"
@@ -54,14 +57,14 @@
           "id": 4,
           "mimetype": "image/png",
           "name": "receipt.png",
-          "url": "/api/v1/hr/expenses/claims/19/lines/19/attachments/4119/download"
+          "url": "/api/v1/hr/expenses/claims/19/lines/19/attachments/4123/download"
         }
       ],
       "category": {
         "id": 3,
         "name": "مواصلات"
       },
-      "date": "2026-12-18",
+      "date": "2026-12-21",
       "description": "Taxi to the client",
       "id": 1,
       "merchant": null
@@ -71,8 +74,8 @@
   "refusal_reason": null,
   "refused_at": null,
   "refused_by": null,
-  "revision": 2,
-  "state": "submitted",
+  "revision": 3,
+  "state": "approved",
   "submitted_at": "2026-01-01T00:00:00Z",
   "total": 40.0
 }

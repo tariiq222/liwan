@@ -16,6 +16,7 @@ keep their own, narrower checks; this layer cannot be bypassed because the gate 
 """
 from __future__ import annotations
 
+from datetime import datetime
 import ipaddress
 import re
 
@@ -152,6 +153,35 @@ UUID = pattern(UUID_PATTERN, 36)
 DIGEST = pattern(r'[a-f0-9]{64}', 64)
 RESOURCE = pattern(r'[a-z][a-z0-9_]{0,62}', 63)  # a database or filestore name
 SCRATCH_DATABASE = pattern(r'liwan_scratch_[a-f0-9]{32}', 46)
+DEMO_DATABASE = pattern(r'liwan_demo_[a-f0-9]{12}', 23)
+DEMO_HOST = pattern(r'demo-[a-f0-9]{12}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){2,}', 253)
+_DEMO_EXPIRES_AT_PATTERN = pattern(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z', 32)
+
+
+def DEMO_EXPIRES_AT(value):
+    _DEMO_EXPIRES_AT_PATTERN(value)
+    try:
+        datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        raise SchemaError from None
+    return value
+
+
+def _demo_email(value):
+    free_text(3, 254)(value)
+    if value != value.strip() or any(c.isspace() for c in value) or value.count('@') != 1:
+        raise SchemaError
+    local, domain = value.split('@', 1)
+    if not local or not domain or '.' not in domain or domain.startswith('.') or domain.endswith('.') or '..' in domain:
+        raise SchemaError
+    return value
+
+
+def _demo_display_name(value):
+    free_text(1, 120)(value)
+    if not value.strip():
+        raise SchemaError
+    return value
 TENANT_ID = pattern(r'[a-z][a-z0-9_-]{0,62}', 63)
 LABEL = pattern(r'[a-zA-Z0-9._-]{1,100}', 100)
 MODULE = pattern(r'[a-z][a-z0-9_]{0,127}', 128)
@@ -321,12 +351,36 @@ def tenant_deletion_arm_effect(request):
     return request
 
 
+# Disposable 24h demo lifecycle, strictly regex-locked to `liwan_demo_<12hex>` and matching `demo-<12hex>.<domain>`.
+_DEMO_CLONE = shape(
+    {'action': literal('clone'), 'database': DEMO_DATABASE, 'host': DEMO_HOST, 'expires_at': DEMO_EXPIRES_AT},
+    {'login': _demo_email, 'admin_name': _demo_display_name, 'company_name': _demo_display_name},
+)
+_DEMO_ROTATE = shape({'action': literal('rotate_credentials'), 'database': DEMO_DATABASE})
+_DEMO_EXTEND = shape({'action': literal('extend'), 'database': DEMO_DATABASE, 'expires_at': DEMO_EXPIRES_AT})
+_DEMO_DROP = shape({'action': literal('drop'), 'database': DEMO_DATABASE})
+
+
+def demo_effect(request):
+    """`clone` binds matching 12-hex database/host and expiry; `rotate_credentials`/`drop` name only the demo database; `extend` adds expiry."""
+    action = request.get('action') if isinstance(request, dict) else None
+    validator = {'clone': _DEMO_CLONE, 'rotate_credentials': _DEMO_ROTATE, 'extend': _DEMO_EXTEND, 'drop': _DEMO_DROP}.get(action)
+    if validator is None:
+        raise SchemaError
+    validator(request)
+    if action == 'clone':
+        hex12 = request['database'].removeprefix('liwan_demo_')
+        if not request['host'].startswith(f'demo-{hex12}.'):
+            raise SchemaError
+    return request
+
+
 SCHEMAS = {
     'odoo_effect': ODOO_EFFECT, 'odoo_backup': odoo_backup, 'subscription_effect': subscription_effect,
     'admin_password_effect': ADMIN_PASSWORD_EFFECT, 'tenant_status_effect': TENANT_STATUS_EFFECT,
     'tenant_drop_effect': TENANT_DROP_EFFECT, 'tenant_storage_effect': TENANT_STORAGE_EFFECT,
     'tenant_telephony_effect': tenant_telephony_effect, 'tenant_offsite_purge_effect': TENANT_OFFSITE_PURGE_EFFECT,
-    'tenant_deletion_arm_effect': tenant_deletion_arm_effect,
+    'tenant_deletion_arm_effect': tenant_deletion_arm_effect, 'demo_effect': demo_effect,
 }
 
 

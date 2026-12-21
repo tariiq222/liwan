@@ -336,10 +336,12 @@ class InitHost(unittest.TestCase):
             with self.subTest(directory=name):
                 self.assertEqual(expected, mode(self.state / name))
                 self.assertIn(f'-h {account}:{group} {self.state / name}', chowns)
-        # The effect account owns restore-registry: in the sticky state directory the owner of an entry may rename it, so a worker-owned
-        # one could be swapped for a link that dockerd follows. The worker (group) writes files in it.
-        self.assertEqual(0o775, mode(self.state / 'restore-registry'))
-        self.assertIn(f'-h {account}:{group} {self.state / "restore-registry"}', chowns)
+        # The effect account owns restore-registry and demo-registry: in the sticky state directory the owner of an entry may rename it, so a
+        # worker-owned one could be swapped for a link that dockerd follows. The worker (group) writes files in them.
+        for registry_name in ('restore-registry', 'demo-registry'):
+            with self.subTest(registry=registry_name):
+                self.assertEqual(0o775, mode(self.state / registry_name))
+                self.assertIn(f'-h {account}:{group} {self.state / registry_name}', chowns)
         self.assertEqual({}, json.loads((docker_dir / 'config.json').read_text()))
         self.assertIn(f'-h root:root {docker_dir / "config.json"}', chowns)
         self.assertEqual(0o644, mode(docker_dir / 'config.json'))
@@ -506,17 +508,21 @@ class InitHost(unittest.TestCase):
             directory.unlink()
             moved.rename(directory)
 
-    def test_a_symlink_in_place_of_restore_registry_is_refused_as_root(self):
+    def test_a_symlink_in_place_of_restore_or_demo_registry_is_refused_as_root(self):
         self.run_as_stubbed_root()
-        link = self.state / 'restore-registry'
-        link.rmdir()
-        elsewhere = Path(self.tmp.name) / 'elsewhere'
-        elsewhere.mkdir()
-        link.symlink_to(elsewhere)
-        done, _, _ = self.run_as_stubbed_root(check=False)
-        self.assertNotEqual(0, done.returncode)
-        self.assertIn('symbolic link', done.stderr)
-        self.assertEqual([], list(elsewhere.iterdir()))
+        for registry_name in ('restore-registry', 'demo-registry'):
+            with self.subTest(registry=registry_name):
+                link = self.state / registry_name
+                link.rmdir()
+                elsewhere = Path(self.tmp.name) / f'elsewhere-{registry_name}'
+                elsewhere.mkdir()
+                link.symlink_to(elsewhere)
+                done, _, _ = self.run_as_stubbed_root(check=False)
+                self.assertNotEqual(0, done.returncode)
+                self.assertIn('symbolic link', done.stderr)
+                self.assertEqual([], list(elsewhere.iterdir()))
+                link.unlink()
+                link.mkdir(mode=0o775)
 
     def test_no_work_file_is_left_in_a_worker_directory(self):
         self.run_script()

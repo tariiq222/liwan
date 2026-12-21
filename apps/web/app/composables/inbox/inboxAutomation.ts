@@ -1,6 +1,6 @@
 import {
-  InboxAutoContentSchema, InboxChannelAutomationSchema, InboxRuleWriteSchema, InboxWorkingHoursSchema,
-  type InboxAutoContent, type InboxChannelAutomation, type InboxChannelKind, type InboxFlow, type InboxFlowField, type InboxPriority, type InboxRule, type InboxRuleMatchKind, type InboxRuleWrite, type InboxWorkingHours,
+  InboxAutoContentSchema, InboxChannelAutomationWriteSchema, InboxRuleWriteSchema, InboxWorkingHoursSchema,
+  type InboxAutoContent, type InboxChannelAutomation, type InboxChannelAutomationWrite, type InboxChannelKind, type InboxFlow, type InboxFlowField, type InboxPriority, type InboxRule, type InboxRuleMatchKind, type InboxRuleWrite, type InboxWorkingHours,
 } from '@liwan/contracts'
 import { buildCommerceContent, commerceToDraft, emptyCommerceDraft, type CommerceDraft } from './inboxCommerce'
 import { TIKTOK_INTERACTIVE_LIMITS, buildInteractive, emptyInteractiveDraft, interactiveToDraft, type InteractiveDraft } from './inboxInteractive'
@@ -14,6 +14,12 @@ import { TIKTOK_INTERACTIVE_LIMITS, buildInteractive, emptyInteractiveDraft, int
 export const TIKTOK_WELCOME_MAX = 250
 /** TikTok's survey goes out as a button card, so its question is that card's title (40 characters). */
 export const TIKTOK_SURVEY_QUESTION_MAX = TIKTOK_INTERACTIVE_LIMITS.body
+export const TWILIO_TEXT_MAX = 1600
+
+export interface TwilioAutoContentOptions {
+  hasMeta: boolean
+}
+
 
 // ---------------------------------------------------------------- working hours
 
@@ -85,17 +91,28 @@ export function autoContentToDraft(content: InboxAutoContent | null): AutoConten
 }
 
 /** The content the server stores, or null while the draft is empty or breaks a limit. */
-export function buildAutoContent(draft: AutoContentDraft, kind: InboxChannelKind = 'whatsapp'): InboxAutoContent | null {
+export function buildAutoContent(draft: AutoContentDraft, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions): InboxAutoContent | null {
+  const body = draft.body.trim()
+  if (twilio && draft.mode === 'text' && Array.from(body).length > TWILIO_TEXT_MAX) return null
+  if (twilio && draft.mode === 'interactive') {
+    const { header, footer, type, sections } = draft.interactive
+    if (header.trim() || footer.trim() || (type === 'list' && sections.some(section => section.title.trim()))) return null
+    if (type === 'flow' && !twilio.hasMeta) return null
+  }
+  if (twilio && draft.mode === 'commerce' && !twilio.hasMeta) return null
+
   const candidate = draft.mode === 'text'
-    ? { body: draft.body.trim() }
-    : draft.mode === 'interactive' ? { interactive: buildInteractive(draft.interactive, kind) } : { commerce: buildCommerceContent(draft.commerce) }
+    ? { body }
+    : draft.mode === 'interactive'
+      ? { interactive: buildInteractive(draft.interactive, kind, !!twilio) }
+      : { commerce: buildCommerceContent(draft.commerce, !!twilio) }
   const parsed = InboxAutoContentSchema.safeParse(candidate)
   return parsed.success ? parsed.data : null
 }
 
 /** One automatic message's content: TikTok's welcome is its plain text only and TikTok carries no products in an
  * automatic message (its away message is a text or a button card); every other message follows the channel. */
-function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, welcome: boolean): InboxAutoContent | null {
+function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, welcome: boolean, twilio?: TwilioAutoContentOptions): InboxAutoContent | null {
   if (kind === 'tiktok') {
     if (welcome) {
       const body = content.mode === 'text' ? content.body.trim() : ''
@@ -103,7 +120,7 @@ function autoMessageContent(content: AutoContentDraft, kind: InboxChannelKind, w
     }
     if (content.mode === 'commerce') return null
   }
-  return buildAutoContent(content, kind)
+  return buildAutoContent(content, kind, twilio)
 }
 
 // ---------------------------------------------------------------- rules
@@ -152,7 +169,7 @@ export function ruleToDraft(rule: InboxRule): RuleDraft {
 }
 
 /** The write body for a draft: keywords only for a text match, the option id only for an option match, and a form (with optional field/answer pair) only for a flow match. */
-export function ruleWriteCandidate(draft: RuleDraft): Record<keyof InboxRuleWrite, unknown> {
+export function ruleWriteCandidate(draft: RuleDraft, twilio?: TwilioAutoContentOptions): Record<keyof InboxRuleWrite, unknown> {
   const text = TEXT_MATCH_KINDS.includes(draft.matchKind)
   const isFlow = draft.matchKind === 'flow'
   const flowFieldKey = isFlow && draft.flowFieldKey ? draft.flowFieldKey : null
@@ -165,7 +182,7 @@ export function ruleWriteCandidate(draft: RuleDraft): Record<keyof InboxRuleWrit
     flow_field_key: flowFieldKey,
     flow_answer_value: flowAnswerValue,
     hours: draft.hours, stop: draft.stop,
-    reply: draft.replyEnabled ? buildAutoContent(draft.reply) : null,
+    reply: draft.replyEnabled ? buildAutoContent(draft.reply, 'whatsapp', draft.active ? twilio : undefined) : null,
     resolve: draft.resolve, department_id: draft.departmentId, assignee_id: draft.assigneeId, tag_ids: draft.tagIds, priority: draft.priority,
   }
 }
@@ -198,8 +215,8 @@ export function formatFlowRuleCondition(
 }
 
 /** The write body, or null while the draft is incomplete; a reply that is switched on but cannot be built is never sent as "no reply". */
-export function ruleWrite(draft: RuleDraft): InboxRuleWrite | null {
-  const candidate = ruleWriteCandidate(draft)
+export function ruleWrite(draft: RuleDraft, twilio?: TwilioAutoContentOptions): InboxRuleWrite | null {
+  const candidate = ruleWriteCandidate(draft, twilio)
   if (draft.replyEnabled && candidate.reply === null) return null
   const parsed = InboxRuleWriteSchema.safeParse(candidate)
   return parsed.success ? parsed.data : null
@@ -239,15 +256,15 @@ export function automationToDraft(automation: InboxChannelAutomation): ChannelAu
 }
 
 /** The body the server stores; a disabled message with an unfinished draft is saved without content. */
-export function automationCandidate(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp') {
+export function automationCandidate(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions) {
   return {
-    welcome: { enabled: draft.welcome.enabled, idle_days: draft.welcome.idleDays, content: autoMessageContent(draft.welcome.content, kind, true) },
-    away: { enabled: draft.away.enabled, repeat_hours: draft.away.repeatHours, content: autoMessageContent(draft.away.content, kind, false) },
+    welcome: { enabled: draft.welcome.enabled, idle_days: draft.welcome.idleDays, content: autoMessageContent(draft.welcome.content, kind, true, draft.welcome.enabled ? twilio : undefined) },
+    away: { enabled: draft.away.enabled, repeat_hours: draft.away.repeatHours, content: autoMessageContent(draft.away.content, kind, false, draft.away.enabled ? twilio : undefined) },
     csat: { enabled: draft.csat.enabled, question: draft.csat.question.trim(), good: draft.csat.good.trim(), neutral: draft.csat.neutral.trim(), bad: draft.csat.bad.trim() },
   }
 }
 
-export function automationWrite(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp'): InboxChannelAutomation | null {
-  const parsed = InboxChannelAutomationSchema.safeParse(automationCandidate(draft, kind))
+export function automationWrite(draft: ChannelAutomationDraft, kind: InboxChannelKind = 'whatsapp', twilio?: TwilioAutoContentOptions): InboxChannelAutomationWrite | null {
+  const parsed = InboxChannelAutomationWriteSchema.safeParse(automationCandidate(draft, kind, twilio))
   return parsed.success ? parsed.data : null
 }

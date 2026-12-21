@@ -3,22 +3,21 @@ import { useInboxProviderError } from '@/composables/inbox/inboxProviderError'
 import { InboxChannelPatchSchema } from '@liwan/contracts'
 import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import InboxChannelFailedDeliveries from '@/components/inbox/InboxChannelFailedDeliveries.vue'
+import InboxTwilioWebhook from '@/components/inbox/InboxTwilioWebhook.vue'
+import InboxMetaLinkFields from '@/components/inbox/InboxMetaLinkFields.vue'
 import InboxChannelTabs from '@/components/inbox/InboxChannelTabs.vue'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
 import { useInboxFlowsEnabled, useInboxTemplatesEnabled } from '@/composables/inbox/inboxFeatures'
 import { channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { CHANNEL_STATE_TONE } from '@/composables/inbox/inboxPresentation'
-import { connectionOptionLabel, connectionPagePath } from '@/composables/inbox/inboxChannelConnection'
+import { channelCanManageMeta, connectionOptionLabel, connectionPagePath, selectableAccounts } from '@/composables/inbox/inboxChannelConnection'
 import { inboxTikTokErrorKey } from '@/composables/inbox/inboxTikTok'
 import { SHORTCUT_AUDIT_TONE } from '@/composables/inbox/inboxTikTokShortcuts'
 import {
-  useDeleteInboxChannel, useInboxChannel, useInboxDepartments, usePatchInboxChannel, useSyncInboxTemplates, useTestInboxChannel,
+  useDeleteInboxChannel, useInboxChannel, useInboxChannelAccounts, useInboxDepartments, usePatchInboxChannel, useSyncInboxTemplates, useTestInboxChannel,
 } from '@/composables/inbox/useInboxSettings'
 
-// One channel, by kind. It runs on an account connected at /settings/integrations, so this page holds no credential,
-// webhook or reconnect: a channel whose account needs attention links to that account. A WhatsApp number: its status and
-// tests, the editable name and department, and the inline-confirmed delete. A TikTok account: the trust of its welcome
-// message; it has no business profile and no templates. Both keep their page tabs.
+// Channel status and settings. The sending account stays fixed, and a Twilio channel can link a Meta management account.
 const route = useRoute()
 const { t, locale } = useI18n()
 const { providerText } = useInboxProviderError()
@@ -43,24 +42,59 @@ const templatesOn = useInboxTemplatesEnabled()
 const flowsOn = useInboxFlowsEnabled()
 const manageTemplates = computed(() => can('inbox.templates.manage'))
 const isTikTok = computed(() => channel.value?.kind === 'tiktok')
+const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
+const canManageMeta = computed(() => !!channel.value && channelCanManageMeta(channel.value))
+const accountsQuery = useInboxChannelAccounts('whatsapp', computed(() => manage.value && isTwilio.value))
+const metaAccounts = computed(() => {
+  const accounts = selectableAccounts(accountsQuery.data.value?.items ?? [], 'meta')
+  const existing = channel.value?.meta_connection
+  if (existing && !accounts.some(item => item.id === existing.id)) return [...accounts, existing]
+  return accounts
+})
 const canOpenConnection = computed(() => can('integrations.read'))
 const busy = computed(() => !hydrated.value || patching.value || testing.value || syncing.value || removing.value)
 
 const NONE = 'none'
 const name = ref('')
 const department = ref(NONE)
+const metaConnection = ref(NONE)
+const metaPhone = ref('')
+const metaError = ref<{ field: string; message: string }>()
 const confirmingDelete = ref(false)
-watch(channel, (value) => {
+watch(() => channel.value?.id, () => {
+  metaError.value = undefined
+})
+watch([() => channel.value?.id, () => channel.value?.name, () => channel.value?.department?.id], () => {
+  const value = channel.value
   if (!value) return
   name.value = value.name
   department.value = value.department ? String(value.department.id) : NONE
 }, { immediate: true })
+const savedMetaConnection = computed(() => String(channel.value?.meta_connection?.id ?? NONE))
+const savedMetaPhone = computed(() => channel.value?.meta_phone_number_id ?? '')
+watch([() => channel.value?.id, savedMetaConnection, savedMetaPhone], () => {
+  metaConnection.value = savedMetaConnection.value
+  metaPhone.value = savedMetaPhone.value
+}, { immediate: true })
+watch([metaConnection, metaPhone], () => { metaError.value = undefined })
 const departmentItems = computed(() => [
   { value: NONE, label: t('inbox.settings.channels.noDepartment') },
   ...(departments.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })),
 ])
-const detailsDirty = computed(() => !!channel.value && (name.value.trim() !== channel.value.name || department.value !== (channel.value.department ? String(channel.value.department.id) : NONE)))
-const detailsValid = computed(() => InboxChannelPatchSchema.safeParse({ name: name.value.trim() }).success)
+const metaDirty = computed(() => isTwilio.value && (metaConnection.value !== savedMetaConnection.value || metaPhone.value.trim() !== savedMetaPhone.value))
+const detailsDirty = computed(() => !!channel.value && (metaDirty.value || name.value.trim() !== channel.value.name || department.value !== String(channel.value.department?.id ?? NONE)))
+const details = computed(() => InboxChannelPatchSchema.safeParse({
+  name: name.value.trim(),
+  department_id: department.value === NONE ? null : Number(department.value),
+  ...(metaDirty.value ? {
+    meta_connection_id: metaConnection.value === NONE ? null : Number(metaConnection.value),
+    meta_phone_number_id: metaConnection.value === NONE ? null : metaPhone.value.trim(),
+  } : {}),
+}))
+const metaPhoneError = computed(() => metaError.value?.field === 'meta_phone_number_id' ? metaError.value.message
+  : !details.value.success && details.value.error.issues.some(issue => issue.path[0] === 'meta_phone_number_id') && metaPhone.value
+    ? t('inbox.settings.channels.invalid.meta_phone_number_id')
+    : undefined)
 const tags = computed(() => channel.value ? [statusTag({ tone: CHANNEL_STATE_TONE[channel.value.state], label: t(`inbox.channelStates.${channel.value.state}`) })] : [])
 const lastEvent = computed(() => channel.value?.last_event_at ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(channel.value.last_event_at)) : t('inbox.settings.channels.noEvents'))
 const welcomeAudit = computed(() => channel.value?.tiktok_welcome_audit ?? null)
@@ -76,10 +110,18 @@ function fail(e: unknown) {
   toast.add({ title: key ? t(key) : e instanceof Error ? e.message : t('errors.generic'), color: 'error' })
 }
 function saveDetails() {
-  if (busy.value || !detailsDirty.value || !detailsValid.value) return
-  patch({ name: name.value.trim(), department_id: department.value === NONE ? null : Number(department.value) }, {
+  if (busy.value || !detailsDirty.value || !details.value.success) return
+  metaError.value = undefined
+  patch(details.value.data, {
     onSuccess: () => toast.add({ title: t('inbox.settings.saved'), color: 'success' }),
-    onError: fail,
+    onError: (error) => {
+      const field = (error as { field?: string }).field
+      if ((field === 'meta_connection_id' || field === 'meta_phone_number_id') && error instanceof Error) {
+        metaError.value = { field, message: error.message }
+        return
+      }
+      fail(error)
+    },
   })
 }
 function toggleEnabled() {
@@ -118,7 +160,7 @@ function confirmDelete() {
     <template v-if="channel && manage" #actions>
       <UButton color="neutral" variant="outline" icon="i-lucide-plug-zap" :loading="testing" :disabled="busy" :label="t('inbox.settings.channels.test')" data-testid="inbox-channel-test" @click="runTest" />
       <UButton v-if="!isTikTok && templatesOn" color="neutral" variant="outline" icon="i-lucide-file-text" :to="`/inbox/templates/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.templates.title')" data-testid="inbox-channel-templates" />
-      <UButton v-if="!isTikTok && flowsOn" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.flows.title')" data-testid="inbox-channel-flows" />
+      <UButton v-if="canManageMeta && flowsOn" color="neutral" variant="outline" icon="i-lucide-clipboard-list" :to="`/inbox/flows/channels/${channel?.id}`" :disabled="busy" :label="t('inbox.flows.title')" data-testid="inbox-channel-flows" />
       <UButton v-if="!isTikTok && can('inbox.automation.manage')" color="neutral" variant="outline" icon="i-lucide-bot-message-square" :to="`/settings/apps/inbox/auto-messages/${channel?.id}`" :disabled="busy" :label="t('inbox.automation.messages.title')" data-testid="inbox-channel-automation" />
       <UButton v-if="!isTikTok && manageTemplates" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.settings.channels.syncTemplates')" data-testid="inbox-channel-sync" @click="runSync" />
     </template>
@@ -153,6 +195,7 @@ function confirmDelete() {
       </SharedRecordSection>
 
       <form v-if="manage" @submit.prevent="saveDetails">
+        <SharedUnsavedChanges :dirty="detailsDirty && !patching" />
         <SharedRecordSection variant="panel" :title="t('inbox.settings.channels.details')">
           <div class="flex flex-col gap-4">
             <UFormField :label="t('inbox.settings.name')" required>
@@ -161,14 +204,22 @@ function confirmDelete() {
             <UFormField :label="t('inbox.settings.channels.department')" :description="t('inbox.settings.channels.departmentHint')">
               <USelect v-model="department" :items="departmentItems" class="w-full" :disabled="busy" />
             </UFormField>
+            <template v-if="isTwilio">
+              <SharedLoadingSkeleton v-if="accountsQuery.isLoading.value" />
+              <SharedPageState v-else-if="accountsQuery.error.value" :error="accountsQuery.error.value" @retry="accountsQuery.refetch()" />
+              <InboxMetaLinkFields v-else v-model:connection="metaConnection" v-model:phone="metaPhone" :accounts="metaAccounts"
+                :disabled="busy" :can-open-integrations="canOpenConnection"
+                :connection-error="metaError?.field === 'meta_connection_id' ? metaError.message : undefined" :phone-error="metaPhoneError" />
+            </template>
             <div class="flex justify-end">
-              <UButton type="submit" :disabled="busy || !detailsDirty || !detailsValid" :loading="patching" :label="t('app.save')" />
+              <UButton type="submit" :disabled="busy || !detailsDirty || !details.success" :loading="patching" :label="t('app.save')" />
             </div>
           </div>
         </SharedRecordSection>
       </form>
 
-      <InboxChannelCommerceSection v-if="!isTikTok && catalogOn && manage" :channel-id="channel.id" :manage="can('inbox.catalog.manage')" />
+      <InboxTwilioWebhook v-if="manage && isTwilio" :url="channel.twilio_webhook_url ?? null" />
+      <InboxChannelCommerceSection v-if="canManageMeta && catalogOn && manage" :channel-id="channel.id" :manage="can('inbox.catalog.manage')" />
 
       <InboxChannelOpportunityMode v-if="manage" :channel-id="channel.id" />
 
@@ -198,7 +249,8 @@ function confirmDelete() {
     <template v-if="channel" #aside>
       <SharedPropertiesPanel :title="t('inbox.settings.channels.status')">
         <SharedPropertyRow :label="t('inbox.settings.channels.kind')" :value="t(channelKindLabelKey(channel.kind))" />
-        <SharedPropertyRow v-if="!isTikTok" :label="t('inbox.settings.channels.phoneNumberId')"><bdi dir="ltr">{{ channel.phone_number_id }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow v-if="!isTikTok" :label="t(isTwilio ? 'inbox.settings.channels.twilio.phone' : 'inbox.settings.channels.phoneNumberId')"><bdi dir="ltr">{{ channel.phone_number_id }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow v-if="!isTikTok" :label="t('inbox.settings.channels.provider')" :value="t(`integrations.provider.${channel.connection.provider}`)" />
         <SharedPropertyRow :label="t('inbox.settings.channels.connection')">
           <NuxtLink v-if="canOpenConnection" :to="connectionPath" class="text-primary hover:underline" data-testid="inbox-channel-connection-link"><bdi dir="auto">{{ connectionLabel }}</bdi></NuxtLink>
           <bdi v-else dir="auto">{{ connectionLabel }}</bdi>

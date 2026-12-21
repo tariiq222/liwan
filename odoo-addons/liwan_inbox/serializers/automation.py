@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Wire shapes of the automation: channel messages and survey, and rules (packages/contracts/src/inbox)."""
-from odoo.addons.liwan_inbox.serializers.conversation import dump_ref
+from odoo.addons.liwan_inbox.serializers.conversation import (
+    dump_channel_provider,
+    dump_ref,
+)
 
 
 def dump_content(auto_message):
@@ -10,6 +13,7 @@ def dump_content(auto_message):
 
 def dump_channel_automation(channel):
     return {
+        **dump_channel_provider(channel),
         'welcome': {
             'enabled': channel.welcome_enabled, 'idle_days': channel.welcome_idle_days,
             'content': dump_content(channel._liwan_auto_message('welcome')),

@@ -5946,7 +5946,7 @@
         "inbox.whatsapp"
       ],
       "handler": "verify",
-      "no_capability_reason": "WhatsApp webhook (machine to machine): Meta signs every POST with HMAC-SHA256 over the raw body and the GET handshake carries the channel verify token; the route runs as the inactive inbox hook identity that may only read channels and create raw events, so there is no user to hold a capability."
+      "no_capability_reason": "WhatsApp machine callbacks run as the restricted inbox hook identity without a user session. Meta signs the raw JSON and verifies the GET handshake with a token. Twilio signs the configured URL and form fields with the auth token of the account matching the WhatsApp number."
     },
     "GET /api/v1/inbox/messages/{message_id}/attachments/{attachment_id}/download": {
       "addon": "liwan_inbox",
@@ -7593,6 +7593,19 @@
       ],
       "handler": "product_image",
       "no_capability_reason": "Public catalog product image under /api/v1/public/ (auth='public', no session): authorized by the item's own random image token, compared in constant time; no user and no capability exist for Meta's fetcher."
+    },
+    "GET /api/v1/public/inbox/twilio/media/{message_id}": {
+      "addon": "liwan_inbox",
+      "auth": "public",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "inbox.enabled",
+        "inbox.whatsapp"
+      ],
+      "handler": "twilio_media",
+      "no_capability_reason": "A Twilio media fetcher has no user session or capability. The public route requires a short-lived token bound to the outbound WhatsApp message and its private attachment, and rejects inactive senders."
     },
     "GET /api/v1/public/payments/hooks/{code}/{kind}": {
       "addon": "liwan_payments",
@@ -15841,7 +15854,7 @@
         "inbox.whatsapp"
       ],
       "handler": "receive",
-      "no_capability_reason": "WhatsApp webhook (machine to machine): Meta signs every POST with HMAC-SHA256 over the raw body and the GET handshake carries the channel verify token; the route runs as the inactive inbox hook identity that may only read channels and create raw events, so there is no user to hold a capability."
+      "no_capability_reason": "WhatsApp machine callbacks run as the restricted inbox hook identity without a user session. Meta signs the raw JSON and verifies the GET handshake with a token. Twilio signs the configured URL and form fields with the auth token of the account matching the WhatsApp number."
     },
     "POST /api/v1/inbox/messages/{message_id}/reaction": {
       "addon": "liwan_inbox",

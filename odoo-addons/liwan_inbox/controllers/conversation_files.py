@@ -152,8 +152,10 @@ class ConversationFilesController(http.Controller):
         """Store a file for a later reply; it hangs on the conversation until a reply uses it or a day passes."""
         conversation = visible_conversation(conversation_id)
         name, raw, mimetype = parse_upload(payload)
+        if conversation.channel_id._liwan_is_twilio() and not media_rules.twilio_can_send(mimetype):
+            reject(request.env._('This file type cannot be sent through Twilio.'), 'data')
         attachment = request.env['ir.attachment'].create({
             'name': name, 'raw': raw, 'mimetype': mimetype, 'type': 'binary',
-            'res_model': conversation._name, 'res_id': conversation.id,
+            'res_model': conversation._name, 'res_id': conversation.id, 'company_id': conversation.company_id.id,
         })
         return request.make_json_response(dump_attachment(attachment), status=201)

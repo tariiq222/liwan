@@ -39,6 +39,8 @@ class LiwanInboxMetaAnalytics(models.AbstractModel):
     def _liwan_sync(self, channel):
         """Pull the pricing and template analytics of one channel; a provider error is kept on the channel, not raised."""
         channel.ensure_one()
+        if channel._liwan_is_twilio():
+            return
         now = fields.Datetime.now()
         channel.write({'analytics_attempted_at': now, 'analytics_sync_requested': False})
         try:
@@ -139,7 +141,7 @@ class LiwanInboxMetaAnalytics(models.AbstractModel):
         A run cut short by the cron budget continues with the channels that have no reading yet, then the oldest ones;
         a synced channel moves to the end, so the same tail cannot starve on every run.
         """
-        base = [('kind', '=', 'whatsapp'), *self.env['liwan.inbox.channel']._liwan_sendable_domain()]
+        base = [('connection_id.provider', '=', 'meta'), *self.env['liwan.inbox.channel']._liwan_connected_domain()]
         never = self.env['liwan.inbox.channel'].search(base + [('analytics_synced_at', '=', False)], order='id')
         old = self.env['liwan.inbox.channel'].search(base + [('analytics_synced_at', '!=', False)], order='analytics_synced_at asc, id')
         for channels in (never, old):
@@ -149,7 +151,8 @@ class LiwanInboxMetaAnalytics(models.AbstractModel):
     @api.model
     def _liwan_run_requested(self):
         channels = self.env['liwan.inbox.channel'].search([
-            ('analytics_sync_requested', '=', True), *self.env['liwan.inbox.channel']._liwan_sendable_domain(),
+            ('connection_id.provider', '=', 'meta'), ('analytics_sync_requested', '=', True),
+            *self.env['liwan.inbox.channel']._liwan_connected_domain(),
         ])
         process_each(channels, self._liwan_sync, self._liwan_failed)
 

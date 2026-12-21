@@ -60,7 +60,13 @@ file the tool does not scan).
      `/api/v1/inbox/hooks/whatsapp` and `POST` on `/api/v1/inbox/hooks/tiktok` use `type='http'`,
      `auth='inbox_hook'` and `save_session=False`. WhatsApp `GET` checks the provider verification token.
      Both `POST` operations verify the provider signature. These callbacks use the dedicated hook
-     identity without session authentication. Each exception is listed with its reason in
+     identity without session authentication. The integration namespace `/api/v1/integration/*` is a
+     further exception (owner decision F, 2026-12-21): its routes use `auth='integration_key'` and
+     `save_session=False`, run as a dedicated machine identity with its own ACLs and no `sudo()` path, and a
+     scoped key may be bound to one record. Every refusal is the same 404, and the browser never calls it with
+     a session. A publishable key (decision G) is the only browser caller, from another origin, with the key as
+     a bearer token and no cookie, limited to browser-safe scopes, the intake's origin allowlist and its human
+     check. Each exception is listed with its reason in
      `tools/route_gate_allowlist.json`.
    - A write path with no capability check, or one that ignores current-company or record visibility.
    - A raw `read()` result sent to the client instead of a whitelisting serializer.

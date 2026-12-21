@@ -1,14 +1,21 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import re
+from typing import NamedTuple
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
 from .access_service import MANAGE_CHANNELS
-from .constants import CHANNEL_FEATURES, CHANNEL_USES
-from .integration_registry import USE_PROVIDERS
+from .constants import (
+    CHANNEL_FEATURES,
+    CHANNEL_USES,
+    CSAT_OPTIONS,
+    TWILIO_PHONE,
+    TWILIO_USE,
+)
+from .integration_registry import CHANNEL_PROVIDERS, USE_PROVIDERS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_inbox.adapters import errors, tiktok
+from odoo.addons.liwan_inbox.adapters import errors, tiktok, twilio_sender, whatsapp
 from odoo.addons.liwan_inbox.adapters.whatsapp import Credentials
 from odoo.addons.liwan_integrations_sa.providers import errors as integration_errors
 
@@ -20,7 +27,37 @@ FORBIDDEN = 'forbidden'
 # every channel of it) and the company whose inbox the row routes the conversations into. Everything else on a
 # channel (its name, its state, its own automation and health) is the row's own business and follows the capability
 # of the route that writes it.
-DESTINATION_FIELDS = frozenset({'phone_number_id', 'connection_id', 'owner_company_id'})
+PRIMARY_DESTINATION_FIELDS = frozenset({'kind', 'phone_number_id', 'connection_id', 'owner_company_id'})
+META_FIELDS = frozenset({'meta_connection_id', 'meta_phone_number_id'})
+DESTINATION_FIELDS = PRIMARY_DESTINATION_FIELDS | META_FIELDS
+
+
+# Twilio already stores the confirmed E.164 sender as its destination. Meta learns its number from
+# Graph health. The comparison strips presentation formatting and leaves short or missing readings null.
+CONFIRMED_PHONE_SQL = r'''
+    substring(
+        regexp_replace(
+            CASE WHEN left(phone_number_id, 1) = '+' THEN phone_number_id ELSE display_phone_number END,
+            '[+().[:space:]-]', '', 'g'
+        ) FROM '^[1-9][0-9]{6,14}$'
+    )
+'''.strip()
+CONNECTED_WHATSAPP_SQL = "kind = 'whatsapp' AND state = 'connected'"
+# The states a channel may send in: a draft or disabled one is a hand-off, an errored one only failed its last health check.
+SENDING_STATES = ('connected', 'error')
+
+
+class Route(NamedTuple):
+    """The four routing decisions of one channel (`LiwanInboxChannel._liwan_route`)."""
+    send: bool  # outbound: replies, the outbox, typing, reactions, read receipts, media
+    messages: bool  # a signed customer message is stored for this channel
+    statuses: bool  # a signed status report of an earlier send is stored for this channel
+    campaigns: bool  # a campaign launches and advances on this channel
+
+
+def twilio_holds(owner, number):
+    """Whether OWNER, the holder of the confirmed NUMBER, is a Twilio channel: its destination is that E.164 number."""
+    return owner.phone_number_id == f'+{number}'
 
 
 class LiwanInboxChannel(models.Model):
@@ -57,6 +94,9 @@ class LiwanInboxChannel(models.Model):
     connection_id = fields.Many2one('liwan.integration.connection', required=True, index=True, ondelete='restrict')
     # The WhatsApp number of the account this channel serves; a TikTok channel is its account and has none.
     phone_number_id = fields.Char()
+    # A verified management connection leaves inbound and outbound delivery with Twilio.
+    meta_connection_id = fields.Many2one('liwan.integration.connection', index=True, ondelete='restrict', copy=False)
+    meta_phone_number_id = fields.Char(copy=False)
     last_error = fields.Char()
     last_event_at = fields.Datetime()
     conversation_ids = fields.One2many('liwan.inbox.conversation', 'channel_id')
@@ -76,6 +116,15 @@ class LiwanInboxChannel(models.Model):
         'UNIQUE(phone_number_id)', 'This WhatsApp phone number id is already connected.',
     )
 
+    _meta_destination_unique = models.UniqueIndex(
+        "(COALESCE(meta_phone_number_id, phone_number_id)) WHERE kind = 'whatsapp' AND state != 'disabled'",
+        'The Meta phone number id is already used by a WhatsApp channel.',
+    )
+    _confirmed_number_unique = models.UniqueIndex(
+        f'({CONFIRMED_PHONE_SQL}) WHERE {CONNECTED_WHATSAPP_SQL}',
+        'This WhatsApp number already has an active channel. Disable that channel before connecting this one.',
+    )
+
     @api.constrains('welcome_idle_days', 'away_repeat_hours')
     def _check_automation_ranges(self):
         for channel in self:
@@ -89,11 +138,25 @@ class LiwanInboxChannel(models.Model):
                 not 1 <= len(label) <= 20 for label in (channel.csat_good, channel.csat_neutral, channel.csat_bad)
             ):
                 raise ValidationError(self.env._('The survey question is at most 1024 characters and each answer 1 to 20.'))
+            self.env['liwan.inbox.message']._liwan_check_twilio_content(channel, channel._liwan_csat_values())
 
-    @api.constrains('kind', 'phone_number_id')
+    def _liwan_csat_values(self):
+        self.ensure_one()
+        return {
+            'kind': 'interactive', 'interactive_type': 'buttons', 'body': self.csat_question,
+            'option_ids': [
+                (0, 0, {'sequence': index, 'option_id': option_id, 'title': self[label_field]})
+                for index, (option_id, label_field, _score) in enumerate(CSAT_OPTIONS)
+            ],
+        }
+
+    @api.constrains('kind', 'phone_number_id', 'connection_id')
     def _check_phone_number_id(self):
         for channel in self.filtered(lambda channel: channel.kind == 'whatsapp'):
-            if not PROVIDER_ID.match(channel.phone_number_id or ''):
+            if channel._liwan_is_twilio():
+                if not TWILIO_PHONE.fullmatch(channel.phone_number_id or ''):
+                    raise ValidationError(self.env._('The Twilio number must be in E.164 format.'))
+            elif not PROVIDER_ID.fullmatch(channel.phone_number_id or ''):
                 raise ValidationError(self.env._('The phone number id must be 5 to 32 digits.'))
 
     @api.constrains('kind', 'connection_id', 'owner_company_id')
@@ -101,8 +164,21 @@ class LiwanInboxChannel(models.Model):
         """A channel serves the account of the provider of its kind, connected by its own company."""
         for channel in self:
             connection = channel.connection_id
-            if connection.provider != USE_PROVIDERS[channel.kind] or connection.company_id != channel.owner_company_id:
-                raise ValidationError(self.env._('The channel needs a %(provider)s connection of its own company.', provider=USE_PROVIDERS[channel.kind]))
+            if connection.provider not in CHANNEL_PROVIDERS[channel.kind] or connection.company_id != channel.owner_company_id:
+                raise ValidationError(self.env._('The channel needs a supported provider connection of its own company.'))
+
+    @api.constrains(*DESTINATION_FIELDS)
+    def _check_meta_connection(self):
+        for channel in self:
+            connection = channel.meta_connection_id
+            phone_id = channel.meta_phone_number_id
+            if not connection and not phone_id:
+                continue
+            if (
+                not channel._liwan_is_twilio() or connection.provider != 'meta'
+                or connection.company_id != channel.owner_company_id or not PROVIDER_ID.fullmatch(phone_id or '')
+            ):
+                raise ValidationError(self.env._('A Twilio channel needs a Meta management connection and number id of its own company.'))
 
     @api.constrains('department_id', 'owner_company_id')
     def _check_department_company(self):
@@ -142,20 +218,22 @@ class LiwanInboxChannel(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         """Gate a new destination by who may own one, then each channel by its kind's sub-feature and the limit."""
-        destinations = [values for values in vals_list if DESTINATION_FIELDS & set(values)]
-        if destinations:
-            self._liwan_require_destination_writer(
-                self.env['res.company'].browse(values.get('owner_company_id') or self.env.company.id)
-                for values in destinations
-            )
+        self._liwan_require_destination_writer(
+            self.env['res.company'].browse(values.get('owner_company_id') or self.env.company.id)
+            for values in vals_list
+        )
         entitlement = self.env['liwan.entitlement.service']
         for feature in sorted({
             CHANNEL_FEATURES[kind] for kind in (vals.get('kind') or 'whatsapp' for vals in vals_list)
             if kind in CHANNEL_FEATURES
         }):
             entitlement.require(feature)
-        entitlement._liwan_claim_channels(len(vals_list))
-        return super().create(vals_list)
+        with self.env.cr.savepoint():
+            entitlement._liwan_claim_channels(len(vals_list))
+            channels = super().create(vals_list)
+            for channel in channels.filtered(lambda row: row._liwan_is_twilio()):
+                channel._liwan_validate_provider_destination()
+        return channels
 
     def write(self, vals):
         """Refuse a write that moves the destination or re-points it at another number or account."""
@@ -164,7 +242,21 @@ class LiwanInboxChannel(models.Model):
             if vals.get('owner_company_id'):
                 owners |= self.env['res.company'].browse(vals['owner_company_id'])
             self._liwan_require_destination_writer(owners)
-        return super().write(vals)
+        if PRIMARY_DESTINATION_FIELDS & set(vals):
+            if any(channel._liwan_is_twilio() for channel in self) or (
+                vals.get('connection_id') and self.env['liwan.integration.connection'].browse(vals['connection_id']).provider == 'twilio'
+            ):
+                raise ValidationError(self.env._('The delivery destination of a Twilio channel cannot be changed.'))
+        if not META_FIELDS & set(vals):
+            return super().write(vals)
+        with self.env.cr.savepoint():
+            result = super().write({
+                **vals, 'commerce_cart_enabled': False, 'commerce_catalog_visible': False,
+                'commerce_settings_read_at': False, 'commerce_phone': False,
+            })
+            for channel in self.filtered('meta_connection_id'):
+                channel._liwan_validate_provider_destination()
+        return result
 
     def unlink(self):
         # Every row names a destination: its number, and the provider account it is served through.
@@ -177,33 +269,148 @@ class LiwanInboxChannel(models.Model):
         self.env['liwan.entitlement.service']._liwan_claim_channels(-len(self))
         return super().unlink()
 
-    def _liwan_credentials(self):
-        """The provider credentials of this channel, read from its connection (a TikTok token is refreshed by the service)."""
+    def _liwan_is_twilio(self):
         self.ensure_one()
+        return self.kind == 'whatsapp' and self.connection_id.provider == 'twilio'
+
+    def _liwan_twilio_access(self):
+        self.ensure_one()
+        if not self._liwan_is_twilio() or self.connection_id.state == 'disabled':
+            raise errors.ProviderError(self.env._('Connect the Twilio account before using this WhatsApp sender.'), False)
+        access = self._liwan_connection_access(self.connection_id, TWILIO_USE)
+        if not access.get('auth_token'):
+            raise errors.ProviderError(self.env._('The Twilio connection has no auth token.'), False)
+        return access
+
+    def _liwan_connection_access(self, connection, use):
         try:
-            access = self.connection_id._liwan_access(CHANNEL_USES[self.kind])
+            return connection._liwan_access(use)
         except integration_errors.ProviderError as error:
             raise errors.ProviderError(str(error), error.retryable, error.code) from error
+
+    def _liwan_meta_connection(self):
+        self.ensure_one()
+        if self.kind != 'whatsapp':
+            return self.env['liwan.integration.connection']
+        return self.meta_connection_id if self._liwan_is_twilio() else self.connection_id
+
+    def _liwan_has_meta(self):
+        self.ensure_one()
+        connection = self._liwan_meta_connection()
+        return bool(connection and (
+            connection.state == 'connected' if self._liwan_is_twilio() else connection.state != 'disabled'
+        ))
+
+    def _liwan_credentials(self):
+        """Credentials for direct Meta or TikTok, or the verified Meta management link of a Twilio channel."""
+        self.ensure_one()
         if self.kind == 'tiktok':
+            access = self._liwan_connection_access(self.connection_id, CHANNEL_USES['tiktok'])
             return tiktok.Credentials(access['external_id'], access['access_token'])
+        if self._liwan_is_twilio() and not self._liwan_has_meta():
+            raise UserError(self.env._('This action needs a verified Meta management connection for the WhatsApp number.'))
+        connection = self._liwan_meta_connection()
+        access = self._liwan_connection_access(connection, CHANNEL_USES['whatsapp'])
         if not access.get('access_token'):
             raise UserError(self.env._('The connection has no access token.'))
         return Credentials(
-            phone_number_id=self.phone_number_id, business_account_id=access['external_id'], access_token=access['access_token'],
+            phone_number_id=self.meta_phone_number_id if self._liwan_is_twilio() else self.phone_number_id,
+            business_account_id=access['external_id'], access_token=access['access_token'],
         )
 
-    def _liwan_can_send(self):
-        """Whether the channel is connected and so is the account behind it."""
+    def _liwan_twilio_sender(self, access, details=False):
         self.ensure_one()
-        return self.state == 'connected' and self.connection_id.state == 'connected'
+        sender = twilio_sender.find_sender(access, self.phone_number_id)
+        if not sender:
+            raise errors.ProviderError(self.env._('This WhatsApp number is not a sender on the Twilio account.'), False)
+        return twilio_sender.read_sender(access, sender) if details else sender
+
+    def _liwan_validate_provider_destination(self):
+        self.ensure_one()
+        try:
+            sender = self._liwan_twilio_sender(self._liwan_twilio_access())
+            if self.meta_connection_id:
+                credentials = self._liwan_credentials()
+                config = sender.get('configuration')
+                waba = config.get('waba_id') if isinstance(config, dict) else None
+                if (waba and waba != credentials.business_account_id) or (
+                    whatsapp.account_phone_number(credentials) != self.phone_number_id
+                ):
+                    raise ValidationError(self.env._('The Meta account and phone number must match the Twilio sender.'))
+        except errors.ProviderError as error:
+            raise ValidationError(str(error)) from error
+
+    def _liwan_flush_routing(self):
+        self.flush_model(['kind', 'state', 'phone_number_id', 'display_phone_number', 'connection_id'])
+        self.env['liwan.integration.connection'].flush_model(['state', 'provider'])
 
     @api.model
-    def _liwan_sendable_domain(self):
-        """The domain of the channels `_liwan_can_send` accepts."""
+    def _liwan_number_owners(self, numbers):
+        """The channel that holds each confirmed WhatsApp number of `numbers` (digits only), keyed by the number.
+
+        The only place the precedence lives. A candidate is a WhatsApp channel that is not disabled, on a connection
+        that is not disabled. A usable one (`connected` or `error`: a failed health check is a reading, not a hand-off)
+        comes before a draft; then a connected channel (at most one per number, by the unique index), then Twilio (it
+        receives the customer's replies), then the lowest id. A draft holds its number only while no usable channel
+        does: it takes the customer's messages but cannot send until it is connected. Plain SQL on the inbox's own
+        table and the connection state, so the webhook identity reads it without a connection ACL.
+        """
+        numbers = tuple({number for number in numbers if number})
+        if not numbers:
+            return {}
+        self._liwan_flush_routing()
+        self.env.cr.execute(
+            'SELECT DISTINCT ON (candidate.number) candidate.number, candidate.id '
+            f'FROM (SELECT ({CONFIRMED_PHONE_SQL}) AS number, id, state, connection_id FROM liwan_inbox_channel '
+            "      WHERE kind = 'whatsapp' AND state != 'disabled') candidate "
+            'JOIN liwan_integration_connection connection ON connection.id = candidate.connection_id '
+            "WHERE candidate.number IN %s AND connection.state != 'disabled' "
+            'ORDER BY candidate.number, candidate.state IN %s DESC, candidate.state = %s DESC, '
+            "connection.provider = 'twilio' DESC, candidate.id",
+            [numbers, SENDING_STATES, 'connected'],
+        )
+        return {number: self.browse(channel_id) for number, channel_id in self.env.cr.fetchall()}
+
+    def _liwan_route(self):
+        """What this channel does with its number: send, take customer messages and status reports, run campaigns.
+
+        WhatsApp follows `_liwan_number_owners`: the usable holder of the confirmed number sends (also in `error`: the
+        send itself reports a real provider failure) and takes the customer's messages; a draft holder takes them too,
+        to be answered once connected. A Meta channel takes its own deliveries; the webhook drops their customer
+        messages when Twilio holds the signed number (`has_twilio_sender`). A Meta channel without a confirmed number
+        yet cannot be ranked and sends alone. A status report settles an earlier send, so every channel takes its own
+        unless it or its connection is disabled. Campaigns need the holder's last check passed on a connected account;
+        they wait while it is in `error`. TikTok sends while its account is connected and its channel is connected or
+        in `error`.
+        """
+        self.ensure_one()
+        self._liwan_flush_routing()
+        self.env.cr.execute(
+            f"SELECT channel.state, connection.state, connection.provider = 'twilio', channel.number "
+            f'FROM (SELECT ({CONFIRMED_PHONE_SQL}) AS number, state, connection_id FROM liwan_inbox_channel WHERE id = %s) channel '
+            'JOIN liwan_integration_connection connection ON connection.id = channel.connection_id',
+            [self.id],
+        )
+        state, connection_state, is_twilio, number = self.env.cr.fetchone()
+        statuses = state != 'disabled' and connection_state != 'disabled'
+        checked = state == 'connected' and connection_state == 'connected'
+        if self.kind == 'tiktok':
+            send = state in SENDING_STATES and connection_state == 'connected'
+            return Route(send=send, messages=statuses, statuses=statuses, campaigns=send and checked)
+        owner = self._liwan_number_owners([number]).get(number) if number else None
+        usable = statuses and state in SENDING_STATES
+        send = usable and (owner == self if number else True)
+        # A Meta delivery's customer messages are dropped per signed number by the webhook's `has_twilio_sender`.
+        messages = owner == self if is_twilio else statuses
+        return Route(send=send, messages=messages, statuses=statuses, campaigns=send and checked)
+
+    @api.model
+    def _liwan_connected_domain(self):
+        """The domain of the channels whose last health check passed and whose account is connected."""
         return [('state', '=', 'connected'), ('connection_id.state', '=', 'connected')]
 
     def _liwan_test_connection(self):
-        """Test the provider connection: Meta's health for WhatsApp, the business profile for TikTok."""
+        """Test WhatsApp sender health or TikTok's business profile."""
         self.ensure_one()
         if self.kind == 'tiktok':
             self._liwan_tiktok_test_connection()
@@ -225,12 +432,30 @@ class LiwanInboxChannel(models.Model):
         matches = [
             match for match in (
                 ('connection_id', 'in', [account['id'] for account in accounts]) if accounts else None,
-                ('phone_number_id', 'in', list(phone_number_ids)) if phone_number_ids else None,
+                ('phone_number_id', 'in', [phone for phone in phone_number_ids if PROVIDER_ID.fullmatch(phone)])
+                if phone_number_ids else None,
             ) if match
         ]
         if not matches:
             return self.browse()
-        return self.search([('kind', '=', kind), ('state', '!=', 'disabled'), *['|'] * (len(matches) - 1), *matches], order='id')
+        return self.search([
+            ('kind', '=', kind), ('state', '!=', 'disabled'),
+            *['|'] * (len(matches) - 1), *matches,
+        ], order='id')
+
+    @api.model
+    def _liwan_hook_twilio_channels(self, account_sid, phone_numbers, *, status=False):
+        # Resolve both the account and number without granting the hook identity a connection ACL.
+        # Each channel takes what its route accepts: a status report settles its own earlier send, a customer message goes
+        # to the holder of the number (also while its health check is failing: a 4xx is never retried by Twilio, so the
+        # message would be lost), the one whose number the Meta delivery has already dropped.
+        accounts = self.env['liwan.integration.connection']._liwan_webhook_accounts('twilio', [account_sid])
+        channels = self.search([
+            ('kind', '=', 'whatsapp'), ('state', '!=', 'disabled'),
+            ('connection_id', 'in', [account['id'] for account in accounts]), ('phone_number_id', 'in', list(phone_numbers)),
+        ], order='id')
+        decision = 'statuses' if status else 'messages'
+        return channels.filtered(lambda channel: getattr(channel._liwan_route(), decision))
 
     def _liwan_hook_secret(self, name):
         """One decrypted secret of the channel's connection for a webhook check, or None when it is not set."""
@@ -250,9 +475,10 @@ class LiwanInboxChannel(models.Model):
     def _liwan_set_auto_message(self, purpose, content):
         """Store the welcome or away content (model values; None removes it)."""
         self.ensure_one()
-        self.env['liwan.inbox.auto.message']._liwan_upsert(
-            self._liwan_auto_message(purpose), {'purpose': purpose, 'channel_id': self.id}, content,
-        )
+        Auto = self.env['liwan.inbox.auto.message']
+        if self[f'{purpose}_enabled']:
+            Auto._liwan_check_twilio_content(self, content)
+        Auto._liwan_upsert(self._liwan_auto_message(purpose), {'purpose': purpose, 'channel_id': self.id}, content)
 
     def _liwan_fill_automation(self, welcome, away):
         """Set the welcome and away messages that the channel does not have yet (a sector preset); they stay as switched."""

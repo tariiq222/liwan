@@ -21,8 +21,11 @@ class LiwanInboxChannel(models.Model):
     def _liwan_catalog(self):
         """The catalog of this channel's WhatsApp account (empty when none is connected)."""
         self.ensure_one()
-        return self.env['liwan.inbox.catalog'].search([
-            ('business_account_id', '=', self.connection_id.external_id), ('company_id', '=', self.owner_company_id.id),
+        Catalog = self.env['liwan.inbox.catalog']
+        if self.kind != 'whatsapp' or (self._liwan_is_twilio() and not self._liwan_has_meta()):
+            return Catalog
+        return Catalog.search([
+            ('business_account_id', '=', self._liwan_meta_connection().external_id), ('company_id', '=', self.owner_company_id.id),
         ], limit=1)
 
     def _liwan_catalog_id(self):

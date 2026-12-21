@@ -33,6 +33,7 @@ import { defaultWebAuthn, type WebAuthnLib } from './admin-auth/webauthn.js'
 import { enqueueSharedJob } from './shared/job-store.js'
 import { readTenantStorage, requestTenantStorage } from './shared/tenant-storage.js'
 import { listSharedBackups } from './shared/backup-list.js'
+import { listBackupStatus } from './shared/backup-status.js'
 import { requestSharedJobRecovery, UnsupportedRecoveryOperation } from './shared/job-recovery.js'
 import { requestSharedJobAbandon, UnsupportedAbandonOperation } from './shared/job-abandon.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -600,6 +601,13 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
         return respond(res, 200, { snapshotRevision: result.snapshotRevision })
       }
       if (method === 'GET' && pathname === '/v1/context') return respond(res, 200, { enabled: true, capabilities: auth.capabilities, shared_onboarding_enabled: await sharedOnboardingEnabled(config) })
+      if (method === 'GET' && pathname === '/v1/backup-status') {
+        requireCapability(auth, 'vendor.read')
+        return respond(res, 200, await listBackupStatus(pool, {
+          page: pageFrom(url), directory: config.backupReportDir, registryPath: config.tenantRegistryPath,
+          includeControl: auth.capabilities.includes('vendor.operations.run'),
+        }))
+      }
       if (method === 'GET' && pathname === '/v1/overview') {
         requireCapability(auth, 'vendor.read')
         const health = await overviewHealth(pool, auth)

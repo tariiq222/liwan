@@ -353,11 +353,22 @@ cross-addon links.
   `/api/v1/inbox/hooks/tiktok` use `type='http'`, `auth='inbox_hook'` and `save_session=False`.
   WhatsApp `GET` checks the provider verification token. Both `POST` operations verify the
   provider signature. These callbacks use the dedicated hook identity without session
-  authentication and are listed in `tools/route_gate_allowlist.json`.
+  authentication and are listed in `tools/route_gate_allowlist.json`. The integration namespace
+  `/api/v1/integration/*` is a documented exception (owner decision F, 2026-12-21): its routes authenticate
+  with an integration key through the dedicated auth method `auth='integration_key'` (the same mechanism as
+  `auth='inbox_hook'` in `odoo-addons/liwan_inbox/models/ir_http.py`) with `save_session=False`. They run as
+  a dedicated machine identity with its own ACLs and have no `sudo()` path. A key carries scopes and may be
+  bound to one record. Every refusal (wrong, rotated or disabled key, missing scope, disabled feature or
+  intake) is the same 404. Each route is listed with its reason in `tools/route_gate_allowlist.json`, and the
+  browser never calls this namespace with a session. A publishable key (owner decision G, 2026-12-21) is the
+  one case where a browser on another origin calls this namespace: it sends the key as a bearer token and no
+  cookie, and the key is limited to browser-safe scopes (today `crm.leads.create`), to the intake's origin
+  allowlist and to the intake's human-check setting. The LiwanOS web app itself never uses this namespace and
+  uses the session cookie only.
   Return serializer-whitelisted shapes and structured
   errors with a real HTTP status: 403 `forbidden`, 404 `not_found`, and 422
   `invalid` where applicable. Browser traffic uses the session cookie, not a
-  bearer token.
+  bearer token; the publishable key above is the one exception.
 - Keep `/api/v1/people?q=` and its user-id `PersonRef` contract unchanged.
   HR employee ids and user ids are distinct resources and must not be merged.
 - `sudo()` is allowed only in the documented cases. `tools/arch_documented_sudo.json` is their single
