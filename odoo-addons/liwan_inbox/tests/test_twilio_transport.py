@@ -1,0 +1,358 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+import json
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
+
+from odoo import fields
+from odoo.tests import tagged
+from odoo.tests.common import BaseCase
+
+from . import whatsapp_payloads as wa
+from .common import PHONE_ID, LiwanInboxCase
+from odoo.addons.liwan_inbox.adapters import (
+    errors,
+    media_download,
+    twilio,
+    twilio_sender,
+    whatsapp,
+)
+from odoo.addons.liwan_integrations_sa.providers import errors as integration_errors
+from odoo.addons.liwan_integrations_sa.providers.twilio import client, signature
+from odoo.addons.liwan_platform.secret_mask import mask_access_tokens
+
+HOOK = '/api/v1/inbox/hooks/whatsapp'
+PUBLIC_URL = 'https://liwan.test' + HOOK
+ACCOUNT = 'AC' + '1' * 32
+TOKEN = 'twilio-auth-token-0123456789abcdef'
+SENDER = '+966500000001'
+CUSTOMER = '+966500000002'
+MESSAGE = 'SM' + '2' * 32
+MEDIA = 'ME' + '3' * 32
+CONTENT = 'HX' + '4' * 32
+INBOUND = {'AccountSid': ACCOUNT, 'MessageSid': MESSAGE, 'From': 'whatsapp:' + CUSTOMER, 'To': 'whatsapp:' + SENDER}
+
+
+def make_twilio_channel(env):
+    connection = env['liwan.integration.connection'].create({
+        'provider': 'twilio', 'external_id': ACCOUNT, 'state': 'connected',
+    })
+    connection._liwan_store_secrets({'auth_token': TOKEN})
+    with patch.object(twilio_sender, 'find_sender', return_value={'status': 'ONLINE'}):
+        return env['liwan.inbox.channel'].create({
+            'name': 'Twilio WhatsApp', 'kind': 'whatsapp', 'state': 'connected',
+            'phone_number_id': SENDER, 'connection_id': connection.id,
+        })
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestTwilioTransportPayloads(BaseCase):
+
+    def test_payloads_preserve_location_option_and_flow_submission(self):
+        now = fields.Datetime.now()
+        location = twilio.parse_event({**INBOUND, 'Latitude': '0', 'Longitude': '46.7', 'Label': 'Riyadh'}, now)
+        self.assertEqual((location.wa_id, location.kind, location.location.latitude), (CUSTOMER[1:], 'location', 0))
+        option = twilio.parse_event({**INBOUND, 'ButtonText': 'Yes', 'ButtonPayload': 'reply_yes'}, now)
+        self.assertEqual((option.kind, option.option.id, option.option.title), ('interactive', 'reply_yes', 'Yes'))
+        answers = {'flow_token': 'token', 'rating': '5'}
+        for form in (
+            {'FlowData': json.dumps(answers)},
+            {'InteractiveData': json.dumps({'flowResponse': answers})},
+            {'MessageType': 'interactive', 'InteractiveData': json.dumps(answers)},
+            {'MessageType': 'nfm_reply', 'InteractiveData': json.dumps(answers)},
+        ):
+            with self.subTest(form=form):
+                flow = twilio.parse_event({**INBOUND, **form}, now)
+                self.assertEqual((flow.kind, flow.flow_response.flow_token, flow.flow_response.values),
+                                 ('flow_response', 'token', {'rating': '5'}))
+        other = twilio.parse_event({
+            **INBOUND, 'MessageType': 'text', 'Body': 'ordinary', 'InteractiveData': json.dumps(answers),
+        }, now)
+        self.assertEqual(other.kind, 'text')
+
+    def test_status_routes_on_from_and_never_looks_like_an_inbound_reply(self):
+        params = {**INBOUND, 'From': 'whatsapp:' + SENDER, 'To': 'whatsapp:' + CUSTOMER,
+                  'MessageStatus': 'delivered', 'EventType': 'READ'}
+        self.assertEqual(twilio.event_destination(params), (ACCOUNT, SENDER))
+        self.assertTrue(twilio.is_status_callback(params))
+        self.assertEqual(twilio.parse_event(params, fields.Datetime.now()).status, 'read')
+        inbound = {**INBOUND, 'SmsStatus': 'received'}
+        self.assertEqual(twilio.event_destination(inbound), (ACCOUNT, SENDER))
+        self.assertFalse(twilio.is_status_callback(inbound))
+
+    def test_meta_suppression_keeps_status_and_account_updates(self):
+        incoming = wa.inbound_text()
+        change = incoming['entry'][0]['changes'][0]
+        change['value']['metadata']['display_phone_number'] = '+966 (500) 000-001'
+        change['value']['statuses'] = wa.status('wamid.OUT', 'delivered')['entry'][0]['changes'][0]['value']['statuses']
+        account = wa.template_event(whatsapp.STATUS_FIELD, {
+            'message_template_id': '123', 'message_template_name': 'welcome',
+            'message_template_language': 'ar', 'event': 'APPROVED',
+        }, account_id='1')
+        incoming['entry'] += account['entry']
+        check = Mock(return_value=True)
+
+        routed = whatsapp.without_twilio_inbound(incoming, PHONE_ID, None, check)
+        status, template = whatsapp.parse_events(routed, PHONE_ID, '1')
+        check.assert_called_once_with({'966500000001'})
+        self.assertIn('messages', incoming['entry'][0]['changes'][0]['value'])
+        self.assertEqual((status.provider_id, status.status), ('wamid.OUT', 'delivered'))
+        self.assertEqual((template.template_id, template.event), ('123', 'APPROVED'))
+
+        check.reset_mock()
+        self.assertIsNone(whatsapp.without_twilio_inbound(incoming, '987654321', None, check))
+        check.assert_not_called()
+
+    def test_media_must_belong_to_the_signed_account_and_message(self):
+        url = f'{client.API_BASE}/Accounts/{ACCOUNT}/Messages/{MESSAGE}/Media/{MEDIA}'
+        params = {**INBOUND, 'NumMedia': '1', 'MediaUrl0': url, 'MediaContentType0': 'image/jpeg'}
+        self.assertEqual(twilio.parse_event(params, fields.Datetime.now()).media_id, url)
+        for invalid in ('https://files.example/tool', url.replace(MESSAGE, 'SM' + 'a' * 32)):
+            with self.subTest(url=invalid):
+                self.assertFalse(twilio.parse_event({**params, 'MediaUrl0': invalid}, fields.Datetime.now()).media_id)
+
+    def test_cart_payload_reuses_the_validated_inbound_order(self):
+        cart = {
+            'catalog_id': '123456789', 'text': 'Please deliver',
+            'product_items': [{
+                'product_retailer_id': 'SKU-1', 'quantity': 2, 'item_price': 15.5, 'currency': 'SAR',
+            }],
+        }
+        event = twilio.parse_event({**INBOUND, 'MessageType': 'order', 'ProductRetailerId': json.dumps(cart)}, fields.Datetime.now())
+        self.assertEqual((event.kind, event.body, event.order.items[0].retailer_id), ('order', 'Please deliver', 'SKU-1'))
+        cart['product_items'][0]['quantity'] = 0
+        invalid = twilio.parse_event({**INBOUND, 'MessageType': 'order', 'ProductRetailerId': json.dumps(cart)}, fields.Datetime.now())
+        self.assertEqual((invalid.kind, invalid.order), ('unsupported', None))
+
+    def test_media_redirect_never_sends_credentials_to_the_cdn(self):
+        url = f'{client.API_BASE}/Accounts/{ACCOUNT}/Messages/{MESSAGE}/Media/{MEDIA}'
+        item = twilio.parse_event({
+            **INBOUND, 'NumMedia': '1', 'MediaUrl0': url, 'MediaContentType0': 'application/pdf',
+        }, fields.Datetime.now())
+        cdn = 'https://mms.twiliocdn.com/sample'
+        redirect = Mock(status_code=302, headers={'Location': cdn})
+        response = Mock(status_code=200, headers={}, **{'iter_content.return_value': [b'%PDF-1.4\n']})
+        access = {'external_id': ACCOUNT, 'auth_token': TOKEN}
+        with patch.object(media_download.requests, 'get', side_effect=[redirect, response]) as get:
+            self.assertEqual(twilio.fetch_media(access, item).mimetype, 'application/pdf')
+            self.assertTrue(get.call_args_list[0].kwargs['headers']['Authorization'].startswith('Basic '))
+            self.assertEqual(get.call_args.args[0], cdn)
+            self.assertEqual(get.call_args.kwargs['headers'], {})
+        for untrusted in (
+            'https://other.example/sample',
+            'https://s3-external-1.amazonaws.com/legacy/sample',
+            'http://mms.twiliocdn.com/sample',
+            url,
+        ):
+            with self.subTest(url=untrusted):
+                redirect.headers['Location'] = untrusted
+                with patch.object(media_download.requests, 'get', return_value=redirect) as get, self.assertRaises(errors.ProviderError):
+                    twilio.fetch_media(access, item)
+                self.assertEqual(get.call_count, 1)
+
+    def test_typing_uses_the_twilio_v3_json_endpoint(self):
+        with patch.object(client, 'call', return_value={'success': True}) as call:
+            twilio.send_typing({'external_id': ACCOUNT, 'auth_token': TOKEN}, MESSAGE)
+        self.assertEqual(call.call_args.args[:2], ('POST', twilio.TYPING_URL))
+        self.assertEqual(call.call_args.kwargs['json'], {'channel': 'WHATSAPP', 'messageId': MESSAGE})
+
+    def test_provider_failure_preserves_retry_and_uncertainty(self):
+        for retryable, unconfirmed in ((True, False), (False, True)):
+            error = integration_errors.ProviderError('mock failure', retryable, 20429, unconfirmed)
+            with self.subTest(retryable=retryable), patch.object(client, 'call', side_effect=error), self.assertRaises(errors.ProviderError) as raised:
+                twilio.send({'external_id': ACCOUNT, 'auth_token': TOKEN}, SENDER, CUSTOMER, PUBLIC_URL, body='Hello')
+            failure = raised.exception
+            self.assertEqual((failure.retryable, failure.unconfirmed, failure.code), (retryable, unconfirmed, 20429))
+
+    def test_media_error_details_do_not_echo_the_capability_url(self):
+        url = 'https://liwan.test/api/v1/public/inbox/twilio/media/12?access_token=short-secret'
+        error = integration_errors.ProviderError(f'Twilio could not fetch {url}', False, 123)
+        with patch.object(client, 'call', side_effect=error), self.assertRaises(errors.ProviderError) as raised:
+            twilio.send({'external_id': ACCOUNT, 'auth_token': TOKEN}, SENDER, CUSTOMER, PUBLIC_URL, media_url=url)
+        self.assertNotIn('short-secret', str(raised.exception))
+        self.assertEqual(raised.exception.code, 123)
+        self.assertEqual(mask_access_tokens(f'GET {url} HTTP/1.1'), f'GET {url.rsplit("=", 1)[0]}=*** HTTP/1.1')
+
+    def test_send_uses_form_fields_for_location_and_positional_content(self):
+        with patch.object(client, 'call', return_value={'sid': MESSAGE, 'status': 'queued'}) as call:
+            twilio.send({'external_id': ACCOUNT, 'auth_token': TOKEN}, SENDER, CUSTOMER, PUBLIC_URL,
+                        body='Riyadh', persistent_action='geo:24.7,46.7')
+            data = call.call_args.kwargs['data']
+            self.assertEqual(data, {
+                'From': 'whatsapp:' + SENDER, 'To': 'whatsapp:' + CUSTOMER, 'StatusCallback': PUBLIC_URL,
+                'Body': 'Riyadh', 'PersistentAction': 'geo:24.7,46.7',
+            })
+            twilio.send({'external_id': ACCOUNT, 'auth_token': TOKEN}, SENDER, CUSTOMER, PUBLIC_URL,
+                        content_sid=CONTENT, variables={'1': 'اسم', '2': '42'})
+            content = call.call_args.kwargs['data']
+            self.assertEqual(content['ContentSid'], CONTENT)
+            self.assertEqual(json.loads(content['ContentVariables']), {'1': 'اسم', '2': '42'})
+            self.assertNotIn('Body', content)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestTwilioTransportWebhook(LiwanInboxCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.twilio_channel = make_twilio_channel(cls.env)
+
+    def post(self, data, url=PUBLIC_URL):
+        return self.url_open(HOOK, data=urlencode(data), method='POST', headers={
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-Twilio-Signature': signature.compute(TOKEN, url, dict(data)),
+        })
+
+    def events(self):
+        return self.env['liwan.inbox.event'].search([('channel_id', '=', self.twilio_channel.id)])
+
+    def test_exact_public_url_account_and_number_are_required(self):
+        data = {**INBOUND, 'Body': 'مرحبا'}
+        wrong = (
+            (data, 'https://wrong.example' + HOOK),
+            ({**data, 'AccountSid': 'AC' + '9' * 32}, PUBLIC_URL),
+            ({**data, 'To': 'whatsapp:+966500000003'}, PUBLIC_URL),
+        )
+        for form, url in wrong:
+            with self.subTest(form=form, url=url):
+                self.assertError(self.post(form, url), 403, 'forbidden')
+        self.assertFalse(self.events())
+
+    def test_unready_channels_refuse_inbound_but_accept_status_callbacks(self):
+        inbound = {**INBOUND, 'Body': 'مرحبا', 'SmsStatus': 'received'}
+        status = {**INBOUND, 'From': 'whatsapp:' + SENDER, 'To': 'whatsapp:' + CUSTOMER}
+        for index, (state, delivery) in enumerate((('draft', 'sent'), ('error', 'delivered')), 1):
+            self.twilio_channel.state = state
+            with self.subTest(state=state):
+                self.assertError(self.post(inbound), 403, 'forbidden')
+                self.assertEqual(len(self.events()), index - 1)
+                response = self.post({**status, 'MessageStatus': delivery})
+                self.assertEqual((response.status_code, response.text), (200, '<Response/>'))
+                self.assertEqual(len(self.events()), index)
+        self.twilio_channel.state = 'disabled'
+        self.assertError(self.post(inbound), 403, 'forbidden')
+        self.assertError(self.post({**status, 'MessageStatus': 'read'}), 403, 'forbidden')
+        self.assertEqual(len(self.events()), 2)
+
+    def test_reordered_form_replay_creates_one_message_and_empty_twiml(self):
+        form = {**INBOUND, 'Body': 'مرحبا', 'ProfileName': 'عميل', 'SmsStatus': 'received'}
+        for data in (form, list(reversed(form.items()))):
+            response = self.post(data)
+            self.assertEqual((response.status_code, response.text), (200, '<Response/>'))
+            self.assertTrue(response.headers['Content-Type'].startswith('application/xml'))
+        event = self.events()
+        self.assertEqual(len(event), 1)
+        event._liwan_process()
+        message = self.env['liwan.inbox.message'].search([('provider_message_id', '=', MESSAGE)])
+        self.assertEqual((message.body, message.conversation_id.channel_id), ('مرحبا', self.twilio_channel))
+
+    def test_status_is_scoped_to_the_authenticated_channel_and_monotonic(self):
+        Message = self.env['liwan.inbox.message']
+        meta_message = Message._liwan_queue_free_form(self.make_conversation(), {'kind': 'text', 'body': 'Meta'})
+        meta_message.write({'provider_message_id': MESSAGE, 'delivery_state': 'sent'})
+        data = {**INBOUND, 'From': 'whatsapp:' + SENDER, 'To': 'whatsapp:' + CUSTOMER,
+                'MessageStatus': 'delivered'}
+        self.assertEqual(self.post(data).status_code, 200)
+        self.events()._liwan_process()
+        self.assertEqual(meta_message.delivery_state, 'sent')
+        sid = 'SM' + '5' * 32
+        twilio_message = Message._liwan_queue_free_form(
+            self.make_conversation(self.twilio_channel), {'kind': 'text', 'body': 'Twilio'},
+        )
+        twilio_message.write({'provider_message_id': sid, 'delivery_state': 'sent'})
+        for status in ('read', 'delivered', 'failed'):
+            self.assertEqual(self.post({**data, 'MessageSid': sid, 'MessageStatus': status}).status_code, 200)
+            self.events().filtered(lambda event: event.state == 'pending')._liwan_process()
+        self.assertEqual(twilio_message.delivery_state, 'read')
+
+    def post_meta(self, raw):
+        response = self.url_open(HOOK, data=raw, method='POST', headers={
+            'Content-Type': 'application/json', 'X-Hub-Signature-256': wa.sign(raw),
+        })
+        self.assertEqual((response.status_code, response.text), (200, 'ok'))
+
+    def pending_meta_event(self):
+        return self.env['liwan.inbox.event'].search([
+            ('channel_id', '=', self.channel.id), ('state', '=', 'pending'),
+        ])
+
+    def process_meta(self, payload):
+        self.post_meta(wa.body_of(payload))
+        event = self.pending_meta_event()
+        event._liwan_process()
+        self.assertEqual(event.state, 'done')
+
+    def test_connected_twilio_suppresses_conflicting_meta_messages_and_reactions_only(self):
+        Message = self.env['liwan.inbox.message']
+        outgoing = Message._liwan_queue_free_form(self.make_conversation(), {'kind': 'text', 'body': 'Meta'})
+        outgoing.write({'provider_message_id': 'wamid.OUT', 'delivery_state': 'sent'})
+        self.channel.write({'state': 'error', 'display_phone_number': '+966 (500) 000-001'})
+        payload = wa.inbound_text(provider_id='wamid.DUPLICATE')
+        value = payload['entry'][0]['changes'][0]['value']
+        reaction = wa.inbound_message('reaction', {'message_id': 'wamid.OUT', 'emoji': '👍'})
+        value['messages'] += reaction['entry'][0]['changes'][0]['value']['messages']
+        value['statuses'] = wa.status('wamid.OUT', 'delivered')['entry'][0]['changes'][0]['value']['statuses']
+
+        self.process_meta(payload)
+
+        self.assertFalse(Message.search([('provider_message_id', '=', 'wamid.DUPLICATE')]))
+        self.assertFalse(outgoing.customer_reaction)
+        self.assertEqual(outgoing.delivery_state, 'delivered')
+
+    def test_signed_meta_display_number_detects_conflict_before_health_has_populated_it(self):
+        self.channel.write({'state': 'draft', 'display_phone_number': False})
+        conflicted = wa.inbound_text(provider_id='wamid.DUPLICATE')
+        conflicted['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = SENDER
+        unrelated = wa.inbound_text(provider_id='wamid.KEEP')
+        unrelated['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = '+966500000004'
+
+        self.process_meta(conflicted)
+        self.process_meta(unrelated)
+
+        Message = self.env['liwan.inbox.message']
+        self.assertFalse(Message.search([('provider_message_id', '=', 'wamid.DUPLICATE')]))
+        self.assertTrue(Message.search([('provider_message_id', '=', 'wamid.KEEP')]))
+        self.twilio_channel.state = 'disabled'
+        ordinary = wa.inbound_text(provider_id='wamid.AFTER_DISABLE')
+        ordinary['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = SENDER
+        self.process_meta(ordinary)
+        self.assertTrue(Message.search([('provider_message_id', '=', 'wamid.AFTER_DISABLE')]))
+
+    def test_meta_event_uses_twilio_ownership_when_the_webhook_was_accepted(self):
+        self.channel.state = 'draft'
+        Event = self.env['liwan.inbox.event']
+        Message = self.env['liwan.inbox.message']
+        for before, after, should_ingest, sid in (
+            ('disabled', 'connected', True, 'wamid.BEFORE_ACTIVATION'),
+            ('connected', 'disabled', False, 'wamid.BEFORE_DISABLE'),
+        ):
+            with self.subTest(twilio_state_at_receipt=before):
+                self.twilio_channel.state = before
+                delivery = wa.inbound_text(provider_id=sid)
+                delivery['entry'][0]['changes'][0]['value']['metadata']['display_phone_number'] = SENDER
+                raw = wa.body_of(delivery)
+                self.post_meta(raw)
+                event = self.pending_meta_event()
+                self.assertEqual(len(event), 1)
+                self.assertEqual(event.dedupe_key, Event._liwan_dedupe_key(self.channel, raw))
+                self.assertEqual(event.payload.encode() == raw, should_ingest)
+
+                self.twilio_channel.state = after
+                self.post_meta(raw)
+                self.assertEqual(self.pending_meta_event(), event)
+                event._liwan_process()
+                self.assertEqual(event.state, 'done')
+                self.assertEqual(bool(Message.search([('provider_message_id', '=', sid)])), should_ingest)
+
+    def test_outbox_sends_twilio_text_without_using_meta(self):
+        Message = self.env['liwan.inbox.message']
+        conversation = self.make_conversation(self.twilio_channel)
+        message = Message._liwan_queue_free_form(conversation, {'kind': 'text', 'body': 'رد'})
+        with patch.object(client, 'call', return_value={'sid': MESSAGE, 'status': 'queued'}) as call:
+            Message._liwan_run_outbox()
+        self.assertEqual((message.delivery_state, message.provider_message_id), ('sent', MESSAGE))
+        self.assertEqual(call.call_args.args[:2], ('POST', client.account_url(ACCOUNT, '/Messages')))
+        self.assertEqual(call.call_args.kwargs['data'], {
+            'To': 'whatsapp:+' + conversation.identity_id.address, 'From': 'whatsapp:' + SENDER,
+            'Body': 'رد', 'StatusCallback': PUBLIC_URL,
+        })

@@ -7,13 +7,13 @@ import {
   InboxChannelListSchema,
   InboxChannelSchema,
   InboxChannelWorkListSchema,
+  InboxWhatsAppChannelRefSchema,
   InboxEventListSchema,
   InboxEventSchema,
   InboxDepartmentListSchema,
   InboxDepartmentSchema,
   InboxAttachmentSchema,
   InboxPresetPreviewSchema,
-  InboxRefSchema,
   InboxSettingsSchema,
   InboxTagListSchema,
   InboxTagSchema,
@@ -234,6 +234,14 @@ export function usePatchInboxChannel(id: MaybeRefOrGetter<number>) {
     onSuccess: async (channel) => {
       qc.setQueryData(inboxSettingsKeys.channel(channel.id), channel)
       await qc.invalidateQueries({ queryKey: inboxSettingsKeys.channels })
+      if (channel.connection.provider === 'twilio') {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: inboxSettingsKeys.workChannels }),
+          qc.invalidateQueries({ queryKey: inboxSettingsKeys.channelRef(channel.id) }),
+          qc.invalidateQueries({ queryKey: ['inbox', 'conversations'] }),
+          qc.invalidateQueries({ queryKey: ['inbox', 'conversation'] }),
+        ])
+      }
     },
   })
 }
@@ -274,7 +282,7 @@ export function useInboxChannelRef(id: MaybeRefOrGetter<number | null>) {
     queryKey: computed(() => inboxSettingsKeys.channelRef(toValue(id) ?? 0)),
     enabled: computed(() => !!toValue(id)),
     retry: false,
-    queryFn: () => $api(`/api/v1/inbox/channels/${toValue(id)}/ref`, { schema: InboxRefSchema }),
+    queryFn: () => $api(`/api/v1/inbox/channels/${toValue(id)}/ref`, { schema: InboxWhatsAppChannelRefSchema }),
   })
 }
 

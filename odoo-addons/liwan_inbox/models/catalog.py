@@ -7,6 +7,12 @@ from odoo.exceptions import ValidationError
 from .constants import CATALOG_FEATURE, MAX_BRAND, META_ID, SYNC_CRON
 
 
+def _account_channels(business_account_id):
+    return [
+        '|', ('connection_id.external_id', '=', business_account_id), ('meta_connection_id.external_id', '=', business_account_id),
+    ]
+
+
 def is_https_url(value):
     try:
         parts = urlsplit(value)
@@ -53,7 +59,7 @@ class LiwanInboxCatalog(models.Model):
     def _check_channels_company(self):
         for catalog in self:
             if self.env['liwan.inbox.channel'].search_count([
-                ('connection_id.external_id', '=', catalog.business_account_id),
+                *_account_channels(catalog.business_account_id),
                 ('owner_company_id', '!=', catalog.company_id.id),
             ]):
                 raise ValidationError(self.env._('Every phone number of the WhatsApp account must belong to the catalog company.'))
@@ -76,16 +82,20 @@ class LiwanInboxCatalog(models.Model):
         return self.env['liwan.entitlement.service']._liwan_feature_write(CATALOG_FEATURE)
 
     def _liwan_channels(self):
-        """The channels (phone numbers) of this catalog's WhatsApp account that the caller reaches."""
+        """The channels associated with the stored account id, including rows the commerce guard must refuse."""
         self.ensure_one()
         return self.env['liwan.inbox.channel'].search([
-            ('connection_id.external_id', '=', self.business_account_id), ('owner_company_id', '=', self.company_id.id),
+            *_account_channels(self.business_account_id), ('owner_company_id', '=', self.company_id.id),
         ])
+
+    def _liwan_whatsapp_channels(self):
+        return self._liwan_channels().filtered(
+            lambda channel: channel.kind == 'whatsapp' and channel._liwan_meta_connection().external_id == self.business_account_id,
+        )
 
     def _liwan_usable_channel(self):
         """The first channel of the account that can call Meta (the numbers of an account share one business token)."""
-        self.ensure_one()
-        return self._liwan_channels().filtered(lambda channel: channel.state != 'disabled' and channel.connection_id.state != 'disabled')[:1]
+        return self._liwan_whatsapp_channels().filtered(lambda channel: channel.state != 'disabled' and channel._liwan_has_meta())[:1]
 
     def _liwan_credentials(self):
         channel = self._liwan_usable_channel()
@@ -104,7 +114,7 @@ class LiwanInboxCatalog(models.Model):
     def _liwan_whatsapp_link(self):
         """The product page link of an item with none of its own: click-to-chat with the account's number."""
         self.ensure_one()
-        phone = next((channel.commerce_phone for channel in self._liwan_channels() if channel.commerce_phone), None)
+        phone = next((channel.commerce_phone for channel in self._liwan_whatsapp_channels() if channel.commerce_phone), None)
         return f'https://wa.me/{phone}' if phone else self.get_base_url()
 
     def _liwan_counts(self):

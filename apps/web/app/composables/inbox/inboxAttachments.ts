@@ -47,9 +47,10 @@ export function inboxUploadProblem(file: { type: string; size: number }, kind: I
 /** The longest caption WhatsApp takes on a file; the text reply itself may be longer. */
 export const INBOX_CAPTION_MAX = 1024
 
-/** WhatsApp refuses a caption on a voice or audio file; TikTok refuses one on any image (D3). */
-export function inboxAcceptsCaption(mimetype: string, kind: InboxChannelKind = 'whatsapp'): boolean {
-  return kind === 'whatsapp' && !mimetype.startsWith('audio/')
+/** Twilio accepts captions on WhatsApp images. Meta also allows captions on video and documents. */
+export function inboxAcceptsCaption(mimetype: string, kind: InboxChannelKind = 'whatsapp', twilio = false): boolean {
+  if (kind !== 'whatsapp') return false
+  return twilio ? IMAGE_TYPES.includes(mimetype) : !mimetype.startsWith('audio/')
 }
 
 /** The size a file row shows, in the interface language (the shared formatter, not a hardcoded English unit). */

@@ -28,7 +28,7 @@ class ApiError extends Error {
   constructor(public status: number) { super('refused') }
 }
 
-function mountComposer(endsAt: string | null, store = new Map<string, string>(), template: Record<string, unknown> = TEMPLATE, kind: 'whatsapp' | 'tiktok' = 'whatsapp', capabilities: string[] = []) {
+function mountComposer(endsAt: string | null, store = new Map<string, string>(), template: Record<string, unknown> = TEMPLATE, kind: 'whatsapp' | 'tiktok' = 'whatsapp', capabilities: string[] = [], provider?: 'twilio') {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-composer' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const inboxDrafts = createInboxDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) }))
@@ -53,7 +53,7 @@ function mountComposer(endsAt: string | null, store = new Map<string, string>(),
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
-  const props = Vue.reactive({ conversation: { id: 5, channel: { id: 1, kind }, reply_window_ends_at: endsAt, image_send_capable: true }, replyTo: null as { id: number; preview: string } | null })
+  const props = Vue.reactive({ conversation: { id: 5, channel: { id: 1, kind, provider }, reply_window_ends_at: endsAt, image_send_capable: true }, replyTo: null as { id: number; preview: string } | null })
   const scope = Vue.effectScope()
   const state = scope.run(() => component.setup(props, { expose: () => {}, emit: (name: string, value: unknown) => { emitted.push([name, value]); if (name === 'update:replyTo') props.replyTo = value as typeof props.replyTo } }))
   for (const fn of mounted) fn()
@@ -392,6 +392,48 @@ describe('InboxComposer', () => {
     const closed = mountComposer(null)
     closed.state.onKeydown(key('a'))
     expect(closed.notifyTyping).not.toHaveBeenCalled()
+  })
+
+  it('notifies typing from real Twilio reply keystrokes and keeps internal notes private', () => {
+    const { state, notifyTyping, unmount } = mountComposer('2026-10-28T20:00:00Z', undefined, TEMPLATE, 'whatsapp', [], 'twilio')
+    state.onKeydown(key('ArrowLeft'))
+    expect(notifyTyping).not.toHaveBeenCalled()
+    state.onKeydown(key('م'))
+    expect(notifyTyping).toHaveBeenCalledTimes(1)
+    state.mode.value = 'note'
+    state.onKeydown(key('a'))
+    expect(notifyTyping).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  it('rejects an overlong Twilio reply without clearing its draft', async () => {
+    const { state, sendReply, unmount } = mountComposer('2026-10-28T20:00:00Z', undefined, TEMPLATE, 'whatsapp', [], 'twilio')
+    const tooLong = 'ت'.repeat(1601)
+    state.draft.value = tooLong
+    await state.submit()
+    expect(sendReply).not.toHaveBeenCalled()
+    expect(state.draft.value).toBe(tooLong)
+    const allowed = 'ت'.repeat(1600)
+    state.draft.value = allowed
+    await state.submit()
+    expect(sendReply).toHaveBeenCalledWith({ body: allowed })
+    unmount()
+  })
+
+  it('sends Twilio documents by themselves, keeps draft text and allows image captions', async () => {
+    const { state, sendReply, unmount } = mountComposer('2026-10-28T20:00:00Z', undefined, TEMPLATE, 'whatsapp', [], 'twilio')
+    state.draft.value = 'تعليق'
+    await state.onFilePicked(file('plan.pdf', 'application/pdf', 2048))
+    expect(state.captionAllowed.value).toBe(false)
+    await state.submit()
+    expect(sendReply).toHaveBeenLastCalledWith({ attachment_id: 41 })
+    expect(state.draft.value).toBe('تعليق')
+    await state.onFilePicked(file('plan.png', 'image/png', 2048))
+    expect(state.captionAllowed.value).toBe(true)
+    await state.submit()
+    expect(sendReply).toHaveBeenLastCalledWith({ attachment_id: 41, caption: 'تعليق' })
+    expect(state.draft.value).toBe('')
+    unmount()
   })
 
   it('takes no caption on audio and keeps a file caption within 1024 characters', async () => {

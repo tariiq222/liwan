@@ -388,9 +388,12 @@
         "flow": "Form",
         "flowHint": "A form published on this channel that the customer fills inside WhatsApp; sent inside the reply window only.",
         "flowCta": "Button text that opens the form",
+        "twilioLinkLabel": "Open link",
+        "twilioFormLabel": "Open form",
         "flowCtaHint": "Meta advises at most 30 characters and no emoji.",
         "cardTitle": "Card title"
       },
+      "textTooLong": "A Twilio reply can contain up to {max} characters. Shorten it to send the message.",
       "captionTooLong": "A file caption is at most {max} characters. Shorten it to send the file.",
       "noCaption": "This file carries no caption: it is sent on its own.",
       "headerParam": "Header value",
@@ -613,6 +616,28 @@
         "department": "Default department",
         "departmentHint": "Conversations of this channel reach this department.",
         "noDepartment": "No department",
+          "provider": "WhatsApp provider",
+          "metaLink": {
+            "label": "Optional Meta account",
+            "hint": "Link the same number in Meta to manage its catalog and forms. Messages for this channel go through Twilio.",
+            "none": "No Meta account"
+          },
+          "twilio": {
+            "phone": "WhatsApp sender number",
+            "phoneHint": "Use the number registered in Twilio, with + and the country code.",
+            "webhookTitle": "Twilio WhatsApp webhook",
+            "webhookUnavailable": "Set the public HTTPS address of this workspace before configuring the Twilio webhook.",
+          "webhookHint": "In the Twilio console, open this WhatsApp sender and paste this URL into the incoming message webhook. Choose HTTP POST and save.",
+            "healthHint": "Twilio manages this sender. Meta number administration is available on channels that send through Meta.",
+            "metaRequired": "Link a Meta account for this number in channel settings to manage its forms and catalog.",
+            "pictureHint": "Link this number in Meta to manage its profile picture.",
+            "flowsEmpty": "No WhatsApp channel with Meta management",
+            "flowsEmptyDescription": "Use a Meta channel or link the same number in Meta from the Twilio channel settings.",
+            "templateCreateHint": "Create a text template for review in Twilio.",
+            "templateReadOnly": "Changes to this template are managed in Twilio.",
+          "templateDeleteHint": "This removes the template from the Twilio account and from LiwanOS.",
+          "templateHint": "Twilio accepts the template text and numbered variables."
+          },
         "phoneNumberId": "Phone number ID",
         "phoneNumberIdHint": "The Phone number ID from your Meta app dashboard.",
         "form": {
@@ -620,6 +645,9 @@
           "accountHint": "Pick the kind and the connected account. The account's keys are kept in Integrations, not here."
         },
         "invalid": {
+            "twilioPhone": "Use + followed by 7 to 15 digits.",
+            "meta_connection_id": "Choose a connected Meta account",
+            "meta_phone_number_id": "Enter a Meta number ID with 5 to 32 digits",
           "name": "Enter the channel name",
           "phone_number_id": "Digits only (5 to 32 digits)",
           "connection_id": "Choose a connected account"
@@ -1848,6 +1876,7 @@
         "pickThumbnail": "Image product (optional)",
         "needsChannel": "Pick a specific channel to choose its products.",
         "problems": {
+          "thumbnailRequired": "Choose a thumbnail product to send the catalog through Twilio.",
           "productRequired": "Pick a product",
           "productsRequired": "Pick at least one product",
           "tooManyProducts": "At most 30 products",

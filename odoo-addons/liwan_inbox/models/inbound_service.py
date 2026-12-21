@@ -2,7 +2,7 @@
 from odoo import api, models
 from odoo.exceptions import UserError
 
-from odoo.addons.liwan_inbox.adapters import errors, whatsapp
+from odoo.addons.liwan_inbox.adapters import errors, twilio, whatsapp
 
 ERROR_TEXT_LENGTH = 200
 REOPENED_STATES = ('pending', 'resolved')
@@ -35,7 +35,7 @@ class LiwanInboxInbound(models.AbstractModel):
             elif isinstance(item, whatsapp.UserPreferenceUpdate):
                 self.env['liwan.inbox.contact']._liwan_apply_preference(channel, item)
             else:
-                changed |= self.env['liwan.inbox.message']._liwan_apply_status(item).conversation_id
+                changed |= self.env['liwan.inbox.message']._liwan_apply_status(item, channel=channel).conversation_id
         return changed
 
     @api.model
@@ -139,7 +139,10 @@ class LiwanInboxInbound(models.AbstractModel):
         """Store the media of an inbound message; a failure is recorded on the message, never fails the event."""
         try:
             with self.env.cr.savepoint():
-                media = whatsapp.fetch_media(channel._liwan_credentials(), item.media_id)
+                if channel._liwan_is_twilio():
+                    media = twilio.fetch_media(channel._liwan_twilio_access(), item)
+                else:
+                    media = whatsapp.fetch_media(channel._liwan_credentials(), item.media_id)
                 self.env['ir.attachment'].create({
                     'name': item.filename or item.kind, 'raw': media.content, 'mimetype': media.mimetype,
                     'type': 'binary', 'res_model': message._name, 'res_id': message.id,

@@ -86015,6 +86015,7 @@
                 "provider": {
                   "enum": [
                     "meta",
+                    "twilio",
                     "tiktok"
                   ],
                   "type": "string"
@@ -87589,6 +87590,7 @@
           "provider": {
             "enum": [
               "meta",
+              "twilio",
               "tiktok"
             ],
             "type": "string"
@@ -87644,14 +87646,45 @@
                 "const": "whatsapp",
                 "type": "string"
               },
+              "meta_connection_id": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "meta_phone_number_id": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{5,32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "name": {
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
               },
               "phone_number_id": {
-                "pattern": "^\\d{5,32}$",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{5,32}$",
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^\\+[1-9]\\d{6,14}$",
+                    "type": "string"
+                  }
+                ]
               }
             },
             "required": [
@@ -87942,6 +87975,7 @@
                     "provider": {
                       "enum": [
                         "meta",
+                        "twilio",
                         "tiktok"
                       ],
                       "type": "string"
@@ -88185,6 +88219,71 @@
                     }
                   ]
                 },
+                "meta_connection": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "app_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "external_id": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "enum": [
+                            "meta",
+                            "twilio",
+                            "tiktok"
+                          ],
+                          "type": "string"
+                        },
+                        "state": {
+                          "enum": [
+                            "pending",
+                            "connected",
+                            "error",
+                            "disabled"
+                          ],
+                          "type": "string"
+                        },
+                        "status_message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "provider",
+                        "external_id",
+                        "label",
+                        "app_id",
+                        "state",
+                        "status_message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "meta_phone_number_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "name": {
                   "type": "string"
                 },
@@ -88230,6 +88329,17 @@
                     }
                   ],
                   "default": null
+                },
+                "twilio_webhook_url": {
+                  "anyOf": [
+                    {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -88280,6 +88390,29 @@
               }
             ]
           },
+          "meta_connection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta_phone_number_id": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{5,32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "maxLength": 128,
             "minLength": 1,
@@ -88319,6 +88452,7 @@
               "provider": {
                 "enum": [
                   "meta",
+                  "twilio",
                   "tiktok"
                 ],
                 "type": "string"
@@ -88562,6 +88696,71 @@
               }
             ]
           },
+          "meta_connection": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "app_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "external_id": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "enum": [
+                      "meta",
+                      "twilio",
+                      "tiktok"
+                    ],
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "pending",
+                      "connected",
+                      "error",
+                      "disabled"
+                    ],
+                    "type": "string"
+                  },
+                  "status_message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "provider",
+                  "external_id",
+                  "label",
+                  "app_id",
+                  "state",
+                  "status_message"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta_phone_number_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -88607,6 +88806,17 @@
               }
             ],
             "default": null
+          },
+          "twilio_webhook_url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -88775,6 +88985,9 @@
                     }
                   ]
                 },
+                "has_meta": {
+                  "type": "boolean"
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -88788,6 +89001,10 @@
                   "type": "string"
                 },
                 "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "twilio",
                   "type": "string"
                 }
               },
@@ -88842,6 +89059,9 @@
               }
             ]
           },
+          "has_meta": {
+            "type": "boolean"
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -88855,6 +89075,10 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "provider": {
+            "const": "twilio",
             "type": "string"
           }
         },
@@ -89660,6 +89884,9 @@
           "channel": {
             "additionalProperties": false,
             "properties": {
+              "has_meta": {
+                "type": "boolean"
+              },
               "id": {
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
@@ -89673,6 +89900,10 @@
                 "type": "string"
               },
               "name": {
+                "type": "string"
+              },
+              "provider": {
+                "const": "twilio",
                 "type": "string"
               }
             },
@@ -89981,6 +90212,9 @@
                 "channel": {
                   "additionalProperties": false,
                   "properties": {
+                    "has_meta": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991,
@@ -89994,6 +90228,10 @@
                       "type": "string"
                     },
                     "name": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "const": "twilio",
                       "type": "string"
                     }
                   },
@@ -90371,6 +90609,9 @@
           "channel": {
             "additionalProperties": false,
             "properties": {
+              "has_meta": {
+                "type": "boolean"
+              },
               "id": {
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
@@ -90384,6 +90625,10 @@
                 "type": "string"
               },
               "name": {
+                "type": "string"
+              },
+              "provider": {
+                "const": "twilio",
                 "type": "string"
               }
             },
@@ -100451,6 +100696,11 @@
         ],
         "type": "string"
       },
+      "InboxMetaPhoneNumberIdSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^\\d{5,32}$",
+        "type": "string"
+      },
       "InboxNameStatusSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -108297,6 +108547,9 @@
                   },
                   "type": "array"
                 },
+                "can_delete": {
+                  "type": "boolean"
+                },
                 "category": {
                   "enum": [
                     "marketing",
@@ -108679,6 +108932,9 @@
               ]
             },
             "type": "array"
+          },
+          "can_delete": {
+            "type": "boolean"
           },
           "category": {
             "enum": [
@@ -109860,6 +110116,11 @@
         ],
         "type": "string"
       },
+      "InboxTwilioPhoneNumberSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^\\+[1-9]\\d{6,14}$",
+        "type": "string"
+      },
       "InboxUnavailableReleaseSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -109925,6 +110186,32 @@
           "weekday",
           "from",
           "to"
+        ],
+        "type": "object"
+      },
+      "InboxWhatsAppChannelRefSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "has_meta": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "const": "twilio",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -215017,6 +215304,46 @@
           ],
           "feature_operation": "read",
           "handler": "product_image",
+          "readonly": null,
+          "route_type": "http"
+        }
+      }
+    },
+    "/api/v1/public/inbox/twilio/media/{message_id}": {
+      "get": {
+        "operationId": "liwan_inbox.TwilioMediaController.twilio_media.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "twilio_media",
+        "tags": [
+          "liwan_inbox"
+        ],
+        "x-liwan": {
+          "addon": "liwan_inbox",
+          "api_handler": false,
+          "auth": "public",
+          "contract_namespace": null,
+          "controller": "TwilioMediaController",
+          "feature_keys": [
+            "inbox.enabled",
+            "inbox.whatsapp"
+          ],
+          "feature_operation": "read",
+          "handler": "twilio_media",
           "readonly": null,
           "route_type": "http"
         }

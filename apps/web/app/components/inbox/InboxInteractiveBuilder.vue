@@ -9,14 +9,21 @@ import { interactiveLimits, interactiveRowCount, interactiveTypes, type Interact
 // A TikTok channel carries one kind only, its button card: a title and up to three buttons, no header or footer.
 const draft = defineModel<InteractiveDraft>({ required: true })
 // A form message opens a published form of one channel, so the type needs the channel the message is sent on.
-const props = withDefaults(defineProps<{ channelId?: number | null; kind?: InboxChannelKind }>(), { kind: 'whatsapp' })
-const { t } = useI18n()
+const props = withDefaults(defineProps<{ channelId?: number | null; kind?: InboxChannelKind; formsAvailable?: boolean; twilio?: boolean }>(), { kind: 'whatsapp' })
+const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const tiktok = computed(() => props.kind === 'tiktok')
-const limits = computed(() => interactiveLimits(props.kind))
-const typeItems = computed(() => interactiveTypes(props.kind).map(value => ({ value, label: t(`inbox.composer.interactive.types.${value}`) })))
+const limits = computed(() => interactiveLimits(props.kind, props.twilio, draft.value.type))
+const types = computed(() => interactiveTypes(props.kind).filter(value => value !== 'flow' || props.formsAvailable !== false))
+const typeItems = computed(() => types.value.map(value => ({ value, label: t(`inbox.composer.interactive.types.${value}`) })))
 // A stored draft of another kind cannot remain selected on a channel that does not carry it.
-watch(() => props.kind, (kind) => { if (!interactiveTypes(kind).includes(draft.value.type)) draft.value.type = 'buttons' }, { immediate: true })
+watch(types, (available) => { if (!available.includes(draft.value.type)) draft.value.type = 'buttons' }, { immediate: true })
+watch([() => props.twilio, () => draft.value.type, locale], ([twilio, type]) => {
+  if (!twilio) return
+  if (type === 'cta_url') draft.value.displayText = t('inbox.composer.interactive.twilioLinkLabel')
+  else if (type === 'flow') draft.value.flowCta = t('inbox.composer.interactive.twilioFormLabel')
+  else if (type === 'list' && !draft.value.sections.length) addSection()
+}, { immediate: true })
 const rows = computed(() => interactiveRowCount(draft.value))
 const counter = (value: string, max: number) => `${value.length}/${max}`
 const chosenFlow = useInboxFlow(() => (draft.value.type === 'flow' ? draft.value.flowId : null)).data
@@ -45,13 +52,13 @@ function removeRow(section: number, row: number) {
 <template>
   <SharedSubCard tone="tinted" class="flex flex-col gap-2" data-testid="inbox-interactive-builder">
     <SharedSegmentedControl v-if="typeItems.length > 1" v-model="draft.type" class="self-start" :items="typeItems" :label="t('inbox.composer.interactive.type')" />
-    <UFormField v-if="!tiktok" :label="t('inbox.composer.interactive.header')" :hint="counter(draft.header, limits.header)">
+    <UFormField v-if="!tiktok && !props.twilio" :label="t('inbox.composer.interactive.header')" :hint="counter(draft.header, limits.header)">
       <UInput v-model="draft.header" class="w-full" :maxlength="limits.header" :disabled="!hydrated" />
     </UFormField>
     <UFormField :label="tiktok ? t('inbox.composer.interactive.cardTitle') : t('inbox.composer.interactive.body')" :hint="counter(draft.body, limits.body)" required>
       <UTextarea v-model="draft.body" class="w-full" :rows="2" autoresize :maxrows="6" :maxlength="limits.body" :disabled="!hydrated" :data-testid="tiktok ? 'inbox-interactive-card-title' : undefined" />
     </UFormField>
-    <UFormField v-if="!tiktok" :label="t('inbox.composer.interactive.footer')" :hint="counter(draft.footer, limits.footer)">
+    <UFormField v-if="!tiktok && !props.twilio" :label="t('inbox.composer.interactive.footer')" :hint="counter(draft.footer, limits.footer)">
       <UInput v-model="draft.footer" class="w-full" :maxlength="limits.footer" :disabled="!hydrated" />
     </UFormField>
 
@@ -71,8 +78,8 @@ function removeRow(section: number, row: number) {
       </UFormField>
       <p class="text-xs text-muted" data-testid="inbox-interactive-rows">{{ t('inbox.composer.interactive.rows', { n: rows, max: limits.rows }) }}</p>
       <SharedSubCard v-for="(section, sectionIndex) in draft.sections" :key="sectionIndex" class="flex flex-col gap-2">
-        <div class="flex items-end gap-2">
-          <UFormField class="min-w-0 flex-1" :label="t('inbox.composer.interactive.sectionTitle')" :hint="counter(section.title, limits.sectionTitle)">
+        <div v-if="!props.twilio || draft.sections.length > 1" class="flex items-end gap-2">
+          <UFormField v-if="!props.twilio" class="min-w-0 flex-1" :label="t('inbox.composer.interactive.sectionTitle')" :hint="counter(section.title, limits.sectionTitle)">
             <UInput v-model="section.title" class="w-full" :maxlength="limits.sectionTitle" :disabled="!hydrated" />
           </UFormField>
           <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :aria-label="t('inbox.composer.interactive.removeSection')" @click="removeSection(sectionIndex)" />
@@ -84,28 +91,28 @@ function removeRow(section: number, row: number) {
           <UFormField class="min-w-0 flex-1" :label="t('inbox.composer.interactive.rowDescription')" :hint="counter(row.description, limits.rowDescription)">
             <UInput v-model="row.description" class="w-full" :maxlength="limits.rowDescription" :disabled="!hydrated" />
           </UFormField>
-          <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('inbox.composer.interactive.remove')" @click="removeRow(sectionIndex, rowIndex)" />
+          <UButton v-if="!props.twilio || rows > 1" type="button" color="neutral" variant="ghost" icon="i-lucide-x" :aria-label="t('inbox.composer.interactive.remove')" @click="removeRow(sectionIndex, rowIndex)" />
         </div>
         <UButton type="button" class="self-start" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('inbox.composer.interactive.addRow')" :disabled="!hydrated || rows >= limits.rows" @click="addRow(sectionIndex)" />
       </SharedSubCard>
-      <UButton type="button" class="self-start" color="neutral" variant="outline" icon="i-lucide-list-plus" :label="t('inbox.composer.interactive.addSection')" :disabled="!hydrated || draft.sections.length >= limits.sections || rows >= limits.rows" @click="addSection" />
+      <UButton v-if="!props.twilio" type="button" class="self-start" color="neutral" variant="outline" icon="i-lucide-list-plus" :label="t('inbox.composer.interactive.addSection')" :disabled="!hydrated || draft.sections.length >= limits.sections || rows >= limits.rows" @click="addSection" />
     </template>
 
     <template v-else-if="draft.type === 'flow'">
       <UFormField :label="t('inbox.composer.interactive.flow')" :description="t('inbox.composer.interactive.flowHint')" required>
         <InboxFlowPicker v-model="draft.flowId" :channel-id="props.channelId ?? null" :disabled="!hydrated" />
       </UFormField>
-      <UFormField :label="t('inbox.composer.interactive.flowCta')" :hint="counter(draft.flowCta, limits.flowCta)" :description="t('inbox.composer.interactive.flowCtaHint')" required>
-        <UInput v-model="draft.flowCta" class="w-full" :maxlength="limits.flowCta" :disabled="!hydrated" data-testid="inbox-interactive-flow-cta" />
+      <UFormField :label="t('inbox.composer.interactive.flowCta')" :hint="counter(draft.flowCta, limits.flowCta)" :description="props.twilio ? undefined : t('inbox.composer.interactive.flowCtaHint')" required>
+        <UInput v-model="draft.flowCta" class="w-full" :maxlength="limits.flowCta" :readonly="props.twilio" :disabled="!hydrated" data-testid="inbox-interactive-flow-cta" />
       </UFormField>
       <div v-if="draft.body.trim() && draft.flowCta.trim()" class="rounded-control bg-default p-3 ring ring-default" data-testid="inbox-interactive-flow-preview">
-        <InboxFlowBubble :message="{ header: draft.header.trim() || null, body: draft.body.trim(), footer: draft.footer.trim() || null, cta: draft.flowCta.trim() }" :name="chosenFlow?.name" />
+        <InboxFlowBubble :message="{ header: props.twilio ? null : draft.header.trim() || null, body: draft.body.trim(), footer: props.twilio ? null : draft.footer.trim() || null, cta: draft.flowCta.trim() }" :name="chosenFlow?.name" />
       </div>
     </template>
 
     <template v-else>
       <UFormField :label="t('inbox.composer.interactive.displayText')" :hint="counter(draft.displayText, limits.displayText)" required>
-        <UInput v-model="draft.displayText" class="w-full" :maxlength="limits.displayText" :disabled="!hydrated" />
+        <UInput v-model="draft.displayText" class="w-full" :maxlength="limits.displayText" :readonly="props.twilio" :disabled="!hydrated" />
       </UFormField>
       <UFormField :label="t('inbox.composer.interactive.url')" :help="t('inbox.composer.interactive.urlHelp')" required>
         <UInput v-model="draft.url" class="w-full" type="url" dir="ltr" placeholder="https://" :disabled="!hydrated" />

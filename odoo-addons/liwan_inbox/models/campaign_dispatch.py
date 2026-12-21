@@ -199,7 +199,7 @@ class LiwanInboxCampaignDispatch(models.Model):
     def _liwan_header_media(self):
         """The WhatsApp media id of the campaign's header file, uploaded once (None for a template without a media header)."""
         self.ensure_one()
-        if self.template_id.header_type not in ('image', 'video', 'document'):
+        if self.channel_id._liwan_is_twilio() or self.template_id.header_type not in ('image', 'video', 'document'):
             return None
         stale = self.header_media_uploaded_at and self.header_media_uploaded_at < fields.Datetime.now() - relativedelta(days=MEDIA_MAX_AGE_DAYS)
         if not self.header_media_id or stale:

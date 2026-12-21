@@ -1,7 +1,11 @@
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
+import { InboxChannelPatchSchema } from '@liwan/contracts'
+import { statusTag } from '@liwan/ui/app/utils/pageHeaderTag'
+import * as connections from '../../../composables/inbox/inboxChannelConnection'
+import { channelKindLabelKey } from '../../../composables/inbox/inboxChannelKind'
+import { CHANNEL_STATE_TONE } from '../../../composables/inbox/inboxPresentation'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 
 const filename = resolve(import.meta.dirname, '../InboxChannelOpportunityMode.vue')
@@ -64,18 +68,79 @@ describe('InboxChannelOpportunityMode', () => {
   })
 })
 
-describe('the channel page', () => {
-  const page = readFileSync(resolve(import.meta.dirname, '../../../pages/settings/apps/inbox/channels/[id]/index.vue'), 'utf8')
+function renderChannelPage(provider: 'meta' | 'tiktok' | 'twilio', metaState?: 'connected' | 'error', manage = true) {
+  const kind = provider === 'tiktok' ? 'tiktok' : 'whatsapp'
+  const mutation = () => ({ mutate: vi.fn(), isPending: Vue.ref(false) })
+  const query = () => ({ data: Vue.ref(null), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() })
+  const empty = Vue.defineComponent({ render: () => null })
+  const marker = (id: string) => Vue.defineComponent({ render: () => Vue.h('div', { 'data-testid': id }) })
+  const recordPage = Vue.defineComponent({
+    setup: (_, { slots }) => () => Vue.h('main', [slots.actions?.(), slots.default?.()]),
+  })
+  return renderShared(resolve(import.meta.dirname, '../../../pages/settings/apps/inbox/channels/[id]/index.vue'), {}, {}, {
+    globals: {
+      useRoute: () => ({ params: { id: '4' } }),
+      useToast: () => ({ add: vi.fn() }),
+      useAccess: () => ({ can: (capability: string) => capability !== 'inbox.channels.manage' || manage }),
+    },
+    modules: {
+      '@liwan/contracts': { InboxChannelPatchSchema },
+      '@liwan/ui/app/utils/pageHeaderTag': { statusTag },
+      '@/components/inbox/InboxChannelFailedDeliveries.vue': empty,
+      '@/components/inbox/InboxTwilioWebhook.vue': empty,
+      '@/components/inbox/InboxMetaLinkFields.vue': empty,
+      '@/components/inbox/InboxChannelTabs.vue': empty,
+      '@/composables/inbox/inboxProviderError': { useInboxProviderError: () => ({ providerText: String }) },
+      '@/composables/inbox/useInboxCatalog': { useInboxCatalogEnabled: () => Vue.ref(true) },
+      '@/composables/inbox/inboxFeatures': { useInboxFlowsEnabled: () => Vue.ref(true), useInboxTemplatesEnabled: () => Vue.ref(true) },
+      '@/composables/inbox/inboxChannelKind': { channelKindLabelKey },
+      '@/composables/inbox/inboxPresentation': { CHANNEL_STATE_TONE },
+      '@/composables/inbox/inboxChannelConnection': connections,
+      '@/composables/inbox/inboxTikTok': { inboxTikTokErrorKey: vi.fn() },
+      '@/composables/inbox/inboxTikTokShortcuts': { SHORTCUT_AUDIT_TONE: {} },
+      '@/composables/inbox/useInboxSettings': {
+        useInboxChannel: () => ({
+          ...query(), isPending: Vue.ref(false), data: Vue.ref({
+            id: 4, name: 'Support', kind, state: 'connected', connection: { id: 2, provider, state: 'connected' },
+            meta_connection: metaState ? { id: 3, provider: 'meta', state: metaState } : null,
+          }),
+        }),
+        useInboxChannelAccounts: query, useInboxDepartments: query,
+        usePatchInboxChannel: mutation, useTestInboxChannel: mutation,
+        useSyncInboxTemplates: mutation, useDeleteInboxChannel: mutation,
+      },
+    },
+    stubs: {
+      SharedRecordPage: recordPage, SharedRecordSection: section, SharedUnsavedChanges: empty,
+      UFormField: empty, UInput: empty, USelect: empty,
+      InboxChannelOpportunityMode: marker('inbox-channel-opportunity-mode'),
+      InboxChannelCommerceSection: marker('inbox-channel-commerce'),
+    },
+  })
+}
 
-  it('offers the opportunity mode on both channel kinds', () => {
-    expect(page).toContain('<InboxChannelOpportunityMode v-if="manage"')
+describe('the channel page', () => {
+  it.each([
+    { provider: 'meta', metaState: undefined, whatsapp: true, advanced: true },
+    { provider: 'tiktok', metaState: undefined, whatsapp: false, advanced: false },
+    { provider: 'twilio', metaState: undefined, whatsapp: true, advanced: false },
+    { provider: 'twilio', metaState: 'connected', whatsapp: true, advanced: true },
+    { provider: 'twilio', metaState: 'error', whatsapp: true, advanced: false },
+  ] as const)('offers the supported actions for $provider (linked Meta state $metaState)', async ({ provider, metaState, whatsapp, advanced }) => {
+    const html = await renderChannelPage(provider, metaState)
+    expect(html).toContain('data-testid="inbox-channel-test"')
+    expect(html).toContain('data-testid="inbox-channel-opportunity-mode"')
+    for (const action of ['templates', 'automation', 'sync']) {
+      expect(html.includes(`data-testid="inbox-channel-${action}"`)).toBe(whatsapp)
+    }
+    for (const action of ['flows', 'commerce']) {
+      expect(html.includes(`data-testid="inbox-channel-${action}"`)).toBe(advanced)
+    }
   })
 
-  it('offers the connection test on both kinds and keeps templates, forms and sync on WhatsApp', () => {
-    expect(page).toContain('<template v-if="channel && manage" #actions>')
-    for (const testid of ['inbox-channel-templates', 'inbox-channel-flows', 'inbox-channel-automation']) {
-      expect(page).toMatch(new RegExp(`v-if="!isTikTok && [^"]*"[^>]*data-testid="${testid}"`))
-    }
-    expect(page).toMatch(/v-if="!isTikTok && manageTemplates"/)
+  it('keeps the management actions hidden without channel management permission', async () => {
+    const html = await renderChannelPage('meta', undefined, false)
+    expect(html).not.toContain('data-testid="inbox-channel-test"')
+    expect(html).not.toContain('data-testid="inbox-channel-opportunity-mode"')
   })
 })

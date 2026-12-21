@@ -35,8 +35,10 @@ from odoo.addons.liwan_inbox.models.constants import (
     FLOWS_FEATURE,
     INBOX_FEATURE,
     TEMPLATES_FEATURE,
+    TWILIO_PHONE,
+    TWILIO_USE,
 )
-from odoo.addons.liwan_inbox.models.integration_registry import USE_PROVIDERS
+from odoo.addons.liwan_inbox.models.integration_registry import CHANNEL_PROVIDERS
 from odoo.addons.liwan_inbox.serializers.settings import (
     dump_channel,
     dump_channel_work,
@@ -48,18 +50,34 @@ from odoo.addons.liwan_inbox.serializers.settings import (
 WORK_SCOPES = (
     (READ, INBOX_FEATURE), (MANAGE_TEMPLATES, TEMPLATES_FEATURE), (MANAGE_FLOWS, FLOWS_FEATURE), (MANAGE_AUTOMATION, AUTOMATION_FEATURE),
 )
-CREATE_FIELDS = {'name', 'kind', 'department_id', 'connection_id', 'phone_number_id'}
-PATCH_FIELDS = {'name', 'department_id', 'state'}
-KINDS = tuple(USE_PROVIDERS)
+META_FIELDS = {'meta_connection_id', 'meta_phone_number_id'}
+CREATE_FIELDS = {'name', 'kind', 'department_id', 'connection_id', 'phone_number_id'} | META_FIELDS
+PATCH_FIELDS = {'name', 'department_id', 'state'} | META_FIELDS
+KINDS = tuple(CHANNEL_PROVIDERS)
 
 
-def parse_connection(payload, kind):
-    """The connection a new channel serves: a live account of its kind's provider, connected by the current company."""
-    connection = find_one('liwan.integration.connection', payload['connection_id'], 'connection_id')
-    if (connection.provider != USE_PROVIDERS[kind] or connection.company_id != request.env.company
-            or connection.state != 'connected'):
-        reject(f'connection_id must name a connected {USE_PROVIDERS[kind]} connection of the current company', 'connection_id')
+def parse_connection(payload, field, providers, company):
+    """The connected account of a supported provider held by this company."""
+    connection = find_one('liwan.integration.connection', payload[field], field, company)
+    if connection.provider not in providers or connection.state != 'connected':
+        reject(f'{field} must name a connected {" or ".join(providers)} account of the current company', field)
     return connection
+
+
+def parse_meta_management(payload, is_twilio, company):
+    supplied = META_FIELDS & payload.keys()
+    if not supplied:
+        return {}
+    if not is_twilio:
+        reject('Meta management settings are available for Twilio channels', sorted(supplied)[0])
+    if supplied != META_FIELDS:
+        reject('Supply both Meta management fields together', next(iter(META_FIELDS - supplied)))
+    if payload['meta_connection_id'] is None and payload['meta_phone_number_id'] is None:
+        return dict.fromkeys(META_FIELDS, False)
+    return {
+        'meta_connection_id': parse_connection(payload, 'meta_connection_id', ('meta',), company).id,
+        'meta_phone_number_id': parse_provider_id(payload, 'meta_phone_number_id'),
+    }
 
 
 def parse_create(payload):
@@ -70,11 +88,19 @@ def parse_create(payload):
         reject(f'kind must be one of {", ".join(KINDS)}', 'kind')
     if (kind == 'whatsapp') != ('phone_number_id' in payload):
         reject('phone_number_id is required for a whatsapp channel and refused for a tiktok one', 'phone_number_id')
+    company = request.env.company
+    connection = parse_connection(payload, 'connection_id', CHANNEL_PROVIDERS[kind], company)
+    is_twilio = connection.provider == 'twilio'
     values = {
-        'name': parse_text(payload, 'name', 128), 'kind': kind, 'connection_id': parse_connection(payload, kind).id,
-        **parse_department(payload, request.env.company),
+        'name': parse_text(payload, 'name', 128), 'kind': kind, 'connection_id': connection.id,
+        **parse_department(payload, company), **parse_meta_management(payload, is_twilio, company),
     }
-    if kind == 'whatsapp':
+    if is_twilio:
+        phone = payload['phone_number_id']
+        if not isinstance(phone, str) or not TWILIO_PHONE.fullmatch(phone):
+            reject('phone_number_id must be a Twilio number in E.164 format', 'phone_number_id')
+        values['phone_number_id'] = phone
+    elif kind == 'whatsapp':
         values['phone_number_id'] = parse_provider_id(payload, 'phone_number_id')
     else:
         # A TikTok channel is its account: the connected account is the channel's state from the start.
@@ -94,7 +120,12 @@ def parse_department(payload, company):
 def parse_patch(channel, payload):
     """The values of a channel patch; 422 on any bad field."""
     check_fields(payload, PATCH_FIELDS)
-    values = parse_department(payload, channel.owner_company_id)
+    if META_FIELDS & payload.keys():
+        channel._liwan_require_destination_writer(channel.owner_company_id)
+    values = {
+        **parse_department(payload, channel.owner_company_id),
+        **parse_meta_management(payload, channel._liwan_is_twilio(), channel.owner_company_id),
+    }
     if 'name' in payload:
         values['name'] = parse_text(payload, 'name', 128)
     if 'state' in payload:
@@ -132,7 +163,10 @@ class ChannelController(http.Controller):
         if not holds(MANAGE_CHANNELS, request.env.company):
             raise ApiError(403, 'forbidden', f'{MANAGE_CHANNELS} capability is required in the current company')
         request.env['liwan.entitlement.service'].require_read(CHANNEL_FEATURES[kind])
-        accounts = request.env['liwan.integration.connection']._liwan_for_use(CHANNEL_USES[kind])
+        Connection = request.env['liwan.integration.connection']
+        accounts = Connection._liwan_for_use(CHANNEL_USES[kind])
+        if kind == 'whatsapp':
+            accounts |= Connection._liwan_for_use(TWILIO_USE)
         return {'items': [dump_connection(account) for account in accounts], 'total': len(accounts)}
 
     @http.route('/api/v1/inbox/channels/work', type='json2', auth='user', methods=['GET'], readonly=True)

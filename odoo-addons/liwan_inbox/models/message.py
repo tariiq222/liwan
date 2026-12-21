@@ -3,7 +3,7 @@ import secrets
 from datetime import datetime, timezone
 
 from odoo import api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 
 from .abstract_interactive import COMMERCE_TYPES
 from .constants import (
@@ -16,7 +16,7 @@ from .constants import (
 )
 from .template import APPROVED, HEADER_TYPES, MEDIA_HEADERS, PLACEHOLDER
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
-from odoo.addons.liwan_inbox.adapters import media_rules, tiktok
+from odoo.addons.liwan_inbox.adapters import media_rules, tiktok, twilio
 from odoo.addons.liwan_inbox.adapters.whatsapp import MEDIA_KINDS
 
 # A status never moves a message backwards (statuses may arrive out of order). `failed` is terminal
@@ -186,7 +186,6 @@ class LiwanInboxMessage(models.Model):
     @api.model
     def _liwan_queue_automated(self, conversation, values):
         """Queue a free-form reply sent by the automation: marked automated, with no author."""
-        self._liwan_check_tiktok_content(conversation, values)
         return self._liwan_queue_free_form(conversation, {**values, 'automated': True, 'author_id': False})
 
     @api.model
@@ -213,6 +212,8 @@ class LiwanInboxMessage(models.Model):
                 details={'reason': 'inbox_tiktok_unsupported_kind'},
             )
         header, extra = header or {}, extra or {}
+        if conversation.channel_id._liwan_is_twilio():
+            self._liwan_require_twilio_template(template, header, button_params)
         values = self._liwan_template_values(conversation, template, params, header, button_params)
         values['business_initiated'] = not self._liwan_window_open(conversation)
         message = self.create(self._liwan_outbound_values(conversation, {**values, **extra}))
@@ -232,6 +233,7 @@ class LiwanInboxMessage(models.Model):
         self._liwan_require_sendable(conversation)
         self._liwan_require_window(conversation)
         self._liwan_check_tiktok_content(conversation, values, attachment)
+        self._liwan_check_twilio_content(conversation, values, attachment, reply_to)
         if reply_to:
             self._liwan_require_reply_target(conversation, reply_to)
         if values.get('kind') in COMMERCE_TYPES:
@@ -401,6 +403,31 @@ class LiwanInboxMessage(models.Model):
         ])
 
     @api.model
+    def _liwan_check_twilio_content(self, conversation, values, attachment=None, reply_to=None):
+        if not conversation.channel_id._liwan_is_twilio():
+            return
+        if reply_to:
+            raise ValidationError(self.env._('Twilio does not support quoting a message in this inbox.'))
+        kind = values.get('kind', 'text')
+        if attachment:
+            kind = self._liwan_attachment_kind(attachment)
+            if kind != 'image' and values.get('body') not in (False, None, '', f'[{kind}]'):
+                raise ValidationError(self.env._('Twilio only supports captions on images.'))
+        elif kind == 'interactive' or kind in COMMERCE_TYPES:
+            self._liwan_check_twilio_interactive(conversation, values)
+        elif kind not in ('text', 'location'):
+            raise ValidationError(self.env._('This message type cannot be sent through Twilio.'))
+        if kind in ('text', 'image') and len(values.get('body') or '') > twilio.TEXT_MAX:
+            raise ValidationError(self.env._('Twilio allows up to %(count)s characters.', count=twilio.TEXT_MAX))
+
+    @api.model
+    def _liwan_require_twilio_template(self, template, header, button_params):
+        if not twilio.CONTENT_SID.fullmatch(template.provider_template_id or ''):
+            raise ValidationError(self.env._('An approved Twilio Content SID is required.'))
+        if any(header.values()) or button_params:
+            raise ValidationError(self.env._('Twilio template variables must be supplied as positional values.'))
+
+    @api.model
     def _liwan_check_tiktok_content(self, conversation, values, attachment=None):
         """Refuse content TikTok cannot carry, before anything is queued (D3)."""
         if conversation.channel_id.kind != 'tiktok':
@@ -544,6 +571,8 @@ class LiwanInboxMessage(models.Model):
                 INVALID, self.env._('TikTok does not accept an outbound reaction.'),
                 details={'reason': 'inbox_tiktok_unsupported_kind'},
             )
+        if conversation.channel_id._liwan_is_twilio():
+            raise ValidationError(self.env._('Twilio does not support sending reactions.'))
         if self.direction == 'note' or not self.provider_message_id:
             raise ValidationError(self.env._('Only a delivered message can be reacted to.'))
         self._liwan_require_sendable(conversation)
@@ -555,6 +584,8 @@ class LiwanInboxMessage(models.Model):
 
     def _liwan_request_read_receipt(self):
         """Queue the read receipt of this inbound message unless one was already queued or sent."""
+        if self.conversation_id.channel_id._liwan_is_twilio():
+            return  # Twilio only marks the message as read when a typing indicator is sent.
         if self.direction == 'in' and self.provider_message_id and not self.read_receipt:
             self.read_receipt = 'pending'
             self._liwan_wake_outbox()
@@ -575,12 +606,21 @@ class LiwanInboxMessage(models.Model):
         }
 
     @api.model
-    def _liwan_apply_status(self, update):
-        """Apply a provider status to the outbound message it names; returns that message (empty if unknown)."""
-        message = self.search([('provider_message_id', '=', update.provider_id), ('direction', '=', 'out')], limit=1)
+    def _liwan_apply_status(self, update, channel=None):
+        """Apply a provider status to the outbound message it names in the authenticated channel."""
+        domain = [('direction', '=', 'out')]
+        if channel:
+            domain.append(('conversation_id.channel_id', '=', channel.id))
+        message = self.search([*domain, ('provider_message_id', '=', update.provider_id)], limit=1)
+        is_twilio = channel and channel._liwan_is_twilio()
+        if not message and is_twilio and self.search_count([*domain, ('send_token', '!=', False)], limit=1):
+            # Twilio can post a status before the send transaction stores the Message SID.
+            raise UserError(self.env._('A Twilio send is still being recorded.'))
         if not message or message.delivery_state == 'failed':
             return message
         if update.status == 'failed':
+            if is_twilio and message.delivery_state in ('delivered', 'read'):
+                return message
             message.write({
                 'delivery_state': 'failed', 'error': (update.error or '')[:ERROR_TEXT_LENGTH] or False,
                 'error_code': update.error_code or False,

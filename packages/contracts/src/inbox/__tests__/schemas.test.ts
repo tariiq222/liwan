@@ -1,5 +1,7 @@
+import channelFixture from '../../../fixtures/inbox/channel-list.json'
 import {
   InboxContactDetailSchema,
+  InboxChannelCreateSchema,
   InboxChannelPatchSchema,
   InboxChannelSchema,
   InboxChannelWorkListSchema,
@@ -90,6 +92,27 @@ describe('InboxConversationPatchSchema', () => {
   })
 })
 
+describe('WhatsApp provider channel payloads', () => {
+  const base = { name: 'Support', kind: 'whatsapp', connection_id: 5 }
+  const link = { meta_connection_id: 4, meta_phone_number_id: '100000000001' }
+
+  it('accepts both Meta number IDs and Twilio international numbers with an optional complete pair', () => {
+    expect(InboxChannelCreateSchema.parse({ ...base, phone_number_id: '100000000001' })).toBeTruthy()
+    expect(InboxChannelCreateSchema.parse({ ...base, phone_number_id: '+966500000000', ...link })).toBeTruthy()
+    expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '+0966500000000' }).success).toBe(false)
+    expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '+966500000000', meta_connection_id: 4 }).success).toBe(false)
+    expect(InboxChannelCreateSchema.safeParse({ ...base, phone_number_id: '100000000001', ...link }).success).toBe(false)
+    expect(InboxChannelCreateSchema.safeParse({ ...base, kind: 'tiktok', ...link }).success).toBe(false)
+  })
+
+  it('patches or detaches both Meta settings together', () => {
+    expect(InboxChannelPatchSchema.parse(link)).toEqual(link)
+    expect(InboxChannelPatchSchema.parse({ meta_connection_id: null, meta_phone_number_id: null })).toBeTruthy()
+    expect(InboxChannelPatchSchema.safeParse({ meta_connection_id: 4 }).success).toBe(false)
+    expect(InboxChannelPatchSchema.safeParse({ ...link, meta_phone_number_id: null }).success).toBe(false)
+  })
+})
+
 describe('InboxChannelPatchSchema', () => {
   it('only disables a channel: a passing connection test is what connects it', () => {
     expect(InboxChannelPatchSchema.parse({ state: 'disabled' })).toEqual({ state: 'disabled' })
@@ -106,6 +129,18 @@ describe('InboxSettingsPatchSchema', () => {
 })
 
 describe('InboxChannelSchema', () => {
+  it('exposes the configured HTTPS webhook on Twilio admin channels only', () => {
+    const native = channelFixture.items[0]!
+    const twilio = {
+      ...native, phone_number_id: '+966500000000', connection: { ...native.connection, provider: 'twilio' },
+      meta_connection: null, meta_phone_number_id: null, twilio_webhook_url: 'https://liwan.example/api/v1/inbox/hooks/whatsapp',
+    }
+    expect(InboxChannelSchema.parse(twilio).twilio_webhook_url).toBe(twilio.twilio_webhook_url)
+    expect(InboxChannelSchema.safeParse({ ...twilio, twilio_webhook_url: null }).success).toBe(true)
+    expect(InboxChannelSchema.safeParse({ ...twilio, twilio_webhook_url: 'http://liwan.example' }).success).toBe(false)
+    expect(InboxChannelSchema.safeParse({ ...native, twilio_webhook_url: twilio.twilio_webhook_url }).success).toBe(false)
+  })
+
   it('never carries a secret value', () => {
     const keys = Object.keys(InboxChannelSchema.shape)
     expect(keys).not.toContain('access_token')
@@ -127,6 +162,14 @@ describe('InboxEventListSchema', () => {
 
 describe('InboxChannelWorkListSchema', () => {
   const WORK = { id: 3, name: 'Main WhatsApp', kind: 'whatsapp', department: { id: 7, name: 'Support' } }
+
+  it('carries provider and Meta availability for Twilio references', () => {
+    const twilio = { provider: 'twilio', has_meta: true }
+    const channel = { ...CONVERSATION.channel, ...twilio }
+    expect(InboxConversationListSchema.parse({ items: [{ ...CONVERSATION, channel }], total: 1 }).items[0]?.channel).toEqual(channel)
+    expect(InboxChannelWorkListSchema.parse({ items: [{ ...WORK, ...twilio }], total: 1 }).items[0]).toEqual({ ...WORK, ...twilio })
+    expect(InboxChannelWorkListSchema.safeParse({ items: [{ ...WORK, provider: 'twilio' }], total: 1 }).success).toBe(false)
+  })
 
   it('accepts the picker shape and rejects any administrator field', () => {
     expect(InboxChannelWorkListSchema.parse({ items: [WORK], total: 1 }).items[0]).toEqual(WORK)
