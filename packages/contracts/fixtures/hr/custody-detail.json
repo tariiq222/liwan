@@ -1,38 +1,26 @@
 {
-  "allowed_actions": [
-    "close"
-  ],
-  "amount": 300.0,
-  "balance": 0.0,
+  "allowed_actions": [],
+  "amount": 1000.0,
+  "balance": 810.0,
   "currency": "SAR",
   "employee": {
     "id": 2,
     "name": "Expense Claimant"
   },
-  "finance": {
-    "entry_id": null,
-    "entry_name": null,
-    "payment_id": 4,
-    "payment_name": "PBNK1/2026/00001"
-  },
+  "finance": null,
   "id": 1,
-  "issued_at": "2026-01-01T00:00:00Z",
-  "name": "CUS/00047",
+  "issued_at": null,
+  "name": "CUS/00020",
   "purpose": "Site visits",
   "returns": [
     {
-      "amount": 200.0,
-      "date": "2026-11-15",
-      "finance": {
-        "entry_id": null,
-        "entry_name": null,
-        "payment_id": 5,
-        "payment_name": "PBNK1/2026/00002"
-      },
+      "amount": 150.0,
+      "date": "2026-12-21",
+      "finance": null,
       "id": 3,
-      "note": null
+      "note": "Unused cash"
     }
   ],
-  "revision": 3,
-  "state": "issued"
+  "revision": 1,
+  "state": "draft"
 }

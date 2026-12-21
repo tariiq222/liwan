@@ -8,6 +8,7 @@ import {
   HrExpenseClaimListSchema,
   HrExpenseClaimSchema,
   HrExpenseSettingsSchema,
+  type HrCustody,
   type HrExpenseClaim,
 } from '@liwan/contracts'
 import { ApiError } from '../useApi'
@@ -38,7 +39,40 @@ describe('the contract fixtures the pages are written against', () => {
     expect(HrExpenseSettingsSchema.parse(fixture('expense-settings')).claim_approval).toBe('manager')
     expect(HrExpenseCategoryListSchema.parse(fixture('expense-category-list')).items.length).toBeGreaterThan(0)
     expect(HrExpenseClaimListSchema.parse(fixture('expense-claim-list')).total).toBeGreaterThan(0)
-    expect(HrCustodySchema.parse(fixture('custody-detail')).state).toBe('issued')
+  })
+})
+
+describe('the custody detail contract', () => {
+  it('parses the recorded draft with a return note and no payment links', () => {
+    const draft = HrCustodySchema.parse(fixture('custody-detail'))
+    expect(draft.state).toBe('draft')
+    expect(draft.issued_at).toBeNull()
+    expect(draft.finance).toBeNull()
+    expect(draft.returns.map(({ note, finance }) => ({ note, finance }))).toStrictEqual([
+      { note: 'Unused cash', finance: null },
+    ])
+  })
+
+  it('preserves the issue timestamp and separate payment links on an issued custody', () => {
+    const issued: HrCustody = {
+      id: 5,
+      name: 'CUS/00005',
+      employee: { id: 7, name: 'Expense Claimant' },
+      amount: 300,
+      purpose: 'Site visits',
+      state: 'issued',
+      issued_at: '2026-12-01T08:00:00Z',
+      balance: 100,
+      currency: 'SAR',
+      finance: { entry_id: null, entry_name: null, payment_id: 8, payment_name: 'PAY/0008' },
+      returns: [{
+        id: 1, date: '2026-12-02', amount: 200, note: null,
+        finance: { entry_id: null, entry_name: null, payment_id: 9, payment_name: 'PAY/0009' },
+      }],
+      allowed_actions: ['return'],
+      revision: 3,
+    }
+    expect(HrCustodySchema.parse(issued)).toStrictEqual(issued)
   })
 })
 
