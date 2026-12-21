@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <!-- Inactive on purpose, like the inbox webhook identity: no password, nobody signs in as it and it is not a
+             seat. The integration_key auth method (models/ir_http.py) runs each request as it, in the key's company. -->
+        <record id="user_integration_key" model="res.users">
+            <field name="name">Integration key machine identity</field>
+            <field name="login">liwan_integration_key</field>
+            <field name="active" eval="False"/>
+            <field name="company_id" ref="base.main_company"/>
+            <field name="company_ids" eval="[Command.set([ref('base.main_company')])]"/>
+            <field name="group_ids" eval="[Command.set([ref('group_integration_key')])]"/>
+        </record>
+    </data>
+    <!-- A request runs in its key's company alone, so the identity is a member of every company; new companies are
+         linked by res.company.create. -->
+    <function model="liwan.integration.key" name="_liwan_sync_machine_user_companies"/>
+</odoo>

@@ -264,11 +264,15 @@ def extract_routes(trees: dict[Path, ast.Module] | None = None) -> list[dict]:
             for fn in (n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
                 names = [decorator_name(d) for d in fn.decorator_list]
                 route = next(
-                    (d for d in fn.decorator_list if decorator_name(d) == "route" and isinstance(d, ast.Call)),
+                    (
+                        d for d in fn.decorator_list
+                        if decorator_name(d) in ROUTE_DECORATORS and isinstance(d, ast.Call)
+                    ),
                     None,
                 )
                 if route is None or not route.args:
                     continue
+                declaration = route_declaration(route, names)
                 paths = const_strings(route.args[0], constants)
                 if not paths:
                     raise SystemExit(f"{py.relative_to(REPO)}:{fn.name}: route path is not a literal or a module constant")
@@ -283,20 +287,58 @@ def extract_routes(trees: dict[Path, ast.Module] | None = None) -> list[dict]:
                         "docstring": docstring,
                         "summary": docstring.strip().splitlines()[0] if docstring.strip() else None,
                         "paths": paths,
-                        "http_type": kw_const(route, "type"),
-                        "auth": kw_const(route, "auth"),
-                        "methods": [m.upper() for m in route_keywords_methods(route)] or ["GET"],
-                        "readonly": kw_const(route, "readonly"),
-                        "api_handler": "api_handler" in names,
+                        "http_type": declaration["http_type"],
+                        "auth": declaration["auth"],
+                        "methods": declaration["methods"],
+                        "readonly": declaration["readonly"],
+                        "api_handler": declaration["api_handler"],
                         "feature_keys": feature_keys,
                         "feature_operation": feature_operation,
-                        "decorators": names,
+                        "decorators": declaration["decorators"],
                         "node": fn,
                         "class_node": cls,
                         "module": tree,
                     }
                 )
     return routes
+
+
+# The decorators that declare a route: Odoo's ``route`` and ``integration_route`` of liwan_integrations_sa, which is
+# ``route(type='json2', auth='integration_key', save_session=False)`` plus ``api_handler`` in one declaration.
+ROUTE_DECORATORS = ("route", "integration_route")
+INTEGRATION_AUTH = "integration_key"
+# The CORS preflight of a `cors=True` integration route: the browser sends no key, so the operation is not bearer-secured.
+PREFLIGHT_DESCRIPTION = (
+    "CORS preflight, unauthenticated by design: a preflight carries no key. Answers 204 with the CORS headers for an "
+    "origin allowlisted on an active publishable key holding the route's scope, and the same single 404 as every "
+    "refused request for any other origin."
+)
+
+
+def route_declaration(route: ast.Call, names: list[str]) -> dict:
+    """The routing facts of a ``route`` or ``integration_route`` call and the decorator names the gate order reads."""
+    if decorator_name(route) == "route":
+        return {
+            "http_type": kw_const(route, "type"),
+            "auth": kw_const(route, "auth"),
+            "methods": [m.upper() for m in route_keywords_methods(route)] or ["GET"],
+            "readonly": kw_const(route, "readonly"),
+            "api_handler": "api_handler" in names,
+            "decorators": names,
+        }
+    methods = [m.upper() for m in route_keywords_methods(route)]
+    if kw_const(route, "cors") is True:
+        # A CORS route answers the preflight of an allowlisted origin.
+        methods.append("OPTIONS")
+    return {
+        "http_type": "json2",
+        "auth": INTEGRATION_AUTH,
+        "methods": methods or ["GET"],
+        "readonly": False,
+        "api_handler": True,
+        # `integration_route` wraps the handler in api_handler itself: it stands where both decorators would.
+        "decorators": [part for name in names for part in (("route", "api_handler") if name == "integration_route" else (name,))],
+    }
 
 
 def route_keywords_methods(route: ast.Call) -> list[str]:
@@ -375,6 +417,14 @@ AUTH_REQUIREMENTS = {
         "security": [],
         "description": WEBHOOK_AUTH_FALLBACK,
         "documented_by_handler": True,
+    },
+    # The machine routes of integration keys: no session, no cookie. The caller sends `Authorization: Bearer <key>`;
+    # every refusal is one and the same 404 (spec 2026-12-21-integration-keys-and-events-contract.md, section 9).
+    "integration_key": {
+        "security": [{"bearerAuth": []}],
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request "
+                       "(unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "documented_by_handler": False,
     },
     # The telephony machine route: no session, no cookie. The company's agent proves itself with the per-database
     # derived key in `X-Liwan-Telephony-Signature` over the raw body and a timestamp header (design 4.5, 12.6).
@@ -538,6 +588,13 @@ def build_document(routes: list[dict], contract_schemas: dict) -> dict:
                 description = route_description(route)
                 if description:
                     operation["description"] = description
+                if route["auth"] == INTEGRATION_AUTH and method == "OPTIONS":
+                    operation["security"] = []
+                    operation["description"] = PREFLIGHT_DESCRIPTION
+                    operation["responses"] = {
+                        "204": {"description": "Preflight answered for an allowlisted origin."},
+                        "404": {"$ref": "#/components/responses/NotFound"},
+                    }
                 entry[method.lower()] = operation
 
     disambiguate_operation_ids(paths)
