@@ -86,7 +86,7 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
   try { return await transaction(pool, async client => {
     const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
       s.state AS subscription_state,s.manual_suspension,r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
-      JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF o,s`, [input.order_id])
+      JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF s,o`, [input.order_id])
     const order = result.rows[0]
     if (!order) throw new Error('order_not_found')
     if (!order.tenant_id) throw new Error('tenant_required')
@@ -261,7 +261,7 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
           s.trial_ends_at,s.state AS subscription_state,s.suspended_from,s.revision,r.snapshot,
           (SELECT trial_ended_at FROM free_base_locks WHERE subscription_id=s.id AND state='pending' AND cause IN ('trial_end','first_invoice_unpaid')) AS trial_lock_cutoff
           FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN subscription_revisions r ON r.id=o.target_revision_id
-          WHERE o.id=$1 FOR UPDATE OF o,s`,[row.aggregate_id])
+          WHERE o.id=$1 FOR UPDATE OF s,o`,[row.aggregate_id])
         const order=found.rows[0]
         if(!order)throw Error('order_not_found')
         if(['failed','needs_intervention'].includes(order.fulfillment_state)){

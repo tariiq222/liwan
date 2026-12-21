@@ -292,6 +292,26 @@ suite('entitlement seam', () => {
       expect((await state(t)).applied_release_id).toBe(renewal)
     })
 
+    it('keeps the applied release on the applied revision when a paid replacement of an older revision is applied without a delivery', async () => {
+      const { t, sub, r1, first } = await appliedTenant()
+      const r2 = await revision(sub.id, 12), change = await order(sub, r2)
+      await deliver(change)
+      // A receipt applies its order before it moves the subscription.
+      await setOrder(change, "fulfillment_state='applied'")
+      await setSubscription(sub.id, `applied_revision_id='${r2}'`)
+      expect((await state(t)).applied_release_id).toBe(change)
+      // The transfer that paid the first order is rejected after the subscription moved on; its replacement targets r1 again.
+      const replacement = await order(sub, r1, { payment_state: 'awaiting_payment', replaces: first })
+      await setOrder(replacement, "payment_state='paid',fulfillment_state='applied'")
+      expect(await releaseOf(pool, replacement)).toMatchObject({ revision_id: r1, authorized: true })
+      expect((await state(t)).applied_release_id).toBe(change)
+      expect(await deliveryTarget(pool, t)).toMatchObject({ appliedRevisionId: r2, entitlement: entitlement(12), releaseId: change })
+      // When the subscription returns to r1 the newest applied release of r1 is the replacement.
+      await setSubscription(sub.id, `applied_revision_id='${r1}'`)
+      expect((await state(t)).applied_release_id).toBe(replacement)
+      expect(await deliveryTarget(pool, t)).toMatchObject({ appliedRevisionId: r1, releaseId: replacement })
+    })
+
     it('authorizes an AI push by the applied release only', async () => {
       const { t, sub, r1, first } = await appliedTenant()
       const push = (release: string) => job(t, release, r1, 11, { authority: { ...job(t, release, r1, 11).authority, previous_revision_id: r1, ai_push: true } })
@@ -373,6 +393,14 @@ suite('entitlement seam', () => {
         expect(outcome).toBe('pushed')
         expect((await state(t)).status).toBe('suspended')
         expect((await state(t)).coverage_revision).toBe(1)
+      })
+
+      it('does not deadlock with a settlement that locks the subscription before the order', async () => {
+        const { t, r1, first } = await appliedTenant()
+        // lockSettlement (commercial/form-payments.ts): the subscription first, the job's order after it.
+        const outcome = await interleave(`SELECT 1 FROM subscriptions s JOIN orders o ON o.subscription_id=s.id WHERE o.id=$1 FOR UPDATE OF s`,
+          'SELECT 1 FROM orders WHERE id=$1 FOR UPDATE', [first], authorizing({ t, release: first, target: r1, n: 11 }))
+        expect(outcome).toBe('authorized')
       })
 
       async function pendingChange() {

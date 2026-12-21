@@ -150,9 +150,11 @@ END $$;
 CREATE TRIGGER billing_record_release AFTER INSERT ON fulfillment_effects
   FOR EACH ROW EXECUTE FUNCTION billing_record_release();
 
--- Billing writer (D4 drops it): an order that becomes applied is the tenant's applied release, as the newest applied
--- order of the revision was before the seam. A paid renewal keeping the applied revision is applied without an effect, so
--- its release is created here. The worker's markApplied records the same values and is a no-op after this.
+-- Billing writer (D4 drops it): an order that becomes applied is the tenant's applied release when its revision is the
+-- subscription's applied revision, as the newest applied order of that revision was before the seam (a replacement order
+-- that targets an older revision than the one applied since does not take it over; billing_follow_applied_revision below
+-- covers an order applied before its subscription moves). A paid renewal keeping the applied revision is applied without
+-- an effect, so its release is created here. The worker's markApplied records the same values and is a no-op after this.
 CREATE FUNCTION billing_apply_release() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   s subscriptions;
@@ -171,13 +173,29 @@ BEGIN
     ON CONFLICT (id) DO NOTHING;
   END IF;
   UPDATE entitlement_releases SET applied_at=now() WHERE id=NEW.id AND applied_at IS NULL RETURNING * INTO rel;
-  IF rel.id IS NOT NULL THEN
+  IF rel.id IS NOT NULL AND rel.revision_id IS NOT DISTINCT FROM s.applied_revision_id THEN
     UPDATE entitlement_state SET applied_release_id=rel.id WHERE control_tenant_id=rel.control_tenant_id;
   END IF;
   RETURN NULL;
 END $$;
 CREATE TRIGGER billing_apply_release AFTER INSERT OR UPDATE OF fulfillment_state ON orders
   FOR EACH ROW EXECUTE FUNCTION billing_apply_release();
+
+-- Billing writer (D4 drops it): when the subscription's applied revision changes, the tenant's applied release is the
+-- newest applied release of the new revision (none: NULL). Receipts apply the order before they move the subscription,
+-- so billing_apply_release has skipped it. The writer holds the subscription row, and the state row comes after it.
+CREATE FUNCTION billing_follow_applied_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.tenant_id IS NULL THEN RETURN NULL; END IF;
+  UPDATE entitlement_state SET applied_release_id=(SELECT rel.id FROM entitlement_releases rel
+      WHERE rel.control_tenant_id=NEW.tenant_id AND rel.revision_id=NEW.applied_revision_id AND rel.applied_at IS NOT NULL
+      ORDER BY rel.created_at DESC, rel.id DESC LIMIT 1)
+    WHERE control_tenant_id=NEW.tenant_id;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER billing_follow_applied_revision AFTER UPDATE OF applied_revision_id ON subscriptions
+  FOR EACH ROW WHEN (OLD.applied_revision_id IS DISTINCT FROM NEW.applied_revision_id)
+  EXECUTE FUNCTION billing_follow_applied_revision();
 
 -- Billing writer (D4 drops it): a change of payment, cancellation or fulfillment recomputes whether the release may be delivered.
 CREATE FUNCTION billing_authorize_release() RETURNS trigger LANGUAGE plpgsql AS $$
