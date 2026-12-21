@@ -80,11 +80,8 @@ class AdministratorScriptTests(unittest.TestCase):
     HOST = 't' + 'c' * 32 + '.example.test'
     CONTROL_TENANT = '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b'
 
-    def run_script(self, *, snapshot=False, support=True, count=None, limit=None, origin=None, marker=CONTROL_TENANT, mobile=None, mobile_taken=False):
+    def run_script(self, *, snapshot=False, support=True, count=None, limit=None, origin=None, marker=CONTROL_TENANT):
         writes = []
-
-        class AccessRule(Exception):
-            pass
         # A snapshot reads what an earlier apply pinned; `origin` and `marker` state other values on purpose.
         params = ({'web.base.url': origin or 'https://' + self.HOST, 'web.base.url.freeze': 'True',
                    **({} if marker is None else {odoo_effect.TENANT_MARKER_PARAMETER: marker})} if snapshot else {})
@@ -102,8 +99,6 @@ class AdministratorScriptTests(unittest.TestCase):
             email = 'customer@example.test' if snapshot else 'admin@localhost'
             support_member = support
             def _liwan_access_write(self, values, capability):
-                if mobile_taken and 'liwan_mobile' in values:
-                    raise AccessRule('mobile_taken')
                 writes.append(('user', values, capability))
                 for key, value in values.items():
                     if key == 'group_ids':
@@ -175,12 +170,6 @@ class AdministratorScriptTests(unittest.TestCase):
                     )
                 if model == 'liwan.access.role':
                     return SimpleNamespace(search=lambda domain, limit=None: SimpleNamespace(id=domain[0][2]))
-                if model == 'liwan.access.service':
-                    @contextlib.contextmanager
-                    def guard():
-                        yield
-                    return SimpleNamespace(_liwan_normalize_mobile=lambda value: value if value.startswith('+') else (_ for _ in ()).throw(AccessRule('invalid_mobile')),
-                                           _liwan_mobile_guard=guard)
                 if model == 'ir.config_parameter':
                     return SimpleNamespace(get_param=params.get, set_param=lambda key, value: (writes.append(('param', key, value)), params.update({key: value})))
                 raise AssertionError(model)
@@ -200,44 +189,13 @@ class AdministratorScriptTests(unittest.TestCase):
         runner.request = {'admin': {'name': 'Customer administrator', 'login': 'customer@example.test'},
                           'companyName': 'Company', 'host': self.HOST,
                           'controlTenantId': self.CONTROL_TENANT, 'job': {'policy': {'modules': ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_pmo', 'liwan_hr']}}}
-        if mobile is not None:
-            runner.request['admin']['mobile'] = mobile
         output = io.StringIO()
         platform = SimpleNamespace(OPERATOR_CONTEXT='operator-context')
-        access = SimpleNamespace(LiwanAccessRule=AccessRule)
-        with unittest.mock.patch.dict('sys.modules', {'odoo.addons.liwan_platform.models.entitlement_service': platform,
-                                                       'odoo.addons.liwan_core.models.access_service': access}), \
+        with unittest.mock.patch.dict('sys.modules', {'odoo.addons.liwan_platform.models.entitlement_service': platform}), \
                 contextlib.redirect_stdout(output):
             exec(compile(runner.admin_script('known-secret', snapshot=snapshot), '<generated-admin>', 'exec'), {'env': Environment()})
         result = json.loads(output.getvalue().strip().removeprefix('LIWAN_SHARED_ADMIN:'))
         return result, writes, admin, roles
-
-    def test_admin_script_saves_the_verified_signup_mobile(self):
-        _, writes, admin, _ = self.run_script(mobile='+966555000111')
-        self.assertEqual(admin.liwan_mobile, '+966555000111')
-        # The number and its verification are one write: a later number without it verifies again.
-        [entry] = [w for w in writes if w[0] == 'user' and 'liwan_mobile' in w[1]]
-        self.assertEqual(entry[2], 'access.users.update')
-        self.assertEqual(set(entry[1]), {'liwan_mobile', 'liwan_mobile_verified_at'})
-        self.assertRegex(entry[1]['liwan_mobile_verified_at'], r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}')
-        self.assertEqual(admin.liwan_mobile_verified_at, entry[1]['liwan_mobile_verified_at'])
-
-    def test_admin_script_without_a_mobile_leaves_the_gate(self):
-        result, writes, admin, _ = self.run_script()
-        self.assertTrue(result['verified'])
-        self.assertFalse(hasattr(admin, 'liwan_mobile'))
-        self.assertFalse([w for w in writes if w[0] == 'user' and 'liwan_mobile' in w[1]])
-
-    def test_admin_script_keeps_provisioning_when_the_mobile_is_taken_or_invalid(self):
-        for options in ({'mobile': '+966555000111', 'mobile_taken': True}, {'mobile': '0555000111'}):
-            with self.subTest(options=options):
-                result, _, admin, _ = self.run_script(**options)
-                self.assertTrue(result['verified'])
-                self.assertFalse(hasattr(admin, 'liwan_mobile'))
-
-    def test_admin_snapshot_never_writes_the_mobile(self):
-        _, writes, _, _ = self.run_script(snapshot=True, mobile='+966555000111')
-        self.assertFalse([w for w in writes if w[0] == 'user'])
 
     def test_admin_script_reads_roles_from_the_entitlement_not_modules(self):
         script = object.__new__(odoo_effect.Runner)
@@ -898,11 +856,19 @@ class CancelRemovesContainerTests(unittest.TestCase):
 
 
 class AdminIdentityResultTests(unittest.TestCase):
-    """What the control plane needs from a finished provision: the administrator the trial belongs to."""
+    """What a finished provision reports: that the administrator was verified, and nothing else."""
     DATABASE = 'liwan_scratch_' + 'c' * 32
     CONTROL_TENANT = '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b'
 
-    def test_apply_reports_the_administrator_it_verified(self):
+    def test_parse_admin_only_checks_the_readback(self):
+        runner = object.__new__(odoo_effect.Runner)
+        self.assertIsNone(runner.parse_admin('LIWAN_SHARED_ADMIN:{"verified":true,"uid":2}'))
+        for output in ('', 'LIWAN_SHARED_ADMIN:{"verified":true,"uid":1}', 'LIWAN_SHARED_ADMIN:{"verified":false,"uid":2}',
+                       'LIWAN_SHARED_ADMIN:{"verified":true}', 'LIWAN_SHARED_ADMIN:{"verified":true,"uid":2}\nLIWAN_SHARED_ADMIN:{"verified":true,"uid":2}'):
+            with self.subTest(output=output), self.assertRaises(odoo_effect.EffectError):
+                runner.parse_admin(output)
+
+    def test_apply_verifies_the_administrator_and_reports_only_applied(self):
         with tempfile.TemporaryDirectory() as raw:
             runner = object.__new__(odoo_effect.Runner)
             runner.root = Path(raw).resolve()
@@ -911,8 +877,7 @@ class AdminIdentityResultTests(unittest.TestCase):
             runner.database = self.DATABASE
             runner.current_container = None
             runner.request = {'attemptId': 'a' * 32, 'fence': 1, 'payloadDigest': 'b' * 64,
-                              'admin': {'name': 'Customer administrator', 'login': 'owner@example.test',
-                                        'mobile': '+966555000111'},
+                              'admin': {'name': 'Customer administrator', 'login': 'owner@example.test'},
                               'companyName': 'Company', 'host': 'tenant.example.test',
                               'controlTenantId': self.CONTROL_TENANT,
                               'job': {'requestId': 'r', 'policy': {'modules': ['liwan_core']}}}
@@ -940,7 +905,7 @@ class AdminIdentityResultTests(unittest.TestCase):
                     unittest.mock.patch.object(odoo_effect, 'parse_credentials', lambda *args, **kwargs: None), \
                     unittest.mock.patch.object(odoo_effect, 'emit', emitted.append):
                 runner.apply()
-        self.assertEqual(emitted[-1], {'result': {'applied': True, 'admin_user_id': 2}})
+        self.assertEqual(emitted[-1], {'result': {'applied': True}})
         self.assertEqual([event for event in emitted if 'error_code' in event], [])
 
 

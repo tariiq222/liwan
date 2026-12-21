@@ -29,7 +29,7 @@ Internet
 [web tier (shared stack)] --control_api_web--> [control-api :4187 TLS]  (signed customer BFF, invitations, contact form, workspace lookup)
 
 [control-api] --control_data(internal)--> [control-db :5432]   (no published port)
-[control-api] --control_egress--> SMTP, Moyasar, Authentica, Turnstile, Telegram
+[control-api] --control_egress--> SMTP, Moyasar, Turnstile, Telegram
 [control-api] --control_egress gateway 172.29.40.1:4188 TLS--> [shared worker on the host] (admin password effect)
 
 Host (systemd): [shared worker] --127.0.0.1:15432 (compose.host-link.yml)--> [control-db]

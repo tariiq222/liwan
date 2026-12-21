@@ -8,7 +8,7 @@
 // `width` sets the on-screen width of a `print` page: `detail` for a document of its own
 // (68rem, centred), `list` inside a frame whose tabs and band span the page (the project charter).
 // `variant="split"` is the public auth page (DESIGN.md §1): the ink brand half (Sadu pattern at low opacity, the
-// inverted wordmark, `headline` and `lead`, the `brand-extra` slot and a footer) beside a white form half with a
+// inverted wordmark, `headline` and `lead` and a footer) beside a white form half with a
 // comfortable-width column, a top bar (`topbar-start`, `topbar-end`), the form `title` and `subtitle`. It is one column on narrow screens, where only the
 // headline stays on the brand half. The page's `<h1>` is focusable through the exposed `focusHeading()`.
 const props = withDefaults(defineProps<{
@@ -35,7 +35,6 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
       <div class="relative my-auto grid gap-4">
         <p v-if="props.headline" class="font-display text-2xl font-bold leading-snug lg:text-4xl">{{ props.headline }}</p>
         <p v-if="props.lead" class="max-w-md text-base text-white/80 lg:text-lg">{{ props.lead }}</p>
-        <div v-if="$slots['brand-extra']" class="mt-4 hidden lg:block"><slot name="brand-extra" /></div>
       </div>
       <p class="relative hidden justify-between gap-2 text-sm text-white/60 lg:flex">
         <span>{{ t('auth.dataInKingdom') }}</span>

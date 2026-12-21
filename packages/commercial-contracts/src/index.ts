@@ -90,11 +90,10 @@ export * from './receipts.js'
 export * from './leads.js'
 export * from './ai-provider.js'
 
-export const e164MobileSchema = z.string().regex(/^\+[1-9][0-9]{7,14}$/)
 export const sharedOnboardingRequestSchema = z.strictObject({
   request_id: z.uuid(), name: z.string().trim().min(1).max(200),
   catalog_version: z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/), catalog_tier: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
-  admin_name: z.string().trim().min(1).max(120), admin_login: z.email().max(100), admin_mobile: e164MobileSchema.optional(),
+  admin_name: z.string().trim().min(1).max(120), admin_login: z.email().max(100),
   // The workspace host label the vendor chose for the customer.
   slug: workspaceSlugSchema,
   reason: z.string().trim().min(3).max(1000),

@@ -1077,7 +1077,7 @@ def provision_request(**over):
     request = {'action': 'apply', 'job': {'schemaVersion': 1, 'requestId': UUID_A, 'binding': BINDING, 'operation': 'provision',
                                           'catalog': CATALOG, 'policy': POLICY},
                'businessKey': business_key('provision'), 'payloadDigest': DIGEST,
-               'admin': {'name': 'Customer Administrator', 'login': 'admin@example.test', 'mobile': '+966500000000'},
+               'admin': {'name': 'Customer Administrator', 'login': 'admin@example.test'},
                'companyName': 'Acme Trading', 'host': 'tacme.example.test', 'controlTenantId': UUID_C,
                'attemptId': UUID_B, 'fence': 7}
     request.update(over)

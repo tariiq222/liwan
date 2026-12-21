@@ -16,7 +16,7 @@ it.each([1, 200])('returns a %d-row page using exactly one query', async size =>
     customer: { id: `customer-${index}` }, id: `subscription-${index}`, customer_id: `customer-${index}`, tenant_id: null,
     state: 'pending', revision: 0, applied_revision_id: null, applied_row: null, target_row: null, pending_order: null,
     order_cancelled: false, renewal_at: null, auto_renew_enabled: false, auto_renew_consent_at: null, payment_method: null,
-    trial_outcome: null, trial_ends_at: null, grace_ends_at: null, pending_lock: null, deletion_row: null, terms_version: null, total: 201,
+    trial_outcome: null, trial_ends_at: null, grace_ends_at: null, pending_lock: null, deletion_row: null, total: 201,
   }))
   const query = vi.fn().mockResolvedValue({ rows })
   const result = await listCustomers({ query } as unknown as Pool, listUrl({ q: 'example', limit: String(size), offset: '1' }))
@@ -28,7 +28,7 @@ it.each([1, 200])('returns a %d-row page using exactly one query', async size =>
   expect(sql).toContain(`WHEN s.state='pending' AND ${cancelledFirstOrderSql('s')} THEN 'inactive'`)
   expect(cancelledFirstOrderSql('s')).toContain('s.applied_revision_id IS NULL')
   expect(result.items).toHaveLength(size)
-  expect(result).toMatchObject({ items: rows.map(row => ({ ...row.customer, subscription: { id: row.id }, signup_acceptance: null })), total: 201 })
+  expect(result).toMatchObject({ items: rows.map(row => ({ ...row.customer, subscription: { id: row.id } })), total: 201 })
 })
 
 describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
@@ -78,8 +78,6 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
     const paid = await subscription(await customer('paid'))
     const card = await seedPaymentMethod(pool, paid.customerId, `synthetic-card-${paid.id}`)
     await seedPaymentMethod(pool, paid.customerId, `synthetic-card-inactive-${paid.id}`, { status: 'inactive' })
-    await pool.query(`INSERT INTO public_signup_trials(customer_id,email,mobile,terms_version,terms_accepted_at,terms_accepted_ip)
-      VALUES($1,$2,$3,'fixture-terms',$4,'192.0.2.10')`, [paid.customerId, `${paid.id}@example.test`, paid.id, at])
     await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by)
       VALUES($1,$2,'requested',$3,'fixture')`, [randomUUID(), paid.customerId, at])
 
@@ -114,8 +112,8 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
       [abandoned.customerId, 'inactive'], [lapsed.customerId, 'active'], [cancelled.customerId, 'active'], [renewing.customerId, 'activating']]))
     // Outside setup, the list says what the detail view's rule says for the same subscription.
     for (const [id, item] of byId) if (item.subscription) expect(displayed.get(id)).toBe(subscriptionDisplayState(item.subscription))
-    expect(byId.get(absent)).toMatchObject({ display_state: 'setup_required', subscription: null, signup_acceptance: null })
-    expect(byId.get(paid.customerId)).toMatchObject({ display_state: 'active', signup_acceptance: { accepted_at: at, terms_version: 'fixture-terms' },
+    expect(byId.get(absent)).toMatchObject({ display_state: 'setup_required', subscription: null })
+    expect(byId.get(paid.customerId)).toMatchObject({ display_state: 'active',
       subscription: { applied: { id: paid.applied, created_at: at }, cancellable: true, auto_renew: { payment_method: { id: card } },
         deletion: { state: 'requested', requested_at: at, can_withdraw: true } } })
     expect(byId.get(paid.customerId)?.subscription?.auto_renew.payment_method).not.toHaveProperty('provider_token')
@@ -128,7 +126,8 @@ describe.skipIf(!url)('commercial customer page on scratch PostgreSQL', () => {
       const { customer: raw } = (await pool.query('SELECT to_jsonb(c) AS customer FROM customers c WHERE id=$1', [id])).rows[0]
       const detail = await customerView(pool, { ...raw, id })
       expect(JSON.stringify(listed.subscription)).toBe(JSON.stringify(detail.subscription))
-      expect(JSON.stringify(listed.signup_acceptance)).toBe(JSON.stringify(detail.signup_acceptance))
+      expect(listed).not.toHaveProperty('signup_acceptance')
+      expect(detail).not.toHaveProperty('signup_acceptance')
     }
     expect(await listCustomers(pool, listUrl({ q: marker, state: 'inactive', offset: '1' }))).toEqual({ items: [], total: 1 })
   })

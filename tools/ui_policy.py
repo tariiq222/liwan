@@ -1551,7 +1551,8 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
       "t('auth.useAnotherAccount')"),
      (re.compile(r'totp', re.I), re.compile(r'authenticator', re.I), re.compile(r'\b60\b'), re.compile(r'\{6\}|maxlength="6"'),
       re.compile(r'\b(?:ml|mr|pl|pr)-(?:\d|px|auto)'))),
-    (('pages/invite/accept.vue', 'error.vue'), ('<SharedStandalonePage',), ('<main',)),
+    ('pages/invite/accept.vue', ('<SharedStandalonePage', 'variant="split"'), ('<main',)),
+    ('error.vue', ('<SharedStandalonePage',), ('<main',)),
     # --- branding without a logo: the wordmark or the initial, never the stock logo ----------------------------
     ('pages/meetings/[id]/print.vue', ('<SharedStandalonePage', 'variant="print"', 'liwan-print-landscape', 'v-if="branding?.logo_url"'),
      ('<SharedPageHeader', '<SharedPageContainer', '<style')),

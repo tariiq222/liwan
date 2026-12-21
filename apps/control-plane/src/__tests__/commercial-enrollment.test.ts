@@ -16,6 +16,7 @@ import { sendWorkspaceDelayNotices, WORKSPACE_RESOLUTION_WINDOW } from '../comme
 import { allAttentionItems } from '../commercial/attention.js'
 import { routesB } from '../commercial/routes-b.js'
 import { readKnownSource } from '../shared/catalog-source.js'
+import { DETACH_RESERVED_ONBOARDING } from './helpers/onboarding-detach.js'
 
 const suite = url ? describe : describe.skip
 suite('commercial first enrollment on scratch PostgreSQL', () => {
@@ -166,7 +167,7 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Late workspace', 'Admin', `${customer}@example.test`])
     const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage', 'vendor.tenants.manage'] }
     const { order } = await startTrial(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: plan.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 3, requested_storage_mb: 0 }, principal: vendor })
-    // The visitor signed up two days ago and provisioning was down since: the 14 days were counted from sign-up.
+    // The trial was started two days ago and provisioning was down since: the 14 days were counted from the start.
     await pool.query("UPDATE orders SET created_at=now()-interval '2 days' WHERE id=$1", [order.id])
     await pool.query("UPDATE subscriptions SET trial_ends_at=now()+interval '12 days',revision=revision+1 WHERE id=$1", [order.subscription_id])
     const trialEnd = async () => new Date((await pool.query('SELECT trial_ends_at FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0].trial_ends_at).getTime()
@@ -227,7 +228,7 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     expect(await mine("SELECT count(*)::int AS n FROM shared_onboardings WHERE request_id=(SELECT enrollment_request_id FROM customers WHERE id=$1)", customer)).toEqual([{ n: 1 }])
     expect(notices()).toHaveLength(1)
   })
-  it('an on-time first trial keeps the date set at sign-up and sends no delay notice', async () => {
+  it('an on-time first trial keeps the date set when it started and sends no delay notice', async () => {
     const plan = await publishTrialPlan()
     const customer = randomUUID()
     await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Prompt workspace', 'Admin', `${customer}@example.test`])
@@ -246,6 +247,25 @@ suite('commercial first enrollment on scratch PostgreSQL', () => {
     await process(); await process()
     expect((await pool.query('SELECT trial_ends_at FROM subscriptions WHERE id=$1', [order.subscription_id])).rows[0].trial_ends_at).toEqual(signedUp)
     expect((mail.send.mock.calls as any[][]).filter(call => call[0].to === `${customer}@example.test`)).toHaveLength(0)
+  })
+  it('onboards afresh the order of a customer whose reserved onboarding was detached by clearing its request id (runbook 4.1.5, remedy B)', async () => {
+    const s = await seed(true, 'not_required')
+    // A reservation that never left the first step: its tenant and onboarding rows exist, no job, and the customer is not linked to a workspace.
+    const old = randomUUID(), tag = old.replaceAll('-', '').slice(0, 12)
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'Old','saas','dedicated_managed',$2,true)", [old, `t-${old}`])
+    await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name)
+      VALUES($1,$1,'i',1,$2,'A','a@acme.test',$3,$4,$5)`, [old, 'd'.repeat(64), `w${tag}.old.test`, `t${tag}`, `db_${tag}`])
+    await pool.query('UPDATE customers SET enrollment_request_id=$2 WHERE id=$1', [s.customer, old])
+    expect((await pool.query(DETACH_RESERVED_ONBOARDING, [old])).rows).toEqual([{ request_id: old }])
+
+    expect(await process()).toContainEqual({ order_id: s.order, reason: 'enrollment_pending' })
+
+    const customer = (await pool.query('SELECT enrollment_request_id,tenant_id FROM customers WHERE id=$1', [s.customer])).rows[0]
+    expect(customer.enrollment_request_id).toEqual(expect.any(String))
+    expect(customer.enrollment_request_id).not.toBe(old)
+    expect(customer.tenant_id).toBe(customer.enrollment_request_id)
+    expect((await pool.query('SELECT job_id IS NOT NULL AS has_job FROM shared_onboardings WHERE request_id=$1', [customer.enrollment_request_id])).rows).toEqual([{ has_job: true }])
+    expect((await pool.query('SELECT job_id,admin_name,admin_login FROM shared_onboardings WHERE request_id=$1', [old])).rows).toEqual([{ job_id: null, admin_name: null, admin_login: null }])
   })
   it('a first trial blocked on a provision job that needs an operator rejoins the retries once the job is repaired', async () => {
     const s = await seed(true, 'not_required')

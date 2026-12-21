@@ -7,7 +7,6 @@ claim validation. Interrupted attempts can only be independently observed.
 """
 from __future__ import annotations
 from contextlib import suppress
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -489,25 +488,19 @@ class Runner:
         credentials_script = 'import os\nos.environ["LIWAN_ADMIN_PASSWORD"] = ' + repr(secret) + '\n' + build_credentials_script(self.database)
         parse_credentials(self.shell(credentials_script, 'password', mutate=True), self.database)
         output = self.shell(self.admin_script(secret, snapshot=False), 'admin', mutate=True)
-        admin_user_id = self.parse_admin(output)
+        self.parse_admin(output)
         permit('complete')
         reserve(self.root / 'reservations' / (self.database + '.complete'), {'digest': self.request['payloadDigest'], 'attemptId': self.request['attemptId']})
-        # The control plane starts the trial for the administrator this tenant was born with.
-        emit({'result': {'applied': True, 'admin_user_id': admin_user_id}})
+        emit({'result': {'applied': True}})
 
     def admin_script(self, secret, *, snapshot):
         values = {'database': self.database, 'name': self.request['admin']['name'], 'login': self.request['admin']['login'],
                   'companyName': self.request['companyName'], 'host': self.request['host'],
-                  'controlTenantId': self.request['controlTenantId'], 'markerParameter': TENANT_MARKER_PARAMETER,
-                  'mobile': self.request['admin'].get('mobile')}
-        if not snapshot:
-            # The sign-up verified this number by SMS; provisioning stamps that verification with the time it runs.
-            values['mobileVerifiedAt'] = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+                  'controlTenantId': self.request['controlTenantId'], 'markerParameter': TENANT_MARKER_PARAMETER}
         prefix = 'import json\nvalues = json.loads(' + repr(json.dumps(values)) + ')\nsecret = ' + repr(secret) + '\nsnapshot = ' + repr(snapshot) + '\n'
         return prefix + '''
 result = {'verified': False}
 try:
-    from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
     from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
     if snapshot:
         env.cr.rollback()
@@ -543,16 +536,6 @@ try:
         # Re-derive permission groups from retained customer assignments;
         # the existing service preserves unrelated explicit groups.
         admin._liwan_sync_capability_groups()
-        # The number the sign-up verified by SMS spares the administrator the first-login mobile gate. A taken or
-        # malformed number writes nothing and never fails provisioning: the gate simply stays.
-        if values['mobile']:
-            access = env['liwan.access.service']
-            try:
-                with access._liwan_mobile_guard():
-                    admin._liwan_access_write({'liwan_mobile': access._liwan_normalize_mobile(values['mobile']),
-                                               'liwan_mobile_verified_at': values['mobileVerifiedAt']}, 'access.users.update')
-            except LiwanAccessRule:
-                pass
         env.flush_all()
     service = env['liwan.entitlement.service']
     assert not admin.share and not admin.has_group('liwan_core.group_vendor_support')
@@ -593,7 +576,6 @@ print('LIWAN_SHARED_ADMIN:' + json.dumps(result))
         value = json.loads(rows[0])
         if set(value) != {'verified', 'uid'} or value['verified'] is not True or type(value['uid']) is not int or value['uid'] <= 1:
             raise EffectError('admin_unverified')
-        return value['uid']
 
     def observe(self):
         if (self.root / 'runtime-gate').exists():

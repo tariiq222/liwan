@@ -132,7 +132,7 @@ services:
     expose: ["4187"]
     mem_limit: 768m
     cpus: 1.0
-    # Egress: SMTP, Moyasar, Authentica, Cloudflare Turnstile, Telegram. The pinned subnet makes the gateway address stable: the
+    # Egress: SMTP, Moyasar, Cloudflare Turnstile, Telegram. The pinned subnet makes the gateway address stable: the
     # host's shared worker listens for the internal effect channel on it (INTERNAL_EFFECT_HOST), and the API reaches it by name.
     extra_hosts: ["control-host.internal:172.29.40.1"]
     networks: [control_data, control_egress, control_api_web, control_api_edge, control_api_admin]

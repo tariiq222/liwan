@@ -33,7 +33,7 @@ describe('commercial input contracts', () => {
       admin_name: 'Admin', admin_login: 'admin@example.com', slug: 'acme', reason: 'Enroll tenant',
     }
     // The onboarding has one source, the catalog: no second authority has a key here.
-    expect(Object.keys(sharedOnboardingRequestSchema.shape)).toEqual(['request_id', 'name', 'catalog_version', 'catalog_tier', 'admin_name', 'admin_login', 'admin_mobile', 'slug', 'reason'])
+    expect(Object.keys(sharedOnboardingRequestSchema.shape)).toEqual(['request_id', 'name', 'catalog_version', 'catalog_tier', 'admin_name', 'admin_login', 'slug', 'reason'])
     const { slug: _slug, ...withoutSlug } = base
     const { catalog_version: _version, ...withoutVersion } = base
     const { catalog_tier: _tier, ...withoutTier } = base
@@ -43,6 +43,7 @@ describe('commercial input contracts', () => {
     expect(sharedOnboardingRequestSchema.safeParse(withoutVersion).success).toBe(false)
     expect(sharedOnboardingRequestSchema.safeParse(withoutTier).success).toBe(false)
     expect(sharedOnboardingRequestSchema.safeParse({ ...base, extra: 'unexpected' }).success).toBe(false)
+    expect(sharedOnboardingRequestSchema.safeParse({ ...base, admin_mobile: '+966555000111' }).success).toBe(false)
   })
 
   it('gives a provision job exactly its binding, catalog and policy keys, and refuses any other', () => {

@@ -180,7 +180,7 @@ def _job(operation, extra=None):
 
 # ---- one schema per effect ----------------------------------------------------------------------------------------
 
-ADMIN = shape({'name': free_text(1, 256), 'login': free_text(1, 256)}, {'mobile': free_text(1, 32)})
+ADMIN = shape({'name': free_text(1, 256), 'login': free_text(1, 256)})
 
 ODOO_EFFECT = shape(
     {'action': literal('observe', 'apply'), 'businessKey': BUSINESS_KEY, 'payloadDigest': DIGEST, 'admin': ADMIN,

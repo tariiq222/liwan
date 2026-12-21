@@ -358,10 +358,9 @@ d('admin invitations', () => {
       await pool.query('INSERT INTO fulfillment_effects(id,order_id,operation_id) VALUES($1,$2,$3)', [randomUUID(), order, 'op-' + randomUUID()])
       return { sub, order, rev, digest }
     }
-    const receipt = (s: { order: string; rev: string; digest: string }, adminUserId?: number) => ({
+    const receipt = (s: { order: string; rev: string; digest: string }) => ({
       order_id: s.order, tenant_id: tenant, target_revision_id: s.rev, observed_entitlement_digest: s.digest,
-      observed_at: new Date().toISOString(), branch_bindings: [], root_company_id: 1,
-      ...(adminUserId === undefined ? {} : { admin_user_id: adminUserId }) })
+      observed_at: new Date().toISOString(), branch_bindings: [], root_company_id: 1 })
     const enqueued = async (sub: string) => (await pool.query("SELECT count(*)::int AS n FROM commercial_outbox WHERE kind='invitation.issue' AND aggregate_id=$1", [sub])).rows[0].n
     it('enqueues the email invitation for a team-created customer, once, and a replay adds no second one', async () => {
       const s = await firstActivation()
@@ -369,28 +368,6 @@ d('admin invitations', () => {
       expect(await enqueued(s.sub)).toBe(1)
       expect(await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })).toEqual({ applied: true, replay: true })
       expect(await enqueued(s.sub)).toBe(1)
-    })
-    it('a customer who signed up before sign-up was removed gets one email invitation when its workspace finishes provisioning, and a receipt without an observed administrator leaves the trial waiting', async () => {
-      const email = `f${customer}@signup.test`, mobile = `+9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`
-      await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login) VALUES($1,$2,$3,true)', [customer, email, mobile])
-      const s = await firstActivation()
-      await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })
-      expect(await enqueued(s.sub)).toBe(1)
-      await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })
-      expect(await enqueued(s.sub)).toBe(1)
-      expect((await pool.query('SELECT first_admin_user_id FROM public_signup_trials WHERE customer_id=$1', [customer])).rows[0].first_admin_user_id).toBeNull()
-    })
-    it('accepting the invitation writes no first_admin_user_id; only the provisioning receipt does', async () => {
-      const email = `f${customer}@signup.test`, mobile = `+9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`
-      await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile,requires_first_login) VALUES($1,$2,$3,true)', [customer, email, mobile])
-      await pool.query(`UPDATE customers SET admin_login=$2 WHERE id=$1`, [customer, email])
-      await issue(); await sendInvitationOutbox(pool, { mail, returnOrigin: fixedReturnOrigin('https://app.liwan.test') })
-      await acceptInvitation(pool, { token: tokenOf(), password: PW, tenant_id: tenant, setPassword })
-      expect(set).toHaveLength(1)
-      expect((await pool.query('SELECT first_admin_user_id FROM public_signup_trials WHERE customer_id=$1', [customer])).rows[0].first_admin_user_id).toBeNull()
-      const s = await firstActivation()
-      await applyReceipt(pool, { order_id: s.order, receipt: receipt(s, 7) })
-      expect((await pool.query('SELECT first_admin_user_id FROM public_signup_trials WHERE customer_id=$1', [customer])).rows[0].first_admin_user_id).toBe(7)
     })
     // The first issue answers with an invitation the database holds, not with the fact that its worker ran.
     it('answers with the row it wrote, and with that same row when it is called again', async () => {
