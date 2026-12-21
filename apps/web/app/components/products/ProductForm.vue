@@ -30,6 +30,7 @@ const managedElsewhere = computed(() => props.product ? ownerElsewhere.value : n
 const name = ref('')
 const type = ref<ProductType>('service')
 const description = ref('')
+const code = ref('')
 const price = ref<number | null>(null)
 const priceInput = ref('')
 const priceError = ref<string>()
@@ -75,7 +76,7 @@ const priceOffered = computed(() => !!props.product || abilities.value.prices)
 
 const savedState = ref('')
 const attempted = ref(false)
-const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind, trackInventory.value, invoicePolicy.value])
+const snapshot = () => JSON.stringify([name.value, code.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind, trackInventory.value, invoicePolicy.value])
 const dirty = computed(() => savedState.value !== snapshot())
 // A refetch hands the form the same product again: it must not wipe what the user typed, so the draft is replaced only
 // for another product or while nothing was typed.
@@ -87,6 +88,7 @@ watch(() => props.product, (product, previous) => {
   name.value = product?.name ?? ''
   type.value = product?.type ?? 'service'
   description.value = product?.description ?? ''
+  code.value = product?.code ?? ''
   price.value = product?.list_price ?? null
   priceInput.value = product?.list_price !== undefined && product?.list_price !== null ? String(product.list_price) : ''
   priceError.value = undefined
@@ -107,6 +109,7 @@ const errorMessage = computed(() => managedReason.value
 const refused = computed(() => productFormField(formError.value))
 const fieldErrors = computed<Record<ProductFormField, string>>(() => ({
   name: t('products.form.errors.name'),
+  code: t('products.form.errors.code'),
   type: t('products.form.errors.type'),
   list_price: t('products.form.errors.list_price'),
   description: t('products.form.errors.description'),
@@ -116,7 +119,7 @@ const fieldErrors = computed<Record<ProductFormField, string>>(() => ({
 }))
 const errorAt = (field: ProductFormField) => refused.value === field ? fieldErrors.value[field] : undefined
 const renderedFields = computed(() => {
-  const shown = new Set<ProductFormField>(['name', 'type', 'description', 'image'])
+  const shown = new Set<ProductFormField>(['name', 'code', 'type', 'description', 'image'])
   if (priceOffered.value) shown.add('list_price')
   if (taxOffered.value) shown.add('taxes')
   if (policyOffered.value) shown.add('invoice_policy')
@@ -133,7 +136,7 @@ const priceOff = computed(() => locked.value || !abilities.value.prices)
 const submitOff = computed(() => definitionOff.value && priceOff.value)
 
 const draftOf = (): ProductDraft => ({
-  name: name.value, type: type.value, description: description.value, price: price.value, taxId: taxId.value, image: image.value,
+  name: name.value, code: code.value, type: type.value, description: description.value, price: price.value, taxId: taxId.value, image: image.value,
   trackInventory: inventoryOffered.value ? type.value === 'goods' && trackInventory.value : null,
   invoicePolicy: policyOffered.value ? invoicePolicy.value : null,
 })
@@ -187,6 +190,9 @@ const typeItems = computed(() => [
       <div class="liwan-auto-grid [--liwan-auto-grid-min:20rem]">
         <UFormField :label="t('products.form.name')" name="product-name" required :error="nameError ?? errorAt('name')">
           <UInput id="product-name" v-model="name" class="w-full" :maxlength="PRODUCT_LIMITS.name" :disabled="definitionOff" required data-testid="product-name" />
+        </UFormField>
+        <UFormField :label="t('products.form.code')" name="product-code" :error="errorAt('code')" :help="t('products.form.codeHint')">
+          <UInput id="product-code" v-model="code" dir="ltr" class="w-full" :maxlength="PRODUCT_LIMITS.code" :disabled="definitionOff" data-testid="product-code" />
         </UFormField>
         <UFormField :label="t('products.form.type')" name="product-type" :error="errorAt('type')">
           <USelect v-model="type" :items="typeItems" class="w-full" :disabled="definitionOff" data-testid="product-type" />

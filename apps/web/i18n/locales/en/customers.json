@@ -45,7 +45,11 @@
     "record": {
       "details": "Customer details",
       "parent": "Parent company",
-      "scope": "Owning branch"
+      "scope": "Owning branch",
+      "address": "Address",
+      "logo": "Logo",
+      "hasLogo": "Has a logo",
+      "noLogo": "No logo"
     },
     "form": {
       "identity": "Identity",
@@ -66,7 +70,50 @@
       "parentCompaniesHint": "Leave empty to create a company, or pick a company to create a contact under it.",
       "parentSearch": "Search for a company",
       "noParent": "No company",
-      "parentRefused": "The customer cannot be linked to this company"
+      "parentRefused": "The customer cannot be linked to this company",
+      "company": "Company identity",
+      "companyHint": "The legal and tax details and the address that appear on documents. Only for a customer that is not under another company.",
+      "legalName": "Legal name",
+      "externalRef": "External reference",
+      "externalRefHint": "The customer's number in another system. It cannot repeat.",
+      "taxNumber": "Tax number",
+      "commercialRegistration": "Commercial registration",
+      "street": "Street",
+      "street2": "Street 2",
+      "city": "City",
+      "zip": "Postal code",
+      "country": "Country",
+      "countrySearch": "Search for a country",
+      "noCountry": "No country",
+      "logo": {
+        "label": "Logo",
+        "hint": "A JPEG or PNG image of at most {size} MB.",
+        "choose": "Choose a logo",
+        "none": "No logo",
+        "stored": "The customer has a saved logo",
+        "chosen": "New logo: {name}",
+        "willRemove": "The logo will be removed when you save",
+        "remove": "Remove logo",
+        "keep": "Keep the logo",
+        "discard": "Discard the new logo",
+        "previewAlt": "The new customer logo",
+        "badType": "Choose a JPEG or PNG image",
+        "empty": "The file is empty",
+        "tooLarge": "The image is larger than {size} MB",
+        "unreadable": "The file could not be read. Choose the image again."
+      },
+      "identityErrors": {
+        "external_ref": "The reference is not valid or another customer already uses it",
+        "legal_name": "The legal name is not valid",
+        "tax_number": "The tax number is not valid",
+        "commercial_registration": "The commercial registration is not valid",
+        "logo": "The system did not accept this logo. Make sure it really is a JPEG or PNG",
+        "address_street": "The street is not valid",
+        "address_street2": "The second street line is not valid",
+        "address_city": "The city is not valid",
+        "address_zip": "The postal code is not valid",
+        "address_country_id": "The country is not valid"
+      }
     },
     "conflict": {
       "title": "Customers with this number exist",

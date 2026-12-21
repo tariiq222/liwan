@@ -11,6 +11,7 @@ PRODUCT_CREATE_MARKER = 'liwan_products.product_create'
 # their own fields through ``_liwan_product_extension_specs``.
 DEFINITION_FIELDS = frozenset({
     'name', 'type', 'list_price', 'description_sale', 'image_1920', 'active', 'company_id', 'liwan_product',
+    'default_code',
 })
 
 

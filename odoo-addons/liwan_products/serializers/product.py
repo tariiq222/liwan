@@ -28,6 +28,7 @@ def dump_product(service, product):
     return {
         'id': product.id,
         'name': product.name,
+        'code': product.default_code or None,
         'type': STOCK_TYPES.get(product.type, product.type),
         'description': product.description_sale or None,
         'has_image': bool(product.with_context(bin_size=True).image_1920),
@@ -49,6 +50,7 @@ def dump_pick(service, product):
     return {
         'id': product.id,
         'name': product.name,
+        'code': product.default_code or None,
         'type': STOCK_TYPES.get(product.type, product.type),
         **dump_price(price),
     }

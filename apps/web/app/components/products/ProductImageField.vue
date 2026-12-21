@@ -5,8 +5,9 @@ import type { ProductImageChange } from '@/composables/products/productPayload'
 
 // The image of a product: choose a JPEG or PNG, see the new file before saving, or remove the stored one. The API never
 // returns the stored file, so a product that already has an image shows only that it has one. The form sends the image
-// only when it changed (`modelValue` is not `keep`).
-const props = defineProps<{ modelValue: ProductImageChange; stored: boolean; disabled?: boolean; error?: string }>()
+// only when it changed (`modelValue` is not `keep`). Another record with the same image rules (the customer's logo) names
+// its own words with `keys`, the locale namespace that holds the `label`, `hint`, `choose`... entries.
+const props = withDefaults(defineProps<{ modelValue: ProductImageChange; stored: boolean; disabled?: boolean; error?: string; keys?: string }>(), { keys: 'products.form.image' })
 const emit = defineEmits<{ 'update:modelValue': [value: ProductImageChange] }>()
 const { t, n } = useI18n()
 const picker = ref<{ reset: () => void } | null>(null)
@@ -51,27 +52,27 @@ function setChange(change: ProductImageChange) {
 }
 
 const status = computed(() => {
-  if (props.modelValue.kind === 'set') return t('products.form.image.chosen', { name: fileName.value })
-  if (props.modelValue.kind === 'remove') return t('products.form.image.willRemove')
-  return t(props.stored ? 'products.form.image.stored' : 'products.form.image.none')
+  if (props.modelValue.kind === 'set') return t(`${props.keys}.chosen`, { name: fileName.value })
+  if (props.modelValue.kind === 'remove') return t(`${props.keys}.willRemove`)
+  return t(props.stored ? `${props.keys}.stored` : `${props.keys}.none`)
 })
 const problemText = computed(() => {
-  if (problem.value === 'type') return t('products.form.image.badType')
-  if (problem.value === 'empty') return t('products.form.image.empty')
-  if (problem.value === 'tooLarge') return t('products.form.image.tooLarge', { size: n(PRODUCT_LIMITS.imageBytes / (1024 * 1024)) })
-  if (problem.value === 'unreadable') return t('products.form.image.unreadable')
+  if (problem.value === 'type') return t(`${props.keys}.badType`)
+  if (problem.value === 'empty') return t(`${props.keys}.empty`)
+  if (problem.value === 'tooLarge') return t(`${props.keys}.tooLarge`, { size: n(PRODUCT_LIMITS.imageBytes / (1024 * 1024)) })
+  if (problem.value === 'unreadable') return t(`${props.keys}.unreadable`)
   return props.error
 })
 </script>
 
 <template>
-  <UFormField :label="t('products.form.image.label')" name="product-image" :error="problemText" :help="t('products.form.image.hint', { size: n(PRODUCT_LIMITS.imageBytes / (1024 * 1024)) })">
+  <UFormField :label="t(`${props.keys}.label`)" name="product-image" :error="problemText" :help="t(`${props.keys}.hint`, { size: n(PRODUCT_LIMITS.imageBytes / (1024 * 1024)) })">
     <div class="flex flex-wrap items-center gap-3">
-      <img v-if="preview" :src="preview" :alt="t('products.form.image.previewAlt')" class="size-16 rounded-control object-cover ring ring-default" data-testid="product-image-preview">
+      <img v-if="preview" :src="preview" :alt="t(`${props.keys}.previewAlt`)" class="size-16 rounded-control object-cover ring ring-default" data-testid="product-image-preview">
       <span class="min-w-0 text-sm text-muted" data-testid="product-image-status">{{ status }}</span>
-      <SharedFileField ref="picker" :accept="PRODUCT_IMAGE_ACCEPT" :label="t('products.form.image.choose')" :show-file-name="false" :disabled="props.disabled" data-testid="product-image-file" @change="choose" />
-      <UButton v-if="props.modelValue.kind !== 'keep'" type="button" color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="props.disabled" :label="t(props.modelValue.kind === 'set' ? 'products.form.image.discard' : 'products.form.image.keep')" data-testid="product-image-undo" @click="setChange({ kind: 'keep' })" />
-      <UButton v-else-if="props.stored" type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :disabled="props.disabled" :label="t('products.form.image.remove')" data-testid="product-image-remove" @click="setChange({ kind: 'remove' })" />
+      <SharedFileField ref="picker" :accept="PRODUCT_IMAGE_ACCEPT" :label="t(`${props.keys}.choose`)" :show-file-name="false" :disabled="props.disabled" data-testid="product-image-file" @change="choose" />
+      <UButton v-if="props.modelValue.kind !== 'keep'" type="button" color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="props.disabled" :label="t(props.modelValue.kind === 'set' ? `${props.keys}.discard` : `${props.keys}.keep`)" data-testid="product-image-undo" @click="setChange({ kind: 'keep' })" />
+      <UButton v-else-if="props.stored" type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :disabled="props.disabled" :label="t(`${props.keys}.remove`)" data-testid="product-image-remove" @click="setChange({ kind: 'remove' })" />
     </div>
   </UFormField>
 </template>

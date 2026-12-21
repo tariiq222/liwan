@@ -25,3 +25,4 @@ export const Stored: Story = { name: 'له صورة محفوظة', args: { store
 export const WillRemove: Story = { name: 'ستُحذف الصورة', args: { stored: true, modelValue: { kind: 'remove' } } }
 export const Disabled: Story = { name: 'معطّل', args: { stored: true, disabled: true } }
 export const Refused: Story = { name: 'رفضها الخادم', args: { error: 'لم يقبل النظام هذه الصورة. تأكد أنها JPEG أو PNG فعلًا' } }
+export const CustomerLogo: Story = { name: 'شعار عميل (كلمات العميل)', args: { stored: true, keys: 'customers.form.logo' } }

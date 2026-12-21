@@ -6,6 +6,7 @@ export type ProductImageChange = { kind: 'keep' } | { kind: 'remove' } | { kind:
 /** What the product form holds. `taxId` is null until the user picks a tax; `price` is null while the field is empty. */
 export interface ProductDraft {
   name: string
+  code: string
   type: ProductType
   description: string
   price: number | null
@@ -25,8 +26,10 @@ const trimmed = (value: string) => value.trim() || null
 /** The create body: the price only for a holder of the price right, an empty description or no tax or image left out. */
 export function productCreateBody(draft: ProductDraft, abilities: ProductAbilities): ProductCreate {
   const description = trimmed(draft.description)
+  const code = trimmed(draft.code)
   return {
     name: draft.name.trim(),
+    ...(code ? { code } : {}),
     type: draft.type,
     ...(abilities.prices && draft.price !== null ? { list_price: draft.price } : {}),
     ...(description ? { description } : {}),
@@ -40,6 +43,7 @@ export function productCreateBody(draft: ProductDraft, abilities: ProductAbiliti
 function definitionPatch(product: Product, draft: ProductDraft): ProductPatch {
   const patch: ProductPatch = {}
   if (draft.name.trim() !== product.name) patch.name = draft.name.trim()
+  if (trimmed(draft.code) !== product.code) patch.code = trimmed(draft.code)
   if (draft.type !== product.type) patch.type = draft.type
   if (trimmed(draft.description) !== product.description) patch.description = trimmed(draft.description)
   if (draft.image.kind === 'set') patch.image = draft.image.image

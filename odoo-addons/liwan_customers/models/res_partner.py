@@ -2,14 +2,21 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import is_marked_write
 from odoo.addons.liwan_core.models.res_partner import PARTNER_CREATE_MARKER
 
 # liwan.customers.service marks the parties it writes; the fields it may write through the marker.
 PARTY_MARKER = 'liwan_customers.party_partner_ids'
-PARTY_WRITE_FIELDS = frozenset({
+# The identity of a party, which nobody else writes, and its documents (reference, legal name, tax and registry numbers,
+# address, logo), which the service writes and an application may also write under its own marker (liwan_finance).
+PARTY_GUARDED_FIELDS = frozenset({
     'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'liwan_party', 'properties', 'liwan_non_resident',
 })
+PARTY_DOCUMENT_FIELDS = frozenset({
+    'ref', 'liwan_legal_name', 'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'country_id', 'image_1920',
+})
+PARTY_WRITE_FIELDS = PARTY_GUARDED_FIELDS | PARTY_DOCUMENT_FIELDS
 # liwan.customers.privacy.hooks marks the parties it anonymises: the identity fields go through the service marker above, and
 # these personal fields (address, tax and registry numbers, notes, image, tags) through this one, which the guard of liwan_core
 # lets a protected actor write. Only the erase writes them under it.
@@ -17,11 +24,12 @@ PRIVACY_MARKER = 'liwan_customers.privacy_partner_ids'
 PRIVACY_WRITE_FIELDS = frozenset({
     'street', 'street2', 'city', 'zip', 'state_id', 'country_id', 'vat', 'company_registry', 'website', 'function',
     'title', 'comment', 'company_name', 'ref', 'barcode', 'partner_latitude', 'partner_longitude', 'image_1920',
-    'category_id',
+    'category_id', 'liwan_legal_name',
 })
 # A party's identity and the values of the tenant's customer fields: only the service writes them. company_id decides who shares the party, and phone_sanitized is what
 # the candidate search matches, so neither is written around the service either.
-PARTY_IDENTITY_FIELDS = PARTY_WRITE_FIELDS | {'company_id', 'phone_sanitized'}
+PARTY_IDENTITY_FIELDS = PARTY_GUARDED_FIELDS | {'company_id', 'phone_sanitized'}
+REF_TAKEN = 'this external reference is already used by another customer'
 # liwan.customers.service marks the caller's uid while it creates a party: nobody else creates one.
 PARTY_CREATE_MARKER = 'liwan_customers.party_create'
 PARTY_WRITER_GROUP = 'liwan_customers.group_customers_party_writer'
@@ -42,9 +50,16 @@ class ResPartner(models.Model):
     # The commercial party is not resident for tax: a declared fact, never guessed from its VAT number or country.
     # Kept on the commercial root only; a contact reads it from ``commercial_partner_id``.
     liwan_non_resident = fields.Boolean(string='Non-resident for tax', copy=False)
+    # The registered legal name of a commercial party, when it differs from the name it trades under.
+    liwan_legal_name = fields.Char(string='Legal name', copy=False)
 
     # The candidate search reads phone_sanitized: stock gives it no plain index.
     _liwan_phone_sanitized_index = models.Index('(phone_sanitized) WHERE phone_sanitized IS NOT NULL')
+    # Two parties of one company, or two shared ones, never carry the same external reference, even under concurrent
+    # writes. A shared party against a branch's one is checked by _check_party_ref_unique.
+    _liwan_party_ref_unique = models.UniqueIndex(
+        "(ref, COALESCE(company_id, 0)) WHERE liwan_party AND ref IS NOT NULL AND ref <> ''", REF_TAKEN,
+    )
 
     @api.model
     def _liwan_marked_write_fields(self):
@@ -69,7 +84,7 @@ class ResPartner(models.Model):
         if not self.env.is_superuser():
             if (
                 PARTY_IDENTITY_FIELDS.intersection(vals)
-                and not is_marked_write(self, PARTY_MARKER, PARTY_IDENTITY_FIELDS, vals)
+                and not is_marked_write(self, PARTY_MARKER, PARTY_IDENTITY_FIELDS | PARTY_DOCUMENT_FIELDS, vals)
                 and ('liwan_party' in vals or any(self.mapped('liwan_party')))
             ):
                 _refuse('write', vals)
@@ -123,3 +138,25 @@ class ResPartner(models.Model):
         ):
             msg = 'liwan_party_account: a user or a company contact cannot be a customer'
             raise ValidationError(msg)
+
+    @api.model
+    def _liwan_check_party_ref_free(self, ref, company, party=None):
+        """422 ``invalid`` on ``external_ref`` when another party (archived included) this env sees carries the
+        non-empty ``ref`` and shares ``company`` with it, or either is shared (no company)."""
+        if not ref:
+            return
+        domain = [('liwan_party', '=', True), ('ref', '=', ref)]
+        if party:
+            domain.append(('id', '!=', party.id))
+        if company:
+            domain.append(('company_id', 'in', [False, company.id]))
+        if self.with_context(active_test=False).search_count(domain, limit=1):
+            code = 'invalid'
+            raise LiwanAccessRule(code, REF_TAKEN, field='external_ref', status=422)
+
+    @api.constrains('ref', 'company_id', 'liwan_party')
+    def _check_party_ref_unique(self):
+        """The reference of a party is free across every branch: runs elevated (_validate_fields), so it also sees the
+        parties the writer cannot (a shared party against another branch's one)."""
+        for party in self.filtered('liwan_party'):
+            party._liwan_check_party_ref_free(party.ref, party.company_id, party)

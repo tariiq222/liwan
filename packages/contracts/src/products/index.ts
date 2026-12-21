@@ -9,7 +9,7 @@ const RefSchema = z.object({ id: Id, name: z.string() }).strict()
 const Amount = z.number().nonnegative()
 
 // `image.data` is base64 text: four characters encode three bytes, so 5 MB of file is at most `imageData` characters.
-export const PRODUCT_LIMITS = { name: 200, description: 4000, price: 1_000_000_000, imageName: 255, imageBytes: 5 * 1024 * 1024, imageData: 4 * Math.ceil((5 * 1024 * 1024) / 3) } as const
+export const PRODUCT_LIMITS = { name: 200, code: 64, description: 4000, price: 1_000_000_000, imageName: 255, imageBytes: 5 * 1024 * 1024, imageData: 4 * Math.ceil((5 * 1024 * 1024) / 3) } as const
 
 /** The image formats a product accepts; the minimum size is the catalog's own rule when it lists the product. */
 export const ProductImageMimetypeSchema = z.enum(['image/jpeg', 'image/png'])
@@ -54,6 +54,8 @@ export const ProductTaxSchema = z.object({
 export const ProductSchema = z.object({
   id: Id,
   name: z.string().min(1),
+  // The stock internal reference; null when the product has none. Unique among products sharing a company or where either is shared.
+  code: z.string().nullable(),
   type: ProductTypeSchema,
   description: z.string().nullable(),
   // Whether the product has an image; the file itself is never in the product.
@@ -78,6 +80,7 @@ export const ProductListSchema = z.object({
 export const ProductPickSchema = z.object({
   id: Id,
   name: z.string().min(1),
+  code: z.string().nullable(),
   type: ProductTypeSchema,
   ...PriceFields,
 }).strict()
@@ -96,6 +99,8 @@ export const ProductImageSchema = z.object({
 
 const DefinitionFields = {
   name: z.string().trim().min(1).max(PRODUCT_LIMITS.name),
+  // Empty or null stores no code; a code another product already uses is refused with a 422 on `code`.
+  code: z.string().trim().max(PRODUCT_LIMITS.code).nullable(),
   type: ProductTypeSchema,
   // The price is `products.prices.manage`; the rest of the definition is `products.manage`.
   list_price: Amount.max(PRODUCT_LIMITS.price),
@@ -113,6 +118,7 @@ const DefinitionFields = {
 export const ProductCreateSchema = z.object({
   name: DefinitionFields.name,
   type: DefinitionFields.type,
+  code: DefinitionFields.code.optional(),
   list_price: DefinitionFields.list_price.optional(),
   description: DefinitionFields.description.optional(),
   image: ProductImageSchema.optional(),

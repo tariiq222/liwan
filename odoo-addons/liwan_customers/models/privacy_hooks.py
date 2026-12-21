@@ -137,7 +137,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
         customers = [
             [
                 party.id, party.name, party.phone or None, party.email or None, party.is_company,
-                party.parent_id.id or None, party.active, party.street, party.street2, party.city, party.zip,
+                party.parent_id.id or None, party.active, party.ref or None, party.liwan_legal_name or None, party.street, party.street2, party.city, party.zip,
                 party.state_id.name, party.country_id.name, party.vat, party.company_registry, party.website,
                 party.function, (party.comment and party.comment.striptags()) or None, party.create_date,
                 party.liwan_non_resident,
@@ -155,7 +155,8 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
             {
                 'key': 'customer', 'title': 'Customer',
                 'header': [
-                    'id', 'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'street', 'street2', 'city',
+                    'id', 'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'ref', 'legal_name', 'street',
+                    'street2', 'city',
                     'zip', 'state', 'country', 'vat', 'company_registry', 'website', 'function', 'notes', 'created',
                     'non_resident',
                     *property_headers(definition),

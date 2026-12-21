@@ -2,6 +2,7 @@
 from odoo import api, models
 
 from .product_template import PRODUCT_MARKER, refuse
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 # Fields of a variant that change its service product: its own activity, template and image (stock shows
 # ``image_variant_1920`` before the template's image), and the price it writes through to the template.
@@ -23,6 +24,25 @@ class ProductProduct(models.Model):
         ):
             refuse(self._name, 'create', set().union(*vals_list))
         return variants
+
+    @api.constrains('default_code')
+    def _check_liwan_default_code(self):
+        """No two service products (archived included) carry the same code when they have the same company or either
+        is shared. Stock stores no company on a variant (it is the template's), so this constraint is the only
+        guarantee; it runs as the superuser, so it sees every company's products."""
+        for product in self.filtered(lambda p: p.default_code and p.product_tmpl_id.liwan_product):
+            domain = [
+                ('default_code', '=', product.default_code),
+                ('product_tmpl_id.liwan_product', '=', True),
+                ('product_tmpl_id', '!=', product.product_tmpl_id.id),
+            ]
+            company = product.product_tmpl_id.company_id
+            if company:
+                domain.append(('product_tmpl_id.company_id', 'in', [False, company.id]))
+            if self.with_context(active_test=False).search_count(domain, limit=1):
+                code = 'invalid'
+                msg = 'this product code is already used by another product'
+                raise LiwanAccessRule(code, msg, field='code', status=422)
 
     def write(self, vals):
         if (

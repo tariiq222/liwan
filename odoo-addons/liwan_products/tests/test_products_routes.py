@@ -296,7 +296,7 @@ class TestProductsRoutes(ProductsCase):
         self.assertEqual(response.status_code, 200, response.text)
         item = next(item for item in response.json()['items'] if item['id'] == product['id'])
         self.assertEqual(
-            set(item), {'id', 'name', 'type', 'unit_price', 'amount_untaxed', 'amount_tax', 'amount_total', 'currency'},
+            set(item), {'id', 'name', 'code', 'type', 'unit_price', 'amount_untaxed', 'amount_tax', 'amount_total', 'currency'},
         )
         self.assertEqual(self.api('GET', PRODUCTS).status_code, 403)
         self.sign_in('pr_nobody')

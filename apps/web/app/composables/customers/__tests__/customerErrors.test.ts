@@ -27,6 +27,12 @@ describe('customerFormField', () => {
     expect(customerFormField(new ApiError(422, 'invalid', 'x', 'parent_id'))).toBe('parent_id')
   })
 
+  it('maps the refusals of the identity inputs to their input', () => {
+    for (const field of ['external_ref', 'legal_name', 'tax_number', 'commercial_registration', 'logo', 'address.street', 'address.street2', 'address.city', 'address.zip', 'address.country_id']) {
+      expect(customerFormField(new ApiError(422, 'invalid', 'x', field))).toBe(field)
+    }
+  })
+
   it('leaves every other refusal at the top of the form', () => {
     expect(customerFormField(new ApiError(422, 'invalid', 'x', 'name'))).toBeNull()
     expect(customerFormField(new ApiError(403, 'forbidden', 'x', 'phone'))).toBeNull()

@@ -16,10 +16,10 @@ const PRICE = {
   currency: { id: 2, name: 'SAR', symbol: 'ر.س' },
 }
 const PRODUCT = {
-  id: 9, name: 'Haircut', type: 'service', description: null, has_image: true, list_price: 100, price: PRICE,
+  id: 9, name: 'Haircut', code: 'HC-1', type: 'service', description: null, has_image: true, list_price: 100, price: PRICE,
   company: null, active: true, taxes: [{ id: 5, name: 'VAT 15%', amount: 15 }],
 }
-const PICK = { id: 9, name: 'Haircut', type: 'service', ...PRICE }
+const PICK = { id: 9, name: 'Haircut', code: 'HC-1', type: 'service', ...PRICE }
 
 describe('the inventory contribution', () => {
   it('is an optional boolean on the product and on its writes', () => {
@@ -49,7 +49,7 @@ describe('ProductSchema', () => {
     const { taxes: _taxes, ...untaxed } = PRODUCT
     expect(ProductSchema.parse(untaxed).taxes).toBeUndefined()
     expect(Object.keys(ProductSchema.shape).sort()).toEqual(
-      ['active', 'company', 'description', 'has_image', 'id', 'invoice_policy', 'list_price', 'name', 'price', 'taxes', 'track_inventory', 'type'],
+      ['active', 'code', 'company', 'description', 'has_image', 'id', 'invoice_policy', 'list_price', 'name', 'price', 'taxes', 'track_inventory', 'type'],
     )
     expect(() => ProductSchema.parse({ ...PRODUCT, image: null })).toThrow()
     expect(() => ProductSchema.parse({ ...PRODUCT, has_image: undefined })).toThrow()
@@ -61,6 +61,18 @@ describe('ProductSchema', () => {
     expect(ProductSchema.parse({ ...PRODUCT, company: { id: 3, name: 'Branch' } }).company).toEqual({ id: 3, name: 'Branch' })
     expect(ProductListSchema.parse({ items: [PRODUCT], total: 1 }).total).toBe(1)
     expect(() => ProductListSchema.parse({ items: [], total: -1 })).toThrow()
+  })
+})
+
+describe('product code', () => {
+  it('is text or null on the wire and trimmed, at most 64 characters, on create and edit', () => {
+    expect(ProductSchema.parse({ ...PRODUCT, code: null }).code).toBeNull()
+    expect(() => ProductSchema.parse({ ...PRODUCT, code: undefined })).toThrow()
+    expect(() => ProductPickListSchema.parse({ items: [{ ...PICK, code: undefined }], total: 1 })).toThrow()
+    expect(ProductCreateSchema.parse({ name: 'Oil', type: 'goods', code: ' A-1 ' }).code).toBe('A-1')
+    expect(ProductPatchSchema.parse({ code: null }).code).toBeNull()
+    expect(() => ProductCreateSchema.parse({ name: 'Oil', type: 'goods', code: 'x'.repeat(65) })).toThrow()
+    expect(() => ProductPatchSchema.parse({ code: 5 })).toThrow()
   })
 })
 

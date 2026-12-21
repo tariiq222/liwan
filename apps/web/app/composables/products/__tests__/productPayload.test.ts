@@ -3,30 +3,36 @@ import type { Product, ProductImage } from '@liwan/contracts'
 import { productCreateBody, productPatchBody, type ProductDraft } from '../productPayload'
 
 const product: Product = {
-  id: 7, name: 'باقة أساسية', type: 'service', description: 'وصف', has_image: true, list_price: 120,
+  id: 7, name: 'باقة أساسية', code: null, type: 'service', description: 'وصف', has_image: true, list_price: 120,
   price: { unit_price: 120, amount_untaxed: 120, amount_tax: 18, amount_total: 138, currency: { id: 2, name: 'SAR', symbol: 'ر.س' } },
   company: null, active: true, taxes: [{ id: 11, name: 'VAT', amount: 15 }],
 }
 const image: ProductImage = { name: 'a.png', mimetype: 'image/png', data: 'AAAA' }
-const saved = (): ProductDraft => ({ name: product.name, type: product.type, description: product.description ?? '', price: product.list_price, taxId: null, image: { kind: 'keep' }, trackInventory: null, invoicePolicy: null })
+const saved = (): ProductDraft => ({ name: product.name, code: '', type: product.type, description: product.description ?? '', price: product.list_price, taxId: null, image: { kind: 'keep' }, trackInventory: null, invoicePolicy: null })
 const both = { manage: true, prices: true }
 const manager = { manage: true, prices: false }
 const pricer = { manage: false, prices: true }
 
 describe('productCreateBody', () => {
   it('sends the typed definition, the price only to a holder of the price right, and a single tax as [id]', () => {
-    const draft: ProductDraft = { name: '  شاي  ', type: 'goods', description: '  ', price: 22, taxId: 11, image: { kind: 'set', image }, trackInventory: null, invoicePolicy: null }
-    expect(productCreateBody(draft, both)).toEqual({ name: 'شاي', type: 'goods', list_price: 22, taxes: [11], image })
-    expect(productCreateBody(draft, manager)).toEqual({ name: 'شاي', type: 'goods', taxes: [11], image })
+    const draft: ProductDraft = { name: '  شاي  ', code: ' TEA-1 ', type: 'goods', description: '  ', price: 22, taxId: 11, image: { kind: 'set', image }, trackInventory: null, invoicePolicy: null }
+    expect(productCreateBody(draft, both)).toEqual({ name: 'شاي', code: 'TEA-1', type: 'goods', list_price: 22, taxes: [11], image })
+    expect(productCreateBody(draft, manager)).toEqual({ name: 'شاي', code: 'TEA-1', type: 'goods', taxes: [11], image })
   })
 
   it('leaves out an empty price, description, tax and image', () => {
-    expect(productCreateBody({ name: 'x', type: 'service', description: '', price: null, taxId: null, image: { kind: 'keep' }, trackInventory: null, invoicePolicy: null }, both)).toEqual({ name: 'x', type: 'service' })
-    expect(productCreateBody({ name: 'x', type: 'service', description: 'd', price: 0, taxId: null, image: { kind: 'remove' }, trackInventory: null, invoicePolicy: null }, both)).toEqual({ name: 'x', type: 'service', list_price: 0, description: 'd' })
+    expect(productCreateBody({ name: 'x', code: ' ', type: 'service', description: '', price: null, taxId: null, image: { kind: 'keep' }, trackInventory: null, invoicePolicy: null }, both)).toEqual({ name: 'x', type: 'service' })
+    expect(productCreateBody({ name: 'x', code: ' ', type: 'service', description: 'd', price: 0, taxId: null, image: { kind: 'remove' }, trackInventory: null, invoicePolicy: null }, both)).toEqual({ name: 'x', type: 'service', list_price: 0, description: 'd' })
   })
 })
 
 describe('productPatchBody', () => {
+  it('sends a changed code, and null for an emptied one', () => {
+    expect(productPatchBody(product, { ...saved(), code: ' TEA-2 ' }, manager)).toEqual({ code: 'TEA-2' })
+    expect(productPatchBody({ ...product, code: 'TEA-1' }, { ...saved(), code: 'TEA-1' }, manager)).toEqual({})
+    expect(productPatchBody({ ...product, code: 'TEA-1' }, { ...saved(), code: ' ' }, manager)).toEqual({ code: null })
+  })
+
   it('sends nothing for an untouched product, and an untouched image is not sent', () => {
     expect(productPatchBody(product, saved(), both)).toEqual({})
   })

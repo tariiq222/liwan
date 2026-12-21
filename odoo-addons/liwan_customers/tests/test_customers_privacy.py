@@ -55,6 +55,7 @@ class TestCustomersPrivacy(CustomersCase):
             'street': '1 King Fahd Rd', 'street2': 'Floor 2', 'city': 'Riyadh', 'zip': '12211',
             'company_registry': '1010101010', 'website': 'https://acme.example.test', 'function': 'Owner',
             'comment': '<p>Legacy phone 0500000000</p>', 'image_1920': PNG, 'country_id': self.env.ref('base.sa').id,
+            'ref': 'ACME-1', 'liwan_legal_name': 'Acme Trading LLC', 'vat': '300000000000003',
         })
         bank = self.env['res.partner.bank'].create({'acc_number': IBAN, 'partner_id': parent['id'], 'acc_holder_name': 'Acme Trading'})
         return parent['id'], child['id'], bank, key
@@ -232,7 +233,8 @@ class TestCustomersPrivacy(CustomersCase):
             with self.subTest(partner=partner_id):
                 self.assertEqual(partner.name, privacy_hooks.ERASED_NAME % partner_id)
                 for field in ('phone', 'phone_sanitized', 'email', 'street', 'street2', 'city', 'zip', 'company_registry',
-                              'website', 'function', 'comment', 'image_1920', 'vat', 'country_id'):
+                              'website', 'function', 'comment', 'image_1920', 'vat', 'country_id', 'ref',
+                              'liwan_legal_name'):
                     self.assertFalse(partner[field], field)
                 self.assertFalse(partner.active)
                 self.assertTrue(partner.liwan_party)
