@@ -1,8 +1,7 @@
 import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BankTransferInstructions, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
 import { isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
-import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, rememberTrialActivationCheck, sanitizeBody, trialActivationCheck, trialReadyDestination, type TrialReadyReads } from '@/utils/subscription'
-import type { AccessIdentity } from '@/utils/accessPolicy'
+import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, refusalCode, sanitizeBody } from '@/utils/subscription'
 
 export type SubscriptionList<T> = { items: T[]; total: number }
 export type CustomerCatalog = { plans: Array<Record<string, any>>; bundles: Array<Record<string, any>>; release?: Record<string, any> | null }
@@ -11,8 +10,6 @@ export type CustomerOrderStatus = Pick<Order, 'id' | 'kind' | 'payment_state' | 
 export type CustomerOrderResult = { order: NonNullable<SubscriptionView['pending_order']> }
 
 const CSRF_COOKIE = '__Host-liwan_csrf'
-/** Session cookie (no maxAge): the settled trial check dies with the browser session, like the identity it names. */
-const TRIAL_ACTIVATION_COOKIE = 'liwan_trial_activation_checked'
 /** The live value of the double-submit cookie, or null on the server and while the browser holds none. */
 function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null
@@ -20,7 +17,6 @@ function readCsrfCookie(): string | null {
   if (!entry) return null
   try { return decodeURIComponent(entry.slice(CSRF_COOKIE.length + 1)) || null } catch { return null }
 }
-type TrialActivation = { state: 'not_required' | 'waiting' | 'applying' | 'ready' | 'failed'; trial_ends_at?: string }
 
 export function useSubscriptionApi() {
   // On the server this is the page request's own fetch: it carries the visitor's session, the tenant proof and the
@@ -71,8 +67,6 @@ export function useSubscriptionApi() {
     quote: (body: unknown) => request<Quote>('quotes', { method: 'POST', body }),
     /** Prices the same request in memory; the control plane never writes a quote row for it. */
     preview: (body: unknown) => request<Quote>('preview', { method: 'POST', body }),
-    trialActivation: () => request<TrialActivation>('trial/activation'),
-    activateTrial: () => request<TrialActivation>('trial/activation', { method: 'POST', body: {} }),
     trialEndPreview: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/end-preview')),
     retryTrialEnd: async () => trialEndPreviewSchema.parse(await request<unknown>('trial/retry', { method: 'POST', body: {} })),
     startTrial: (body: unknown) => request<{ order: NonNullable<SubscriptionView['pending_order']>; subscription: SubscriptionView }>('trial', { method: 'POST', body }),
@@ -98,47 +92,6 @@ export function useSubscriptionApi() {
     /** Deletes the saved card at the provider first; a 503 means it was NOT removed. Automatic renewal stops with the default card. */
     removeCard: (id: string) => request<SubscriptionView>(`payment-methods/${encodeURIComponent(id)}/remove`, { method: 'POST', body: {} }),
   }
-}
-
-/** The cookie is HTTPS-only wherever the page is: the app is served over plain HTTP only in local development. */
-function trialCookieIsSecure(): boolean {
-  return import.meta.server ? useRequestURL().protocol === 'https:' : typeof location !== 'undefined' && location.protocol === 'https:'
-}
-type TrialActivationCookie = ReturnType<typeof useCookie<string | null>>
-const trialActivationCookies = new WeakMap<object, TrialActivationCookie>()
-
-/** The trial activation gate: the user id whose check is settled. It lives in a session cookie rather than in
- *  sessionStorage, because the route guard also runs on the server: "continue without the trial" must survive a
- *  reload without asking the control plane again, and only a value the server can read does that. */
-export function useTrialActivationChecked() {
-  // One cookie owner per app (per request on the server): `useCookie` registers a watcher that is never closed, so the
-  // route guard, which calls this on every navigation, must not create a new one each time. `useCookie` also binds its
-  // writer watcher to the effect scope that created it and pauses that watcher when the scope is disposed: the first
-  // caller can be a page (`subscription/activate.vue`) or the user menu, so a component-bound cookie would drop every
-  // later write, the sign-out `null` and the guard settling the check included. The cookie therefore lives in a
-  // detached scope, which never disposes; the ref keeps that scope alive through its writer watcher.
-  const app = useNuxtApp()
-  let cookie = trialActivationCookies.get(app)
-  if (!cookie) {
-    const created = effectScope(true).run(() => useCookie<string | null>(TRIAL_ACTIVATION_COOKIE, { sameSite: 'lax', path: '/', secure: trialCookieIsSecure(), default: () => null }))
-    if (!created) throw new Error('The trial activation cookie could not be created')
-    cookie = created
-    trialActivationCookies.set(app, cookie)
-  }
-  return computed<number | null>({
-    get: () => trialActivationCheck(cookie),
-    set: (identity) => rememberTrialActivationCheck(cookie, identity),
-  })
-}
-
-/** Where a founder whose trial is ready goes (`trialReadyDestination`), checked against this app's routes. */
-export function useTrialReadyDestination() {
-  const router = useRouter()
-  const reads: TrialReadyReads = {
-    // No catch-all page exists: an unknown path matches no route record.
-    routeExists: path => router.resolve(path).matched.length > 0,
-  }
-  return (identity: NonNullable<AccessIdentity>, next: unknown) => trialReadyDestination(identity, next, reads)
 }
 
 /** Customer commercial capabilities for display gating only; the BFF recomputes them from the session. */

@@ -58,7 +58,9 @@ EnvironmentFile=-/etc/liwan/effect.env
 KillMode=control-group
 # Above the gate's KILL_GRACE (60 s), so the unit is not killed mid-cleanup. A backup stops no service, so no restart is part of it.
 TimeoutStopSec=90
-RuntimeMaxSec=7500
+# No fixed total time: the effect ends its own job at the ceiling its workspace size allows (deploy/backup/watch.py). The gate ends an
+# effect that says nothing for SILENCE_LIMIT (effect_gate.py), above the worker's own 30 minutes, and at once when the worker hangs up.
+RuntimeMaxSec=infinity
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

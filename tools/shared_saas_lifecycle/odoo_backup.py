@@ -18,18 +18,19 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 from deploy import s3_client
 from deploy.backup import artifact as backup_artifact
 from deploy.backup import bucket as backup_bucket
 from deploy.backup import capture as capture_artifact, fetch_artifact
-from deploy.backup.dump import build_pg_dump_argv as build_dump_argv, build_pg_restore_table_argv
-from deploy.backup.errors import BackupError
+from deploy.backup import watch
+from deploy.backup.dump import build_pg_dump_argv as build_dump_argv, build_pg_restore_table_argv, build_psql_argv
+from deploy.backup.disk_space import Disk, require_restore_storage
+from deploy.backup.errors import BackupError, BackupFormatError, NamedRefusalError, StageCeilingError, StorageInsufficientError
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import KIND_CANDIDATE, BackupManifest
-from deploy.backup.snapshot import CaptureSource
+from deploy.backup.snapshot import CaptureSource, database_size_sql, read_size
 from deploy.backup import tenant_restore
-from deploy.backup.tenant_restore import MAX_ARCHIVE, MAX_MEMBERS, pack_objects, validate_archive
+from deploy.backup.tenant_restore import pack_objects, validate_archive
 from tools.shared_saas_lifecycle.odoo_effect import (
     Runner, EffectError, no_symlink, reserve, permit, emit, validate_database,
     require_new_target, verified_observation, MAX_OUTPUT, classify_error, gate_owner,
@@ -37,7 +38,15 @@ from tools.shared_saas_lifecycle.odoo_effect import (
 )
 from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE
 MAX_MANIFEST = 64 * 1024  # the package manifest is a few hundred bytes of digests and sizes
-MAX_INVENTORY = 16 * 1024 * 1024  # the restored target's inventory, kept whole in the completion record
+# The restored target's inventory is kept whole in the completion record: so much for each attachment row the manifest
+# counts, and so much for the modules, the tenant profile and the rows a subscription install adds afterwards.
+INVENTORY_ROW_BYTES = 256
+INVENTORY_BASE_BYTES = 8 * 1024 * 1024
+# What a capture stream may hold beyond the size the source reports. A dump is compressed and leaves the indexes out, but a
+# value PostgreSQL stored compressed can weigh more in it, so it may also reach twice the size of the database.
+CAPTURE_MARGIN_BYTES = 64 * 1024 * 1024
+TAR_MEMBER_BYTES = 1024  # the header of a tar member and the padding of its last block
+REASON_TAIL = 4096
 # One console backup under `<stateDir>/backups/<backupId>/`: the reservation, a filesystem store of its own
 # holding the one encrypted `candidate` artifact, and the private plaintext directory of a running attempt.
 RESERVATION_NAME = 'reservation.json'
@@ -82,12 +91,13 @@ with tarfile.open(fileobj=sys.stdout.buffer,mode='w|') as out:
 
 def sha256_file(path):
     no_symlink(Path(path))
-    if not Path(path).is_file() or Path(path).stat().st_size > MAX_ARCHIVE:
+    if not Path(path).is_file():
         raise EffectError('artifact_invalid')
     value = hashlib.sha256()
     with open(path, 'rb') as stream:
         while chunk := stream.read(1024 * 1024):
             value.update(chunk)
+            watch.moved()
     return value.hexdigest()
 
 
@@ -96,17 +106,14 @@ def require_hash(path, expected):
         raise EffectError('artifact_hash_mismatch')
 
 
-MAX_DATABASE_ATTACHMENT = 64 * 1024 * 1024
-
-
 def database_attachment_digest(kind, checksum, file_size, actual_size, read_chunk):
-    """Bounded DB binary validation; the return value contains digests only."""
+    """DB binary validation, one bounded chunk at a time; the return value contains digests only."""
     if kind == 'url':
         return None
     if kind != 'binary' or type(file_size) is not int or file_size < 0:
         raise EffectError('attachment_metadata_invalid')
     size = 0 if actual_size is None else actual_size
-    if type(size) is not int or size != file_size or size < 0 or size > MAX_DATABASE_ATTACHMENT:
+    if type(size) is not int or size != file_size or size < 0:
         raise EffectError('attachment_size_invalid')
     sha1, sha256 = hashlib.sha1(), hashlib.sha256()
     offset = 0
@@ -124,7 +131,7 @@ def database_attachment_digest(kind, checksum, file_size, actual_size, read_chun
 
 
 # Helper scripts execute only inside the fixed, project-labelled Odoo services.
-CONNECTION = '''import configparser, json, os, psycopg2
+CONNECTION = '''import configparser, json, os, sys, psycopg2
 c=configparser.ConfigParser(interpolation=None);c.read('/etc/odoo/odoo.conf'); c=c['options']
 def connect(name):
  return psycopg2.connect(host=c['db_host'],port=c.get('db_port','5432'),user=c['db_user'],password=c['db_password'],dbname=name)
@@ -136,10 +143,10 @@ def read_inventory(connect, database):
       cr.execute('SELECT id,store_fname,checksum,COALESCE(file_size,0) FROM ir_attachment ORDER BY id'); attachments=cr.fetchall()
       cr.execute('SELECT id,type,checksum,COALESCE(file_size,0),octet_length(db_datas) FROM ir_attachment WHERE store_fname IS NULL ORDER BY id')
       database_rows=cr.fetchall()
-      if len(database_rows)>MAX_MEMBERS or sum(row[4] or 0 for row in database_rows)>MAX_ARCHIVE: raise EffectError('attachment_limit')
       database_attachments=[]
       for attachment_id,kind,checksum,size,actual_size in database_rows:
        def read_chunk(offset,length):
+        print('.',end='',file=sys.stderr,flush=True)  # a sign of progress for the stream that waits
         cr.execute('SELECT substring(db_datas from %s for %s) FROM ir_attachment WHERE id=%s',(offset+1,length,attachment_id))
         return cr.fetchone()[0]
        digest=database_attachment_digest(kind,checksum,size,actual_size,read_chunk)
@@ -198,6 +205,11 @@ def restore_inventory_matches(original, current, commercial=None):
                for key in ('modules', 'attachments', 'databaseAttachments'))
 
 
+def report_progress():
+    emit({'progress': True})
+
+
+
 class ComposeDatabase:
     """The package's ``DatabaseTransport`` through the compose ``db`` service."""
 
@@ -208,6 +220,11 @@ class ComposeDatabase:
         if db_name != self.runner.database:
             raise EffectError('database_invalid')
         self.runner.dump_database_to(target)
+
+    def database_bytes(self, db_name):
+        if db_name != self.runner.database:
+            raise EffectError('database_invalid')
+        return self.runner.database_bytes()
 
     def table_data(self, dump, table, target):
         self.runner.table_data_to(dump, table, target)
@@ -225,8 +242,9 @@ class ComposeFilestore:
             raise EffectError('attachment_path')
         return key
 
-    def get_files(self, keys, root):
-        self.runner.copy_filestore_objects(keys, root)
+    def get_files(self, sizes, root):
+        self.runner.copy_filestore_objects(sizes, root)
+        return set()
 
 
 def unpack_objects(archive, keys, root):
@@ -234,7 +252,7 @@ def unpack_objects(archive, keys, root):
     wanted, seen = set(keys), set()
     try:
         with tarfile.open(archive, 'r:') as bundle:
-            for member in bundle:
+            for member in backup_artifact.tar_members(bundle):
                 if not member.isfile() or member.name not in wanted or member.name in seen:
                     raise EffectError('archive_invalid')
                 seen.add(member.name)
@@ -242,6 +260,7 @@ def unpack_objects(archive, keys, root):
                 target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with bundle.extractfile(member) as content, target.open('xb') as output:
                     shutil.copyfileobj(content, output)
+                watch.moved()
     except (tarfile.TarError, OSError):
         raise EffectError('archive_invalid') from None
 
@@ -281,32 +300,37 @@ class BackupRunner(Runner):
         finally:
             self.current_container = None
 
-    def stream(self, args, *, destination=None, source=None, limit=MAX_ARCHIVE):
-        # Binary artifacts bypass JSON/log buffers. Docker descendant is tracked.
+    def stream(self, args, *, destination=None, source=None, limit=None):
+        """Run one binary stage between files: no byte of it passes through memory or a log.
+
+        ``limit`` is the most the destination may hold, taken from what is known of this workspace; without one the free
+        space of the disk is the limit. A stage has no total time: it is stopped when nothing it reads, writes or
+        reports has moved for STALL_SECONDS.
+        """
         incoming = open(source, 'rb') if source else subprocess.DEVNULL
         # Created 0600 from the first moment: the artifact directory is readable by the worker's group.
         outgoing = os.fdopen(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') if destination else subprocess.DEVNULL
         # The stage's own refusal word goes to a private file, never to the log the group can read.
         reason = tempfile.TemporaryFile()
+        def position():
+            # The child shares the offset of the file it reads, so the parent sees how far it is.
+            return (os.fstat(outgoing.fileno()).st_size if destination else 0,
+                    os.lseek(incoming.fileno(), 0, os.SEEK_CUR) if source else 0, os.fstat(reason.fileno()).st_size)
         try:
             self.child = subprocess.Popen(args, stdin=incoming, stdout=outgoing, stderr=reason)
-            deadline = time.monotonic() + 600
-            while self.child.poll() is None:
-                if time.monotonic() >= deadline or (destination and Path(destination).stat().st_size > limit):
-                    self.cancel()
-                    raise EffectError('artifact_limit')
-                time.sleep(0.1)
+            try:
+                watch.follow(self.child, position, written_to=Path(destination).parent if destination else None, limit=limit)
+            except NamedRefusalError as refusal:
+                self.cancel()
+                raise EffectError(refusal.CODE) from None
             if self.child.returncode:
-                reason.seek(0)
-                refusal = reason.read(4096).decode('utf-8', 'replace')
-                raise EffectError(next((code for code in STREAM_REFUSALS if code in refusal), 'artifact_command_failed'))
+                reason.seek(max(0, position()[2] - REASON_TAIL))
+                said = reason.read().decode('utf-8', 'replace')
+                raise EffectError(next((code for code in STREAM_REFUSALS if code in said), 'artifact_command_failed'))
             if destination:
                 outgoing.flush(); os.fsync(outgoing.fileno())
-                if Path(destination).stat().st_size > limit:
-                    raise EffectError('archive_limit')
-        except subprocess.TimeoutExpired:
-            self.cancel()
-            raise EffectError('artifact_timeout') from None
+                if limit is not None and Path(destination).stat().st_size > limit:
+                    raise EffectError('artifact_limit')
         finally:
             reason.close()
             if source: incoming.close()
@@ -321,38 +345,49 @@ class BackupRunner(Runner):
             '--entrypoint', '/bin/sh', service, '-c', script, 'liwan-backup', database]
         self.stream(args, destination=destination, source=source)
 
-    def db_client(self, stage, argv, *, destination, source=None):
-        """Run one of the package's PostgreSQL client lines inside a ``db`` container, through ``exec``."""
+    def db_client_args(self, stage, argv):
+        """One of the package's PostgreSQL client lines inside a ``db`` container, through ``exec``."""
         self.current_container = self.attempt_name(stage)
-        self.stream(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
-                                 '--entrypoint', '/bin/sh', DB_SERVICE, '-c', DB_CLIENT_SCRIPT, 'sh', *argv],
-                    destination=destination, source=source)
+        return self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
+                            '--entrypoint', '/bin/sh', DB_SERVICE, '-c', DB_CLIENT_SCRIPT, 'sh', *argv]
+
+    def database_bytes(self):
+        """The size of the tenant database on its server, asked in database ``postgres``: the admin reads nothing of the tenant's."""
+        argv = build_psql_argv(sql=database_size_sql(self.database), pg_host=DB_SERVICE, pg_user=POSTGRES_ADMIN_ROLE)
+        try:
+            return read_size(self.command(self.db_client_args('source-size', argv), timeout=180, stdout_only=True))
+        finally:
+            self.current_container = None
 
     def dump_database_to(self, destination):
         """Stream a custom-format archive of the tenant database out of the ``db`` container.
 
         The argv is the package's one ``pg_dump`` line in its container form, so the flags stay a single fact.
         """
-        self.db_client('dump', build_dump_argv(db_name=self.database, pg_host=DB_SERVICE,
-                                               pg_user=POSTGRES_ADMIN_ROLE, container=True), destination=destination)
+        argv = build_dump_argv(db_name=self.database, pg_host=DB_SERVICE, pg_user=POSTGRES_ADMIN_ROLE, container=True)
+        self.stream(self.db_client_args('dump', argv), destination=destination, limit=2 * self.database_bytes() + CAPTURE_MARGIN_BYTES)
 
     def table_data_to(self, dump, table, destination):
-        """One table's ``COPY`` script read back out of the dump: archive on stdin, script on stdout, no database."""
-        self.db_client('table-data', build_pg_restore_table_argv(table=table, container=True),
-                       destination=destination, source=dump)
+        """One table's ``COPY`` script read back out of the dump: archive on stdin, script on stdout, no database.
 
-    def copy_filestore_objects(self, keys, root):
-        """Copy the named filestore objects that exist to ``root/<key>``: one tar through the ``odoo`` service.
+        The script is not compressed and nothing states its size beforehand, so the free space of the disk is its limit.
+        """
+        self.stream(self.db_client_args('table-data', build_pg_restore_table_argv(table=table, container=True)),
+                    destination=destination, source=dump)
+
+    def copy_filestore_objects(self, sizes, root):
+        """Copy the filestore objects ``sizes`` names, with the bytes each should have, to ``root/<key>``: one tar through the ``odoo`` service.
 
         The key list and the tar stay in this attempt's private directory, outside the snapshot the package
         archives, and are removed before the call returns.
         """
         with tempfile.TemporaryDirectory(dir=self.work_root, prefix='objects-') as scratch:
             wanted, archive = Path(scratch) / 'keys.json', Path(scratch) / FILESTORE_ARCHIVE
-            wanted.write_text(json.dumps(list(keys), separators=(',', ':')))
+            wanted.write_text(json.dumps(list(sizes), separators=(',', ':')))
             script = 'root=' + repr('/var/lib/odoo/filestore/' + self.database) + '\n' + PACK_OBJECTS
-            self.stream(self.helper_args('odoo', 'pack', script), destination=archive, source=wanted)
-            unpack_objects(archive, keys, root)
+            limit = sum(sizes.values()) + len(sizes) * TAR_MEMBER_BYTES + CAPTURE_MARGIN_BYTES
+            self.stream(self.helper_args('odoo', 'pack', script), destination=archive, source=wanted, limit=limit)
+            unpack_objects(archive, sizes, root)
 
     def inspect_service(self, service):
         ids = self.command(self.base + ['ps', '-a', '-q', service]).strip().splitlines()
@@ -364,14 +399,15 @@ class BackupRunner(Runner):
             raise EffectError('foreign_project')
         return value
 
-    def inventory(self, service, database):
-        validation='import hashlib\nclass EffectError(Exception): pass\nMAX_DATABASE_ATTACHMENT='+str(MAX_DATABASE_ATTACHMENT)+'\nMAX_MEMBERS='+str(MAX_MEMBERS)+'\nMAX_ARCHIVE='+str(MAX_ARCHIVE)+'\n'+inspect.getsource(database_attachment_digest)
+    def inventory(self, service, database, attachment_count):
+        validation='import hashlib\nclass EffectError(Exception): pass\n'+inspect.getsource(database_attachment_digest)
         script = CONNECTION + validation + '\nfrom contextlib import closing\n' + inspect.getsource(read_inventory) + '\nprint(json.dumps(read_inventory(connect,' + repr(database) + '),default=str,separators=(\",\",\":\")))'
         # Streamed to a file: the helper's JSON grows with the attachment count and must not pass
-        # through the 64 KiB command buffer. A runaway ends in the stream's artifact_limit or archive_limit error.
+        # through the 64 KiB command buffer. A runaway ends in the stream's artifact_limit error.
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / 'inventory.json'
-            self.stream(self.helper_args(service, 'inventory', script), destination=destination, limit=MAX_INVENTORY)
+            self.stream(self.helper_args(service, 'inventory', script), destination=destination,
+                        limit=INVENTORY_BASE_BYTES + attachment_count * INVENTORY_ROW_BYTES)
             return json.loads(destination.read_text())
 
     def files_exist(self, service, database):
@@ -386,7 +422,10 @@ class BackupRunner(Runner):
         # Every referenced file gets SHA1, size and containment checks. DB-backed
         # attachments are independently streamed and hashed by inventory().
         # The rows travel on stdin: one argv string is capped at 128 KiB (MAX_ARG_STRLEN) and the list grows with the tenant.
-        self.helper(service, 'check-files', tenant_restore.check_files_script(database), stdin=json.dumps(inventory['attachments'], separators=(',', ':')))
+        with tempfile.TemporaryDirectory() as directory:
+            rows = Path(directory) / 'attachments.json'
+            rows.write_text(json.dumps(inventory['attachments'], separators=(',', ':')))
+            self.stream(self.helper_args(service, 'check-files', tenant_restore.check_files_script(database)), source=rows)
 
     def verify_odoo_readiness(self, service, database):
         database = validate_database(database)
@@ -431,6 +470,8 @@ class BackupRunner(Runner):
             require_hash(manifest_path, self.authority['manifestSha256'])
         try:
             manifest = BackupManifest.from_json(manifest_path.read_bytes(), self.keyring())
+        except BackupFormatError:
+            raise EffectError('backup_format_retired') from None
         except BackupError:
             raise EffectError('manifest_invalid') from None
         if (manifest.tenant, manifest.kind, manifest.captured_at) != (ref.tenant, ref.kind, ref.captured_at):
@@ -441,9 +482,12 @@ class BackupRunner(Runner):
                                             or manifest.contents_sha256 != self.authority['filestoreSha256']):
             raise EffectError('artifact_hash_mismatch')
         ciphertext = self.store_root.joinpath(*ref.artifact_key.split('/'))
-        require_hash(ciphertext, manifest.ciphertext_sha256)
-        if ciphertext.stat().st_size != manifest.ciphertext_bytes:
+        no_symlink(ciphertext)
+        if not ciphertext.is_file() or ciphertext.stat().st_size != manifest.ciphertext_bytes:
             raise EffectError('artifact_hash_mismatch')
+        require_hash(ciphertext, manifest.ciphertext_sha256)
+        # Everything this job reads, writes or checks is of this size: the job may take as long as it allows.
+        watch.cover(manifest.plaintext_bytes + manifest.database_bytes)
         return ref, manifest, reservation
 
     def read_reservation(self):
@@ -479,6 +523,8 @@ class BackupRunner(Runner):
             objects = fetched.artifact_dir / backup_artifact.OBJECTS_DIRECTORY
             differing = backup_bucket.compare(index, objects)
             keys = backup_bucket.parse_index(index)
+        except NamedRefusalError as refusal:
+            raise EffectError(refusal.CODE) from None
         except (BackupError, OSError):
             raise EffectError('artifact_hash_mismatch') from None
         dump = fetched.artifact_dir / backup_artifact.DATABASE_MEMBER
@@ -556,6 +602,8 @@ class BackupRunner(Runner):
             try:
                 capture_artifact(store=self.store(), tenant=self.tenant, source=source, kind=KIND_CANDIDATE,
                                  work_root=private, keyring=keyring)
+            except NamedRefusalError as refusal:
+                raise EffectError(refusal.CODE) from None
             except BackupError:
                 # The package's message can name a path or a count; only the fact crosses the boundary.
                 raise EffectError('capture_refused') from None
@@ -583,6 +631,7 @@ class BackupRunner(Runner):
         # A new restore may follow a capture that a signal killed inside its private block: the plaintext it
         # left is this attempt's to remove, because the runtime gate is held from here on.
         self.remove_plaintext_orphans()
+        self.require_restore_room(manifest, fetched=False)
         permit('reserve')
         reservations=self.root/'restore-effects';reservations.mkdir(mode=0o700,exist_ok=True);no_symlink(reservations)
         reserve(reservations/(self.target+'.json'),{'approvalId':self.authority['approvalId'],'backupId':self.backup_id,'digest':self.request['payloadDigest'],'attemptId':self.request['attemptId'],'fence':self.request['fence']})
@@ -593,6 +642,8 @@ class BackupRunner(Runner):
         permit('restore-database')
         with self.private_directory() as private:
             dump, objects, keys = self.fetch_plaintext(ref, manifest, private)
+            # Again: the fetch took its time, and others write on these disks.
+            self.require_restore_room(manifest, fetched=True)
             self.pg_stream(RESTORE_SERVICE,'restore-create',tenant_restore.create_database_script(self.target,RESTORE_SERVICE),self.target)
             try:
                 self.pg_stream(RESTORE_SERVICE,'restore-db',tenant_restore.restore_database_script(self.target,RESTORE_SERVICE),self.target,source=dump)
@@ -604,10 +655,14 @@ class BackupRunner(Runner):
             permit('restore-filestore')
             archive = private / FILESTORE_ARCHIVE
             pack_objects(objects, keys, archive)
-            validate_archive(archive)
-            self.stream(self.helper_args('restore-odoo','unpack',tenant_restore.unpack_filestore_script(self.target)),source=archive)
+            count, size = manifest.contents_object_count, manifest.contents_object_bytes
+            try:
+                validate_archive(archive, count, size)
+            except BackupError as refusal:
+                raise EffectError(str(refusal)) from None
+            self.stream(self.helper_args('restore-odoo','unpack',tenant_restore.unpack_filestore_script(self.target,count,size)),source=archive)
         permit('verify')
-        inventory=self.restored_inventory()
+        inventory=self.restored_inventory(manifest)
         # The restored rows must name exactly the objects the artifact carried: none missing, none unreferenced.
         if {row[1] for row in inventory['attachments'] if row[1] is not None}!=set(keys):
             raise EffectError('restore_readback_mismatch')
@@ -615,9 +670,17 @@ class BackupRunner(Runner):
         # The inventory read from the fresh target is what a later observation compares the target with.
         reserve(self.complete_path,{'approvalId':self.authority['approvalId'],'backupId':self.backup_id,'targetDatabase':self.target,'digest':self.request['payloadDigest'],'attemptId':self.request['attemptId'],'fence':self.request['fence'],'manifestSha256':self.authority['manifestSha256'],'inventory':inventory})
 
-    def restored_inventory(self):
+    def require_restore_room(self, manifest, *, fetched):
+        """Refuse a state or Docker disk, or the one disk that is both, that cannot hold this restore at its largest."""
+        docker = json.loads(self.helper('restore-odoo', 'storage', tenant_restore.DOCKER_DISK_SCRIPT))
+        try:
+            require_restore_storage(Disk.of(self.artifact), Disk.from_figures(docker), manifest, fetched=fetched)
+        except StorageInsufficientError as refusal:
+            raise EffectError(refusal.CODE) from None
+
+    def restored_inventory(self, manifest):
         """The target's inventory, after every file it references and its Odoo route were checked."""
-        inventory=self.inventory('restore-odoo',self.target)
+        inventory=self.inventory('restore-odoo',self.target,manifest.attachment_count)
         self.check_files('restore-odoo',self.target,inventory)
         self.verify_odoo_readiness('restore-odoo', self.target)
         return inventory
@@ -647,9 +710,9 @@ class BackupRunner(Runner):
         if any(completion.get(k)!=v for k,v in expected.items()):return {'state':'partial'}
         # Effects ran by now: a writer here is not a retryable pre-gate refusal.
         self.assert_no_effect_containers(code='runtime_writer_after_effect')
-        self.read_artifact()
+        _ref,manifest,_reservation=self.read_artifact()
         if not isinstance(completion.get('inventory'),dict):return {'state':'partial'}
-        if not restore_inventory_matches(completion['inventory'],self.restored_inventory(),self.request.get('commercial')):
+        if not restore_inventory_matches(completion['inventory'],self.restored_inventory(manifest),self.request.get('commercial')):
             raise EffectError('restore_readback_mismatch')
         return verified_observation(self.request,True)
 
@@ -661,10 +724,12 @@ def main():
         if len(raw)>MAX_OUTPUT:raise EffectError('input_invalid')
         request=json.loads(raw);runner=BackupRunner(request)
         install_termination_handler(runner)
-        if request['action']=='observe':emit({'result':runner.observe()})
-        elif request['action']=='reconcile':emit({'result':{'state':runner.reconcile()}})
-        elif request['action']=='apply':runner.apply_owned()
-        else:raise EffectError('operation_unavailable')
+        watch.report_progress_to(report_progress)
+        with watch.ceiling():
+            if request['action']=='observe':emit({'result':runner.observe()})
+            elif request['action']=='reconcile':emit({'result':{'state':runner.reconcile()}})
+            elif request['action']=='apply':runner.apply_owned()
+            else:raise EffectError('operation_unavailable')
         return 0
     except Exception as exc:
         emit({'error_code':classify_error(exc)});return 1

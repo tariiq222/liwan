@@ -48,6 +48,22 @@ class PinnedControlRestoreTest(fixtures.RestoreCase):
         self.assertEqual(set(summary), {'binding_sha256', 'finished_at', 'captured_at', 'verified',
                                        'elapsed_seconds', 'source', 'version'})
 
+    def test_restore_does_not_grant_connect_if_target_oid_changes_after_restore(self):
+        pin = self.pin()
+        tools = fixtures.ScriptedTools()
+
+        def changed_oid(argv, **kwargs):
+            if any(str(argument).startswith('SELECT oid FROM pg_catalog.pg_database') for argument in argv):
+                if not any(str(argument).startswith('CREATE DATABASE') for argument in argv):
+                    return fixtures.Completed(stdout='23456\n')
+            return tools(argv, **kwargs)
+
+        code, _stdout, stderr = self.run_restore(changed_oid, '--artifact-ref', json.dumps(pin.payload()))
+        self.assertEqual(code, restore_control_plane.EXIT_REFUSED)
+        self.assertIn('restored control database identity changed', stderr)
+        self.assertTrue(tools.calls_to('pg_restore'))
+        self.assertFalse(tools.control_role_connect_granted)
+
     def test_replaced_reference_does_no_sql_and_reports_failed_attempt(self):
         pin = self.pin()
         store = FilesystemStore(self.bucket)

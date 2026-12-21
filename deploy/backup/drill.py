@@ -29,13 +29,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from deploy.backup import watch
 from deploy.backup.capture import RetentionPolicy, recovery_objectives
 from deploy.backup.errors import require
 from deploy.backup.manifest import as_utc
@@ -76,7 +76,7 @@ def run_drill(
     scratch_root: Path,
     target_db: str,
     keyring: Keyring,
-    runner: Callable[..., object] = subprocess.run,
+    runner: Callable[..., object] = watch.run,
     now: datetime | None = None,
     policy: RetentionPolicy | None = None,
     tools: RestoreTools | None = None,

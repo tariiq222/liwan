@@ -1,8 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Exercise the registry CLI and encrypted artifact with an isolated S3 transport."""
 import hashlib
+import io
 import json
 import os
+import tarfile
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -165,6 +167,8 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
             return test_backup.Completed(stdout=self.shell_attestation)
         self.restore_sql.append(kwargs.get('input') or ' '.join(argv))
         sql = argv[-1]
+        if sql == verify.SQL_POWERFUL_ROLES:
+            return test_backup.Completed(stdout='0\n')
         if sql == verify.SQL_ATTACHMENTS:
             return test_backup.Completed(stdout=f'{LOCAL}\n' + (f'tenant_files://{EXTERNAL}\n' if self.external_attachment else ''))
         if sql == verify.SQL_INSTALLED_NAMES:
@@ -340,6 +344,9 @@ class TestRegistryBucketCapture(test_backup.PipelineCase):
         self.assertTrue(record['bucket_binding_verified'])
         self.assertEqual(record['bucket_objects_verified'], 1)
         self.assertEqual(self.original_objects.objects, {EXTERNAL: PAYLOAD})
+        with tarfile.open(fileobj=io.BytesIO(stack.unpacked)) as unpacked:
+            self.assertEqual(unpacked.getnames(), [LOCAL])
+            self.assertEqual(unpacked.extractfile(LOCAL).read(), LOCAL_PAYLOAD)
         self.assertEqual(self.source_objects.objects, {EXTERNAL: PAYLOAD})
         self.assertTrue(stack.classification.exists())
         self.assertNotIn('fixture-secret-key', out)

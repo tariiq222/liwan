@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import hashlib
 import os
-import subprocess
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from deploy.backup import watch
 from deploy.backup.dump import run_checked
 from deploy.backup.errors import BackupError, require
 from deploy.backup.keyring import read_passphrase
@@ -34,9 +34,8 @@ from deploy.backup.manifest import (
 )
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from collections.abc import Callable, Collection, Sequence
+    from datetime import datetime
 
     from deploy.backup.store import ObjectStore
 
@@ -76,6 +75,7 @@ def sha256_file(path: Path) -> str:
     with path.open('rb') as handle:
         while block := handle.read(HASH_BLOCK_BYTES):
             digest.update(block)
+            watch.moved()
     return digest.hexdigest()
 
 
@@ -207,15 +207,23 @@ def archive_snapshot(source_dir: Path, target_tar: Path) -> str:
     with tarfile.open(target_tar, 'w', format=tarfile.PAX_FORMAT) as archive:
         for relative, path, is_directory in members:
             _add_member(archive, relative, path, is_directory)
+            archive.members.clear()  # the headers of written members, kept by tarfile for a reader
     return sha256_file(target_tar)
 
 
+def tar_members(bundle):
+    """Every member of an open tar in order. ``tarfile`` keeps each header it read, and the list grows with the files."""
+    while (member := bundle.next()) is not None:
+        bundle.members.clear()
+        yield member
+
+
 def extract_archive(archive: Path, destination: Path) -> None:
-    """Extract an artifact inside ``destination`` and nowhere else."""
+    """Extract an artifact inside ``destination`` and nowhere else: every member is checked before the first is written."""
     destination.mkdir(mode=0o700)
     root = destination.resolve()
     with tarfile.open(archive, 'r') as bundle:
-        for member in bundle.getmembers():
+        for member in tar_members(bundle):
             target = (root / member.name).resolve()
             require(
                 target == root or root in target.parents,
@@ -228,6 +236,9 @@ def extract_archive(archive: Path, destination: Path) -> None:
             # command line's stderr.
             require(not (member.issym() or member.islnk() or member.isdev()),
                     f'the artifact holds a link or device member: {member.name}')
+            # A sparse member writes more bytes than the archive holds; a capture never makes one.
+            require(not member.issparse(), f'the artifact holds a sparse member: {member.name}')
+    with tarfile.open(archive, 'r') as bundle:
         _extract_all(bundle, destination)
 
 
@@ -238,10 +249,10 @@ def _extract_all(bundle: tarfile.TarFile, destination: Path) -> None:
     the ``data`` filter additionally refuses links, devices and absolute names on its own,
     and naming it silences 3.12's pending-default warning.
     """
-    if hasattr(tarfile, 'data_filter'):
-        bundle.extractall(destination, filter='data')
-    else:
-        bundle.extractall(destination)
+    options = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
+    for member in tar_members(bundle):
+        bundle.extract(member, destination, **options)
+        watch.moved()
 
 
 def openssl_argv(
@@ -278,7 +289,7 @@ def encrypt_file(
     ciphertext: Path,
     *,
     key_file: Path,
-    runner: Callable[..., object] = subprocess.run,
+    runner: Callable[..., object] = watch.run,
 ) -> str:
     """Encrypt one file and return the ciphertext digest; never overwrite an output."""
     _absolute_file(plaintext, 'plaintext')
@@ -294,7 +305,7 @@ def decrypt_file(
     plaintext: Path,
     *,
     key_file: Path,
-    runner: Callable[..., object] = subprocess.run,
+    runner: Callable[..., object] = watch.run,
 ) -> str:
     """Decrypt one file and return the plaintext digest; never overwrite an output."""
     _absolute_file(ciphertext, 'ciphertext')
@@ -334,6 +345,7 @@ def _add_member(archive: tarfile.TarFile, relative: str, path: Path, is_director
     info.size = path.stat().st_size
     with path.open('rb') as handle:
         archive.addfile(info, handle)
+    watch.moved()
 
 
 def _archive_members(source_dir: Path) -> list[tuple[str, Path, bool]]:

@@ -9,6 +9,7 @@
 #   packages       refuse unless every package this run pushes to (the images and liwan-release) already exists in
 #                  the registry and is private; the workflow never creates one (check, push and release run it first)
 #   login          sign in to the registry host with GITHUB_TOKEN (read from the environment, passed on stdin)
+#   verify-ci SHA  verify full main CI for the clean checkout of SHA before tagging; read-only
 #   check          decide what this run does and write it as `state=` to $GITHUB_OUTPUT: `published` (the document of
 #                  the commit is final, see below: nothing is rebuilt, so the digests a host may have pulled stay
 #                  valid and the caller only tells the environment again) or `build`. The ref must be a release tag
@@ -55,24 +56,33 @@ require_native() {
   [ "$machine" = x86_64 ] || fail "cannot build on a $machine machine: the images are built natively for $PLATFORM, which needs an x86_64 machine"
 }
 require_in_main() {
+  [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "the release commit must be a full SHA"
   git rev-parse --verify --quiet origin/main > /dev/null || fail "origin/main is not fetched: check out with the full history"
-  git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "$GITHUB_REF names $GITHUB_SHA, which is not in main"
+  git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "$GITHUB_SHA is not in main"
 }
-# The tag publishes the images of one commit, and nothing is proved about that commit if its own full ci run on main
-# is not green: every one of the thirteen stage groups, every matrix job and ci-result. The newest completed push run
-# of $GITHUB_SHA is read from the GitHub API with the job token, then its jobs; a run that failed, was cancelled or
-# never completed refuses, and so does a stage job that was skipped, because a skipped job is not a green one. The
-# refusal names the run and the stage (deploy/ci/lib/ci_gate.py decides).
+# The latest main push for the exact commit must have a single, fully successful
+# attempt. Read the run list again after fetching jobs: a new run or attempt may
+# have started while the jobs request was in flight.
 require_full_ci() {
-  local runs run jobs answer
-  runs="$(api "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=completed&per_page=100")" \
-    || fail "cannot read the ci runs of $GITHUB_SHA from the GitHub API"
-  run="$(python3 -B deploy/ci/lib/ci_gate.py select --sha "$GITHUB_SHA" --runs <(printf '%s' "$runs"))" || fail "$run"
-  jobs="$(api "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100")" \
-    || fail "cannot read the jobs of ci run $run from the GitHub API"
+  local url runs selected run attempt jobs answer
+  [ "${GITHUB_REPOSITORY:-}" = tariiq222/liwan ] || fail "full CI evidence must come from tariiq222/liwan"
+  [ -n "${GITHUB_TOKEN:-}" ] || fail "GITHUB_TOKEN must allow reading Actions"
+  url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=100"
+  runs="$(api "$url")" || fail "cannot read the ci runs of $GITHUB_SHA from the GitHub API"
+  selected="$(python3 -B deploy/ci/lib/ci_gate.py select --sha "$GITHUB_SHA" --runs <(printf '%s' "$runs"))" || fail "$selected"
+  read -r run attempt <<< "$selected"
+  jobs="$(api "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100")" \
+    || fail "cannot read the jobs of ci run $run attempt $attempt from the GitHub API"
+  runs="$(api "$url")" || fail "cannot confirm the latest ci run of $GITHUB_SHA from the GitHub API"
   answer="$(python3 -B deploy/ci/lib/ci_gate.py verify --sha "$GITHUB_SHA" --runs <(printf '%s' "$runs") \
     --jobs <(printf '%s' "$jobs"))" || fail "$answer"
   echo "publish: $answer"
+}
+verify_ci() {
+  [ "$#" -eq 1 ] || fail "usage: publish.sh verify-ci SHA"
+  local GITHUB_SHA="$1"
+  require_in_main
+  require_full_ci
 }
 manifest_digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])'; }
 metadata_digest() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$1"; }
@@ -285,6 +295,7 @@ json.dump(platforms, open(sys.argv[3], "w"))
 }
 
 case "${1:-}" in
+  verify-ci) shift; verify_ci "$@" ;;
   plan|packages|login|check|build|push|release) "$@" ;;
-  *) echo "usage: publish.sh plan | packages | login | check | build | push | release" >&2; exit 2 ;;
+  *) echo "usage: publish.sh plan | packages | login | verify-ci SHA | check | build | push | release" >&2; exit 2 ;;
 esac

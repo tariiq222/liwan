@@ -62,7 +62,7 @@ Rule R5: the product runs without the control plane. Nothing in `odoo-addons` or
 
 What stops until the control plane is back:
 
-- Sign-up, the subscription pages and plan or branch changes in the customer UI (they go through the commercial BFF).
+- The subscription pages and plan or branch changes in the customer UI (they go through the commercial BFF).
 - Payments being recorded: the Moyasar webhook and return endpoints, the reconcile poll, invoices, credit notes and the outbox. A customer can still pay at Moyasar; the money is recorded only when the control plane is back (see the reconcile section).
 - The commercial scheduler and the shared worker: renewals, dunning, suspension and reactivation pushes, trial endings, tenant provisioning, tenant backup and restore jobs.
 - Vendor admin (`apps/vendor-admin`).

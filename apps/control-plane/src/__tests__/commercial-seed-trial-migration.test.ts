@@ -5,7 +5,6 @@ import { Pool, type PoolClient } from 'pg'
 import { digestOf, lockRevisionParent, nextVersion } from '../commercial/lifecycle.js'
 import { PLAN_KIND, planContent } from '../commercial/plans.js'
 import { loadMigrations, migrate, transaction } from '../db.js'
-import { loadSignupOffer } from '../signup/offer.js'
 import { client, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
@@ -58,14 +57,9 @@ suite('seed trial migration', () => {
     return release.body.id as string
   }
 
-  it('fresh migrations seed a 14-day trial and signup offer once a catalog exists', async () => {
+  it('fresh migrations seed a 14-day trial', async () => {
     await migrate(pool)
-    const plan = await current()
-    expect(plan.trial_days).toBe(14)
-    await publishCatalog()
-    const offer = await loadSignupOffer(pool, PLAN)
-    expect(offer.offer.trial_days).toBe(14)
-    expect(offer.offer.offer_revision).toBe(plan.id)
+    expect((await current()).trial_days).toBe(14)
   })
 
   it('supersedes the zero-trial revision from 083 without changing its content', async () => {

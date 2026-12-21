@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -175,14 +176,8 @@ def verify_odoo_bucket(
 
 def storage_rows_from_dump(script: Path) -> list[tuple]:
     """Read the storage table, allowing an archive from before the OCA table existed."""
-    content = script.read_text(encoding='utf-8')
-    if any(line.startswith('COPY public.fs_storage (') for line in content.splitlines()):
-        return list(copy_rows(script, 'fs_storage', STORAGE_COLUMNS))
-    require('-- PostgreSQL database dump complete' in content.splitlines()
-            and not any(line and not line.startswith(('--', 'SET ', 'SELECT ', '\\'))
-                        for line in content.splitlines()),
-            'the artifact storage listing is incomplete or malformed')
-    return []
+    # Bindings are either absent or a single record. Two suffice to reject a rotation.
+    return list(islice(copy_rows(script, 'fs_storage', STORAGE_COLUMNS, allow_absent=True), 2))
 
 
 def require_storage_record(rows, expected: Credentials, *, require_runtime_keys: bool = False) -> None:

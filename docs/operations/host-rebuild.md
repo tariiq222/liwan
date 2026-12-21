@@ -192,7 +192,7 @@ python3 -B -m deploy.backup restore-original --tenant <tenant-id> \
 
 `<config dir>` is the control `config` directory that `init-host.sh` made (A3.2; for staging, `/srv/liwan-staging/control/config`).
 A tenant with no record at that path makes the second call refuse with `tenant_restore_record_missing`. The state directory
-needs about four times the archive size free while the command runs. Exit codes (0, 2, 3, 4, 75) and what to do after each
+needs about twice the archive size free while the command runs, the Docker disk needs the size of the workspace, and one disk that is both needs the sum. Exit codes (0, 2, 3, 4, 75) and what to do after each
 are in the OPERATIONS.md section above.
 
 A tenant whose artifact predates a release that added a module exits 3 (gap 1). For external attachments, confirm the storage binding and compare the verified count with `bucket_references` (gap 2).

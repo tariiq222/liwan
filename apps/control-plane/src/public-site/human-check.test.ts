@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Pool } from 'pg'
 import { humanCheckFromEnv, turnstileVerifier } from './human-check.js'
-import { signupFromEnv } from './http.js'
 
 const secret = 'secret-fixture'
 const ip = '192.0.2.9'
@@ -43,7 +41,7 @@ describe('turnstileVerifier', () => {
   })
 })
 
-describe('sign-up bot-check configuration', () => {
+describe('human-check configuration', () => {
   const keys = { LIWAN_SIGNUP_TURNSTILE_SITE_KEY: '0x4AAAAAAAfixture', LIWAN_SIGNUP_TURNSTILE_SECRET_KEY: 'secret-fixture' }
   it('reads the site key and builds a verifier', () => {
     const settings = humanCheckFromEnv(keys)
@@ -51,21 +49,10 @@ describe('sign-up bot-check configuration', () => {
     expect(settings.scriptUrl).toBe('https://challenges.cloudflare.com/turnstile/v0/api.js')
   })
 
-  it('refuses a missing or malformed key, which keeps sign-up off', () => {
+  it('refuses a missing or malformed key, which leaves the human check off', () => {
     const bad = [{}, { LIWAN_SIGNUP_TURNSTILE_SITE_KEY: keys.LIWAN_SIGNUP_TURNSTILE_SITE_KEY },
       { LIWAN_SIGNUP_TURNSTILE_SECRET_KEY: keys.LIWAN_SIGNUP_TURNSTILE_SECRET_KEY },
       { ...keys, LIWAN_SIGNUP_TURNSTILE_SITE_KEY: 'bad key!' }, { ...keys, LIWAN_SIGNUP_TURNSTILE_SECRET_KEY: ' ' }]
-    for (const env of bad) expect(() => humanCheckFromEnv(env), JSON.stringify(env)).toThrow('signup_configuration_invalid')
-  })
-
-  it('signupFromEnv throws signup_configuration_invalid without the bot-check keys', () => {
-    const env = {
-      LIWAN_PUBLIC_SIGNUP: 'true', LIWAN_TENANCY_MODE: 'shared', LIWAN_SIGNUP_PLAN_ID: '6f1c3d8e-0000-4000-8000-000000000001',
-      LIWAN_SIGNUP_AUTHENTICA_KEY: 'key', LIWAN_SIGNUP_AUTHENTICA_TEMPLATE_ID: '7', LIWAN_MAIL_MODE: 'disabled',
-      LIWAN_SIGNUP_LEGAL_BASE_URL: 'https://liwanos.com', LIWAN_SIGNUP_TERMS_VERSION: '2026-11-01',
-    }
-    expect(() => signupFromEnv({} as Pool, 's'.repeat(32), env)).toThrow('signup_configuration_invalid')
-    // With the keys present the next gate is the mail setting, proving the bot-check gate passed.
-    expect(() => signupFromEnv({} as Pool, 's'.repeat(32), { ...env, ...keys })).toThrow('signup_email_unavailable')
+    for (const env of bad) expect(() => humanCheckFromEnv(env), JSON.stringify(env)).toThrow('human_check_configuration_invalid')
   })
 })

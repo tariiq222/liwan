@@ -46,6 +46,9 @@ HEAD_TIMEOUT = 30
 # child wait 10 s) and the restart of the shared odoo service a restore may have stopped (RESTART_TIMEOUT 30 s) = 55 s,
 # so 60 s here; the unit's TimeoutStopSec (90 s) must stay above it. A backup stops no service and needs no restart.
 KILL_GRACE = 60
+# The longest an effect may write no line. Above the control-plane worker's own limit of 30 minutes, so this one decides only when the
+# worker itself no longer does; an effect that moves reports progress, so no total time is needed.
+SILENCE_LIMIT = 45 * 60
 REFUSED_EXIT = 2
 CONFIG_ENV = 'LIWAN_SHARED_RUNTIME_CONFIG'
 DELETION_ENV = 'LIWAN_TENANT_DELETION_ENABLED'
@@ -387,11 +390,12 @@ def stop_group(child, grace):
     child.wait()
 
 
-def relay(child, reader, in_fd, out_fd, stop, grace):
+def relay(child, reader, in_fd, out_fd, stop, grace, silence):
     """Two-way relay until the effect ends. Returns the effect's exit code, or None when the peer is gone."""
     child_in, child_out = child.stdin.fileno(), child.stdout.fileno()
     pending = b''
-    peer_gone = False
+    peer_gone = silent = False
+    heard = time.monotonic()
 
     def forward(data):
         try:
@@ -403,8 +407,9 @@ def relay(child, reader, in_fd, out_fd, stop, grace):
         forward(reader.buffer)
         reader.buffer = b''
     watching = [in_fd, child_out]
-    while child_out in watching and not stop.is_set() and not peer_gone:
+    while child_out in watching and not stop.is_set() and not peer_gone and not silent:
         ready = select.select(watching, [], [], 0.1)[0]
+        silent = time.monotonic() - heard >= silence
         if in_fd in ready:
             data = os.read(in_fd, 65536)
             if data:
@@ -416,6 +421,8 @@ def relay(child, reader, in_fd, out_fd, stop, grace):
             if not data:
                 watching.remove(child_out)
                 continue
+            heard = time.monotonic()
+            silent = False
             pending += data
             *lines, pending = pending.split(b'\n')
             try:
@@ -423,11 +430,12 @@ def relay(child, reader, in_fd, out_fd, stop, grace):
                     _write_all(out_fd, line + b'\n')
             except OSError:
                 peer_gone = True
-    if peer_gone or stop.is_set():
+    if peer_gone or stop.is_set() or silent:
         stop_group(child, grace)
-        if stop.is_set() and not peer_gone:
-            return _finish(child, pending, out_fd)
-        return None
+        if peer_gone:
+            return None
+        if silent:
+            pending += b'\n' * bool(pending) + b'{"error_code":"shared_effect_timeout"}'
     return _finish(child, pending, out_fd)
 
 
@@ -469,8 +477,8 @@ def run(in_fd, out_fd, env, *, grace=KILL_GRACE, **kwargs):
         return REFUSED_EXIT
 
 
-def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_argv, grace=KILL_GRACE, head_timeout=HEAD_TIMEOUT,
-        euid=None, lstat=os.lstat, validator=validate, clock=time.time):
+def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_argv, grace=KILL_GRACE, silence=SILENCE_LIMIT,
+        head_timeout=HEAD_TIMEOUT, euid=None, lstat=os.lstat, validator=validate, clock=time.time):
     """The body of one connection; `state` records the effect process so `run` can stop it on an unexpected error."""
     euid = os.geteuid() if euid is None else euid
     reader = LineReader(in_fd, head_timeout)
@@ -501,7 +509,7 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
         child.stdin.flush()
     except OSError:
         pass  # the effect ended before reading; its exit shows below
-    code = relay(child, reader, in_fd, out_fd, stop, grace)
+    code = relay(child, reader, in_fd, out_fd, stop, grace, silence)
     for stream in (child.stdin, child.stdout):
         try:
             stream.close()

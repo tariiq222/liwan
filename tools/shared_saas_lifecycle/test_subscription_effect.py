@@ -531,17 +531,6 @@ class ReconfigureTests(Base):
                             apply_result={'applied': True, 'roles_not_granted': True, 'roles_not_granted_reason': 'roles_missing'})
         self.assertEqual(self.effect(runner).reconfigure(request)['roles_not_granted_reason'], 'roles_missing')
 
-    def test_applied_receipt_carries_the_admin_user_the_readback_named(self):
-        request = make_request(admin_login='boss@acme.test')
-        runner = FakeRunner(observation(), apply_state=applied_state(request, admin_user_id=2))
-        receipt = self.effect(runner).reconfigure(request)
-        self.assertEqual(runner.applies, 1)
-        self.assertEqual(receipt['admin_user_id'], 2)
-        # Both readbacks (before the write and the verification after it) ask for the same enrolment login.
-        observes = [item for item in runner.scripts if item[0] == 'observe']
-        self.assertEqual([_script_values(script)['admin_login'] for _, _, script in observes],
-                         ['boss@acme.test', 'boss@acme.test'])
-
     def test_sigterm_handler_ignores_further_sigterm_first(self):
         source = inspect.getsource(se.main)
         body = source[source.index('def terminate'):]
@@ -616,36 +605,6 @@ class ObserveTests(Base):
         receipt = self.effect(FakeRunner(applied_state(request, root_company_id=3))).reconfigure(request)
         self.assertEqual(receipt['root_company_id'], 3)
 
-    def test_verified_rerun_receipt_carries_the_admin_user(self):
-        request = make_request(admin_login='boss@acme.test')
-        runner = FakeRunner(applied_state(request, admin_user_id=2))
-        receipt = self.effect(runner).reconfigure(request)
-        self.assertEqual(runner.applies, 0)
-        self.assertEqual(receipt['admin_user_id'], 2)
-        # The verification read the same enrolment login the apply would have used.
-        [observe] = [item for item in runner.scripts if item[0] == 'observe']
-        self.assertEqual(_script_values(observe[2])['admin_login'], 'boss@acme.test')
-
-    def test_receipt_omits_the_admin_user_when_the_readback_names_none(self):
-        # An older tenant whose onboarding record holds no login reports no administrator, never a guess.
-        request = make_request(admin_login='boss@acme.test')
-        receipt = self.effect(FakeRunner(applied_state(request))).reconfigure(request)
-        self.assertNotIn('admin_user_id', receipt)
-
-    def test_observe_script_reads_the_admin_user_by_login(self):
-        script = se.build_observe_script(DB, 'boss@acme.test')
-        self.assertIn('"admin_login": "boss@acme.test"', script)
-        self.assertIn("env['res.users'].search(", script)
-        self.assertNotIn("env['res.users'].create(", script)
-        # An observe request without a login (the usage collector) asks for no administrator.
-        self.assertIn('"admin_login": null', se.build_observe_script(DB))
-
-    def test_observation_admin_user_id_must_be_a_stored_user(self):
-        for bad in (1, None, '2', True, 0, -3):
-            with self.subTest(value=bad), self.assertRaises(EffectError):
-                self.effect(FakeRunner(observation(admin_user_id=bad))).observe({'tenant': {'database': DB, 'host': 'a.test'}})
-        self.assertEqual(self.effect(FakeRunner(observation(admin_user_id=2))).observe(
-            {'tenant': {'database': DB, 'host': 'a.test'}})['admin_user_id'], 2)
 
 
 class SigtermTests(unittest.TestCase):
@@ -738,6 +697,57 @@ class RestoreRuntimeTests(unittest.TestCase):
             self.assertEqual(install[install.index('restore-odoo') + 1], 'server')
             request['restore']['approvalId'] = OTHER
             with self.assertRaisesRegex(EffectError, 'restore_target_unverified'):
+                se.ComposeRunner(request)
+
+    def restored(self, root, attachments=5000):
+        """The request and the two state files a finished restore of ``attachments`` files leaves."""
+        request = self.request(root)
+        request['restore'] = {'approvalId': TARGET, 'requestId': OP, 'backupId': PREV, 'digest': DIGEST, 'manifestSha256': 'c' * 64}
+        checksum = 'd' * 40
+        receipt = {key: value for key, value in request['restore'].items() if key != 'requestId'}
+        receipt.update(targetDatabase=DB, inventory={'attachments': [[number, 'dd/' + checksum, checksum, 1024] for number in range(attachments)]})
+        completion, classification = root / 'restore-effects' / (OP + '.complete'), root / 'classifications' / (DB + '.json')
+        completion.parent.mkdir()
+        classification.parent.mkdir()
+        completion.write_text(json.dumps(receipt))
+        classification.write_text(json.dumps({'database': DB}))
+        return request, receipt, completion, classification
+
+    def test_the_receipt_of_a_restore_with_many_attachments_binds_the_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            request, _receipt, completion, _classification = self.restored(Path(tmp).resolve())
+            self.assertGreater(completion.stat().st_size, se.MAX_OUTPUT)
+            self.assertIn('restore', se.ComposeRunner(request).base)
+
+    def test_a_large_receipt_that_is_tampered_truncated_or_linked_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            request, receipt, completion, _classification = self.restored(root)
+            whole = completion.read_text()
+            broken = {key: json.dumps({**receipt, key: 'other'})
+                      for key in ('approvalId', 'backupId', 'digest', 'manifestSha256', 'targetDatabase')}
+            broken.update(truncated=whole[:-1], cut_in_the_inventory=whole[:len(whole) // 2], empty='', two_receipts=whole * 2, not_an_object='[]')
+            for name, text in broken.items():
+                completion.write_text(text)
+                with self.subTest(name), self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
+                    se.ComposeRunner(request)
+            completion.write_bytes(b'\xff' + whole.encode())
+            with self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
+                se.ComposeRunner(request)
+            elsewhere = root / 'elsewhere.json'
+            elsewhere.write_text(whole)
+            completion.unlink()
+            with self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
+                se.ComposeRunner(request)
+            completion.symlink_to(elsewhere)
+            with self.assertRaisesRegex(EffectError, '^runtime_path_invalid$'):
+                se.ComposeRunner(request)
+
+    def test_the_classification_of_a_restore_keeps_its_size_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            request, _receipt, _completion, classification = self.restored(Path(tmp).resolve(), attachments=1)
+            classification.write_text(' ' * (se.MAX_OUTPUT + 1))
+            with self.assertRaisesRegex(EffectError, '^restore_target_unverified$'):
                 se.ComposeRunner(request)
 
 

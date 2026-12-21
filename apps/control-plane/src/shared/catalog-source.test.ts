@@ -48,7 +48,7 @@ describe('catalog source resolution by sha256', () => {
   })
 })
 
-import { PROVISION_ERROR_CODES } from './odoo-adapter.js'
+import { PROVISION_ERROR_CODES } from './job-quarantine.js'
 describe('provision error_code allowlist', () => {
   it('pins every allowlisted non-secret code and excludes opaque ones', () => {
     for (const code of ['policy_script_failed', 'target_mismatch', 'policy_already_initialized', 'features_mismatch', 'modules_mismatch', 'profile_invalid', 'classification_conflict', 'snapshot_invalid', 'catalog_source_unavailable', 'catalog_source_ambiguous', 'runtime_writer_present', 'runtime_writer_after_effect', 'backup_key_unavailable']) expect(PROVISION_ERROR_CODES.has(code)).toBe(true)

@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import test_backup
-from deploy.backup import artifact, cli, tenant_restore, verify
+from deploy.backup import artifact, cli, disk_space, tenant_restore, verify
 from deploy.backup.cli import EXIT_HELD, EXIT_NOT_VERIFIED, EXIT_OK, EXIT_REFUSED, main
 from deploy.backup.errors import BackupError
 from deploy.backup.lock import ReleaseHold, lock_directory
@@ -65,6 +66,7 @@ class Stack:
         self.counts: dict[str, int] = {}
         self.stuck_answer = '0\n'
         self.files_answer: str | None = None
+        self.docker_disk = [0, 1, 1 << 50]  # the device, the size and the free space of the Docker disk
         self.create_takes_effect = True
         self.attachments = ATTACHMENT + '\n'
         self.calls: list[tuple[str, list[str]]] = []
@@ -115,6 +117,8 @@ class Stack:
             if self.files_answer is not None:
                 return self.files_answer
             return json.dumps(self.files_exist) + '\n'
+        if stage == 'storage':
+            return json.dumps(self.docker_disk) + '\n'
         if stage == 'create':
             self.database_exists = self.create_takes_effect
         elif stage == 'drop':
@@ -351,7 +355,7 @@ class TestPreconditions(RestoreCase):
         self.registry_database = 'liwan_other'
         code, _stdout, stderr = self.run_main()
         self.assert_refused_with_nothing_done(code, stderr, message='another database than the one the registry binds')
-        self.assertTrue(set(self.stack.stages()) <= {'container-check', 'exists-db', 'exists-files'})
+        self.assertTrue(set(self.stack.stages()) <= {'container-check', 'exists-db', 'exists-files', 'storage'})
         self.assertEqual([path for path in self.state.iterdir()], [])
 
     def test_an_artifact_that_does_not_match_its_pinned_digests_is_refused_before_any_create(self):
@@ -391,7 +395,8 @@ class TestRestore(RestoreCase):
         code, stdout, stderr = self.run_main()
         self.assertEqual((code, stderr), (EXIT_OK, ''))
         self.assertEqual(self.stack.stages(), [
-            'container-check', 'exists-db', 'exists-files', 'inspect-storage', 'container-check', 'exists-db', 'exists-files', 'create', 'restore-db', 'restore-ai', 'unpack',
+            'container-check', 'exists-db', 'exists-files', 'storage', 'inspect-storage',
+            'container-check', 'exists-db', 'exists-files', 'storage', 'create', 'restore-db', 'restore-ai', 'unpack',
             'verify-query', 'verify-query', 'verify-query', 'verify-query', 'check-files', 'container-check',
         ])
         self.assertNotIn('drop', self.stack.stages())
@@ -403,6 +408,51 @@ class TestRestore(RestoreCase):
         with tarfile.open(fileobj=io.BytesIO(self.stack.unpacked)) as unpacked:
             self.assertEqual(unpacked.getnames(), [ATTACHMENT])
         self.assertEqual([path.name for path in self.state.iterdir()], ['classifications'])
+
+    def run_container_script(self, script: str, stdin: bytes = b''):
+        """A script of the ``odoo`` container, run here against a directory of this test."""
+        data = self.root / 'odoo-data'
+        data.mkdir(exist_ok=True)
+        return subprocess.run([sys.executable, '-c', script.replace('/var/lib/odoo', str(data))], input=stdin, capture_output=True,
+                              check=False), data / 'filestore' / DATABASE
+
+    def test_the_container_writes_exactly_what_the_manifest_states_or_leaves_nothing(self):
+        self.run_main()
+        size = len(test_backup.ATTACHMENT_BYTES)
+        for count, total, word in ((1, size - 1, b'archive_limit'), (0, size, b'archive_limit'), (2, size, b'archive_invalid')):
+            with self.subTest(count=count, total=total):
+                done, target = self.run_container_script(tenant_restore.unpack_filestore_script(DATABASE, count, total), self.stack.unpacked)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(word, done.stderr)
+                self.assertFalse(target.exists())
+        script = tenant_restore.unpack_filestore_script(DATABASE, 1, size)
+        done, target = self.run_container_script(script, self.stack.unpacked)
+        self.assertEqual((done.returncode, done.stderr), (0, b''))
+        self.assertEqual((target / ATTACHMENT).read_bytes(), test_backup.ATTACHMENT_BYTES)
+        done, target = self.run_container_script(script, self.stack.unpacked)
+        self.assertIn(b'target_exists', done.stderr)
+        self.assertTrue((target / ATTACHMENT).exists())
+
+    def test_the_container_reports_the_disk_its_volumes_are_on(self):
+        done, _target = self.run_container_script(tenant_restore.DOCKER_DISK_SCRIPT)
+        reported, here = disk_space.Disk.from_figures(json.loads(done.stdout)), disk_space.Disk.of(self.root)
+        self.assertEqual((reported.device, reported.total), (here.device, here.total))
+        self.assertTrue(reported.shared_with(here))
+
+    def test_a_docker_disk_without_room_refuses_the_run_before_the_fetch(self):
+        self.stack.docker_disk[2] = disk_space.STORAGE_RESERVE_BYTES
+        code, _stdout, stderr = self.run_main()
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('storage_insufficient', stderr)
+        self.assertFalse(self.record.exists())
+        self.assertEqual([path.name for path in self.state.iterdir()], [])
+
+    def test_a_docker_disk_that_filled_up_during_the_fetch_ends_the_run_before_the_database_is_created(self):
+        self.stack.after['storage'] = lambda: self.stack.docker_disk.__setitem__(2, 0)
+        code, _stdout, _stderr = self.run_main()
+        self.assertEqual(code, EXIT_NOT_VERIFIED)
+        self.assertNotIn('create', self.stack.stages())
+        self.assertEqual(json.loads(self.record.read_text(encoding='utf-8'))['failure'], {'stage': 'storage', 'reason': 'storage_insufficient'})
 
     def test_the_record_says_who_why_what_and_when_and_holds_no_secret(self):
         code, stdout, stderr = self.run_main()
@@ -443,7 +493,7 @@ class TestRestore(RestoreCase):
         script = self.stack.script('restore-db')
         self.assertIn(f'GRANT CONNECT ON DATABASE "{DATABASE}" TO "odoo"', script)
         self.assertIn('GRANT CREATE ON SCHEMA public TO "odoo"', script)
-        self.assertIn('exec pg_restore -h db -U odoo --no-owner -n public --exit-on-error --single-transaction', script)
+        self.assertIn('exec pg_restore -h db -U odoo --no-owner -n public --verbose --exit-on-error --single-transaction', script)
         self.assertNotIn('--no-acl', script)
         argv = next(argv for stage, argv in self.stack.calls if stage == 'restore-db')
         self.assertEqual(argv[argv.index('db') + 4], DATABASE)
@@ -717,6 +767,21 @@ for _stage in ('create', 'restore-db', 'restore-ai', 'unpack', 'verify-query', '
 class TestPieces(unittest.TestCase):
     def test_the_scratch_restore_and_this_one_read_back_through_the_same_function(self):
         self.assertIs(tenant_restore.read_back, verify.read_back)
+
+    def test_filestore_accepts_a_large_member_with_authenticated_totals(self):
+        size = 8 * 1024 ** 3
+        with tempfile.TemporaryDirectory() as raw:
+            archive = Path(raw).resolve() / 'filestore.tar'
+            header = tarfile.TarInfo('ab/cdef')
+            header.size = size
+            # Seek over the payload so the tar has a regular 8 GiB member without allocating 8 GiB on disk.
+            with archive.open('wb') as output:
+                output.write(header.tobuf(format=tarfile.GNU_FORMAT))
+                output.seek(size, os.SEEK_CUR)
+                output.write(bytes(2 * tarfile.BLOCKSIZE))
+            tenant_restore.validate_archive(archive, 1, size)
+            with self.assertRaisesRegex(tenant_restore.ArchiveRefusedError, 'archive_limit'):
+                tenant_restore.validate_archive(archive, 1, size - 1)
 
     def test_the_service_must_be_one_of_the_two_stack_databases(self):
         for service in ('db', 'restore-db'):

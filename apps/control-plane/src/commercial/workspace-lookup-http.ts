@@ -4,14 +4,14 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { Pool } from 'pg'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
-import type { HumanCheck } from '../signup/human-check.js'
+import type { HumanCheck } from '../public-site/human-check.js'
 import { consumeNonce } from './customer-http.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { parseBody } from './http.js'
 import { queueWorkspaceLookup } from './workspace-lookup.js'
 
 export const FIND_WORKSPACE_PATH = '/v1/customer/find-workspace'
-/** The body carries the typed address (254) and a Turnstile token (2048), as sign-up's start body does. */
+/** The body carries the typed address (254) and a Turnstile token (2048). */
 export const FIND_WORKSPACE_BODY_LIMIT = 4096
 /** Per signed visitor address: 5 requests in ten minutes. */
 export const FIND_WORKSPACE_VISITOR_LIMIT = { max: 5, windowMs: 600_000 }

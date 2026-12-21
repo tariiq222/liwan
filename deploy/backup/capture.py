@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import s3_client
-from deploy.backup import artifact, snapshot
+from deploy.backup import artifact, snapshot, watch
 from deploy.backup.errors import PurgeIncompleteError, require
 from deploy.backup.manifest import (
     CONTROL_PLANE_SOURCE,
@@ -44,7 +44,6 @@ from deploy.backup.manifest import (
     require_kind,
     require_tenant,
 )
-
 from deploy.backup.recover import require_retention_survivor
 
 if TYPE_CHECKING:
@@ -58,9 +57,6 @@ RPO_SECONDS = 3600
 RTO_SECONDS = 4 * 3600
 HOURLY_KEEP_DAYS = 7
 DAILY_KEEP_DAYS = 30
-
-# The source name of the control plane's own database. Keys are `<source>/<kind>/...`, so
-# this is also the prefix a tenant can never write: a tenant of this name is refused.
 
 # The id format of a tenant in the published registry (apps/web/server/utils/tenantHostResolver.ts,
 # `tenantPattern`). A purge is stricter than a capture: it must never accept a name the
@@ -152,7 +148,7 @@ def capture(
     work_root: Path,
     keyring: Keyring,
     now: datetime | None = None,
-    runner: Callable[..., object] = subprocess.run,
+    runner: Callable[..., object] = watch.run,
 ) -> BackupManifest:
     """Capture, encrypt and upload one artifact; the manifest is uploaded last.
 
@@ -178,23 +174,29 @@ def capture(
         plain_tar = Path(private) / artifact.ARTIFACT_NAME
         snapshot_payload = snapshot.snapshot(source, staging, runner=runner)
         plaintext_sha256 = artifact.archive_snapshot(staging, plain_tar)
+        plaintext_bytes = plain_tar.stat().st_size
+        # Each stage is removed once the next one holds it, so a capture never keeps more than two copies.
+        shutil.rmtree(staging)
 
         ciphertext = Path(private) / artifact.ARTIFACT_CIPHERTEXT_NAME
         ciphertext_sha256 = artifact.encrypt_file(
             plain_tar, ciphertext, key_file=key_file, runner=runner,
         )
+        plain_tar.unlink()
         manifest = BackupManifest(
             tenant=tenant,
             kind=kind,
             captured_at=captured_at,
             plaintext_sha256=plaintext_sha256,
             ciphertext_sha256=ciphertext_sha256,
-            plaintext_bytes=plain_tar.stat().st_size,
+            plaintext_bytes=plaintext_bytes,
             ciphertext_bytes=ciphertext.stat().st_size,
             database_sha256=snapshot_payload['database_sha256'],
             contents_sha256=snapshot_payload['contents_sha256'],
             contents_object_count=snapshot_payload['contents_object_count'],
             contents_object_bytes=snapshot_payload['contents_object_bytes'],
+            attachment_count=snapshot_payload['attachment_count'],
+            database_bytes=snapshot_payload['database_bytes'],
             key_id=keyring.current_id,
         )
         manifest_bytes = manifest.to_json(keyring).encode('utf-8')
@@ -262,7 +264,6 @@ def prune(
         store.delete(key)
         deleted.append(PruneAction(key, DELETE_BEYOND_WINDOW))
     return PruneReport(tenant=tenant, kept=tuple(kept), deleted=tuple(deleted))
-
 
 
 def _retention_keys(ref: artifact.ArtifactRef) -> tuple[str, ...]:

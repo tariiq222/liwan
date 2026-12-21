@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from deploy.backup.errors import BackupError, require
+from deploy.backup.errors import BackupError, BackupFormatError, require
 from deploy.backup.keyring import is_key_id, read_passphrase, require_key_id
 
 if TYPE_CHECKING:
@@ -52,10 +52,11 @@ CIPHER = 'aes-256-cbc-pbkdf2'
 # The one format of one backup: a database dump beside the objects that dump references,
 # sealed under a named key. Any other value in a manifest is not a backup this package wrote,
 # and is refused rather than upgraded.
-FORMAT = 'odoo-pg-bucket-v3'
-# The format written before manifests named their key. Such an artifact is refused, not read;
-# it stays restorable with the release that wrote it and the one passphrase file of that time.
-UNLABELLED_FORMAT = 'odoo-pg-bucket-v2'
+FORMAT = 'odoo-pg-bucket-v4'
+# The formats earlier releases wrote: v2 named no key, v3 stated neither the attachment count
+# nor the database size. Such an artifact is
+# refused, not read; it stays restorable with the release that wrote it.
+RETIRED_FORMATS = ('odoo-pg-bucket-v2', 'odoo-pg-bucket-v3')
 CONSISTENCY_SNAPSHOT = 'SNAPSHOT'
 ZEROED_DIGEST = '0' * 64
 STAMP_FORMAT = '%Y-%m-%dT%H%M%SZ'
@@ -142,6 +143,9 @@ class BackupManifest:
     capture is a new artifact with a new stamp, not an edit of this one. ``plaintext_*``
     describes the archive; ``database_sha256`` is the dump inside it and ``contents_*`` is
     the bucket half, so each half can be judged without decrypting anything else.
+    ``attachment_count`` is every attachment row the dump holds, stored as an object or not: a restore
+    bounds what it reads back from the restored database by it. ``database_bytes`` is the size of the source
+    database when the capture began: a restore needs that much free disk for the database, whatever the dump weighs.
     """
 
     tenant: str
@@ -155,6 +159,8 @@ class BackupManifest:
     contents_sha256: str
     contents_object_count: int
     contents_object_bytes: int
+    attachment_count: int
+    database_bytes: int
     key_id: str
     cipher: str = CIPHER
     consistency: str = CONSISTENCY_SNAPSHOT
@@ -174,7 +180,7 @@ class BackupManifest:
             require(getattr(self, field_name) > 0, f'{field_name} must be positive')
         require_half_digest(self.database_sha256, 'database_sha256')
         require_half_digest(self.contents_sha256, 'contents_sha256')
-        for field_name in ('contents_object_count', 'contents_object_bytes'):
+        for field_name in ('contents_object_count', 'contents_object_bytes', 'attachment_count', 'database_bytes'):
             require_non_negative_int(getattr(self, field_name), field_name)
         require(
             is_valid_contents_totals(self.contents_object_count, self.contents_object_bytes),
@@ -201,6 +207,8 @@ class BackupManifest:
             'contents_sha256': self.contents_sha256,
             'contents_object_count': self.contents_object_count,
             'contents_object_bytes': self.contents_object_bytes,
+            'attachment_count': self.attachment_count,
+            'database_bytes': self.database_bytes,
             'key_id': self.key_id,
             'cipher': self.cipher,
             'consistency': self.consistency,
@@ -229,9 +237,9 @@ class BackupManifest:
                 isinstance(tag, str) and bool(SHA256_RE.fullmatch(tag)),
                 'manifest authentication tag is missing or malformed',
             )
-            require(payload.get('format') != UNLABELLED_FORMAT,
-                    f'a {UNLABELLED_FORMAT} manifest names no backup key and is refused: it was written before '
-                    'keys were labelled, so restore it with the release that wrote it')
+            if payload.get('format') in RETIRED_FORMATS:
+                raise BackupFormatError(f'a {payload["format"]} manifest is refused, this release reads {FORMAT} only: '
+                                        'restore it with the release that wrote it')
             require(payload.get('format') == FORMAT, f'a backup manifest must be {FORMAT}')
             require(declared_key_id(payload) is not None,
                     'the manifest names no valid key_id: an unlabelled backup is refused')
@@ -251,6 +259,8 @@ class BackupManifest:
                 contents_sha256=payload['contents_sha256'],
                 contents_object_count=payload['contents_object_count'],
                 contents_object_bytes=payload['contents_object_bytes'],
+                attachment_count=payload['attachment_count'],
+                database_bytes=payload['database_bytes'],
                 key_id=payload['key_id'],
                 cipher=payload['cipher'],
                 consistency=payload['consistency'],

@@ -10,6 +10,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -19,7 +20,7 @@ try:
     from tools.shared_saas_lifecycle import odoo_backup
 except ImportError:
     odoo_backup = None
-from deploy.backup import tenant_restore
+from deploy.backup import disk_space, snapshot, tenant_restore, watch
 from deploy.backup.errors import BackupError
 
 class BackupBoundaryTests(unittest.TestCase):
@@ -105,7 +106,15 @@ class BackupBoundaryTests(unittest.TestCase):
         self.assertIsNone(odoo_backup.database_attachment_digest('url', None, 0, None, lambda *_:self.fail('URL read')))
         self.assertEqual(odoo_backup.database_attachment_digest('binary', None, 0, None, lambda *_:self.fail('empty read')), {'sha256':hashlib.sha256(b'').hexdigest(),'size':0})
         with self.assertRaises(odoo_effect.EffectError):
-            odoo_backup.database_attachment_digest('binary', 'a'*40, 65*1024*1024, 65*1024*1024, lambda *_:self.fail('oversized read'))
+            odoo_backup.database_attachment_digest('binary', checksum, len(original), len(original), lambda start,length:b'')
+
+    def test_a_large_database_attachment_is_hashed_in_bounded_chunks(self):
+        size, asked = 65 * 1024 * 1024 + 1, []
+        def zeros(_start, length):
+            asked.append(length)
+            return bytes(length)
+        result = odoo_backup.database_attachment_digest('binary', hashlib.sha1(bytes(size)).hexdigest(), size, size, zeros)
+        self.assertEqual((result['size'], sum(asked), max(asked)), (size, size, 1024 * 1024))
 
     def archive(self, root, entries):
         path = root / 'filestore.tar'
@@ -133,8 +142,16 @@ class BackupBoundaryTests(unittest.TestCase):
                 [('a/b', tarfile.REGTYPE), ('a', tarfile.REGTYPE)],
             ]:
                 with self.subTest(entries=entries), self.assertRaises(BackupError):
-                    tenant_restore.validate_archive(self.archive(root, entries))
-            self.assertEqual(tenant_restore.validate_archive(self.archive(root, [('aa/file', tarfile.REGTYPE)])), 1)
+                    tenant_restore.validate_archive(self.archive(root, entries), len(entries), 3 * len(entries))
+            tenant_restore.validate_archive(self.archive(root, [('aa/file', tarfile.REGTYPE)]), 1, 3)
+
+    def test_an_archive_holds_exactly_what_the_manifest_states(self):
+        with tempfile.TemporaryDirectory() as raw:
+            archive = self.archive(Path(raw).resolve(), [('aa/one', tarfile.REGTYPE), ('aa/two', tarfile.REGTYPE)])
+            tenant_restore.validate_archive(archive, 2, 6)
+            for count, size, code in ((1, 6, 'archive_limit'), (2, 5, 'archive_limit'), (3, 6, 'archive_invalid'), (2, 7, 'archive_invalid')):
+                with self.subTest(count=count, size=size), self.assertRaisesRegex(BackupError, f'^{code}$'):
+                    tenant_restore.validate_archive(archive, count, size)
 
     def test_artifact_hash_tampering_is_rejected(self):
         self.assertIsNotNone(odoo_backup)
@@ -199,14 +216,16 @@ class InventoryChannelTests(unittest.TestCase):
 
     def test_inventory_far_above_the_command_buffer_is_read_whole(self):
         rows = 'import json;print(json.dumps({"attachments":[[i,"ab/"+"c"*40,"d"*40,10] for i in range(20000)]}))'
-        inventory = self.inventory_runner(rows).inventory('odoo', 'liwan_scratch_a')
+        inventory = self.inventory_runner(rows).inventory('odoo', 'liwan_scratch_a', 20000)
         self.assertEqual(len(inventory['attachments']), 20000)
 
     def test_runaway_inventory_is_an_explicit_limit_error(self):
         runner = self.inventory_runner('print("x" * 4096)')
-        with patch.object(odoo_backup, 'MAX_INVENTORY', 1024):
-            with self.assertRaisesRegex(odoo_effect.EffectError, '^(artifact|archive)_limit$'):
-                runner.inventory('odoo', 'liwan_scratch_a')
+        with patch.object(odoo_backup, 'INVENTORY_BASE_BYTES', 1024):
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^artifact_limit$'):
+                runner.inventory('odoo', 'liwan_scratch_a', 0)
+            with self.assertRaises(json.JSONDecodeError):  # within the room its attachment rows give it
+                runner.inventory('odoo', 'liwan_scratch_a', 100)
 
 
 class HelperArgvTests(unittest.TestCase):
@@ -221,7 +240,7 @@ class HelperArgvTests(unittest.TestCase):
         runner.base = []
         runner.current_container = None
         calls = []
-        runner.command = lambda args, **kwargs: calls.append((args, kwargs)) or '{}'
+        runner.stream = lambda args, *, source: calls.append((args, Path(source).read_bytes()))
         return runner, calls
 
     def rows(self, count=20000, name=None):
@@ -231,17 +250,17 @@ class HelperArgvTests(unittest.TestCase):
         runner, calls = self.runner()
         rows = self.rows(name='ab/' + 'c' * 40)
         runner.check_files('odoo', 'liwan_scratch_a', {'attachments': rows})
-        args, kwargs = calls[0]
+        args, sent = calls[0]
         self.assertTrue(all(len(item.encode()) < self.LIMIT // 8 for item in args))
-        self.assertEqual(json.loads(kwargs['stdin']), rows)
+        self.assertEqual(json.loads(sent), rows)
 
     def test_the_check_files_helper_reads_the_rows_from_stdin(self):
         runner, calls = self.runner()
         runner.check_files('odoo', 'liwan_scratch_a', {'attachments': self.rows()})
-        args, kwargs = calls[0]
+        args, sent = calls[0]
         script = args[args.index('-c') + 1]
-        done = subprocess.run([sys.executable, '-c', script], input=kwargs['stdin'].encode(), capture_output=True)
-        self.assertEqual((done.returncode, done.stdout), (0, b'{}\n'))
+        done = subprocess.run([sys.executable, '-c', script], input=sent, capture_output=True)
+        self.assertEqual((done.returncode, done.stdout), (0, b''))
         bad = json.dumps([[1, 'not-a-path', 'd' * 40, 10]]).encode()
         done = subprocess.run([sys.executable, '-c', script], input=bad, capture_output=True)
         self.assertNotEqual(done.returncode, 0)
@@ -254,10 +273,10 @@ class HelperArgvTests(unittest.TestCase):
         runner.target = self.TARGET
         runner.inventory = lambda *_: inventory
         runner.verify_odoo_readiness = lambda *_: None
-        self.assertEqual(runner.restored_inventory(), inventory)
-        args, kwargs = calls[0]
+        self.assertEqual(runner.restored_inventory(unittest.mock.Mock(attachment_count=7)), inventory)
+        args, sent = calls[0]
         self.assertTrue(all(len(item.encode()) < self.LIMIT // 8 for item in args))
-        self.assertEqual(json.loads(kwargs['stdin']), rows)
+        self.assertEqual(json.loads(sent), rows)
 
 
 class ReportedErrorCodeTests(unittest.TestCase):
@@ -278,6 +297,10 @@ class ReportedErrorCodeTests(unittest.TestCase):
     def test_the_codes_of_the_removed_stop_are_no_longer_reported(self):
         for code in ('odoo_restart_failed', 'inventory_too_large', 'capture_refused'):
             self.assertEqual(self.emitted(code), (1, {'error_code': 'shared_effect_unverified'}))
+
+    def test_main_names_what_refused_a_large_workspace(self):
+        for code in ('artifact_limit', 'archive_limit', 'storage_insufficient', 'artifact_stalled', 'backup_format_retired'):
+            self.assertEqual(self.emitted(code), (1, {'error_code': code}))
 
     def test_an_unlisted_code_stays_opaque(self):
         self.assertEqual(self.emitted('boom'), (1, {'error_code': 'shared_effect_unverified'}))
@@ -308,7 +331,7 @@ class RestoreIsolationTests(unittest.TestCase):
         # Admin: isolation, bootstrap in the target, skeleton script. Odoo: the archive, schema public only.
         self.assertEqual(script.count('-U postgres'), 3)
         self.assertEqual(script[:skeleton].count('-v ON_ERROR_STOP=1'), 3)
-        self.assertIn('exec pg_restore -h restore-db -U odoo --no-owner -n public --exit-on-error --single-transaction -d "$1"', script)
+        self.assertIn('exec pg_restore -h restore-db -U odoo --no-owner -n public --verbose --exit-on-error --single-transaction -d "$1"', script)
         self.assertEqual(script.count('exec pg_restore'), 1)
         self.assertNotIn('-U postgres --', script)
         self.assertNotIn('--use-set-session-authorization', script)
@@ -321,7 +344,7 @@ class RestoreIsolationTests(unittest.TestCase):
 
     def test_ai_stage_logs_in_as_the_ai_role_or_drains_the_archive_without_one(self):
         script = tenant_restore.restore_ai_script('restore-db')
-        self.assertIn('exec pg_restore -h restore-db -U liwan_ai --no-owner -n liwan_ai --exit-on-error --single-transaction -d "$1"', script)
+        self.assertIn('exec pg_restore -h restore-db -U liwan_ai --no-owner -n liwan_ai --verbose --exit-on-error --single-transaction -d "$1"', script)
         self.assertEqual(script.count('pg_restore '), 2)  # the archive listing and the exec line
         self.assertTrue(script.index('ai_data_without_role') < script.index('exit 0') < script.index('export PGPASSWORD="$AI_DB_PASSWORD"'))
         # The admin role only looks the AI role up in the catalog of database postgres; it never touches the archive.
@@ -355,6 +378,7 @@ class RestoreIsolationTests(unittest.TestCase):
             runner.inspect_service = lambda service: {'Image': 'i' if service == 'restore-odoo' else 'p'}
             runner.database_exists = lambda *_: False
             runner.files_exist = lambda *_: False
+            runner.require_restore_room = lambda _manifest, fetched: None
             runner.database = 'liwan_scratch_a'
             # The plaintext of the artifact is fetched by the restore; these tests stub the fetch.
             runner.artifact.mkdir()
@@ -386,6 +410,7 @@ class RestoreIsolationTests(unittest.TestCase):
             runner.inspect_service = lambda service: {'Image': 'i' if service == 'restore-odoo' else 'p'}
             runner.database_exists = lambda *_: False
             runner.files_exist = lambda *_: False
+            runner.require_restore_room = lambda _manifest, fetched: None
             runner.database = 'liwan_scratch_a'
             # The plaintext of the artifact is fetched by the restore; these tests stub the fetch.
             runner.artifact.mkdir()
@@ -413,6 +438,7 @@ class RestoreIsolationTests(unittest.TestCase):
             runner.inspect_service = lambda service: {'Image': 'i' if service == 'restore-odoo' else 'p'}
             runner.database_exists = lambda *_: False
             runner.files_exist = lambda *_: False
+            runner.require_restore_room = lambda _manifest, fetched: None
             runner.database = 'liwan_scratch_a'
             # The plaintext of the artifact is fetched by the restore; these tests stub the fetch.
             runner.artifact.mkdir()
@@ -451,9 +477,64 @@ class StreamRefusalTests(unittest.TestCase):
         with self.assertRaisesRegex(odoo_effect.EffectError, '^artifact_command_failed$'):
             self.run_stream('FATAL: password authentication failed for secret-value')
 
+    def test_a_refusal_word_after_a_long_report_is_still_found(self):
+        with self.assertRaisesRegex(odoo_effect.EffectError, '^storage_insufficient$'):
+            self.run_stream('restoring an item\n' * 5000 + 'storage_insufficient\n')
+
     def test_the_refusal_codes_are_reported_as_themselves(self):
         for code in odoo_effect.STREAM_REFUSALS:
             self.assertEqual(odoo_effect.classify_error(odoo_effect.EffectError(code)), code)
+
+
+class StreamProgressTests(unittest.TestCase):
+    """A stage is stopped for standing still, never for the time a large workspace takes."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.lines = []
+        for name, value in (('STALL_SECONDS', 0.8), ('PROGRESS_SECONDS', 0)):
+            patcher = patch.object(watch, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(odoo_backup, 'emit', self.lines.append)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def stream(self, script, **files):
+        runner = object.__new__(odoo_backup.BackupRunner)
+        runner.child = runner.current_container = None
+        runner.stream([sys.executable, '-c', script], **files)
+
+    def test_a_stage_that_stands_still_is_stopped_under_its_own_code(self):
+        with self.assertRaisesRegex(odoo_effect.EffectError, '^artifact_stalled$'):
+            self.stream('import time; time.sleep(30)', destination=self.root / 'out')
+
+    def test_a_stage_that_reads_writes_or_reports_outlasts_the_stall_limit_and_says_so(self):
+        source = self.root / 'in'
+        source.write_bytes(bytes(8))
+        loop = 'import os,time\nfor _ in range(8): {};time.sleep(0.2)'
+        for step, files in (('os.read(0,1)', {'source': source}), ('os.write(1,b"x")', {'destination': self.root / 'out'}), ('os.write(2,b".")', {})):
+            with self.subTest(step=step):
+                self.lines.clear()
+                self.stream(loop.format(step), **files)
+                self.assertIn({'progress': True}, self.lines)
+
+    def test_a_ceiling_reached_outside_a_stage_is_reported_under_its_own_code(self):
+        self.assertEqual(odoo_effect.classify_error(odoo_backup.StageCeilingError()), 'stage_ceiling')
+        with patch.object(watch, 'CEILING_FLOOR_SECONDS', 0.3), self.assertRaisesRegex(odoo_effect.EffectError, '^stage_ceiling$'), \
+                watch.ceiling():
+            self.stream('import os,time\nwhile True: os.write(2,b"."); time.sleep(0.05)')
+
+    def test_a_stage_stops_before_it_fills_the_disk(self):
+        with patch.object(watch, 'STORAGE_RESERVE_BYTES', shutil.disk_usage(self.root).total + 1), \
+                self.assertRaisesRegex(odoo_effect.EffectError, '^storage_insufficient$'):
+            self.stream('import time; time.sleep(30)', destination=self.root / 'out')
+
+    def test_a_stage_that_writes_more_than_its_workspace_holds_is_stopped(self):
+        with self.assertRaisesRegex(odoo_effect.EffectError, '^artifact_limit$'):
+            self.stream('print("x" * 4096)', destination=self.root / 'out', limit=1024)
 
 
 class RestoreServicesDeclaredTests(unittest.TestCase):
@@ -512,9 +593,9 @@ class OdooReadinessTests(unittest.TestCase):
         runner.inventory.return_value = inventory
         runner.check_files = probes.check_files
         runner.verify_odoo_readiness = probes.verify_odoo_readiness
-        self.assertEqual(runner.restored_inventory(), inventory)
+        self.assertEqual(runner.restored_inventory(unittest.mock.Mock(attachment_count=7)), inventory)
         self.assertEqual(probes.mock_calls, [
-            unittest.mock.call.inventory('restore-odoo', self.TARGET),
+            unittest.mock.call.inventory('restore-odoo', self.TARGET, 7),
             unittest.mock.call.check_files('restore-odoo', self.TARGET, inventory),
             unittest.mock.call.verify_odoo_readiness('restore-odoo', self.TARGET),
         ])
@@ -574,6 +655,7 @@ class ComposeFixture:
         self.dumps = 0
         self.streams = []
         self.before_dump = lambda number: None
+        self.database_bytes = '8192\n'
         keyring = root / 'keyring'
         keyring.mkdir(mode=0o700)
         keyring.chmod(0o700)
@@ -606,7 +688,10 @@ class ComposeFixture:
                           'job': {'requestId': self.BACKUP, 'binding': {'tenantId': self.TENANT}}}
         runner.current_container = runner.child = None
         runner.commands = []
-        runner.command = lambda args, **_kwargs: runner.commands.append(args) or ''
+        def command(args, **_kwargs):
+            runner.commands.append(args)
+            return self.database_bytes if 'psql' in args else ''
+        runner.command = command
         runner.inspect_service = lambda service: {'Image': SOURCE_IMAGE if 'odoo' in service else POSTGRES_IMAGE}
         runner.stream = self.stream
         return runner
@@ -667,16 +752,22 @@ class LiveCaptureTests(unittest.TestCase):
         self.assertEqual(stages, ['reserve', 'capture', 'complete'])
         # Nothing stops, starts or restarts a service, and no writer session is counted.
         issued = runner.commands + self.fixture.streams
-        self.assertFalse([args for args in issued if {'stop', 'start', 'restart', 'psql'} & set(args)])
+        self.assertFalse([args for args in issued if {'stop', 'start', 'restart'} & set(args)])
+        # The admin asks how large the database is, before the capture and before its dump, from database `postgres` and nowhere else.
+        size_sql = snapshot.database_size_sql(self.fixture.DATABASE)
+        asked = [args for args in issued if 'psql' in args]
+        self.assertEqual([args[-1] for args in asked], [size_sql, size_sql])
+        self.assertEqual({args[args.index('-d') + 1] for args in asked}, {'postgres'})
         self.assertFalse((self.fixture.root / 'backup-intent.json').exists())
         [manifest_path] = self.fixture.manifests(runner)
         capture_directory = manifest_path.parent
         self.assertEqual(capture_directory.parent, runner.store_root / self.fixture.TENANT / 'candidate')
         manifest = json.loads(manifest_path.read_text())
         self.assertEqual((manifest['format'], manifest['kind'], manifest['consistency'], manifest['tenant']),
-                         ('odoo-pg-bucket-v3', 'candidate', 'SNAPSHOT', self.fixture.TENANT))
+                         ('odoo-pg-bucket-v4', 'candidate', 'SNAPSHOT', self.fixture.TENANT))
         self.assertEqual(manifest['key_id'], 'k2')
         self.assertEqual((manifest['contents_object_count'], manifest['contents_object_bytes']), (2, 21))
+        self.assertEqual((manifest['attachment_count'], manifest['database_bytes']), (3, 8192))
         self.assertEqual(json.loads((runner.artifact / 'reservation.json').read_text()), {
             'digest': 'd' * 64, 'attemptId': self.fixture.ATTEMPT, 'sourceImageId': SOURCE_IMAGE, 'postgresImageId': POSTGRES_IMAGE})
         mode = lambda path: stat.S_IMODE(path.stat().st_mode)
@@ -768,6 +859,39 @@ class LiveCaptureTests(unittest.TestCase):
         (self.fixture.filestore / key).symlink_to(outside)
         self.assertEqual(self.assert_refused(self.fixture.runner()), 'capture_refused')
 
+    def test_a_database_the_disk_cannot_hold_is_refused_before_its_first_byte(self):
+        self.fixture.database_bytes = str(shutil.disk_usage(self.fixture.root).free)
+        self.assertEqual(self.assert_refused(self.fixture.runner()), 'storage_insufficient')
+        self.assertEqual((self.fixture.dumps, self.fixture.streams), (0, []))
+
+    def test_a_workspace_on_object_storage_is_refused_under_its_own_code(self):
+        key, sha1, size = attachment(b'in the bucket')
+        self.fixture.rows.append(('tenant_s3://' + key, sha1, size))
+        self.assertEqual(self.assert_refused(self.fixture.runner()), 'object_storage_unsupported')
+        self.assertEqual(odoo_effect.classify_error(odoo_effect.EffectError('object_storage_unsupported')), 'object_storage_unsupported')
+
+    def test_a_row_that_lies_about_its_size_costs_only_this_capture(self):
+        free = shutil.disk_usage(self.fixture.root).free
+        for stated, code in ((free, 'storage_insufficient'), (1, 'capture_refused')):
+            with self.subTest(stated=stated):
+                key, sha1, _size = attachment(b'a file of another size')
+                self.fixture.add(b'a file of another size')
+                self.fixture.rows[-1] = (key, sha1, stated)
+                self.assertEqual(self.assert_refused(self.fixture.runner()), code)
+                shutil.rmtree(self.fixture.root / 'backups')
+                self.fixture.rows.pop()
+
+    def test_the_dump_and_the_files_are_limited_by_what_the_source_reports(self):
+        limits = {}
+        runner = self.fixture.runner()
+        def stream(args, *, limit=None, **files):
+            limits[args[args.index('--name') + 1].rsplit('-', 1)[-1]] = limit
+            self.fixture.stream(args, **files)
+        runner.stream = stream
+        self.fixture.capture(runner)
+        margin = odoo_backup.CAPTURE_MARGIN_BYTES
+        self.assertEqual(limits, {'dump': 2 * 8192 + margin, 'data': None, 'pack': 21 + 2 * odoo_backup.TAR_MEMBER_BYTES + margin})
+
     def test_a_dump_with_a_module_mid_transition_is_refused_at_once(self):
         self.fixture.modules.append('to upgrade')
         self.assertEqual(self.assert_refused(self.fixture.runner()), 'capture_refused')
@@ -847,9 +971,9 @@ class LiveCaptureTests(unittest.TestCase):
                         [(key, tarfile.REGTYPE), (key, tarfile.REGTYPE)], [('../' + key, tarfile.REGTYPE)]):
             target = Path(tempfile.mkdtemp(dir=self.fixture.root))
             with self.subTest(entries=entries), self.assertRaisesRegex(odoo_effect.EffectError, '^archive_invalid$'):
-                odoo_backup.unpack_objects(archive(entries), [key], target)
+                odoo_backup.unpack_objects(archive(entries), {key: 3}, target)
         target = Path(tempfile.mkdtemp(dir=self.fixture.root))
-        odoo_backup.unpack_objects(archive([(key, tarfile.REGTYPE)]), [key, 'ab/' + 'c' * 40], target)
+        odoo_backup.unpack_objects(archive([(key, tarfile.REGTYPE)]), {key: 3, 'ab/' + 'c' * 40: 3}, target)
         self.assertEqual([path.relative_to(target).as_posix() for path in target.rglob('*') if path.is_file()], [key])
 
 
@@ -929,6 +1053,8 @@ class ArtifactReadTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(odoo_effect.EffectError, '^artifact_hash_mismatch$'):
                 self.restoring(**{field: 'e' * 64}).read_artifact()
 
+    docker_disk = [0, 1, 1 << 50]  # the device, the size and the free space the container reports
+
     def restore(self, runner, inventory):
         """One restore through fake restore services; returns what reached them."""
         (self.fixture.root / 'classifications').mkdir(exist_ok=True)
@@ -938,11 +1064,15 @@ class ArtifactReadTests(unittest.TestCase):
             reached['stages'].append(stage)
             if source:
                 reached['dumps'].add(Path(source).read_bytes())
-        def stream(_args, source=None, **_kwargs):
+        def stream(args, source=None, **_kwargs):
             reached['plaintext'] = self.fixture.plaintext_left(runner)
             with tarfile.open(source) as bundle:
                 reached['files'] = {member.name: bundle.extractfile(member).read() for member in bundle}
         runner.pg_stream, runner.stream = pg_stream, stream
+        def helper(_service, stage, _script):
+            reached['stages'].append(stage)
+            return json.dumps(self.docker_disk)
+        runner.helper = helper
         runner.inventory = lambda *_: inventory()
         runner.check_files = runner.verify_odoo_readiness = lambda *_: None
         stages = []
@@ -959,7 +1089,7 @@ class ArtifactReadTests(unittest.TestCase):
         runner = self.restoring()
         reached = self.restore(runner, self.restored_rows)
         self.assertEqual(reached['permits'], ['reserve', 'restore-database', 'restore-filestore', 'verify', 'complete'])
-        self.assertEqual(reached['stages'], ['restore-create', 'restore-db', 'restore-ai'])
+        self.assertEqual(reached['stages'], ['storage', 'storage', 'restore-create', 'restore-db', 'restore-ai'])
         self.assertEqual(reached['dumps'], {b'custom format archive 1 ' * 64})
         self.assertEqual(reached['files'], {attachment(content)[0]: content for content in (b'first file', b'second file')})
         # The plaintext lived in one private directory during the restore and is gone after it.
@@ -978,6 +1108,20 @@ class ArtifactReadTests(unittest.TestCase):
         with self.assertRaisesRegex(odoo_effect.EffectError, '^restore_readback_mismatch$'):
             self.restore(runner, short)
         self.assertFalse(runner.complete_path.exists())
+
+    def test_a_disk_without_room_refuses_the_restore_before_anything_is_reserved(self):
+        runner, stages = self.restoring(), []
+        runner.database_exists = runner.files_exist = lambda *_: False
+        runner.helper = lambda *_: json.dumps([0, 1, disk_space.STORAGE_RESERVE_BYTES])
+        with patch.object(odoo_backup, 'permit', stages.append), self.assertRaisesRegex(odoo_effect.EffectError, '^storage_insufficient$'):
+            runner.restore()
+        self.assertEqual(stages, [])
+
+    def test_a_backup_of_an_earlier_format_is_refused_by_name(self):
+        self.manifest_path.chmod(0o600)
+        self.manifest_path.write_text(json.dumps({**self.manifest, 'format': 'odoo-pg-bucket-v3'}))
+        with self.assertRaisesRegex(odoo_effect.EffectError, '^backup_format_retired$'):
+            self.restoring().read_artifact()
 
     def test_an_image_other_than_the_captured_one_refuses_the_restore(self):
         runner = self.restoring()

@@ -1,7 +1,6 @@
 import { fetchWithEvent, type H3Event } from 'h3'
-import { computed, effectScope, getCurrentScope, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useSubscriptionApi, useTrialActivationChecked } from '../useSubscription'
+import { useSubscriptionApi } from '../useSubscription'
 
 // Plain vitest has no `@` alias: point the composable's alias imports at their real files.
 vi.mock('@/utils/customerCapabilities', async () => import('../../utils/customerCapabilities'))
@@ -40,15 +39,15 @@ const refusal = (status: number, code: string) => ({ statusCode: status, data: {
 const csrfHeaders = (transport: { mock: { calls: Array<[string, Headers]> } }) => transport.mock.calls.map(([, init]) => init.headers?.['x-liwan-csrf'])
 
 describe('useSubscriptionApi', () => {
-  it('reads the trial activation through the page request on the server, so the release pin reaches the BFF', async () => {
+  it('reads the subscription through the page request on the server, so the release pin reaches the BFF', async () => {
     const transport = vi.fn(async (_path: string, _init: { headers: Record<string, string> }) => ({ state: 'ready' }))
     const useCookie = vi.fn()
     vi.stubGlobal('useRequestFetch', () => serverRequestFetch(transport))
     vi.stubGlobal('useCookie', useCookie)
-    expect(await useSubscriptionApi().trialActivation()).toEqual({ state: 'ready' })
+    expect(await useSubscriptionApi().subscription()).toEqual({ state: 'ready' })
     expect(transport).toHaveBeenCalledTimes(1)
     const [path, init] = transport.mock.calls[0]!
-    expect(path).toBe('/api/commercial/v1/trial/activation')
+    expect(path).toBe('/api/commercial/v1/subscription')
     expect(init.headers).toEqual(PAGE_REQUEST_HEADERS)
     expect(useCookie).not.toHaveBeenCalled()
   })
@@ -59,13 +58,13 @@ describe('useSubscriptionApi', () => {
     vi.stubGlobal('useRequestFetch', () => transport)
     vi.stubGlobal('useCookie', useCookie)
     const api = useSubscriptionApi()
-    await api.trialActivation()
+    await api.subscription()
     expect(useCookie).not.toHaveBeenCalled()
-    await api.activateTrial()
+    await api.convertTrial()
     expect(useCookie).not.toHaveBeenCalled()
     expect(transport.mock.calls.map(([path, init]) => [path, init.headers])).toEqual([
-      ['/api/commercial/v1/trial/activation', undefined],
-      ['/api/commercial/v1/trial/activation', { 'x-liwan-csrf': 'csrf-token' }],
+      ['/api/commercial/v1/subscription', undefined],
+      ['/api/commercial/v1/trial/convert', { 'x-liwan-csrf': 'csrf-token' }],
     ])
   })
   it('follows the browser cookie as it appears, changes and is removed, with no cookie ref to update', async () => {
@@ -75,13 +74,13 @@ describe('useSubscriptionApi', () => {
     vi.stubGlobal('useRequestFetch', () => transport)
     vi.stubGlobal('$fetch', bootstrap)
     const api = useSubscriptionApi()
-    await api.activateTrial()             // no cookie: asks, uses the answered token
+    await api.convertTrial()             // no cookie: asks, uses the answered token
     jar.value = '__Host-liwan_csrf=issued-1'
-    await api.activateTrial()             // cookie appeared: used, no new request
+    await api.convertTrial()             // cookie appeared: used, no new request
     jar.value = '__Host-liwan_csrf=changed'
-    await api.activateTrial()             // cookie changed: the new value wins
+    await api.convertTrial()             // cookie changed: the new value wins
     jar.value = ''
-    await api.activateTrial()             // browser dropped it: asked again
+    await api.convertTrial()             // browser dropped it: asked again
     expect(bootstrap).toHaveBeenCalledTimes(2)
     expect(csrfHeaders(transport)).toEqual(['issued-1', 'issued-1', 'changed', 'issued-2'])
   })
@@ -92,8 +91,8 @@ describe('useSubscriptionApi', () => {
     vi.stubGlobal('$fetch', bootstrap)
     // No `document` at all: the server holds no live cookie.
     const api = useSubscriptionApi()
-    await api.activateTrial()
-    await api.activateTrial()
+    await api.convertTrial()
+    await api.convertTrial()
     expect(csrfHeaders(transport)).toEqual(['issued-1', 'issued-2'])
   })
   it('asks for a new token and sends the write once more on 403 csrf_failed', async () => {
@@ -105,7 +104,7 @@ describe('useSubscriptionApi', () => {
     const bootstrap = vi.fn(async (_path: string) => ({ token: `issued-${bootstrap.mock.calls.length}` }))
     vi.stubGlobal('useRequestFetch', () => transport)
     vi.stubGlobal('$fetch', bootstrap)
-    expect(await useSubscriptionApi().activateTrial()).toEqual({ state: 'applying' })
+    expect(await useSubscriptionApi().convertTrial()).toEqual({ state: 'applying' })
     expect(bootstrap.mock.calls).toEqual([['/api/commercial/csrf']])
     expect(csrfHeaders(transport)).toEqual(['stale', 'issued-1'])
   })
@@ -115,7 +114,7 @@ describe('useSubscriptionApi', () => {
     const bootstrap = vi.fn(async (_path: string) => ({ token: 'issued-1' }))
     vi.stubGlobal('useRequestFetch', () => transport)
     vi.stubGlobal('$fetch', bootstrap)
-    await expect(useSubscriptionApi().activateTrial()).rejects.toEqual(refusal(403, 'csrf_failed'))
+    await expect(useSubscriptionApi().convertTrial()).rejects.toEqual(refusal(403, 'csrf_failed'))
     expect(transport).toHaveBeenCalledTimes(2)
     expect(bootstrap).toHaveBeenCalledTimes(1)
   })
@@ -125,77 +124,8 @@ describe('useSubscriptionApi', () => {
     const bootstrap = vi.fn(async (_path: string) => ({ token: 'issued-1' }))
     vi.stubGlobal('useRequestFetch', () => transport)
     vi.stubGlobal('$fetch', bootstrap)
-    await expect(useSubscriptionApi().activateTrial()).rejects.toEqual(refusal(status, code))
+    await expect(useSubscriptionApi().convertTrial()).rejects.toEqual(refusal(status, code))
     expect(transport).toHaveBeenCalledTimes(1)
     expect(bootstrap).not.toHaveBeenCalled()
-  })
-})
-
-/** `useCookie` as Nuxt answers it in the browser: one ref, and a watcher that writes `document.cookie` created in the
- *  caller's effect scope and paused when that scope is disposed (nuxt/dist/app/composables/cookie.js). Keeping that
- *  rule is the point of these tests: a stand-in that never pauses would hide a cookie bound to a component. */
-function scopedUseCookie(jar: { value: string }) {
-  return (name: string, options: { default?: () => string | null } = {}) => {
-    const cookie = ref<string | null>(options.default?.() ?? null)
-    const write = () => { jar.value = `${name}=${cookie.value ?? ''}` }
-    const watcher = watch(cookie, write)
-    if (getCurrentScope()) onScopeDispose(() => watcher.pause())
-    write()
-    return cookie
-  }
-}
-
-describe('useTrialActivationChecked', () => {
-  it('creates one cookie owner per app however often the guard asks, and one per request apart', () => {
-    const makeCookie = () => ref<string | null>(null)
-    const useCookie = vi.fn(makeCookie)
-    const appA = {}
-    const appB = {}
-    let app = appA
-    vi.stubGlobal('useCookie', useCookie)
-    vi.stubGlobal('computed', computed)
-    vi.stubGlobal('effectScope', effectScope)
-    vi.stubGlobal('useNuxtApp', () => app)
-    const first = useTrialActivationChecked()
-    first.value = 5
-    expect(useTrialActivationChecked().value).toBe(5)
-    useTrialActivationChecked()
-    expect(useCookie).toHaveBeenCalledTimes(1)
-    app = appB
-    expect(useTrialActivationChecked().value).toBeNull()
-    expect(useCookie).toHaveBeenCalledTimes(2)
-    expect(first.value).toBe(5)
-  })
-  it('keeps writing the cookie after the scope that asked first stops', async () => {
-    const jar = { value: '' }
-    vi.stubGlobal('computed', computed)
-    vi.stubGlobal('effectScope', effectScope)
-    vi.stubGlobal('useCookie', scopedUseCookie(jar))
-    vi.stubGlobal('useNuxtApp', () => ({}))
-    // The first caller is a page or the user menu: its scope is the one that goes away when it unmounts.
-    const page = effectScope()
-    const checked = page.run(() => useTrialActivationChecked())!
-    checked.value = 5
-    await nextTick()
-    expect(jar.value).toBe('liwan_trial_activation_checked=5')
-    page.stop()
-    // Sign-out or the guard settling the check for a later identity: the write must still reach the browser.
-    checked.value = null
-    await nextTick()
-    expect(jar.value).toBe('liwan_trial_activation_checked=')
-    checked.value = 7
-    await nextTick()
-    expect(checked.value).toBe(7)
-    expect(jar.value).toBe('liwan_trial_activation_checked=7')
-  })
-  it('marks the cookie Secure when the page is served over HTTPS', () => {
-    const useCookie = vi.fn(() => ref<string | null>(null))
-    vi.stubGlobal('location', { protocol: 'https:' })
-    vi.stubGlobal('computed', computed)
-    vi.stubGlobal('effectScope', effectScope)
-    vi.stubGlobal('useCookie', useCookie)
-    vi.stubGlobal('useNuxtApp', () => ({}))
-    useTrialActivationChecked()
-    expect(useCookie).toHaveBeenCalledWith('liwan_trial_activation_checked', expect.objectContaining({ secure: true }))
   })
 })

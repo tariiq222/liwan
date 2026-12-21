@@ -211,7 +211,7 @@ class BundleCase(unittest.TestCase):
         half = {
             'database_sha256': artifact.sha256_bytes(b'fixture database dump'),
             'contents_sha256': artifact.sha256_bytes(b'fixture objects index'),
-            'contents_object_count': 0, 'contents_object_bytes': 0,
+            'contents_object_count': 0, 'contents_object_bytes': 0, 'attachment_count': 0, 'database_bytes': 0,
         }
         (snapshot / 'manifest.json').write_text(json.dumps({**half, 'db_name': 'fixture', 'consistency': 'SNAPSHOT'}))
         archive = work / artifact.ARTIFACT_NAME

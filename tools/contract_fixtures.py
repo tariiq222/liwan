@@ -23,7 +23,7 @@ Drift is judged on structure (key paths, JSON types, nullness), not bytes, so da
 and ids cannot make the check flaky. Writing refuses when the Odoo run fails.
 
 This runs the Odoo tests of the fixture addons on a scratch database (slow), so it is
-not part of ``npm test``. The full-dispatch CI run (``deploy/ci/contract-fixtures.sh --shard k/N``) records
+not part of ``npm test``. Full CI on main pushes and full dispatches (``deploy/ci/contract-fixtures.sh --shard k/N``) records
 the fixtures of its shard's addons (``--addons --shard``), one job per shard, and a final job
 calls ``--compare`` with every shard's directory.
 """

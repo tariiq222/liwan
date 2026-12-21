@@ -11,6 +11,7 @@ import { isTransientDatabaseError,transaction } from '../db.js'
 import { businessKey,payloadDigest } from './provisioning.js'
 import { loadSharedRuntimeConfig } from './runtime-config.js'
 import type { SharedFencedAdapter } from './job-worker.js'
+import { PROVISION_ERROR_CODES } from './job-quarantine.js'
 import { provisionAdmin, requireOnboardingAuthority } from './onboarding.js'
 import { requireJobAuthority } from './job-store.js'
 import { publishRegistryMutation, recoverRegistry } from './registry-store.js'
@@ -20,9 +21,6 @@ import { createTenantStatusRunner } from './tenant-status-runner.js'
 import { openEffectChannel } from './effect-channel.js'
 import { resolveOdooBackupAuthority,recordOdooBackup,resolveCommercialOdooRestore,findVerifiedRestoreCommercialEffect } from './odoo-backup.js'
 
-/** Non-secret refusal codes the provision effect may report; all others are opaque.
- * Mirrors tools/liwan_cli/managed_verify.py ERROR_CODES plus the managed-policy
- * and catalog-source codes classify_error allows across the IPC boundary. */
 /** The request the subscription effect receives; `admin_login` is sent only when the control plane stored one. */
 export function subscriptionRequest(input:{job:SharedReconfigureJob;action:'observe'|'reconfigure';attemptId:string;fence:number},adminLogin?:string|null){
   return {action:input.action,tenant:{database:input.job.binding.database,host:input.job.host},...input.job.authority,attemptId:input.attemptId,fence:input.fence,
@@ -34,7 +32,6 @@ export function subscriptionObservationRequest(binding:{tenantId:string;database
   if(binding.database!==input.database || binding.filestore!==input.database)throw Error('tenant_binding_mismatch')
   return {action:'observe',tenant:{database:binding.database,host:binding.host},attemptId:randomUUID(),fence:0}
 }
-export const PROVISION_ERROR_CODES=new Set(['target_mismatch','profile_invalid','classification_conflict','policy_already_initialized','modules_mismatch','features_mismatch','snapshot_invalid','policy_script_failed','catalog_source_unavailable','catalog_source_ambiguous','policy_invalid','policy_too_large','policy_duplicate_key','policy_channel_mismatch','commercial_mode_unsupported','catalog_reference_invalid','catalog_unavailable','catalog_digest_mismatch','catalog_invalid','policy_composition_mismatch','runtime_writer_present','runtime_writer_after_effect','backup_key_unavailable'])
 
 /** Whether a failed apply may have left plaintext behind, so that a reconcile sweeps it.
  * A killed backup or restore leaves its private plaintext directory under `backups/<id>/`. A refusal that ran no
@@ -47,6 +44,9 @@ export function reconcileAfterFailure(operation:SharedJob['operation'],error:unk
   return code!=='runtime_writer_present'
 }
 
+/** The longest an effect may say nothing. Every stage has its own limits and a long one reports that it still moves, so the
+ * whole job has no total here: a large workspace takes the time it takes. */
+const EFFECT_SILENCE_MS=30*60*1000
 /** Non-reclaimable physical reservation + current durable claim per stage.
  * Losing the control connection cancels the owned child and cannot activate.
  * Unknown physical state always remains quarantined. */
@@ -60,7 +60,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
     const commercial = job.operation==='restore' && action==='observe' && authority && 'targetDatabase' in authority && typeof authority.targetDatabase==='string'
       ? await findVerifiedRestoreCommercialEffect(pool,authority.controlTenantId,job.approvalId,authority.targetDatabase)
       : undefined
-    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.admin_mobile,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,t.name FROM shared_onboardings o
+    const onboarding=job.operation==='provision'?await pool.query(`SELECT o.admin_name,o.admin_login,o.host,o.issuer,o.actor_uid,o.request_id,o.control_tenant_id,t.name FROM shared_onboardings o
       JOIN tenants t ON t.id=o.control_tenant_id JOIN shared_jobs j ON j.id=o.job_id
       WHERE o.request_id=$1 AND o.job_digest=$2 AND j.payload_digest=o.job_digest AND o.tenant_slug=$3 AND o.database_name=$4`,[job.requestId,payloadDigest(job),job.binding.tenantId,job.binding.database]):null
     if(job.operation==='provision' && !onboarding?.rowCount)throw Error('shared_onboarding_missing')
@@ -85,9 +85,11 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
         request:{action,job,businessKey:businessKey(job),payloadDigest:payloadDigest(job),...(job.operation==='provision'?{admin:provisionAdmin(row),companyName:row.name,host:row.host,controlTenantId:row.control_tenant_id}:{authority,...(commercial?{commercial}:{})}),...(claim?{attemptId:claim.attemptId,fence:claim.fence}:attemptId?{attemptId,fence:0}:{})},
         onFault:fail,
         onLine:line=>{
+          clearTimeout(silence);silence=setTimeout(stalled,EFFECT_SILENCE_MS)
           chain=chain.then(async()=>{
             if(failed)return
             const message=JSON.parse(line)
+            if(message.progress===true)return
             if(message.permit){
               // A reconcile never mutates tenant data: it removes the plaintext a killed attempt left behind, and takes no permit.
               const stages=action==='reconcile'?[]:job.operation==='provision'?['runtime','reserve','install','policy','password','admin','complete','release']:job.operation==='backup'?['runtime','reserve','capture','complete','release']:['runtime','reserve','restore-database','restore-filestore','verify','complete','release']
@@ -107,14 +109,15 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
           }).catch(fail)
         },
         onClose:code=>{
-          clearTimeout(timeout);clearInterval(heartbeat);signal.removeEventListener('abort',abort)
+          clearTimeout(silence);clearInterval(heartbeat);signal.removeEventListener('abort',abort)
           void chain.then(()=>{
             if(errorCode)reject(Error(errorCode))
             else if(failed || code!==0 || result===undefined)reject(Error('shared_effect_unverified'))
             else resolve(result)
           })
         }})
-      const timeout=setTimeout(fail,30*60*1000)
+      const stalled=()=>{errorCode??='shared_effect_timeout';fail()}
+      let silence=setTimeout(stalled,EFFECT_SILENCE_MS)
       const abort=()=>fail()
       signal.addEventListener('abort',abort,{once:true})
       const heartbeat=setInterval(()=>{
@@ -203,8 +206,8 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
   return {
     subscriptionRunner,observeSubscription,observeUsage,
     observeRestoreSubscription,reconcileBackup,
-    async observe(job){
-      try{return sharedObservationSchema.parse(await execute(job,'observe'))}catch{return {state:'unknown'}}
+    async observe(job,onFailure){
+      try{return sharedObservationSchema.parse(await execute(job,'observe'))}catch(error){onFailure?.(error);return {state:'unknown'}}
     },
     async applyFenced(input){
       try{
@@ -225,7 +228,7 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
   }
 }
 
-/** A failed recheck (unreadable or erroring) is retried this many times (backing off) before the signup is quarantined for a vendor. */
+/** A failed recheck (unreadable or erroring) is retried this many times (backing off) before the onboarding is quarantined for a vendor. */
 const RECHECK_MAX_UNREADABLE_ATTEMPTS=5
 /** The first retry waits this long; every further consecutive failure doubles it (30s, 60s, 120s, 240s). */
 const RECHECK_BACKOFF_BASE_SECONDS=30

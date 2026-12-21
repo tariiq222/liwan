@@ -15,7 +15,7 @@ export const WORKSPACE_LOOKUP_ACTION = 'workspace.lookup.mailed'
 /** At most one mail per cooldown and `WORKSPACE_LOOKUP_HOURLY_LIMIT` per hour to one address on record, so the route cannot mail-bomb it. */
 export const WORKSPACE_LOOKUP_COOLDOWN_SECONDS = 60
 export const WORKSPACE_LOOKUP_HOURLY_LIMIT = 3
-/** The platform-wide ceiling of lookup mails in 24 hours: the last-resort cost cap, like sign-up's daily limit. */
+/** The platform-wide ceiling of lookup mails in 24 hours: the last-resort cost cap. */
 export const WORKSPACE_LOOKUP_DAILY_LIMIT = 200
 /** One lock for every decision, so parallel requests (the same address or many) cannot all pass a count read under it. */
 const DECISION_LOCK = 'workspace-lookup'

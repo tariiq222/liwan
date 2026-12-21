@@ -26,7 +26,6 @@ interface MountLoginOptions {
   isServer?: boolean
   tenancyMode?: string
   customerCommercialEnabled?: boolean | string
-  publicSignupEnabled?: boolean | string
   customerCommercialPublicOrigin?: string
 }
 
@@ -57,7 +56,6 @@ function mountLogin(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions 
     useState: <T>(_key: string, init: () => T) => Vue.ref(init()),
     useRuntimeConfig: () => ({
       customerCommercialEnabled: options.customerCommercialEnabled ?? false,
-      publicSignupEnabled: options.publicSignupEnabled ?? false,
       customerCommercialPublicOrigin: options.customerCommercialPublicOrigin ?? '',
     }),
     useMe: () => ({ me: Vue.ref(null), refresh }),
@@ -168,23 +166,21 @@ describe('login page UX behaviors', () => {
     expect(unbranded.headTitle()).toBe('auth.codeTitle — app.productName')
   })
 
-  it('exposes the find-workspace link only on shared SaaS when commercial + public signup + origin are configured', () => {
+  it('exposes the find-workspace link only on shared SaaS when commercial + origin are configured', () => {
     const shared = mountLogin(vi.fn(), {
       isServer: true,
       tenancyMode: 'shared',
       customerCommercialEnabled: true,
-      publicSignupEnabled: true,
       customerCommercialPublicOrigin: 'https://app.liwan.example',
     }).state
     expect(shared.findWorkspaceHref.value).toBe('https://app.liwan.example/find-workspace')
 
     for (const disabled of [
-      { tenancyMode: 'dedicated', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
-      { tenancyMode: 'shared', customerCommercialEnabled: false, publicSignupEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
-      { tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: false, customerCommercialPublicOrigin: 'https://app.liwan.example' },
-      { tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: '' },
-      { tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: 'javascript:alert(1)' },
-      { isServer: false, tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
+      { tenancyMode: 'dedicated', customerCommercialEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
+      { tenancyMode: 'shared', customerCommercialEnabled: false, customerCommercialPublicOrigin: 'https://app.liwan.example' },
+      { tenancyMode: 'shared', customerCommercialEnabled: true, customerCommercialPublicOrigin: '' },
+      { tenancyMode: 'shared', customerCommercialEnabled: true, customerCommercialPublicOrigin: 'javascript:alert(1)' },
+      { isServer: false, tenancyMode: 'shared', customerCommercialEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
     ] satisfies MountLoginOptions[]) {
       expect(mountLogin(vi.fn(), disabled).state.findWorkspaceHref.value).toBeNull()
     }

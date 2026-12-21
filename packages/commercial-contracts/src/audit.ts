@@ -38,7 +38,7 @@ export const AUDIT_ACTIONS = [
   'tenant_deletion.plan_refrozen', 'tenant_deletion.requested', 'tenant_deletion.returned_to_hold_after_restore', 'tenant_deletion.stuck', 'tenant_deletion.withdrawn',
   'tenant_storage.requested',
   'transfer.approved', 'transfer.recorded', 'transfer.rejected',
-  'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.enrolled', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
+  'trial.conversion_reverted', 'trial.converted', 'trial.ended', 'trial.expiry_push_failed', 'trial.extended', 'trial.lapsed', 'trial.policy_bootstrap_queued', 'trial.reopened', 'trial.started',
   'workspace.lookup.mailed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]

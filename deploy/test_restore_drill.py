@@ -93,6 +93,8 @@ class Postgres:
             return Completed(returncode=1)
         if Path(argv[0]).name == 'psql' and input is None:
             sql = arguments[arguments.index('-c') + 1]
+            if sql == verify.SQL_POWERFUL_ROLES:
+                return Completed(stdout='0\n')
             if 'ir_attachment' in sql:
                 return Completed(stdout=self.attachments)
             if 'count(*)' in sql:
@@ -124,6 +126,7 @@ class DrillCase(unittest.TestCase):
         self.scratch_root = self.root / 'scratch'
         self.pg_dump = self.root / 'pg_dump'
         self.pg_dump.write_text('', encoding='utf-8')
+        self.binary('psql')
         self.filestore = self.root / 'data' / 'filestore' / 'liwan_scratch'
         (self.filestore / 'ab').mkdir(parents=True)
         (self.filestore / 'ab' / 'cdef').write_bytes(ATTACHMENT_BYTES)

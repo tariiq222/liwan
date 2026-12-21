@@ -340,9 +340,17 @@ class FakeRunner:
         joined = ' '.join(argv)
         if case.on_command:
             case.on_command(argv, stdin)
-        if argv[:5] == ['python3', '-B', '-m', 'deploy.backup', 'capture'] and '--control-plane' in argv:
+        if argv[:5] == ['python3', '-B', '-m', 'deploy.backup', 'capture']:
+            if '--control-plane' in argv:
+                source, database = 'control-plane', 'liwan_control'
+            else:
+                source = argv[argv.index('--tenant') + 1]
+                if case.tenant_entry is not None:
+                    database = case.tenant_entry['database']
+                else:
+                    database = case.tenant_names[int(source[1:]) - 1]
             return 0, json.dumps({'status': 'captured', 'artifact_ref': {
-                'source': 'control-plane', 'scope': 'liwan_control', 'kind': 'hourly',
+                'source': source, 'scope': database, 'kind': 'hourly',
                 'captured_at': '2026-11-29T123456Z', 'manifest_sha256': 'a' * 64,
             }})
         if len(argv) > 2 and argv[2].endswith('restore_control_plane.py') and '--target-db' in argv:
@@ -2230,6 +2238,27 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.runner.envs[self.runner.calls.index(capture)]['PYTHONPATH'], str(release.ROOT))
         self.assertTrue([call for call in self.runner.calls if call[:2] == ['systemctl', 'start']])
         self.assertFalse(self.compose_stops())
+
+    def test_a_skipped_tenant_capture_cannot_open_the_maintenance_window(self):
+        original = self.runner.answer
+
+        def retired_after_registry_read(argv, stdin):
+            if 'capture' in argv and '--tenant' in argv:
+                return 0, json.dumps({'status': 'skipped', 'reason': 'retired', 'source': 't1'})
+            return original(argv, stdin)
+
+        self.runner.answer = retired_after_registry_read
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back backup_failed')
+        self.assertEqual(self.served(), OLD)
+        self.assertFalse(self.compose_stops())
+
+    def test_a_tenant_on_object_storage_rolls_back_under_its_own_reason(self):
+        original = self.runner.answer
+        self.runner.answer = lambda argv, stdin: (
+            (release.cli.EXIT_OBJECT_STORAGE, '') if 'capture' in argv and '--tenant' in argv else original(argv, stdin))
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back object_storage_unsupported')
 
     def test_the_control_migration_is_rehearsed_on_the_captured_backup_before_maintenance(self):
         self.assertEqual(self.main(), release.EXIT_OK)

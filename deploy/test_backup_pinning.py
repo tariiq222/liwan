@@ -5,8 +5,8 @@ import json
 import os
 from unittest import mock
 
-from deploy.backup import cli, recover
-from deploy.backup.errors import BackupError
+from deploy.backup import artifact, cli, disk_space, recover
+from deploy.backup.errors import BackupError, BackupFormatError, StorageInsufficientError
 from deploy.test_backup import PipelineCase, TENANT
 
 
@@ -34,6 +34,41 @@ class BackupPinTest(PipelineCase):
             recover.fetch_artifact(self.store, pin.ref, destination, keyring=self.keyring,
                                    expected_manifest_sha256=pin.manifest_sha256, runner=self.runner)
         self.assertFalse(destination.exists())
+
+    def test_a_matching_pin_cannot_reopen_a_retired_backup_format(self):
+        pin = self.pin()
+        manifest = json.loads(self.store.get(pin.ref.manifest_key))
+        manifest['format'] = 'odoo-pg-bucket-v3'
+        retired_manifest = json.dumps(manifest).encode()
+        self.store.delete(pin.ref.manifest_key)
+        self.store.put(pin.ref.manifest_key, retired_manifest)
+
+        destination = self.root / 'fetched'
+        with self.assertRaises(BackupFormatError), mock.patch.object(self.store, 'get_file') as download:
+            recover.fetch_artifact(self.store, pin.ref, destination, keyring=self.keyring,
+                                   expected_manifest_sha256=artifact.sha256_bytes(retired_manifest), runner=self.runner)
+        download.assert_not_called()
+        self.assertFalse(destination.exists())
+
+    def test_pinned_fetch_refuses_insufficient_disk_before_downloading(self):
+        pin = self.pin()
+        destination = self.root / 'fetched'
+        with (mock.patch('shutil.disk_usage', return_value=mock.Mock(free=0)),
+              mock.patch.object(self.store, 'get_file') as download,
+              self.assertRaises(StorageInsufficientError)):
+            recover.fetch_artifact(self.store, pin.ref, destination, keyring=self.keyring,
+                                   expected_manifest_sha256=pin.manifest_sha256, runner=self.runner)
+        download.assert_not_called()
+        self.assertFalse(destination.exists())
+
+    def test_retention_survivor_checks_its_disk_reserve_before_downloading(self):
+        pin = self.pin()
+        available = mock.Mock(free=disk_space.STORAGE_RESERVE_BYTES)
+        with (mock.patch('shutil.disk_usage', return_value=available),
+              mock.patch.object(self.store, 'get_file', wraps=self.store.get_file) as download,
+              self.assertRaises(StorageInsufficientError)):
+            recover.require_retention_survivor(self.store, self.keyring, pin.ref)
+        download.assert_not_called()
 
     def test_refuses_foreign_scope_candidate_and_missing_artifact(self):
         pin = self.pin()

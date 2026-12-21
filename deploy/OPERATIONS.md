@@ -462,6 +462,35 @@ inside the dump. It does **not** mean the tenant was quiet, it does not cover an
 object written after the snapshot, and it is **not** recovery-ready: only
 `verify` or `drill` proves a copy restores.
 
+### Size, disk and time
+
+No constant limits the size of a workspace. The bounds come from the workspace:
+
+- A capture first asks the server for the size of the tenant's database. The admin role asks it in database
+  `postgres`, through the `psql` beside `pg_dump`, and reads nothing inside the tenant's database. The work disk
+  must have twice that size free, plus 512 MiB. Once the dump exists, its own rows state the files, and the disk
+  must hold two copies of the dump and the files before the first of them is copied. A refusal is
+  `storage_insufficient`. Rows that state a wrong size cost that tenant its own capture: a file is never copied
+  past the stated size, and no stage writes into the last 512 MiB of the disk.
+- The manifest states `plaintext_bytes`, `contents_object_count`, `contents_object_bytes`, `attachment_count` and
+  `database_bytes`. A restore writes exactly those files and bytes: one more is `archive_limit`, one less `archive_invalid`.
+- A restore checks both disks before it reserves or fetches anything, and again before it creates the database. The
+  state disk needs the larger of two copies of the opened artifact, or one copy and the tar of the files. The Docker
+  disk needs the database, 1 GiB of write-ahead log and the files. On a host where both are one disk, the sum of the
+  opened artifact, the tar and the target must fit: for 10 GiB of files and a 2 GiB database, about 35 GiB.
+- A stage that moved nothing for 20 minutes is ended (`artifact_stalled`), in the console and on the host. A job that
+  moves too slowly to finish is ended too (`stage_ceiling`): a capture or a console restore may take one hour, plus one
+  second for each 2 MiB of its workspace (`SLOWEST_BYTES_PER_SECOND` and `CEILING_FLOOR_SECONDS` in `deploy/backup/watch.py`).
+  For 10 GiB of files and a 2 GiB database that is 2 hours 42 minutes; the job, its database calls and its uploads included.
+  Only bytes moved count as progress, never time spent working. The worker ends an effect that reports nothing for 30 minutes (`shared_effect_timeout`), and the
+  gate does the same after 45 minutes if the worker does not. A stage of `restore-original` is the one exception:
+  it may take the whole four hours of the RTO.
+- The registry-bound scheduler and release can copy mixed local and external attachments with a
+  [trusted tenant binding](#registry-bound-external-attachments). An unsupported object-storage reference
+  is refused as `object_storage_unsupported` (exit 5). Resolve the binding or storage code before retrying.
+
+### Run a capture and a fetch
+
 ```sh
 export LIWAN_BACKUP_KEYRING_DIR=/absolute/path/to/keyring   # mode 0700; one key file per key id, each 0600 or 0400
 export LIWAN_BACKUP_KEY_ID=k1                                # the key this capture is encrypted with
@@ -489,11 +518,12 @@ only `purge` deletes it.
 ### Backup keyring and rotation
 
 Every manifest names the key that sealed its artifact (`key_id`, inside the
-authenticated payload, format `odoo-pg-bucket-v3`). A fetch, drill or restore
+authenticated payload, format `odoo-pg-bucket-v4`). A fetch, drill or restore
 opens the artifact with the key file of that id and fails by id when the file is
-not in `LIWAN_BACKUP_KEYRING_DIR`. A manifest without a key id (format
-`odoo-pg-bucket-v2`, written before keys were labelled) is refused: restore such
-an artifact with the release that wrote it and its one passphrase file. A remote `age` check needs listing access only. It measures structural
+not in `LIWAN_BACKUP_KEYRING_DIR`. A manifest of an earlier format
+(`odoo-pg-bucket-v2`, `odoo-pg-bucket-v3`) is refused by that name before anything
+is downloaded: restore such an artifact with the release that wrote it. The vendor
+console reports it as `backup_format_retired`. A remote `age` check needs listing access only. It measures structural
 completeness and time, and cannot authenticate a backup. When expired copies would be removed,
 `prune` also needs the backup keyring to authenticate the surviving manifest for each affected kind.
 Keep this on the capture host. The independent watcher receives no keyring or deletion credentials.
@@ -622,6 +652,8 @@ PGHOST=${PGHOST:-127.0.0.1}; PGPORT=${PGPORT:-5432}; PGUSER=${PGUSER:-tariq}
 # Set PGPASSWORD through the environment when local PostgreSQL auth requires it;
 # do not put a password on an argv list.
 PGBIN=$(dirname "$(command -v pg_dump)"); WORK=$(mktemp -d)
+# The restore refuses a superuser: it connects as a plain role with CREATEDB (see "Restore drill").
+RESTORE_USER=${RESTORE_USER:-liwan_drill}
 # The pinned OCA repositories come last (liwan_finance depends on them).
 OCA_PATH=$(cd "$WORKTREE" && python3 -B tools/oca_addons.py path --check)
 "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" -c "$ODOO_CONF" \
@@ -642,7 +674,7 @@ python3 -B -m deploy.backup fetch --tenant liwan_drill_src_scratch --kind candid
 python3 -B -m deploy.backup verify --backup-dir "$WORK/backup" --target-db liwan_drill_restored_scratch \
   --target-filestore "$WORK/restored-data/filestore/liwan_drill_restored_scratch" \
   --pg-restore "$PGBIN/pg_restore" --psql "$PGBIN/psql" \
-  --pg-host "$PGHOST" --pg-port "$PGPORT" --pg-user "$PGUSER"; echo exit=$?
+  --pg-host "$PGHOST" --pg-port "$PGPORT" --pg-user "$RESTORE_USER"; echo exit=$?
 ```
 
 Success writes `restore-verification.json` beside the backup with
@@ -657,7 +689,7 @@ Start Odoo against the restored scratch database without `-i`, `-u`, or
 ```sh
 "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" -c "$ODOO_CONF" \
   --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$WORKTREE/odoo-addons" \
-  --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$PGUSER" \
+  --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$RESTORE_USER" \
   -d liwan_drill_restored_scratch --db-filter='^liwan_drill_restored_scratch$' \
   --data-dir="$WORK/restored-data" --http-port=8169 --http-interface=127.0.0.1 \
   --workers=0 --max-cron-threads=0 &
@@ -680,7 +712,7 @@ rm -- "$WORK/backup/filestore/$STORE_FNAME"
 python3 -B -m deploy.backup verify --backup-dir "$WORK/backup" --target-db liwan_drill_restored2_scratch \
   --target-filestore "$WORK/restored-data/filestore/liwan_drill_restored2_scratch" \
   --pg-restore "$PGBIN/pg_restore" --psql "$PGBIN/psql" \
-  --pg-host "$PGHOST" --pg-port "$PGPORT" --pg-user "$PGUSER"; echo exit=$?
+  --pg-host "$PGHOST" --pg-port "$PGPORT" --pg-user "$RESTORE_USER"; echo exit=$?
 ```
 
 After the drill, drop the three scratch databases created above and remove only
@@ -704,7 +736,7 @@ Storage), and restore is performed by support on request.
 | Restore drill | `python3 -B -m deploy.backup drill` (restores the newest artifact into a scratch database) |
 | Alerts | `deploy/alerts.py` (email and Telegram; seventeen events) |
 
-Every credential is an environment variable, never a repository file:
+Keep credentials and private configuration outside the repository. The scheduler environment names the bucket and keyring.
 
 ```sh
 LIWAN_BACKUP_S3_ENDPOINT   # the Object Storage endpoint, for example the Riyadh namespace host
@@ -747,9 +779,8 @@ OnCalendar=
 OnCalendar=*-*-* *:15,45:00 UTC
 ```
 
-For that example, set `TimeoutStartSec=1500` under `[Service]` in the service drop-in and
-`LIWAN_TENANT_BACKUP_START_DEADLINE_SECONDS=1200` in `/etc/liwan/tenant-backup.env`. Reload systemd and restart the
-timer after changing its drop-ins. Inspect the effective service, next two trigger times and elapsed time through upload.
+Reload systemd and restart the timer after changing its drop-in. Keep the size-based service limits.
+A tick during an active service does not start a parallel run. Inspect the effective service, next two trigger times and elapsed time through upload.
 To return to the hourly default, remove just these overrides and reload. Budget the additional uploads and storage first.
 The 7-day periodic and 30-day daily windows remain unchanged. A single complete inventory feeds each prune. With the
 separate prune identity, only the expired, recognized members are eligible. The newest complete copy of each kind is
@@ -759,16 +790,18 @@ object or failed transfer prevents deletion. The independent age probe does not 
 Retired-tenant purge remains a separate authorized operation.
 
 The run captures the tenant with the oldest newest-artifact first (a tenant with none, or whose age cannot be read, first of all), so a tenant a
-run missed or a release held leads the next one; a tenant whose last run failed goes after the others, so a slow failure cannot starve them. It
-stops starting captures (and age reads) 2400 s into the run (`NEW_CAPTURE_DEADLINE_SECONDS`, 900 s under the unit's `TimeoutStartSec=3300`,
-which `schedule.UNIT_TIMEOUT_SECONDS` mirrors and a test pins). For every tenant it did not reach it raises `backup_stale` when the tenant's
-newest artifact is past the RPO, and `backup_failed` otherwise (a tenant with no backup or an unreadable age included), and exits 1. If a
-capture runs past the unit timeout, systemd's SIGTERM makes the run raise the same alerts for the tenant in flight and the rest
-(`TimeoutStopSec=300` leaves it the time). Once that signal came no capture starts, even if a failing upload turned it into an ordinary error. An outstanding daily that the ceiling prevents from starting remains due that UTC day. Each run writes the tenant's duration, `database_bytes` (the encrypted database written by that
+release held leads the next run; a tenant whose last run failed, did not finish or took longer than an hour goes after the others, so it cannot starve them.
+The unit has no total time (`TimeoutStartSec=infinity`): each capture has the ceiling its size allows (`stage_ceiling`, see "Size, disk and time"), a stage that stands still is ended after
+20 minutes under its own name, and the timer starts no second run while one is active. Once a run has lasted an hour, every tenant still
+waiting in it is reported once, within a minute and while another tenant is still captured (`backup_stale` when its newest artifact is past the RPO, `backup_failed` otherwise) and is still captured.
+A tenant's record says `started` before its first capture, so a run that was killed leaves it behind the others next time. On `systemctl stop` the
+run records the tenant in flight as failed, raises `backup_failed` for it and for each tenant not reached, and exits 1 (`TimeoutStopSec=300` leaves it the
+time). Once that signal came no capture starts, even if a failing upload turned it into an ordinary error. The UTC daily obligation remains due for that date if execution is interrupted before capture. A refusal with a name is in the alert (`hourly capture failed: object_storage_unsupported`).
+Each run writes the tenant's duration, `database_bytes` (the encrypted database written by that
 run) and `object_bytes` (the total size of all the tenant's objects at the last capture, not what the run copied) to
 `<work-root>/tenant-runs/<tenant>.json` (the latest run only; records of tenants no longer in the registry are removed);
 `python3 -B -m deploy.backup status --record <drill record> --work-root <work root>` lists them under `tenant_runs`, so a growing capture time
-shows before the ceiling is hit.
+shows before it fills the hour between two runs.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.
@@ -892,7 +925,11 @@ restore time against the 4-hour RTO, and writes an atomic record. Both budgets m
 pass for a verified result. `status --record` also requires a record that finished
 in the last hour; it reports the backup's current age separately. Use a fresh private
 scratch directory and an explicit PostgreSQL role with permission to create the
-scratch database. The scratch database and restored files remain for inspection on success. With the optional
+scratch database. The role must be a plain login role with `CREATEDB`
+(`CREATE ROLE liwan_drill LOGIN CREATEDB PASSWORD '...'`): a tenant dump runs the tenant's
+own functions as whoever restores it, so a superuser, or a role that can become one, is
+refused before anything is created. Schema `liwan_ai` is left out and listed under
+`not_covered`. The scratch database and restored files remain for inspection. With the optional
 report directory configured, offsite drills using the real clock publish a minimal result for their exact source.
 Per-source locks serialize exercises that share this evidence. Measurement begins before listing the store.
 A failed exercise invalidates previous success and raises `restore_drill_failed` via the configured alert channels.
@@ -924,7 +961,7 @@ Run it as root, with `LIWAN_TENANT_REGISTRY_PATH`, `LIWAN_BACKUP_KEYRING_DIR`, `
 control plane; `--captured-at` picks an older retention artifact and a `candidate` copy is refused. Only the `db`
 service of the stack should be running: the command starts nothing, and how the stack is started before and after it
 belongs to the host rebuild runbook. The state directory holds the decrypted artifact while the command runs, so it needs
-about four times the size of the archive free.
+about twice the size of the archive free, the Docker disk needs the size of the workspace, and one disk that is both needs the sum ([Size, disk and time](#size-disk-and-time)).
 
 It refuses, with exit 2 and nothing created, written or removed, unless every one of these holds, checked in this order:
 
@@ -955,7 +992,7 @@ schema, unpacks the files into the filestore with the same member checks as the 
 every module of the current release installed and none stuck, every referenced attachment present with its size and SHA-1,
 no digest mismatch. Once the artifact is fetched, which can take a long time, it repeats checks 4 and 5 (no `odoo`, `proxy`
 or `-effect-` container that can run, and no database or filestore of that name) immediately before the database is
-created, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
+created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
 the `odoo` and `proxy` containers once more before the classification file is written. A refusal at either point removes
 what the run created and ends with exit 3. Only then is the
 classification file written, last. For external attachments, configure the [trusted binding](#registry-bound-external-attachments) first.

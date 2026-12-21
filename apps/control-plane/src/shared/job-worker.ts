@@ -10,6 +10,7 @@ import { observeTenantNext } from '../commercial/ai-ledger.js'
 import { findBlockingJob, lockTenantJobs, requireJobAuthority } from './job-store.js'
 import { bindJob, businessKey, payloadDigest, reconcileSharedJob, verifiedReceipt } from './provisioning.js'
 import { commercialRestoreGate, finalizeVerifiedRestore, revalidateCommercialRestorePublication } from './shared-backup.js'
+import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import { runSubscriptionReconfigure, type SubscriptionAdapter } from './subscription-reconfigure.js'
 import { actorLabel } from '../admin-auth/grants.js'
 
@@ -17,7 +18,8 @@ import { actorLabel } from '../admin-auth/grants.js'
  * A caller-provided callback or a preflight lease check alone is NOT sufficient.
  * No production adapter is configured by default. */
 export interface SharedFencedAdapter extends SubscriptionAdapter {
-  observe(job: SharedJob): Promise<unknown>
+  /** An observation that cannot be made is `unknown`; `onFailure` receives why. */
+  observe(job: SharedJob, onFailure?: (error: unknown) => void): Promise<unknown>
   applyFenced(input: { job: SharedJob; attemptId: string; fence: number; assertOwned: () => Promise<void> }): Promise<void>
 }
 async function requireWorkerAuthority(client: PoolClient, row: Record<string, any>) {
@@ -39,6 +41,7 @@ async function requireWorkerAuthority(client: PoolClient, row: Record<string, an
 async function quarantineEnrollment(client: PoolClient, id: string) {
   await client.query("UPDATE shared_jobs SET state='needs_intervention',lease_until=NULL WHERE id=$1", [id])
   await client.query("INSERT INTO audit_events(id,actor,action,subject,reason) VALUES(gen_random_uuid(),'shared-worker','shared_job.enrollment_authority_invalid',$1,'enrollment_authority_invalid')", [id])
+  logQuarantine(id, 'enrollment_authority_invalid')
 }
 function nextSequence(sequence: number): number {
   if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence >= Number.MAX_SAFE_INTEGER) throw new Error('shared_sequence_invalid')
@@ -64,6 +67,7 @@ export async function expireSharedLeases(pool: Pool): Promise<number> {
   const result = await pool.query(EXPIRE_SHARED_LEASES_SQL)
   for (const row of result.rows) if (row.state === 'failed') await observeTenantNext(pool, row.control_tenant_id)
   for (const row of result.rows) if (row.state === 'failed') console.error('[control-plane] AI balance push %s for tenant %s failed: lease expired; the sweep re-sends', row.id, row.control_tenant_id)
+    else logQuarantine(row.id, 'lease_expired')
   return result.rows.length
 }
 export async function recoverSharedJob(pool: Pool, id: string, actor: { issuer: string; actorUid: number }, reason: string, adapter?: SharedFencedAdapter, onVerified?: (client: PoolClient) => Promise<void>) {
@@ -113,6 +117,7 @@ export async function recoverSharedJob(pool: Pool, id: string, actor: { issuer: 
   })
 }
 const MAX_WRITER_RETRIES = 20
+const LEASE_RENEWAL_MS = 15_000
 export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFencedAdapter) {
   if (!adapter) throw new Error('shared_adapter_unavailable')
   z.uuid().parse(id)
@@ -128,20 +133,25 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       await pool.query(`UPDATE shared_jobs SET lease_until=clock_timestamp()+interval '30 seconds' WHERE ${queued}`,identity)
       return {state:'waiting_commercial_reconcile'}
     }
-    const quarantine = async () => {
-      const updated = await pool.query(`UPDATE shared_jobs SET state='needs_intervention',
-        journal=jsonb_set(journal,'{stage}','"needs_intervention"'),lease_until=NULL WHERE ${queued}`,identity)
-      return updated.rowCount ? {state:'needs_intervention',reason:'commercial_reconcile_failed'} : {state:'contended'}
+    const quarantine = async (code: string) => {
+      const quarantined = await transaction(pool, async client => {
+        const updated = await client.query(`UPDATE shared_jobs SET state='needs_intervention',
+          journal=jsonb_set(journal,'{stage}','"needs_intervention"'),lease_until=NULL WHERE ${queued}`,identity)
+        if (updated.rowCount) await auditQuarantine(client,id,job.operation,code)
+        return Boolean(updated.rowCount)
+      })
+      if (quarantined) logQuarantine(id,code)
+      return quarantined ? {state:'needs_intervention',reason:'commercial_reconcile_failed'} : {state:'contended'}
     }
     try {
       const target = await pool.query(`SELECT a.target_database,s.id AS subscription_id,s.revision::text AS subscription_revision
         FROM shared_restore_approvals a LEFT JOIN subscriptions s ON s.tenant_id=a.control_tenant_id
         WHERE a.id=$1 AND a.control_tenant_id=$2 AND a.consumed_at IS NOT NULL`,[job.approvalId,row.control_tenant_id])
       const authority = target.rows[0]
-      if (!authority) return quarantine()
+      if (!authority) return quarantine('shared_restore_approval_unavailable')
       const database = authority.target_database
       const gate = await commercialRestoreGate(pool,{tenant_id:row.control_tenant_id,restore_id:job.approvalId,target:{database,filestore:database,host:job.binding.tenantId+'.restore'},runner:adapter.observeRestoreSubscription})
-      if (gate.reason==='commercial_reconcile_failed' || gate.reason==='tenant_binding_mismatch') return quarantine()
+      if (gate.reason==='commercial_reconcile_failed' || gate.reason==='tenant_binding_mismatch') return quarantine(gate.reason)
       if (!gate.ready) return gate.job_id ? {state:'waiting_commercial_reconcile'} : defer()
       // Revalidate the durable receipt, operator, source binding and lifecycle after readback.
       const completed = await transaction(pool, async client => {
@@ -161,7 +171,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       const code = error instanceof Error ? error.message : ''
       if (code==='shared_job_not_claimable') return {state:'contended'}
       if (['commercial_authority_changed','shared_worker_stopping','observe_aborted'].includes(code)) return defer()
-      return quarantine()
+      return quarantine(quarantineCode(error))
     }
   }
   if(kind.rows[0]?.journal?.stage==='waiting_commercial_reconcile'){
@@ -203,20 +213,38 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
   const assertOwned = () => owned(async client => {
     await client.query("UPDATE shared_jobs SET lease_until=clock_timestamp()+interval '120 seconds' WHERE id=$1 AND attempt_id=$2 AND fence=$3 AND state='running' AND lease_until>clock_timestamp()", [id,claim.attemptId,claim.fence])
   })
-  const append = async (stage: 'prepared'|'started'|'verified'|'needs_intervention', observation: unknown) => owned(async (client,row) => {
-    const journal = { schemaVersion:1,job:claim.job,attemptId:claim.attemptId,sequence:nextSequence(row.journal?.sequence ?? 0),stage }
-    await client.query('INSERT INTO shared_job_events(job_id,attempt_id,fence,sequence,stage,evidence) VALUES($1,$2,$3,$4,$5,$6)', [id,claim.attemptId,claim.fence,journal.sequence,stage,{observation}])
-    const updated = await client.query("UPDATE shared_jobs SET journal=$1 WHERE id=$2 AND attempt_id=$3 AND fence=$4 AND state='running' AND lease_until>clock_timestamp() RETURNING id", [journal,id,claim.attemptId,claim.fence])
-    if (!updated.rowCount) throw new Error('shared_lease_lost')
-    if (stage === 'needs_intervention') await client.query("UPDATE shared_jobs SET state='needs_intervention',lease_until=NULL WHERE id=$1", [id])
-    return journal
-  })
+  // `code` names what stopped the job and belongs to the needs_intervention stage only: it is audited with the transition.
+  const append = async (stage: 'prepared'|'started'|'needs_intervention', observation: unknown, code?: string) => {
+    const appended = await owned(async (client,row) => {
+      const journal = { schemaVersion:1,job:claim.job,attemptId:claim.attemptId,sequence:nextSequence(row.journal?.sequence ?? 0),stage }
+      await client.query('INSERT INTO shared_job_events(job_id,attempt_id,fence,sequence,stage,evidence) VALUES($1,$2,$3,$4,$5,$6)', [id,claim.attemptId,claim.fence,journal.sequence,stage,{observation}])
+      const updated = await client.query("UPDATE shared_jobs SET journal=$1 WHERE id=$2 AND attempt_id=$3 AND fence=$4 AND state='running' AND lease_until>clock_timestamp() RETURNING id", [journal,id,claim.attemptId,claim.fence])
+      if (!updated.rowCount) throw new Error('shared_lease_lost')
+      if (code) {
+        await client.query("UPDATE shared_jobs SET state='needs_intervention',lease_until=NULL WHERE id=$1", [id])
+        await auditQuarantine(client,id,claim.job.operation,code)
+      }
+      return journal
+    })
+    if (code) logQuarantine(id,code)
+    return appended
+  }
+  // Why the last observation could not be made; an observation that was made clears it.
+  let observeFailure: unknown
+  // Reading back a large workspace outlasts the lease, so it is renewed all the while. A renewal that fails is not handled
+  // here: the owned step after every observation finds the lease lost and reports it.
+  const observe = async () => {
+    observeFailure = undefined
+    const renewal = setInterval(() => { assertOwned().catch(() => undefined) }, LEASE_RENEWAL_MS)
+    try { return await adapter.observe(claim.job,error => { observeFailure = error }) }
+    finally { clearInterval(renewal) }
+  }
   let journal = claim.row.journal ?? null
   // Set only when adapter.applyFenced itself refused before the runtime gate: no effect ran.
   let fencedRefusal = null as { observation: unknown } | null
   try {
     await assertOwned()
-    let observation = await adapter.observe(claim.job)
+    let observation = await observe()
     const target = await transaction(pool, client => resolveProvisionTarget(client,claim.row.control_tenant_id,claim.job))
     let decision = reconcileSharedJob(claim.job,target,journal,observation)
     if (decision.action === 'persist_intent') {
@@ -232,18 +260,18 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
         throw applyError
       }
       await assertOwned()
-      observation = await adapter.observe(claim.job)
+      observation = await observe()
       const freshTarget = await transaction(pool, client => resolveProvisionTarget(client,claim.row.control_tenant_id,claim.job))
       decision = reconcileSharedJob(claim.job,freshTarget,journal,observation)
     }
     if (decision.action !== 'record_verified' && decision.action !== 'replay_verified') {
-      await append('needs_intervention',observation)
+      await append('needs_intervention',observation,quarantineCode(observeFailure ?? `observed_${(observation as { state: string }).state}`))
       return { state:'needs_intervention' }
     }
     // External readback must not hold control-plane locks. Revalidate current
     // ownership, authority and binding in the short final transaction below.
     await assertOwned()
-    observation = await adapter.observe(claim.job)
+    observation = await observe()
     const actor = { issuer: claim.row.issuer, actorUid: Number(claim.row.actor_uid) }
     if (subscriptionCapable && claim.job.operation === 'restore') {
       const restore = claim.job
@@ -286,8 +314,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
       try {
         const retries = Number((await transaction(pool, client => client.query("SELECT count(*) AS n FROM shared_job_events WHERE job_id=$1 AND evidence->>'retry'='runtime_writer_present'", [id]))).rows[0]?.n ?? 0)
         if (retries >= MAX_WRITER_RETRIES) {
-          await append('needs_intervention',fencedRefusal.observation)
-          console.error('[shared-worker] job %s quarantined after %d runtime_writer_present retries', id, retries)
+          await append('needs_intervention',fencedRefusal.observation,'runtime_writer_contended')
           return { state:'needs_intervention', reason:'runtime_writer_contended' }
         }
         await owned(async (client,row) => {
@@ -302,7 +329,7 @@ export async function runSharedJob(pool: Pool, id: string, adapter?: SharedFence
     }
     // Never repeat an effect on error. Losing the lease prevents all writes;
     // the expiry/reconciliation operator must quarantine that persisted intent.
-    try { await append('needs_intervention',{state:'unknown'}) } catch { /* retain original error and persisted intent */ }
+    try { await append('needs_intervention',{state:'unknown'},quarantineCode(observeFailure ?? error)) } catch { /* retain original error and persisted intent */ }
     throw error
   }
 }

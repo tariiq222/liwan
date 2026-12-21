@@ -71,9 +71,9 @@ sys.path.insert(0, str(ROOT))
 from deploy.backup import cli, lock as backup_lock  # noqa: E402 - path set just above
 from deploy.backup.control_drill_report import control_exercise  # noqa: E402
 from deploy.backup.dump import valid_database_oid  # noqa: E402
-from deploy.backup.errors import BackupError  # noqa: E402
+from deploy.backup.errors import BackupError, ObjectStorageUnsupportedError  # noqa: E402
 from deploy import s3_client  # noqa: E402
-from deploy.backup.manifest import CONTROL_PLANE_SOURCE  # noqa: E402
+from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
 from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
 from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
 from deploy.release import databases, image_prune, pools, proof, rebuild_recovery  # noqa: E402
@@ -971,33 +971,38 @@ class Releaser:
         env = {**self.child_env, 'PYTHONPATH': str(ROOT)}
         try:
             for tenant in run['tenants']:
-                self.run_held_capture(tenant['database'], pipeline + common + [
+                self.run_held_capture(tenant['tenantId'], tenant['database'], pipeline + common + [
                     '--tenant', tenant['tenantId'], '--data-dir', self.config['LIWAN_RELEASE_ODOO_DATA_DIR'],
                     '--pg-host', self.config['LIWAN_RELEASE_PG_HOST'], '--pg-port', self.db_port(TENANT_DB_PORT),
                     '--pg-user', POSTGRES_ADMIN_ROLE],
                     {**env, cli.REGISTRY_ENVIRONMENT_VARIABLE: str(self.registry_file())})
-            payload = strict_json(self.run_held_capture(CONTROL_DB, pipeline + common + [
+            pin = self.run_held_capture(CONTROL_PLANE_SOURCE, CONTROL_DB, pipeline + common + [
                 '--control-plane', '--db-name', CONTROL_DB, '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
-                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER], env))
-            if not isinstance(payload, dict) or payload.get('status') != 'captured':
-                raise BackupError('control capture did not return a receipt')
-            pin = PinnedArtifact.from_payload(payload.get('artifact_ref'))
-            pin.require_binding(CONTROL_PLANE_SOURCE, CONTROL_DB)
-            if pin.kind != 'hourly':
-                raise BackupError('control capture returned the wrong kind')
+                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER], env)
             run['controlBackup'] = pin.payload()
             self.save_run(run)
-        except (CommandFailed, BackupError):
+        except CommandFailed as failed:
+            # A workspace on object storage is no fault of the host: no second run of this release will capture it either.
+            raise ReleaseError(ObjectStorageUnsupportedError.CODE if failed.returncode == cli.EXIT_OBJECT_STORAGE else 'backup_failed') from None
+        except BackupError:
             raise ReleaseError('backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run, pin)
 
-    def run_held_capture(self, database: str, argv: list[str], env: dict) -> str:
+    def run_held_capture(self, source: str, database: str, argv: list[str], env: dict) -> PinnedArtifact:
         """One of this run's own captures: the child inherits this process's hold on ``database``, so it skips the shared step
         the timer's captures must take, and still takes the exclusive capture lock. See ``backup_lock.holds_exclusively``."""
         descriptor = self.hold.descriptor(database)
-        return self.run_command(argv, env={**env, backup_lock.RELEASE_HOLD_FD_ENV: str(descriptor)},
-                                pass_fds=(descriptor,))[1]
+        _code, output = self.run_command(argv, env={**env, backup_lock.RELEASE_HOLD_FD_ENV: str(descriptor)},
+                                         pass_fds=(descriptor,))
+        payload = strict_json(output)
+        if not isinstance(payload, dict) or payload.get('status') != 'captured':
+            raise BackupError('release capture did not return a receipt')
+        pin = PinnedArtifact.from_payload(payload.get('artifact_ref'))
+        pin.require_binding(source, database)
+        if pin.kind != KIND_HOURLY:
+            raise BackupError('release capture returned the wrong kind')
+        return pin
 
     def control_private_dir(self) -> Path:
         """The directory of the control plane's private files (``init-host.sh``), or a refusal: the role passwords are read from it."""

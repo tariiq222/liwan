@@ -151,18 +151,16 @@ test('remembered device cookies are scoped on both shared HTTP hops', async t =>
   }
 })
 
-test('invitation accept may write a remembered device and sealed session cookie on the external POST hop only', async t => {
+test('invitation accept never writes or reads a remembered device cookie, on any hop or method', async t => {
   const root = mkdtempSync(join(tmpdir(), 'liwan-guard-accept-device-'))
   const path = join(root, 'registry.json')
   writeFileSync(path, JSON.stringify(registry))
-  const device = 'liwan_device=founder-device-token-0123456789'
-  const validSession = 'session_id=' + codec.seal('founder-sid', targets[0])
+  const device = 'liwan_device=invited-device-token-0123456789'
   const calls = []
-  let replyCookies = [validSession + '; Path=/; HttpOnly; Secure; SameSite=Lax', device + '; Path=/; HttpOnly; Secure; SameSite=Lax']
   const backend = http.createServer((req, res) => {
     calls.push({ url: req.url, cookie: req.headers.cookie })
-    res.setHeader('set-cookie', replyCookies)
-    res.end(JSON.stringify({ login: 'founder@company.sa', signed_in: true }))
+    res.setHeader('set-cookie', [device + '; Path=/; HttpOnly; Secure; SameSite=Lax'])
+    res.end(JSON.stringify({ signed_in: false }))
   })
   const upstream = await listen(backend)
   const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream })
@@ -175,28 +173,16 @@ test('invitation accept may write a remembered device and sealed session cookie 
     'x-liwan-client-ip': '203.0.113.7',
     cookie: '__Host-' + device + '; other=value',
   }
-  const accepted = await call(url, '/api/invitations/accept', external, '{}')
-  assert.equal(accepted.status, 200)
-  assert.ok(!(calls.at(-1).cookie ?? '').includes('liwan_device='))
-  assert.ok(accepted.headers['set-cookie'].includes('__Host-' + validSession + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600'))
-  assert.ok(accepted.headers['set-cookie'].includes('__Host-' + device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
-
-  // A forged (unsealed) session_id is still dropped on /api/invitations/accept.
-  replyCookies = ['session_id=forged-raw-sid; Path=/; HttpOnly', device + '; Path=/; HttpOnly']
-  const forgedSession = await call(url, '/api/invitations/accept', external, '{}')
-  assert.equal(forgedSession.status, 200)
-  assert.ok(!(forgedSession.headers['set-cookie'] ?? []).some(cookie => cookie.includes('session_id=')))
-  assert.ok(forgedSession.headers['set-cookie'].includes('__Host-' + device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
-
-  // Trailing slash, GET, or internal hop never grants writeDevice on /api/invitations/accept.
-  replyCookies = [device + '; Path=/; HttpOnly']
+  const internal = { host: targets[0].host, 'content-type': 'application/json', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
   for (const [targetPath, headers, method, body] of [
+    ['/api/invitations/accept', external, 'POST', '{}'],
     ['/api/invitations/accept/', external, 'POST', '{}'],
     ['/api/invitations/accept', { host: targets[0].host }, 'GET', undefined],
-    ['/api/invitations/accept', { host: targets[0].host, 'content-type': 'application/json', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }, 'POST', '{}'],
+    ['/api/invitations/accept', internal, 'POST', '{}'],
   ]) {
     const res = await call(url, targetPath, headers, body, method)
-    assert.ok(!(res.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')))
+    assert.ok(!(res.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')), `${method} ${targetPath}`)
+    assert.ok(!(calls.at(-1).cookie ?? '').includes('liwan_device='), `${method} ${targetPath}`)
   }
 })
 
@@ -644,7 +630,7 @@ test('the LiwanOS public host serves only the payment-done page, the payment rel
   assert.equal(prospectPlan(prospect('/payment-done', {}, 'GET', 'APP.liwan.test'), 'app.liwan.test', token).prospect, true)
 })
 test('the public host drops client forwarding headers and refuses the other forged routing headers', () => {
-  const routes = [['/payment-done', {}, 'GET'], ['/api/commercial/signup/start', { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'], ['/api/invitations/find-workspace', { 'x-liwan-client-ip': '192.0.2.9' }, 'POST']]
+  const routes = [['/payment-done', {}, 'GET'], ['/api/commercial/public/human-check', {}, 'POST'], ['/api/invitations/find-workspace', { 'x-liwan-client-ip': '192.0.2.9' }, 'POST']]
   for (const [url, edge, method] of routes) {
     assert.equal(prospectPlan(prospect(url, edge, method), 'app.liwan.test', token).path, url)
     for (const forwarding of [{ 'x-forwarded-for': '192.0.2.99' }, { 'x-forwarded-host': 'evil' }, { 'x-forwarded-proto': 'https' }, { forwarded: 'for=192.0.2.99' }]) {
@@ -658,9 +644,11 @@ test('the public host drops client forwarding headers and refuses the other forg
   }
   // Each edge address header belongs to its own routes: on any other it is forged.
   assert.throws(() => prospectPlan(prospect('/payment-done', { 'x-liwan-client-ip': '192.0.2.9' }), 'app.liwan.test', token), /forbidden_header/)
-  assert.throws(() => prospectPlan(prospect('/api/commercial/public/pricing', { 'x-liwan-client-ip': '192.0.2.9' }), 'app.liwan.test', token), /forbidden_header/)
-  assert.throws(() => prospectPlan(prospect('/api/invitations/find-workspace', { 'x-liwan-client-ip': '192.0.2.9', 'x-liwan-signup-client': '192.0.2.77' }, 'POST'), 'app.liwan.test', token), /forbidden_header/)
-  assert.throws(() => prospectPlan(prospect('/api/commercial/signup/start', { 'x-liwan-signup-client': '192.0.2.9', 'x-liwan-client-ip': '192.0.2.9' }, 'POST'), 'app.liwan.test', token), /forbidden_header/)
+  assert.throws(() => prospectPlan(prospect('/api/commercial/public/human-check', { 'x-liwan-client-ip': '192.0.2.9' }, 'POST'), 'app.liwan.test', token), /forbidden_header/)
+  // The retired sign-up client header is a forgery everywhere, on the routes that took it before and on the ones that never did.
+  for (const [url, method, edge] of [['/api/invitations/find-workspace', 'POST', { 'x-liwan-client-ip': '192.0.2.9' }], ['/api/commercial/public/human-check', 'POST', {}], ['/payment-done', 'GET', {}]]) {
+    assert.throws(() => prospectPlan(prospect(url, { ...edge, 'x-liwan-signup-client': '192.0.2.77' }, method), 'app.liwan.test', token), /forbidden_header/, url)
+  }
 })
 test('the public host refuses everything else, and other hosts never take the prospect route', () => {
   for (const [url, method] of [['/api/v1/me', 'GET'], ['/logout', 'GET'], ['/api/commercial/v1/subscription', 'GET'], ['/payment-done', 'POST'], ['/api/commercial/payment-callback', 'PUT'], ['/_nuxt/', 'GET'], ['/_nuxt/../api/v1/me', 'GET'], ['/email/other.png', 'GET'], ['/email/mark.png', 'POST'], ['/payment-done/../logout', 'GET'], ['/payment-done?db=x', 'GET'], ['//evil.test/payment-done', 'GET'], ['/websocket', 'GET']]) {
@@ -851,13 +839,9 @@ test('a guard with a restore registry needs a restore Odoo upstream over private
   assert.doesNotThrow(() => createGuard({ registryPath: paths.registryPath, proxyToken: token, keys, activeKid: 'test', ...upstreams }))
 })
 
-test('the common host serves the marketing site pricing read and contact form, the form with the address the edge supplied', () => {
+test('the common host serves the marketing site contact form with the address the edge supplied, and no public price read', () => {
   const pricing = '/api/commercial/public/pricing'
   const contact = '/api/commercial/public/contact'
-  const read = prospectPlan(prospect(pricing, { origin: 'https://site.example', cookie: 'session_id=forged' }, 'GET'), 'app.liwan.test', token)
-  assert.equal(read.path, pricing)
-  assert.equal(read.headers.cookie, undefined)
-  assert.equal(read.headers.origin, 'https://site.example')
   const form = prospectPlan(prospect(contact, { 'x-liwan-client-ip': '192.0.2.9', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
   assert.equal(form.headers['x-liwan-client-ip'], '192.0.2.9')
   assert.equal(form.headers.cookie, undefined)
@@ -868,7 +852,7 @@ test('the common host serves the marketing site pricing read and contact form, t
     assert.equal(preflight.headers['x-liwan-client-ip'], undefined)
   }
   for (const [target, headers, method] of [[contact, {}, 'POST'], [contact, { 'x-liwan-client-ip': 'nope' }, 'POST'], [`${contact}?a=1`, { 'x-liwan-client-ip': '192.0.2.9' }, 'POST'],
-    [contact, { 'x-liwan-client-ip': '192.0.2.9' }, 'GET'], [pricing, {}, 'POST'], [`${pricing}/x`, {}, 'GET'], ['/api/commercial/public/other', {}, 'GET']]) {
+    [contact, { 'x-liwan-client-ip': '192.0.2.9' }, 'GET'], [pricing, {}, 'GET'], [pricing, {}, 'POST'], [`${pricing}/x`, {}, 'GET'], ['/api/commercial/public/other', {}, 'GET']]) {
     assert.throws(() => prospectPlan(prospect(target, headers, method), 'app.liwan.test', token))
   }
 })
@@ -887,6 +871,36 @@ test('the common host serves the find-workspace page, its /login redirect source
   }
 })
 
+test('the common host serves the widget settings of the find-workspace page by POST, with no address, no cookie, no query and a bounded body', () => {
+  const path = '/api/commercial/public/human-check'
+  const plan = prospectPlan(prospect(path, { origin: 'https://app.liwan.test', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
+  assert.equal(plan.path, path)
+  assert.equal(plan.headers.cookie, undefined)
+  assert.equal(plan.headers['x-liwan-client-ip'], undefined)
+  assert.equal(plan.headers['x-liwan-proxy-token'], token)
+  for (const [target, method] of [[path, 'GET'], [path, 'OPTIONS'], [path, 'PUT'], [`${path}?a=1`, 'POST'], [`${path}/x`, 'POST'], ['/api/commercial/public/human-check.json', 'POST']]) {
+    assert.throws(() => prospectPlan(prospect(target, {}, method), 'app.liwan.test', token), undefined, `${method} ${target}`)
+  }
+})
+
+test('the widget settings are served on the common host only: any other host never takes the prospect route, and an unknown host is refused', async t => {
+  const path = '/api/commercial/public/human-check'
+  assert.equal(prospectPlan(prospect(path, {}, 'POST', 'evil.test'), 'app.liwan.test', token), null)
+  assert.equal(prospectPlan(prospect(path, {}, 'POST', targets[0].host), 'app.liwan.test', token), null)
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-human-check-'))
+  const registryFile = join(root, 'registry.json')
+  writeFileSync(registryFile, JSON.stringify(registry))
+  const calls = []
+  const backend = http.createServer((req, res) => { calls.push(req.url); res.end('ok') })
+  const upstream = await listen(backend)
+  const guard = createGuard({ registryPath: registryFile, proxyToken: token, keys, activeKid: 'test', odooUrl: upstream, webUrl: upstream, prospectHost: 'app.liwan.test' })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+  const res = await call(url, path, { host: 'evil.test', 'content-type': 'application/json' }, '{}')
+  assert.notEqual(res.status, 200)
+  assert.deepEqual(calls, [])
+})
+
 test('with release routing on, a restore host is refused instead of leased', async t => {
   const restore = restoreTarget()
   const paths = restoreStack({ restore: restoreRegistry(restore) })
@@ -902,46 +916,21 @@ test('with release routing on, a restore host is refused instead of leased', asy
   assert.deepEqual(lines.map(line => JSON.parse(line).reason), ['restore_release_routes_unsupported'])
 })
 
-test('public signup allows only its exact routes and relays the address supplied by the private edge', () => {
-  for (const asset of ['/register', '/fonts/IBMPlexSansArabic-Regular.woff2', '/favicon.svg', '/_i18n/0123456789ab/en/messages.json']) {
+test('the common host has no sign-up page or route, and serves its assets and no cookie to any prospect route', () => {
+  for (const asset of ['/fonts/IBMPlexSansArabic-Regular.woff2', '/favicon.svg', '/_i18n/0123456789ab/en/messages.json']) {
     assert.equal(prospectPlan(prospect(asset), 'app.liwan.test', token).path, asset)
   }
   assert.throws(() => prospectPlan(prospect('/fonts/LICENSE.txt'), 'app.liwan.test', token))
-  assert.equal(prospectPlan(prospect('/api/commercial/signup/terms', { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'), 'app.liwan.test', token).headers['x-liwan-signup-client'], '192.0.2.9')
-  for (const action of ['check-email', 'setup-draft']) {
-    const allowed = prospectPlan(prospect(`/api/commercial/signup/${action}`, { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'), 'app.liwan.test', token)
-    assert.equal(allowed.headers['x-liwan-signup-client'], '192.0.2.9')
-    assert.throws(() => prospectPlan(prospect(`/api/commercial/signup/${action}`, { 'x-liwan-signup-client': '192.0.2.9' }, 'GET'), 'app.liwan.test', token))
-    assert.throws(() => prospectPlan(prospect(`/api/commercial/signup/${action}?x=1`, { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'), 'app.liwan.test', token))
+  const retired = [['/register', 'GET'], ['/register/', 'HEAD'], ['/api/commercial/signup-reset', 'POST'], ['/api/commercial/public/pricing', 'GET'],
+    ...['terms', 'offer', 'check-slug', 'check-email', 'start', 'resend', 'verify', 'complete', 'status', 'setup-draft'].map(action => [`/api/commercial/signup/${action}`, 'POST'])]
+  for (const [target, method] of retired) {
+    assert.throws(() => prospectPlan(prospect(target, { 'x-liwan-signup-client': '192.0.2.9' }, method), 'app.liwan.test', token), /forbidden_route/, `${method} ${target}`)
+    assert.throws(() => prospectPlan(prospect(target, {}, method), 'app.liwan.test', token), /forbidden_route/, `${method} ${target}`)
   }
-  const path = '/api/commercial/signup/start'
-  const plan = prospectPlan(prospect(path, {
-    'x-liwan-signup-client': '192.0.2.9', cookie: 'session_id=forged',
-  }, 'POST'), 'app.liwan.test', token)
-  assert.equal(plan.headers['x-liwan-signup-client'], '192.0.2.9')
-  assert.equal(plan.headers.cookie, undefined)
-  for (const [target, method] of [[path, 'GET'], [`${path}?id=1`, 'POST'], ['/api/commercial/signup/unknown', 'POST']]) {
-    assert.throws(() => prospectPlan(prospect(target, {}, method), 'app.liwan.test', token))
+  const cookie = '__Host-liwan_signup=00000000-0000-4000-8000-0000000000aa.' + 's'.repeat(43)
+  for (const [target, method, edge] of [['/api/commercial/public/human-check', 'POST', {}], ['/api/invitations/find-workspace', 'POST', { 'x-liwan-client-ip': '192.0.2.9' }], ['/payment-done', 'GET', {}]]) {
+    assert.equal(prospectPlan(prospect(target, { ...edge, cookie: `session_id=forged; ${cookie}` }, method), 'app.liwan.test', token).headers.cookie, undefined, target)
   }
-})
-test('only the signup status and setup-draft calls carry the signup handoff cookie, and no other signup call carries any', () => {
-  const ip = { 'x-liwan-signup-client': '192.0.2.9' }
-  const handoff = '__Host-liwan_signup=00000000-0000-4000-8000-0000000000aa.' + 's'.repeat(43)
-  for (const action of ['status', 'setup-draft']) {
-    const plan = prospectPlan(prospect(`/api/commercial/signup/${action}`, { ...ip, cookie: `session_id=forged; ${handoff}; other=1` }, 'POST'), 'app.liwan.test', token)
-    assert.equal(plan.headers.cookie, handoff)
-    assert.equal(prospectPlan(prospect(`/api/commercial/signup/${action}`, ip, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
-    assert.equal(prospectPlan(prospect(`/api/commercial/signup/${action}`, { ...ip, cookie: `${handoff}; ${handoff}` }, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
-  }
-  for (const action of ['start', 'complete', 'verify', 'check-email']) {
-    assert.equal(prospectPlan(prospect(`/api/commercial/signup/${action}`, { ...ip, cookie: handoff }, 'POST'), 'app.liwan.test', token).headers.cookie, undefined)
-  }
-})
-test('the common host lets the waiting page reset its signup by POST only', () => {
-  const plan = prospectPlan(prospect('/api/commercial/signup-reset', { cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
-  assert.equal(plan.path, '/api/commercial/signup-reset')
-  assert.equal(plan.headers.cookie, undefined)
-  assert.throws(() => prospectPlan(prospect('/api/commercial/signup-reset', {}, 'GET'), 'app.liwan.test', token))
 })
 const recorderKey = 'a1'.repeat(20)
 const trusted = (headers = {}) => ({ 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', ...headers })

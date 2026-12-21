@@ -12,7 +12,7 @@ function isLocalOrIp(host: string): boolean {
 }
 
 /**
- * The workspace domain suffix derived from the common public host (served on `/register` and `/find-workspace`).
+ * The workspace domain suffix derived from the common public host (served on `/find-workspace`).
  * Strips only an explicit `app.` prefix (`app.liwan.example` → `.liwan.example`, `app.staging.liwan.test` → `.staging.liwan.test`,
  * `app.liwan.com.test` → `.liwan.com.test`) so multi-label ccTLD apex domains like `liwan.com.test` keep their full apex
  * (`.liwan.com.test`). Returns `null` when no hosted domain is present (e.g. `localhost` or an IP address).

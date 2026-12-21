@@ -1,9 +1,8 @@
 # Starts liwan-tenant-backup.service at minute 15 of every hour (the daily artifact is captured by the 02:15 UTC run). Persistent=true
 # runs a start missed while the host was off. See the service file for the install steps.
 # Optional 30-minute cadence: use a timer drop-in with [Timer], an empty OnCalendar= to
-# reset the original, then OnCalendar=*-*-* *:15,45:00 UTC. Use a service drop-in with
-# TimeoutStartSec=1500 and set LIWAN_TENANT_BACKUP_START_DEADLINE_SECONDS=1200 in its env file.
-# Measure gaps and run time before choosing a shorter cadence; it does not change the daily time.
+# reset the original, then OnCalendar=*-*-* *:15,45:00 UTC. A tick while the service is
+# active leaves the current run in progress. The daily due time stays at 02:15 UTC.
 [Unit]
 Description=Liwan tenant backups, every hour
 
