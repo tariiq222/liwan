@@ -8,6 +8,7 @@ import hmac
 import json
 import math
 import re
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
@@ -700,6 +701,25 @@ def _account_event(field, value, entry, display_number):
     return _template_event(field, value) if field in TEMPLATE_FIELDS else _health_event(field, value, entry, display_number)
 
 
+def without_twilio_inbound(payload, phone_number_id, display_phone_number, has_twilio_sender):
+    """Copy a delivery with Twilio-owned inbound messages removed, or return None if it may be stored as received."""
+    routed = deepcopy(payload)
+    changed = False
+    for entry in _dicts(routed.get('entry')):
+        for change in _dicts(entry.get('changes')):
+            field = change.get('field')
+            value = _dict(change.get('value'))
+            metadata = _dict(value.get('metadata'))
+            if field in ACCOUNT_FIELDS or metadata.get('phone_number_id') != phone_number_id or not _dicts(value.get('messages')):
+                continue
+            signed_number = metadata.get('display_phone_number') if field == 'messages' else None
+            numbers = {_digits(display_phone_number), _digits(signed_number)} - {''}
+            if numbers and has_twilio_sender(numbers):
+                del value['messages']
+                changed = True
+    return routed if changed else None
+
+
 def parse_events(payload, phone_number_id, business_account_id, display_phone_number=None):
     """The messages, reactions and status updates addressed to `phone_number_id` and the account and form changes of `business_account_id`.
 
@@ -1191,6 +1211,25 @@ def _count(value):
 
 def _amount(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
+
+
+def account_phone_number(credentials):
+    """Canonical phone number of this exact id inside the credential's WhatsApp Business Account."""
+    path = f'{credentials.business_account_id}/phone_numbers'
+    params = {'fields': 'id,display_phone_number', 'limit': 100}
+    for _page in range(20):
+        page = graph_request('GET', path, credentials, params=params)
+        for phone in _dicts(page.get('data')):
+            display = phone.get('display_phone_number')
+            if phone.get('id') == credentials.phone_number_id and isinstance(display, str):
+                return '+' + re.sub(r'[\s()-]', '', display).removeprefix('+')
+        paging = _dict(page.get('paging'))
+        after = _dict(paging.get('cursors')).get('after')
+        if not paging.get('next') or not isinstance(after, str) or not after:
+            return None
+        params['after'] = after
+    message = 'Meta did not finish listing the account’s WhatsApp numbers.'
+    raise errors.ProviderError(message, True)
 
 
 def fetch_phone_health(credentials):

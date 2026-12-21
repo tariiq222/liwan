@@ -142,9 +142,18 @@ class TestCampaignsApi(CampaignCase):
         ):
             with self.subTest(label):
                 self.invalid(self.api('POST', path(campaign), {}))
-        self.channel.state = 'error'
+        self.channel.state = 'draft'
         self.invalid(self.api('POST', path(self.make_campaign()), {}))
         self.channel.state = 'connected'
+
+    def test_launch_is_refused_while_the_channel_is_in_error(self):
+        self.make_contact()
+        campaign = self.make_campaign()
+        self.channel.state = 'error'
+        path = f'{BASE}/campaigns/{campaign.id}/launch'
+        self.invalid(self.api('POST', path, {}))
+        self.channel.state = 'connected'
+        self.assertEqual(self.api('POST', path, {}).json()['state'], 'running')
 
     def test_launch_pause_resume_cancel_over_the_api(self):
         self.make_contact()

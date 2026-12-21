@@ -23,7 +23,7 @@ from .health_constants import (
     SCALING_DEDUPE,
     THROUGHPUT_LEVELS,
 )
-from odoo.addons.liwan_inbox.adapters import errors, whatsapp
+from odoo.addons.liwan_inbox.adapters import errors, twilio_sender, whatsapp
 
 _logger = logging.getLogger(__name__)
 CHECKED_STATES = ('connected', 'error')
@@ -128,12 +128,18 @@ class LiwanInboxChannelHealth(models.Model):
                 replace=True,
             )
 
-    # refresh from Meta
+    # refresh from the delivery provider
 
     def _liwan_fetch_health(self):
-        """Read the number's health from Meta and apply it; a provider error propagates."""
+        """Read and apply the health from the delivery provider."""
         self.ensure_one()
-        self._liwan_apply_health(whatsapp.fetch_phone_health(self._liwan_credentials()))
+        if self._liwan_is_twilio():
+            sender = self._liwan_twilio_sender(self._liwan_twilio_access(), details=True)
+            if sender.get('status') not in twilio_sender.ONLINE_STATES:
+                raise errors.ProviderError(self.env._('The Twilio WhatsApp sender is offline.'), False)
+            self._liwan_apply_health(twilio_sender.sender_health(sender, self.phone_number_id))
+        else:
+            self._liwan_apply_health(whatsapp.fetch_phone_health(self._liwan_credentials()))
 
     def _liwan_refresh_health(self):
         """Connection test and health refresh: the channel becomes connected, or error (with an alert the first time).
@@ -144,16 +150,15 @@ class LiwanInboxChannelHealth(models.Model):
         try:
             with self.env.cr.savepoint():
                 self._liwan_fetch_health()
+                self.write({'state': 'connected', 'last_error': False})
         except errors.ProviderError as error:
             was_failing = self.state in ('error', 'disabled')
             self.write({'state': 'disabled' if self.state == 'disabled' else 'error', 'last_error': str(error)})
             if not was_failing:
                 self._liwan_alert('connection_failed', 'danger', reason=str(error))
-        else:
-            self.write({'state': 'connected', 'last_error': False})
 
     def _liwan_apply_health(self, health):
-        """Store Meta's reading and add an alert for every meaningful change against the previous one."""
+        """Store the provider's reading and add an alert for every meaningful change against the previous one."""
         self.ensure_one()
         before = {name: self[name] for name in ('quality_rating', 'messaging_limit', 'throughput_level', 'name_status')}
         name_status = 'pending_review' if health.new_name_status == 'pending_review' else health.name_status

@@ -11,6 +11,7 @@ from .common import ACCESS_TOKEN, PHONE_ID, LiwanInboxCase
 from .media_samples import PDF, PNG
 from .test_outbox import response
 from .test_replies_api import BUTTONS, CTA, LIST
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import whatsapp
 from odoo.addons.liwan_inbox.controllers import reply_parsing
 
@@ -62,6 +63,28 @@ class TestMessagingOutbox(LiwanInboxCase):
         self.assertEqual(send['json']['image'], {'id': 'media-77', 'caption': 'Look'})
         self.assertEqual(send['json']['context'], {'message_id': 'wamid.CONTEXT'})
         self.assertEqual((message.delivery_state, message.provider_message_id, message.media_id), ('sent', 'wamid.IMG', 'media-77'))
+
+    def test_a_failed_health_check_neither_refuses_a_reply_nor_fails_a_queued_message(self):
+        Message = self.env['liwan.inbox.message']
+        queued = self.queue()
+        self.channel.state = 'error'
+        reply = Message._liwan_queue_free_form(self.conversation, {'kind': 'text', 'body': 'Reply'})
+        mocked = MagicMock(side_effect=[response(200, {'messages': [{'id': 'wamid.Q'}]}), response(200, {'messages': [{'id': 'wamid.R'}]})])
+        self.run_outbox(mocked)
+        self.assertEqual((queued.delivery_state, queued.provider_message_id), ('sent', 'wamid.Q'))
+        self.assertEqual((reply.delivery_state, reply.provider_message_id), ('sent', 'wamid.R'))
+
+    def test_a_provider_failure_of_a_send_on_an_errored_channel_still_follows_the_retry_rules(self):
+        self.channel.state = 'error'
+        message = self.queue()
+        self.run_outbox(MagicMock(return_value=response(429, {'error': {'message': 'down'}})))
+        self.assertEqual((message.delivery_state, message.attempts, message.error), ('queued', 1, 'down'))
+
+    def test_a_draft_or_disabled_channel_still_refuses_a_reply(self):
+        for state in ('draft', 'disabled'):
+            self.channel.state = state
+            with self.subTest(state=state), self.assertRaises(LiwanAccessRule):
+                self.env['liwan.inbox.message']._liwan_queue_free_form(self.conversation, {'kind': 'text', 'body': 'Reply'})
 
     def test_a_file_without_caption_sends_no_caption_and_a_document_its_filename(self):
         self.queue_file(kind='document', name='report.pdf', data=PDF, mimetype='application/pdf')

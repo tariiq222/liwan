@@ -30,6 +30,7 @@ function mountForm(
   props: { rule?: InboxRule } = {},
   saveImpl?: () => Promise<unknown>,
   flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
+  channels: { id: number; name: string; provider?: 'twilio'; has_meta?: boolean }[] = [],
 ) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-rule-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -49,7 +50,7 @@ function mountForm(
         return value ? flowsById[value] ?? null : null
       }),
     }),
-    useInboxAutomationChannels: () => list(), useInboxDepartments: () => list(), useInboxTags: () => list(), useInboxAgents: () => list(),
+    useInboxAutomationChannels: () => list(channels), useInboxDepartments: () => list(), useInboxTags: () => list(), useInboxAgents: () => list(),
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
@@ -75,6 +76,49 @@ describe('InboxRuleForm', () => {
     await state.submit()
     expect(save).toHaveBeenCalledWith({ id: undefined, body: expect.objectContaining({ name: 'أسعار', match_kind: 'contains', keywords: ['سعر'], reply: { body: 'الأسعار في القائمة' }, channel_id: null }) })
     expect(emitted).toEqual([['saved', expect.objectContaining({ id: 9 })]])
+  })
+
+  it.each([undefined, STORED])('saves a global Meta-company rule even when a Twilio branch is visible', async (rule) => {
+    const { state, save } = mountForm({ rule }, undefined, {}, [
+      { id: 3, name: 'Meta company channel' },
+      { id: 5, name: 'Twilio branch channel', provider: 'twilio', has_meta: false },
+    ])
+    const body = 'أ'.repeat(1601)
+    state.draft.name = 'رد الشركة'
+    state.draft.keywords = ['حجز']
+    state.draft.reply.body = body
+
+    await state.submit()
+    expect(save).toHaveBeenCalledWith({
+      id: rule?.id, body: expect.objectContaining({ channel_id: null, reply: { body } }),
+    })
+  })
+
+  it('keeps selected branch channels available and rejects an overlong Twilio reply there', async () => {
+    const { state, save } = mountForm({ rule: STORED }, undefined, {}, [
+      { id: 5, name: 'Twilio branch channel', provider: 'twilio', has_meta: false },
+    ])
+    expect(state.channelItems).toContainEqual({ value: '5', label: 'Twilio branch channel' })
+    state.draft.channelId = 5
+    state.draft.reply.body = 'أ'.repeat(1601)
+    await state.submit()
+    expect(save).not.toHaveBeenCalled()
+    state.draft.reply.body = 'مرحبًا'
+    await state.submit()
+    expect(save).toHaveBeenCalledWith({
+      id: STORED.id, body: expect.objectContaining({ channel_id: 5, reply: { body: 'مرحبًا' } }),
+    })
+  })
+
+  it('keeps the global draft and shows the reply error returned by the server', async () => {
+    const refusal = Object.assign(new Error('Twilio allows up to 1600 characters.'), { field: 'reply' })
+    const { state, toast } = mountForm({ rule: STORED }, async () => { throw refusal })
+    const body = 'أ'.repeat(1601)
+    state.draft.reply.body = body
+    await state.submit()
+    expect(state.fieldError('reply')).toBe(refusal.message)
+    expect(toast).toHaveBeenCalledWith({ title: refusal.message, color: 'error' })
+    expect(state.draft.reply.body).toBe(body)
   })
 
   it('needs an action: a rule with no reply and nothing else to do is not sent', async () => {

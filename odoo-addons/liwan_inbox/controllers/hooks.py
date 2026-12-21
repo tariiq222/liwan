@@ -21,8 +21,12 @@ from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     requires_feature,
 )
-from odoo.addons.liwan_inbox.adapters import whatsapp
-from odoo.addons.liwan_inbox.models.constants import WHATSAPP_FEATURE
+from odoo.addons.liwan_inbox.adapters import twilio, whatsapp
+from odoo.addons.liwan_inbox.models.channel import SENDING_STATES, twilio_holds
+from odoo.addons.liwan_inbox.models.constants import HOOK_PATHS, WHATSAPP_FEATURE
+from odoo.addons.liwan_integrations_sa.providers.twilio import (
+    signature as twilio_signature,
+)
 from odoo.addons.liwan_platform.models.read_only_guard import (
     INBOUND_EVENT_CONTEXT,
     INBOUND_EVENT_TOKEN,
@@ -69,6 +73,23 @@ def signed_by(channel, raw, signature):
     return bool(secret) and whatsapp.verify_signature(secret, raw, signature)
 
 
+def has_twilio_sender(channel, numbers):
+    """Whether a Twilio channel that can verify its own deliveries holds one of the signed NUMBERS for Meta CHANNEL.
+
+    A draft Twilio holder cannot reply, so it never silences a Meta channel that is live (`connected` or `error`); it
+    takes the number only from a Meta channel that is a draft too.
+    """
+    for number, owner in channel._liwan_number_owners(numbers).items():
+        if not twilio_holds(owner, number) or (owner.state not in SENDING_STATES and channel.state in SENDING_STATES):
+            continue
+        try:
+            if owner._liwan_hook_secret('auth_token'):
+                return True
+        except UserError:
+            continue
+    return False
+
+
 class WhatsAppHookController(http.Controller):
 
     @http.route(
@@ -102,9 +123,12 @@ class WhatsAppHookController(http.Controller):
     @requires_feature(WHATSAPP_FEATURE, operation='read')
     def receive(self, **_):
         raw = read_body()
+        if request.httprequest.mimetype == 'application/x-www-form-urlencoded':
+            return self._receive_twilio()
         payload = parse_payload(raw)
         env = request.env
-        channels = env['liwan.inbox.channel']._liwan_hook_channels(
+        Channel = env['liwan.inbox.channel']
+        channels = Channel._liwan_hook_channels(
             'whatsapp', whatsapp.account_business_ids(payload), whatsapp.phone_number_ids(payload),
         )
         signature = request.httprequest.headers.get(SIGNATURE_HEADER, '')
@@ -115,5 +139,42 @@ class WhatsAppHookController(http.Controller):
             reject_webhook()
         events = env['liwan.inbox.event'].with_context(**{INBOUND_EVENT_CONTEXT: INBOUND_EVENT_TOKEN})
         for channel in verified:
-            events._liwan_store(channel, raw)
+            routed = whatsapp.without_twilio_inbound(
+                payload, channel.phone_number_id, channel.display_phone_number, lambda numbers: has_twilio_sender(channel, numbers),
+            )
+            events._liwan_store(channel, raw, routed_payload=routed)
         return request.make_response('ok', headers=[('Content-Type', 'text/plain; charset=utf-8')])
+
+    def _receive_twilio(self):
+        http_request = request.httprequest
+        # The dispatcher has parsed the form already. Verify the POST values only; aliases with query parameters
+        # aren't the public URL we give the provider. Routing fields must have one interpretation.
+        form = http_request.form
+        if http_request.query_string or any(len(values) != 1 for _, values in form.lists()):
+            reject_webhook()
+        params = form.to_dict()
+        raw = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+        if len(raw) > MAX_BODY_BYTES:
+            raise ApiError(413, 'payload_too_large', TOO_LARGE)
+        destination = twilio.event_destination(params)
+        env = request.env
+        url = twilio.callback_url(env['liwan.inbox.channel'].get_base_url(), HOOK_PATHS['whatsapp'])
+        if not destination or not url:
+            reject_webhook()
+        account, phone = destination
+        channels = env['liwan.inbox.channel']._liwan_hook_twilio_channels(
+            account, [phone], status=twilio.is_status_callback(params),
+        )
+        signature = http_request.headers.get(twilio_signature.HEADER, '')
+        channel = channels if len(channels) == 1 else channels.browse()
+        try:
+            secret = channel._liwan_hook_secret('auth_token') if channel else None
+        except UserError:
+            secret = None
+        valid = twilio_signature.verify(secret or UNMATCHED_SECRET, url, params, signature)
+        if not secret or not valid:
+            reject_webhook()
+        env['liwan.inbox.event'].with_context(**{INBOUND_EVENT_CONTEXT: INBOUND_EVENT_TOKEN})._liwan_store(channel, raw)
+        return request.make_response('<Response/>', headers=[
+            ('Content-Type', 'application/xml; charset=utf-8'), ('X-Content-Type-Options', 'nosniff'),
+        ])

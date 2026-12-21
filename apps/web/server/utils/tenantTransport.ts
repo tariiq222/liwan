@@ -10,11 +10,12 @@ import { HEAVY_TIMEOUT, UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 const MAX_REQUEST = 16 * 1024 * 1024
 // Public MFA carries a single code field; both entry points share this wire budget.
 export const MAX_PUBLIC_MFA_BODY = 1024
-/** A provider webhook delivery (an inbox hook) is a small JSON envelope; media arrives by reference. */
+/** A provider webhook delivery (an inbox hook) is a small JSON or form envelope; media arrives by reference. */
 export const MAX_PUBLIC_HOOK_BODY = 1024 * 1024
-/** Each inbox hook path and the one header carrying the provider's signature over the raw body; Odoo verifies it. */
+/** Each inbox JSON hook path and the one header carrying the provider's signature over the raw body; Odoo verifies it. */
+const WHATSAPP_HOOK = '/api/v1/inbox/hooks/whatsapp'
 export const HOOK_SIGNATURE_HEADERS: ReadonlyMap<string, string> = new Map([
-  ['/api/v1/inbox/hooks/whatsapp', 'x-hub-signature-256'],
+  [WHATSAPP_HOOK, 'x-hub-signature-256'],
   ['/api/v1/inbox/hooks/tiktok', 'tiktok-signature'],
 ])
 /** Provider status callbacks under the public namespace, matched by pattern because the path names the connection and
@@ -24,8 +25,10 @@ export const HOOK_SIGNATURE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> =
 ]
 
 /** The signature header a webhook path owns: its exact-path entry, else the first matching pattern. */
-export function hookSignatureHeader(path: string): string | undefined {
+export function hookSignatureHeader(path: string, contentType = ''): string | undefined {
   const bare = path.split('?')[0] ?? path
+  // Twilio sends a form on the same WhatsApp endpoint that accepts Meta JSON.
+  if (bare === WHATSAPP_HOOK && contentType.split(';', 1)[0]?.trim().toLowerCase() === 'application/x-www-form-urlencoded') return 'x-twilio-signature'
   return HOOK_SIGNATURE_HEADERS.get(bare) ?? HOOK_SIGNATURE_PATTERNS.find(([pattern]) => pattern.test(bare))?.[1]
 }
 /** The provider OAuth callback finishes the connection and answers with an in-app redirect the browser must
@@ -337,7 +340,7 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
   // on browser requests only, never on service-authorized server calls.
   if (statesContext && options.headers?.['user-agent']) headers['user-agent'] = options.headers['user-agent']
   // A provider webhook carries its HMAC signature over the raw body; Odoo verifies it, so it passes to that route only.
-  const signatureHeader = hookSignatureHeader(path)
+  const signatureHeader = hookSignatureHeader(path, headers['content-type'])
   const signature = signatureHeader ? getHeader(event, signatureHeader) : undefined
   if (signatureHeader && signature) headers[signatureHeader] = signature
   // A service-authorized request is the server's own call: the user's session cookie must not ride along with the key.

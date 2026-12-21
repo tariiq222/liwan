@@ -4,6 +4,7 @@ import type { InboxAttachment, InboxConversationDetail, InboxReplyCreate, InboxT
 import InboxTemplatePicker from '@/components/inbox/InboxTemplatePicker.vue'
 import { ApiError } from '@/composables/useApi'
 import { useInboxCannedReplies, useInboxTyping, useSendInboxNote, useSendInboxReply, useUploadInboxFile } from '@/composables/inbox/useInbox'
+import { TWILIO_TEXT_MAX } from '@/composables/inbox/inboxAutomation'
 import { INBOX_CAPTION_MAX, inboxAcceptsCaption, inboxFileSize, inboxUploadAccept, inboxUploadProblem } from '@/composables/inbox/inboxAttachments'
 import { channelCarriesTemplates, inboxComposerActions } from '@/composables/inbox/inboxComposerKind'
 import { inboxTikTokErrorKey } from '@/composables/inbox/inboxTikTok'
@@ -35,10 +36,11 @@ const { can } = useAccess()
 const canCreateTemplate = computed(() => can('inbox.templates.manage'))
 const newTemplatePath = computed(() => `/inbox/templates/channels/${props.conversation.channel.id}/new`)
 const kind = computed(() => props.conversation.channel.kind)
+const twilio = computed(() => props.conversation.channel.provider === 'twilio')
 const tiktok = computed(() => kind.value === 'tiktok')
 // TikTok takes images only, and limits them to some country pairs: where it refuses, the attachment control is off.
 const imageBlocked = computed(() => tiktok.value && !props.conversation.image_send_capable)
-const actions = computed(() => inboxComposerActions(kind.value, { commerceReady: !!props.commerceReady }))
+const actions = computed(() => inboxComposerActions(kind.value, { commerceReady: !!props.commerceReady, twilio: twilio.value, hasMeta: props.conversation.channel.has_meta }))
 const mode = ref<'reply' | 'note'>('reply')
 // Reply and note keep their own text, so switching the mode never loses what was typed.
 const texts = reactive({ reply: '', note: '' })
@@ -128,21 +130,25 @@ const sendInput = computed(() => ({
   headerLocation: buildLocation(headerLocation.value),
   buttonValues: buttonValues.value,
 }))
-const templateReady = computed(() => !!selectedTemplate.value && !headerUploading.value && templateReplyReady(selectedTemplate.value, sendInput.value))
+const templateReady = computed(() => !!selectedTemplate.value && isSendableTemplate(selectedTemplate.value) && !headerUploading.value && templateReplyReady(selectedTemplate.value, sendInput.value))
 const previewParts = computed(() => selectedTemplate.value
   ? templatePreview(selectedTemplate.value, { params: params.value, headerParam: headerParam.value, headerMediaName: headerUpload.value?.name ?? null }, t('inbox.templates.auth.copyCode'))
   : null)
 const textareaLabel = computed(() => mode.value === 'note' ? t('inbox.composer.notePlaceholder') : upload.value ? t('inbox.composer.captionPlaceholder') : t('inbox.composer.placeholder'))
 const uploading = computed(() => !!upload.value && !upload.value.attachment)
-const captionAllowed = computed(() => !upload.value?.attachment || inboxAcceptsCaption(upload.value.attachment.mimetype, kind.value))
-const captionTooLong = computed(() => mode.value === 'reply' && !!upload.value && captionAllowed.value && draft.value.trim().length > INBOX_CAPTION_MAX)
-const quoted = computed(() => (mode.value === 'reply' && !templateMode.value ? props.replyTo ?? null : null))
+const captionAllowed = computed(() => !upload.value?.attachment || inboxAcceptsCaption(upload.value.attachment.mimetype, kind.value, twilio.value))
+const replyText = computed(() => draft.value.trim())
+const textTooLong = computed(() => (
+  twilio.value && mode.value === 'reply' && !upload.value && !panel.value && Array.from(replyText.value).length > TWILIO_TEXT_MAX
+))
+const captionTooLong = computed(() => mode.value === 'reply' && !!upload.value && captionAllowed.value && replyText.value.length > INBOX_CAPTION_MAX)
+const quoted = computed(() => (!twilio.value && mode.value === 'reply' && !templateMode.value ? props.replyTo ?? null : null))
 const composing = computed(() => mode.value === 'reply' && !templateMode.value)
 const replyReady = computed(() => {
   if (panel.value === 'location') return !!buildLocation(location.value)
-  if (panel.value === 'interactive') return !!buildInteractive(interactive.value, kind.value)
-  if (panel.value === 'products') return !!buildCommerceContent(commerce.value)
-  return !uploading.value && !captionTooLong.value && (!!upload.value || !!draft.value.trim())
+  if (panel.value === 'interactive') return !!buildInteractive(interactive.value, kind.value, twilio.value)
+  if (panel.value === 'products') return !!buildCommerceContent(commerce.value, twilio.value)
+  return !uploading.value && !captionTooLong.value && !textTooLong.value && (!!upload.value || !!replyText.value)
 })
 const canSend = computed(() => hydrated.value && !sending.value && (templateMode.value ? templateReady.value : mode.value === 'note' ? !!draft.value.trim() : replyReady.value))
 
@@ -182,7 +188,7 @@ onMounted(() => {
     params.value = stored.params
     headerParam.value = stored.headerParam
     buttonValues.value = stored.buttonParams
-    if (stored.replyTo && !props.replyTo) emit('update:replyTo', stored.replyTo)
+    if (!twilio.value && stored.replyTo && !props.replyTo) emit('update:replyTo', stored.replyTo)
     if (stored.location) { location.value = stored.location; panel.value = 'location' }
     if (stored.interactive) { interactive.value = stored.interactive; panel.value = 'interactive' }
   }
@@ -198,7 +204,7 @@ watch([() => texts.reply, () => texts.note, templateId, params, headerParam, but
     params: [...params.value],
     headerParam: headerParam.value,
     buttonParams: [...buttonValues.value],
-    replyTo: props.replyTo ?? null,
+    replyTo: twilio.value ? null : props.replyTo ?? null,
     location: panel.value === 'location' ? { ...location.value } : null,
     interactive: panel.value === 'interactive' ? JSON.parse(JSON.stringify(interactive.value)) : null,
   })
@@ -225,7 +231,7 @@ async function onFilePicked(event: Event) {
   fileField.value?.reset()
   if (!file) return
   discardUpload()
-  const problem = inboxUploadProblem(file, kind.value)
+  const problem = inboxUploadProblem(file, kind.value, twilio.value)
   if (problem) {
     uploadError.value = t(`inbox.composer.upload.${problem.reason}`, { name: file.name, limit: problem.reason === 'tooLarge' ? problem.limitMb : 0 })
     return
@@ -344,12 +350,12 @@ type FreeFormReply = Exclude<InboxReplyCreate, { template_id: number }>
 /** The reply payload and whether it carries the typed text (a location, an interactive message or an audio file does not). */
 function replyContent(): { content: FreeFormReply, usesText: boolean } {
   if (panel.value === 'location') return { content: { location: buildLocation(location.value)! }, usesText: false }
-  if (panel.value === 'interactive') return { content: { interactive: buildInteractive(interactive.value, kind.value)! }, usesText: false }
-  if (panel.value === 'products') return { content: { commerce: buildCommerceContent(commerce.value)! }, usesText: false }
-  const caption = draft.value.trim()
+  if (panel.value === 'interactive') return { content: { interactive: buildInteractive(interactive.value, kind.value, twilio.value)! }, usesText: false }
+  if (panel.value === 'products') return { content: { commerce: buildCommerceContent(commerce.value, twilio.value)! }, usesText: false }
+  const caption = replyText.value
   const attachment = upload.value?.attachment
   if (!attachment) return { content: { body: caption }, usesText: true }
-  const withCaption = !!caption && inboxAcceptsCaption(attachment.mimetype, kind.value)
+  const withCaption = !!caption && captionAllowed.value
   return { content: { attachment_id: attachment.id, ...(withCaption ? { caption } : {}) }, usesText: withCaption }
 }
 
@@ -365,7 +371,7 @@ async function submit() {
       texts.note = ''
     } else {
       const { content, usesText } = replyContent()
-      await sendReply({ ...content, ...(props.replyTo ? { reply_to_id: props.replyTo.id } : {}) })
+      await sendReply({ ...content, ...(quoted.value ? { reply_to_id: quoted.value.id } : {}) })
       // Text that was not part of the sent message stays as the draft.
       if (usesText) texts.reply = ''
       panel.value = null
@@ -469,7 +475,7 @@ async function submit() {
         : 'border-default bg-default focus-within:border-(--app-accent,var(--primary)) focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_14%,transparent)]'"
     >
       <div
-        v-if="quoted || uploadError || upload || captionTooLong || !captionAllowed || suggestions.length"
+        v-if="quoted || uploadError || upload || captionTooLong || textTooLong || !captionAllowed || suggestions.length"
         class="flex flex-col gap-2 px-3 pt-2.5"
         :class="{ 'pb-2.5': !(mode === 'note' || (!panel && captionAllowed)) }"
       >
@@ -487,6 +493,7 @@ async function submit() {
           <UButton type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardUpload" />
         </div>
         <p v-if="captionTooLong" class="text-xs text-error" role="alert" data-testid="inbox-caption-too-long">{{ t('inbox.composer.captionTooLong', { max: INBOX_CAPTION_MAX }) }}</p>
+        <p v-else-if="textTooLong" class="text-xs text-error" role="alert" data-testid="inbox-text-too-long">{{ t('inbox.composer.textTooLong', { max: TWILIO_TEXT_MAX }) }}</p>
         <p v-else-if="!captionAllowed" class="text-xs text-muted" data-testid="inbox-no-caption">{{ t('inbox.composer.noCaption') }}</p>
         <ul v-if="suggestions.length" id="inbox-canned-list" role="listbox" :aria-label="t('inbox.composer.canned')" class="overflow-hidden rounded-control bg-default text-sm ring ring-default">
           <li
@@ -507,7 +514,7 @@ async function submit() {
       <div
         v-if="mode === 'reply' && panelMeta"
         class="overflow-hidden"
-        :class="quoted || uploadError || upload || captionTooLong || !captionAllowed || suggestions.length ? 'border-t border-default/60' : 'rounded-t-[calc(var(--radius-card)-1.5px)]'"
+        :class="quoted || uploadError || upload || captionTooLong || textTooLong || !captionAllowed || suggestions.length ? 'border-t border-default/60' : 'rounded-t-[calc(var(--radius-card)-1.5px)]'"
       >
         <div class="flex items-center justify-between gap-2 border-b border-default/60 bg-elevated/40 px-3 py-2">
           <span class="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-highlighted">
@@ -518,8 +525,8 @@ async function submit() {
         </div>
         <div class="liwan-thin-scroll max-h-[min(44svh,22rem)] overflow-y-auto px-3 py-2.5" data-testid="inbox-panel-body">
           <InboxLocationForm v-if="panel === 'location'" v-model="location" />
-          <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" />
-          <InboxCommerceContentEditor v-else-if="panel === 'products'" v-model="commerce" :source="{ conversationId: props.conversation.id }" />
+          <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" :twilio="twilio" :forms-available="!twilio || props.conversation.channel.has_meta === true" />
+          <InboxCommerceContentEditor v-else-if="panel === 'products'" v-model="commerce" :twilio="twilio" :source="{ conversationId: props.conversation.id }" />
         </div>
       </div>
       <UTextarea
@@ -532,7 +539,7 @@ async function submit() {
         class="w-full"
         :ui="{ base: 'bg-transparent px-3.5 pt-3 pb-2 ring-0 focus-visible:ring-0 shadow-none placeholder:text-muted/80' }"
         :maxrows="8"
-        :maxlength="upload ? INBOX_CAPTION_MAX : 4096"
+        :maxlength="mode === 'reply' && upload ? INBOX_CAPTION_MAX : 4096"
         role="combobox"
         aria-autocomplete="list"
         aria-controls="inbox-canned-list"
@@ -563,7 +570,7 @@ async function submit() {
         <span v-if="mode === 'reply'" aria-hidden="true" class="mx-0.5 h-4 w-px bg-(--ui-border)" />
         <div v-if="mode === 'reply'" class="flex min-w-0 flex-wrap items-center gap-1" role="toolbar" :aria-label="t('inbox.composer.attachments')">
           <UTooltip v-if="actions.includes('attach')" :text="imageBlocked ? t('inbox.composer.imageUnavailable') : t('inbox.composer.attach')">
-            <span class="inline-flex [&_button]:min-h-(--liwan-control-h-sm) [&_button]:min-w-(--liwan-control-h-sm) [&_button]:border-0 [&_button]:bg-transparent [&_button]:shadow-none [&_button]:ring-0 [&_button]:hover:bg-elevated"><SharedFileField ref="fileField" icon-only :accept="inboxUploadAccept(kind)" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || uploading || imageBlocked" data-testid="inbox-attach" @change="onFilePicked" /></span>
+            <span class="inline-flex [&_button]:min-h-(--liwan-control-h-sm) [&_button]:min-w-(--liwan-control-h-sm) [&_button]:border-0 [&_button]:bg-transparent [&_button]:shadow-none [&_button]:ring-0 [&_button]:hover:bg-elevated"><SharedFileField ref="fileField" icon-only :accept="inboxUploadAccept(kind, twilio)" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || uploading || imageBlocked" data-testid="inbox-attach" @change="onFilePicked" /></span>
           </UTooltip>
           <UTooltip v-if="actions.includes('location')" :text="t('inbox.composer.location.title')">
             <UButton type="button" size="sm" square :color="panel === 'location' ? 'primary' : 'neutral'" :variant="panel === 'location' ? 'soft' : 'ghost'" icon="i-lucide-map-pin" :aria-label="t('inbox.composer.location.title')" :aria-pressed="panel === 'location'" :disabled="!hydrated || sending" data-testid="inbox-location-toggle" @click="togglePanel('location')" />

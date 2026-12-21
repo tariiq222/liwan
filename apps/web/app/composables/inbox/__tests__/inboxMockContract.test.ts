@@ -132,6 +132,13 @@ describe('inbox audit mock', () => {
   it('creates a channel of either kind on a connected account of its provider, and refuses any other', () => {
     const whatsapp = InboxChannelSchema.parse(call('POST', '/api/v1/inbox/channels', { name: 'جديدة', kind: 'whatsapp', connection_id: 1, phone_number_id: '12345678' }).body)
     expect(whatsapp).toMatchObject({ kind: 'whatsapp', phone_number_id: '12345678', connection: { id: 1, provider: 'meta', state: 'connected' } })
+    const twilio = InboxChannelSchema.parse(call('POST', '/api/v1/inbox/channels', {
+      name: 'تويليو', kind: 'whatsapp', connection_id: 3, phone_number_id: '+966500000001',
+      meta_connection_id: 1, meta_phone_number_id: '1234567890',
+    }).body)
+    expect(twilio).toMatchObject({ connection: { provider: 'twilio' }, meta_connection: { provider: 'meta' }, meta_phone_number_id: '1234567890' })
+    const detached = InboxChannelSchema.parse(call('PATCH', `/api/v1/inbox/channels/${twilio.id}`, { meta_connection_id: null, meta_phone_number_id: null }).body)
+    expect(detached).toMatchObject({ connection: { provider: 'twilio' }, meta_connection: null, meta_phone_number_id: null })
     const tiktok = InboxChannelSchema.parse(call('POST', '/api/v1/inbox/channels', { name: 'تيك توك', kind: 'tiktok', connection_id: 2 }).body)
     expect(tiktok).toMatchObject({ kind: 'tiktok', phone_number_id: null, connection: { id: 2, provider: 'tiktok', state: 'connected' } })
     expect(call('POST', '/api/v1/inbox/channels', { name: 'x', kind: 'whatsapp', connection_id: 2, phone_number_id: '12345678' }).body).toMatchObject({ field: 'connection_id' })
@@ -141,7 +148,7 @@ describe('inbox audit mock', () => {
 
   it('lists the accounts of a kind, with the Meta app id, and refuses an unknown kind', () => {
     const meta = InboxChannelAccountListSchema.parse(call('GET', '/api/v1/inbox/channels/accounts?kind=whatsapp').body)
-    expect(meta.items.map(item => [item.id, item.provider, item.app_id])).toEqual([[1, 'meta', '555']])
+    expect(meta.items.map(item => [item.id, item.provider, item.app_id])).toEqual([[1, 'meta', '555'], [3, 'twilio', null]])
     const tiktok = InboxChannelAccountListSchema.parse(call('GET', '/api/v1/inbox/channels/accounts?kind=tiktok').body)
     expect(tiktok.items.map(item => [item.id, item.state])).toEqual([[2, 'error']])
     expect(call('GET', '/api/v1/inbox/channels/accounts?kind=sms').status).toBe(422)

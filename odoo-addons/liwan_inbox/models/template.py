@@ -2,11 +2,12 @@
 import re
 
 from odoo import api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 from .access_service import MANAGE_CHANNELS, MANAGE_TEMPLATES, READ
 from .conversation import BUS_CHANNEL
-from odoo.addons.liwan_inbox.adapters import whatsapp
+from odoo.addons.liwan_inbox.adapters import twilio_content, twilio_templates, whatsapp
+from odoo.addons.liwan_inbox.adapters.errors import ProviderError
 
 PLACEHOLDER = re.compile(r'\{\{([1-9]\d*)\}\}')
 APPROVED = 'approved'
@@ -40,6 +41,12 @@ OTP_BODY = '{{1}}'
 # Parts of Meta's listing LiwanOS can neither show nor send: named variables, carousels, offers, ...
 NAMED_VARIABLE = re.compile(r'\{\{\s*(?!\d+\s*\}\})[^}]*\}\}')
 SUPPORTED_COMPONENTS = frozenset({'HEADER', 'BODY', 'FOOTER', 'BUTTONS'})
+TWILIO_REVIEWING = {'received', 'pending', 'unsubmitted'}
+TWILIO_LANGUAGE = re.compile(r'[a-z]{2}')
+TWILIO_BODY_LIMIT = 1024
+TWILIO_PARAM_LIMIT = 20
+TWILIO_PARAM_TOKENS = {str(position) for position in range(1, TWILIO_PARAM_LIMIT + 1)}
+TWILIO_VARIABLE = re.compile(r'\{\{([^{}]*)\}\}')
 
 
 class LiwanInboxTemplate(models.Model):
@@ -55,6 +62,7 @@ class LiwanInboxTemplate(models.Model):
     name = fields.Char(required=True)
     language = fields.Char(required=True)
     provider_template_id = fields.Char(index=True, copy=False)
+    twilio_created_here = fields.Boolean(default=False, copy=False)
     category = fields.Selection(CATEGORIES, required=True, default='utility')
     status = fields.Selection(STATUSES, required=True, default='pending', index=True)
     # Meta's reason for a rejection, pause or disable.
@@ -87,15 +95,26 @@ class LiwanInboxTemplate(models.Model):
         'A provider template id is stored once per channel.',
     )
 
-    @api.depends('body')
+    @api.depends('body', 'supported', 'channel_id.connection_id.provider')
     def _compute_param_count(self):
         for template in self:
-            template.param_count = max(map(int, PLACEHOLDER.findall(template.body or '')), default=0)
+            template.param_count = 0 if not template.supported and template.channel_id._liwan_is_twilio() else max(
+                map(int, PLACEHOLDER.findall(template.body or '')), default=0,
+            )
 
-    @api.depends('status', 'supported')
+    @api.depends('status', 'supported', 'channel_id.connection_id.provider')
     def _compute_editable(self):
         for template in self:
-            template.editable = template.supported and template.status in EDITABLE_STATUSES
+            template.editable = (
+                not template.channel_id._liwan_is_twilio() and template.supported and template.status in EDITABLE_STATUSES
+            )
+
+    def write(self, vals):
+        if 'provider_template_id' in vals:
+            changed = self.filtered(lambda row: row.twilio_created_here and row.provider_template_id != vals['provider_template_id'])
+            if changed:
+                super(LiwanInboxTemplate, changed).write({'twilio_created_here': False})
+        return super().write(vals)
 
     def unlink(self):
         self.header_example_attachment_id.unlink()
@@ -185,6 +204,9 @@ class LiwanInboxTemplate(models.Model):
     def _liwan_create_remote(self, channel, values, allow_category_change=False):
         """Create the template and submit it to Meta; any provider error propagates and the caller rolls the create back."""
         template = self.create({'channel_id': channel.id, 'company_id': channel.owner_company_id.id, **values})
+        if channel._liwan_is_twilio():
+            template._liwan_create_twilio(allow_category_change)
+            return template
         template._liwan_own_example_attachment()
         credentials = channel._liwan_credentials()
         payload = {
@@ -198,6 +220,8 @@ class LiwanInboxTemplate(models.Model):
     def _liwan_edit_remote(self, values):
         """Write `values` and submit the edit to Meta, which reviews the template again."""
         self.ensure_one()
+        if self.channel_id._liwan_is_twilio():
+            raise UserError(self.env._('Twilio templates cannot be edited here after creation.'))
         if not (self.editable and self.provider_template_id):
             raise UserError(self.env._('Meta accepts edits of approved, rejected and paused templates only.'))
         category_changed = values.get('category', self.category) != self.category
@@ -216,9 +240,96 @@ class LiwanInboxTemplate(models.Model):
     def _liwan_delete_remote(self):
         """Delete the template at Meta, fail the replies queued with it and remove it."""
         self.ensure_one()
-        if self.provider_template_id:
+        if self.channel_id._liwan_is_twilio():
+            self._liwan_delete_twilio()
+        elif self.provider_template_id:
             whatsapp.delete_template(self.channel_id._liwan_credentials(), self.provider_template_id, self.name)
         self._liwan_remove()
+
+    def _liwan_twilio_text_supported(self):
+        self.ensure_one()
+        return (
+            self.category in {'marketing', 'utility'}
+            and self.header_type == 'none'
+            and not (self.footer or self.button_ids or self.add_security_recommendation or self.code_expiration_minutes)
+            and self._liwan_twilio_body_supported(self.body or '')
+        )
+
+    @api.model
+    def _liwan_twilio_body_supported(self, body):
+        if not body or len(body) > TWILIO_BODY_LIMIT:
+            return False
+        variables = set(TWILIO_VARIABLE.findall(body))
+        cleaned = TWILIO_VARIABLE.sub('', body)
+        return (
+            variables <= TWILIO_PARAM_TOKENS
+            and variables == {str(position) for position in range(1, len(variables) + 1)}
+            and '{{' not in cleaned and '}}' not in cleaned
+        )
+
+    @api.model
+    def _liwan_lock_twilio_account(self, channel):
+        connection = channel.connection_id
+        # Accounts can be connected by several companies. They contend on the same rows without reading any other company's secrets.
+        accounts = connection.browse(sorted(connection._liwan_account_connection_ids()))
+        if len(accounts.try_lock_for_update(allow_referencing=True)) != len(accounts):
+            raise UserError(self.env._('Twilio templates for this account are being updated. Try again shortly.'))
+
+    def _liwan_create_twilio(self, allow_category_change):
+        self.ensure_one()
+        if self.name.startswith(twilio_content.CONTENT_NAME_PREFIX):
+            raise UserError(self.env._('This Twilio template name is reserved for session messages.'))
+        if allow_category_change or not self._liwan_twilio_text_supported() or not TWILIO_LANGUAGE.fullmatch(self.language):
+            raise UserError(self.env._('Twilio templates need two-letter languages and plain text with numbered variables.'))
+        self._liwan_lock_twilio_account(self.channel_id)
+        access = self.channel_id._liwan_twilio_access()
+        examples = [example.example for example in self.example_ids.sorted('position')]
+        sid = twilio_templates.create_content(access, self.name, self.language, self.body, examples)
+        self.write({'provider_template_id': sid, 'twilio_created_here': True})
+        try:
+            approval = twilio_templates.submit_content(access, sid, self.name, self.category)
+        except ProviderError as error:
+            # The Content record exists. Store it so a failed or uncertain approval never creates it again on retry.
+            self.write({
+                'status': 'pending' if error.unconfirmed else 'rejected',
+                'status_reason': self.env._('Twilio created the template. Check its WhatsApp approval in Twilio, then synchronise.'),
+            })
+        else:
+            self.write(self._liwan_twilio_status_values(approval))
+
+    def _liwan_twilio_shared(self):
+        self.ensure_one()
+        connection = self.channel_id.connection_id
+        return bool(self.search_count([
+            ('id', '!=', self.id),
+            ('provider_template_id', '=', self.provider_template_id),
+            ('channel_id.connection_id.provider', '=', 'twilio'),
+            ('channel_id.connection_id.external_id', '=', connection.external_id),
+        ], limit=1))
+
+    def _liwan_can_delete_twilio(self):
+        self.ensure_one()
+        if not self.twilio_created_here or not twilio_templates.CONTENT_SID.fullmatch(self.provider_template_id or ''):
+            return False
+        company = self.channel_id.owner_company_id
+        service = self.env['liwan.access.service']
+        if not service._liwan_has_capability(self.env.user, MANAGE_TEMPLATES, company=company):
+            return False
+        try:
+            self.channel_id._liwan_require_destination_writer(company)
+        except AccessError:
+            return False
+        return (
+            self.channel_id.connection_id._liwan_account_connection_ids() == [self.channel_id.connection_id.id]
+            and not self._liwan_twilio_shared()
+        )
+
+    def _liwan_delete_twilio(self):
+        self.ensure_one()
+        self._liwan_lock_twilio_account(self.channel_id)
+        if not self._liwan_can_delete_twilio():
+            raise AccessError(self.env._('Only a Twilio template created here and used by this channel alone can be deleted here.'))
+        twilio_templates.delete_content(self.channel_id._liwan_twilio_access(), self.provider_template_id)
 
     def _liwan_remove(self):
         """Remove the template; replies still queued with it fail when the outbox reaches them."""
@@ -245,6 +356,8 @@ class LiwanInboxTemplate(models.Model):
     @api.model
     def _liwan_apply_update(self, channel, update):
         """Apply a template webhook change to the channel's template it names; an unknown template waits for the next sync."""
+        if channel._liwan_is_twilio():
+            return
         template = self.search([
             ('channel_id', '=', channel.id), ('provider_template_id', '=', update.template_id),
         ], limit=1) or self.search([
@@ -365,8 +478,89 @@ class LiwanInboxTemplate(models.Model):
             })
         return buttons, all_supported
 
+    @api.model
+    def _liwan_twilio_status_values(self, approval):
+        word = str(approval.get('status') or '').lower()
+        status = 'pending' if word in TWILIO_REVIEWING else word
+        if status not in dict(STATUSES):
+            status = 'disabled'
+        reason = approval.get('rejection_reason')
+        return {
+            'status': status,
+            'status_reason': (reason or False) if isinstance(reason, str) and status != APPROVED else False,
+        }
+
+    @api.model
+    def _liwan_values_from_twilio(self, item):
+        if str(item.get('friendly_name') or '').startswith(twilio_content.CONTENT_NAME_PREFIX):
+            return None
+        requests = item.get('approval_requests')
+        approval = requests.get('whatsapp') if isinstance(requests, dict) else None
+        if not isinstance(approval, dict):
+            return None
+        name, language = approval.get('name') or item.get('friendly_name'), item.get('language')
+        if not isinstance(name, str) or not name or not isinstance(language, str) or not language:
+            message = 'Twilio returned an invalid WhatsApp template.'
+            raise ProviderError(message, False)
+        types = item.get('types') if isinstance(item.get('types'), dict) else {}
+        text = types.get('twilio/text')
+        body = text.get('body') if isinstance(text, dict) else None
+        body = body if isinstance(body, str) else ''
+        category = str(approval.get('category') or '').lower()
+        variables = item.get('variables') if isinstance(item.get('variables'), dict) else {}
+        return {
+            'name': name,
+            'language': language,
+            'provider_template_id': item['sid'],
+            'category': category if category in CATEGORY_NAMES else 'utility',
+            'supported': (
+                set(types) == {'twilio/text'}
+                and category in {'marketing', 'utility'}
+                and self._liwan_twilio_body_supported(body)
+            ),
+            'body': body,
+            'header_type': 'none',
+            'header_text': False,
+            'header_example': False,
+            'footer': False,
+            'button_ids': [(5, 0, 0)],
+            'example_ids': [(5, 0, 0), *((0, 0, {'position': int(key), 'example': value}) for key, value in variables.items()
+                                        if key in TWILIO_PARAM_TOKENS and isinstance(value, str) and value)],
+            **self._liwan_twilio_status_values(approval),
+        }
+
+    def _liwan_sync_twilio(self, channel):
+        self._liwan_lock_twilio_account(channel)
+        access = channel._liwan_twilio_access()
+        items = twilio_templates.list_templates(access)
+        present = {item['sid'] for item in items}
+        values = [row for item in items if (row := self._liwan_values_from_twilio(item)) is not None]
+        keys = {(row['name'], row['language']) for row in values}
+        if len(keys) != len(values):
+            message = 'Twilio returned more than one WhatsApp template with the same name and language.'
+            raise ProviderError(message, False)
+
+        domain = [('channel_id', '=', channel.id)]
+        current = self.search(domain)
+        current.filtered(lambda row: row.provider_template_id not in present).unlink()
+        rows = current.exists()
+        with_approval = {value['provider_template_id'] for value in values}
+        rows.filtered(lambda row: row.provider_template_id not in with_approval and row.status == APPROVED).write({
+            'status': 'disabled',
+        })
+        by_sid = {row.provider_template_id: row for row in rows}
+        for row in values:
+            local = by_sid.get(row['provider_template_id'])
+            if local:
+                local.write(row)
+            else:
+                self.create({'channel_id': channel.id, 'company_id': channel.owner_company_id.id, **row})
+        return self.search(domain)
+
     def _liwan_sync(self, channel):
         """Upsert the channel's templates from Meta and delete those Meta no longer lists."""
+        if channel._liwan_is_twilio():
+            return self._liwan_sync_twilio(channel)
         remote = {}
         for item in whatsapp.list_templates(channel._liwan_credentials()):
             remote[item['name'], item['language']] = self._liwan_values_from_meta(item)

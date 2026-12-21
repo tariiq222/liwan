@@ -29,3 +29,15 @@ describe('a TikTok image', () => {
     expect(inboxAcceptsCaption('audio/ogg', 'whatsapp')).toBe(false)
   })
 })
+
+describe('Twilio WhatsApp attachments', () => {
+  it('offers supported documents and rejects unsupported files before upload', () => {
+    const accept = inboxUploadAccept('whatsapp', true).split(',')
+    expect(accept).toContain('.pdf')
+    expect(accept).not.toContain('.txt')
+    expect(inboxUploadProblem(file('text/plain', MIB), 'whatsapp', true)).toEqual({ reason: 'unsupported' })
+    expect(inboxUploadProblem(file('application/zip', MIB), 'whatsapp', true)).toEqual({ reason: 'unsupported' })
+    expect(inboxUploadProblem(file('application/pdf', MIB), 'whatsapp', true)).toBeNull()
+    expect(inboxUploadProblem(file('text/plain', MIB), 'whatsapp')).toBeNull()
+  })
+})

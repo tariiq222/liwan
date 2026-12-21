@@ -66,6 +66,8 @@ class LiwanInboxFlow(models.Model):
     status = fields.Selection(STATUSES, required=True, default='draft', index=True)
     health = fields.Selection(HEALTHS, required=True, default='unknown')
     provider_flow_id = fields.Char(index=True, copy=False)
+    # Twilio can detach and reattach Meta management. Keep the original WABA for remote reads and mutations.
+    meta_business_account_id = fields.Char(copy=False)
     json_version = fields.Char()
     # Hash of the Flow JSON Meta holds, so an identical save uploads nothing.
     uploaded_hash = fields.Char(copy=False)
@@ -98,11 +100,20 @@ class LiwanInboxFlow(models.Model):
         for flow in self:
             flow.company_id = flow.channel_id.owner_company_id
 
-    @api.depends('status', 'health', 'supported')
+    @api.depends(
+        'status', 'health', 'supported', 'screen_ids', 'provider_flow_id', 'meta_business_account_id',
+        'channel_id.connection_id.provider', 'channel_id.meta_connection_id.state', 'channel_id.meta_connection_id.external_id',
+    )
     def _compute_state(self):
         for flow in self:
             flow.editable = flow.supported and flow.status == 'draft'
-            flow.sendable = flow.status == 'published' and flow.health != 'blocked'
+            flow.sendable = flow.status == 'published' and flow.health != 'blocked' and (
+                not flow.channel_id._liwan_is_twilio()
+                or (
+                    flow._liwan_twilio_meta_owner_is_current() and bool(flow.screen_ids)
+                    and bool(flow.provider_flow_id)
+                )
+            )
 
     def _compute_submission_count(self):
         """How many answers each form has among the conversations the caller may see (0 without the read capability)."""
@@ -123,6 +134,14 @@ class LiwanInboxFlow(models.Model):
         for flow in self:
             if flow.category not in CATEGORY_NAMES or not re.match(r'^[a-z]{2,3}(_[A-Z]{2})?$', flow.language or ''):
                 raise ValidationError(self.env._('The form needs one of Meta\'s categories and a Meta language code such as ar or en_US.'))
+
+    def write(self, values):
+        if 'meta_business_account_id' in values and any(
+            flow.meta_business_account_id and flow.meta_business_account_id != values['meta_business_account_id']
+            for flow in self
+        ):
+            raise ValidationError(self.env._('The Meta account of an existing form cannot be changed.'))
+        return super().write(values)
 
     def unlink(self):
         if self.filtered(lambda flow: flow.status != 'draft'):
@@ -168,6 +187,22 @@ class LiwanInboxFlow(models.Model):
 
     # Meta
 
+    def _liwan_twilio_meta_owner_is_current(self):
+        self.ensure_one()
+        channel = self.channel_id
+        return bool(
+            channel._liwan_has_meta() and self.meta_business_account_id
+            and self.meta_business_account_id == channel.meta_connection_id.external_id,
+        )
+
+    def _liwan_require_meta_owner(self, credentials=None):
+        self.ensure_one()
+        if self.channel_id._liwan_is_twilio() and (
+            not self._liwan_twilio_meta_owner_is_current()
+            or (credentials and credentials.business_account_id != self.meta_business_account_id)
+        ):
+            raise ValidationError(self.env._('Reconnect the original Meta account to manage this form.'))
+
     @api.model
     def _liwan_create_remote(self, channel, values, screens):
         """Create a draft form (screens given as parsed dicts) and upload it to Meta; a provider error propagates and the caller rolls back."""
@@ -198,9 +233,14 @@ class LiwanInboxFlow(models.Model):
         credentials = self.channel_id._liwan_credentials()
         text = flow_json.serialize(self._liwan_structure())
         digest = flow_json.digest(text)
+        if self.provider_flow_id or self.meta_business_account_id:
+            self._liwan_require_meta_owner(credentials)
         if not self.provider_flow_id:
             answer = whatsapp.create_flow(credentials, self.name, self.category, text)
-            self.write({'provider_flow_id': answer['id'], 'uploaded_hash': digest})
+            values = {'provider_flow_id': answer['id'], 'uploaded_hash': digest}
+            if self.channel_id._liwan_is_twilio():
+                values['meta_business_account_id'] = credentials.business_account_id
+            self.write(values)
             self._liwan_set_errors(answer['validation_errors'])
             return
         if metadata_changed:
@@ -235,6 +275,9 @@ class LiwanInboxFlow(models.Model):
         if self.error_ids:
             raise UserError(self.env._('Fix the problems Meta found before publishing the form.'))
         credentials = self.channel_id._liwan_credentials()
+        self._liwan_require_meta_owner(credentials)
+        if self.replaces_id:
+            self.replaces_id._liwan_require_meta_owner(credentials)
         whatsapp.publish_flow(credentials, self.provider_flow_id)
         # Meta published it: that is kept whatever happens next.
         self.write({'status': 'published', 'published_at': fields.Datetime.now()})
@@ -288,6 +331,7 @@ class LiwanInboxFlow(models.Model):
     def _liwan_refresh(self, credentials):
         """Read the status, Flow JSON version and health of the form from Meta."""
         self.ensure_one()
+        self._liwan_require_meta_owner(credentials)
         details = whatsapp.flow_details(credentials, self.provider_flow_id)
         values = {'health': META_HEALTH.get(details['health'], 'unknown')}
         if details['status'] in META_STATUS:
@@ -304,6 +348,7 @@ class LiwanInboxFlow(models.Model):
         """
         original = self.replaces_id
         if original.status == 'published':
+            original._liwan_require_meta_owner(credentials)
             rule_blockers = self._liwan_replace_rule_blockers()
             if rule_blockers:
                 raise ValidationError(self.env._(
@@ -319,6 +364,7 @@ class LiwanInboxFlow(models.Model):
         self.ensure_one()
         if self.status != 'published':
             raise UserError(self.env._('Only a published form can be deprecated.'))
+        self._liwan_require_meta_owner(credentials)
         whatsapp.deprecate_flow(credentials or self.channel_id._liwan_credentials(), self.provider_flow_id)
         self.write({'status': 'deprecated', 'health': 'unknown'})
 
@@ -330,6 +376,7 @@ class LiwanInboxFlow(models.Model):
         if self._liwan_is_used():
             raise UserError(self.env._('A rule or an automatic message still uses this form.'))
         if self.provider_flow_id:
+            self._liwan_require_meta_owner()
             whatsapp.delete_flow(self.channel_id._liwan_credentials(), self.provider_flow_id)
         self.unlink()
 
@@ -345,8 +392,10 @@ class LiwanInboxFlow(models.Model):
         self.ensure_one()
         if not self.supported:
             raise UserError(self.env._('A form made in WhatsApp Manager cannot be copied.'))
-        if replace and self.status != 'published':
-            raise UserError(self.env._('Only a published form can be replaced by its copy.'))
+        if replace:
+            if self.status != 'published':
+                raise UserError(self.env._('Only a published form can be replaced by its copy.'))
+            self._liwan_require_meta_owner()
         values = {
             'name': name, 'category': self.category, 'language': self.language,
             'completion_message': self.completion_message or False, 'replaces_id': self.id if replace else False,
@@ -357,6 +406,7 @@ class LiwanInboxFlow(models.Model):
         self.ensure_one()
         if not self.provider_flow_id:
             raise UserError(self.env._('The form is not on Meta yet.'))
+        self._liwan_require_meta_owner()
         return whatsapp.flow_preview(self.channel_id._liwan_credentials(), self.provider_flow_id)
 
     # sending
@@ -404,7 +454,10 @@ class LiwanInboxFlow(models.Model):
         unsupported ones and remove the unused local drafts that Meta no longer lists."""
         credentials = channel._liwan_credentials()
         remote = {item['id']: item for item in whatsapp.list_flows(credentials)}
-        current = self.search([('channel_id', '=', channel.id)])
+        domain = [('channel_id', '=', channel.id)]
+        twilio = channel._liwan_is_twilio()
+        account_domain = domain + [('meta_business_account_id', '=', credentials.business_account_id)] if twilio else domain
+        current = self.search(account_domain)
         known = {flow.provider_flow_id: flow for flow in current if flow.provider_flow_id}
         for provider_id, item in remote.items():
             status = META_STATUS.get(item['status'], 'draft')
@@ -412,6 +465,7 @@ class LiwanInboxFlow(models.Model):
             if not flow:
                 flow = self.create({
                     'channel_id': channel.id, 'provider_flow_id': provider_id, 'supported': False, 'status': status,
+                    'meta_business_account_id': credentials.business_account_id if twilio else False,
                     'name': self._liwan_unique_name(channel, item['name']),
                     'category': item['category'] if item['category'] in CATEGORY_NAMES else 'other',
                 })
@@ -423,13 +477,12 @@ class LiwanInboxFlow(models.Model):
             lambda flow: flow.status == 'draft' and flow.provider_flow_id and flow.provider_flow_id not in remote
             and not flow._liwan_is_used(),
         ).unlink()
-        flows = self.search([('channel_id', '=', channel.id)])
-        for flow in flows.filtered(lambda flow: flow.status in LIVE_STATUSES):
+        for flow in self.search(account_domain + [('status', 'in', LIVE_STATUSES)]):
             if flow.status == 'published' and flow.replaces_id:
                 flow._liwan_settle(credentials)
             else:
                 flow._liwan_refresh(credentials)
-        return flows
+        return self.search(domain)
 
     @api.model
     def _liwan_apply_update(self, channel, update):

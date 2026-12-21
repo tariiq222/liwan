@@ -23,6 +23,23 @@ export const InboxRefSchema = z.object({ id: Id, name: z.string() }).strict()
 export const InboxRefListSchema = list(InboxRefSchema)
 
 export const InboxChannelKindSchema = z.enum(['whatsapp', 'tiktok'])
+const InboxChannelProviderFields = {
+  provider: z.literal('twilio').optional(),
+  has_meta: z.boolean().optional(),
+}
+const InboxChannelRefFields = {
+  ...InboxRefSchema.shape,
+  kind: InboxChannelKindSchema,
+  ...InboxChannelProviderFields,
+}
+const completeProviderRef = ({ provider, has_meta }: { provider?: 'twilio'; has_meta?: boolean }) =>
+  (provider === 'twilio') === (has_meta !== undefined)
+export const InboxChannelProviderRefSchema = InboxRefSchema.extend(InboxChannelProviderFields).strict().refine(completeProviderRef)
+export const InboxAutomationChannelListSchema = list(InboxChannelProviderRefSchema)
+const validChannelProviderRef = (value: { kind: string; provider?: string; has_meta?: boolean }) => value.provider === 'twilio'
+  ? value.kind === 'whatsapp' && value.has_meta !== undefined
+  : value.has_meta === undefined
+
 export const InboxChannelStateSchema = z.enum(['draft', 'connected', 'error', 'disabled'])
 export const InboxConversationStateSchema = z.enum(['open', 'pending', 'resolved', 'closed'])
 export const InboxPrioritySchema = z.enum(['low', 'normal', 'high', 'urgent'])
@@ -57,7 +74,7 @@ export const InboxContactDetailSchema = InboxContactSchema.extend({
 export const InboxConversationSchema = z.object({
   id: Id,
   contact: InboxContactSchema,
-  channel: z.object({ id: Id, name: z.string(), kind: InboxChannelKindSchema }).strict(),
+  channel: z.object(InboxChannelRefFields).strict().refine(validChannelProviderRef),
   department: InboxRefSchema.nullable(),
   assignee: InboxRefSchema.nullable(),
   state: InboxConversationStateSchema,
@@ -372,6 +389,7 @@ export const InboxTemplateSchema = z.object({
   param_count: z.number().int().nonnegative(),
   // Meta accepts edits of approved, rejected and paused templates only.
   editable: z.boolean(),
+  can_delete: z.boolean().optional(),
   // False when the template uses a part LiwanOS cannot fill (named variables, catalog buttons, ...):
   // it is then neither sent nor edited from LiwanOS.
   supported: z.boolean(),
@@ -590,14 +608,14 @@ export const InboxPinSchema = z.object({ pin: z.string().regex(/^\d{6}$/) }).str
 // a secret: a picture or template-sample upload needs it.
 export const InboxChannelConnectionSchema = z.object({
   id: Id,
-  provider: z.enum(['meta', 'tiktok']),
+  provider: z.enum(['meta', 'twilio', 'tiktok']),
   external_id: z.string(),
   label: z.string(),
   app_id: z.string().nullable(),
   state: z.enum(['pending', 'connected', 'error', 'disabled']),
   status_message: z.string(),
 }).strict()
-// GET /api/v1/inbox/channels/accounts?kind=: the company's accounts of the kind's provider that are not disabled, for a
+// GET /api/v1/inbox/channels/accounts?kind=: the company's accounts compatible with the kind, for a
 // holder of the channels capability who may not read the integrations page.
 export const InboxChannelAccountListSchema = list(InboxChannelConnectionSchema)
 
@@ -607,9 +625,12 @@ export const InboxChannelSchema = z.object({
   kind: InboxChannelKindSchema,
   state: InboxChannelStateSchema,
   department: InboxRefSchema.nullable(),
-  // WhatsApp's phone number id, a number under the connected business account; null on a TikTok channel.
+  // The Meta phone number ID or Twilio E.164 sender. TikTok has no number.
   phone_number_id: z.string().nullable(),
   connection: InboxChannelConnectionSchema,
+  twilio_webhook_url: z.url({ protocol: /^https$/ }).nullable().optional(),
+  meta_connection: InboxChannelConnectionSchema.nullable().optional(),
+  meta_phone_number_id: z.string().nullable().optional(),
   last_error: z.string().nullable(),
   last_event_at: UtcDateTime.nullable(),
   // Meta's number health for WhatsApp; "unknown" until read, and never checked on a TikTok channel.
@@ -620,28 +641,45 @@ export const InboxChannelSchema = z.object({
   tiktok_welcome_audit: z.enum(['reviewing', 'approved', 'rejected']).nullable().default(null),
   tiktok_questions_enabled: z.boolean().default(false),
   tiktok_prompts_enabled: z.boolean().default(false),
-}).strict()
+}).strict().refine((value) => {
+  const { connection, meta_connection: meta, meta_phone_number_id: number } = value
+  return connection.provider === 'twilio'
+    ? value.kind === 'whatsapp' && value.twilio_webhook_url !== undefined && ((meta === null && number === null) || (meta?.provider === 'meta' && typeof number === 'string'))
+    : meta === undefined && number === undefined && value.twilio_webhook_url === undefined
+})
 export const InboxChannelListSchema = list(InboxChannelSchema)
 // A channel a template, form or automation page may pick: nothing its administrator sees (provider ids, secrets,
 // health) is part of this reference.
 export const InboxChannelWorkSchema = z.object({
-  id: Id,
-  name: z.string(),
-  kind: InboxChannelKindSchema,
+  ...InboxChannelRefFields,
   department: InboxRefSchema.nullable(),
-}).strict()
+}).strict().refine(validChannelProviderRef)
 export const InboxChannelWorkListSchema = list(InboxChannelWorkSchema)
 
-// A channel picks a connected account of its provider: `meta` for WhatsApp, `tiktok` for TikTok. The number id is
-// WhatsApp's and is absent on a TikTok channel.
+export const InboxMetaPhoneNumberIdSchema = z.string().regex(/^\d{5,32}$/)
+export const InboxTwilioPhoneNumberSchema = z.string().regex(/^\+[1-9]\d{6,14}$/)
+
+const metaLinkFields = {
+  meta_connection_id: Id.nullable().optional(),
+  meta_phone_number_id: InboxMetaPhoneNumberIdSchema.nullable().optional(),
+}
+function completeMetaLink(value: { meta_connection_id?: number | null; meta_phone_number_id?: string | null }) {
+  if (typeof value.meta_connection_id === 'number') return typeof value.meta_phone_number_id === 'string'
+  return value.meta_connection_id === value.meta_phone_number_id
+}
+
+// The connected account determines the provider. Only a Twilio sender can carry a complementary Meta pair.
 export const InboxChannelCreateSchema = z.discriminatedUnion('kind', [
   z.object({
     name: z.string().min(1).max(128),
     kind: z.literal('whatsapp'),
     department_id: Id.nullable().optional(),
     connection_id: Id,
-    phone_number_id: z.string().regex(/^\d{5,32}$/),
-  }).strict(),
+    phone_number_id: z.union([InboxMetaPhoneNumberIdSchema, InboxTwilioPhoneNumberSchema]),
+    ...metaLinkFields,
+  }).strict()
+    .refine(completeMetaLink, { path: ['meta_phone_number_id'] })
+    .refine(value => value.meta_connection_id === undefined || InboxTwilioPhoneNumberSchema.safeParse(value.phone_number_id).success, { path: ['meta_connection_id'] }),
   z.object({
     name: z.string().min(1).max(128),
     kind: z.literal('tiktok'),
@@ -654,7 +692,8 @@ export const InboxChannelPatchSchema = z.object({
   name: z.string().min(1).max(128).optional(),
   department_id: Id.nullable().optional(),
   state: z.literal('disabled').optional(),
-}).strict()
+  ...metaLinkFields,
+}).strict().refine(completeMetaLink, { path: ['meta_phone_number_id'] })
 
 // ---------------------------------------------------------------- automation
 
@@ -686,7 +725,7 @@ export const InboxAutoContentSchema = z.union([
   z.object({ commerce: InboxCommerceContentSchema }).strict(),
 ])
 
-export const InboxChannelAutomationSchema = z.object({
+export const InboxChannelAutomationWriteSchema = z.object({
   welcome: z.object({
     enabled: z.boolean(),
     // Also greet a returning customer whose last message is at least this many days old; 0 greets new conversations only.
@@ -710,6 +749,9 @@ export const InboxChannelAutomationSchema = z.object({
   automation => (!automation.welcome.enabled || automation.welcome.content) && (!automation.away.enabled || automation.away.content),
   'an enabled automatic message needs content',
 )
+
+export const InboxChannelAutomationSchema = InboxChannelAutomationWriteSchema.safeExtend(InboxChannelProviderFields)
+  .refine(completeProviderRef)
 
 export const InboxRuleMatchKindSchema = z.enum(['any', 'contains', 'exact', 'starts_with', 'option', 'flow', 'order'])
 export const InboxRuleHoursSchema = z.enum(['any', 'inside', 'outside'])
@@ -858,6 +900,7 @@ export type InboxUnavailableRelease = z.infer<typeof InboxUnavailableReleaseSche
 export type InboxWorkingHours = z.infer<typeof InboxWorkingHoursSchema>
 export type InboxAutoContent = z.infer<typeof InboxAutoContentSchema>
 export type InboxChannelAutomation = z.infer<typeof InboxChannelAutomationSchema>
+export type InboxChannelAutomationWrite = z.infer<typeof InboxChannelAutomationWriteSchema>
 export type InboxRuleMatchKind = z.infer<typeof InboxRuleMatchKindSchema>
 export type InboxRule = z.infer<typeof InboxRuleSchema>
 export type InboxRuleWrite = z.infer<typeof InboxRuleWriteSchema>

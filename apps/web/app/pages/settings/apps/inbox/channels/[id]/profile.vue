@@ -15,7 +15,9 @@ const id = computed(() => {
 })
 const channelQuery = useInboxChannel(id)
 const channel = channelQuery.data
-const profile = useInboxBusinessProfile(id, hydrated)
+const isTwilio = computed(() => channel.value?.connection.provider === 'twilio')
+const pictureConnection = computed(() => isTwilio.value ? (channel.value?.meta_connection?.state === 'connected' ? channel.value.meta_connection : null) : channel.value?.connection)
+const profile = useInboxBusinessProfile(id, computed(() => hydrated.value && channel.value?.kind === 'whatsapp'))
 const backTo = '/settings/apps/inbox#channels'
 </script>
 
@@ -32,7 +34,7 @@ const backTo = '/settings/apps/inbox#channels'
       <InboxChannelTabs :channel-id="id" :kind="channel.kind" />
       <SharedLoadingSkeleton v-if="!hydrated || profile.isPending.value" />
       <SharedErrorState v-else-if="profile.error.value" :error="profile.error.value" :title="profile.error.value instanceof Error && profile.error.value.message ? profile.error.value.message : t('inbox.profile.loadError')" data-testid="inbox-profile-error" @retry="profile.refetch()" />
-      <InboxBusinessProfileForm v-else-if="profile.data.value" :channel-id="id" :channel-name="channel.name" :connection-id="channel.connection.id" :app-id="channel.connection.app_id" :profile="profile.data.value" />
+      <InboxBusinessProfileForm v-else-if="profile.data.value" :channel-id="id" :channel-name="channel.name" :connection-id="pictureConnection?.id" :app-id="pictureConnection?.app_id ?? null" :profile="profile.data.value" />
     </template>
   </SharedRecordPage>
 </template>
