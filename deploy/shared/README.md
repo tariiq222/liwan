@@ -451,13 +451,20 @@ One backup is `<stateDir>/backups/<backup id>/`:
 | `reservation.json` | the attempt that took it (`digest`, `attemptId`, `sourceImageId`, `postgresImageId`), mode 0640 so the worker's group can read it |
 | `store/<tenant id>/candidate/<UTC stamp>/artifact.tar.enc` | the one encrypted artifact: `database.dump`, `objects.index`, `objects/<key>` and the snapshot manifest in one archive (`aes-256-cbc-pbkdf2`, `openssl -pass file:`), mode 0600 |
 | `store/<tenant id>/candidate/<UTC stamp>/checksums.sha256` | the digests of the ciphertext and the manifest, mode 0600 |
-| `store/<tenant id>/candidate/<UTC stamp>/manifest.json` | the package manifest (`format: "odoo-pg-bucket-v3"`, `key_id`, `kind: "candidate"`, `consistency: "SNAPSHOT"`), written last, mode 0640; the success marker of the capture |
+| `store/<tenant id>/candidate/<UTC stamp>/manifest.json` | the package manifest (`format: "odoo-pg-bucket-v4"`, `key_id`, `kind: "candidate"`, `consistency: "SNAPSHOT"`), written last, mode 0640; the success marker of the capture |
 
 The store is a filesystem store of its own per backup, so a restore fetches exactly that artifact with the package's
 `fetch_artifact` and the tenant deletion that removes `backups/<id>` removes it whole. The manifest carries an HMAC
 keyed from the passphrase of the key its `key_id` names; the control plane cannot check it and reads only the fields, while the effect authenticates
 it in `observe` and before every restore. The plaintext exists only as mode 0600 files in a private directory inside
 the backup directory, removed when the capture or the restore ends.
+
+**Size and time.** A workspace of any size is captured and restored; `deploy/OPERATIONS.md` ("Size, disk and time") states the
+bounds. The operator sees the refusals by name: `storage_insufficient` (the state or Docker disk has no room, checked before
+the first byte), `artifact_limit` and `archive_limit` (a stream held more than the source or the manifest states),
+`artifact_stalled` (a stage moved nothing for 20 minutes), `object_storage_unsupported`
+(the workspace keeps files in a bucket, which no capture copies yet) and `backup_format_retired` (a backup an earlier release wrote: take
+a new one). The worker renews the job's lease while the effect runs and while it reads the result back.
 
 **The key.** Both paths use `LIWAN_BACKUP_KEYRING_DIR` and `LIWAN_BACKUP_KEY_ID`: an absolute path to a directory of
 mode 0700 holding one file per key id (each mode 0600 or 0400, one line of 16 to 1022 bytes) and the id captures use,

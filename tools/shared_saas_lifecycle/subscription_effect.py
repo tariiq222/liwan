@@ -864,9 +864,18 @@ class ComposeRunner(odoo_effect.Runner):
         self.classification = self.root / 'classifications' / (self.database + '.json')
         for file in (completion, self.classification):
             odoo_effect.no_symlink(file)
-            if not file.is_file() or file.stat().st_size > MAX_OUTPUT:
+            if not file.is_file():
                 raise EffectError('restore_target_unverified')
-        proof = json.loads(completion.read_text())
+        if self.classification.stat().st_size > MAX_OUTPUT:
+            raise EffectError('restore_target_unverified')
+        # No size limit on the receipt: it carries the restored inventory, one row per attachment, and only the effect
+        # account can write it. The whole file must parse, so a truncated receipt is never read as a shorter one.
+        try:
+            proof = json.loads(completion.read_text())
+        except ValueError:
+            raise EffectError('restore_target_unverified') from None
+        if not isinstance(proof, dict):
+            raise EffectError('restore_target_unverified')
         expected = {key: binding[key] for key in ('approvalId', 'backupId', 'digest', 'manifestSha256')}
         expected['targetDatabase'] = self.database
         if any(proof.get(key) != value for key, value in expected.items()):

@@ -2197,6 +2197,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue([call for call in self.runner.calls if call[:2] == ['systemctl', 'start']])
         self.assertFalse(self.compose_stops())
 
+    def test_a_tenant_on_object_storage_rolls_back_under_its_own_reason(self):
+        original = self.runner.answer
+        self.runner.answer = lambda argv, stdin: (
+            (release.cli.EXIT_OBJECT_STORAGE, '') if 'capture' in argv and '--tenant' in argv else original(argv, stdin))
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back object_storage_unsupported')
+
     def test_the_control_migration_is_rehearsed_on_the_captured_backup_before_maintenance(self):
         self.assertEqual(self.main(), release.EXIT_OK)
         (restore,) = [call for call in self.runner.calls if any('restore_control_plane.py' in word for word in call)]

@@ -8,12 +8,15 @@ OCA_PATH="$(python3 -B tools/oca_addons.py path --check)"
 W="$(mktemp -d)"
 mkdir -p "$W/data" "$W/restored" "$W/logs"
 SRC_DB="liwan_drill_src_scratch"
+# The role that restores: a tenant dump runs code as whoever restores it, so verify refuses one with power over the server.
+RST_USER="liwan_drill_restore"
 RST_DB="liwan_drill_restored_scratch"
 RST2_DB="liwan_drill_restored2_scratch"
 MODULES="$(python3 -B tools/catalog_check.py --release-modules)"
 cleanup() {
   if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; fi
   for db in "$SRC_DB" "$RST_DB" "$RST2_DB"; do dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" 2>/dev/null || true; done
+  dropuser -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$RST_USER" 2>/dev/null || true
   rm -rf "$W"
 }
 trap cleanup EXIT
@@ -21,6 +24,12 @@ for db in "$SRC_DB" "$RST_DB" "$RST2_DB"; do dropdb -h "$PGHOST" -p "$PGPORT" -U
 # The workflow points PG_BIN_DIR at the versioned client because Debian's pg_wrapper fails against the service container.
 B="${PG_BIN_DIR:-$(dirname "$(command -v pg_dump)")}"
 export PATH="$B:$PATH"
+# psql of PG_BIN_DIR (the CI job's PostgreSQL 16 client) reads the password from its own environment with \getenv (psql 15 and later).
+psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -q -v ON_ERROR_STOP=1 -v role="$RST_USER" <<'SQL'
+\getenv secret PGPASSWORD
+DROP ROLE IF EXISTS :"role";
+SELECT format('CREATE ROLE %I LOGIN CREATEDB PASSWORD %L', :'role', :'secret') \gexec
+SQL
 export LIWAN_COMMERCIAL_CONFIG="$W/restore-classification.json"
 python3 deploy/classification.py fixture --database "$SRC_DB" --mode non_saas --output "$LIWAN_COMMERCIAL_CONFIG"
 "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$PGUSER" \
@@ -45,11 +54,11 @@ backup fetch --tenant "$SRC_DB" --kind hourly --store-root "$W/store" --destinat
 cp "$W/backup/manifest.json" "$W/original-manifest.json"
 verify() { backup verify --backup-dir "$W/backup" --target-db "$1" \
   --target-filestore "$W/restored/filestore/$1" --pg-restore "$B/pg_restore" \
-  --psql "$B/psql" --pg-host "$PGHOST" --pg-port "$PGPORT" --pg-user "$PGUSER"; }
+  --psql "$B/psql" --pg-host "$PGHOST" --pg-port "$PGPORT" --pg-user "$RST_USER"; }
 verify "$RST_DB"
 # Classified restored databases must start without a mapping or billing service.
 unset LIWAN_COMMERCIAL_CONFIG
-"$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$PGUSER" \
+"$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$RST_USER" \
   --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$PWD/odoo-addons,$OCA_PATH" --data-dir="$W/restored" \
   -d "$RST_DB" --http-port="$ODOO_PORT" --workers=0 --max-cron-threads=0 > "$W/restored-odoo.log" 2>&1 &
 SERVER_PID=$!
@@ -60,7 +69,7 @@ for _ in $(seq 1 60); do
 done
 curl -fsS -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$ODOO_PORT/web/health"
 kill "$SERVER_PID"; wait "$SERVER_PID" || true; SERVER_PID=
-missing="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$RST_DB" -At -v ON_ERROR_STOP=1 -c 'SELECT store_fname FROM ir_attachment WHERE store_fname IS NOT NULL ORDER BY store_fname LIMIT 1')"
+missing="$(psql -h "$PGHOST" -p "$PGPORT" -U "$RST_USER" -d "$RST_DB" -At -v ON_ERROR_STOP=1 -c 'SELECT store_fname FROM ir_attachment WHERE store_fname IS NOT NULL ORDER BY store_fname LIMIT 1')"
 test -n "$missing"
 rm "$W/backup/objects/$missing"
 if verify "$RST2_DB"; then echo "negative case passed unexpectedly"; exit 1; fi

@@ -947,8 +947,9 @@ class Releaser:
             self.run_held_capture(CONTROL_DB, pipeline + common + [
                 '--control-plane', '--db-name', CONTROL_DB, '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
                 '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER], env)
-        except CommandFailed:
-            raise ReleaseError('backup_failed') from None
+        except CommandFailed as failed:
+            # A workspace on object storage is no fault of the host: no second run of this release will capture it either.
+            raise ReleaseError('object_storage_unsupported' if failed.returncode == cli.EXIT_OBJECT_STORAGE else 'backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run)
 

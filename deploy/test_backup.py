@@ -23,13 +23,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import tracemalloc
 import unittest
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from deploy.backup import artifact, bucket, lock as lock_module, recover, snapshot, store as store_module
+from deploy.backup import artifact, bucket, disk_space, watch, lock as lock_module, recover, snapshot, store as store_module
 from deploy.backup.capture import (
     CONTROL_PLANE_SOURCE,
     DELETE_BEYOND_WINDOW,
@@ -49,6 +51,7 @@ from deploy.backup.capture import (
 from deploy.backup.cli import (
     EXIT_HELD,
     EXIT_NOT_VERIFIED,
+    EXIT_OBJECT_STORAGE,
     EXIT_OK,
     EXIT_REFUSED,
     REGISTRY_ENVIRONMENT_VARIABLE,
@@ -61,7 +64,9 @@ from deploy.backup.dump import (
     pg_restore_beside,
     validate_db_name,
 )
-from deploy.backup.errors import BackupError, BackupHeldError, PurgeIncompleteError
+from deploy.backup.errors import (
+    BackupError, BackupFormatError, BackupHeldError, PurgeIncompleteError, StorageInsufficientError,
+)
 from deploy.backup.keyring import (
     KEY_ID_ENVIRONMENT_VARIABLE,
     KEYRING_ENVIRONMENT_VARIABLE,
@@ -79,7 +84,7 @@ from deploy.backup.manifest import (
     parse_stamp,
 )
 from deploy.backup.snapshot import CaptureSource, validate_filestore
-from deploy.backup.verify import SQL_ATTACHMENTS, SQL_INSTALLED_NAMES, SQL_STUCK, expected_modules
+from deploy.backup.verify import SQL_ATTACHMENTS, SQL_INSTALLED_NAMES, SQL_POWERFUL_ROLES, SQL_STUCK, expected_modules
 from deploy.s3_client import FilesystemStore, StorageError
 
 def drill_record_verified(record: Path, now: datetime | None = None) -> bool:
@@ -92,6 +97,7 @@ TENANT = 'acme'
 DUMP_BYTES = b'PGDMP a candidate dump'
 ATTACHMENT_BYTES = b'attachment payload'
 STAMP = '2026-11-08T00:00:00+00:00'
+DATABASE_BYTES = 8192
 
 
 @dataclass
@@ -160,7 +166,7 @@ def attachment_rows(filestore: Path | None) -> list[tuple[object, ...]]:
 
 
 def fake_pg_dump(writes: bool = True, *, filestore: Path | None = None, modules=SETTLED_MODULES,
-                 attachments=None):
+                 attachments=None, database_bytes=DATABASE_BYTES):
     """A stand-in for ``pg_dump`` and its ``pg_restore``.
 
     ``pg_dump`` writes the file named by ``-f``, like the real one. ``pg_restore`` prints the
@@ -170,6 +176,8 @@ def fake_pg_dump(writes: bool = True, *, filestore: Path | None = None, modules=
     """
 
     def handler(argv, **_kwargs) -> Completed:
+        if Path(argv[0]).name == 'psql':
+            return Completed(stdout=f'{database_bytes}\n')
         target = Path(argv[argv.index('-f') + 1])
         if Path(argv[0]).name == 'pg_restore':
             table = next(argument for argument in argv if argument.startswith('--table=')).split('=', 1)[1]
@@ -239,8 +247,8 @@ class PipelineCase(unittest.TestCase):
         return path
 
     def pg_dump(self) -> Path:
-        """The configured ``pg_dump``, with the ``pg_restore`` a capture expects beside it."""
-        for name in ('pg_dump', 'pg_restore'):
+        """The configured ``pg_dump``, with the clients a capture expects beside it."""
+        for name in ('pg_dump', 'pg_restore', 'psql'):
             (self.root / name).write_text('', encoding='utf-8')
         return self.root / 'pg_dump'
 
@@ -551,6 +559,8 @@ class TestManifest(PipelineCase):
             'contents_sha256': 'd' * 64,
             'contents_object_count': 2,
             'contents_object_bytes': 20,
+            'attachment_count': 3,
+            'database_bytes': DATABASE_BYTES,
             'key_id': 'k1',
         }
         fields.update(overrides)
@@ -564,13 +574,13 @@ class TestManifest(PipelineCase):
         )
         self.assertEqual(manifest.consistency, 'SNAPSHOT')
         self.assertEqual(manifest.cipher, 'aes-256-cbc-pbkdf2')
-        self.assertEqual(manifest.payload()['format'], 'odoo-pg-bucket-v3')
+        self.assertEqual(manifest.payload()['format'], 'odoo-pg-bucket-v4')
         self.assertEqual(manifest.payload()['key_id'], 'k1')
 
     def test_a_manifest_without_one_half_or_with_a_zeroed_one_is_refused(self):
         valid = json.loads(self.manifest().to_json(self.keyring))
         for field_name in ('database_sha256', 'contents_sha256', 'contents_object_count',
-                           'contents_object_bytes'):
+                           'contents_object_bytes', 'attachment_count', 'database_bytes'):
             absent = {key: value for key, value in valid.items() if key != field_name}
             with self.subTest(field_name=field_name), self.assertRaises(BackupError):
                 BackupManifest.from_json(json.dumps(absent), self.keyring)
@@ -582,9 +592,9 @@ class TestManifest(PipelineCase):
 
     def test_another_format_is_refused_rather_than_upgraded(self):
         payload = json.loads(self.manifest().to_json(self.keyring))
-        for other in ('odoo-pg-bucket', 'odoo-pg-bucket-v4'):
+        for other in ('odoo-pg-bucket', 'odoo-pg-bucket-v5'):
             payload['format'] = other
-            with self.subTest(format=other), self.assertRaisesRegex(BackupError, 'odoo-pg-bucket-v3'):
+            with self.subTest(format=other), self.assertRaisesRegex(BackupError, 'odoo-pg-bucket-v4'):
                 BackupManifest.from_json(json.dumps(payload), self.keyring)
         payload.pop('format')
         with self.assertRaises(BackupError):
@@ -650,11 +660,13 @@ class TestManifest(PipelineCase):
         payload.pop('key_id')
         with self.assertRaisesRegex(BackupError, 'names no valid key_id'):
             BackupManifest.from_json(json.dumps(payload), self.keyring)
-        payload.update(format='odoo-pg-bucket-v2')
-        with self.assertRaisesRegex(BackupError, 'odoo-pg-bucket-v2 manifest names no backup key.*release that wrote it'):
-            BackupManifest.from_json(json.dumps(payload), self.keyring)
+        for retired in ('odoo-pg-bucket-v2', 'odoo-pg-bucket-v3'):
+            payload.update(format=retired)
+            with self.subTest(format=retired), self.assertRaisesRegex(
+                    BackupFormatError, f'a {retired} manifest is refused.*release that wrote it'):
+                BackupManifest.from_json(json.dumps(payload), self.keyring)
         for bad in ('K1', '', 3, None, 'a' * 33):
-            payload.update(format='odoo-pg-bucket-v3', key_id=bad)
+            payload.update(format='odoo-pg-bucket-v4', key_id=bad)
             with self.subTest(key_id=bad), self.assertRaises(BackupError):
                 BackupManifest.from_json(json.dumps(payload), self.keyring)
 
@@ -815,6 +827,8 @@ class TestCapture(PipelineCase):
         roots = []
 
         def inspect(argv, **kwargs):
+            if Path(argv[0]).name == 'psql':
+                return self.postgres()(argv, **kwargs)
             staged = Path(argv[argv.index('-f') + 1]).parent
             roots.append(staged.parent)
             self.assertEqual(staged.parent.stat().st_mode & 0o777, 0o700)
@@ -843,7 +857,7 @@ class TestCapture(PipelineCase):
 
     def test_the_dump_is_the_one_pg_dump_argv_and_carries_no_password_flag(self):
         self.capture()
-        argv = self.runner.calls[0]
+        (argv,) = self.runner.calls_to('pg_dump')
         self.assertEqual(argv[0], str(self.source().pg_dump))
         self.assertEqual(argv[1:4], ['-Fc', '--serializable-deferrable', '--no-password'])
         self.assertEqual(argv[argv.index('-d') + 1], 'liwan_scratch')
@@ -1210,7 +1224,7 @@ class TestCandidateArtifact(PipelineCase):
             arguments = [str(argument) for argument in argv]
             if Path(arguments[0]).name == 'pg_restore':
                 return Completed()
-            if SQL_STUCK in arguments:
+            if SQL_STUCK in arguments or SQL_POWERFUL_ROLES in arguments:
                 return Completed(stdout='0\n')
             if SQL_ATTACHMENTS in arguments:
                 return Completed(stdout='')
@@ -1287,7 +1301,7 @@ class TestCandidateArtifact(PipelineCase):
                     arguments = [str(argument) for argument in argv]
                     if Path(arguments[0]).name == 'pg_restore':
                         return Completed()
-                    if SQL_STUCK in arguments:
+                    if SQL_STUCK in arguments or SQL_POWERFUL_ROLES in arguments:
                         return Completed(stdout='0\n')
                     if SQL_ATTACHMENTS in arguments:
                         return Completed(stdout='\n'.join(_keys) + '\n')
@@ -2354,6 +2368,44 @@ class TestSnapshot(PipelineCase):
                 self.assertEqual(len(runner.calls_to('pg_dump')), 1)
                 shutil.rmtree(self.root / 'snapshot')
 
+    def test_a_file_stored_in_a_row_is_never_held_in_memory(self):
+        script = self.root / 'ir_attachment.sql'
+        with script.open('w') as handle:
+            handle.write('COPY public.ir_attachment (id, db_datas, store_fname) FROM stdin;\n1\t')
+            for _ in range(64):
+                handle.write('f' * 1024 * 1024)
+            handle.write('\tab/cdef\n2\t\\N\tab/other\n\\.\n')
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(list(copy_rows(script, 'ir_attachment', ('id', 'store_fname'))), [('1', 'ab/cdef'), ('2', 'ab/other')])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 16 * 1024 * 1024)
+
+    def test_a_capture_that_waits_on_its_database_is_ended_at_the_ceiling_under_its_own_name(self):
+        def hanging(argv, **kwargs):
+            if Path(argv[0]).name == 'psql':
+                time.sleep(30)
+            return self.postgres()(argv, **kwargs)
+
+        stdout = io.StringIO()
+        with mock.patch.object(watch, 'CEILING_FLOOR_SECONDS', 0.5), _environment(self.key_environment()), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['capture', '--tenant', TENANT, '--kind', 'candidate', '--db-name', 'liwan_scratch', '--filestore', str(self.filestore()),
+                         '--store-root', str(self.root / 'bucket'), '--work-root', str(self.work_root), '--pg-dump', str(self.pg_dump())],
+                        runner=Runner(hanging))
+        self.assertEqual((code, json.loads(stdout.getvalue())), (EXIT_REFUSED, {'status': 'refused', 'reason': 'stage_ceiling'}))
+
+    def test_a_workspace_on_object_storage_is_refused_under_its_own_name(self):
+        sha1 = hashlib.sha1(ATTACHMENT_BYTES).hexdigest()
+        row = (1, 'row', 'tenant_s3://ab/cdef', len(ATTACHMENT_BYTES), sha1)
+        self.filestore()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with _environment(self.key_environment()), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(['capture', '--tenant', TENANT, '--kind', 'candidate', '--db-name', 'liwan_scratch', '--filestore', str(self.filestore()),
+                         '--store-root', str(self.root / 'bucket'), '--work-root', str(self.work_root), '--pg-dump', str(self.pg_dump())],
+                        runner=Runner(self.postgres(attachments=lambda: [row])))
+        self.assertEqual((code, json.loads(stdout.getvalue())), (EXIT_OBJECT_STORAGE, {'status': 'refused', 'reason': 'object_storage_unsupported'}))
+        self.assertIn('object storage', stderr.getvalue())
+
     def test_a_referenced_link_or_special_file_is_not_an_object_and_is_refused(self):
         filestore = self.filestore()
         links = filestore / 'ab'
@@ -2375,6 +2427,9 @@ class TestSnapshot(PipelineCase):
             def dump(self, db_name, target):
                 clients(['pg_dump', '-d', db_name, '-f', str(target)])
 
+            def database_bytes(self, db_name):
+                return DATABASE_BYTES
+
             def table_data(self, dump, table, target):
                 clients(['pg_restore', f'--table={table}', '-f', str(target), str(dump)])
 
@@ -2390,6 +2445,38 @@ class TestSnapshot(PipelineCase):
         ):
             with self.assertRaisesRegex(BackupError, 'exactly one'):
                 snapshot.snapshot(source, self.root / 'other', runner=Runner())
+
+    def test_a_workspace_the_work_disk_cannot_hold_is_refused_before_the_dump(self):
+        runner = Runner(fake_pg_dump(database_bytes=shutil.disk_usage(self.root).free))
+        with self.assertRaisesRegex(StorageInsufficientError, '^storage_insufficient$'):
+            snapshot.snapshot(self.source(), self.root / 'snapshot', runner=runner)
+        self.assertEqual(runner.calls_to('pg_dump'), [])
+        with self.assertRaisesRegex(BackupError, 'did not report its size'):
+            snapshot.snapshot(self.source(), self.root / 'snapshot', runner=Runner(fake_pg_dump(database_bytes='ERROR')))
+
+    def test_rows_that_state_more_than_the_disk_holds_refuse_the_capture_before_the_first_object(self):
+        self.attachment()
+        row = (1, 'row', 'ab/cdef', shutil.disk_usage(self.root).free, hashlib.sha1(ATTACHMENT_BYTES).hexdigest())
+        with mock.patch.object(bucket.DirectoryBucket, 'get_files', side_effect=AssertionError('copied')), \
+                self.assertRaises(StorageInsufficientError):
+            snapshot.snapshot(self.source(), self.root / 'snapshot', runner=Runner(fake_pg_dump(attachments=lambda: [row])))
+
+    def test_the_size_is_asked_outside_the_tenant_database(self):
+        snapshot.snapshot(self.source(), self.root / 'snapshot', runner=self.runner)
+        (argv,) = self.runner.calls_to('psql')
+        self.assertEqual(argv[argv.index('-d') + 1], 'postgres')
+        self.assertEqual(argv[-1], "SELECT pg_catalog.pg_database_size('liwan_scratch')")
+
+    def test_a_disk_that_cannot_hold_the_artifact_refuses_the_fetch_before_the_download(self):
+        self.attachment()
+        self.capture()
+        ref = recover.latest_artifact(self.store, TENANT)
+        usage = shutil.disk_usage(self.root)
+        with mock.patch.object(disk_space.shutil, 'disk_usage', return_value=usage._replace(free=disk_space.STORAGE_RESERVE_BYTES)), \
+                mock.patch.object(FilesystemStore, 'get_file', side_effect=AssertionError('downloaded')), \
+                self.assertRaises(StorageInsufficientError):
+            recover.fetch_artifact(self.store, ref, self.root / 'fetched', keyring=self.keyring, runner=self.runner)
+        self.assertFalse((self.root / 'fetched').exists())
 
     def test_a_live_filestore_is_not_walked_before_the_copy(self):
         """Odoo may be writing: a link or a pipe nothing references is not this capture's concern."""

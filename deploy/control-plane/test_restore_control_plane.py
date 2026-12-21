@@ -50,7 +50,7 @@ from deploy.backup.keyring import (
     KEYRING_ENVIRONMENT_VARIABLE,
     Keyring,
 )
-from deploy.backup.snapshot import CaptureSource
+from deploy.backup.snapshot import CaptureSource, database_size_sql
 from deploy.s3_client import FilesystemStore
 
 PASSPHRASE = 'correct horse battery staple for liwan'
@@ -108,6 +108,8 @@ class ScriptedTools:
         if name == 'pg_restore':
             return Completed(1, stderr='pg_restore: error: could not execute query\n') if self._restore_fails else Completed()
         statement = argv[argv.index('-c') + 1] if '-c' in argv else ''
+        if statement == database_size_sql('liwan_control'):
+            return Completed(stdout='8192\n')
         if statement.startswith('SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database'):
             return Completed(stdout='t\n' if any(statement == database_exists_sql(name) for name in self._existing) else 'f\n')
         if statement.startswith('SELECT datname FROM pg_catalog.pg_database'):
@@ -158,6 +160,7 @@ class RestoreCase(unittest.TestCase):
         self.bucket = self.root / 'bucket'
         pg_dump = self.root / 'pg_dump'
         pg_dump.write_text('', encoding='utf-8')
+        (self.root / 'psql').write_text('', encoding='utf-8')
         capture(
             store=FilesystemStore(self.bucket), tenant=CONTROL_PLANE_SOURCE,
             source=CaptureSource('liwan_control', None, pg_dump), kind='hourly',

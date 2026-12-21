@@ -32,10 +32,11 @@ from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from deploy.backup.artifact import DATABASE_MEMBER, MANIFEST_NAME, OBJECTS_DIRECTORY, footprints
+from deploy.backup.artifact import DATABASE_MEMBER, MANIFEST_NAME, OBJECTS_DIRECTORY, footprints, tar_members
 from deploy.backup.bucket import BUCKET_REFERENCE_SEPARATOR
 from deploy.backup.capture import RTO_SECONDS
-from deploy.backup.errors import BackupError, BackupHeldError, require
+from deploy.backup.disk_space import STORAGE_RESERVE_BYTES, Disk, require_restore_storage, space_for
+from deploy.backup.errors import BackupError, BackupHeldError, StorageInsufficientError, require
 from deploy.backup.lock import ReleaseHold, lock_directory
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, BackupManifest, as_utc, parse_stamp, require_tenant
 from deploy.backup.recover import fetch_artifact, latest_artifact
@@ -64,8 +65,6 @@ AI_TENANT_SCHEMA = Path(__file__).resolve().parents[1] / 'ai' / 'tenant_schema.s
 DB_SERVICE = 'db'
 RESTORE_DB_SERVICE = 'restore-db'
 DB_SERVICES = (DB_SERVICE, RESTORE_DB_SERVICE)
-MAX_ARCHIVE = 2 * 1024 * 1024 * 1024
-MAX_MEMBERS = 100000
 
 
 class ArchiveRefusedError(BackupError):
@@ -97,6 +96,7 @@ def restore_database_script(database: str, service: str) -> str:
     statements pinned to pg_catalog. The archive is then restored while logged in as the runtime role, which
     cannot get back to a superuser. ``-n public`` leaves out entries without a schema (extensions and their comments,
     schema entries and their ACLs) because the skeleton owns them; ``--no-owner`` gives every object to the login role.
+    ``--verbose`` names each item on stderr as it is done, so a caller can tell a long restore from a stuck one.
     Nothing is atomic across the stages: the caller drops the fresh target when one fails after its creation.
     """
     host = _host(service)
@@ -111,7 +111,7 @@ def restore_database_script(database: str, service: str) -> str:
             + admin + '-d "$1" -c ' + bootstrap + '\n'
             + admin + '-d postgres -v tenant_db="$1" -f - <<\'' + delimiter + "'\n" + schema.rstrip('\n') + '\n' + delimiter + '\n'
             + 'export PGPASSWORD="$ODOO_DB_PASSWORD"\n'
-            + 'exec pg_restore ' + host + ' -U ' + ODOO_RUNTIME_ROLE + ' --no-owner -n public --exit-on-error --single-transaction -d "$1"')
+            + 'exec pg_restore ' + host + ' -U ' + ODOO_RUNTIME_ROLE + ' --no-owner -n public --verbose --exit-on-error --single-transaction -d "$1"')
 
 
 def restore_ai_script(service: str) -> str:
@@ -131,7 +131,7 @@ def restore_ai_script(service: str) -> str:
             '  if printf \'%s\\n\' "$listing" | grep -Ev \'^;|^[0-9]+; [0-9]+ [0-9]+ (SCHEMA|ACL|COMMENT) \' | grep -q .; then echo ai_data_without_role >&2; exit 1; fi\n'
             '  exit 0\nfi\n'
             'export PGPASSWORD="$AI_DB_PASSWORD"\n'
-            'exec pg_restore ' + host + ' -U ' + AI_ROLE + ' --no-owner -n liwan_ai --exit-on-error --single-transaction -d "$1"')
+            'exec pg_restore ' + host + ' -U ' + AI_ROLE + ' --no-owner -n liwan_ai --verbose --exit-on-error --single-transaction -d "$1"')
 
 
 def drop_target_script(database: str, service: str) -> str:
@@ -141,45 +141,42 @@ def drop_target_script(database: str, service: str) -> str:
             'exec psql ' + _host(service) + ' -U ' + POSTGRES_ADMIN_ROLE + ' -v ON_ERROR_STOP=1 -q -d postgres -c ' + drop)
 
 
-def safe_members(archive):
-    """The members of a filestore tar when every one is a plain file or directory under a relative name, else a refusal.
+def safe_members(archive, count, size):
+    """The members of a filestore tar, each a plain file under a relative name; exactly ``count`` files of ``size`` bytes.
 
-    The text of this function is also run INSIDE the ``odoo`` container (see :func:`unpack_filestore_script`), so it
-    uses nothing but the standard library and the names that script defines.
+    The two figures come from the authenticated manifest: the first member or byte beyond them is ``archive_limit``, and
+    a tar that ends short of them is ``archive_invalid``. The text of this function and of ``tar_members`` is also run
+    INSIDE the ``odoo`` container (see :func:`unpack_filestore_script`), so they use nothing but the standard library and
+    the names that script defines.
     """
-    seen, files, directories, size, result = set(), set(), set(), 0, []
-    for member in archive:
+    files, directories, total = set(), set(), 0
+    for member in tar_members(archive):
         name = member.name
         path = PurePosixPath(name)
-        if (not name or len(name) > 1024 or name.startswith('/') or '\\' in name or '..' in path.parts
-                or str(path) != name.rstrip('/') or path.is_absolute()
-                or name in seen or not (member.isfile() or member.isdir())):
+        if (not name or len(name) > 1024 or '\\' in name or '..' in path.parts or str(path) != name
+                or path.is_absolute() or not member.isfile() or member.issparse() or member.size < 0):
             raise ArchiveRefusedError('archive_invalid')
-        normalized = str(path)
-        if normalized in seen or member.size < 0:
+        parents = {str(parent) for parent in path.parents if str(parent) != '.'}
+        if name in files or name in directories or parents & files:
             raise ArchiveRefusedError('archive_invalid')
-        parents = [str(parent) for parent in path.parents if str(parent) != '.']
-        if any(parent in files for parent in parents) or (member.isfile() and normalized in directories):
-            raise ArchiveRefusedError('archive_invalid')
-        directories.update(parents)
-        (files if member.isfile() else directories).add(normalized)
-        seen.add(normalized)
-        size += member.size
-        if size > MAX_ARCHIVE or len(seen) > MAX_MEMBERS:
+        files.add(name)
+        directories |= parents
+        total += member.size
+        if len(files) > count or total > size:
             raise ArchiveRefusedError('archive_limit')
-        result.append(member)
-    return result
+        yield member
+    if len(files) != count or total != size:
+        raise ArchiveRefusedError('archive_invalid')
 
 
-def validate_archive(path) -> int:
-    """The member count of the filestore tar at ``path``, or a refusal; nothing is extracted."""
+def validate_archive(path, count: int, size: int) -> None:
+    """Refuse the filestore tar at ``path`` unless it holds exactly ``count`` files of ``size`` bytes; nothing is extracted."""
     path = Path(path)
     require(path.is_absolute() and path.resolve() == path, 'runtime_path_invalid')
-    if path.stat().st_size > MAX_ARCHIVE:
-        raise ArchiveRefusedError('archive_limit')
     try:
         with tarfile.open(path, 'r:') as archive:
-            return len(safe_members(archive))
+            for _member in safe_members(archive, count, size):
+                pass
     except (tarfile.TarError, OSError):
         raise ArchiveRefusedError('archive_invalid') from None
 
@@ -189,38 +186,44 @@ def pack_objects(objects, keys, archive) -> None:
     with tarfile.open(archive, 'x:') as bundle:
         for key in sorted(keys):
             bundle.add(Path(objects).joinpath(*key.split('/')), arcname=key, recursive=False)
+            bundle.members.clear()  # the headers of written members, kept by tarfile for a reader
 
 
-def unpack_filestore_script(database: str) -> str:
+def unpack_filestore_script(database: str, count: int, size: int) -> str:
     """The script the ``odoo`` container runs to write the tar on its stdin as ``<filestore root>/<database>``.
 
-    The validation is repeated INSIDE the destination before the first file is written, and the script refuses a
-    target that already exists, so an existing filestore is never merged into or overwritten.
+    Every member is validated again INSIDE the destination before it is written, against the same ``count`` and ``size``;
+    the tar is read as a stream, so the container needs no second copy of it. The script refuses a target that already
+    exists, so an existing filestore is never merged into or overwritten, refuses a disk that cannot hold the files, and
+    removes the target it created when a member is refused or a write fails.
     """
-    prefix = ('import os,sys,tarfile,tempfile,shutil\nfrom pathlib import Path,PurePosixPath\n'
+    prefix = ('import shutil,sys,tarfile\nfrom pathlib import Path,PurePosixPath\n'
               'class ArchiveRefusedError(Exception): pass\n'
-              'MAX_ARCHIVE=' + str(MAX_ARCHIVE) + '\nMAX_MEMBERS=' + str(MAX_MEMBERS) + '\n'
-              + inspect.getsource(safe_members))
-    return 'database=' + repr(database) + '\n' + prefix + '''
+              + inspect.getsource(tar_members) + inspect.getsource(safe_members))
+    needed = space_for(size, count) + STORAGE_RESERVE_BYTES
+    return f'database={database!r};count={count};size={size};needed={needed}\n' + prefix + '''
 root=Path('/var/lib/odoo/filestore') / database
 if root.exists() or root.is_symlink() or root.parent.is_symlink(): raise Exception('target_exists')
-with tempfile.TemporaryFile() as source:
- total=0
- while chunk:=sys.stdin.buffer.read(1048576):
-  total+=len(chunk)
-  if total>MAX_ARCHIVE: raise Exception('archive_limit')
-  source.write(chunk)
- source.seek(0)
- with tarfile.open(fileobj=source,mode='r:') as archive:
-  members=safe_members(archive)
-  root.mkdir(parents=True)
-  for member in members:
+if shutil.disk_usage(root.parent.parent).free<needed: raise Exception('storage_insufficient')
+with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as archive:
+ root.mkdir(parents=True)
+ try:
+  for member in safe_members(archive,count,size):
    dest=root/member.name
    if dest.resolve()!=dest: raise Exception('path_invalid')
-   if member.isdir(): dest.mkdir(parents=True,exist_ok=True);continue
    dest.parent.mkdir(parents=True,exist_ok=True)
    with dest.open('xb') as output, archive.extractfile(member) as content: shutil.copyfileobj(content,output)
+ except BaseException:
+  shutil.rmtree(root);raise
 '''
+
+
+# The ``odoo`` container's answer about the Docker disk: the figures of ``disk_space.Disk``. The database and the filestore are
+# two volumes of one Docker data directory, so one answer stands for both.
+DOCKER_DISK_SCRIPT = """import json,os,shutil
+usage=shutil.disk_usage('/var/lib/odoo')
+print(json.dumps([os.stat('/var/lib/odoo').st_dev,usage.total,usage.free]))
+"""
 
 
 def check_files_script(database: str) -> str:
@@ -229,12 +232,13 @@ def check_files_script(database: str) -> str:
     Every referenced file gets SHA1, size and containment checks. The rows (``[id, store_fname, checksum, size]``)
     arrive on stdin as JSON: one argv string is capped at 128 KiB and the list grows with the tenant. A row that
     names a path of another shape, such as a bucket object (``<storage code>://<key>``), is a refusal, never a skip.
+    A dot on stderr for every 64 MiB or 1000 files read tells the caller the check still moves.
     """
     return 'database=' + repr(database) + '''
 import hashlib,json,re,sys
 from pathlib import Path
 root=Path('/var/lib/odoo/filestore/') / database
-attachments=json.load(sys.stdin)
+attachments=json.load(sys.stdin);files=read=0
 for _,name,checksum,size in attachments:
  if name is None: continue
  if not re.fullmatch(r'[a-f0-9]{2}/[a-f0-9]{40}',name): raise Exception('attachment_path')
@@ -242,9 +246,12 @@ for _,name,checksum,size in attachments:
  if p.is_symlink() or p.parent.is_symlink() or p.resolve()!=p or not p.is_file(): raise Exception('attachment_missing')
  value=hashlib.sha1();total=0
  with p.open('rb') as f:
-  while chunk:=f.read(1048576): value.update(chunk);total+=len(chunk)
+  while chunk:=f.read(1048576):
+   value.update(chunk);total+=len(chunk);read+=len(chunk)
+   if read>=67108864: print('.',end='',file=sys.stderr,flush=True);read=0
+ files+=1
+ if files%1000==0: print('.',end='',file=sys.stderr,flush=True)
  if total!=size or value.hexdigest()!=checksum: raise Exception('attachment_bytes')
-print('{}')
 '''
 
 
@@ -272,6 +279,7 @@ STOPPED_STATES = ('exited', 'dead')
 TERMINATION_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 WORK_DIRECTORY_PREFIX = '.restore-original-'
 WORK_DIRECTORY_MODE = 0o700
+# One stage may take the whole recovery budget: at 50 MB/s that is a database or a filestore of 700 GB.
 STAGE_TIMEOUT_SECONDS = RTO_SECONDS
 # The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
 ADMIN_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
@@ -280,7 +288,8 @@ SQL_ATTACHMENT_ROWS = ("SELECT coalesce(json_agg(json_build_array(id, store_fnam
                        'FROM ir_attachment WHERE store_fname IS NOT NULL')
 # The only stderr words that reach a record: what a stage says on purpose, never the text around them.
 REFUSAL_WORDS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable', 'attachment_path',
-                 'attachment_missing', 'attachment_bytes', 'target_exists', 'archive_limit', 'path_invalid')
+                 'attachment_missing', 'attachment_bytes', 'target_exists', 'archive_limit', 'path_invalid',
+                 StorageInsufficientError.CODE)
 
 
 class RestoreTerminated(BaseException):
@@ -588,7 +597,7 @@ def restore_original(
         with _terminating_on_signal():
             return _OriginalRestore(request, database, _Stack(request.runtime, runner), store, keyring, runner, as_utc(now),
                                     clock, os.environ if environ is None else environ,
-                                    hostname or socket.gethostname()).run(ref)
+                                    hostname or socket.gethostname()).run(ref, manifest)
     finally:
         hold.release()
 
@@ -621,7 +630,7 @@ class _OriginalRestore:
         if self.stack.serving_containers():
             raise RestoreStageError('container-check', 'odoo_appeared')
 
-    def recheck_before_create(self) -> None:
+    def recheck_before_create(self, manifest) -> None:
         """Every check of the start again, now that the artifact is fetched: the hours since may have changed the host.
 
         The hold excludes releases and captures only; a provisioning effect for the same name, or a started Odoo, is not
@@ -634,6 +643,17 @@ class _OriginalRestore:
             raise
         except BackupError as error:
             raise RestoreStageError('pre-create-check', str(error)) from error
+        self.require_room(manifest, fetched=True)
+
+    def require_room(self, manifest, *, fetched: bool) -> None:
+        """Both disks hold the restore at its largest; asked before the fetch, and again before anything is created."""
+        answer = self.stack.odoo_script('storage', DOCKER_DISK_SCRIPT)
+        try:
+            require_restore_storage(Disk.of(self.request.runtime.state_dir), Disk.from_figures(json.loads(answer)), manifest, fetched=fetched)
+        except StorageInsufficientError as refusal:
+            raise RestoreStageError('storage', refusal.CODE) from None
+        except ValueError:
+            raise RestoreStageError('storage', 'unreadable_answer_ValueError') from None
 
     def require_empty(self) -> None:
         require(not self.stack.database_exists(self.database), f'database {self.database} already exists')
@@ -654,9 +674,7 @@ class _OriginalRestore:
         try:
             fetched = fetch_artifact(self.store, ref, work / 'artifact', keyring=self.keyring, runner=self.runner)
         except OSError as error:
-            raise BackupError(
-                f'the artifact could not be fetched into the state directory: {error.strerror} '
-                '(it needs about four times the size of the archive free)') from error
+            raise BackupError(f'the artifact could not be fetched into the state directory: {error.strerror}') from error
         source_manifest = load_manifest_integrity(fetched.artifact_dir / MANIFEST_NAME)
         require(source_manifest['db_name'] == self.database,
                 'the artifact was captured from another database than the one the registry binds')
@@ -685,11 +703,12 @@ class _OriginalRestore:
             except OSError as error:
                 raise BackupError(f'cannot remove the stale work directory {entry}: {error.strerror}') from error
 
-    def run(self, ref) -> dict[str, object]:
+    def run(self, ref, manifest) -> dict[str, object]:
         self.require_not_served()
         self.require_empty()
         self.require_classification_free()
         self.remove_stale_work_directories()
+        self.require_room(manifest, fetched=False)
         try:
             work = tempfile.TemporaryDirectory(prefix=f'{WORK_DIRECTORY_PREFIX}{self.database}-', dir=self.request.runtime.state_dir)
         except OSError as error:
@@ -726,7 +745,7 @@ class _OriginalRestore:
 
     def restore_and_verify(self, fetched, integrity, work: Path) -> dict[str, object]:
         artifact_dir, database, stack = fetched.artifact_dir, self.database, self.stack
-        self.recheck_before_create()
+        self.recheck_before_create(fetched.manifest)
         try:
             stack.db_script('create', create_database_script(database, DB_SERVICE), database)
         except RestoreStageError as error:
@@ -743,23 +762,24 @@ class _OriginalRestore:
             stack.db_script('restore-db', restore_database_script(database, DB_SERVICE), database, stdin=dump)
         with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
             stack.db_script('restore-ai', restore_ai_script(DB_SERVICE), database, stdin=dump)
-        self.unpack_files(artifact_dir, work)
+        self.unpack_files(fetched, work)
         try:
             return read_back(self.query, self.missing_attachments, integrity)
         except (ValueError, TypeError, KeyError, IndexError) as error:
             # An answer that is not what the query promised (a count that is no number, rows that are no JSON).
             raise RestoreStageError('verify', f'unreadable_answer_{type(error).__name__}') from error
 
-    def unpack_files(self, artifact_dir: Path, work: Path) -> None:
-        objects = artifact_dir / OBJECTS_DIRECTORY
+    def unpack_files(self, fetched, work: Path) -> None:
+        objects = fetched.artifact_dir / OBJECTS_DIRECTORY
         keys = [path.relative_to(objects).as_posix() for path in sorted(objects.rglob('*')) if path.is_file()]
         archive = work / 'filestore.tar'
         pack_objects(objects, keys, archive)
-        validate_archive(archive)
+        count, size = fetched.manifest.contents_object_count, fetched.manifest.contents_object_bytes
+        validate_archive(archive, count, size)
         self.created.files = True
         try:
             with archive.open('rb') as source:
-                self.stack.odoo_script('unpack', unpack_filestore_script(self.database), stdin=source)
+                self.stack.odoo_script('unpack', unpack_filestore_script(self.database, count, size), stdin=source)
         except RestoreStageError as error:
             # The script refuses a target that exists before it writes anything: that filestore is not this run's.
             self.created.files = error.reason != 'target_exists'

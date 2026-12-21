@@ -3,7 +3,7 @@
 
 ``deploy.backup.schedule`` writes one small JSON file per tenant under ``<work-root>/tenant-runs/`` after its captures (the
 newest run replaces the previous one, so the record stays bounded by the tenant count) and ``status --work-root`` reads them
-back, so the growth of a tenant's capture time is visible long before the run ceiling is hit.
+back, so the growth of a tenant's capture time is visible long before it fills the hour between two runs.
 """
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ import os
 from collections.abc import Collection
 from pathlib import Path
 
+from deploy.backup.capture import RPO_SECONDS
 from deploy.backup.errors import BackupError
 
 RUNS_DIRECTORY = 'tenant-runs'
+OUTCOME_STARTED = 'started'  # its captures began; a record that still says so belongs to a run in progress, or to one that was killed
 OUTCOME_CAPTURED = 'captured'
 OUTCOME_HELD = 'held'
 OUTCOME_FAILED = 'failed'
@@ -36,13 +38,13 @@ def write_run(work_root: Path, tenant: str, record: dict[str, object]) -> None:
     temporary.replace(path)
 
 
-def last_outcome(work_root: Path, tenant: str) -> str | None:
-    """The outcome the tenant's previous run recorded; ``None`` when there is none or it is unreadable (no information)."""
+def held_up_the_last_run(work_root: Path, tenant: str) -> bool:
+    """Whether the tenant's previous run failed, never finished or took longer than the RPO; no or an unreadable record is no."""
     try:
-        outcome = json.loads(run_record_path(work_root, tenant).read_text(encoding='utf-8')).get('outcome')
-    except (OSError, ValueError, AttributeError):
-        return None
-    return outcome if isinstance(outcome, str) else None
+        record = json.loads(run_record_path(work_root, tenant).read_text(encoding='utf-8'))
+        return record['outcome'] in (OUTCOME_FAILED, OUTCOME_STARTED) or (record['duration_seconds'] or 0) > RPO_SECONDS
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def remove_stale_runs(work_root: Path, active: Collection[str]) -> None:

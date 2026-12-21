@@ -10,13 +10,13 @@ left beside it.
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deploy.backup import artifact
+from deploy.backup import artifact, watch
+from deploy.backup.disk_space import WORKING_COPIES, require_free_storage, space_for
 from deploy.backup.errors import BackupError, require
 from deploy.backup.manifest import CAPTURE_KINDS, HALF_FIELDS, TENANT_RE, BackupManifest, declared_key_id
 
@@ -86,13 +86,18 @@ def _declared_label(manifest_bytes: bytes) -> str | None:
     return declared_key_id(payload) if isinstance(payload, dict) else None
 
 
+def require_fetch_storage(directory: Path, manifest: BackupManifest) -> None:
+    """Refuse a disk that cannot hold the artifact of ``manifest`` while :func:`fetch_artifact` opens it there."""
+    require_free_storage(directory, WORKING_COPIES * space_for(manifest.plaintext_bytes, manifest.contents_object_count))
+
+
 def fetch_artifact(
     store: ObjectStore,
     ref: artifact.ArtifactRef,
     destination: Path,
     *,
     keyring: Keyring,
-    runner: Callable[..., object] = subprocess.run,
+    runner: Callable[..., object] = watch.run,
 ) -> FetchedArtifact:
     """Fetch, verify, decrypt and extract one artifact into the new ``destination``.
 
@@ -106,6 +111,8 @@ def fetch_artifact(
     manifest = BackupManifest.from_json(manifest_bytes, keyring)
     require((manifest.tenant, manifest.kind, manifest.captured_at) == (ref.tenant, ref.kind, ref.captured_at),
             f'manifest identity does not match the artifact key: {ref.artifact_key}')
+    require_fetch_storage(destination.parent, manifest)
+    watch.cover(manifest.plaintext_bytes)
     destination.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(prefix='fetch-', dir=destination) as private:
         ciphertext = Path(private) / artifact.ARTIFACT_CIPHERTEXT_NAME
@@ -120,6 +127,7 @@ def fetch_artifact(
             plaintext_sha256 == manifest.plaintext_sha256 and archive.stat().st_size == manifest.plaintext_bytes,
             f'artifact {ref.artifact_key} decrypted to bytes its manifest did not pin',
         )
+        ciphertext.unlink()  # two copies of a large workspace fit where three would not
         extracted = Path(private) / 'artifact'
         artifact.extract_archive(archive, extracted)
         _require_inner_manifest(extracted, manifest, ref.artifact_key)
@@ -136,7 +144,7 @@ def fetch_artifact(
 
 
 def _require_inner_manifest(extracted: Path, outer: BackupManifest, artifact_key: str) -> None:
-    """The snapshot manifest inside the archive must pin the same halves as the outer one."""
+    """The snapshot manifest inside the archive must pin the same halves and source figures as the outer one."""
     inner_path = extracted / artifact.MANIFEST_NAME
     require(inner_path.is_file(), f'artifact {artifact_key} holds no snapshot manifest')
     try:
@@ -145,7 +153,7 @@ def _require_inner_manifest(extracted: Path, outer: BackupManifest, artifact_key
         raise BackupError(f'artifact {artifact_key} holds an unreadable snapshot manifest') from error
     require(isinstance(inner, dict), f'artifact {artifact_key} holds a malformed snapshot manifest')
     mismatched = [
-        field_name for field_name in HALF_FIELDS
+        field_name for field_name in (*HALF_FIELDS, 'attachment_count', 'database_bytes')
         if type(inner.get(field_name)) is not type(getattr(outer, field_name))
         or inner.get(field_name) != getattr(outer, field_name)
     ]

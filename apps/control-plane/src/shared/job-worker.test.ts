@@ -10,6 +10,7 @@ function fixture() {
   const flags = { owned: true, enabled: true, authorized: true, rejectCompletion: false, unresolved: false, registryRevision: 1, revokeAfterClaim: false, loseVerifiedCommitAck: false, approvalConsumed: false, retries: 0 }
   const events: string[] = []
   const actions: string[] = []
+  const reasons: Record<string, string> = {}
   let snapshot: { row: Record<string, any>; events: string[]; actions: string[]; approvalConsumed: boolean } | undefined
   const client = { release() {}, async query(sql: string, values: any[] = []) {
     const result = (rows: unknown[] = []) => ({ rows, rowCount: rows.length })
@@ -43,7 +44,7 @@ function fixture() {
       return result([{ id: values[0], target_database: 'db_new' }])
     }
     if (sql.startsWith("UPDATE shared_jobs SET state='running'")) { Object.assign(row,{ state:'running',attempt_id:values[0],fence:values[1] }); return result() }
-    if (sql.startsWith('INSERT INTO audit_events')) { if (values[2]) actions.push(values[2]); return result() }
+    if (sql.startsWith('INSERT INTO audit_events')) { if (values[2]) { actions.push(values[2]); reasons[values[2]] = values[4] } return result() }
     if (sql.startsWith('INSERT INTO shared_job_events')) { events.push(values[4]); if (values[5]?.retry) flags.retries++; return result() }
     if (sql.includes('FROM shared_job_events')) return result([{ n: String(flags.retries) }])
     if (sql.startsWith('UPDATE shared_jobs SET journal=') && sql.includes("state='verified'") && flags.rejectCompletion) return result()
@@ -52,13 +53,27 @@ function fixture() {
     if (sql.startsWith("UPDATE shared_jobs SET state='needs_intervention'")) { row.state='needs_intervention'; return result() }
     throw Error('unexpected_sql:'+sql)
   } }
-  return { inTransaction:()=>snapshot !== undefined, pool:{ connect:async()=>client } as unknown as Pool, row, flags, events, actions, job, present:{ state:'present', binding, businessKey:businessKey(job), payloadDigest:payloadDigest(job), verified:true } }
+  return { inTransaction:()=>snapshot !== undefined, pool:{ connect:async()=>client } as unknown as Pool, row, flags, events, actions, reasons, job, present:{ state:'present', binding, businessKey:businessKey(job), payloadDigest:payloadDigest(job), verified:true } }
 }
 it('persists intent before effect and completes receipt only after exact readback', async () => {
   const f=fixture(); let effects=0
   const result=await runSharedJob(f.pool,id,{ observe:async()=>effects ? f.present : {state:'absent'}, applyFenced:async context=>{ await context.assertOwned(); expect(f.events).toEqual(['prepared','started']); effects++ } })
   expect(result.state).toBe('verified'); expect(effects).toBe(1)
   expect(f.events).toEqual(['prepared','started','verified']); expect(f.row.receipt.binding).toEqual(f.job.binding)
+})
+it('renews the lease all the while an observation outlasts it', async () => {
+  vi.useFakeTimers()
+  try {
+    const f=fixture(); let renewals=0
+    const client=await f.pool.connect()
+    const pool={connect:async()=>({...client,query:async(sql:string,values?:unknown[])=>{ if(sql.startsWith('UPDATE shared_jobs SET lease_until='))renewals++; return client.query(sql,values) }})} as unknown as Pool
+    let during=0
+    await runSharedJob(pool,id,{observe:async()=>{ const before=renewals; await vi.advanceTimersByTimeAsync(300_000); during=renewals-before; return {state:'partial'} },applyFenced:vi.fn()})
+    expect(during).toBe(20)
+    const after=renewals
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(renewals).toBe(after)
+  } finally { vi.useRealTimers() }
 })
 it('rejects stale ownership before effect and does not write a stale receipt', async () => {
   const f=fixture(); const applyFenced=vi.fn()
@@ -127,6 +142,37 @@ it.each(['partial','unknown'])('quarantines %s observation without an effect', a
   expect((await runSharedJob(f.pool,id,{observe:async()=>({state}),applyFenced})).state).toBe('needs_intervention')
   expect(applyFenced).not.toHaveBeenCalled(); expect(f.row.receipt).toBeUndefined()
 })
+it.each([
+  ['a known refusal of the effect', async()=>{throw Error('archive_limit')}, 'archive_limit'],
+  ['any other text', async()=>{throw Error('password=hunter2 in /srv/liwan/env')}, 'unrecognized_error'],
+  ['a database connection error', async()=>{throw Object.assign(Error('connect ECONNREFUSED 10.0.0.5'),{code:'ECONNREFUSED'})}, 'database_unavailable'],
+])('audits and logs the code of a quarantine: %s', async (_name,applyFenced,code) => {
+  const f=fixture(), log=vi.spyOn(console,'error').mockImplementation(()=>{})
+  await expect(runSharedJob(f.pool,id,{observe:async()=>({state:'absent'}),applyFenced})).rejects.toThrow()
+  expect(f.row.state).toBe('needs_intervention')
+  expect(f.reasons['operation.backup.needs_intervention']).toBe(code)
+  expect(log.mock.calls).toEqual([['[shared-worker] job %s quarantined: %s',id,code]])
+  log.mockRestore()
+})
+it('names why the read-back of a quarantined job could not be made, or the state it returned', async () => {
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{})
+  const f=fixture()
+  await runSharedJob(f.pool,id,{observe:async(_job,onFailure)=>{onFailure?.(Error('backup_key_unavailable'));return {state:'unknown'}},applyFenced:vi.fn()})
+  expect(f.reasons['operation.backup.needs_intervention']).toBe('backup_key_unavailable')
+  const g=fixture()
+  await runSharedJob(g.pool,id,{observe:async()=>({state:'partial'}),applyFenced:vi.fn()})
+  expect(g.reasons['operation.backup.needs_intervention']).toBe('observed_partial')
+  log.mockRestore()
+})
+it('audits no quarantine for a job that verified or whose lease was lost', async () => {
+  const f=fixture(); let applied=false
+  await runSharedJob(f.pool,id,{observe:async()=>applied ? f.present : {state:'absent'},applyFenced:async()=>{applied=true}})
+  expect(f.actions).toEqual([])
+  const g=fixture(), log=vi.spyOn(console,'error').mockImplementation(()=>{})
+  await expect(runSharedJob(g.pool,id,{observe:async()=>{g.flags.owned=false;return {state:'absent'}},applyFenced:vi.fn()})).rejects.toThrow('shared_lease_lost')
+  expect(g.actions).toEqual([]);expect(log).not.toHaveBeenCalled()
+  log.mockRestore()
+})
 it('never invokes an effect against a disabled binding', async () => {
   const f=fixture(); f.flags.enabled=false
   const observe=vi.fn(), applyFenced=vi.fn()
@@ -142,7 +188,8 @@ it('expires shared leases to intervention, never back to queued, except an AI pu
   const query=vi.fn(async(_sql:string)=>({rowCount:2,rows:[{id:'j1',control_tenant_id:'t1',state:'failed'},{id:'j2',control_tenant_id:'t1',state:'needs_intervention'}]}))
   const log=vi.spyOn(console,'error').mockImplementation(()=>{})
   expect(await expireSharedLeases({query} as unknown as Pool)).toBe(2)
-  expect(log).toHaveBeenCalledTimes(1)
+  expect(log.mock.calls.map(call=>call[1])).toEqual(['j1','j2'])
+  expect(log).toHaveBeenLastCalledWith('[shared-worker] job %s quarantined: %s','j2','lease_expired')
   log.mockRestore()
   const sql=query.mock.calls[0]?.[0] as string
   expect(sql).toContain("'failed' ELSE 'needs_intervention'")
