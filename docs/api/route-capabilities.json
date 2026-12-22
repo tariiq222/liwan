@@ -8788,7 +8788,7 @@
       "capability_source": "none",
       "feature_keys": [],
       "handler": "create_lead",
-      "no_capability_reason": null
+      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
     },
     "PATCH /api/v1/admin/access/branches": {
       "addon": "liwan_api",
@@ -16329,7 +16329,7 @@
       "capability_source": "none",
       "feature_keys": [],
       "handler": "create_lead",
-      "no_capability_reason": null
+      "no_capability_reason": "The tenant's lead intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `crm.leads.create`, the key's company and the feature before the handler runs, the handler requires the key's bound intake, and the machine identity is limited by its own ACL rows and record rules; no user capability applies. A wrong key, scope or intake is the same 404."
     },
     "POST /api/v1/integration/helpdesk/tickets": {
       "addon": "liwan_helpdesk",
