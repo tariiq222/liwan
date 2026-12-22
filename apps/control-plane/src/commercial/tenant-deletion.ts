@@ -3,11 +3,10 @@ import type { Pool, PoolClient } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_WINDOW_DAYS, type TenantDeletion } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
-import { cancelRefusal } from './cancellation-rules.js'
-import { cancelRenewalOn } from './cancellation.js'
-import { disableAutoRenew } from './auto-renew.js'
 import { enqueueOutbox } from './outbox.js'
 import { OPEN_DELETION_STATES, tenantDeletionOf } from './tenant-deletion-read.js'
+import { deletionHoldProvider } from '../entitlements/providers.js'
+import type { DeletionWho } from '../entitlements/deletion-holds.js'
 
 export const TENANT_DELETION_NOTICE_KIND = 'tenant_deletion.notice'
 /** The emailed code works this long, for this many wrong tries, and once. */
@@ -21,7 +20,7 @@ export const DELETION_SYSTEM_ACTOR = 'system:tenant-deletion'
 export type DeletionNoticeType = 'requested' | 'confirmed' | 'reminder' | 'withdrawn' | 'due' | 'last_call' | 'hold_extended' | 'deleting' | 'deleted'
 export type DeletionNoticePayload = { type: DeletionNoticeType; request_id: string; seq?: number; days?: number; code?: string; /** Why a due notice is sent again: the control plane was restored. */ reason?: 'restore' }
 type Row = Record<string, any> & { id: string; customer_id: string; state: string }
-export type Who = { actor: string; client_address: string | null }
+export type Who = DeletionWho
 
 /** One lock per customer serializes every request, confirmation, withdrawal and the due pass, so two managers cannot race. Held to commit. */
 export const lockCustomerDeletion = (client: PoolClient, customerId: string) => client.query(`SELECT pg_advisory_xact_lock(hashtextextended('tenant-deletion:' || $1::text, 0))`, [customerId])
@@ -112,7 +111,7 @@ export async function confirmDeletion(pool: Pool, input: Who & { customer_id: st
     }
     const customer = (await client.query('SELECT name FROM customers WHERE id=$1', [input.customer_id])).rows[0]
     if (input.company_name.normalize('NFC') !== String(customer.name).normalize('NFC')) return { ok: false, code: 'company_name_mismatch' }
-    const renewal = await stopRenewal(client, input, open.id)
+    const renewal = await deletionHoldProvider().onConfirmed(client, input, input.customer_id, open.id)
     const confirmed = (await client.query(`UPDATE tenant_deletion_requests SET state='confirmed',code_hash=NULL,code_expires_at=NULL,confirmed_at=now(),confirmed_by=$2,confirmed_from=$3,
       due_at=now() + make_interval(days => $4),renewal_outcome=$5,renewal_refusal=$6,revision=revision+1 WHERE id=$1 RETURNING due_at`,
     [open.id, input.actor, input.client_address, TENANT_DELETION_WINDOW_DAYS, renewal.outcome, renewal.refusal])).rows[0]
@@ -123,20 +122,6 @@ export async function confirmDeletion(pool: Pool, input: Who & { customer_id: st
   })
   if (!outcome.ok) throw new CommercialHttpError(outcome.code, 422)
   return (await tenantDeletionOf(pool, input.customer_id))!
-}
-
-/** Stops the renewal at the period end through the cancellation path when the subscription can be cancelled; otherwise the deletion goes on and the reason is kept. */
-async function stopRenewal(client: PoolClient, input: Who & { customer_id: string }, requestId: string): Promise<{ outcome: 'cancelled' | 'already_cancelled' | 'not_cancellable'; refusal: string | null }> {
-  const sub = (await client.query('SELECT *,renewal_at::text AS renewal_on FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [input.customer_id])).rows[0]
-  if (!sub) return { outcome: 'not_cancellable', refusal: 'no_subscription' }
-  // A confirmed deletion ends every automatic charge, whether or not the renewal can also be cancelled (the card record stays).
-  await disableAutoRenew(client, sub.id, { actor: input.actor, reason: `Workspace deletion confirmed (request ${requestId})` })
-  if (sub.cancel_requested_at) return { outcome: 'already_cancelled', refusal: null }
-  const refusal = await cancelRefusal(client, sub)
-  if (refusal) return { outcome: 'not_cancellable', refusal }
-  const now = (await client.query('SELECT now() AS now')).rows[0].now as Date
-  await cancelRenewalOn(client, sub, { by: 'customer', actor: input.actor, reason: `Workspace deletion confirmed (request ${requestId})`, now, notify: false })
-  return { outcome: 'cancelled', refusal: null }
 }
 
 /**

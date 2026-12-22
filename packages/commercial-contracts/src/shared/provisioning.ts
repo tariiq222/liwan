@@ -37,6 +37,7 @@ export type SharedJob = z.infer<typeof sharedJobSchema>
 export const sharedReconfigureJobSchema = z.strictObject({
   ...common, operation: z.literal('reconfigure'), controlTenantId: z.uuid(), host: z.string().min(1),
   authority: z.strictObject({
+    // order_id: the entitlement release id; a billing release's id is its order id.
     order_id: z.uuid(), operation_id: z.uuid(), previous_revision_id: z.uuid().nullable(), target_revision_id: z.uuid(),
     entitlement: z.strictObject({ modules: sharedPolicySchema.shape.modules,
       features: z.record(z.string(), z.union([z.boolean(), z.number().int().nonnegative(), z.null()])),
