@@ -37,7 +37,7 @@ describe('SubscriptionSnapshotSchema', () => {
     }
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, extra: 1 }).success).toBe(false)
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, admin: { ...data.admin, role: 'x' } }).success).toBe(false)
-    expect(SubscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: null }).success).toBe(false)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, status: null }).success).toBe(false)
   })
 
   it('rejects a bad status, cycle, delivery state, date, timestamp, revision and portal URL', () => {
@@ -56,6 +56,11 @@ describe('SubscriptionSnapshotSchema', () => {
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, lines: [{ product_code: 'APP-CRM', quantity: 1 }] }).success).toBe(false)
     const profile = { ...data.company_profile, address: { ...data.company_profile.address, country_code: 'SAU' } }
     expect(SubscriptionSnapshotSchema.safeParse({ ...data, company_profile: profile }).success).toBe(false)
+  })
+
+  it('accepts a null portal URL (no portal yet)', () => {
+    const data = fixture('subscription.created')
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: null }).success).toBe(true)
   })
 
   it('accepts a null address', () => {

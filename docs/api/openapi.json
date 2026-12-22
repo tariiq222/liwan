@@ -23928,8 +23928,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -24249,8 +24256,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -24570,8 +24584,15 @@
                     "type": "object"
                   },
                   "customer_portal_url": {
-                    "format": "uri",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "cycle": {
                     "enum": [
@@ -152744,8 +152765,15 @@
             "type": "object"
           },
           "customer_portal_url": {
-            "format": "uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cycle": {
             "enum": [
@@ -153753,8 +153781,15 @@
                   "type": "object"
                 },
                 "customer_portal_url": {
-                  "format": "uri",
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "cycle": {
                   "enum": [
@@ -154700,8 +154735,15 @@
             "type": "object"
           },
           "customer_portal_url": {
-            "format": "uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cycle": {
             "enum": [

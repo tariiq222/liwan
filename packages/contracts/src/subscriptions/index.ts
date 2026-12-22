@@ -58,8 +58,8 @@ export const SubscriptionSnapshotSchema = z.object({
   renewal_date: IsoDay.nullable(),
   covered_until: IsoDay.nullable(),
   delivery_state: SubscriptionDeliveryStateSchema,
-  /** An https URL that carries the customer's portal token. */
-  customer_portal_url: HttpsUrl,
+  /** An https URL that carries the customer's portal token; null means there is no portal yet. */
+  customer_portal_url: HttpsUrl.nullable(),
   updated_at: UtcTimestamp,
 }).strict()
 
