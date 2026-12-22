@@ -15,10 +15,14 @@ import {
   CustomerSettingsPatchSchema,
   CustomerSettingsSchema,
 } from '../index'
+import { IMAGE_UPLOAD_LIMITS } from '../../common/imageUpload'
 
 const CUSTOMER = {
   id: 7, name: 'Mother', erased: false, phone: '+966501234567', email: null, is_company: false,
   parent: { id: 3, name: 'Trading house' }, active: true, company: null,
+  external_ref: 'C-001', legal_name: 'Mother Trading LLC', tax_number: '300000000000003', commercial_registration: null,
+  address: { street: 'King Fahd Rd', street2: null, city: 'Riyadh', zip: null, country: { id: 194, name: 'Saudi Arabia' } },
+  has_logo: true,
   properties: [{ key: 'tier', label: 'Tier', type: 'selection', options: [{ key: 'gold', label: 'Gold' }], value: 'gold' }],
 }
 const CANDIDATE = { id: 7, name: 'Mother', phone_last4: '4567' }
@@ -27,7 +31,10 @@ describe('CustomerSchema', () => {
   it('accepts exactly the serializer fields', () => {
     expect(CustomerSchema.parse(CUSTOMER)).toEqual(CUSTOMER)
     expect(Object.keys(CustomerSchema.shape).sort()).toEqual(
-      ['active', 'company', 'email', 'erased', 'id', 'is_company', 'name', 'parent', 'phone', 'properties'],
+      [
+        'active', 'address', 'commercial_registration', 'company', 'email', 'erased', 'external_ref', 'has_logo', 'id',
+        'is_company', 'legal_name', 'name', 'parent', 'phone', 'properties', 'tax_number',
+      ],
     )
     expect(() => CustomerSchema.parse({ ...CUSTOMER, properties: [{ key: 'tier', label: 'Tier', type: 'selection', value: 'gold' }] })).toThrow()
     expect(() => CustomerSchema.parse({ ...CUSTOMER, vat: '1' })).toThrow()
@@ -73,6 +80,22 @@ describe('customer writes', () => {
     expect(CustomerPatchSchema.parse({ phone: null })).toEqual({ phone: null })
     expect(() => CustomerPatchSchema.parse({})).toThrow()
     expect(() => CustomerPatchSchema.parse({ create_new: true })).toThrow()
+  })
+
+  it('takes the documents of a commercial party, bounded, and null clears one', () => {
+    const logo = { name: 'logo.png', mimetype: 'image/png', data: 'iVBORw0K' }
+    const body = {
+      name: 'Acme', external_ref: 'C-1', legal_name: 'Acme LLC', tax_number: '3', commercial_registration: '1',
+      address: { city: 'Riyadh', country_id: 194 }, logo,
+    }
+    expect(CustomerCreateSchema.parse(body)).toEqual(body)
+    expect(CustomerPatchSchema.parse({ logo: null, address: { country_id: null } })).toEqual({ logo: null, address: { country_id: null } })
+    expect(() => CustomerPatchSchema.parse({ external_ref: 'x'.repeat(65) })).toThrow()
+    expect(() => CustomerPatchSchema.parse({ address: { state: 'Riyadh' } })).toThrow()
+    expect(() => CustomerPatchSchema.parse({ address: { street: 'x'.repeat(129) } })).toThrow()
+    expect(() => CustomerPatchSchema.parse({ logo: { ...logo, mimetype: 'image/gif' } })).toThrow()
+    expect(() => CustomerPatchSchema.parse({ logo: { ...logo, data: 'A'.repeat(IMAGE_UPLOAD_LIMITS.data + 1) } })).toThrow()
+    expect(() => CustomerSchema.parse({ ...CUSTOMER, address: { ...CUSTOMER.address, state: null } })).toThrow()
   })
 
   it('sets only the customer fields it names, and null clears one', () => {

@@ -3,6 +3,7 @@ import ast
 import contextlib
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -180,6 +181,21 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.output('tags', '1/1', '--modules', 'liwan_notify,liwan_tasks_pmo'),
                          '/liwan_notify,/liwan_tasks_pmo')
         self.assertEqual(json.loads(self.output('matrix', '--modules', 'liwan_hr,liwan_hr_finance')), [1, 2])
+
+    def test_extras_shard_is_the_lightest_one_of_a_split_run(self):
+        self.assertEqual(self.output('extras-shard', '6'), '2')
+        self.assertEqual(self.output('extras-shard', '2'), '2')
+        self.assertEqual(self.output('extras-shard', '1'), '1')
+
+    def test_every_shard_count_has_exactly_one_extras_host(self):
+        for count in range(1, odoo_shards.SHARD_COUNT + 1):
+            with self.subTest(count=count):
+                hosts = [k for k in range(1, count + 1) if k == odoo_shards.extras_shard(count)]
+                self.assertEqual(len(hosts), 1)
+
+    def test_ci_script_is_valid_bash(self):
+        script = Path(__file__).resolve().parents[1] / 'deploy' / 'ci' / 'odoo.sh'
+        subprocess.run(['bash', '-n', str(script)], check=True)
 
     def test_invalid_count_and_missing_port_are_refused(self):
         with self.assertRaises(odoo_shards.ShardError):

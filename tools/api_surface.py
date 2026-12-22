@@ -4,7 +4,9 @@
 The route half is extracted statically with the ast module from every controller module
 under an addon's ``controllers`` package — ``odoo-addons/*/controllers/**/*.py``, so a
 nested area package such as ``controllers/shifts/hr_shifts.py`` counts exactly like a flat
-module — no Odoo runtime, always true to the code.
+module — no Odoo runtime, always true to the code. The vendor layer's addons
+(``vendor/odoo-addons``) are read by tools/route_gate_policy.py only: a vendor route is
+never part of the customer API documents.
 The schema half is harvested from ``packages/contracts`` by
 ``tools/contracts_jsonschema.mjs`` (Zod v4 native JSON Schema, via Node).
 
@@ -34,6 +36,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import arch_policy
+
 REPO = Path(__file__).resolve().parent.parent
 ADDONS = REPO / "odoo-addons"
 TOOLS = REPO / "tools"
@@ -62,6 +66,11 @@ NAMESPACE_HINTS = (
     ("/api/v1/branding", "common"),
     ("/api/v1/payments/", "payments"),
 )
+
+
+def vendor_addons() -> Path:
+    """The folder of the vendor layer's addons (the `vendor` block of tools/arch_layers.json)."""
+    return arch_policy.vendor_addons_root(REPO, arch_policy.registered_vendor())
 
 
 def decorator_name(dec: ast.expr) -> str:
@@ -115,7 +124,8 @@ def _imported_module(path: Path, node: ast.ImportFrom) -> Path | None:
     """The file an ``ImportFrom`` names, for the two forms controllers use.
 
     Absolute ``from odoo.addons.<addon>.<...> import NAME`` resolves under
-    ``odoo-addons``; a relative ``from .x import NAME`` resolves beside the module.
+    ``odoo-addons`` or the vendor layer's addons; a relative ``from .x import NAME`` resolves
+    beside the module.
     """
     module = node.module or ''
     if node.level:
@@ -123,13 +133,15 @@ def _imported_module(path: Path, node: ast.ImportFrom) -> Path | None:
         for _ in range(node.level - 1):
             base = base.parent
         candidate = base / module.replace('.', '/') if module else base
+        candidates = [candidate]
     elif module.startswith('odoo.addons.'):
-        candidate = ADDONS / module[len('odoo.addons.'):].replace('.', '/')
+        candidates = [root / module[len('odoo.addons.'):].replace('.', '/') for root in (ADDONS, vendor_addons())]
     else:
         return None
-    for option in (candidate.with_suffix('.py'), candidate / '__init__.py'):
-        if option.is_file():
-            return option
+    for candidate in candidates:
+        for option in (candidate.with_suffix('.py'), candidate / '__init__.py'):
+            if option.is_file():
+                return option
     return None
 
 
@@ -237,19 +249,20 @@ def api_version() -> str:
 
 
 def addon_name(path: Path) -> str:
-    """The addon owning a module: the first path segment under ``odoo-addons``.
+    """The addon owning a module: the first path segment under ``odoo-addons`` or the vendor addons folder.
 
     A controller module lives at any depth below its addon (a nested area package such as
     ``controllers/shifts/``), so the addon is read from the path root, never from the
     module's own parent directories.
     """
-    return path.relative_to(ADDONS).parts[0]
+    root = ADDONS if path.is_relative_to(ADDONS) else vendor_addons()
+    return path.relative_to(root).parts[0]
 
 
-def parse_controllers() -> dict[Path, ast.Module]:
-    """The parsed controller modules of ``odoo-addons/*/controllers`` at any depth, in a
-    stable path order. ``__init__.py`` only imports its package's modules and is skipped."""
-    paths = sorted({py for py in ADDONS.glob("*/controllers/**/*.py") if py.name != "__init__.py"})
+def parse_controllers(roots: tuple[Path, ...] | None = None) -> dict[Path, ast.Module]:
+    """The parsed controller modules of ``<root>/*/controllers`` at any depth (``odoo-addons`` unless ROOTS
+    says otherwise), in a stable path order. ``__init__.py`` only imports its package's modules and is skipped."""
+    paths = sorted({py for root in (roots or (ADDONS,)) for py in root.glob("*/controllers/**/*.py") if py.name != "__init__.py"})
     return {py: ast.parse(py.read_text()) for py in paths}
 
 
@@ -264,11 +277,15 @@ def extract_routes(trees: dict[Path, ast.Module] | None = None) -> list[dict]:
             for fn in (n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
                 names = [decorator_name(d) for d in fn.decorator_list]
                 route = next(
-                    (d for d in fn.decorator_list if decorator_name(d) == "route" and isinstance(d, ast.Call)),
+                    (
+                        d for d in fn.decorator_list
+                        if decorator_name(d) in ROUTE_DECORATORS and isinstance(d, ast.Call)
+                    ),
                     None,
                 )
                 if route is None or not route.args:
                     continue
+                declaration = route_declaration(route, names)
                 paths = const_strings(route.args[0], constants)
                 if not paths:
                     raise SystemExit(f"{py.relative_to(REPO)}:{fn.name}: route path is not a literal or a module constant")
@@ -283,20 +300,58 @@ def extract_routes(trees: dict[Path, ast.Module] | None = None) -> list[dict]:
                         "docstring": docstring,
                         "summary": docstring.strip().splitlines()[0] if docstring.strip() else None,
                         "paths": paths,
-                        "http_type": kw_const(route, "type"),
-                        "auth": kw_const(route, "auth"),
-                        "methods": [m.upper() for m in route_keywords_methods(route)] or ["GET"],
-                        "readonly": kw_const(route, "readonly"),
-                        "api_handler": "api_handler" in names,
+                        "http_type": declaration["http_type"],
+                        "auth": declaration["auth"],
+                        "methods": declaration["methods"],
+                        "readonly": declaration["readonly"],
+                        "api_handler": declaration["api_handler"],
                         "feature_keys": feature_keys,
                         "feature_operation": feature_operation,
-                        "decorators": names,
+                        "decorators": declaration["decorators"],
                         "node": fn,
                         "class_node": cls,
                         "module": tree,
                     }
                 )
     return routes
+
+
+# The decorators that declare a route: Odoo's ``route`` and ``integration_route`` of liwan_integrations_sa, which is
+# ``route(type='json2', auth='integration_key', save_session=False)`` plus ``api_handler`` in one declaration.
+ROUTE_DECORATORS = ("route", "integration_route")
+INTEGRATION_AUTH = "integration_key"
+# The CORS preflight of a `cors=True` integration route: the browser sends no key, so the operation is not bearer-secured.
+PREFLIGHT_DESCRIPTION = (
+    "CORS preflight, unauthenticated by design: a preflight carries no key. Answers 204 with the CORS headers for an "
+    "origin allowlisted on an active publishable key holding the route's scope, and the same single 404 as every "
+    "refused request for any other origin."
+)
+
+
+def route_declaration(route: ast.Call, names: list[str]) -> dict:
+    """The routing facts of a ``route`` or ``integration_route`` call and the decorator names the gate order reads."""
+    if decorator_name(route) == "route":
+        return {
+            "http_type": kw_const(route, "type"),
+            "auth": kw_const(route, "auth"),
+            "methods": [m.upper() for m in route_keywords_methods(route)] or ["GET"],
+            "readonly": kw_const(route, "readonly"),
+            "api_handler": "api_handler" in names,
+            "decorators": names,
+        }
+    methods = [m.upper() for m in route_keywords_methods(route)]
+    if kw_const(route, "cors") is True:
+        # A CORS route answers the preflight of an allowlisted origin.
+        methods.append("OPTIONS")
+    return {
+        "http_type": "json2",
+        "auth": INTEGRATION_AUTH,
+        "methods": methods or ["GET"],
+        "readonly": False,
+        "api_handler": True,
+        # `integration_route` wraps the handler in api_handler itself: it stands where both decorators would.
+        "decorators": [part for name in names for part in (("route", "api_handler") if name == "integration_route" else (name,))],
+    }
 
 
 def route_keywords_methods(route: ast.Call) -> list[str]:
@@ -375,6 +430,14 @@ AUTH_REQUIREMENTS = {
         "security": [],
         "description": WEBHOOK_AUTH_FALLBACK,
         "documented_by_handler": True,
+    },
+    # The machine routes of integration keys: no session, no cookie. The caller sends `Authorization: Bearer <key>`;
+    # every refusal is one and the same 404 (spec 2026-12-21-integration-keys-and-events-contract.md, section 9).
+    "integration_key": {
+        "security": [{"bearerAuth": []}],
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request "
+                       "(unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "documented_by_handler": False,
     },
     # The telephony machine route: no session, no cookie. The company's agent proves itself with the per-database
     # derived key in `X-Liwan-Telephony-Signature` over the raw body and a timestamp header (design 4.5, 12.6).
@@ -538,6 +601,13 @@ def build_document(routes: list[dict], contract_schemas: dict) -> dict:
                 description = route_description(route)
                 if description:
                     operation["description"] = description
+                if route["auth"] == INTEGRATION_AUTH and method == "OPTIONS":
+                    operation["security"] = []
+                    operation["description"] = PREFLIGHT_DESCRIPTION
+                    operation["responses"] = {
+                        "204": {"description": "Preflight answered for an allowlisted origin."},
+                        "404": {"$ref": "#/components/responses/NotFound"},
+                    }
                 entry[method.lower()] = operation
 
     disambiguate_operation_ids(paths)
@@ -641,7 +711,7 @@ def capability_matrix(routes: list | None = None, allow: dict | None = None) -> 
     """
     import route_gate_policy  # imported here: the policy module imports this one for the extraction
 
-    routes = routes if routes is not None else route_gate_policy.extract_routes()
+    routes = routes if routes is not None else route_gate_policy.extract_routes(include_vendor=False)
     allow = allow if allow is not None else route_gate_policy.load_allowlist()
     operations = {}
     for route in routes:

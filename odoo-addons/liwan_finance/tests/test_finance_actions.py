@@ -20,7 +20,7 @@ class TestFinanceActions(LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         accounts = cls.env['account.account'].with_company(cls.company)
 
         def of_type(account_type):
@@ -62,7 +62,7 @@ class TestFinanceActions(LiwanFinanceOcaCase):
         return entry
 
     def make_asset(self, state='draft'):
-        result = self.api('POST', ASSETS, json={'profile_id': self.profile.id, 'name': 'Table', 'purchase_value': 1200, 'date_start': '2026-01-01'})
+        result = self.api('POST', ASSETS, json={'profile_id': self.depreciation_profile.id, 'name': 'Table', 'purchase_value': 1200, 'date_start': '2026-01-01'})
         self.assertEqual(result.status_code, 201, result.text)
         asset = result.json()
         if state != 'draft':

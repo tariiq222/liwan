@@ -14,7 +14,7 @@ const me = {
   capabilities: [], access_policy_version: 1, company: { id: 1, name: 'Synthetic' }, companies: [{ id: 1, name: 'Synthetic' }], home_company_id: 1, home_capabilities: [],
   appearance: { mode: 'light', font_size: 'small' }, modules: [], entitlements: {},
   platform: {
-    schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false,
+    schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false,
     readable_features: [], writable_features: [],
   },
   terminology: { ar: {}, en: {} },

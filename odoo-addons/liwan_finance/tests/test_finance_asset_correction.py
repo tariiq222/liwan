@@ -20,7 +20,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         cls.other_profile = cls.asset_profile(cls.other_company)
         cls.plan = cls.env['account.analytic.plan'].create({'name': 'Asset Centers'})
         cls.center_a = cls.env['account.analytic.account'].create({
@@ -43,7 +43,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
 
     def create_asset(self, *, validate=True, depreciate_until=None, **overrides):
         body = {
-            'profile_id': self.profile.id,
+            'profile_id': self.depreciation_profile.id,
             'name': 'Server rack',
             'code': 'SRV-1',
             'purchase_value': 12000,
@@ -93,7 +93,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
                 'account_id': self.account('106002').id,
                 'quantity': 1,
                 'price_unit': amount,
-                'asset_profile_id': self.profile.id,
+                'asset_profile_id': self.depreciation_profile.id,
             }],
         })
         self.assertEqual(bill.status_code, 201, bill.text)
@@ -230,7 +230,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         ev = self.events('asset_corrected', asset['id'])
         self.assertEqual((ev.fields_written, ev.outcome), ('method_number', 'method_number: 5>8'))
         # Asset profile stays untouched!
-        self.assertEqual(self.profile.method_number, 5)
+        self.assertEqual(self.depreciation_profile.method_number, 5)
 
         # Shorten useful life 8 -> 3 years: remaining 7,200 lands in Year 3.
         shortened = self.correct(asset, method_number=3, reason='Shortened life')
@@ -297,7 +297,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         unposted = [line['amount'] for line in self.deprec_lines(degr_data) if not line['posted']]
         self.assertEqual(unposted, [3200.0, 1920.0, 1152.0, 1728.0])
         self.assertEqual(sum(line['amount'] for line in self.deprec_lines(degr_data)), 10000.0)
-        self.assertEqual(self.profile.method, 'linear')
+        self.assertEqual(self.depreciation_profile.method, 'linear')
 
         # Switch degressive -> linear: remaining 8,000 spreads equally = 2,000/yr.
         lin = self.correct(asset, method='linear', reason='Return to linear')
@@ -428,7 +428,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
             ('purchase_value', 15000),
             ('date_start', '2024-01-01'),
             ('opening_date', '2023-12-31'),
-            ('profile_id', self.profile.id),
+            ('profile_id', self.depreciation_profile.id),
             ('method_time', 'number'),
             ('method_period', 'month'),
             ('prorata', True),
@@ -459,7 +459,7 @@ class TestFinanceAssetCorrection(LiwanFinanceOcaCase):
         _bill_id, bill_asset = self.create_bill_asset(validate=True)
         self.assertTrue(bill_asset['bill_linked'])
         self.assertRefused(self.correct(bill_asset, purchase_value=15000), 422, 'asset_linked_to_bill', 'purchase_value')
-        self.assertRefused(self.correct(bill_asset, profile_id=self.profile.id), 422, 'asset_linked_to_bill', 'profile_id')
+        self.assertRefused(self.correct(bill_asset, profile_id=self.depreciation_profile.id), 422, 'asset_linked_to_bill', 'profile_id')
 
         # Disposed (removed) asset refuses /correct and /reset-to-draft.
         disposed = self.api('POST', f'{ASSETS}/{open_asset["id"]}/dispose', json={

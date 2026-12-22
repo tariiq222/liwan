@@ -4,10 +4,11 @@ from odoo.addons.liwan_api.serializers.properties import (
     dump_record_properties,
     filter_domain,
 )
+from odoo.addons.liwan_customers.models.customers_service import DOCUMENT_KEYS
 from odoo.addons.liwan_customers.models.customers_settings import PROPERTIES_FIELD
 from odoo.addons.liwan_customers.models.privacy_hooks import is_erased
 
-CREATE_KEYS = frozenset({'name', 'phone', 'email', 'is_company', 'parent_id', 'properties', 'create_new'})
+CREATE_KEYS = frozenset({'name', 'phone', 'email', 'is_company', 'parent_id', 'properties', 'create_new', *DOCUMENT_KEYS})
 PATCH_KEYS = CREATE_KEYS - {'create_new'}
 NULLABLE_TEXT = ('phone', 'email')
 # A query argument ``property.<key>=<raw>`` filters the list by a custom field.
@@ -19,9 +20,20 @@ def _ref(record):
     return {'id': record.id, 'name': record.name} if record else None
 
 
+def _dump_address(partner):
+    return {
+        'street': partner.street or None,
+        'street2': partner.street2 or None,
+        'city': partner.city or None,
+        'zip': partner.zip or None,
+        'country': _ref(partner.country_id),
+    }
+
+
 def dump_customer(partner):
-    """A party on the wire: its identity, its parent company customer and its owning branch (null when shared), and
-    the tenant's customer fields in their order with the party's value. ``erased`` is true for a party whose personal data
+    """A party on the wire: its identity, its parent company customer and its owning branch (null when shared), its
+    documents (``has_logo`` says whether it has a logo; the file is never sent), and the tenant's customer fields in
+    their order with the party's value. ``erased`` is true for a party whose personal data
     was erased: its stored ``name`` is then a language-neutral marker, and the client shows a translated one. Only a
     party is ever dumped."""
     return {
@@ -34,6 +46,12 @@ def dump_customer(partner):
         'parent': _ref(partner.parent_id),
         'active': partner.active,
         'company': _ref(partner.company_id),
+        'external_ref': partner.ref or None,
+        'legal_name': partner.liwan_legal_name or None,
+        'tax_number': partner.vat or None,
+        'commercial_registration': partner.company_registry or None,
+        'address': _dump_address(partner),
+        'has_logo': bool(partner.with_context(bin_size=True).image_1920),
         'properties': dump_record_properties(partner, PROPERTIES_FIELD),
     }
 
@@ -73,6 +91,8 @@ def _identity_values(payload, keys):
         if not isinstance(payload['properties'], dict):
             raise ApiError(422, 'invalid', 'properties must be an object', field='properties')
         values['properties'] = payload['properties']
+    # The service checks the documents: it is their one reader for every caller.
+    values.update({key: payload[key] for key in DOCUMENT_KEYS if key in payload})
     return values
 
 

@@ -16,8 +16,10 @@ export const settings: CustomerSettings = {
   revision: 3,
 }
 
+const noIdentity = { external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, address: { street: null, street2: null, city: null, zip: null, country: null }, has_logo: false } as const
+
 export const customers: Customer[] = [
-  { id: 1, name: 'منى العتيبي', erased: false, phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, active: true, company: { id: 1, name: 'فرع الرياض' }, properties: [{ key: 'city', label: 'المدينة', type: 'char', value: 'الرياض' }] },
-  { id: 2, name: 'مؤسسة النخيل للتجارة', erased: false, phone: '+966500000002', email: null, is_company: true, parent: null, active: true, company: null, properties: [] },
-  { id: 3, name: 'سارة الحربي', erased: false, phone: null, email: 'sara@example.com', is_company: false, parent: { id: 2, name: 'مؤسسة النخيل للتجارة' }, active: false, company: { id: 1, name: 'فرع الرياض' }, properties: [] },
+  { id: 1, name: 'منى العتيبي', erased: false, phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, active: true, company: { id: 1, name: 'فرع الرياض' }, ...noIdentity, properties: [{ key: 'city', label: 'المدينة', type: 'char', value: 'الرياض' }] },
+  { id: 2, name: 'مؤسسة النخيل للتجارة', erased: false, phone: '+966500000002', email: null, is_company: true, parent: null, active: true, company: null, external_ref: 'CUS-0002', legal_name: 'شركة النخيل للتجارة المحدودة', tax_number: '300000000000003', commercial_registration: '1010000002', address: { street: 'طريق الملك فهد', street2: 'مبنى 4', city: 'جدة', zip: '21442', country: { id: 191, name: 'المملكة العربية السعودية' } }, has_logo: true, properties: [] },
+  { id: 3, name: 'سارة الحربي', erased: false, phone: null, email: 'sara@example.com', is_company: false, parent: { id: 2, name: 'مؤسسة النخيل للتجارة' }, active: false, company: { id: 1, name: 'فرع الرياض' }, ...noIdentity, properties: [] },
 ]
