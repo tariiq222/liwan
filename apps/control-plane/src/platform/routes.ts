@@ -4,6 +4,7 @@ import { platformDeletionWithdrawInputSchema, type PlatformCapability } from '@l
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { latestTenantDeletionRequest } from '../commercial/tenant-deletion-read.js'
+import { READ_ROUTES } from './read/index.js'
 
 export type PlatformRouteContext<I> = { pool: Pool; actor_user_id: number; match: RegExpExecArray; input: I }
 
@@ -38,4 +39,4 @@ const withdrawDeletionRoute: PlatformRoute<z.infer<typeof platformDeletionWithdr
 }
 
 /** The one place platform routes are mounted. */
-export const PLATFORM_ROUTES: readonly PlatformRoute[] = [withdrawDeletionRoute]
+export const PLATFORM_ROUTES: readonly PlatformRoute[] = [withdrawDeletionRoute, ...READ_ROUTES]

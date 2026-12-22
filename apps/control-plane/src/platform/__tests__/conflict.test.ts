@@ -5,7 +5,7 @@ import { CommercialHttpError } from '../../commercial/lifecycle.js'
 import { call, freshUser, signed, withdrawPath } from './helpers.js'
 
 vi.mock('../../commercial/tenant-deletion.js', () => ({ withdrawDeletion: vi.fn(async () => { throw new CommercialHttpError('deletion_in_progress', 409) }) }))
-vi.mock('../../commercial/tenant-deletion-read.js', () => ({ latestTenantDeletionRequest: vi.fn() }))
+vi.mock('../../commercial/tenant-deletion-read.js', async importOriginal => ({ ...await importOriginal<typeof import('../../commercial/tenant-deletion-read.js')>(), latestTenantDeletionRequest: vi.fn() }))
 
 describe('a refusal raised by the route', () => {
   it('keeps its status and code and is audited as refused, not failed', async () => {

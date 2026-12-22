@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { READ_ROUTES } from '../read/index.js'
 import { PLATFORM_ROUTES } from '../routes.js'
 
 // The platform API only withdraws a deletion on the customer's behalf. It never starts or confirms one, and it never restores a workspace.
@@ -37,7 +38,8 @@ describe('the platform API cannot start a deletion or restore a workspace', () =
     }
   })
 
-  it('the one route there is withdraws', () => {
-    expect(PLATFORM_ROUTES.map(route => route.name)).toEqual(['workspaces.deletion.withdraw'])
+  it('the one route that writes withdraws; every other route is a read model', () => {
+    const reads = new Set(READ_ROUTES.map(route => route.name))
+    expect(PLATFORM_ROUTES.map(route => route.name).filter(name => !reads.has(name))).toEqual(['workspaces.deletion.withdraw'])
   })
 })
