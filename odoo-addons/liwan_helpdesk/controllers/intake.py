@@ -10,7 +10,7 @@ from odoo import http
 from odoo.exceptions import AccessError
 from odoo.http import request
 
-from odoo.addons.liwan_api.controllers.common import requires_feature
+from odoo.addons.liwan_api.controllers.common import chooses_company, requires_feature
 from odoo.addons.liwan_helpdesk.models.key_scopes import SCOPE
 from odoo.addons.liwan_helpdesk.serializers.intake import parse_request
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
@@ -20,12 +20,13 @@ from odoo.addons.liwan_integrations_sa.controllers.integration import (
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
 
 ENGLISH = 'en'
+ARABIC = 'ar'
 
 
 def answer_language():
     """``en`` when the first tag of ``Accept-Language`` is English, else ``ar``."""
     first = (request.httprequest.headers.get('Accept-Language') or '').split(',')[0].split(';')[0].strip().lower()
-    return ENGLISH if first == ENGLISH or first.startswith(ENGLISH + '-') else 'ar'
+    return ENGLISH if first == ENGLISH or first.startswith(ENGLISH + '-') else ARABIC
 
 
 def key_customer(key):
@@ -48,15 +49,18 @@ class HelpdeskIntakeController(http.Controller):
 
     @integration_route('/api/v1/integration/helpdesk/tickets', scope=SCOPE, methods=['POST'])
     @requires_feature('helpdesk.enabled')
+    # The body is validated field by field below, so a ``company_id`` in it is an unknown field (422), not the
+    # generic foreign-company 404 that ``api_handler`` would answer first: the key alone decides the company.
+    @chooses_company
     def create_ticket(self, **_):
         key = integration_key()
         intake = key._liwan_require_bound('liwan.helpdesk.intake', key.bound_res_id)
         customer = key_customer(key)
         values = parse_request(request.get_json_data())
-        ticket = intake._liwan_open_ticket(customer, values)
         request_type = request.env['liwan.helpdesk.request.type']._liwan_for(intake.company_id, values['type'])
+        ticket = intake._liwan_open_ticket(customer, request_type, values)
         return request.make_json_response({
             'ticket_number': ticket.number,
             'follow_up_url': request.env['liwan.helpdesk.portal']._liwan_url(ticket),
-            'next_step': request_type.next_step_en if answer_language() == ENGLISH else request_type.next_step_ar,
+            'next_step': request_type._liwan_next_step(answer_language()),
         }, status=201)

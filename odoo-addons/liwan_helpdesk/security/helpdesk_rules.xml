@@ -67,10 +67,10 @@
             <field name="domain_force">[('create_uid', '=', user.id)]</field>
         </record>
         <record id="rule_ir_sequence_helpdesk_integration_key" model="ir.rule">
-            <field name="name">Support ticket sequence: read by an integration key</field>
+            <field name="name">Support ticket sequence: read by an integration key, the engine's company-less one included</field>
             <field name="model_id" ref="base.model_ir_sequence"/>
             <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
-            <field name="domain_force">[('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids)]</field>
+            <field name="domain_force">[('code', '=', 'helpdesk.ticket.sequence'), ('company_id', 'in', company_ids + [False])]</field>
         </record>
         <record id="rule_res_partner_helpdesk_integration_key" model="ir.rule">
             <field name="name">Contacts: the company of an integration key</field>

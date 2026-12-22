@@ -23,10 +23,15 @@ const request = {
 }
 
 describe('the request a product sends', () => {
-  it('accepts the whole body and the body without its optional fields', () => {
+  it('accepts the whole body, and the body without its one optional field', () => {
     expect(HelpdeskRequestSchema.parse(request).type).toBe('issue')
-    const { application: _application, page: _page, ...minimal } = request
+    const { application: _application, ...minimal } = request
     expect(HelpdeskRequestSchema.safeParse(minimal).success).toBe(true)
+  })
+
+  it('requires the page the user was on', () => {
+    const { page: _page, ...withoutPage } = request
+    expect(HelpdeskRequestSchema.safeParse(withoutPage).success).toBe(false)
   })
 
   it('knows exactly the five request types', () => {
@@ -69,6 +74,47 @@ describe('the request a product sends', () => {
     expect(HelpdeskRequestSchema.safeParse({ ...request, body: 'a\u0007b' }).success).toBe(false)
     expect(HelpdeskRequestSchema.safeParse({ ...request, body: 'a\tb\r\nc' }).success).toBe(true)
     expect(HelpdeskRequestSchema.safeParse({ ...request, user: { ...request.user, name: 'a\tb' } }).success).toBe(false)
+  })
+})
+
+describe('the character rule, the same as the server', () => {
+  const zwj = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'
+  const user = (patch: object) => ({ ...request.user, ...patch })
+
+  it('lets joiners and directional marks through, in every text of the request', () => {
+    for (const mark of ['\u200C', '\u200D', '\u200E', '\u200F', '\u061C']) {
+      expect(HelpdeskRequestSchema.safeParse({ ...request, subject: `a${mark}b`, user: user({ name: `س${mark}ا`, login: `x${mark}y` }) }).success, mark).toBe(true)
+    }
+    expect(HelpdeskRequestSchema.safeParse({ ...request, subject: `Family ${zwj}`, body: zwj }).success).toBe(true)
+  })
+
+  it('refuses bidirectional embeddings, overrides and isolates and a lone surrogate in every text', () => {
+    for (const bad of ['\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069', '\uD800', '\uDC00']) {
+      for (const patch of [
+        { subject: `a${bad}b` }, { body: `a${bad}b` }, { application: `a${bad}b` }, { page: `/a${bad}b` },
+        { user: user({ name: `a${bad}b` }) }, { user: user({ email: `a${bad}b@acme.test` }) }, { user: user({ login: `a${bad}b` }) },
+      ]) {
+        expect(HelpdeskRequestSchema.safeParse({ ...request, ...patch }).success, `${JSON.stringify(bad)} ${JSON.stringify(patch)}`).toBe(false)
+      }
+    }
+  })
+
+  it('counts code points, not UTF-16 units', () => {
+    expect(HelpdeskRequestSchema.safeParse({ ...request, subject: '\u{1F600}'.repeat(200) }).success).toBe(true)
+    expect(HelpdeskRequestSchema.safeParse({ ...request, subject: '\u{1F600}'.repeat(201) }).success).toBe(false)
+    expect(RequestTypeUpdateSchema.safeParse({ next_step_en: '\u{1F600}'.repeat(500) }).success).toBe(true)
+    expect(RequestTypeUpdateSchema.safeParse({ next_step_en: '\u{1F600}'.repeat(501) }).success).toBe(false)
+    expect(IntakeCreateSchema.safeParse({ name: '\u{1F600}'.repeat(120) }).success).toBe(true)
+    expect(IntakeCreateSchema.safeParse({ name: '\u{1F600}'.repeat(121) }).success).toBe(false)
+  })
+
+  it('applies to an intake name and a next step, and reads a stored astral next step back', () => {
+    expect(IntakeCreateSchema.safeParse({ name: 'a\u202Eb' }).success).toBe(false)
+    expect(IntakeCreateSchema.safeParse({ name: `a${zwj}` }).success).toBe(true)
+    expect(RequestTypeUpdateSchema.safeParse({ next_step_ar: 'a\u202Ab' }).success).toBe(false)
+    expect(RequestTypeUpdateSchema.safeParse({ next_step_ar: 'a\nb' }).success).toBe(true)
+    const item = { code: 'issue', team: null, next_step_ar: '\u{1F600}'.repeat(500), next_step_en: 'ok' }
+    expect(RequestTypeListSchema.safeParse({ items: [item], total: 1 }).success).toBe(true)
   })
 })
 

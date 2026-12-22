@@ -154,32 +154,37 @@ without a session: `POST /api/v1/integration/helpdesk/tickets`. The key is the w
   (archived means disabled, which makes the key's bound-record check answer the single 404), `team_id`,
   `category_id` and `priority` (all optional). **Request type** (`liwan.helpdesk.request.type`): one optional override
   row per company and code for the five kinds `feedback`, `issue`, `app_trial`, `subscription_change`,
-  `subscription_cancel`, holding a `team_id` and the Arabic and English `next_step` (1 to 500 characters). The declared
-  Arabic and English defaults live in `models/helpdesk_request_type.py`; no row exists until a tenant changes one.
-- **Request.** `{type, subject (1..200), body (1..5000), application? (<=64), page? ("/" prefix, <=2048),
-  user: {name (1..200), email (<=254, one "@", no whitespace), login (1..200)}}`. Strings are stripped, control
-  characters are refused (a body keeps its line breaks and tabs), and an unknown field anywhere, a missing `user`
-  field or a body naming a customer is 422 `invalid`. The ticket's customer is the key's own: the body names none.
+  `subscription_cancel`, holding a `team_id` and the Arabic and English `next_step` (1 to 500 characters each). The declared
+  Arabic and English defaults live in `models/helpdesk_request_type.py`; no row exists until a tenant changes one, and
+  a row stores only what was changed: every empty value keeps answering the default.
+- **Request.** `{type, subject (1..200), body (1..5000), application? (<=64), page ("/" prefix, <=2048, required),
+  user: {name (1..200), email (<=254, one "@", no whitespace), login (1..200)}}`. Every string is stripped and
+  counted in code points. One character rule covers all of them, here and in the zod contract: control characters
+  are refused (a body keeps its line breaks and tabs), and so are lone surrogates and the bidi embeddings, overrides
+  and isolates (U+202A to U+202E, U+2066 to U+2069); joiners and the direction and Arabic letter marks are allowed.
+  An unknown field anywhere (a `company_id` too), a missing field or a body naming a customer is 422 `invalid`.
+  The ticket's customer is the key's own: the body names none.
 - **Ticket.** Created by the keys' machine identity, stored as plain data in `liwan_request_type`,
   `liwan_requester_name/email/login`, `liwan_request_page` and `liwan_request_application`; the description is the
   escaped body, never markup. The team is the request type's, else the intake's, else the settings default (an
   archived or foreign team is skipped; none left is 422 `invalid` on `team_id`). The category is the intake's, the
   priority the intake's else the settings default, the stage the team's first open one, and the ticket is unassigned.
 - **Answer.** 201 `{ticket_number, follow_up_url, next_step}` and nothing else. `follow_up_url` is the customer page
-  link (`/support/<id>?token=`; it resolves while the tenant carries `helpdesk.portal` and keeps the company switch on,
+  link (`<web.base.url>/support/<id>?token=`, built with the stock `get_base_url`; it resolves while the tenant carries `helpdesk.portal` and keeps the company switch on,
   the intake does not need either), `next_step` the request type's text in English when the first tag of
   `Accept-Language` is `en` (or `en-*`), else Arabic.
 - **Refusals.** A wrong, disabled or rotated key, the application off, an archived intake or one of another company,
   and a key whose customer is archived are the same 404 as every integration refusal. Validation runs after those.
 - **Machine identity access** (`security/`): it creates tickets and SLA rows and reads back only the tickets it created
   (record rule on `create_uid`), reads the intake, request type, settings, team, category, stage, SLA policy, the
-  ticket sequence code and the contacts of its company, and has no write or delete on anything. No `sudo()`.
+  ticket sequence code (the company's and the engine's company-less one, so a number is never `/`) and the contacts of
+  its company, and has no write or delete on anything. No `sudo()`.
   `liwan_integrations_sa`'s key managers read the intake list to bind a key.
 
 Tenants shape it through `GET`, `POST /api/v1/helpdesk/intakes` and `PATCH .../intakes/{id}` (`enabled` false disables an
 intake; there is no delete) and `GET /api/v1/helpdesk/request-types`, `PATCH .../request-types/{code}` (always the five
-codes in the fixed order above; `team_id: null` clears the team; the first change stores the row from the defaults).
-The ticket detail adds `request_type`, `request_requester` (`{name, email, login}`), `request_page` and
+codes in the fixed order above; `team_id: null` clears the team; the first change stores only what it changed).
+The ticket detail adds `request_type`, `request_requester` (`{name, email, login}`, null once an erase has cleared all three), `request_page` and
 `request_application`; the list row adds `request_type`.
 
 ## Settings

@@ -56,13 +56,13 @@ def requester(ticket):
 
 
 def request_requester(ticket):
-    """The person in the product who sent the request, as received; null for a ticket no integration key opened."""
-    if not ticket.liwan_request_type:
-        return None
-    return {
+    """The person in the product who sent the request, as received; null for a ticket none opened or one erased."""
+    sender = {
         'name': ticket.liwan_requester_name, 'email': ticket.liwan_requester_email,
         'login': ticket.liwan_requester_login,
     }
+    # An erase clears the three values and keeps the ticket: it then has no sender to show.
+    return sender if any(sender.values()) else None
 
 
 SLA_URGENCY = ('none', 'on_track', 'due_soon', 'overdue')

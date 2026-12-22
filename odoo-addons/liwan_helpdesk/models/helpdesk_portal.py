@@ -80,7 +80,7 @@ class LiwanHelpdeskPortal(models.AbstractModel):
         its token, so the intake route builds the link it answers with through this, and an agent's copy goes through
         ``_liwan_link``.
         """
-        base = self.env['ir.config_parameter'].sudo().get_param('web.base.url', '').rstrip('/')
+        base = (ticket.get_base_url() or '').rstrip('/')
         token = ticket[TOKEN_FIELD] or self._liwan_issue_token(ticket)
         return '%s/support/%s?token=%s' % (base, ticket.id, token)
 

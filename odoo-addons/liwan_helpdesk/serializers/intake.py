@@ -25,14 +25,20 @@ PAGE_MAX = 2048
 NAME_FIELD_MAX = 200
 LOGIN_MAX = 200
 EMAIL_MAX = 254
-# A body keeps its line breaks and tabs; every other control character is refused everywhere, and so are the
-# surrogates (Cs) and the format characters (Cf: bidi overrides, zero-width marks) of any string.
+# One character rule for every string, mirrored by the zod contract: control characters are refused (a body keeps its
+# line breaks and tabs), and so are lone surrogates and the bidi embeddings, overrides and isolates that reorder
+# what a reader sees. Joiners and the left-to-right, right-to-left and Arabic letter marks stay: Arabic and emoji need them.
 MULTILINE_ALLOWED = frozenset('\n\r\t')
-REFUSED_CATEGORIES = frozenset({'Cs', 'Cf'})
+BIDI_CONTROLS = frozenset(chr(code) for code in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 
 
 def reject(message, field):
     raise ApiError(422, 'invalid', message, field=field)
+
+
+def refused_character(char, allowed):
+    category = unicodedata.category(char)
+    return char in BIDI_CONTROLS or category == 'Cs' or (category == 'Cc' and char not in allowed)
 
 
 def text(value, field, maximum, *, multiline=False):
@@ -43,11 +49,8 @@ def text(value, field, maximum, *, multiline=False):
     if not value or len(value) > maximum:
         reject('must be 1 to %d characters' % maximum, field)
     allowed = MULTILINE_ALLOWED if multiline else frozenset()
-    if any(
-        (category := unicodedata.category(char)) in REFUSED_CATEGORIES or (category == 'Cc' and char not in allowed)
-        for char in value
-    ):
-        reject('must not contain control characters', field)
+    if any(refused_character(char, allowed) for char in value):
+        reject('must not contain control or direction-override characters', field)
     return value
 
 
@@ -56,6 +59,13 @@ def email(value):
     local, _at, domain = value.partition('@')
     if not local or not domain or '@' in domain or any(char.isspace() for char in value):
         reject('must be an email address', 'user.email')
+    return value
+
+
+def page(value):
+    value = text(value, 'page', PAGE_MAX)
+    if not value.startswith('/'):
+        reject('must start with /', 'page')
     return value
 
 
@@ -78,14 +88,10 @@ def parse_request(payload):
         'name': text(user.get('name'), 'user.name', NAME_FIELD_MAX),
         'email': email(user.get('email')),
         'login': text(user.get('login'), 'user.login', LOGIN_MAX),
+        'page': page(payload.get('page')),
     }
     if 'application' in payload:
         values['application'] = text(payload['application'], 'application', APPLICATION_MAX)
-    if 'page' in payload:
-        page = text(payload['page'], 'page', PAGE_MAX)
-        if not page.startswith('/'):
-            reject('must start with /', 'page')
-        values['page'] = page
     return values
 
 
@@ -108,8 +114,8 @@ def dump_request_type(row):
     return {
         'code': row.code,
         'team': ref(row.team_id),
-        'next_step_ar': row.next_step_ar,
-        'next_step_en': row.next_step_en,
+        'next_step_ar': row._liwan_next_step('ar'),
+        'next_step_en': row._liwan_next_step('en'),
     }
 
 

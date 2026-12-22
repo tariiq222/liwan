@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { safeText } from './text'
 
 // The intakes of the Support Desk (odoo-addons/liwan_helpdesk): the doorways an integration key opens tickets through.
 // `GET` and `POST /api/v1/helpdesk/intakes` and `PATCH /api/v1/helpdesk/intakes/<id>`; an intake is disabled, never deleted.
@@ -22,7 +23,7 @@ export const IntakeListSchema = z.strictObject({
 })
 
 export const IntakeCreateSchema = z.strictObject({
-  name: z.string().trim().min(1).max(120),
+  name: safeText(120),
   enabled: z.boolean().optional(),
   team_id: z.number().int().positive().nullable().optional(),
   category_id: z.number().int().positive().nullable().optional(),

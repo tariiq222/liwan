@@ -86,3 +86,16 @@ class HelpdeskIntakePrivacyTest(IntakeCase):
             (self.ticket.liwan_request_type, self.ticket.liwan_request_application, self.ticket.name),
             ('feedback', 'billing', 'Cannot sign in'),
         )
+
+    def test_an_erased_ticket_shows_no_sender_in_the_detail_and_the_list(self):
+        hooks = self.env['liwan.customers.privacy.hooks'].with_user(self.manager)
+        self.as_user(self.agent)
+        before = self.api('GET', f'/api/v1/helpdesk/tickets/{self.ticket.id}').json()
+        self.assertEqual(before['request_requester']['login'], 'huda')
+        hooks._liwan_subject_erase(self.customer)
+        detail = self.api('GET', f'/api/v1/helpdesk/tickets/{self.ticket.id}').json()
+        self.assertEqual((detail['request_requester'], detail['request_page'], detail['request_type']),
+                         (None, None, 'feedback'))
+        listed = self.api('GET', '/api/v1/helpdesk/tickets?request_type=feedback').json()
+        self.assertEqual([(row['id'], row['request_type']) for row in listed['items']], [(self.ticket.id, 'feedback')])
+        self.assertNotIn('request_requester', listed['items'][0])

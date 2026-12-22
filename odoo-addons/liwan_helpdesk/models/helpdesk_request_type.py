@@ -2,8 +2,8 @@
 """The five kinds of request a product sends to the Support Desk, and what a tenant decides about each.
 
 The kinds are fixed by the integration contract. A tenant routes each to a team and words the next step the sender
-shows; nothing is stored until it changes one, so a company with no row answers the declared defaults and no data
-migration exists.
+shows. A row stores only what the tenant changed: a team, or the text of either language, and every empty value
+answers the declared default, so a company with no row answers the defaults and no data migration exists.
 """
 from odoo import api, fields, models
 
@@ -52,38 +52,43 @@ class LiwanHelpdeskRequestType(models.Model):
     )
     code = fields.Selection(REQUEST_TYPES, required=True)
     team_id = fields.Many2one('helpdesk.ticket.team', ondelete='restrict')
-    next_step_ar = fields.Text(required=True)
-    next_step_en = fields.Text(required=True)
+    # Empty means the declared default of the code.
+    next_step_ar = fields.Text()
+    next_step_en = fields.Text()
 
     _company_code_unique = models.Constraint(
         'UNIQUE(company_id, code)', 'one Support Desk request type row per company and code',
     )
     _next_step_ar_length = models.Constraint(
-        f'CHECK(char_length(next_step_ar) BETWEEN 1 AND {NEXT_STEP_MAX})',
+        f'CHECK(next_step_ar IS NULL OR char_length(next_step_ar) BETWEEN 1 AND {NEXT_STEP_MAX})',
         f'the Arabic next step is 1 to {NEXT_STEP_MAX} characters',
     )
     _next_step_en_length = models.Constraint(
-        f'CHECK(char_length(next_step_en) BETWEEN 1 AND {NEXT_STEP_MAX})',
+        f'CHECK(next_step_en IS NULL OR char_length(next_step_en) BETWEEN 1 AND {NEXT_STEP_MAX})',
         f'the English next step is 1 to {NEXT_STEP_MAX} characters',
     )
 
     @api.model
-    def _liwan_defaults(self, company, code):
-        next_step_ar, next_step_en = DEFAULT_NEXT_STEPS[code]
-        return {'company_id': company.id, 'code': code, 'next_step_ar': next_step_ar, 'next_step_en': next_step_en}
-
-    @api.model
     def _liwan_for(self, company, code):
-        """The row of ``company`` for ``code``, or the declared defaults (no team) when the tenant changed nothing."""
+        """The row of ``company`` for ``code``, or an empty one (no team, every text the default) when it changed nothing."""
         row = self.search([('company_id', '=', company.id), ('code', '=', code)], limit=1)
-        return row or self.new(self._liwan_defaults(company, code))
+        return row or self.new({'company_id': company.id, 'code': code})
 
     @api.model
     def _liwan_save(self, company, code, values):
-        """Change ``values`` of the row of ``company`` for ``code``, creating it from the defaults on the first change."""
+        """Change ``values`` of the row of ``company`` for ``code``, creating the row on the first change.
+
+        The new row holds only ``values``: whatever the tenant did not change keeps following the defaults.
+        """
         row = self._liwan_for(company, code)
         if row.id:
             row.write(values)
         elif values:
-            row = self.create({**self._liwan_defaults(company, code), **values})
+            row = self.create({'company_id': company.id, 'code': code, **values})
         return row
+
+    def _liwan_next_step(self, language):
+        """The next step text in ``language`` (``en`` or ``ar``): the tenant's, else the default of the code."""
+        self.ensure_one()
+        default_ar, default_en = DEFAULT_NEXT_STEPS[self.code]
+        return (self.next_step_en or default_en) if language == 'en' else (self.next_step_ar or default_ar)

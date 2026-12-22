@@ -16,7 +16,8 @@ gate, ``requires_capability``. A capability gate is
   ``_liwan_can_*`` or a function that calls one) and whose body raises 403 / AccessError or
   calls a ``require*`` helper.
 
-A check inside a conditional branch does not count, nor does an unrelated ``raise``. A method call
+A route of ``auth='integration_key'`` earns a capability gate only from the decorator: its body checks (a bound
+record) are not capabilities, so it is listed in the allowlist with the scope as its reason. A check inside a conditional branch does not count, nor does an unrelated ``raise``. A method call
 earns credit by name only on ``self`` or on a record whose model is a literal (``request.env['x']``,
 a variable assigned from it, ``get_record('x', ...)``) and only when a LiwanOS class of that model
 defines the method; stock ORM names never count. A route intentionally without a gate is listed with a
@@ -578,6 +579,10 @@ def _route(raw: dict, paths: list[str], gates: Gates) -> Route:
         route.capability_source = 'decorator'
         route.capability_keys = _literal_keys(decorator, gates.constants(REPO / raw['file']))
         route.capability_match = kw_const(decorator, 'match') or 'all'
+        return route
+    if route.auth == api_surface.INTEGRATION_AUTH:
+        # A machine route's gate is its key's scope, which the auth method checks. A ``require*`` call in the body
+        # (``key._liwan_require_bound``) proves a bound record, never a capability, so it earns no credit.
         return route
     func = gates.index.func_of.get(id(fn)) or Func(fn, REPO / raw['file'], raw['class_node'], ())
     gated, keys, match = gates.scan(func)

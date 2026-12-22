@@ -77,6 +77,8 @@ class IntakeSettingsRoutesTest(LiwanHelpdeskCase):
             ({'name': ''}, 'name'),
             ({'name': 'x' * 121}, 'name'),
             ({'name': 'a\nb'}, 'name'),
+            ({'name': 'a\u202eb'}, 'name'),
+            ({'name': 'a\ud800'}, 'name'),
             ({'enabled': 'yes'}, 'enabled'),
             ({'priority': '9'}, 'priority'),
             ({'team_id': 0}, 'team_id'),
@@ -117,6 +119,9 @@ class IntakeSettingsRoutesTest(LiwanHelpdeskCase):
             'code': 'app_trial', 'team': {'id': self.team.id, 'name': self.team.name},
             'next_step_ar': DEFAULT_NEXT_STEPS['app_trial'][0], 'next_step_en': DEFAULT_NEXT_STEPS['app_trial'][1],
         })
+        stored = self.env['liwan.helpdesk.request.type'].search([('code', '=', 'app_trial')])
+        self.assertEqual((stored.team_id, stored.next_step_ar, stored.next_step_en), (self.team, False, False),
+                         'the first change stores only the team')
         worded = self.api('PATCH', f'{REQUEST_TYPES}/app_trial', json={'next_step_en': 'We call you tomorrow'}).json()
         self.assertEqual((worded['team']['id'], worded['next_step_en']), (self.team.id, 'We call you tomorrow'))
         self.assertEqual(worded['next_step_ar'], DEFAULT_NEXT_STEPS['app_trial'][0])
@@ -138,6 +143,8 @@ class IntakeSettingsRoutesTest(LiwanHelpdeskCase):
             ('issue', {'next_step_ar': ''}, 422, 'next_step_ar'),
             ('issue', {'next_step_en': 'x' * 501}, 422, 'next_step_en'),
             ('issue', {'next_step_en': None}, 422, 'next_step_en'),
+            ('issue', {'next_step_en': 'a\u202eb'}, 422, 'next_step_en'),
+            ('issue', {'next_step_ar': 'a\ud800'}, 422, 'next_step_ar'),
             ('issue', {'team_id': other_team.id}, 422, 'team_id'),
             ('issue', {'team_id': 'x'}, 422, 'team_id'),
             ('issue', {'code': 'feedback'}, 422, None),

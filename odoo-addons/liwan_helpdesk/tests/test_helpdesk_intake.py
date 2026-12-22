@@ -64,7 +64,9 @@ class IntakeCase(LiwanHelpdeskCase):
 
     def opened(self, response):
         self.assertEqual(response.status_code, 201, response.text)
-        return self.env['helpdesk.ticket'].search([('number', '=', response.json()['ticket_number'])])
+        number = response.json()['ticket_number']
+        self.assertNotEqual(number, '/')
+        return self.env['helpdesk.ticket'].search([('number', '=', number)])
 
     def set_commercial_mode(self, mode):
         """Fixture-only conversion of the tenant between the two commercial modes."""
@@ -129,9 +131,9 @@ class IntakeRouteTest(IntakeCase):
 
     def test_the_optional_fields_stay_empty_and_the_body_keeps_its_lines(self):
         body = request_body()
-        del body['application'], body['page']
+        del body['application']
         ticket = self.opened(self.call(body))
-        self.assertEqual((ticket.liwan_request_page, ticket.liwan_request_application), (False, False))
+        self.assertEqual((ticket.liwan_request_page, ticket.liwan_request_application), ('/invoices/12', False))
         self.assertEqual(html2plaintext(ticket.description).strip(), 'The page stays blank.\nSecond line.')
         self.assertIn('<br', ticket.description)
 
@@ -256,14 +258,16 @@ class IntakeRouteTest(IntakeCase):
             'body control': (request_body(body='a\x1bb'), 'body'),
             'body surrogate': (request_body(body='a\ud800b'), 'body'),
             'body bidi override': (request_body(body='a\u202eb'), 'body'),
-            'body zero width': (request_body(body='a\u200bb'), 'body'),
+            'body bidi isolate': (request_body(body='a\u2066b'), 'body'),
             'subject surrogate': (request_body(subject='\ud800'), 'subject'),
             'subject bidi override': (request_body(subject='gnp.\u202eexe'), 'subject'),
-            'application zero width': (request_body(application='a\u200db'), 'application'),
+            'application bidi embedding': (request_body(application='a\u202ab'), 'application'),
             'page bidi override': (request_body(page='/a\u202eb'), 'page'),
+            'page missing': ({key: value for key, value in request_body().items() if key != 'page'}, 'page'),
+            'page null': (request_body(page=None), 'page'),
             'name surrogate': (request_body(user={**user, 'name': 'A\udfffB'}), 'user.name'),
             'name bidi override': (request_body(user={**user, 'name': '\u202eHuda'}), 'user.name'),
-            'login zero width': (request_body(user={**user, 'login': 'hu\u200bda'}), 'user.login'),
+            'login bidi isolate': (request_body(user={**user, 'login': 'hu\u2069da'}), 'user.login'),
             'email bidi override': (request_body(user={**user, 'email': 'a\u202e@customer.test'}), 'user.email'),
             'application long': (request_body(application='x' * 65), 'application'),
             'application empty': (request_body(application=' '), 'application'),
@@ -288,6 +292,53 @@ class IntakeRouteTest(IntakeCase):
                 response = self.call(body)
                 self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
                 self.assertEqual(response.json()['field'], field)
+
+    def test_joiners_and_direction_marks_pass_and_are_kept(self):
+        family = '\U0001f468\u200d\U0001f469\u200d\U0001f467'
+        persian = 'می\u200cخواهم'
+        marks = 'a\u200eb\u200fc\u061cd'
+        ticket = self.opened(self.call(request_body(
+            subject=f'{family} {persian}', body=f'{family}\n{marks}',
+            user={'name': persian, 'email': 'huda@customer.test', 'login': marks},
+        )))
+        self.assertEqual((ticket.name, ticket.liwan_requester_name, ticket.liwan_requester_login),
+                         (f'{family} {persian}', persian, marks))
+        self.assertIn(marks, ticket.description)
+
+    def test_a_company_in_the_body_is_an_unknown_field_not_a_404(self):
+        other_company = self.env['res.company'].create(company_values(self.env, 'Body company'))
+        for name, company in (('another company', other_company), ('this company', self.company)):
+            with self.subTest(name):
+                response = self.call(request_body(company_id=company.id))
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+
+    def test_the_number_of_a_company_without_its_own_sequence_comes_from_the_engine_one(self):
+        company = self.env['res.company'].create(company_values(self.env, 'No settings company'))
+        team = seed_team(self.env, company, 'No settings team')
+        intake = self.env[INTAKE_MODEL].create({'name': 'Bare', 'company_id': company.id, 'team_id': team.id})
+        customer = self.env['res.partner'].create({'name': 'Bare Co', 'company_id': company.id})
+        self.env.cr.execute('DELETE FROM liwan_helpdesk_settings WHERE company_id = %s', [company.id])
+        self.env['ir.sequence'].search(
+            [('code', '=', 'helpdesk.ticket.sequence'), ('company_id', '=', company.id)]).unlink()
+        self.env.registry.clear_cache()
+        _key, value = self.make_key(intake, customer, company=company)
+        ticket = self.opened(self.call(value=value))
+        self.assertEqual((ticket.company_id, ticket.team_id), (company, team))
+        self.assertEqual(ticket.priority, '1')
+
+    def test_a_team_with_service_levels_gets_its_deadline_for_the_machine_identity(self):
+        stages = self.env['helpdesk.ticket.stage'].search([('team_ids', 'in', self.team.ids)], order='sequence')
+        opening = stages[0]
+        target = stages.filtered(lambda stage: stage.sequence > opening.sequence)[:1]
+        self.team.use_sla = True
+        policy = self.env['helpdesk.sla'].create({
+            'name': 'First answer in 4h', 'days': 0, 'hours': 4, 'stage_id': target.id,
+            'team_ids': [(6, 0, self.team.ids)],
+        })
+        ticket = self.opened(self.call())
+        self.assertEqual(ticket.ticket_sla_ids.sla_id, policy)
+        self.assertTrue(ticket.ticket_sla_ids.deadline)
+        self.assertEqual(ticket.ticket_sla_ids.create_uid, self.machine)
 
     def test_strings_are_stripped(self):
         ticket = self.opened(self.call(request_body(
@@ -353,17 +404,24 @@ class IntakeAccessTest(IntakeCase):
         return self.env[model].with_user(self.machine).with_context(allowed_company_ids=[self.company.id])
 
     def values(self):
-        return {'type': 'issue', 'subject': 'S', 'body': 'B', 'name': 'N', 'email': 'n@c.test', 'login': 'n'}
+        return {
+            'type': 'issue', 'subject': 'S', 'body': 'B', 'name': 'N', 'email': 'n@c.test', 'login': 'n', 'page': '/p',
+        }
+
+    def open_ticket(self):
+        """A ticket opened by the machine identity itself, the way the route does."""
+        intake = self.as_machine(INTAKE_MODEL).browse(self.intake.id)
+        request_type = self.as_machine('liwan.helpdesk.request.type')._liwan_for(self.company, 'issue')
+        return intake._liwan_open_ticket(self.customer, request_type, self.values())
 
     def test_the_identity_opens_a_ticket_and_reads_it_back(self):
-        intake = self.as_machine(INTAKE_MODEL).browse(self.intake.id)
-        ticket = intake._liwan_open_ticket(self.customer, self.values())
+        ticket = self.open_ticket()
         self.assertTrue(ticket.number)
         self.assertEqual(self.as_machine('helpdesk.ticket').search([('id', '=', ticket.id)]), ticket)
 
     def test_the_identity_changes_and_deletes_nothing(self):
+        ticket = self.open_ticket()
         intake = self.as_machine(INTAKE_MODEL).browse(self.intake.id)
-        ticket = intake._liwan_open_ticket(self.customer, self.values())
         refused = (
             lambda: ticket.write({'name': 'Changed'}),
             ticket.unlink,
@@ -383,7 +441,7 @@ class IntakeAccessTest(IntakeCase):
                 action()
 
     def test_the_identity_reads_no_ticket_it_did_not_open(self):
-        mine = self.as_machine(INTAKE_MODEL).browse(self.intake.id)._liwan_open_ticket(self.customer, self.values())
+        mine = self.open_ticket()
         theirs = self.env['helpdesk.ticket'].create({
             'name': 'Agent ticket', 'description': '<p>x</p>', 'company_id': self.company.id, 'team_id': self.team.id,
         })

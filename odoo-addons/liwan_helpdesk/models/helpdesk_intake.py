@@ -48,17 +48,17 @@ class LiwanHelpdeskIntake(models.Model):
                 return team
         raise invalid(self.env._('a ticket needs a team'), field='team_id')
 
-    def _liwan_open_ticket(self, customer, values):
+    def _liwan_open_ticket(self, customer, request_type, values):
         """The ticket of ``customer`` that a validated request ``values`` opens through this intake.
 
-        ``values`` is what ``serializers/intake.py`` parsed: ``type``, ``subject``, ``body`` and the optional
-        ``application`` and ``page``, and the requester's ``name``, ``email`` and ``login``. All of it is stored as
-        data; the description is the escaped body, never markup from the caller.
+        ``request_type`` is the company's row of the request's type, read once by the caller (it also words the
+        answer). ``values`` is what ``serializers/intake.py`` parsed: ``type``, ``subject``, ``body``, ``page``, the
+        optional ``application`` and the sender's ``name``, ``email`` and ``login``. All of it is stored as data; the
+        description is the escaped body, never markup from the caller.
         """
         self.ensure_one()
         company = self.company_id
         settings = self.env['liwan.helpdesk.settings']._liwan_for(company)
-        request_type = self.env['liwan.helpdesk.request.type']._liwan_for(company, values['type'])
         team = self._liwan_route_team(request_type)
         return self.env['helpdesk.ticket'].create({
             'name': values['subject'],
@@ -75,6 +75,6 @@ class LiwanHelpdeskIntake(models.Model):
             'liwan_requester_name': values['name'],
             'liwan_requester_email': values['email'],
             'liwan_requester_login': values['login'],
-            'liwan_request_page': values.get('page'),
+            'liwan_request_page': values['page'],
             'liwan_request_application': values.get('application'),
         })
