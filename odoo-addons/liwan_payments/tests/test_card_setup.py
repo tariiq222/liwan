@@ -55,6 +55,9 @@ class CardSetupFixture(MoyasarFixture):
             answer = self.tokens[token_id]
             if isinstance(answer, Exception):
                 raise answer
+            # The real lookup stamps the digest of the key that fetched the token (``_liwan_moyasar_fetch_token``).
+            if isinstance(answer, dict):
+                return {**answer, 'key_fingerprint': provider._liwan_moyasar_key_fingerprint()}
             return answer
         self.patch(type(self.env['payment.provider']), '_liwan_moyasar_fetch_token', fetch)
 

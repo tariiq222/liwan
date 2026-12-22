@@ -2,7 +2,7 @@
 import logging
 
 from odoo import api, fields, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
@@ -17,6 +17,18 @@ _PAYMOB_LOG_TOKEN = object()
 # The most saved cards one request removes at the gateway; the tenant repeats the request for the rest.
 CARD_REMOVAL_BATCH = 50
 MANAGER_GROUP = 'liwan_payments.group_cap_payments_providers_manage'
+# The scope of the advisory lock a gateway's saved cards and charges share (``_liwan_payments_hold_shared``).
+PROVIDER_LOCK_SCOPE = 'liwan.payment.provider'
+
+
+class ChargesUnresolved(UserError):
+    """The secret key cannot be replaced while an off-session charge of this gateway still waits for its answer.
+
+    The gateway answers a lookup of such a charge by the account behind the key: a key of another account would read
+    "no such payment" for a payment that exists.
+    """
+
+
 # The fields that authenticate the gateway itself. Stock cofines only the secret key to system
 # administrators and leaves the HMAC and API keys readable by any role holding the model's ACL
 # row, so that role could read the key that signs a payment notification and forge a settled
@@ -190,6 +202,44 @@ class PaymentProvider(models.Model):
         with self.env.registry.cursor() as cursor:
             return self.env(cr=cursor)['payment.token'].search_count([('provider_id', '=', self.id)])
 
+    def _liwan_payments_open_charge_count(self):
+        """How many off-session charges of this gateway still wait for its answer, counted on a cursor of its own."""
+        self.ensure_one()
+        self.env.flush_all()
+        with self.env.registry.cursor() as cursor:
+            return self.env(cr=cursor)['payment.transaction'].search_count([
+                ('provider_id', '=', self.id), ('operation', '=', 'offline'), ('state', '=', 'draft'),
+            ])
+
+    def _liwan_payments_hold_shared(self):
+        """Take this gateway's shared lock until the transaction ends; whether it was free.
+
+        A saved card and a charge hold it, a change of the gateway's mode or keys holds it exclusively
+        (``_liwan_payments_hold_exclusive``): one never runs inside the other. The lock is advisory, keyed by the
+        gateway, so it does not touch the gateway's row.
+        """
+        self.ensure_one()
+        self.env.cr.execute('SELECT pg_try_advisory_xact_lock_shared(hashtext(%s), %s)', [PROVIDER_LOCK_SCOPE, self.id])
+        return self.env.cr.fetchone()[0]
+
+    def _liwan_payments_hold_exclusive(self):
+        """Take this gateway's exclusive lock until the transaction ends; whether it was free (no card is being saved)."""
+        self.ensure_one()
+        self.env.cr.execute('SELECT pg_try_advisory_xact_lock(hashtext(%s), %s)', [PROVIDER_LOCK_SCOPE, self.id])
+        return self.env.cr.fetchone()[0]
+
+    def _liwan_payments_committed_key_state(self):
+        """``(state, key fingerprint)`` of this gateway as committed now, read on a cursor of its own.
+
+        Read under the shared lock, it is what a change will find: a change that committed before the lock was taken
+        shows here, whatever the caller's own snapshot says.
+        """
+        self.ensure_one()
+        self.env.flush_all()
+        with self.env.registry.cursor() as cursor:
+            provider = self.env(cr=cursor)['payment.provider'].browse(self.id)
+            return provider.state, provider._liwan_moyasar_key_fingerprint()
+
     def _liwan_payments_release_cards(self, values, state, remove):
         """Free the saved cards of this gateway before a change that would strand them: its mode or its secret key.
 
@@ -201,12 +251,17 @@ class PaymentProvider(models.Model):
         so a later failure never restores a card the gateway already deleted.
 
         The caller's capability and the provider's company are checked here, then the work runs elevated (the gateway
-        key and the token model are system-only). Nothing of the new keys is written.
+        key and the token model are system-only). Nothing of the new keys is written. Everything that can refuse runs
+        before the first card is removed: the capability, the open charges, the keys against the target mode and the
+        new secret key at the gateway itself. The caller holds the gateway's exclusive lock
+        (``_liwan_payments_hold_exclusive``), so no card is saved while the cards are counted, removed and the keys written.
 
         :param dict values: the credentials of the request, by field.
         :param str state: the mode the request leaves the gateway in.
         :return: ``(count, remaining)``: the cards before, and after the removal (equal when nothing was removed).
+        :raise ChargesUnresolved: a new secret key while an off-session charge waits for its answer.
         :raise ValidationError: a key that is not for the target mode.
+        :raise MoyasarError: the gateway does not accept the new secret key (checked before any card is removed).
         :raise CardRemovalFailed: when the gateway could not delete a card.
         """
         self.ensure_one()
@@ -215,13 +270,17 @@ class PaymentProvider(models.Model):
         self.env['liwan.access.service']._liwan_require_capability(PROVIDERS_MANAGE)
         if self.company_id != self.env.company:
             raise AccessError(self.env._("This gateway belongs to another company."))
+        elevated = self.sudo()
+        if 'moyasar_secret_key' in values and elevated._liwan_payments_open_charge_count():
+            raise ChargesUnresolved(self.env._("A charge of this gateway still waits for its answer; replace the key later."))
         if state == 'enabled' and 'moyasar_secret_key' not in values:
             return 0, 0
-        elevated = self.sudo()
         count = elevated._liwan_payments_card_count()
         if not count or not remove:
             return count, count
         elevated._liwan_moyasar_check_modes(values, state)
+        if 'moyasar_secret_key' in values:
+            elevated._liwan_moyasar_check_key(values['moyasar_secret_key'])
         # The removal precedes every write of a key: the DELETE is signed with the key now in force, so a 404 really
         # means the gateway does not know the token, never that the account behind a replaced key does not.
         for _card in range(CARD_REMOVAL_BATCH):

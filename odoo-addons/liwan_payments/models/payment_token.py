@@ -20,7 +20,9 @@ class CardRefused(UserError):
 
     Reasons: ``consent_required``, ``not_supported`` (the provider keeps no cards), ``provider_disabled``,
     ``invalid_card`` (the answer is not a card of the documented shape), ``not_active`` (the gateway has not
-    activated it, or it was removed here), ``other_owner`` (the gateway token belongs to another customer).
+    activated it, or it was removed here), ``other_owner`` (the gateway token belongs to another customer),
+    ``provider_busy`` (the gateway's mode or keys are being changed), ``provider_changed`` (its secret key is not the
+    one that fetched the token).
     """
 
     def __init__(self, message, reason):
@@ -66,11 +68,15 @@ class PaymentToken(models.Model):
         payer sent is trusted. A gateway token belongs to exactly one customer: saving it again for the same customer
         returns the card already kept, saving it for another one is refused.
 
+        The gateway's shared lock is taken first and its state and secret key are read again under it: a change of the
+        gateway's mode or keys never runs beside a save, and a token fetched with another key than the one now in
+        force (the gateway's account changed meanwhile) is refused, so no card outlives the key that can delete it.
+
         The caller runs on an elevated environment: this model is system-only for writes.
 
         :param partner: the customer the card belongs to.
         :param provider: the enabled gateway that holds the token; its code must keep cards.
-        :param dict gateway_token: ``id``, ``status`` (must be ``active``), ``brand`` and ``last_four``.
+        :param dict gateway_token: ``id``, ``status`` (must be ``active``), ``brand``, ``last_four`` and ``key_fingerprint``.
         :param datetime consent_at: when the payer agreed.
         :return: the saved card.
         :raise CardRefused: with a stable ``reason``.
@@ -81,13 +87,18 @@ class PaymentToken(models.Model):
             raise CardRefused(self.env._("The payer's consent is required to save a card."), 'consent_required')
         if not provider._liwan_supports_saved_cards():
             raise CardRefused(self.env._("This gateway does not keep cards."), 'not_supported')
-        if provider.state != 'enabled':
+        if not provider._liwan_payments_hold_shared():
+            raise CardRefused(self.env._("This gateway is being changed; try again in a moment."), 'provider_busy')
+        state, key_fingerprint = provider._liwan_payments_committed_key_state()
+        if state != 'enabled':
             raise CardRefused(self.env._("This gateway is not live."), 'provider_disabled')
         if not (
             isinstance(gateway_token, dict) and is_text(gateway_token.get('id')) and is_text(gateway_token.get('brand'))
             and isinstance(gateway_token.get('last_four'), str) and LAST_FOUR.fullmatch(gateway_token['last_four'])
         ):
             raise CardRefused(self.env._("The gateway's answer is not a card."), 'invalid_card')
+        if gateway_token.get('key_fingerprint') != key_fingerprint:
+            raise CardRefused(self.env._("The gateway's key changed; the card must be saved again."), 'provider_changed')
         if gateway_token.get('status') != 'active':
             raise CardRefused(self.env._("The card is not active at the gateway."), 'not_active')
         reference = gateway_token['id']

@@ -13,6 +13,8 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
+from odoo.addons.liwan_payments.models.payment_provider import ChargesUnresolved
+from odoo.addons.liwan_payments.models.payment_provider_moyasar import MoyasarError
 from odoo.addons.liwan_payments.models.payment_token import CardRemovalFailed
 from odoo.addons.liwan_payments.serializers.provider import dump_provider
 
@@ -98,10 +100,30 @@ def _cards_not_removed():
     )
 
 
+def _hold_provider(provider):
+    """Take the gateway's exclusive lock for the whole request: no card is saved or charged while its keys or mode change."""
+    if not provider._liwan_payments_hold_exclusive():
+        raise ApiError(
+            409, 'provider_busy', "a card is being saved or charged with this gateway; repeat the request",
+        )
+
+
 def _release_cards(provider, values, state, remove):
     """Free the gateway's saved cards before a change strands them; refuse, or ask to repeat, while any remain."""
     try:
         count, remaining = provider._liwan_payments_release_cards(values, state, remove)
+    except ChargesUnresolved as error:
+        raise ApiError(
+            422, 'charges_unresolved', "a charge of this gateway still waits for its answer; replace the key later",
+            field='credentials',
+        ) from error
+    except MoyasarError as error:
+        # Raised before any card is removed: the gateway did not accept the new secret key.
+        _logger.warning("Payment provider %s (id %s) refused the new secret key (HTTP %s).", provider.code, provider.id, error.status)
+        raise ApiError(
+            422, 'provider_sync_failed', "the gateway did not accept the new secret key; no saved card was removed",
+            field='credentials',
+        ) from error
     except CardRemovalFailed as error:
         raise _cards_not_removed() from error
     if count and not remove:
@@ -156,10 +178,13 @@ class PaymentProviderController(http.Controller):
 
         A change that would strand the gateway's saved cards (leaving the live mode, or replacing the Moyasar secret
         key) is refused with 422 ``cards_exist`` unless the body says ``remove_cards: true``. Then, once everything
-        that can be checked without the gateway has passed, the cards are removed with the keys still in force, at
-        most 50 a request, each removal committed at once (a later failure never restores a card the gateway already
-        deleted); 422 ``cards_remaining`` asks the tenant to repeat the request. Only when none remain are the new
-        keys and mode applied, and a failure of the gateway check then keeps nothing of them.
+        that can refuse has passed (the request's fields, the keys against the mode, the new secret key at the gateway
+        itself), the cards are removed with the keys still in force, at most 50 a request, each removal committed at
+        once (a later failure never restores a card the gateway already deleted); 422 ``cards_remaining`` asks the
+        tenant to repeat the request. Only when none remain are the new keys and mode applied, and a failure of the
+        gateway check then keeps nothing of them. A new secret key is refused with 422 ``charges_unresolved`` while an
+        off-session charge of the gateway waits for the gateway's answer, and the request holds the gateway's lock from
+        here to its commit: while a card is being saved or charged it answers 409 ``provider_busy``.
         """
         unknown = set(payload) - UPDATE_FIELDS
         if unknown:
@@ -174,6 +199,7 @@ class PaymentProviderController(http.Controller):
         country = _parse_account_country(provider, payload['account_country']) if 'account_country' in payload else None
         if state != 'disabled':
             _require_configured(provider, values)
+        _hold_provider(provider)
         _release_cards(provider, values, state, remove_cards)
         if values:
             provider._liwan_payments_set_credentials(values)
@@ -182,10 +208,7 @@ class PaymentProviderController(http.Controller):
         if state != 'disabled':
             provider._liwan_payments_ensure_account_country()
         if state != provider.state:
-            try:
-                provider._liwan_payments_set_state(state)
-            except CardRemovalFailed as error:  # A card saved since the check: stock archives it through the same hook.
-                raise _cards_not_removed() from error
+            provider._liwan_payments_set_state(state)  # No card can be saved meanwhile: the request holds the gateway's lock.
         if state != 'disabled':
             _require_synced(provider)
         return dump_provider(provider)

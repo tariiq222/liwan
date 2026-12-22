@@ -8,6 +8,7 @@ from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 
 from odoo import api, fields, models
 from odoo.exceptions import LockError
+from odoo.fields import Domain
 
 from .payer_service import (
     OPEN_CHECKOUT,
@@ -29,8 +30,10 @@ FRESH_ATTEMPT = timedelta(seconds=120)
 CRON_RESOLVE_AFTER = timedelta(minutes=5)
 # How long recording a received payment on its invoice may wait for a row another transaction holds.
 POST_PROCESS_LOCK_MS = 5000
-# A call settles at most this many older open attempts before it gives up and answers ``in_progress``.
-MAX_RESOLVES = 3
+# How long, and how often, the cron still asks the gateway about an attempt that ended for 3-D Secure: a payment the gateway
+# voided cannot be captured, but a capture that arrives anyway is recorded and flagged (``paid_after_ended``).
+ENDED_RESOLVE_FOR = timedelta(days=30)
+ENDED_RESOLVE_EVERY = timedelta(hours=1)
 # A refusal with one of these statuses says nothing about the payment: the outcome is unknown, like a server error.
 RETRYABLE_STATUSES = (408, 409, 425, 429)
 # The states of an answer; ``refused`` means nothing was attempted.
@@ -111,26 +114,25 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         call or the cron asks the gateway; nothing is charged twice); ``refused``, nothing attempted (``no_card``,
         ``not_supported``, ``not_payable``, ``already_paid``, ``busy``, ``token_other_owner``). A ``failed`` answer
         may also carry ``not_resent`` (an attempt the gateway did not know was not sent again). A failure leaves the
-        invoice open and a retry makes a new attempt. The work commits on cursors of its own: commit what you changed
-        on the invoice first, and read the invoice in a new transaction afterwards.
+        invoice open and a retry makes a new attempt, but only once every earlier attempt is final: one that waits
+        on the gateway (an unknown outcome, a payment still ``initiated``) is asked about and a new one never
+        starts beside it; a payment whose 3-D Secure was demanded is voided at the gateway, and the attempt ends
+        only when the gateway confirms the payment is failed, voided or refunded. The work commits on cursors of its
+        own: commit what you changed on the invoice first, and read the invoice in a new transaction afterwards.
 
         :param invoice: a posted customer invoice.
-        :param token: the card to charge; by default the customer's newest active one.
+        :param token: the card to charge; by default the customer's newest active one. An older open attempt of
+            another card is not asked about or sent again for it: the answer is ``in_progress``.
         """
         invoice.ensure_one()
         token_id = token.id if token else None
         self.env.flush_all()
-        for _attempt in range(MAX_RESOLVES + 1):
-            plan = self._liwan_charge_prepare(invoice.id, token_id)
-            if 'result' in plan:
-                return plan['result']
-            if 'resolve' in plan:
-                result = self._liwan_charge_resolve(plan['resolve'])
-                if result is not None:
-                    return result
-                continue  # The older attempt ended as authentication_required: look again, then charge anew.
-            return self._liwan_charge_send(plan['send'])
-        return _result(IN_PROGRESS_STATE, 'in_progress')
+        plan = self._liwan_charge_prepare(invoice.id, token_id)
+        if 'result' in plan:
+            return plan['result']
+        if 'resolve' in plan:
+            return self._liwan_charge_resolve(plan['resolve'])
+        return self._liwan_charge_send(plan['send'])
 
     @api.model
     def _liwan_charge_prepare(self, invoice_id, token_id):
@@ -162,9 +164,11 @@ class LiwanPaymentsChargeService(models.AbstractModel):
                 token.lock_for_update(allow_referencing=True)
             except LockError:
                 return {'result': _result(REFUSED_STATE, 'busy')}
+            if not token.provider_id._liwan_payments_hold_shared():
+                return {'result': _result(REFUSED_STATE, 'busy')}  # The gateway's keys or mode are being changed.
             if move.currency_id not in token.provider_id._get_supported_currencies():
                 return {'result': _result(REFUSED_STATE, 'not_supported')}
-            earlier = self._liwan_charge_earlier(env, move)
+            earlier = self._liwan_charge_earlier(env, move, token_id)
             if earlier:
                 return earlier
             # A real change of the invoice row: a hosted checkout starting on a repeatable-read snapshot locks this row,
@@ -209,11 +213,12 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         return card, None
 
     @api.model
-    def _liwan_charge_earlier(self, env, move):
+    def _liwan_charge_earlier(self, env, move, token_id):
         """What the invoice's earlier attempts decide: a plan to return, or ``None`` to charge anew.
 
         A hosted checkout of the invoice that is open, or has no answer yet, blocks the charge as well: the payer
-        may be paying it now.
+        may be paying it now. An open attempt of another card than the one the caller named is left alone
+        (``in_progress``): it is only ever sent again for its own card.
         """
         attempts = env['payment.transaction'].search([
             ('operation', '=', 'offline'), ('source_transaction_id', '=', False), ('invoice_ids', 'in', move.ids),
@@ -231,6 +236,8 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         fresh = drafts.filtered(lambda tx: tx.create_date >= now - FRESH_ATTEMPT)
         if fresh:
             return {'result': _result(IN_PROGRESS_STATE, 'in_progress', fresh[0].id)}
+        if drafts and token_id and drafts[0].token_id.id != token_id:
+            return {'result': _result(IN_PROGRESS_STATE, 'in_progress', drafts[0].id)}
         if drafts:
             return {'resolve': drafts[0].id}
         return None
@@ -313,14 +320,16 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         return self._liwan_charge_finish(plan['transaction_id'], payment=payment, first=True)
 
     @api.model
-    def _liwan_charge_finish(self, transaction_id, payment=None, refusal=None, first=False):
+    def _liwan_charge_finish(self, transaction_id, payment=None, refusal=None, first=False, ended_reason=None):
         """Step three: settle the open attempt from the gateway's answer, then record the payment; report it.
 
         The settlement runs on a read-committed cursor that commits; recording the payment on its invoice runs on a
         second cursor with the default isolation, after the attempt's row is locked there. An attempt another call or
         the cron already settled is only reported. An answer that is not this attempt's payment settles nothing.
         ``first`` says the answer is the one to the request this call just sent. A payment received but not recorded
-        yet (the recording failed, the stock cron retries it) answers ``in_progress``, not ``paid``.
+        yet (the recording failed, the stock cron retries it) answers ``in_progress``, not ``paid``. An answer that
+        demands 3-D Secure (``authentication_required`` hint) is followed by ``_liwan_charge_close``; ``ended_reason``
+        is that closing's own call, which ends the attempt when the gateway proves the payment final.
         """
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
@@ -328,31 +337,65 @@ class LiwanPaymentsChargeService(models.AbstractModel):
                 tx.lock_for_update(allow_referencing=True)
             except LockError:
                 return _result(IN_PROGRESS_STATE, 'in_progress', transaction_id)
-            if tx.state == 'draft':
+            answered = False
+            if tx._liwan_charge_open():
                 if refusal:
                     tx._liwan_charge_fail(refusal, env._("The gateway refused the charge."))
                 elif payment is not None:
-                    tx._liwan_moyasar_settle_charge(payment)
-            result = self._liwan_charge_report(tx, first)
+                    answered = tx._liwan_moyasar_settle_charge(payment, ended_reason)
+            result = self._liwan_charge_report(tx, first, answered)
             if result['reason'] == 'declined' and payment is not None:
                 code = tx._liwan_moyasar_decline_code(payment)
                 if code:
                     result['response_code'] = code
             unrecorded = tx.state == 'done' and not tx.is_post_processed
+            demanded = tx.state == 'draft' and tx.liwan_charge_reason == 'authentication_required' and not ended_reason
         if unrecorded:
             with self._liwan_charge_env(read_committed=False) as env:
                 tx = env['payment.transaction'].browse(transaction_id)
                 if tx.try_lock_for_update(allow_referencing=True):
                     tx._liwan_post_process_now(lock_timeout_ms=POST_PROCESS_LOCK_MS)
                     result = {**result, **self._liwan_charge_report(tx)}
+        if demanded:
+            return self._liwan_charge_close(transaction_id) or result
         return result
 
     @api.model
-    def _liwan_charge_report(self, tx, first=False):
+    def _liwan_charge_close(self, transaction_id):
+        """Void a payment that demands 3-D Secure, then end its attempt only once the gateway confirms it is final.
+
+        Nobody is there to pass the bank's check, and a payment left ``initiated`` could still be captured later, so
+        the attempt (which blocks the payer's other ways to pay) ends only when a fresh ``GET /payments/{given_id}``
+        says the payment is failed, voided, refunded or expired. The void's own answer is not trusted and its failure
+        is only logged: the ask decides. A payment found paid is settled as paid. One still ``initiated``, or an ask
+        that fails, leaves the attempt open (``authentication_required`` hint): the cron tries again and no new
+        attempt starts beside it.
+
+        :return: the answer once the attempt ended or was paid, else ``None``.
+        """
+        with self._liwan_charge_env() as env:
+            tx = env['payment.transaction'].browse(transaction_id)
+            provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
+        provider = self.env['payment.provider'].browse(provider_id).with_company(company_id)
+        try:
+            provider._liwan_moyasar_void_payment(given_id)
+        except MoyasarError as error:
+            _logger.warning('Voiding the payment of transaction %s failed (HTTP %s).', transaction_id, error.status)
+        try:
+            payment = provider._liwan_moyasar_fetch_payment(given_id)
+        except MoyasarError:
+            return None
+        if isinstance(payment, dict) and payment.get('status') == 'initiated':
+            return None
+        return self._liwan_charge_finish(transaction_id, payment=payment, ended_reason='authentication_required')
+
+    @api.model
+    def _liwan_charge_report(self, tx, first=False, answered=False):
         """The answer for an attempt in its present state.
 
         A payment that waits for 3-D Secure is reported as ``authentication_required`` once, to the call whose request
-        got that answer (``first``); it is not final, so every later call finds it ``in_progress``.
+        got that answer (``first``); it is not final, so every later call finds it ``in_progress``. So is a payment
+        the gateway holds ``initiated`` without asking for 3-D Secure (``answered``).
         """
         if tx.state == 'draft' and tx.liwan_charge_reason == 'authentication_required':
             if first:
@@ -362,7 +405,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
             if tx.is_post_processed:
                 return _result(PAID_STATE, None, tx.id)
             return _result(IN_PROGRESS_STATE, 'in_progress', tx.id)
-        if tx.state in ('pending', 'authorized'):
+        if tx.state in ('pending', 'authorized') or (tx.state == 'draft' and answered):
             return _result(IN_PROGRESS_STATE, 'in_progress', tx.id)
         if tx.state in ('error', 'cancel'):
             return _result(FAILED_STATE, tx.liwan_charge_reason or 'gateway_refused', tx.id)
@@ -375,9 +418,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         Resolves are serialized: under the attempt's row lock, one asked about less than ``FRESH_ATTEMPT`` ago is
         skipped (``in_progress``) and the ask is stamped before the request. A gateway that has no such payment (404)
         proves nothing: the request may be on its way, so it is sent again with the same key (``_liwan_charge_resend``).
-
-        :return: the answer for the attempt, or ``None`` when it ended as ``authentication_required`` (a payment that
-            stayed ``initiated`` past ``UNRESOLVED_CHARGE``) and a new attempt may start.
+        An attempt ended for 3-D Secure is asked about too, to record a capture that still arrives.
         """
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
@@ -385,7 +426,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
                 tx.lock_for_update(allow_referencing=True)
             except LockError:
                 return _result(IN_PROGRESS_STATE, 'in_progress', transaction_id)
-            if tx.state != 'draft' or not tx.liwan_given_id:
+            if not tx._liwan_charge_open() or not tx.liwan_given_id:
                 return self._liwan_charge_report(tx)
             now = fields.Datetime.now()
             if tx.liwan_gateway_checked_at and tx.liwan_gateway_checked_at >= now - FRESH_ATTEMPT:
@@ -399,10 +440,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
             if error.status != 404:
                 return _result(UNKNOWN_STATE, 'unreachable', transaction_id)
             return self._liwan_charge_resend(transaction_id)
-        result = self._liwan_charge_finish(transaction_id, payment=payment)
-        if (result['state'], result['reason']) == (FAILED_STATE, 'authentication_required'):
-            return None
-        return result
+        return self._liwan_charge_finish(transaction_id, payment=payment)
 
     @api.model
     def _liwan_charge_resend(self, transaction_id):
@@ -447,17 +485,27 @@ class LiwanPaymentsChargeService(models.AbstractModel):
 
     @api.model
     def _liwan_cron_resolve_card_charges(self):
-        """Ask the gateway about off-session attempts left open (an answer lost, a call that died), longest unasked first."""
-        open_attempts = self.env['payment.transaction'].search([
-            ('operation', '=', 'offline'), ('state', '=', 'draft'), ('source_transaction_id', '=', False),
-            ('liwan_given_id', '!=', False), ('create_date', '<=', fields.Datetime.now() - CRON_RESOLVE_AFTER),
-        ], order=INQUIRY_ORDER, limit=RECONCILE_BATCH)
+        """Ask the gateway about off-session attempts left open (an answer lost, a call that died, a payment that is
+        still ``initiated``), longest unasked first, and, hourly for 30 days, about attempts ended for 3-D Secure."""
+        now = fields.Datetime.now()
+        open_attempts = self.env['payment.transaction'].search(Domain([
+            ('operation', '=', 'offline'), ('source_transaction_id', '=', False), ('liwan_given_id', '!=', False),
+        ]) & (
+            Domain([('state', '=', 'draft'), ('create_date', '<=', now - CRON_RESOLVE_AFTER)])
+            | Domain([
+                ('state', '=', 'error'), ('liwan_charge_reason', '=', 'authentication_required'),
+                ('create_date', '>=', now - ENDED_RESOLVE_FOR),
+            ]) & (
+                Domain('liwan_gateway_checked_at', '=', False)
+                | Domain('liwan_gateway_checked_at', '<=', now - ENDED_RESOLVE_EVERY)
+            )
+        ), order=INQUIRY_ORDER, limit=RECONCILE_BATCH)
         Cron = self.env['ir.cron']
         time_left = Cron._commit_progress()
         for transaction_id in open_attempts.ids:
             if not time_left:
                 break
             result = self._liwan_charge_resolve(transaction_id)
-            if result is not None and result['state'] in (FAILED_STATE, PAID_STATE):
-                _logger.info('Off-session charge of transaction %s settled by the cron: %s.', transaction_id, result['state'])
+            if result['state'] == PAID_STATE:
+                _logger.info('Off-session charge of transaction %s settled by the cron: paid.', transaction_id)
             time_left = Cron._commit_progress(1)

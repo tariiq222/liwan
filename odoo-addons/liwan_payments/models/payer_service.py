@@ -19,8 +19,9 @@ RECONCILE_AFTER = timedelta(minutes=30)
 # How long an unanswered gateway checkout holds its order from expiring: time for the reconciliation to
 # learn a payment whose notification was lost.
 AWAIT_GATEWAY = timedelta(hours=2)
-# How long an off-session charge whose outcome is not known, or that waits for a 3-D Secure nobody completes, stays
-# open: the payer's hosted checkout of the same document waits for it, and the charge asks the gateway about it.
+# How long an off-session charge whose outcome is not known, or whose payment the gateway still holds ``initiated``,
+# makes the payer's hosted checkout of the same document wait for it; the charge asks the gateway about it meanwhile.
+# A payment that demands 3-D Secure is voided and ends at once, so it never holds the checkout for this long.
 UNRESOLVED_CHARGE = timedelta(hours=24)
 # The most checkouts one reconciliation run queries, so a gateway outage cannot make a run unbounded.
 RECONCILE_BATCH = 50

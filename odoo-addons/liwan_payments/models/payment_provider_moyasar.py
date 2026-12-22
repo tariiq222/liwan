@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import hashlib
 import hmac
 import logging
 import re
@@ -29,6 +30,8 @@ MOYASAR_PUBLISHABLE_PREFIX = {'test': 'pk_test_', 'enabled': 'pk_live_'}
 MOYASAR_KEY_CHECK = '/invoices'
 # The context key under which a request collects the HTTP status of the answers it gets (see ``_liwan_moyasar_call``).
 HTTP_STATUS = 'liwan_moyasar_http_status'
+# The context key under which a request authenticates with a secret key that is not stored yet (``_liwan_moyasar_check_key``).
+CANDIDATE_KEY = 'liwan_moyasar_candidate_key'
 LAST_FOUR = re.compile(r'\d{4}')
 
 
@@ -112,7 +115,7 @@ class PaymentProvider(models.Model):
         """HTTP Basic with the secret key as the user and an empty password, as Moyasar authenticates."""
         if self.code != 'moyasar':
             return super()._build_request_auth(**kwargs)
-        return (self.moyasar_secret_key, '')
+        return (self.env.context.get(CANDIDATE_KEY) or self.moyasar_secret_key, '')
 
     def _parse_response_error(self, response):
         """Report a Moyasar refusal by its status only: its body can repeat the payer's card and details."""
@@ -172,6 +175,19 @@ class PaymentProvider(models.Model):
             'params': {'type': 'success', 'message': self.env._("Moyasar accepted the keys.")},
         }
 
+    def _liwan_moyasar_check_key(self, secret_key):
+        """Ask the gateway whether ``secret_key`` is accepted, without storing it.
+
+        :raise MoyasarError: when the gateway refuses the key or cannot be reached.
+        """
+        self.ensure_one()
+        self.with_context(**{CANDIDATE_KEY: secret_key})._liwan_moyasar_call('GET', MOYASAR_KEY_CHECK)
+
+    def _liwan_moyasar_key_fingerprint(self):
+        """A digest of the secret key in force, so a token fetched with it can be told from one fetched with another key."""
+        self.ensure_one()
+        return hashlib.sha256((self.moyasar_secret_key or '').encode()).hexdigest()
+
     def _liwan_moyasar_is_live(self):
         """Whether the stored secret key is a live one: the webhook takes the events of the key's own account mode.
 
@@ -216,7 +232,8 @@ class PaymentProvider(models.Model):
         """The token ``token_id`` as Moyasar holds it, with the secret key of this provider.
 
         Only what the saving of a card reads is returned: ``id``, ``status``, ``brand``, ``last_four`` (never the
-        card's name or expiry) and the ``metadata`` the browser sent when it created the token.
+        card's name or expiry), the ``metadata`` the browser sent when it created the token, and ``key_fingerprint``,
+        the digest of the secret key that fetched it (``_liwan_moyasar_key_fingerprint``).
 
         :raise MoyasarError: when Moyasar refuses the request or cannot be reached.
         :raise ValueError: when the answer is not a token of the shape Moyasar documents, or is another token.
@@ -233,7 +250,10 @@ class PaymentProvider(models.Model):
         ):
             message = 'the answer is not a token'
             raise ValueError(message)
-        return {key: token[key] for key in ('id', 'status', 'brand', 'last_four', 'metadata')}
+        return {
+            **{key: token[key] for key in ('id', 'status', 'brand', 'last_four', 'metadata')},
+            'key_fingerprint': self._liwan_moyasar_key_fingerprint(),
+        }
 
     def _liwan_moyasar_delete_token(self, token_id):
         """Delete the token at Moyasar so it can no longer be charged; a token Moyasar does not know counts as deleted.
@@ -255,6 +275,16 @@ class PaymentProvider(models.Model):
         """
         self.ensure_one()
         return self._liwan_moyasar_call('POST', '/payments', json=payload, reference=reference)
+
+    def _liwan_moyasar_void_payment(self, given_id):
+        """Ask Moyasar to void the payment held under ``given_id`` (``POST /payments/{id}/void``).
+
+        The answer is not trusted: the caller asks the gateway what the payment became (``_liwan_moyasar_fetch_payment``).
+
+        :raise MoyasarError: when Moyasar refuses the request or does not answer.
+        """
+        self.ensure_one()
+        self._liwan_moyasar_call('POST', f'/payments/{quote(given_id, safe="")}/void')
 
     def _liwan_moyasar_fetch_payment(self, given_id):
         """The payment Moyasar holds under ``given_id``.

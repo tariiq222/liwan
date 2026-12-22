@@ -81,13 +81,15 @@ class PaymentTransaction(models.Model):
     # it returns the first answer instead of charging again, and it is how an attempt whose answer was lost is found.
     liwan_given_id = fields.Char(copy=False, readonly=True)
     # Why an off-session charge ended in ``error`` (or, as a hint only, that its payment waits for 3-D Secure): a stable
-    # code, never the gateway's text.
+    # code, never the gateway's text. ``paid_after_ended`` marks an attempt that was ended and then captured anyway:
+    # the money is due back (the refund service reads it).
     liwan_charge_reason = fields.Selection(
         [
             ('declined', "Declined"),
             ('authentication_required', "Authentication required"),
             ('gateway_refused', "Refused by the gateway"),
             ('not_resent', "Not sent again"),
+            ('paid_after_ended', "Paid after it ended"),
         ],
         copy=False, readonly=True,
     )
@@ -165,6 +167,15 @@ class PaymentTransaction(models.Model):
         rejections = Collector()
         self.with_context(**{REJECTIONS: rejections})._validate_amount(payment_data)
         return bool(rejections.items)
+
+    def _liwan_charge_open(self):
+        """Whether the gateway may still change this off-session attempt: a draft, or one ended for 3-D Secure.
+
+        A payment whose 3-D Secure was demanded is voided before its attempt ends, but the gateway is asked about it
+        again for a while, so a capture that still arrives is recorded.
+        """
+        self.ensure_one()
+        return self.state == 'draft' or (self.state == 'error' and self.liwan_charge_reason == 'authentication_required')
 
     def _liwan_charge_fail(self, reason, message):
         """End this off-session charge as an error that carries its stable ``reason``."""
