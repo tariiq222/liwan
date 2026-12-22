@@ -51,5 +51,30 @@
             <field name="model_id" ref="model_liwan_integration_key_audit"/>
             <field name="domain_force">[('company_id', 'in', company_ids)]</field>
         </record>
+        <record id="liwan_integration_endpoint_company_rule" model="ir.rule">
+            <field name="name">liwan.integration.endpoint: multi-company</field>
+            <field name="model_id" ref="model_liwan_integration_endpoint"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
+        <record id="liwan_integration_event_company_rule" model="ir.rule">
+            <field name="name">liwan.integration.event: multi-company</field>
+            <field name="model_id" ref="model_liwan_integration_event"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
+        <record id="liwan_integration_event_counter_company_rule" model="ir.rule">
+            <field name="name">liwan.integration.event.counter: multi-company</field>
+            <field name="model_id" ref="model_liwan_integration_event_counter"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
+        <record id="liwan_integration_dispatch_company_rule" model="ir.rule">
+            <field name="name">liwan.integration.dispatch: multi-company</field>
+            <field name="model_id" ref="model_liwan_integration_dispatch"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
+        <record id="liwan_integration_delivery_company_rule" model="ir.rule">
+            <field name="name">liwan.integration.delivery: multi-company</field>
+            <field name="model_id" ref="model_liwan_integration_delivery"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
     </data>
 </odoo>

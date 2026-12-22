@@ -370,6 +370,11 @@
       "kind": "required",
       "reason": "integrations service, the two writes `_liwan_access` can trigger for a consuming application's user who holds read ACL rows only, each made on the refresh's own READ COMMITTED cursor, which keeps the caller's uid and company context, and committed there whatever the caller's transaction does. `stored = self.sudo()` in `_liwan_oauth_store_refreshed` stores a refreshed grant (the two token secrets and the two deadlines); `marked = self.sudo()` in `_liwan_reconnect_required` records that the authorization is dead. Both are blocked by `access_liwan_integration_connection_manager` and `access_liwan_integration_secret_manager`, which give write only to group_cap_integrations_manage; giving the application's groups write rows would let them replace any secret. The advisory lock, the checks, the secret reads and the provider call are not elevated: they run as the caller, in its own environment or on a cursor with the same uid, context and `su`."
     },
+    "odoo-addons/liwan_integrations_sa/models/integration_event.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "integrations service outbox: `outbox = self.sudo()` in `liwan.integration.event._liwan_emit`, called inside the business transaction of any application that publishes an event (a finance or CRM user, never an integrations administrator). It searches the current company's active `liwan.integration.endpoint` rows and writes the event and its `liwan.integration.dispatch` rows. Blocked by `access_liwan_integration_endpoint_reader`, `access_liwan_integration_endpoint_manager`, `access_liwan_integration_event_manager` and `access_liwan_integration_dispatch_manager`, which give these models only to the integrations capability groups, and by `liwan_integration_endpoint_company_rule`, `liwan_integration_event_company_rule` and `liwan_integration_dispatch_company_rule` for a caller outside the company. The elevated search filters company_id = self.env.company.id explicitly; the sequence counter is raw SQL on a liwan_ table; only the event is returned."
+    },
     "odoo-addons/liwan_integrations_sa/models/connection.py": {
       "count": 4,
       "kind": "public_entry",

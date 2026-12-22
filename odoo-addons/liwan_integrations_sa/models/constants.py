@@ -5,6 +5,8 @@ OWNER = 'liwan_integrations_sa'
 FEATURE = 'integrations.enabled'
 READ = 'integrations.read'
 MANAGE = 'integrations.manage'
+# The capability that reads the logs (messages, calls, event deliveries); no built-in role carries it.
+LOG_READ = 'integrations.log.read'
 # The purpose passed to liwan_core's secret_box: the HKDF info of every secret this service stores.
 SECRET_PURPOSE = 'liwan_integrations'
 # An access token this close to its deadline is replaced before it is used.
@@ -42,3 +44,43 @@ KEY_CLIENT_ROWS_MAX = 50
 KEY_USAGE_INTERVAL = timedelta(minutes=1)
 # Rate buckets older than this are deleted by the cron.
 KEY_BUCKET_RETENTION = timedelta(hours=24)
+# Outbound signed events (spec 2026-12-21-integration-keys-and-events-contract.md, sections 3 to 5).
+# `IntegrationEventTypeNameSchema`: two to four dotted lowercase words.
+EVENT_TYPE = r'^[a-z][a-z_]*(\.[a-z][a-z_]*){1,3}$'
+EVENT_BODY_MAX_BYTES = 256 * 1024
+ENDPOINT_STATES = [('active', 'Active'), ('disabled_failing', 'Disabled after repeated failures'), ('disabled', 'Disabled')]
+DISPATCH_STATES = [('pending', 'Pending'), ('delivered', 'Delivered'), ('exhausted', 'Exhausted'), ('cancelled', 'Cancelled')]
+# The endpoint secret: `whsec_` plus 32 random bytes in base64url (43 characters); it is shown once.
+ENDPOINT_SECRET_PREFIX = 'whsec_'
+ENDPOINT_SECRET_BYTES = 32
+# The previous secret keeps signing a second `v1` this long after a rotation.
+SECRET_OVERLAP = timedelta(hours=24)
+# The delays after the 1st to the 6th failed automatic attempt, each measured from the attempt before it and lengthened
+# by a random 0 to 10 percent; the last attempt runs `RETRY_WINDOW` after the first one, without jitter.
+RETRY_DELAYS = (
+    timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=30),
+    timedelta(hours=2), timedelta(hours=6), timedelta(hours=12),
+)
+RETRY_JITTER_MAX = 0.10
+RETRY_WINDOW = timedelta(hours=24)
+# The cron may run a little late: an attempt later than the window plus this is never made (the dispatch is exhausted).
+RETRY_WINDOW_GRACE = timedelta(hours=1)
+# Events, their dispatches and log rows are kept this long, which is also how long a manual redeliver is allowed.
+DELIVERY_RETENTION = timedelta(days=30)
+# A claim older than this with no result settles as a failed attempt.
+CLAIM_STALE_AFTER = timedelta(minutes=5)
+DELIVERY_BATCH = 200
+# One cron run makes at most this many attempts per endpoint, so a black-holed endpoint (each attempt waits out the
+# full send timeout) cannot use the whole run; the rest stays due and the cron is triggered again.
+DELIVERY_ENDPOINT_RUN_CAP = 20
+# Recording an attempt is retried on a fresh snapshot this many times when a concurrent commit conflicts with it.
+RECORD_TRIES = 3
+# What the sender does on the wire.
+# One wall-clock budget for a whole attempt (name lookup, connect, TLS, request, answer), not a per-read timeout.
+SEND_TIMEOUT_SECONDS = 10
+# The share of that budget a name lookup may use; ``getaddrinfo`` has no timeout of its own.
+DNS_TIMEOUT_SECONDS = 5
+RESPONSE_READ_MAX_BYTES = 64 * 1024
+RESPONSE_CHUNK_BYTES = 4096
+SIGNATURE_HEADER = 'Liwan-Signature'
+WEBHOOK_USER_AGENT = 'LiwanOS-Webhook/1'

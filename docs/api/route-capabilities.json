@@ -640,6 +640,20 @@
       "handler": "delete_connection",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/integrations/endpoints/{endpoint_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "delete_endpoint",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/integrations/keys/{key_id}": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -6245,6 +6259,48 @@
       "handler": "read_connection",
       "no_capability_reason": null
     },
+    "GET /api/v1/integrations/deliveries": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.log.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_deliveries",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/endpoints": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_endpoints",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/event-types": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_event_types",
+      "no_capability_reason": null
+    },
     "GET /api/v1/integrations/key-scopes": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -10416,6 +10472,20 @@
         "integrations.enabled"
       ],
       "handler": "patch_connection",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/integrations/endpoints/{endpoint_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "update_endpoint",
       "no_capability_reason": null
     },
     "PATCH /api/v1/integrations/keys/{key_id}": {
@@ -16166,6 +16236,48 @@
         "integrations.enabled"
       ],
       "handler": "test_connection",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/deliveries/{delivery_id}/redeliver": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "redeliver",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/endpoints": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "create_endpoint",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/endpoints/{endpoint_id}/rotate": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "rotate_endpoint",
       "no_capability_reason": null
     },
     "POST /api/v1/integrations/keys": {
