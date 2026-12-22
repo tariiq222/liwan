@@ -10,12 +10,15 @@ from datetime import timedelta
 from odoo import api, models
 
 from . import gate
+from .access_service import READ
 from .errors import conflict, invalid
 from .subscription import CYCLES, clean_login, clean_text
 from .subscription_billing import MISMATCH
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
+# What the administrator's name and login say about a person: kept out of the append-only log.
+PERSONAL_FIELDS = ('admin_name', 'admin_login')
 
 
 def _shown(value):
@@ -44,7 +47,7 @@ class LiwanSubscriptionActions(models.Model):
         needs; 422 on ``lines`` otherwise."""
         template = self.env['liwan.products.service']._liwan_usable_product(product_id, company, 'lines')
         variant = template.product_variant_id
-        if not variant.default_code:
+        if not (variant.default_code or '').strip():
             invalid('lines', f'the product {template.name} has no code', 'product_code_missing')
         return variant
 
@@ -103,6 +106,8 @@ class LiwanSubscriptionActions(models.Model):
             invalid('customer_id', 'choose the company, not one of its contacts', 'customer_not_commercial')
         settings = self.env['liwan.subscriptions.settings']._liwan_current()
         company = self.env.company
+        if partner.company_id and partner.company_id not in company.parent_ids:
+            invalid('customer_id', 'the customer belongs to another company')
         today = self._liwan_today(company)
         founding_ends_on = values.get('founding_ends_on') or today + timedelta(days=settings.default_founding_days)
         if founding_ends_on < today:
@@ -115,7 +120,7 @@ class LiwanSubscriptionActions(models.Model):
         external_ref = clean_text(values.get('external_ref'), 'external_ref', 100)
         self._liwan_check_external_ref(external_ref, company)
         lines = self._liwan_line_values(values['lines'], partner, company)
-        seller = self._liwan_seller(values.get('user_id'))
+        seller = self._liwan_seller(values.get('user_id'), company)
         subscription = self.create({
             'company_id': company.id, 'partner_id': partner.id, 'currency_id': company.currency_id.id,
             'user_id': seller.id, 'external_ref': external_ref,
@@ -131,13 +136,14 @@ class LiwanSubscriptionActions(models.Model):
         return subscription
 
     @api.model
-    def _liwan_seller(self, user_id):
-        """The salesperson: the caller, or the active user ``user_id`` names (422 otherwise)."""
+    def _liwan_seller(self, user_id, company):
+        """The salesperson: the caller, or the internal user ``user_id`` names when they belong to ``company`` and read
+        its subscriptions (422 on ``user_id`` otherwise)."""
         if user_id is None:
             return self.env.user
-        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False)], limit=1)
-        if not user:
-            invalid('user_id', 'the salesperson does not exist')
+        user = self.env['res.users'].search([('id', '=', user_id), ('share', '=', False), ('company_ids', 'in', company.id)], limit=1)
+        if not user or not self.env['liwan.access.service']._liwan_has_capability(user, READ, company=company):
+            invalid('user_id', 'the salesperson does not exist or cannot read subscriptions')
         return user
 
     # ---- the state ----
@@ -149,7 +155,7 @@ class LiwanSubscriptionActions(models.Model):
         self._liwan_begin()
         if self.status != 'founding':
             conflict('not_founding', 'only a founding subscription has a founding period')
-        if self.charge_ids:
+        if self._liwan_has_invoice():
             conflict('charge_invoiced', 'the first charge already has an invoice')
         if new_date == self.founding_ends_on:
             invalid('founding_ends_on', 'the first billing day is already this day', 'unchanged')
@@ -225,6 +231,8 @@ class LiwanSubscriptionActions(models.Model):
         """Change the administrator, the external reference or the salesperson. Never the customer."""
         reason = clean_reason(reason)
         self._liwan_begin()
+        if self.status == 'ended':
+            conflict('ended', 'an ended subscription cannot change')
         if 'customer_id' in values:
             conflict('customer_fixed', 'the customer of a subscription does not change')
         vals = {}
@@ -236,14 +244,17 @@ class LiwanSubscriptionActions(models.Model):
             vals['external_ref'] = clean_text(values['external_ref'], 'external_ref', 100)
             self._liwan_check_external_ref(vals['external_ref'], self.company_id, exclude=self)
         if 'user_id' in values:
-            vals['user_id'] = self._liwan_seller(values['user_id']).id
+            vals['user_id'] = self._liwan_seller(values['user_id'], self.company_id).id
         changed = {
             name: value for name, value in vals.items()
             if (self[name].id if name == 'user_id' else self[name] or None) != (value or None)
         }
         if changed:
+            # The log is append only and outlives an erase: it names a personal field that changed, never its values.
             detail = '; '.join(
-                f'{name}: {self[name].id if name == "user_id" else self[name]} -> {value}' for name, value in changed.items()
+                f'{name} changed' if name in PERSONAL_FIELDS else
+                f'{name}: {self[name].id if name == "user_id" else self[name]} -> {value}'
+                for name, value in changed.items()
             )
             self.write(changed)
             self._liwan_log('edit', 'seller', reason, detail=detail)
@@ -255,7 +266,7 @@ class LiwanSubscriptionActions(models.Model):
         revision; a price alone does not. Every change is logged with its old and new value."""
         reason = clean_reason(reason)
         self._liwan_begin()
-        if self.status == 'founding' and self.charge_ids:
+        if self.status == 'founding' and self._liwan_has_invoice():
             conflict('charge_invoiced', 'the first charge already has an invoice')
         if self.status not in ('founding', 'active'):
             conflict('not_editable', 'only a founding or active subscription changes its lines')

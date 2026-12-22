@@ -54,7 +54,8 @@ SUBJECTS = {
 }
 # What the seller's bell can say: the customer's kinds plus the events only the seller needs.
 SELLER_EVENTS = (
-    *CUSTOMER_TEXTS, 'activated', 'payment_on_ended', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment',
+    *CUSTOMER_TEXTS, 'activated', 'payment_on_ended', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
+    'refund_ignored', 'refund_old_period',
 )
 NOTICE_KINDS = SELLER_EVENTS
 

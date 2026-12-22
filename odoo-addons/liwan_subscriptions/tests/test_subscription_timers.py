@@ -121,14 +121,14 @@ class TestInvoiceLinkedClock(LiwanSubscriptionsCase):
         subscription._liwan_settle_timers()
         self.assertEqual(subscription.grace_ends_on, subscription.founding_ends_on + timedelta(days=6))
 
-    def test_the_wait_for_an_invoice_is_capped_at_the_grace_days(self):
+    def test_a_customer_who_was_never_invoiced_is_never_suspended(self):
         subscription = self.make()
-        self.today = subscription.founding_ends_on + timedelta(days=6)
-        self.assertEqual(subscription._liwan_timer_decision(self.today), 'await_invoice')
-        self.today = subscription.founding_ends_on + timedelta(days=7)
-        self.assertEqual(subscription._liwan_timer_decision(self.today), 'start_grace')
-        subscription._liwan_settle_timers()
-        self.assertEqual(subscription.grace_ends_on, subscription.founding_ends_on + timedelta(days=13))
+        for offset in range(0, 60):
+            self.today = subscription.founding_ends_on + timedelta(days=offset)
+            subscription._liwan_settle_timers()
+        self.assertEqual((subscription.status, subscription.grace_ends_on), ('founding', False))
+        notices = self.env['liwan.subscription.notice'].search([('subscription_id', '=', subscription.id), ('kind', '=', 'await_invoice')])
+        self.assertEqual(len(notices), 60)
 
 
 @tagged('post_install', '-at_install', 'liwan')

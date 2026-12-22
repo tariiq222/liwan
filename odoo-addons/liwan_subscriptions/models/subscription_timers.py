@@ -32,19 +32,16 @@ class LiwanSubscriptionTimers(models.Model):
     def _liwan_settings(self):
         return self.env['liwan.subscriptions.settings']._liwan_current()
 
-    def _liwan_grace_start(self, today):
+    def _liwan_grace_start(self):
         """The day the grace clock starts, or None while it waits for an invoice. Without an invoicing link the clock
         starts on the renewal date; with one it starts on the later of the renewal date and the day the invoice was
-        reported, and waits for that invoice at most the grace days."""
+        reported, and never starts for a customer who was not invoiced (the seller is alerted daily instead)."""
         self.ensure_one()
         renewal = self._liwan_coverage_end() + timedelta(days=1)
         if not self._liwan_invoicing_linked():
             return renewal
         invoiced_on = self._liwan_unsettled_charge().invoiced_on
-        if invoiced_on:
-            return max(renewal, invoiced_on)
-        cap = renewal + timedelta(days=self._liwan_settings().grace_days)
-        return cap if today >= cap else None
+        return max(renewal, invoiced_on) if invoiced_on else None
 
     def _liwan_timer_decision(self, today):
         """The one step due on ``today``, or None: ``end_suspension``, ``end_unrenewed``, ``settle_free`` (the due period
@@ -62,7 +59,7 @@ class LiwanSubscriptionTimers(models.Model):
         if due and due['amount'] <= 0:
             return SETTLE_FREE
         if not self.grace_ends_on:
-            return START_GRACE if self._liwan_grace_start(today) else AWAIT_INVOICE
+            return START_GRACE if self._liwan_grace_start() else AWAIT_INVOICE
         return SUSPEND if today > self.grace_ends_on else None
 
     def _liwan_perform_decision(self, decision, today):
@@ -76,7 +73,7 @@ class LiwanSubscriptionTimers(models.Model):
         elif decision == SETTLE_FREE:
             self._liwan_settle_charge(self._liwan_new_charge(self._liwan_due_charge(today)), 'free', 'system')
         elif decision == START_GRACE:
-            ends_on = self._liwan_grace_start(today) + timedelta(days=settings.grace_days - 1)
+            ends_on = self._liwan_grace_start() + timedelta(days=settings.grace_days - 1)
             self._liwan_write({'grace_ends_on': ends_on})
             self._liwan_log('grace', 'timer', new_date=ends_on)
             self._liwan_notify('payment_overdue', ends_on)

@@ -35,7 +35,7 @@ SNAPSHOT_FIELDS = (
 )
 # Written only inside ``gate.opened`` by the transition and billing methods.
 PROTECTED_FIELDS = frozenset({
-    'status', 'revision', 'paid_until', 'founding_ends_on', 'renewal_stopped', 'anchor_date', 'grace_ends_on',
+    'reference', 'status', 'revision', 'paid_until', 'founding_ends_on', 'renewal_stopped', 'anchor_date', 'grace_ends_on',
     'suspension_ends_on', 'ended_on', 'company_id', 'partner_id', 'currency_id',
 })
 LOGIN_MAX = 254
@@ -130,6 +130,13 @@ class LiwanSubscription(models.Model):
     _status_paid_until = models.Index('(status, paid_until)')
     _write_date_id = models.Index('(write_date, id)')
 
+    @api.constrains('partner_id', 'company_id')
+    def _check_partner_company(self):
+        for subscription in self:
+            company = subscription.partner_id.company_id
+            if company and company not in subscription.company_id.parent_ids:
+                invalid('customer_id', 'the customer belongs to another company')
+
     @api.depends('company_id')
     def _compute_reference(self):
         for subscription in self:
@@ -206,8 +213,13 @@ class LiwanSubscription(models.Model):
         for subscription in self:
             if subscription.status != 'founding':
                 conflict('not_founding', 'the cycle changes only while the subscription is founding')
-            if subscription.charge_ids:
+            if subscription._liwan_has_invoice():
                 conflict('charge_invoiced', 'the first charge already has an invoice')
+
+    def _liwan_has_invoice(self):
+        """Whether a charge of this subscription carries a live invoice (a voided invoice leaves none)."""
+        self.ensure_one()
+        return any(charge.invoice_id for charge in self.charge_ids)
 
     def _liwan_write(self, vals):
         """Write ``vals`` the way the transition methods do: protected fields included."""

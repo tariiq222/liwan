@@ -15,7 +15,7 @@ class LiwanSubscriptionsProductProduct(models.Model):
             return super().write(vals)
         Subscription = self.env['liwan.subscription']
         used = set(Subscription._liwan_products_in_use(self.ids))
-        if used and not vals['default_code']:
+        if used and not (vals['default_code'] or '').strip():
             invalid('default_code', 'a product used by a subscription keeps its code', 'product_code_in_use')
         before = {product.id: product.default_code for product in self}
         result = super().write(vals)

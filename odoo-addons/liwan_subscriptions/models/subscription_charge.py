@@ -29,6 +29,8 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
     settlement = fields.Selection([(how, how) for how in SETTLEMENTS], index=True)
     settled_on = fields.Date()
     refunded_on = fields.Date()
+    # The payment arrived after the subscription had ended, so it paid for nothing delivered and may be refunded.
+    paid_on_ended = fields.Boolean()
     line_ids = fields.One2many('liwan.subscription.charge.line', 'charge_id')
 
     _sequence_once = models.Constraint('UNIQUE(subscription_id, sequence)', 'a charge number appears once in a subscription')

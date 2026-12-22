@@ -2,6 +2,7 @@
 """Request bodies of the Subscriptions routes: unknown keys and bad values are 422 ``invalid`` on the key."""
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import parse_iso_date
+from odoo.addons.liwan_subscriptions.models.periods import CYCLE_MONTHS
 
 MAX_QUANTITY = 1_000_000
 MAX_PRICE = 1_000_000_000
@@ -46,6 +47,12 @@ def parse_price(value, field='unit_price'):
     return value
 
 
+def parse_cycle_name(value):
+    if not isinstance(value, str) or value not in CYCLE_MONTHS:
+        raise ApiError(422, 'invalid', f'cycle must be one of {tuple(CYCLE_MONTHS)}', field='cycle')
+    return value
+
+
 def parse_line(item):
     """One line of a subscription: ``product_id``, ``quantity`` and optionally ``unit_price`` and ``free_until``."""
     if not isinstance(item, dict):
@@ -81,7 +88,7 @@ def parse_create(payload):
         'admin_login': parse_text(payload['admin_login'], 'admin_login'),
     }
     if payload.get('cycle') is not None:
-        values['cycle'] = parse_text(payload['cycle'], 'cycle')
+        values['cycle'] = parse_cycle_name(payload['cycle'])
     if payload.get('founding_ends_on') is not None:
         values['founding_ends_on'] = parse_date(payload['founding_ends_on'], 'founding_ends_on')
     if 'external_ref' in payload:
@@ -102,7 +109,7 @@ def parse_edit(payload):
     if 'user_id' in payload:
         values['user_id'] = parse_id(payload['user_id'], 'user_id')
     if 'customer_id' in payload:
-        values['customer_id'] = payload['customer_id']
+        values['customer_id'] = parse_id(payload['customer_id'], 'customer_id')
     if not values:
         raise ApiError(422, 'invalid', 'nothing to change')
     return values, parse_text(payload['reason'], 'reason')
@@ -139,4 +146,4 @@ def parse_cycle(payload):
         refuse_unknown(item, ('product_id', 'unit_price'))
         require(item, 'product_id', 'unit_price')
         prices[parse_id(item['product_id'], 'prices')] = parse_price(item['unit_price'], 'prices')
-    return parse_text(payload['cycle'], 'cycle'), prices, parse_text(payload['reason'], 'reason')
+    return parse_cycle_name(payload['cycle']), prices, parse_text(payload['reason'], 'reason')
