@@ -18,6 +18,7 @@ POLICY_FIELDS = TRIAL_POLICY_FIELDS | frozenset({
     'retained_read_features', 'terminology', 'policy_revision',
     'quota_revision', 'support_access_enabled', 'commercial_mode', 'entitlement_source',
     'commercial_revision_id', 'commercial_digest', 'commercial_applied_at', 'ai_trial_start', 'ai_trial_end',
+    'is_demo', 'demo_expires_at',
 })
 # Effective states that sign in and read but never write.
 READ_ONLY_STATES = frozenset({'expired', 'payment_suspended'})
@@ -36,6 +37,14 @@ class LiwanTenantSuspended(AccessDenied):
 
     Raised only after the credentials were verified, so it reveals nothing to a caller
     without a valid password; the web login maps its class name to `tenant_suspended`.
+    """
+
+
+class LiwanDemoExpired(AccessDenied):
+    """Login refused because the demo workspace passed its expiry.
+
+    Raised only after the credentials were verified, like `LiwanTenantSuspended`. No vendor-support bypass exists
+    for it.
     """
 
 
@@ -71,9 +80,13 @@ class LiwanEntitlementService(models.AbstractModel):
     @api.model
     def _liwan_effective_state(self, profile=None):
         profile = profile or self._liwan_profile()
+        if profile.status == 'suspended' and profile.suspension_reason != 'non_payment':
+            return 'suspended'
+        if profile.is_demo and profile.demo_expires_at and profile.demo_expires_at <= fields.Datetime.now():
+            return 'demo_expired'
         if profile.status == 'suspended':
             # Unpaid: sign-in, reads and exports stay open and every write is refused. Anything else is the full lockout.
-            return 'payment_suspended' if profile.suspension_reason == 'non_payment' else 'suspended'
+            return 'payment_suspended'
         valid_until = profile.valid_until
         if valid_until and valid_until < self._liwan_utc_today():
             return 'expired'
@@ -83,13 +96,31 @@ class LiwanEntitlementService(models.AbstractModel):
         return 'active'
 
     @api.model
+    def _liwan_external_comms_allowed(self, profile=None):
+        """False only in a demo workspace, which sends nothing outward whatever its state.
+
+        A paid tenant in `payment_suspended` or `expired` keeps it True, so its sign-in codes and password resets still
+        go out. It tolerates a registry that is not ready, where no profile can be read yet.
+        """
+        if profile is None:
+            if not self.env.registry.ready:
+                return True
+            try:
+                profile = self._liwan_profile()
+            except UserError:
+                # No tenant profile yet (a fresh install): there is no demo to fence.
+                return True
+        return not profile.is_demo
+
+    @api.model
     def _liwan_may_act_outward(self):
-        """False while the tenant is not paid up: nothing may be sent to an end customer, and no job may spend the vendor's money.
+        """False while the tenant is not paid up or is a demo: nothing may be sent to an end customer, and no job may spend the vendor's money.
 
         Every cron that sends outward or buys a paid call checks this first and leaves its queue untouched; the work
-        goes out after payment. It is true only for an active tenant, so a vendor suspension and an expired tenant stop too.
+        goes out after payment. It is true only for an active tenant that may send outward, so a vendor suspension,
+        an expired tenant and a demo workspace stop too.
         """
-        return self._liwan_effective_state() == 'active'
+        return self._liwan_external_comms_allowed() and self._liwan_effective_state() == 'active'
 
     @api.model
     def _liwan_is_support_user(self, user=None):
@@ -114,7 +145,10 @@ class LiwanEntitlementService(models.AbstractModel):
     def _liwan_assert_login_allowed(self, user):
         if self._liwan_is_support_user(user) and not self._liwan_support_login_allowed(user):
             raise AccessDenied()
-        if self._liwan_effective_state() == 'suspended' and not self._liwan_support_login_allowed(user):
+        state = self._liwan_effective_state()
+        if state == 'demo_expired':
+            raise LiwanDemoExpired()
+        if state == 'suspended' and not self._liwan_support_login_allowed(user):
             raise LiwanTenantSuspended()
         return True
 
@@ -125,10 +159,10 @@ class LiwanEntitlementService(models.AbstractModel):
             return False
         if self._liwan_is_support_user(user) and not self._liwan_support_login_allowed(user):
             return True
-        return (
-            self._liwan_effective_state() == 'suspended'
-            and not self._liwan_support_login_allowed(user)
-        )
+        state = self._liwan_effective_state()
+        if state == 'demo_expired':
+            return True
+        return state == 'suspended' and not self._liwan_support_login_allowed(user)
 
     @api.model
     def _liwan_api_write_allowed(self, path):
@@ -164,6 +198,8 @@ class LiwanEntitlementService(models.AbstractModel):
         if self._liwan_session_forbidden(user):
             if request and request.session:
                 request.session.logout(keep_db=True)
+            if self._liwan_effective_state() == 'demo_expired':
+                self._liwan_refuse_demo_expired()
             code = 'tenant_suspended'
             raise LiwanAccessRule(code, 'this tenant is suspended', status=403)
         self._liwan_assert_lifecycle(write=write)
@@ -286,8 +322,16 @@ class LiwanEntitlementService(models.AbstractModel):
         return self._liwan_feature_included(key)
 
     @api.model
+    def _liwan_refuse_demo_expired(self):
+        """The one refusal of an expired demo, for every user and every method: no support bypass exists."""
+        code = 'demo_expired'
+        raise LiwanAccessRule(code, 'this demo workspace has expired', status=403)
+
+    @api.model
     def _liwan_assert_lifecycle(self, write=False):
         state = self._liwan_effective_state()
+        if state == 'demo_expired':
+            self._liwan_refuse_demo_expired()
         if state == 'suspended':
             if self._liwan_support_login_allowed():
                 if write:
