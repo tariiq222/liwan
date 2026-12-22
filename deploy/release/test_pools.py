@@ -73,13 +73,8 @@ class PoolsTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.refused('invalid_pools', pools.plan, {'LIWAN_RELEASE_POOL_IMAGE_SETS': value}, 'staging', self.state_root)
 
-    def test_pools_with_different_image_sets_are_refused_while_the_docker_tags_are_host_wide(self):
-        for value in ('a:vendor', 'a:vendor,b:customer', 'b:vendor'):
-            with self.subTest(value=value):
-                exc = self.refused('invalid_pools', pools.plan, {'LIWAN_RELEASE_POOLS': 'a,b', 'LIWAN_RELEASE_POOL_IMAGE_SETS': value},
-                                   'staging', self.state_root)
-                self.assertIn('different image sets', exc.detail)
-        for value in ('a:vendor,b:vendor', 'a:customer', ''):  # one set for every pool passes this check and meets the pool limit
+    def test_a_second_pool_is_refused_whatever_image_sets_the_config_names(self):
+        for value in ('a:vendor', 'a:vendor,b:customer', 'b:vendor', 'a:vendor,b:vendor', 'a:customer', ''):
             with self.subTest(value=value):
                 self.refused('pools_per_host_unsupported', pools.plan,
                              {'LIWAN_RELEASE_POOLS': 'a,b', 'LIWAN_RELEASE_POOL_IMAGE_SETS': value}, 'staging', self.state_root)

@@ -1605,6 +1605,39 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.product_pulls(), [])
                 self.assertEqual(self.compose_stops(), [])
 
+    def drop_vendor_builds(self, keep=()):
+        """The release of a commit before its first vendor build: the builds list and the document name no vendor image (except ``keep``)."""
+        gone = [reference for reference in VENDOR_REFERENCES if reference not in keep]
+        self.builds = ''.join(line + '\n' for line in self.builds.splitlines() if not any(f'/{reference}\t' in line for reference in gone))
+        self.document = document(NEW)
+        for reference in gone:
+            del self.document['images'][reference]
+            del self.document['platforms'][reference]
+
+    def test_a_vendor_pool_with_a_document_of_no_vendor_builds_runs_the_customer_images_and_still_signs(self):
+        self.vendor_pool()
+        self.drop_vendor_builds()
+        with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')) as fetch:
+            self.assertEqual(self.main(), release.EXIT_OK)
+        fetch.assert_not_called()
+        pulled, tagged = self.pulled_and_tagged()
+        self.assertEqual(pulled, [f'{REGISTRY}/{name}@{AMD64}' for name in CUSTOMER_REFERENCES])
+        self.assertEqual(tagged, [[f'{REGISTRY}/{name}@{AMD64}', f'{name}:{NEW}'] for name in CUSTOMER_REFERENCES])
+        self.assertEqual(self.served(), NEW)
+        signed = json.loads((self.proof_dir / f'{NEW}.json').read_text())['payload']
+        self.assertEqual(signed['releaseDocumentDigest'], proof.document_digest(json.dumps(self.document).encode()))
+
+    def test_a_vendor_pool_refuses_a_partial_set_of_vendor_builds(self):
+        self.vendor_pool()
+        for kept in VENDOR_REFERENCES:
+            with self.subTest(kept=kept):
+                self.drop_vendor_builds(keep=(kept,))
+                self.runner.calls.clear()
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused document_images_mismatch')
+                self.assertEqual(self.product_pulls(), [])
+                self.assertEqual(self.compose_stops(), [])
+
     def add_third_vendor_build(self):
         """A vendor build (``liwan-guard-vendor``) whose customer twin ``liwan-guard`` has no entry in the vendor image mapping."""
         reference = 'liwan-guard-vendor'
@@ -1651,27 +1684,41 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.compose_stops(), [])
                 self.assertFalse((self.state / 'run.json').exists())  # a refusal before the stop ends the run, so the next one verifies it again
 
-    def test_a_resumed_run_before_the_snapshot_is_refused_when_its_pool_changed_image_set(self):
+    def assert_image_set_refusal(self, phase, code):
+        """Nothing was stopped before `stopping`, so the run is refused; at `stopping` the maintenance page is up and the previous
+        release is brought back, the same reason reported as a rollback. Outside `verified` the refusal leaves a failed record: the
+        next run of the same candidate answers `nothing to do` until `rollback` clears it."""
+        if phase == 'stopping':
+            self.assertEqual((code, self.result()), (release.EXIT_FAILED, 'rolled back image_set_changed'))
+        else:
+            self.assertEqual((code, self.result()), (release.EXIT_REFUSED, 'refused image_set_changed'))
+        failed = release.read_json(self.state / 'failed.json')
+        if phase == 'verified':
+            self.assertIsNone(failed)
+            return
+        self.assertEqual((failed['commit'], failed['reason']), (NEW, 'image_set_changed'))
+        self.assertEqual(self.main(), release.EXIT_HALTED)
+        self.assertEqual(self.result(), f'nothing to do: {NEW} failed before (image_set_changed); run "rollback" to try it again')
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_OK)
+        self.assertFalse((self.state / 'failed.json').exists())
+
+    def test_a_resumed_run_before_the_upgrade_is_refused_when_its_pool_changed_image_set(self):
         self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')  # the record below says customer
-        for phase in ('verified', 'quiescing', 'captured', 'stopping'):
+        for phase in ('verified', 'quiescing', 'captured', 'stopping', 'snapshotted'):
             with self.subTest(phase=phase):
                 self.serve(OLD)
                 self.interrupted(phase)
                 self.runner.calls.clear()
                 with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')):
                     code = self.main()
-                self.assert_image_set_refusal(phase, code)
+                if phase == 'snapshotted':  # the snapshots exist: swapped back like any rollback
+                    self.assertEqual((code, self.result()), (release.EXIT_FAILED, 'rolled back image_set_changed'))
+                else:
+                    self.assert_image_set_refusal(phase, code)
                 self.assertEqual(self.product_pulls(), [])
                 self.assertFalse((self.state / 'run.json').exists())
                 self.assertEqual(self.served(), OLD)
-
-    def assert_image_set_refusal(self, phase, code):
-        """Nothing was stopped before `stopping`, so the run is refused; at `stopping` the maintenance page is up and the previous
-        release is brought back, the same reason reported as a rollback."""
-        if phase == 'stopping':
-            self.assertEqual((code, self.result()), (release.EXIT_FAILED, 'rolled back image_set_changed'))
-        else:
-            self.assertEqual((code, self.result()), (release.EXIT_REFUSED, 'refused image_set_changed'))
+                (self.state / 'failed.json').unlink(missing_ok=True)
 
     def test_a_run_record_without_an_image_set_is_refused_cleanly_in_every_phase_before_the_snapshot(self):
         for phase in ('verified', 'quiescing', 'captured', 'stopping'):
@@ -1685,6 +1732,19 @@ class ReleaseTest(unittest.TestCase):
                 self.assert_image_set_refusal(phase, self.main())
                 self.assertEqual(self.product_pulls(), [])
                 self.assertFalse((self.state / 'run.json').exists())
+                (self.state / 'failed.json').unlink(missing_ok=True)
+
+    def test_a_first_deploy_that_finds_its_image_set_changed_at_the_stop_is_halted(self):
+        self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')  # the record below says customer
+        self.interrupted('stopping')
+        run = {**release.read_json(self.state / 'run.json'), 'previous': None, 'previousReleaseEnv': None}
+        release.write_json(self.state / 'run.json', run)
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'halted image_set_changed')
+        halted = release.read_json(self.state / 'halted.json')
+        self.assertEqual((halted['commit'], halted['phase'], halted['reason']), (NEW, 'stopping', 'image_set_changed'))
+        self.assertEqual(self.product_pulls(), [])
+        self.assertFalse((self.state / 'run.json').exists())
 
     def test_a_signing_environment_writes_the_proof_at_the_commit_step(self):
         self.sign_proof()

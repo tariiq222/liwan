@@ -550,6 +550,9 @@ if 'deploy.backup' in args and 'verify' in args:
         self.assertEqual(build[build.index('-t') + 1], 'liwan-odoo:ci-123')
         self.assertIn('LIWAN_REVISION=' + 'b' * 12, build)
         self.assertEqual(build[build.index('--target') + 1], 'customer')
+        web = next(x for x in calls if x[:2] == ['docker', 'build'] and x[x.index('-t') + 1] == 'liwan-web:ci-123')
+        self.assertEqual(web[web.index('--target') + 1], 'customer')  # the OTHER_IMAGES entry keeps its target apart from its arguments
+        self.assertIn('LIWAN_TENANCY_MODE=shared', web)
         runs = [x for x in calls if x[:2] == ['docker', 'run']]
         install = next(x for x in runs if x[x.index('--name') + 1] == 'liwan-ci-123-image')
         check = next(x for x in runs if x[x.index('--name') + 1] == 'liwan-ci-123-check')

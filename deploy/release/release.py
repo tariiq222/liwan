@@ -76,6 +76,7 @@ from deploy.backup.control_drill_report import control_exercise  # noqa: E402
 from deploy.backup.dump import valid_database_oid  # noqa: E402
 from deploy.backup.errors import BackupError, ObjectStorageUnsupportedError  # noqa: E402
 from deploy import s3_client  # noqa: E402
+from deploy.image_pins import VENDOR_SUFFIX  # noqa: E402 - the rule that names a vendor build; the module runs nothing on import
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
 from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
 from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
@@ -155,6 +156,8 @@ UPGRADE_ALL_MODULES = 'base'  # Odoo's own "every installed module" (-u base): s
 # Its run record says so, and its first call ends in the phase where the operator restores the control plane and every tenant.
 REBUILD_MODE = 'rebuild'
 RESTORING_PHASE = 'restoring'
+# The phases ``resume`` checks the image set in: every one before the upgrade (a rebuild's wait is checked by ``rebuild`` itself).
+IMAGE_SET_CHECKED_PHASES = ('verified', 'quiescing', 'captured', 'stopping', 'snapshotted')
 # What the operator's restores leave under ``runs/<commit>/restore/`` of the pool state: one record per tenant named
 # ``<tenantId>.json`` by ``deploy/backup/tenant_restore.py`` and the control plane's own by ``restore_control_plane.py``.
 CONTROL_RESTORE_RECORD = 'control/control-plane-restore.json'
@@ -681,7 +684,7 @@ class Releaser:
 
     def resume(self, run: dict) -> int:
         self.log(f'resuming {run["commit"]} at {run["phase"]}')
-        if run['phase'] in (*PRE_SNAPSHOT_PHASES, 'stopping'):  # before the snapshot, a changed image set ends the run cleanly
+        if run['phase'] in IMAGE_SET_CHECKED_PHASES:  # a changed image set ends the run, or rolls it back once the stop began
             try:
                 self.require_verified_image_set(run)
             except ReleaseError as error:
@@ -821,14 +824,24 @@ class Releaser:
     def require_verified_image_set(self, run: dict) -> None:
         """A run is verified for the image set its pool had when the candidate was checked. A pool whose config names another
         set now (a vendor pool turned customer, or the reverse) is refused, so the pull never covers images the proofs of
-        the record did not. The refusal ends the run before the stop, and the next one verifies the candidate for the new set."""
+        the record did not. What follows depends on the phase: at ``verified`` the run just ends and the next one verifies the
+        candidate for the new set; at the rebuild's wait nothing changes and the call can be repeated; at any later phase the
+        refusal leaves a failed (or, on a first deploy at the stop, a halt) record, so the next run answers ``nothing to do`` until ``rollback`` clears it."""
         configured = self.plan.image_set(self.pool.id)
         recorded = run.get('imageSet')  # a record written before the set was recorded names none: verified for no set
         if recorded != configured:
             verified_for = f'the {recorded} image set' if recorded else 'no recorded image set'
+            if run['phase'] == 'verified':
+                after = f'the next run verifies the candidate again for the {configured} set'
+            elif run['phase'] == RESTORING_PHASE:
+                back = f'the {recorded} image set' if recorded else 'its recorded image set'
+                after = f'the rebuild keeps waiting: set the pool back to {back} and call "rebuild" again, or run "rollback" to abandon it'
+            else:
+                after = (f'the failed or halt record stays until "rollback" clears it, then the next run verifies the candidate '
+                         f'again for the {configured} set')
             raise ReleaseError('image_set_changed', EXIT_REFUSED,
                                f'the run of {run["commit"]} was verified for {verified_for} and this pool now runs the '
-                               f'{configured} one; the next run verifies the candidate again for the {configured} set')
+                               f'{configured} one; {after}')
 
     def prepare_rebuild(self, run: dict) -> None:
         """The ordinary prepare, then only what the operator's restores need: the release's env, the shared compose file the
@@ -899,7 +912,9 @@ class Releaser:
         """(local name, registry image@digest of the host's architecture) of the image set this pool runs. The document must
         list exactly every published build, customer and vendor alike. The customer set is the non-vendor builds; the vendor set
         is the same list with ``liwan-odoo`` and ``liwan-web`` supplied by their vendor builds, still under the customer-facing
-        names the stack runs. A set never includes an image of the other one."""
+        names the stack runs. A document with no vendor build gives the vendor set the customer images, so the Liwan host can
+        root the proof chain before the first vendor build exists; with any vendor build the set is exactly the two mapped
+        ones, never a partial set. A set never includes an image of the other one."""
         images = document['images']
         _, output = self.run_command(['python3', '-B', str(checkout / 'deploy/image_pins.py'), '--print-builds'])
         published = {}
@@ -909,9 +924,9 @@ class Releaser:
                 published[reference] = registry_image
         if set(published) != set(images) or any(not images[ref].startswith(published[ref] + '@') for ref in published):
             raise ReleaseError('document_images_mismatch', EXIT_REFUSED)
-        vendor_builds = {reference for reference in published if reference.endswith(pools.VENDOR_SUFFIX)}
+        vendor_builds = {reference for reference in published if reference.endswith(VENDOR_SUFFIX)}
         by_name = {reference: reference for reference in published if reference not in vendor_builds}
-        if image_set == pools.VENDOR_SET:
+        if image_set == pools.VENDOR_SET and vendor_builds:  # no vendor build at all: the vendor pool runs the customer images
             if vendor_builds != set(pools.VENDOR_IMAGES):  # a vendor build with no twin to replace, or a twin without its build
                 raise ReleaseError('document_images_mismatch', EXIT_REFUSED)
             by_name.update({name: vendor for vendor, name in pools.VENDOR_IMAGES.items()})
@@ -2485,6 +2500,7 @@ class Releaser:
         if unfinished['phase'] != RESTORING_PHASE:
             self.open_source(tag, credential)
             return self.resume(unfinished)
+        self.require_verified_image_set(unfinished)  # the proofs cover one set: refuse before any restore or check, nothing changed
         if automatic is not None:
             try:
                 waiting = rebuild_recovery.Recovery(self, unfinished, ROOT).restore(

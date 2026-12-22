@@ -17,7 +17,8 @@ TRIVY_IMAGE="aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4
 TRIVY_CACHE="liwan-ci-${GITHUB_RUN_ID}-trivy-cache"
 # Every image this stage builds and smoke-checks, and how, comes from the `builds` list of deploy/production-images.json
 # (the list deploy/ci/publish.sh pushes from). Odoo is built separately; OTHER_IMAGES holds
-# name:Dockerfile:context:NAME=value,... build arguments:target (the Dockerfile stage, empty for the last).
+# name:Dockerfile:context:target (the Dockerfile stage, empty for the last):NAME=value,... build arguments. The arguments come last: they
+# are the only field that may hold a colon in its value, and `read` leaves everything after the fourth colon in the last variable.
 OTHER_IMAGES=()
 ODOO_BUILD_ARGS=()
 while IFS=$'\t' read -r _ _ name dockerfile context args target; do
@@ -27,7 +28,7 @@ while IFS=$'\t' read -r _ _ name dockerfile context args target; do
     for pair in ${args//,/ }; do ODOO_BUILD_ARGS+=(--build-arg "$pair"); done
     [ -z "$target" ] || ODOO_BUILD_ARGS+=(--target "$target")
   else
-    OTHER_IMAGES+=("$name:$dockerfile:$context:$args:$target")
+    OTHER_IMAGES+=("$name:$dockerfile:$context:$target:$args")
   fi
 done < <(python3 -B deploy/image_pins.py --print-builds)
 : "${ODOO_DOCKERFILE:?deploy/production-images.json has no build for the odoo image}"
@@ -101,7 +102,7 @@ smoke_started() {
 }
 HTTP_PROBE='fetch(process.argv[1]).then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))'
 for entry in "${OTHER_IMAGES[@]}"; do
-  IFS=: read -r name dockerfile context args target <<< "$entry"
+  IFS=: read -r name dockerfile context target args <<< "$entry"
   build_args=()
   for pair in ${args//,/ }; do build_args+=(--build-arg "$pair"); done
   [ -z "$target" ] || build_args+=(--target "$target")

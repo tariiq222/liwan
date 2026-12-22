@@ -259,6 +259,14 @@ class TestVendorImageSet(unittest.TestCase):
         with self.assertRaises(image_pins.ManifestError):
             manifest(self.entries[1:], builds=self.builds()[1:])
 
+    def test_only_a_vendor_build_may_target_a_vendor_stage(self):
+        customer = [build('liwan-odoo', args=['LIWAN_REVISION'], target='vendor', local='odoo')]
+        with self.assertRaises(image_pins.ManifestError):
+            manifest(self.entries[:1], builds=customer)
+        with self.assertRaises(image_pins.ManifestError):
+            manifest(self.entries, builds=[build('liwan-odoo', args=['LIWAN_REVISION'], target='customer', local='odoo'),
+                                           build('liwan-odoo-vendor', args=['LIWAN_REVISION'], target='customer', local='odoo-vendor')])
+
     def test_the_retagged_entries_need_no_compose_service_but_a_stray_entry_is_still_stale(self):
         texts = {'base.yml': compose({'odoo': 'liwan-odoo:release'})}
         self.assertEqual(image_pins.check(texts, manifest(self.entries, builds=self.builds())).findings, ())
@@ -547,7 +555,6 @@ class TestDockerfileTargets(unittest.TestCase):
                 self.assertEqual(dockerfile_target_problems(text, 'vendor'), [])  # the stage the follow-up release builds
                 stages = [name for name, _ in dockerfile_stages(text)]
                 self.assertIn(build.target, stages)
-                self.assertEqual(build.target.startswith('vendor'), build.reference.endswith('-vendor'))
                 self.assertEqual(stages[-1], 'customer')
 
     def test_a_sound_customer_chain_has_no_problem_and_a_vendor_target_is_a_vendor_stage(self):

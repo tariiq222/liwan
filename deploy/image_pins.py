@@ -260,6 +260,8 @@ def _parse_builds(raw: object) -> tuple[Build, ...]:
         target = item.get('target')
         _require(target is None or (isinstance(target, str) and bool(TARGET_NAME.match(target))),
                  f'{where}.target is a Dockerfile stage name')
+        _require((target is not None and target.startswith('vendor')) == reference.endswith(VENDOR_SUFFIX),
+                 f'{where}: a build whose reference ends in {VENDOR_SUFFIX} targets a vendor* stage, and no other build does')
         published = item.get('published', True)
         _require(isinstance(published, bool), f'{where}.published is true or false')
         builds.append(Build(reference=reference, dockerfile=item['dockerfile'], context=item['context'],
