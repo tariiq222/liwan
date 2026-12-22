@@ -66,7 +66,7 @@ class AccountMove(models.Model):
             'invoice_line_ids': [
                 Command.create({
                     'product_id': item['product'].id, 'quantity': item['quantity'], 'price_unit': item['unit_price'],
-                    'name': f"{item['product'].name} | {period}", 'liwan_tax_excluded_price': True,
+                    'name': f"{item['product'].name} | {period}",
                 })
                 for item in due['lines']
             ],
@@ -75,10 +75,11 @@ class AccountMove(models.Model):
     # ---- the taxes ----
 
     def _prepare_product_base_line_for_taxes_computation(self, product_line):
-        """A subscription's price is tax exclusive whatever the price mode of the company or its tax: stock's own
-        ``total_excluded`` mode adds a price-included tax on top instead of taking it out of the price."""
+        """A subscription's price is tax exclusive whatever the price mode of the company or its tax: on its invoice and
+        the credit notes of that invoice, stock's own ``total_excluded`` mode adds a price-included tax on top instead of
+        taking it out of the price. The document decides, so a line typed again keeps the mode."""
         base_line = super()._prepare_product_base_line_for_taxes_computation(product_line)
-        if product_line.liwan_tax_excluded_price:
+        if self.liwan_subscription_id or self._liwan_credited_invoice().liwan_subscription_id:
             base_line['special_mode'] = 'total_excluded'
         return base_line
 
@@ -172,9 +173,6 @@ class AccountMove(models.Model):
 
 class AccountMoveLine(models.Model):
     _inherit = 'account.move.line'
-
-    # Copied with the line, so a credit note of a subscription invoice adds the same tax on the same price.
-    liwan_tax_excluded_price = fields.Boolean(string='Price excludes tax', readonly=True)
 
     def _reconcile_post_hook(self, data):
         """An invoice settled in full by a credit note becomes ``reversed``, which stock does not pass to

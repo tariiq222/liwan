@@ -11,11 +11,10 @@ Depends on `liwan_subscriptions` and `liwan_finance`.
 
 - `account.move.liwan_subscription_id`: the subscription an invoice bills (readonly, not copied, restrict on delete,
   `check_company`). Nothing in the API writes it; only the hourly run sets it.
-- `account.move.line.liwan_tax_excluded_price`: the line's price excludes tax. A subscription's price always does, while a
-  company (LiwanOS starts each at `tax_included`) may keep prices tax included. The bridge asks stock's own
-  `total_excluded` computation for these lines (`_prepare_product_base_line_for_taxes_computation`), so the untaxed total is
-  the charge exactly and VAT is added on top. The flag is copied with the line, so a credit note cancels the invoice
-  exactly. A line typed again by a user has no flag and follows the company's price mode.
+- A subscription's unit price excludes tax, while a company (LiwanOS starts each at `tax_included`) may keep prices tax
+  included. On a subscription invoice and on the credit notes of that invoice the bridge asks stock's own `total_excluded`
+  computation for the lines (`_prepare_product_base_line_for_taxes_computation`), so the untaxed total is the charge exactly
+  and VAT is added on top. The document decides, not the line: lines that Finance rewrites on an edit keep the same mode.
 - `account.group_account_invoice` implies `liwan_subscriptions.group_subscriptions_billing`, so anyone who may post or
   reconcile an invoice may report its facts. A seller with no Finance role holds only the Subscriptions groups.
 - An hourly `ir.cron` (`model._liwan_run_billing()`, as `base.user_root`, no `sudo()`).
@@ -107,6 +106,10 @@ the credit note; it only voids an unpaid invoice.
 
 ## Limits
 
+- A price typed on a subscription invoice draft or on its credit note is read as tax exclusive. Finance's preview route
+  computes without the document, so under `tax_included` it shows the tax as part of the price until the draft is saved.
+- A duplicate or a debit note of a subscription invoice is not linked to the subscription and follows the company's price
+  mode.
 - Only invoices in the company currency are made. A subscription in another currency is logged and not invoiced.
 - A payment reports the subscription while holding the invoice's reconciliation locks and then the subscription's row lock,
   the opposite order from the run (subscription first). A deadlock is detected by the database and one side retries.

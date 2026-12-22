@@ -90,12 +90,12 @@ class LiwanSubscriptionInvoicing(models.Model):
         if move.state == 'posted' and zatca_content_final(move):
             _logger.warning('subscription %s: invoice %s keeps its ZATCA chain number and is left open', self.reference, move.id)
             return
+        Audit = self.env['liwan.finance.audit.event']
         if move.state == 'draft' and not move.posted_before:
-            action, label, event = move.unlink, 'deleting the draft', 'invoice_deleted'
-        else:
-            action, label, event = move.button_cancel, 'cancelling the invoice', 'invoice_cancelled'
-        if self._liwan_attempt(label, action):
-            self.env['liwan.finance.audit.event']._liwan_log(event, move, company=self.company_id)
+            if self._liwan_attempt('deleting the draft', move.unlink):
+                Audit._liwan_log('invoice_deleted', move, fields_written=('unlink',), outcome='deleted', company=self.company_id)
+        elif self._liwan_attempt('cancelling the invoice', move.button_cancel):
+            Audit._liwan_log('invoice_cancelled', move, fields_written=('state',), outcome=move.state)
 
     def _liwan_create(self, due):
         """The draft invoice of ``due``, then posted. The draft stays when Finance refuses to post it."""

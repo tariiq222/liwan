@@ -2,6 +2,8 @@
 """The hourly run makes the invoice of the period that is due: once, from what Subscriptions says, and never two live ones."""
 from unittest.mock import patch
 
+from lxml import etree
+
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
@@ -202,3 +204,37 @@ class TestInvoicingTaxes(SubscriptionsFinanceCase):
         self.env.invalidate_all()
         self.assertEqual((note.amount_untaxed, note.amount_total), (invoice.amount_untaxed, invoice.amount_total))
         self.assertEqual((invoice.payment_state, subscription.charge_ids.invoice_id), ('reversed', False))
+
+    def test_lines_saved_again_through_finance_leave_the_credit_note_total_unchanged(self):
+        tax = self.registered_with_tax('tax_included')
+        _subscription, invoice = self.billed(lines=[{'product_id': self.crm.id, 'quantity': 3, 'unit_price': 33.33}])
+        note = invoice._reverse_moves([{'date': invoice.date}])
+        self.assertEqual((note.state, note.amount_untaxed, note.amount_total), ('draft', 99.99, 114.99))
+        line = note.invoice_line_ids
+        response = self.api_as(self.finance_boss, 'PATCH', f'/api/v1/finance/invoices/{note.id}', {'lines': [{
+            'product_id': self.crm.id, 'name': line.name, 'quantity': 3, 'price_unit': 33.33, 'tax_ids': tax.ids,
+        }]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env.invalidate_all()
+        self.assertNotEqual(note.invoice_line_ids, line)
+        self.assertEqual((note.amount_untaxed, note.amount_tax, note.amount_total), (99.99, 15.0, 114.99))
+
+    def test_the_zatca_xml_states_the_price_without_tax(self):
+        if 'account.edi.xml.ubl_21.zatca' not in self.env:
+            self.skipTest('l10n_sa_edi is not installed: the ZATCA XML was not rendered')
+        self.registered_with_tax('tax_included')
+        _subscription, invoice = self.billed(lines=[{'product_id': self.crm.id, 'quantity': 3, 'unit_price': 33.33}])
+        content, _errors = self.env['account.edi.xml.ubl_21.zatca']._export_invoice(invoice)
+        root = etree.fromstring(content)
+        namespaces = {
+            'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
+            'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
+        }
+
+        def amounts(path):
+            return [float(node.text) for node in root.findall(path, namespaces)]
+
+        self.assertEqual(amounts('.//cac:InvoiceLine/cac:Price/cbc:PriceAmount'), [33.33])
+        self.assertEqual(amounts('.//cac:InvoiceLine/cbc:LineExtensionAmount'), [99.99])
+        self.assertEqual(amounts('./cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount'), [99.99])
+        self.assertEqual(amounts('./cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount'), [114.99])
