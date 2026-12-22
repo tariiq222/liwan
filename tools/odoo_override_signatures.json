@@ -966,6 +966,34 @@
     },
     {
       "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/invoice_paid_event.py",
+      "line": 27,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_invoice_paid_hook",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 7365,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "4f53cda18c2baa0c"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 135,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "2208e68002f1b5d5"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
       "line": 275,
       "class": "AccountMove",
@@ -1516,7 +1544,7 @@
     {
       "addon": "liwan_integrations_sa",
       "file": "odoo-addons/liwan_integrations_sa/models/ir_http.py",
-      "line": 122,
+      "line": 146,
       "class": "LiwanIntegrationsIrHttp",
       "model": "ir.http",
       "method": "_authenticate",

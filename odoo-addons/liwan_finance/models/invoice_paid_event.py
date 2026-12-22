@@ -22,7 +22,7 @@ class AccountMove(models.Model):
     """
     _inherit = 'account.move'
 
-    liwan_paid_announced_at = fields.Datetime(copy=False, index=True, readonly=True)
+    liwan_paid_announced_at = fields.Datetime(copy=False, readonly=True)
 
     def _invoice_paid_hook(self):
         """An invoice just paid (or on its way to be): announce it, next to the reminders' cancel."""

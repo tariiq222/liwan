@@ -1579,7 +1579,8 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   `in_payment`, whatever created it (payment route, bank reconciliation, payment gateway, zero total at posting).
 - `data` is exactly `{invoice_id, customer_external_ref, lines: [{product_code, quantity}]}`: the `res.partner.ref` of the
   commercial party (or null), and one entry per product line with a quantity above zero in sequence order (a line without
-  a product or without a code is sent with a null `product_code`). No totals, number or currency.
+  a product or without a code is sent with a null `product_code`). No totals, number or currency. Line quantities are the
+  invoiced quantities, not net of partial credit notes.
 - Exactly once: `liwan_paid_announced_at` is written and flushed before the emit. The announcement is decided once, also
   when nobody listens or the feature is off, so an endpoint created later never receives history (the `19.0.1.26.0`
   migration marks every already paid invoice). Odoo's REPEATABLE READ makes a concurrent claim fail with a serialization

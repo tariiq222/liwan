@@ -17,6 +17,7 @@ from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
 from odoo.addons.liwan_finance.models.payment_reminder import MAIL_KIND
+from odoo.addons.liwan_payments.tests.common import PAYMOB_CREDENTIALS
 
 SENDER = 'no-reply@liwanos.example'
 PUBLIC_ADDRESS = '93.184.216.34'
@@ -164,6 +165,21 @@ class TestFinanceInvoicePaidEvent(LiwanFinanceWriteCase):
         self.authenticate(payer.login, PASSWORD)
         body = self.pay_body([{'id': move.id, 'amount_residual': move.amount_residual}])
         self.assertEqual(self.api('POST', PAYMENTS, json=body).status_code, 201)
+        self.assertEqual(self.data_of(self.only_event())['invoice_id'], move.id)
+
+    def test_an_online_payment_transaction_announces_it_once(self):
+        move = self.make_move()
+        provider = self.env['payment.provider'].sudo().search([('code', '=', 'paymob'), ('company_id', '=', self.company.id)])
+        provider.write({**PAYMOB_CREDENTIALS, 'paymob_account_country_id': self.env.ref('base.sa').id, 'state': 'test'})
+        transaction = self.env['payment.transaction'].sudo().create({
+            'provider_id': provider.id, 'payment_method_id': self.env.ref('payment.payment_method_card').id,
+            'currency_id': move.currency_id.id, 'partner_id': self.customer.id, 'reference': 'PAID-EVENT-1',
+            'operation': 'online_redirect', 'amount': move.amount_total, 'invoice_ids': [Command.set(move.ids)],
+        })
+        transaction._set_done()
+        transaction._post_process()
+        self.assertEqual(transaction.payment_id.invoice_ids, move)
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
         self.assertEqual(self.data_of(self.only_event())['invoice_id'], move.id)
 
     def test_a_debit_note_counts(self):
