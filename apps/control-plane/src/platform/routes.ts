@@ -1,0 +1,41 @@
+import type { Pool } from 'pg'
+import { z, type ZodType } from 'zod'
+import { platformDeletionWithdrawInputSchema, type PlatformCapability } from '@liwan/commercial-contracts/platform'
+import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { withdrawDeletion } from '../commercial/tenant-deletion.js'
+import { latestTenantDeletionRequest } from '../commercial/tenant-deletion-read.js'
+
+export type PlatformRouteContext<I> = { pool: Pool; actor_user_id: number; match: RegExpExecArray; input: I }
+
+/**
+ * One route of the platform API. Every route is POST: the acting user travels in the signed body, so a read is a POST too.
+ * `name` is what the audit row records; `target` names the record the call acts on, or null.
+ */
+export type PlatformRoute<I = unknown> = {
+  name: string
+  method: 'POST'
+  pattern: RegExp
+  capability: PlatformCapability
+  input: ZodType<I>
+  target(match: RegExpExecArray): string | null
+  handler(context: PlatformRouteContext<I>): Promise<{ status: number; data: unknown }>
+}
+
+/** A customer's own deletion request is only withdrawn here: asking for a deletion or confirming one stays the customer's, and no route restores a workspace. */
+const withdrawDeletionRoute: PlatformRoute<z.infer<typeof platformDeletionWithdrawInputSchema>> = {
+  name: 'workspaces.deletion.withdraw',
+  method: 'POST',
+  pattern: /^\/v1\/platform\/workspaces\/([^/]{1,64})\/deletion\/withdraw$/,
+  capability: 'workspaces.deletion.withdraw',
+  input: platformDeletionWithdrawInputSchema,
+  target: match => match[1]!,
+  async handler({ pool, actor_user_id, match, input }) {
+    const customerId = match[1]!
+    if (!z.uuid().safeParse(customerId).success || !(await pool.query('SELECT 1 FROM customers WHERE id=$1', [customerId])).rowCount) throw new CommercialHttpError('not_found', 404)
+    await withdrawDeletion(pool, { customer_id: customerId, by: 'vendor', actor: `platform:${actor_user_id}`, client_address: null, reason: input.reason })
+    return { status: 200, data: { deletion: await latestTenantDeletionRequest(pool, customerId) } }
+  },
+}
+
+/** The one place platform routes are mounted. */
+export const PLATFORM_ROUTES: readonly PlatformRoute[] = [withdrawDeletionRoute]
