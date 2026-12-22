@@ -292,7 +292,7 @@ async function operationDetail(pool: Pool, id: string) {
   return { ...(await withTenantLabels(pool, [row.rows[0]]))[0], events: events.rows }
 }
 
-async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tenantId: string, value: Record<string, unknown>): Promise<{ status: number; data: unknown }> {
+export async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tenantId: string, value: Record<string, unknown>): Promise<{ status: number; data: unknown }> {
   if (!dedicatedExecutionEnabled()) throw new ApiError(503, 'shared_execution_unavailable', 'Shared execution is unavailable')
   const input = parseJson(JSON.stringify(value), operationRequestSchema)
   const requestId = String(input.request_id)

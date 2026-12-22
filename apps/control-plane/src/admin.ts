@@ -13,6 +13,8 @@ import { lockOwners, normalizeEmail } from './admin-auth/accounts.js'
 import { assertLoopbackDatabase, ensureDevOwner } from './admin-auth/dev-owner.js'
 import { inviteAccount, issueReset } from './admin-auth/enrollment.js'
 import { hostOperatorActor, recoverRegistry } from './shared/registry-store.js'
+import { reason, uuid } from './admin-cli/args.js'
+import { commands } from './admin-cli/index.js'
 
 const config = getConfig()
 const pool = createPool(config.databaseUrl)
@@ -20,16 +22,6 @@ const [command, ...args] = process.argv.slice(2)
 function adminOrThrow() {
   if (!config.admin) throw new Error('ADMIN_SECRET_KEYS, ADMIN_SECRET_KEY_ID, ADMIN_RP_ID and ADMIN_ORIGIN are required')
   return config.admin
-}
-/** The HTTP routes' rule (reasonRequestSchema): trim first, then 3-1000 characters. */
-function reason(text: string | undefined): string {
-  const trimmed = text?.trim()
-  if (!trimmed || trimmed.length < 3 || trimmed.length > 1000) throw new Error('reason of 3-1000 characters required')
-  return trimmed
-}
-function uuid(text: string | undefined): string {
-  if (!text || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(text)) throw new Error('UUID required')
-  return text
 }
 /** PostgreSQL refused a second row for one unique key: a concurrent import of the same version stored it first. */
 function isUniqueViolation(error: unknown): boolean {
@@ -211,7 +203,9 @@ try {
     if (!config.tenantRegistryPath) throw new Error('registry_unavailable: LIWAN_TENANT_REGISTRY_PATH is not configured')
     const { snapshotRevision } = await recoverRegistry(pool, config.tenantRegistryPath, hostOperatorActor(), why)
     process.stdout.write(`registry_recovered snapshotRevision=${snapshotRevision}\n`)
-  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host)')
+  } else if (Object.hasOwn(commands, command ?? '')) {
+    await commands[command!]!({ pool, config, out: (line) => process.stdout.write(`${line}\n`) }, args)
+  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), suspend, resume, operation-retry, operation-cancel (break-glass: --reason, --operator, --dry-run)')
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : 'admin command failed'}\n`)
   process.exitCode = 1

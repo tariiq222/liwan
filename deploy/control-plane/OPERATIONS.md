@@ -42,6 +42,25 @@ This fail-closed wrapper requires the isolated control DB, refuses to run while 
 
 Credential rotation for this local harness is not automated. A synthetic DB password and service key were rotated after a diagnostic `docker inspect` printed the previous synthetic DB password as part of an environment dump. The output disclosed no production/customer secret. Rotation used psql password input (not argv), atomically replaced private credential files/DSN/runtime environment with mode 0600, and in-process authentication checks confirmed new password accepted and old password rejected; only booleans were emitted. At approximately 03:29 local session time, the owner ran `docker compose ... up -d --force-recreate control-db` without required human authorization. This replaced the old DB container; its named volume remained mounted afterward, and the PostgreSQL runtime and two earlier scratch databases were accessible on the replacement. The old container ID was not retained, so prior container/volume continuity was not independently verified. The current container uses `POSTGRES_PASSWORD_FILE`; a secret-safe check found no `POSTGRES_PASSWORD` value environment entry. Do not infer forensic erasure or unchanged-container continuity from that check. New/old password authentication checks emitted only `new_auth_accepted=true` and `old_auth_rejected=true`. No customer/production credential or endpoint was involved. Do not paste old tool output or secrets into chat/logs; the harness cannot retract already emitted output.
 
+## Break-glass commands
+
+These host-side commands of `apps/control-plane/src/admin.ts` talk only to the control database and the engine, so they work while the Liwan instance is unreachable. Run them as `npm -w apps/control-plane run admin -- <command> ...`. Every one of them:
+
+- requires `--reason "<3-1000 characters>"` and names the operator with `--operator <name>` (letters, digits, `.` `_` `@` `-`, up to 64; the host user when omitted; `operator` and `system` are refused). The audit actor is `cli:<name>`;
+- checks every argument before it writes anything, so a wrong id fails with a message and changes nothing;
+- accepts `--dry-run`: it runs the same checks and reads, prints what it would do, and writes nothing, not even an audit row;
+- is safe to repeat: a second run says it is already done, exits 0 and adds no second effect or audit row;
+- writes one audit row and prints one line with ids only.
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `suspend` | `<tenant-id> --reason ...` | Suspends the tenant's subscription as the vendor does (a payment does not lift it). The tenant id is the control tenant id; a tenant without a subscription is refused. |
+| `resume` | `<tenant-id> --reason ...` | Lifts a suspension by the vendor route's own rule (an overdue invoice puts the subscription back to past due with a fresh grace period). |
+| `operation-retry` | `<operation-id> --reason ...` | Queues a failed read operation again, or asks for a stuck shared job to be reconciled by observation. |
+| `operation-cancel` | `<operation-id> --confirm <operation-id> --reason ...` | Asks for a stuck shared job to be closed as failed; the worker closes it only when the effect is observed absent. The id is repeated in `--confirm` on purpose. |
+
+None of these commands starts a tenant deletion or a restore.
+
 ## Evidence boundary
 
 `/healthz` and local DB/API/worker process supervision prove only that local management components run. This setup has an empty inventory and does not establish user authentication, grants/BFF wiring, customer service, separate customer DB/filestore, TLS/domain, backups, restore, isolation, business record/attachment path, RPO/RTO, or production deployment. A Compose or native runtime failure is not permission to weaken bind-address/TLS or inventory guards.

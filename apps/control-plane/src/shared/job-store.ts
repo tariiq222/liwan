@@ -34,11 +34,15 @@ export function bindQueuedRequest(input: unknown, target: TenantBinding & { enab
   const { enabled: _enabled, ...binding } = target
   return bindJob({ ...input, binding })
 }
+// The break-glass CLI's actor (`hostOperatorActor()`): matched by value so the worker pass accepts it from the stored request. No HTTP actor can carry issuer 'operator', HTTP actors carry the vendor issuer.
+const isHostOperatorActor = (actor: RegistryActor) => actor.issuer === 'operator' && actor.actorUid === 0
 export async function requireJobAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
-  if (!Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !actor.issuer) throw new Error('shared_job_forbidden')
-  if (isCommercialEnrollmentActor(actor)) await requireCommercialEnrollmentAuthority(client, actor, controlTenantId)
-  else {
-    if (!await actorHolds(client, actor, ['vendor.operations.run'], true)) throw new Error('shared_job_forbidden')
+  if (!isHostOperatorActor(actor)) {
+    if (!Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !actor.issuer) throw new Error('shared_job_forbidden')
+    if (isCommercialEnrollmentActor(actor)) await requireCommercialEnrollmentAuthority(client, actor, controlTenantId)
+    else {
+      if (!await actorHolds(client, actor, ['vendor.operations.run'], true)) throw new Error('shared_job_forbidden')
+    }
   }
   const tenant = await client.query("SELECT id FROM tenants WHERE id=$1 AND commercial_mode='saas' AND operations_enabled=true FOR SHARE", [controlTenantId])
   if (!tenant.rowCount) throw new Error('tenant_operations_unavailable')
