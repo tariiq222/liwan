@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import dataclasses
 import fnmatch
 import json
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable
@@ -22,7 +24,10 @@ LAYERS_FILE = Path(__file__).resolve().parent / 'arch_layers.json'
 BASELINE_FILE = Path(__file__).resolve().parent / 'arch_baseline.json'
 DOCUMENTED_SUDO_FILE = Path(__file__).resolve().parent / 'arch_documented_sudo.json'
 
-# Rank bands: 0-2 foundation (core, platform, api), 3 shared service, 4 app, 5 bridge, 6 customer overlay.
+# The addon folder of the repository; the vendor layer keeps its addons in the same folder name under its root.
+ADDONS_DIR = 'odoo-addons'
+# Rank bands: 0-2 foundation (core, platform, api), 3 shared service, 4 app, 5 bridge, 6 customer overlay; the vendor
+# layer's rank and root folder are the `vendor` block of arch_layers.json.
 APPROVAL_TRAILER = 'Architecture-approved-by'
 BRIDGE_RANK = 5
 APP_RANK = 4
@@ -61,7 +66,33 @@ CONFIG_PATH_STRING = re.compile(r"""['"`]((?:\.{1,2}|~~?|@@?)/[^'"`\n]*)['"`]"""
 VENDOR_ADMIN_ODOO_ROUTE = re.compile(
     r"""['"`]/(?:api/v1|web|odoo|jsonrpc|json/2|websocket|mail|longpolling)(?:[/?#'"`]|$)""", re.MULTILINE)
 VENDOR_ADMIN_FILES = ('.ts', '.vue', '.css', '.js', '.mjs', '.mts', '.cjs', '.tsx')
-VENDOR_ADMIN_SKIPPED_DIRS = {'node_modules', '.nuxt', '.output', 'dist', 'storybook-static'}
+GENERATED_DIRS = {'node_modules', '.nuxt', '.output', 'dist', 'storybook-static'}
+# R5 and the vendor layer: the JS/TS sources of apps/ and packages/ that may reach the control plane or the vendor layer.
+PRODUCT_SOURCE_FILES = ('.ts', '.vue', '.js', '.mjs', '.cjs', '.mts', '.tsx')
+PRODUCT_SOURCE_ROOTS = ('apps', 'packages')
+# R5: the control plane itself, and the vendor admin app, where VA1 already forbids the import as a hard rule.
+CONTROL_PLANE_SCAN_SKIPPED = ('apps/control-plane/', 'apps/vendor-admin/')
+# The images a customer runs; none of them may carry the vendor layer. A stage named `vendor*` builds vendor artifacts.
+CUSTOMER_DOCKERFILES = ('deploy/odoo/Dockerfile', 'apps/web/Dockerfile')
+VENDOR_STAGE_PREFIX = 'vendor'
+ARG_REFERENCE = re.compile(r'\$\{(\w+)\}|\$(\w+)')
+# A reference no ARG default resolves (`${TARGETARCH}`, `${X:-y}`): it may stand for anything inside its path segment.
+UNRESOLVED_ARG = re.compile(r'\$\{[^}]*\}|\$\w+')
+# A heredoc opener (`<<EOF`, `<<-'EOF'`, `2<<END-X`): a whole shell word of a shell-form RUN, COPY or ADD (the only
+# instructions BuildKit reads heredocs on); the lines up to its terminator are a body, not instructions. `<<-` lets the
+# terminator line start with tabs.
+HEREDOC = re.compile(r"""\d*<<(-?)(['"]?)([^<'"]+)\2""")
+# A shell word: unquoted characters and quoted runs, quotes kept; whitespace outside quotes splits words, and a quote
+# left open runs to the end of the line.
+SHELL_WORD = re.compile(r"""(?:[^\s'"]|'[^']*'?|"(?:\\.|[^"\\])*"?)+""")
+HEREDOC_INSTRUCTIONS = ('RUN', 'COPY', 'ADD')
+GLOB_CHARS = re.compile(r'[*?\[]')
+# Specifiers the vendor layer check reads beside the import forms.
+REQUIRE_RESOLVE = re.compile(r"""\brequire\.resolve\(\s*(['"`])([^'"`\n]+)\1""")
+IMPORT_META_URL = re.compile(r"""\bnew\s+URL\(\s*(['"`])([^'"`\n]+)\1\s*,\s*import\.meta\.url""")
+PACKAGE_DEPENDENCY_FIELDS = ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies')
+# A dependency value npm reads as a local folder without the `file:` prefix.
+BARE_LOCAL_PATH = ('.', '/', '~/')
 VENDOR_ADMIN_TEST_DIRS = {'test', 'tests', 'e2e'}
 FORBIDDEN_SEGMENTS = {'apps', 'odoo-addons', 'control-plane'}
 COMMERCIAL_IMPORT = re.compile(r"""(?:from|import)\s*\(?['"]@liwan/commercial-contracts""")
@@ -789,11 +820,17 @@ def layers_weakened(old: dict, new: dict, root: Path) -> list[str]:
     """Changes to arch_layers.json that hide violations; strengthening changes are not listed."""
     problems = [f'exempt list grew: {a}' for a in new.get('exempt', []) if a not in set(old.get('exempt', []))]
     new_ranks = new.get('ranks', {})
+    roots = [root / ADDONS_DIR] + [vendor_addons_root(root, block) for block in (old.get('vendor'), new.get('vendor')) if block]
     for addon, rank in old.get('ranks', {}).items():
         if addon in new_ranks and new_ranks[addon] != rank:
             problems.append(f'rank of {addon} changed {rank} -> {new_ranks[addon]}')
-        elif addon not in new_ranks and (root / 'odoo-addons' / addon).is_dir():
+        elif addon not in new_ranks and any((base / addon).is_dir() for base in roots):
             problems.append(f'{addon} removed from arch_layers.json')
+    # The vendor block decides where the control-plane exception applies and which rank sits on top.
+    if old.get('vendor') != new.get('vendor'):
+        problems.append(
+            f'vendor layer changed: {json.dumps(old.get("vendor"), sort_keys=True)} -> {json.dumps(new.get("vendor"), sort_keys=True)}',
+        )
     old_commercial, new_commercial = old.get('commercial', {}), new.get('commercial', {})
     old_allowed = old_commercial.get('allowed', [])
     problems += [
@@ -885,21 +922,479 @@ def new_app_r2_hits(root: Path, layers: dict, app: str) -> dict[str, int]:
     return hits
 
 
+def registered_vendor() -> dict:
+    """The `vendor` block of tools/arch_layers.json: the vendor layer's rank and root folder."""
+    return json.loads(_read(LAYERS_FILE))['vendor']
+
+
+def vendor_addons_root(root: Path, vendor: dict) -> Path:
+    """The folder of the vendor layer's Odoo addons, `<vendor root>odoo-addons/`."""
+    return root / vendor['root'] / ADDONS_DIR
+
+
+def addon_roots(root: Path, vendor: dict) -> list[Path]:
+    """The folders that hold Odoo addons: `odoo-addons/` and the vendor layer's addon folder."""
+    return [root / ADDONS_DIR, vendor_addons_root(root, vendor)]
+
+
+def addon_locations(root: Path, vendor: dict) -> tuple[dict[str, Path], list[str]]:
+    """Every addon folder of both addon roots, by name, and a hard problem for a name present in both."""
+    found: dict[str, Path] = {}
+    hard = []
+    for base in addon_roots(root, vendor):
+        for manifest in sorted(base.glob('*/__manifest__.py')):
+            name = manifest.parent.name
+            if name in found:
+                hard.append(f'addon {name} exists in both {_rel(found[name].parent, root)}/ and {_rel(base, root)}/')
+            else:
+                found[name] = manifest.parent
+    return found, hard
+
+
+def vendor_rank_problems(addons: dict[str, Path], ranks: dict[str, int], root: Path, vendor: dict) -> list[str]:
+    """The vendor rank is the top and belongs to the vendor root: no rank above it, and only its addons at or above it."""
+    vendor_base = vendor_addons_root(root, vendor)
+    hard = [
+        f'addon {name} has rank {rank}, above the vendor rank {vendor["rank"]}, which is the top'
+        for name, rank in sorted(ranks.items()) if rank > vendor['rank']
+    ]
+    for name, path in sorted(addons.items()):
+        if name not in ranks or ranks[name] > vendor['rank']:
+            continue
+        inside = path.parent == vendor_base
+        if inside and ranks[name] != vendor['rank']:
+            hard.append(f'vendor addon {name} must have the vendor rank {vendor["rank"]}, not {ranks[name]}')
+        elif not inside and ranks[name] == vendor['rank']:
+            hard.append(f'addon {name} has the vendor rank {vendor["rank"]} but lives outside {_rel(vendor_base, root)}/')
+    return hard
+
+
+def imported_addons(text: str) -> set[str]:
+    """The addons whose modules a Python file imports through `odoo.addons.<addon>`."""
+    found = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            modules = [f'{node.module}.{alias.name}' for alias in node.names]
+        else:
+            continue
+        found |= {module.split('.')[2] for module in modules if module.startswith('odoo.addons.') and module.count('.') >= 2}
+    return found
+
+
+def vendor_addon_import_problems(root: Path, vendor_addons: set[str]) -> list[str]:
+    """The vendor layer is the top: no Python file under odoo-addons/, tests included, imports a vendor addon."""
+    hard = []
+    for path in sorted((root / ADDONS_DIR).rglob('*.py')) if vendor_addons else []:
+        text = _read(path)
+        if '__pycache__' not in path.parts and any(name in text for name in vendor_addons):
+            hard += [f'{_rel(path, root)} imports the vendor addon {name}' for name in sorted(imported_addons(text) & vendor_addons)]
+    return hard
+
+
+def product_files(root: Path) -> list[Path]:
+    """The non-test sources (JS/TS and CSS) and the package.json files under apps/ and packages/, generated folders left out."""
+    found = []
+    for base in PRODUCT_SOURCE_ROOTS:
+        for path in sorted((root / base).rglob('*')):
+            rel = Path(_rel(path, root))
+            wanted = path.suffix in PRODUCT_SOURCE_FILES or path.suffix == '.css' or path.name == 'package.json'
+            if wanted and path.is_file() and not GENERATED_DIRS & set(rel.parts) and not is_test_path(rel):
+                found.append(path)
+    return found
+
+
+def vendor_package_names(root: Path, vendor: dict) -> set[str]:
+    """The names of the npm packages whose package.json sits under the vendor root."""
+    names = set()
+    for path in sorted((root / vendor['root']).rglob('package.json')):
+        if 'node_modules' not in path.parts:
+            name = json.loads(_read(path)).get('name')
+            if name:
+                names.add(name)
+    return names
+
+
+def specifier_path(specifier: str, file: Path, root: Path) -> str | None:
+    """The path a relative, absolute or alias specifier names (aliases of FILE's app or package); None for a bare one."""
+    owner = root.joinpath(*Path(_rel(file, root)).parts[:2])
+    if specifier.startswith(('~~/', '@@/')):
+        return os.path.normpath(owner / specifier[3:])
+    if specifier.startswith(('~/', '@/')):
+        return os.path.normpath(owner / 'app' / specifier[2:])
+    if specifier.startswith(('.', '/')):
+        return os.path.normpath(file.parent / specifier)
+    return None
+
+
+def inside_folder(target: str, folder: str) -> bool:
+    return target == folder or target.startswith(folder + os.sep)
+
+
+def names_vendor_layer(specifier: str, file: Path, root: Path, vendor_dir: str, packages: set[str]) -> bool:
+    """SPECIFIER names one of the vendor packages, or a path at or under the vendor root."""
+    if any(specifier == name or specifier.startswith(name + '/') for name in packages):
+        return True
+    target = specifier_path(specifier, file, root)
+    return target is not None and inside_folder(target, vendor_dir)
+
+
+def local_dependency_path(version: str) -> str | None:
+    """The folder a dependency value names on disk: a `file:` / `link:` path or a bare local path (`./x`, `/x`, `~/x`);
+    None for any other value (a range, an alias, a workspace or git reference)."""
+    if version.startswith(('file:', 'link:')):
+        return version.partition(':')[2]
+    return version if version.startswith(BARE_LOCAL_PATH) else None
+
+
+def dependency_reaches_vendor_layer(name: str, version: str, file: Path, vendor_dir: str, packages: set[str]) -> bool:
+    """A dependency entry names a vendor package, aliases one (`npm:<name>@<range>`) or points into the vendor root
+    (a local path resolves against the package.json's folder, `~/` against the home folder)."""
+    if name in packages:
+        return True
+    local = local_dependency_path(version)
+    if local is not None:
+        return inside_folder(os.path.normpath(file.parent / os.path.expanduser(local)), vendor_dir)
+    if version.startswith('npm:'):
+        aliased = version.removeprefix('npm:')
+        return aliased[:aliased.find('@', 1)] in packages if '@' in aliased[1:] else aliased in packages
+    return False
+
+
+def vendor_layer_candidates(text: str, file: Path) -> list[str]:
+    """What a source file reaches: its imports, `require.resolve` and `new URL(..., import.meta.url)` specifiers, and
+    every string of a nuxt.config (an `extends` entry is a string). A pattern guard: a path computed at run time
+    (`join('..', 'vendor')`) is out of its reach."""
+    found = specifiers(text, file) + [m[1] for m in REQUIRE_RESOLVE.findall(text)] + [m[1] for m in IMPORT_META_URL.findall(text)]
+    if file.name.startswith('nuxt.config.'):
+        found += string_literals(strip_comments(text))
+    return found
+
+
+def json_strings(value: object) -> list[str]:
+    """Every string inside a JSON value (the targets of a package.json `imports` map, conditions included)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for item in value.values() for s in json_strings(item)]
+    if isinstance(value, list):
+        return [s for item in value for s in json_strings(item)]
+    return []
+
+
+def package_manifest(text: str) -> tuple[dict, str]:
+    """The package.json object and, when its shape is not a package.json, why (bad JSON, not an object, a dependency
+    field that is not an object of version strings)."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        return {}, f'is not valid JSON ({error.msg})'
+    if not isinstance(data, dict):
+        return {}, 'is not a JSON object'
+    for field in PACKAGE_DEPENDENCY_FIELDS:
+        entries = data.get(field, {})
+        if not isinstance(entries, dict) or not all(isinstance(version, str) for version in entries.values()):
+            return {}, f'has a {field} field that is not an object of version strings'
+    return data, ''
+
+
+def package_reaches_vendor_layer(data: dict, file: Path, root: Path, vendor_dir: str, packages: set[str]) -> bool:
+    """A package.json depends on a vendor package or maps one of its `imports` into the vendor layer."""
+    if any(
+        dependency_reaches_vendor_layer(name, version, file, vendor_dir, packages)
+        for field in PACKAGE_DEPENDENCY_FIELDS for name, version in data.get(field, {}).items()
+    ):
+        return True
+    return any(names_vendor_layer(target, file, root, vendor_dir, packages) for target in json_strings(data.get('imports', {})))
+
+
+def vendor_layer_problems(text: str, file: Path, root: Path, vendor: dict, packages: set[str]) -> list[str]:
+    """The vendor layer is the top: FILE (a source or a package.json) reaches no path under it and none of its packages."""
+    rel = _rel(file, root)
+    vendor_dir = os.path.normpath(root / vendor['root'])
+    if file.name == 'package.json':
+        data, malformed = package_manifest(text)
+        if malformed:
+            return [f'{rel} {malformed}']
+        reaches = package_reaches_vendor_layer(data, file, root, vendor_dir, packages)
+    else:
+        reaches = any(names_vendor_layer(s, file, root, vendor_dir, packages) for s in vendor_layer_candidates(text, file))
+    return [f'{rel} imports or extends the vendor layer {vendor["root"]}: nothing outside it may'] if reaches else []
+
+
+@dataclasses.dataclass
+class Stage:
+    """One build stage of a Dockerfile and the absolute paths in it that hold vendor layer content."""
+
+    label: str
+    vendor: bool
+    workdir: str = '/'
+    tainted: set[str] = dataclasses.field(default_factory=set)
+
+
+def dockerfile_instruction(line: str) -> tuple[str, str]:
+    word, _, rest = line.partition(' ')
+    return word.upper(), rest.strip()
+
+
+def heredoc_terminators(word: str, arguments: str) -> list[tuple[bool, str]]:
+    """The heredocs an instruction opens, in order: (tabs allowed before the terminator, the terminator). Only a whole
+    shell word opens one, and a JSON exec form opens none."""
+    if word not in HEREDOC_INSTRUCTIONS or leading_flags(arguments)[1].startswith('['):
+        return []
+    matches = (HEREDOC.fullmatch(shell_word) for shell_word in SHELL_WORD.findall(arguments))
+    return [(match[1] == '-', match[3]) for match in matches if match]
+
+
+def ends_heredoc(raw: str, strip_tabs: bool, terminator: str) -> bool:
+    return (raw.lstrip('\t') if strip_tabs else raw) == terminator
+
+
+def dockerfile_instructions(text: str) -> list[tuple[str, str]]:
+    """The (instruction, arguments) of a Dockerfile: continuation lines joined (a continuation left open at the end of
+    the file still ends its instruction), comments dropped, heredoc bodies skipped; a ValueError names a heredoc that
+    is never closed."""
+    found: list[tuple[str, str]] = []
+    pending = ''
+    heredocs: list[tuple[bool, str]] = []
+    for raw in text.splitlines():
+        if heredocs:
+            if ends_heredoc(raw, *heredocs[0]):
+                heredocs.pop(0)
+            continue
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.endswith('\\'):
+            pending += line[:-1] + ' '
+            continue
+        found.append(dockerfile_instruction(pending + line))
+        pending = ''
+        heredocs = heredoc_terminators(*found[-1])
+    if pending:
+        found.append(dockerfile_instruction(pending))
+    if heredocs:
+        raise ValueError(f'a heredoc <<{heredocs[0][1]} is never closed')
+    return found
+
+
+def expand_args(text: str, args: dict[str, str]) -> str:
+    """TEXT with every `$NAME` / `${NAME}` of an ARG that has a default replaced, and any other reference turned into
+    the glob `*`, so a path that still depends on an unknown value is judged as covering whatever it could name."""
+    return UNRESOLVED_ARG.sub('*', ARG_REFERENCE.sub(lambda m: args.get(m[1] or m[2], m[0]), text))
+
+
+def leading_flags(arguments: str) -> tuple[dict[str, list[str]], str]:
+    """The `--flag=value` options in front of an instruction's arguments, and the rest."""
+    flags: dict[str, list[str]] = {}
+    rest = arguments
+    while rest.startswith('--'):
+        flag, _, rest = rest.partition(' ')
+        key, _, value = flag.partition('=')
+        flags.setdefault(key, []).append(value)
+        rest = rest.strip()
+    return flags, rest
+
+
+def copy_paths(rest: str) -> tuple[list[str], str]:
+    """The sources and the destination of a COPY/ADD, shell or JSON form; a ValueError says what is malformed."""
+    if rest.startswith('['):
+        try:
+            paths = json.loads(rest)
+        except json.JSONDecodeError as error:
+            raise ValueError(f'a COPY/ADD with a malformed JSON form ({error.msg})') from error
+        if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+            raise ValueError('a COPY/ADD with a malformed JSON form (not a list of strings)')
+    else:
+        paths = rest.split()
+    if len(paths) < 2:
+        raise ValueError('a COPY/ADD with no destination')
+    return paths[:-1], paths[-1]
+
+
+def path_segments(path: str) -> list[str]:
+    return [part for part in posixpath.normpath('/' + path).split('/') if part]
+
+
+def overlaps(pattern: str, path: str) -> bool:
+    """PATTERN equals PATH, lies under it or is one of its parents; either side may be a glob (a location in a stage
+    holds one when it was built from an unresolved WORKDIR)."""
+    return all(
+        fnmatch.fnmatchcase(part, glob) or fnmatch.fnmatchcase(glob, part)
+        for glob, part in zip(path_segments(pattern), path_segments(path)))
+
+
+def excludes(patterns: list[str], path: str) -> bool:
+    """One of the `--exclude` PATTERNS names PATH or a parent of it (a trailing `**` covers a whole folder)."""
+    for pattern in patterns:
+        segments = path_segments(pattern)
+        while segments and segments[-1] == '**':
+            segments.pop()
+        if len(segments) <= len(path_segments(path)) and overlaps('/'.join(segments), path):
+            return True
+    return False
+
+
+def reaches_into(pattern: str, path: str) -> bool:
+    """PATTERN names PATH itself or something under it, not only a parent folder of it."""
+    return len(path_segments(pattern)) >= len(path_segments(path)) and overlaps(pattern, path)
+
+
+def moved_location(source: str, location: str, destination: str) -> str:
+    """Where LOCATION, inside the tree SOURCE names, lands once SOURCE is copied to DESTINATION."""
+    inner = path_segments(location)[len(path_segments(source)):]
+    if GLOB_CHARS.search(source) or not inner:
+        return destination
+    return posixpath.join(destination, *inner)
+
+
+def env_values(arguments: str) -> dict[str, str]:
+    """The variables an ENV sets: `ENV A=1 B="2 3"` or the legacy `ENV A 1 2`."""
+    words = shlex.split(arguments)
+    if words and '=' not in words[0]:
+        return {words[0]: ' '.join(words[1:])}
+    return dict(word.partition('=')[::2] for word in words)
+
+
+class ImageScan:
+    """Follows where the vendor layer's content goes through the stages of one customer Dockerfile."""
+
+    def __init__(self, rel: str, vendor: dict):
+        self.rel = rel
+        self.vendor_root = vendor['root'].rstrip('/')
+        self.stages: list[Stage] = []
+        self.args: dict[str, str] = {}
+        self.problems: list[str] = []
+
+    def stage(self, reference: str) -> Stage | None:
+        """A stage by name or by index (`--from=0`); None for an outside image."""
+        for index, stage in enumerate(self.stages):
+            if reference.lower() in (stage.label.lower(), str(index)):
+                return stage
+        return None
+
+    def fail(self, message: str) -> None:
+        self.problems.append(f'{self.rel}: stage {self.stages[-1].label} {message}')
+
+    def start(self, arguments: str) -> None:
+        _flags, rest = leading_flags(arguments)
+        words = rest.split()
+        if not words:
+            self.problems.append(f'{self.rel}: a FROM names no image')
+            words = ['']
+        name = words[2] if len(words) > 2 and words[1].lower() == 'as' else f'#{len(self.stages)}'
+        base = self.stage(words[0])
+        self.stages.append(Stage(name, name.lower().startswith(VENDOR_STAGE_PREFIX)))
+        current = self.stages[-1]
+        if base is not None:
+            current.workdir, current.tainted = base.workdir, set(base.tainted)
+            if base.vendor and not current.vendor:
+                self.fail(f'is built FROM the vendor stage {base.label}')
+
+    def copy(self, arguments: str) -> None:
+        flags, rest = leading_flags(arguments)
+        try:
+            sources, target = copy_paths(rest)
+        except ValueError as error:
+            self.problems.append(f'{self.rel}: {error}')
+            return
+        current = self.stages[-1]
+        destination = posixpath.normpath(posixpath.join(current.workdir, target))
+        origin = flags.get('--from', [None])[-1]
+        if origin is None:
+            for source in sources:
+                if reaches_into(source, self.vendor_root):
+                    self.fail(f'copies {source} from the vendor layer')
+                elif overlaps(source, self.vendor_root) and not excludes(flags.get('--exclude', []), self.vendor_root):
+                    current.tainted.add(moved_location(source, self.vendor_root, destination))
+            return
+        donor = self.stage(origin)
+        if donor is not None and donor.vendor:
+            self.fail(f'copies from the vendor stage {donor.label}')
+        elif donor is not None:
+            current.tainted |= {
+                moved_location(source, location, destination)
+                for source in sources for location in donor.tainted if overlaps(source, location)
+            }
+
+    def run(self, arguments: str) -> None:
+        flags, _rest = leading_flags(arguments)
+        for mount in flags.get('--mount', []):
+            options = dict(option.partition('=')[::2] for option in mount.split(','))
+            source = options.get('source') or options.get('src') or '/'
+            if 'from' not in options:
+                if ('source' in options or 'src' in options) and reaches_into(source, self.vendor_root):
+                    self.fail(f'mounts {source} from the vendor layer')
+                continue
+            donor = self.stage(options['from'])
+            if donor is not None and (donor.vendor or any(overlaps(source, location) for location in donor.tainted)):
+                self.fail(f'mounts {source} from the stage {donor.label}, which holds the vendor layer')
+
+    def read(self, word: str, arguments: str) -> None:
+        arguments = expand_args(arguments, self.args)
+        if word == 'ARG':
+            name, has_default, default = arguments.partition('=')
+            if has_default:
+                self.args[name.strip()] = default.strip().strip('"\'')
+        elif word == 'ENV':
+            try:
+                self.args.update(env_values(arguments))
+            except ValueError as error:
+                self.problems.append(f'{self.rel}: an ENV whose value does not parse ({error})')
+        elif word == 'FROM':
+            self.start(arguments)
+        elif self.stages and not self.stages[-1].vendor:
+            if word == 'WORKDIR':
+                self.stages[-1].workdir = posixpath.normpath(posixpath.join(self.stages[-1].workdir, arguments))
+            elif word in ('COPY', 'ADD'):
+                self.copy(arguments)
+            elif word == 'RUN':
+                self.run(arguments)
+
+    def finish(self) -> list[str]:
+        """The final stage is the customer image: never a vendor stage (vendor images are built with `--target`), never
+        holding vendor content."""
+        if not self.stages:
+            return [*self.problems, f'{self.rel}: has no FROM, so no stage to judge']
+        final = self.stages[-1]
+        if final.vendor:
+            self.problems.append(f'{self.rel}: the final stage {final.label} is a vendor stage; a customer image is never one')
+        elif final.tainted:
+            self.problems.append(f'{self.rel}: the final stage {final.label} carries the vendor layer at {", ".join(sorted(final.tainted))}')
+        return self.problems
+
+
+def customer_image_problems(text: str, rel: str, vendor: dict) -> list[str]:
+    """A customer image lacks the vendor layer: no stage but a `vendor*` one takes it in, and the final stage holds none."""
+    try:
+        instructions = dockerfile_instructions(text)
+    except ValueError as error:
+        return [f'{rel}: {error}']
+    scan = ImageScan(rel, vendor)
+    for word, arguments in instructions:
+        scan.read(word, arguments)
+    return scan.finish()
+
+
 def collect(root: Path, layers: dict) -> tuple[Violations, list[str]]:
     ranks, exempt, web_apps = layers['ranks'], layers['exempt'], layers['web_apps']
-    commercial = layers['commercial']
+    commercial, vendor = layers['commercial'], layers['vendor']
     token = app_token(ranks)
-    addons_root = root / 'odoo-addons'
-    addons = sorted(p.parent.name for p in addons_root.glob('*/__manifest__.py'))
-    hard = [f'unregistered addon {a}: add it to tools/arch_layers.json' for a in unregistered_addons(addons, ranks, exempt)]
+    locations, hard = addon_locations(root, vendor)
+    addons = sorted(locations)
+    hard += [f'unregistered addon {a}: add it to tools/arch_layers.json' for a in unregistered_addons(addons, ranks, exempt)]
     hard += [f'arch_layers.json lists missing addon {a}' for a in sorted(ranks) if a not in addons]
-    closure = depends_closure({a: manifest_depends(_read(addons_root / a / '__manifest__.py')) for a in addons})
+    hard += vendor_rank_problems(locations, ranks, root, vendor)
+    vendor_base = vendor_addons_root(root, vendor)
+    hard += vendor_addon_import_problems(root, {name for name, path in locations.items() if path.parent == vendor_base})
+    closure = depends_closure({a: manifest_depends(_read(locations[a] / '__manifest__.py')) for a in addons})
     v: Violations = {rule: {} for rule in ('R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10')}
 
     for addon in addons:
         if addon not in ranks:
             continue
-        addon_dir = addons_root / addon
+        addon_dir = locations[addon]
         manifest = ast.literal_eval(_read(addon_dir / '__manifest__.py'))
         depends = list(manifest.get('depends', []))
         if addon == 'liwan_core':
@@ -946,10 +1441,21 @@ def collect(root: Path, layers: dict) -> tuple[Violations, list[str]]:
             if not path.is_file() or path.suffix not in ('.ts', '.vue') or is_test_path(Path(rel)):
                 continue
             text = _read(path)
-            _put(v['R5'], f'control-plane import {rel}', count(CONTROL_PLANE_IMPORT, text))
             if not commercial_path_allowed(rel, commercial['allowed']):
                 _put(v['R5'], f'commercial import {rel}', commercial_imports(text, rel))
             _put(v['R6'], rel, count(CUSTOMER_KIND, text))
+    # R5: only the vendor layer may use the control-plane client, so no product source outside it imports the control plane.
+    # The vendor layer is the top: nothing outside it imports or extends it (a hard rule, never baselined).
+    packages = vendor_package_names(root, vendor)
+    for path in product_files(root):
+        rel, text = _rel(path, root), _read(path)
+        if path.suffix in PRODUCT_SOURCE_FILES and not rel.startswith(CONTROL_PLANE_SCAN_SKIPPED):
+            _put(v['R5'], f'control-plane import {rel}', count(CONTROL_PLANE_IMPORT, text))
+        hard += vendor_layer_problems(text, path, root, vendor, packages)
+    # Customer images never carry the vendor layer (a hard rule, never baselined).
+    for rel in CUSTOMER_DOCKERFILES:
+        if (root / rel).is_file():
+            hard += customer_image_problems(_read(root / rel), rel, vendor)
     for directory, middleware in commercial['pages'].items():
         folder = web / 'app' / 'pages' / directory
         for path in sorted(folder.rglob('*.vue')) if folder.is_dir() else []:
@@ -1002,7 +1508,7 @@ def collect(root: Path, layers: dict) -> tuple[Violations, list[str]]:
     ):
         for path in sorted(app_dir.rglob('*')) if app_dir.is_dir() else []:
             rel = _rel(path, root)
-            if VENDOR_ADMIN_SKIPPED_DIRS & set(path.parts) or not path.is_file() or path.suffix not in VENDOR_ADMIN_FILES:
+            if GENERATED_DIRS & set(path.parts) or not path.is_file() or path.suffix not in VENDOR_ADMIN_FILES:
                 continue
             if is_admin and is_vendor_admin_test(Path(rel)):
                 continue
