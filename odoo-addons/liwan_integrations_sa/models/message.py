@@ -124,7 +124,11 @@ class LiwanIntegrationMessage(models.Model):
 
     @api.model
     def _liwan_callback_url(self, connection):
-        """The status callback URL of a message on ``connection``, or False without a public HTTPS base."""
+        """The status callback URL of a message on ``connection``; False without a public HTTPS base, and for a
+        provider that reports no delivery status (the row then stays ``sent`` and promises no receipt).
+        """
+        if 'messaging.status' not in connection._liwan_definition()['capabilities']:
+            return False
         base = (connection.get_base_url() or '').strip().rstrip('/')
         if not public_https(base):
             return False
