@@ -476,10 +476,15 @@ class Releaser:
             raise ReleaseError('current_dangling', EXIT_REFUSED,
                                f'{current} points at {os.readlink(current)}, which does not exist; relink it to a release folder')
 
+    def set_platform(self) -> None:
+        """The platform this host runs, refused before any fetch or run record when the pool's image set does not allow it."""
+        self.platform = f'linux/{host_architecture(self.machine)}'
+        pools.require_platform(self.plan.image_set(self.pool.id), self.platform, self.pool.id)
+
     def run(self) -> int:
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
         credential = Credential.from_environment(self.environ)
-        self.platform = f'linux/{host_architecture(self.machine)}'
+        self.set_platform()
         self.require_worker_fence()
         # Before the served and unfinished records are read: a host that predates pools would otherwise look like a
         # first deploy, whose run skips the backup, the stop and the snapshots.
@@ -812,9 +817,11 @@ class Releaser:
         images = self.images(target, run['document'], run['imageSet'])
         for image in self.external_images(target):  # not recorded below: no old release's prune may remove one
             self.pull(image)
+            self.require_image_platform(image)
         pulled = []
         for reference, image in images:
             self.pull(image)
+            self.require_image_platform(image)
             self.run_command(['docker', 'tag', image, f'{reference}:{run["commit"]}'])
             pulled += [image, f'{reference}:{run["commit"]}']
         write_json(self.file(f'releases/{run["commit"]}.json'), {'images': pulled})
@@ -878,6 +885,17 @@ class Releaser:
                     time.sleep(PULL_RETRY_PAUSE_SECONDS)
         raise ReleaseError('image_pull_failed')
 
+    def require_image_platform(self, image: str) -> None:
+        """A pull by digest succeeds for an image of another architecture, so the pulled image itself must be this host's."""
+        try:
+            _, output = self.run_command(['docker', 'image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image],
+                                         env=self.child_env)
+        except CommandFailed:
+            raise ReleaseError('image_platform_mismatch', EXIT_REFUSED, f'{image} cannot be inspected for its platform') from None
+        if output.strip() != self.platform:
+            raise ReleaseError('image_platform_mismatch', EXIT_REFUSED,
+                               f'{image} is {output.strip() or "of no platform"} and this host runs {self.platform}')
+
     def external_images(self, checkout: Path) -> list[str]:
         """Every third-party image the stacks run as ``reference@digest``, from the pins of the candidate's checkout."""
         _, output = self.run_command(['python3', '-B', str(checkout / 'deploy/image_pins.py'), '--print-external'])
@@ -930,8 +948,12 @@ class Releaser:
             if vendor_builds != set(pools.VENDOR_IMAGES):  # a vendor build with no twin to replace, or a twin without its build
                 raise ReleaseError('document_images_mismatch', EXIT_REFUSED)
             by_name.update({name: vendor for vendor, name in pools.VENDOR_IMAGES.items()})
-        return sorted((name, f'{published[reference]}@{document["platforms"][reference][self.platform]}')
-                      for name, reference in by_name.items())
+        digests = {reference: document['platforms'].get(reference, {}).get(self.platform) for reference in by_name.values()}
+        missing = sorted(reference for reference, digest in digests.items() if digest is None)
+        if missing:  # never another architecture's digest, never an image the document does not record for this host
+            raise ReleaseError('document_invalid', EXIT_REFUSED,
+                               f'the release document has no {self.platform} image of {", ".join(missing)}')
+        return sorted((name, f'{published[reference]}@{digests[reference]}') for name, reference in by_name.items())
 
     def check_disk(self, run: dict, checkout: Path) -> None:
         """Refuse before anything stops when the free space cannot hold a snapshot of every database and filestore."""
@@ -2474,7 +2496,7 @@ class Releaser:
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag, rebuild=True)
         approvals = rebuild_recovery.load_plan(restore_plan, self.environment, tag) if restore_plan is not None else None
         credential = Credential.from_environment(self.environ)
-        self.platform = f'linux/{host_architecture(self.machine)}'
+        self.set_platform()
         self.require_worker_fence()
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()

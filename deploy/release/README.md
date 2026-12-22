@@ -40,13 +40,14 @@ GitHub is the only system for source, CI, image build and release. The GitHub Ac
 to the private GHCR registry under `ghcr.io/tariiq222` and publishes the release document image
 `ghcr.io/tariiq222/liwan-release:<commit>`.
 
-A push to `main` builds and publishes nothing. A `release/**` tag builds the images for `linux/amd64` only (every LiwanOS
-server is x86_64) in one native job and publishes the document `liwan-release:<commit>` only when that build passes; a
-failed build leaves no document and no staging call. A valid document that exists is final. Every document published so far
-covers `linux/arm64` alone; none covers `linux/amd64`, so an amd64 host refuses them, and such a commit is never rebuilt (the document is
-keyed by commit and final): it needs a new commit. A host requires only its own platform: an arm64 host refuses an
-amd64-only release and an amd64 host refuses an arm64-only one. Use one release tag per commit: the image tags are `<commit>`, so a
-second tag on the same commit could overwrite them. The carrier image is always pulled and created with
+A push to `main` builds and publishes nothing. A `release/**` tag builds the images for `linux/amd64` and `linux/arm64`, each in
+its own native job in parallel (see [arm64 vendor host](#arm64-vendor-host-owner-decision-2026-12-22)), and publishes the
+document `liwan-release:<commit>` only when both jobs pass; a failed leg leaves no document and no staging call. The document
+is uniform: every published reference records both platforms. A valid document that exists is final. Every document
+published before arm64 was added records `linux/amd64` alone; such a commit is never rebuilt (the document is keyed by commit
+and final), so it needs a new commit to gain arm64. A host requires only its own platform: an arm64 host refuses an
+amd64-only release (`document_invalid`). Use one release tag per commit: the image tags are `<commit>` (amd64) and
+`<commit>-arm64`, so a second tag on the same commit could overwrite them. The carrier image is always pulled and created with
 `--platform linux/amd64` (a scratch image that is never run), so reading the document does not depend on the host's
 architecture. The carriers published before the build moved to amd64 are arm64-only and cannot be read this way. The command never reuses a local copy: it pulls the document fresh for the
 candidate commit on every run and removes the image afterwards.
@@ -61,7 +62,8 @@ candidate commit on every run and removes the image afterwards.
 | `LIWAN_RELEASE_TAG_POLICY=highest` (staging) | the commit of the highest `release/19.0.X.Y.Z` tag (compared by version, not by text) |
 | `LIWAN_RELEASE_TAG_POLICY=explicit` (production) | the commit of the one tag given with `--tag release/19.0.X.Y.Z`; it never picks the highest tag itself |
 
-Every environment shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Both run on x86_64 (owner decision 2026-12-17).
+Every environment shares every rule below; its name and its tag policy come from its config file and shared env file, not from code. Staging and every customer pool run on x86_64 (owner decision 2026-12-17); the Liwan host may run on arm64 (owner decision
+2026-12-22).
 
 The production job command is `release.py run --environment production --tag <tag>`. Without `--tag` an `explicit` environment refuses
 with `RESULT: refused tag_required`; a tag that does not match `release/19.0.X.Y.Z` is refused as
@@ -128,8 +130,9 @@ reference (`ghcr.io/tariiq222/liwan-<name>@sha256:...`; any other host or namesp
 validation. The digest the proof signs is `sha256` of the file's own bytes, exactly as published (`sha256sum` of that
 file), so the CRLF or LF endings it was stored with are part of it; the file is decoded only to be parsed.
 Each image is pulled by the digest of the host's architecture from the `platforms` map. A document
-without that architecture is refused: an amd64 server given an arm64-only document refuses with
-`RESULT: refused document_invalid` (`has no linux/amd64 image`). Staging and production also refuse a tag whose commit is not part of GitHub `main` and refuse
+without that architecture is refused: a server given a document that has no image for its architecture refuses with
+`RESULT: refused document_invalid` (`has no linux/<architecture> image`), and a pulled image whose own architecture is not the
+host's is refused as `image_platform_mismatch`. Staging and production also refuse a tag whose commit is not part of GitHub `main` and refuse
 a candidate that does not contain the served commit or whose release version is not above the served one.
 
 ## Credential
@@ -884,7 +887,9 @@ image, and the publish workflow builds no vendor image. Every pool pulls what it
    vendor layer exists: two entries in `deploy/production-images.json` (`odoo-vendor` and `web-vendor`) and two builds
    (`liwan-odoo-vendor` and `liwan-web-vendor`, each the twin of its customer build with `"target": "vendor"`). Create the private GHCR
    packages `liwan-odoo-vendor` and `liwan-web-vendor` by hand first: `deploy/ci/publish.sh packages` fails until they exist.
-   The release that carries V4b is applied by the already-upgraded command.
+   The release that carries V4b is applied by the already-upgraded command. The vendor builds join the same uniform document:
+   the publish job builds them on both legs, so their arm64 digests exist for an Arm Liwan host (see
+   [arm64 vendor host](#arm64-vendor-host-owner-decision-2026-12-22)).
 
 Ordering across hosts is an owner decision to confirm. A customer-set pool waits for the Liwan host's proof, and staging is a
 customer-set pool, so staging waits for the Liwan host and the chain is Liwan host, then staging, then every customer pool.
@@ -892,6 +897,37 @@ The Liwan host therefore must not require a staging proof itself: it is on the `
 no staging key pair, or the two gates would wait for each other. That also means it cannot hold
 `LIWAN_RELEASE_TAG_POLICY=explicit`, which needs a staging pair to name its tag: it must be `highest`. This is an owner decision
 to confirm.
+
+## arm64 vendor host (owner decision 2026-12-22)
+
+The Liwan host may run `linux/arm64` (an Oracle Arm host). Every customer pool stays `linux/amd64`.
+
+- A pool on a host platform its image set does not allow is refused before anything is fetched, as `pool_platform_refused`:
+  the `customer` set allows `linux/amd64` only, the `vendor` set (the Liwan host) allows `linux/amd64` and `linux/arm64`.
+  A customer pool on an Arm machine never falls back to another architecture.
+- A pull by digest succeeds for an image of any architecture, so after each pull the command inspects the image and refuses one
+  whose architecture differs from the host's as `image_platform_mismatch`.
+- The release document is uniform: every published reference records both `linux/amd64` and `linux/arm64`. A host on the old
+  command still reads it (it takes the amd64 digest, and `images` names the amd64 digest), and an Arm host can bootstrap from
+  the same document. `deploy/ci/publish.sh release` writes the document only after it computed the expected map itself (every
+  published image on both platforms) and found every `<commit>` and `<commit>-arm64` tag in the registry, each digest's
+  os/architecture equal to the platform it is recorded under, and the two digests of one image different. A document that
+  already exists and is valid for the commit is final and is not rewritten, so a commit published before this change keeps
+  its amd64-only document.
+- CI cost: the arm64 leg runs only on release tags, as a second job in parallel with the amd64 one, natively on the
+  GitHub-hosted `ubuntu-24.04-arm` runner (the repository is public, so hosted arm runners are free). Past runs of the arm64
+  leg took 21 to 28 minutes. QEMU emulation was rejected: it is 4 to 10 times slower and would build the arm64 binaries
+  under emulation.
+
+What "Liwan first" proves on the Liwan host, whatever its architecture: the commit, the exact document bytes (the proof signs
+their `sha256`), the module upgrade and the data migration on real Liwan data, and the arm64 builds, because the host runs
+them. It does not prove the amd64 binaries that customers pull. Those are first run by the publish job's checks (`image.sh`
+smoke tests and scan on the amd64 runner) and by staging, which is an amd64 customer-set pool. On an Arm Liwan host the proof
+chain therefore tests the code and the data path, not the amd64 images themselves.
+
+What the owner does on the Arm host later: install Docker and set the pool to the vendor image set
+(`LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`). Nothing else: the images arrive by digest from the document, and the
+host takes the `linux/arm64` one.
 
 ## Config
 
