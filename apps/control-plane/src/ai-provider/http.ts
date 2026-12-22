@@ -24,7 +24,7 @@ type Result = { status: number; data: unknown }
 /** Tests inject a fetcher (no network) or a resolver (the real guarded fetcher, names resolved by the test). */
 export type AiProviderDeps = { fetch?: Fetcher; resolve?: Resolver }
 
-const ROOT = '/v1/platform/ai-provider'
+export const AI_PROVIDER_ROOT = '/v1/platform/ai-provider'
 const SUBJECT = 'platform-ai-provider'
 const LAST_CHARS = 4
 
@@ -106,7 +106,7 @@ async function auditProbe(pool: Pool, actor: number, action: string, reason: str
  */
 export async function aiProviderHttp(pool: Pool, config: Config, input: Input, deps: AiProviderDeps = {}): Promise<Result | null> {
   const { method, pathname, auth, fail } = input
-  const route = pathname === ROOT ? '' : pathname.startsWith(`${ROOT}/`) ? pathname.slice(ROOT.length + 1) : null
+  const route = pathname === AI_PROVIDER_ROOT ? '' : pathname.startsWith(`${AI_PROVIDER_ROOT}/`) ? pathname.slice(AI_PROVIDER_ROOT.length + 1) : null
   if (route === null) return null
   const known: Record<string, string> = { '': 'GET,PATCH', presets: 'GET', models: 'POST', test: 'POST', redeliver: 'POST' }
   if (!(route in known) || !known[route]!.split(',').includes(method)) throw fail(404, 'not_found')

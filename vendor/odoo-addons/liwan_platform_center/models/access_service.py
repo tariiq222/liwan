@@ -1,0 +1,49 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import api, models
+
+# The one mapping between the platform API's capability names (PLATFORM_CAPABILITIES in
+# packages/commercial-contracts/src/platform/index.ts, in that order) and the keys of this database's catalog.
+# The keys are literals so tools/route_gate_policy.py reads them from the route's `requires_capability`.
+CAPABILITY_NAMESPACE = 'platform_center'
+PLATFORM_CAPABILITY_KEYS = (
+    'platform_center.workspaces.read',
+    'platform_center.workspaces.suspend',
+    'platform_center.workspaces.deletion.withdraw',
+    'platform_center.operations.manage',
+    'platform_center.releases.read',
+    'platform_center.backups.read',
+    'platform_center.health.read',
+    'platform_center.ai_provider.manage',
+    'platform_center.audit.read',
+)
+CAPABILITY_KEYS = {key.removeprefix(f'{CAPABILITY_NAMESPACE}.'): key for key in PLATFORM_CAPABILITY_KEYS}
+# Acting on a workspace needs seeing it. The rest stand alone: the control plane checks each name itself.
+PERMISSION_DEPENDENCIES = {
+    CAPABILITY_KEYS['workspaces.suspend']: {CAPABILITY_KEYS['workspaces.read']},
+    CAPABILITY_KEYS['workspaces.deletion.withdraw']: {CAPABILITY_KEYS['workspaces.read']},
+}
+ADMIN_ROLE = 'liwan_platform_center.role_platform_center_admin'
+
+
+class LiwanPlatformCenterAccessService(models.AbstractModel):
+    _inherit = 'liwan.access.service'
+
+    @api.model
+    def _liwan_capability_definitions(self):
+        return super()._liwan_capability_definitions() + tuple(
+            {'key': key, 'owner': 'liwan_platform_center'} for key in CAPABILITY_KEYS.values()
+        )
+
+    @api.model
+    def _liwan_permission_dependencies(self):
+        dependencies = super()._liwan_permission_dependencies()
+        for key, required in PERMISSION_DEPENDENCIES.items():
+            dependencies[key] = dependencies.get(key, set()) | required
+        return dependencies
+
+    @api.model
+    def _liwan_builtin_role_grants(self):
+        # Only this role holds the nine. No other role, legacy group or administrator role is extended with them.
+        grants = super()._liwan_builtin_role_grants()
+        grants[ADMIN_ROLE] = grants.get(ADMIN_ROLE, set()) | set(CAPABILITY_KEYS.values())
+        return grants

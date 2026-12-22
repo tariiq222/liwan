@@ -9,7 +9,7 @@ import { storyContext } from '../support/context'
 
 const currency = { id: 2, name: 'SAR', symbol: 'ر.س' }
 const pick = (id: number, name: string, unit: number) => ({
-  id, name, type: 'service', unit_price: unit, amount_untaxed: unit, amount_tax: unit * 0.15, amount_total: unit * 1.15, currency,
+  id, name, code: null, type: 'service', unit_price: unit, amount_untaxed: unit, amount_tax: unit * 0.15, amount_total: unit * 1.15, currency,
 })
 const picks = ProductPickListSchema.parse({ items: [pick(1, 'باقة أساسية', 120), pick(2, 'باقة متقدمة', 280)], total: 2 })
 const serve = { msw: { handlers: { api: [

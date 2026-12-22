@@ -43,6 +43,7 @@ export const DOUBLE_STEP_ERROR_CODES = [
   'channel_unavailable',
   'invalid_channel',
   'tenant_suspended',
+  'demo_expired',
   'login_refused',
   'invalid_credentials',
   'mail_unavailable',

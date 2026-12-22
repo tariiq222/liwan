@@ -17,9 +17,9 @@ class TestSalesAdminRole(LiwanApiCase):
         super().setUpClass()
         cls.service = cls.env['liwan.access.service']
         cls.entitlements = cls.env['liwan.entitlement.service'].sudo()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
-        cls.profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
-        cls.company = cls.profile.root_company_id
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
+        cls.company = cls.tenant_profile.root_company_id
         cls.founder = new_test_user(
             cls.env, login='sales_founder', groups='liwan_core.group_employee', company_id=cls.company.id,
         )
@@ -29,11 +29,11 @@ class TestSalesAdminRole(LiwanApiCase):
         })
 
     def _operator(self):
-        return self.profile.with_context(**{OPERATOR_CONTEXT: True})
+        return self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True})
 
     def _set_sales(self, enabled):
         closed = self.entitlements._liwan_close_unlisted_features(
-            {key: value for key, value in self.profile.features.items() if key in KEPT_LIMITS},
+            {key: value for key, value in self.tenant_profile.features.items() if key in KEPT_LIMITS},
         )
         self._operator().write({'features': {**closed, 'sales.enabled': enabled}})
 

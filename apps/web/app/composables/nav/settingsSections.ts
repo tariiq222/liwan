@@ -41,6 +41,7 @@ const INTEGRATIONS: SettingsPage = {
   id: 'integrations', labelKey: 'integrations.title', icon: 'i-lucide-plug-zap', to: '/settings/integrations', within: '/settings/integrations',
   parts: [
     { id: 'connections', labelKey: 'integrations.connections.title', icon: 'i-lucide-plug-zap', capability: 'integrations.read' },
+    { id: 'keys', labelKey: 'integrations.keys.title', icon: 'i-lucide-key-round', capability: 'integrations.read' },
     { id: 'providers', labelKey: 'integrations.providers.title', icon: 'i-lucide-plus', capability: 'integrations.manage' },
     { id: 'communications', labelKey: 'integrations.communications.title', icon: 'i-lucide-message-square-text', capability: 'integrations.read', within: '/settings/integrations/communications' },
   ],

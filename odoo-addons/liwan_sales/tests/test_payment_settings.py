@@ -10,7 +10,7 @@ PAYMENT_KEYS = {'payment_to_confirm', 'prepayment_percent'}
 @tagged('post_install', '-at_install', 'liwan')
 class TestPaymentSettings(SalesPaymentsCase):
 
-    def patch(self, user, **payload):
+    def patch_settings(self, user, **payload):
         return self.api_as(user, 'PATCH', SETTINGS, payload)
 
     def revision(self):
@@ -29,7 +29,7 @@ class TestPaymentSettings(SalesPaymentsCase):
                 self.set_mode(mode)
                 for payload in ({'payment_to_confirm': 'full'}, {'payment_to_confirm': 'percent', 'prepayment_percent': 30}, {'prepayment_percent': 100}, {'payment_to_confirm': 'off'}):
                     revision = self.revision()
-                    response = self.patch(self.manager, revision=revision, **payload)
+                    response = self.patch_settings(self.manager, revision=revision, **payload)
                     self.assertEqual(response.status_code, 200, response.text)
                     body = response.json()
                     self.assertEqual(body['revision'], revision + 1)
@@ -44,22 +44,22 @@ class TestPaymentSettings(SalesPaymentsCase):
             ('prepayment_percent', '30'), ('prepayment_percent', True), ('prepayment_percent', None),
         ):
             with self.subTest(key=key, value=value):
-                response = self.patch(self.manager, revision=revision, **{key: value})
+                response = self.patch_settings(self.manager, revision=revision, **{key: value})
                 self.assertEqual((response.status_code, response.json()['code'], response.json()['field']), (422, 'invalid', key), response.text)
         self.assertEqual(self.revision(), revision)
 
     def test_only_the_settings_manager_writes_and_a_stale_read_is_a_conflict(self):
         revision = self.revision()
-        self.assertEqual(self.patch(self.agent, revision=revision, payment_to_confirm='full').status_code, 403)
-        first = self.patch(self.manager, revision=revision, payment_to_confirm='full')
+        self.assertEqual(self.patch_settings(self.agent, revision=revision, payment_to_confirm='full').status_code, 403)
+        first = self.patch_settings(self.manager, revision=revision, payment_to_confirm='full')
         self.assertEqual(first.status_code, 200, first.text)
-        stale = self.patch(self.manager, revision=revision, payment_to_confirm='off')
+        stale = self.patch_settings(self.manager, revision=revision, payment_to_confirm='off')
         self.assertEqual((stale.status_code, stale.json()['code']), (409, 'conflict'), stale.text)
 
     def test_a_tenant_without_online_payments_sees_no_payment_setting_and_cannot_set_one(self):
         self.payments(False)
         self.assertFalse(PAYMENT_KEYS & set(self.api_as(self.manager, 'GET', SETTINGS).json()))
-        response = self.patch(self.manager, revision=self.revision(), payment_to_confirm='full')
+        response = self.patch_settings(self.manager, revision=self.revision(), payment_to_confirm='full')
         self.assertEqual((response.status_code, response.json()['code']), (403, 'feature_not_included'), response.text)
         self.assertEqual(self.env['liwan.sales.settings']._liwan_current().payment_to_confirm, 'off')
         self.payments(True)

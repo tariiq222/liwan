@@ -1,0 +1,305 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+import hashlib
+import re
+import secrets
+
+from odoo import Command, api, fields, models
+from odoo.exceptions import UserError, ValidationError
+
+from .constants import (
+    INTEGRATION_USER,
+    KEY_KINDS,
+    KEY_ORIGINS_MAX,
+    KEY_PREFIX_LENGTH,
+    KEY_PREFIXES,
+    KEY_RANDOM_BYTES,
+    KEY_RATE_LIMIT_DEFAULT,
+    KEY_RATE_LIMIT_MAX,
+)
+from .errors import IntegrationRefused
+from .integration_key_usage import (
+    charge_key,
+    client_bucket,
+    count_client,
+    counter_transaction,
+    mark_used,
+)
+
+SECONDS_PER_MINUTE = 60
+# `IntegrationKeyOriginSchema`: `https://host[:port]`, lowercase host, no path, no wildcard, no trailing slash.
+ORIGIN = re.compile(r'https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?')
+# Company, kind, scopes, binding and customer are fixed at create (spec section 8).
+FIXED_FIELDS = frozenset({'company_id', 'kind', 'scopes', 'bound_model', 'bound_res_id', 'customer_id'})
+AUDIT_ACTIONS = [
+    ('create', 'Created'), ('update', 'Updated'), ('rotate', 'Rotated'),
+    ('disable', 'Disabled'), ('enable', 'Enabled'), ('delete', 'Deleted'),
+]
+
+
+def hash_value(value):
+    """The stored form of a key value: the SHA-256 hex of the full value, kind prefix included."""
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def new_value(kind):
+    """``(value, prefix)`` of a fresh key of ``kind``: the kind prefix and 32 random bytes in base64url."""
+    token = secrets.token_urlsafe(KEY_RANDOM_BYTES)
+    return KEY_PREFIXES[kind] + token, token[:KEY_PREFIX_LENGTH]
+
+
+def binding_probe(env, model, res_id, company_id):
+    """The record ``res_id`` of ``model`` exists in company ``company_id`` and is not archived.
+
+    One ``search`` of at most one row by id on every call, with the company and the active filter when the model has
+    them: the auth method runs it on every path (against the key model itself when no bound record is known), so a
+    refused request does the same work as an accepted one.
+    """
+    Model = env[model]
+    domain = [('id', '=', res_id)]
+    if 'company_id' in Model._fields:
+        domain.append(('company_id', '=', company_id))
+    if 'active' in Model._fields:
+        domain.append(('active', '=', True))
+    return Model.search(domain, limit=1)
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+class LiwanIntegrationKey(models.Model):
+    """A machine credential of the ``integration_key`` auth method, owned by one company (spec section 8).
+
+    Only the SHA-256 of the value is stored; the value itself is returned once, by ``_liwan_create_key`` and
+    ``_liwan_rotate``. The session settings routes are the only writers; the technical user of the auth method
+    only reads keys, and writes its usage into ``liwan.integration.key.usage`` and ``liwan.integration.key.bucket``.
+    """
+    _name = 'liwan.integration.key'
+    _description = 'LiwanOS integration key'
+    _liwan_scope = 'company'
+    _order = 'id desc'
+
+    company_id = fields.Many2one(
+        'res.company', required=True, default=lambda self: self.env.company, index=True, ondelete='cascade',
+    )
+    name = fields.Char(required=True)
+    kind = fields.Selection(KEY_KINDS, required=True)
+    value_hash = fields.Char(required=True, copy=False)
+    prefix = fields.Char(required=True, copy=False)
+    # The registered scope keys the key holds, in the order given at create; checked against the registry.
+    scopes = fields.Json(required=True, copy=False)
+    bound_model = fields.Char()
+    bound_res_id = fields.Many2oneReference(model_field='bound_model')
+    customer_id = fields.Many2one('res.partner', ondelete='restrict', index='btree_not_null')
+    rate_limit_per_minute = fields.Integer(required=True, default=KEY_RATE_LIMIT_DEFAULT)
+    # The exact origins a publishable key accepts; null on a secret key.
+    allowed_origins = fields.Json(copy=False)
+    active = fields.Boolean(default=True)
+    rotated_at = fields.Datetime(copy=False)
+    usage_ids = fields.One2many('liwan.integration.key.usage', 'key_id')
+    last_used_at = fields.Datetime(compute='_compute_last_used_at')
+
+    _value_hash_unique = models.Constraint('UNIQUE(value_hash)', 'An integration key value must be unique.')
+    _rate_limit_range = models.Constraint(
+        f'CHECK(rate_limit_per_minute BETWEEN 1 AND {KEY_RATE_LIMIT_MAX})',
+        f'The rate limit is 1 to {KEY_RATE_LIMIT_MAX} requests a minute.',
+    )
+
+    @api.depends('usage_ids.last_used_at')
+    def _compute_last_used_at(self):
+        for key in self:
+            key.last_used_at = key.usage_ids[:1].last_used_at
+
+    # --- rules (spec section 8, "Rules on kind and binding") ---
+
+    @api.constrains('kind', 'scopes', 'bound_model', 'bound_res_id', 'customer_id', 'allowed_origins', 'company_id')
+    def _check_key_rules(self):
+        scope_map = self.env['liwan.integration.registry']._liwan_key_scope_map()
+        for key in self:
+            definitions = key._liwan_checked_scopes(scope_map)
+            key._liwan_check_kind(definitions)
+            key._liwan_check_binding(definitions)
+            key._liwan_check_customer(definitions)
+
+    def _liwan_checked_scopes(self, scope_map):
+        scopes = self.scopes
+        if not isinstance(scopes, list) or not scopes or len(set(map(str, scopes))) != len(scopes):
+            raise ValidationError(self.env._('A key holds a list of one or more distinct scopes.'))
+        unknown = [scope for scope in scopes if not isinstance(scope, str) or scope not in scope_map]
+        if unknown:
+            raise ValidationError(self.env._('The scope %(scope)s is not registered.', scope=unknown[0]))
+        return [scope_map[scope] for scope in scopes]
+
+    def _liwan_check_kind(self, definitions):
+        origins = self.allowed_origins
+        if self.kind == 'secret':
+            if origins:
+                raise ValidationError(self.env._('A secret key has no allowed origins.'))
+            return
+        if not all(definition['browser_safe'] for definition in definitions):
+            raise ValidationError(self.env._('A publishable key holds browser-safe scopes only.'))
+        valid = (
+            isinstance(origins, list) and 1 <= len(origins) <= KEY_ORIGINS_MAX
+            and all(isinstance(origin, str) and ORIGIN.fullmatch(origin) for origin in origins)
+        )
+        if not valid:
+            raise ValidationError(self.env._(
+                'A publishable key needs 1 to %(maximum)s exact origins such as https://example.com.',
+                maximum=KEY_ORIGINS_MAX,
+            ))
+
+    def _liwan_check_binding(self, definitions):
+        models_needed = {definition['binding_model'] for definition in definitions if definition['binding_model']}
+        if len(models_needed) > 1:
+            raise ValidationError(self.env._('A key cannot hold scopes that need two different bindings.'))
+        bound = bool(self.bound_model or self.bound_res_id)
+        if not models_needed:
+            if bound:
+                raise ValidationError(self.env._('These scopes take no bound record.'))
+            return
+        model = next(iter(models_needed))
+        if self.bound_model != model or not self.bound_res_id:
+            raise ValidationError(self.env._('These scopes need a bound record of %(model)s.', model=model))
+        record = self.env[model].browse(self.bound_res_id).exists()
+        if not record or 'company_id' not in record._fields or record.company_id != self.company_id:
+            raise ValidationError(self.env._('The bound record must be a record of the key\'s company.'))
+
+    def _liwan_check_customer(self, definitions):
+        needs_customer = any(definition['needs_customer'] for definition in definitions)
+        if needs_customer != bool(self.customer_id):
+            message = (
+                self.env._('A key holding these scopes names the customer its records belong to.') if needs_customer
+                else self.env._('Only a key whose scopes need a customer names one.')
+            )
+            raise ValidationError(message)
+        if self.customer_id and self.customer_id.company_id != self.company_id:
+            raise ValidationError(self.env._('The customer must be a contact of the key\'s company.'))
+
+    # --- writes of the settings routes ---
+
+    def write(self, vals):
+        if FIXED_FIELDS & set(vals):
+            raise UserError(self.env._('The company, kind, scopes, binding and customer of a key are fixed at create.'))
+        return super().write(vals)
+
+    @api.model
+    def _liwan_create_key(self, values):
+        """Create a key of the current company from ``values`` and return ``(key, value)``; the value is shown once."""
+        value, prefix = new_value(values['kind'])
+        key = self.create({
+            **values, 'company_id': self.env.company.id, 'value_hash': hash_value(value), 'prefix': prefix,
+        })
+        key._liwan_audit('create')
+        return key, value
+
+    def _liwan_update(self, values):
+        """Write the editable fields and record the change as an update, a disable or an enable."""
+        self.ensure_one()
+        was_active = self.active
+        self.write(values)
+        if 'active' in values and values['active'] != was_active:
+            self._liwan_audit('enable' if values['active'] else 'disable')
+        if set(values) - {'active'}:
+            self._liwan_audit('update')
+
+    def _liwan_rotate(self):
+        """Replace the value at once (the old one stops immediately) and return the new one."""
+        self.ensure_one()
+        value, prefix = new_value(self.kind)
+        self.write({'value_hash': hash_value(value), 'prefix': prefix, 'rotated_at': fields.Datetime.now()})
+        self._liwan_audit('rotate')
+        return value
+
+    def _liwan_delete(self):
+        self.ensure_one()
+        self._liwan_audit('delete')
+        self.unlink()
+
+    def _liwan_audit(self, action):
+        self.ensure_one()
+        self.env['liwan.integration.key.audit'].create({
+            'company_id': self.company_id.id, 'action': action, 'key_record_id': self.id, 'key_name': self.name,
+        })
+
+    # --- the Python API of the routes that consume keys (controllers/integration.py) ---
+
+    def _liwan_require_bound(self, model, record):
+        """The bound record ``record`` (an id or a record) of ``model``, or the single refusal.
+
+        A record outside the key's binding, one that no longer exists, an archived one and one moved to another
+        company all refuse alike.
+        """
+        self.ensure_one()
+        record_id = record.id if isinstance(record, models.BaseModel) else record
+        if model != self.bound_model or not _is_int(record_id) or record_id != self.bound_res_id:
+            raise IntegrationRefused()
+        bound = binding_probe(self.env, model, record_id, self.company_id.id)
+        if not bound:
+            raise IntegrationRefused()
+        return bound
+
+    def _liwan_customer(self):
+        """The customer (``res.partner``) the key's records belong to, or an empty recordset."""
+        self.ensure_one()
+        return self.customer_id
+
+    # --- usage and rate counters (models/integration_key_usage.py) ---
+
+    def _liwan_wait(self, count, now):
+        """The whole seconds to wait when ``count`` is over the key's limit, else 0."""
+        return 0 if count <= self.rate_limit_per_minute else SECONDS_PER_MINUTE - now.second
+
+    def _liwan_charge_request(self, now=None):
+        """Count one request against the key's own limit; return the whole seconds to wait, or 0 when it may run.
+
+        A publishable key is charged by its route, only after the route's human check has passed (spec section 12),
+        through ``charge_publishable_key`` of ``controllers/integration.py``.
+        """
+        self.ensure_one()
+        now = now or fields.Datetime.now()
+        with counter_transaction(self.env, self) as cr:
+            count = charge_key(cr, self, now)
+        return self._liwan_wait(count, now)
+
+    def _liwan_record_use(self, now, *, charge=False, client_ip=None):
+        """Write what an accepted request leaves, in one transaction of its own, after every check that may fail.
+
+        A secret key's own limit is charged here (``charge``) and the wait in seconds returned; a publishable key's
+        client is counted instead and its count returned, this request included (0 when there is no client address,
+        None when the client was counted in the shared overflow row). The use is marked in the same transaction.
+        Returns ``(wait, client_requests)``.
+        """
+        self.ensure_one()
+        bucket = client_bucket(client_ip) if client_ip else None
+        with counter_transaction(self.env, self) as cr:
+            wait = self._liwan_wait(charge_key(cr, self, now), now) if charge else 0
+            requests = count_client(cr, self, now, bucket) if bucket else 0
+            mark_used(cr, self, now)
+        return wait, requests
+
+    # --- the technical user ---
+
+    @api.model
+    def _liwan_sync_machine_user_companies(self):
+        """Make the technical user a member of every company, so a request can run in its key's company alone.
+
+        Called on install and upgrade; ``res.company.create`` links each new company. Membership gives the user
+        nothing by itself: its only authority is its group's ACL rows, and every record rule still applies.
+        """
+        user = self.env.ref(INTEGRATION_USER)
+        user.write({'company_ids': [Command.set(self.env['res.company'].with_context(active_test=False).search([]).ids)]})
+
+
+class LiwanIntegrationKeyAudit(models.Model):
+    """The trail of the settings actions on integration keys. It never holds a value or a hash."""
+    _name = 'liwan.integration.key.audit'
+    _description = 'LiwanOS integration key audit'
+    _liwan_scope = 'company'
+    _order = 'id desc'
+
+    company_id = fields.Many2one('res.company', required=True, index=True, ondelete='cascade')
+    actor_id = fields.Many2one('res.users', required=True, default=lambda self: self.env.user, ondelete='restrict')
+    action = fields.Selection(AUDIT_ACTIONS, required=True)
+    # The key's id is kept as a number: the trail outlives a deleted key.
+    key_record_id = fields.Integer(required=True, index=True)
+    key_name = fields.Char(required=True)

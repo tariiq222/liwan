@@ -9,7 +9,8 @@
       "paymob": "Paymob",
       "moyasar": "Moyasar",
       "zatca": "ZATCA (Zakat, Tax and Customs Authority)",
-      "twilio": "Twilio"
+      "twilio": "Twilio",
+      "unifonic": "Unifonic"
     },
     "use": {
       "inbox": {
@@ -30,6 +31,9 @@
         "messaging": "SMS and WhatsApp through Twilio",
         "voice": "Calls through Twilio",
         "lookup": "Number checking through Twilio"
+      },
+      "unifonic": {
+        "messaging": "SMS through Unifonic"
       }
     },
     "auth": {
@@ -93,7 +97,13 @@
       "externalIdHint": "The ID shown in the provider's dashboard.",
       "label": "Name",
       "labelHint": "A name that helps you tell accounts apart. Optional.",
-      "appIdHint": "Optional if you have your own app at the provider."
+      "appIdHint": "Optional if you have your own app at the provider.",
+      "externalIdOf": {
+        "unifonic": "Application name"
+      },
+      "externalIdHintOf": {
+        "unifonic": "The name you gave the application in the Unifonic console, in English letters and digits. It tells this account apart in the message log."
+      }
     },
     "attribute": {
       "app_id": "App ID"
@@ -102,7 +112,8 @@
       "access_token": "Access token",
       "app_secret": "App secret",
       "verify_token": "Webhook verify token",
-      "auth_token": "Auth Token"
+      "auth_token": "Auth Token",
+      "app_sid": "Application ID (AppSid)"
     },
     "record": {
       "back": "Integrations",
@@ -246,6 +257,34 @@
           "webhookTodo": "The verify token is not created yet."
         },
         "permissions": "Permissions to grant"
+      },
+      "unifonic": {
+        "title": "Connect Unifonic step by step",
+        "hint": "You need the application ID (AppSid) from the Unifonic console, and a registered sender name before the first message.",
+        "steps": {
+          "credentials": {
+            "title": "Copy the application ID",
+            "body": "In the Unifonic console open Developers, then Applications, and copy the application ID (AppSid). Type the application name into the application name field and paste the ID into its field below."
+          },
+          "senderName": {
+            "title": "Register the sender name first",
+            "body": "Messages to Saudi numbers go out under a sender name registered with the telecom operators through Unifonic. Request the name from Unifonic, and once it is approved add it here on the communications page as a sender of the kind \"sender name\"."
+          },
+          "receipts": {
+            "title": "No delivery confirmation",
+            "body": "LiwanOS records that Unifonic took the message and does not show whether it reached the phone. Check the delivery reports in the Unifonic console."
+          },
+          "charges": {
+            "title": "Charges go to your own Unifonic account",
+            "body": "Every message is billed from your company's own Unifonic balance and LiwanOS charges nothing for it. The daily limit on the communications page protects you from a wrong send loop."
+          }
+        },
+        "result": {
+          "credentialsDone": "Unifonic accepted the application ID.",
+          "credentialsTodo": "No application ID is saved yet.",
+          "credentialsProblem": "Unifonic refused the application ID.",
+          "credentialsPending": "The connection is being checked."
+        }
       }
     },
     "communications": {
@@ -318,7 +357,7 @@
         "kind": "Sender type",
         "kindHint": {
           "number": "A phone number in international format.",
-          "alphanumeric": "A name the recipient sees instead of a number. It does not work in every country and needs registration at Twilio.",
+          "alphanumeric": "A name the recipient sees instead of a number. It does not work in every country and needs registration at the provider.",
           "service": "A Messaging Service picks the right number for each message."
         },
         "value": {
@@ -515,6 +554,123 @@
         "segments": "Segments",
         "empty": "No messages yet",
         "emptyFiltered": "No messages match the filters"
+      }
+    },
+    "keys": {
+      "title": "Integration keys",
+      "hint": "Keys that other systems and your own website use to call LiwanOS. A value is shown once, when you make or rotate a key.",
+      "new": "New key",
+      "empty": "No integration key yet",
+      "emptyHint": "Make a key to let a website or another system send data to LiwanOS.",
+      "active": "Active",
+      "inactive": "Switched off",
+      "neverUsed": "Never used",
+      "lastUsed": "Last used {when}",
+      "createdAt": "Created {at}",
+      "rotatedAt": "Rotated {at}",
+      "rateLimit": "{count} requests a minute",
+      "boundTo": "Bound to record {id} ({model})",
+      "kind": {
+        "secret": "Secret",
+        "publishable": "Publishable"
+      },
+      "kindHint": {
+        "secret": "For your own servers. Never put it in a web page.",
+        "publishable": "For a web page in the browser. It can only do what is safe in public."
+      },
+      "scope": {
+        "crm": {
+          "leads": {
+            "create": "Create leads from a form",
+            "reference": {
+              "write": "Write a lead's reference (provisional)"
+            }
+          }
+        },
+        "helpdesk": {
+          "tickets": {
+            "create": "Create support tickets"
+          }
+        },
+        "subscriptions": {
+          "read": "Read subscriptions",
+          "delivery": {
+            "write": "Write delivery status"
+          },
+          "usage": {
+            "write": "Write usage"
+          }
+        }
+      },
+      "form": {
+        "details": "Key details",
+        "name": "Name",
+        "nameHint": "Say where the key is used, for example the company website.",
+        "kind": "Kind",
+        "access": "Access",
+        "accessHint": "A key can do only what its scopes allow. You cannot change them after making the key.",
+        "scopes": "Scopes",
+        "noScopes": "No application offers a key scope yet",
+        "noScopesHint": "Scopes appear when an installed application that is switched on offers them.",
+        "bound": "Bound record",
+        "boundHint": "The record this key's requests go to.",
+        "chooseBound": "Choose a record",
+        "noBindings": "There is no record to bind to yet",
+        "customer": "Customer",
+        "customerHint": "The customer the tickets of this key belong to.",
+        "limits": "Limits",
+        "rateLimit": "Requests per minute",
+        "rateLimitHint": "From 1 to 600.",
+        "origins": "Allowed origins",
+        "originsHint": "One address per line, like https://www.example.com. No path and no wildcard. Up to 20.",
+        "submit": "Make key"
+      },
+      "errors": {
+        "required": "This field is required",
+        "scopesRequired": "Choose at least one scope",
+        "scopeNotBrowserSafe": "A publishable key can only hold scopes that are safe in a browser",
+        "bindingRequired": "Choose the record this key is bound to",
+        "bindingConflict": "These scopes need different bound records. Make a key for each.",
+        "customerRequired": "Choose the customer of these tickets",
+        "customerNotAllowed": "Only a ticket key has a customer",
+        "rateLimitRange": "Enter a whole number from 1 to 600",
+        "originsRequired": "Add at least one origin",
+        "originsMax": "Up to 20 origins",
+        "originInvalid": "Each origin must look like https://host, with no path, no slash at the end and no wildcard"
+      },
+      "reveal": {
+        "createdTitle": "Key {name} is ready",
+        "rotatedTitle": "New value for {name}",
+        "warning": "Copy it now. It will not be shown again. Anyone with this value can use the key.",
+        "copy": "Copy",
+        "copied": "Copied.",
+        "done": "I copied it"
+      },
+      "record": {
+        "back": "Integrations",
+        "notFound": "There is no key with this number.",
+        "status": "Status",
+        "disable": "Switch off",
+        "enable": "Switch on",
+        "disabled": "Key switched off.",
+        "enabled": "Key switched on.",
+        "rotate": "Rotate",
+        "confirmRotateTitle": "Rotate this key?",
+        "confirmRotateDescription": "A new value replaces the old one. The old value stops working at once, so update every place that uses it.",
+        "confirmRotate": "Yes, rotate",
+        "delete": "Delete",
+        "confirmDeleteTitle": "Delete this key?",
+        "confirmDeleteDescription": "The key stops working at once and cannot be brought back.",
+        "confirmDelete": "Yes, delete",
+        "access": "What it can do",
+        "accessHint": "Fixed when the key was made.",
+        "created": "Created",
+        "lastUsed": "Last used",
+        "rotated": "Rotated",
+        "settings": "Settings",
+        "settingsHint": "Change the name, the rate limit or the origins.",
+        "save": "Save",
+        "saved": "Key saved."
       }
     }
   }

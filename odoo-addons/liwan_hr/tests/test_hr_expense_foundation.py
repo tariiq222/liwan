@@ -56,7 +56,7 @@ class TestHrExpenseFoundation(LiwanHrCase):
     def settings_row(self):
         return self.env['liwan.hr.expense.settings'].search([('company_id', '=', self.company.id)])
 
-    def patch(self, user=None, **fields):
+    def patch_settings(self, user=None, **fields):
         return self.call(user or self.hr, 'PATCH', SETTINGS, {**fields, 'revision': self.settings_row().revision or 0})
 
     # --- capabilities -----------------------------------------------------------------------------------
@@ -95,9 +95,9 @@ class TestHrExpenseFoundation(LiwanHrCase):
     def test_only_expense_users_read_the_policy_and_only_the_config_holder_changes_it(self):
         self.assert_status(self.call(self.officer, 'GET', SETTINGS), 200)
         self.assert_status(self.call(self.nothing, 'GET', SETTINGS), 403, 'forbidden')
-        self.assert_status(self.patch(self.worker, receipt_required='off'), 403, 'forbidden')
-        self.assert_status(self.patch(self.officer, receipt_required='off'), 403, 'forbidden')
-        saved = self.assert_status(self.patch(receipt_required='off', claim_threshold=12500.75), 200).json()
+        self.assert_status(self.patch_settings(self.worker, receipt_required='off'), 403, 'forbidden')
+        self.assert_status(self.patch_settings(self.officer, receipt_required='off'), 403, 'forbidden')
+        saved = self.assert_status(self.patch_settings(receipt_required='off', claim_threshold=12500.75), 200).json()
         self.assertEqual((saved['receipt_required'], saved['claim_threshold'], saved['revision']), ('off', 12500.75, 2))
         self.assertEqual(self.settings_row().claim_threshold, 12500.75)
         self.assertEqual(self.assert_status(self.call(self.worker, 'GET', SETTINGS), 200).json(), saved)
@@ -123,51 +123,51 @@ class TestHrExpenseFoundation(LiwanHrCase):
             {'process_id': 'x'}, {'unknown': 1}, {},
         ):
             with self.subTest(body=body):
-                self.assert_status(self.patch(**body), 422, 'invalid')
+                self.assert_status(self.patch_settings(**body), 422, 'invalid')
         self.assert_status(self.call(self.hr, 'PATCH', SETTINGS, {'receipt_required': 'off', 'revision': -1}), 422, 'invalid')
 
     def test_a_receipt_policy_above_an_amount_needs_the_amount(self):
-        self.assert_status(self.patch(receipt_required='above_amount'), 422, 'invalid')
-        saved = self.assert_status(self.patch(receipt_required='above_amount', receipt_threshold=100), 200).json()
+        self.assert_status(self.patch_settings(receipt_required='above_amount'), 422, 'invalid')
+        saved = self.assert_status(self.patch_settings(receipt_required='above_amount', receipt_threshold=100), 200).json()
         self.assertEqual((saved['receipt_required'], saved['receipt_threshold']), ('above_amount', 100))
-        self.assert_status(self.patch(receipt_threshold=None), 422, 'invalid')
+        self.assert_status(self.patch_settings(receipt_threshold=None), 422, 'invalid')
 
     def test_a_threshold_set_to_null_clears_it(self):
-        self.assert_status(self.patch(claim_threshold=500, custody_limit_per_employee=900), 200)
-        saved = self.assert_status(self.patch(claim_threshold=None), 200).json()
+        self.assert_status(self.patch_settings(claim_threshold=500, custody_limit_per_employee=900), 200)
+        saved = self.assert_status(self.patch_settings(claim_threshold=None), 200).json()
         self.assertEqual((saved['claim_threshold'], saved['custody_limit_per_employee']), (None, 900))
 
     def test_the_process_mode_needs_a_published_process_of_this_company(self):
-        self.assert_status(self.patch(claim_approval='process'), 422, 'process_required')
-        self.assert_status(self.patch(claim_approval='process', process_id=999999), 422, 'process_required')
+        self.assert_status(self.patch_settings(claim_approval='process'), 422, 'process_required')
+        self.assert_status(self.patch_settings(claim_approval='process', process_id=999999), 422, 'process_required')
         process = self.env['liwan.operation.process'].create({
             'name': 'Expense approval', 'execution_kind': 'hr_expense_claim', 'company_id': self.company.id,
         })
         process.write({'state': 'published'})
-        saved = self.assert_status(self.patch(claim_approval='process', process_id=process.id), 200).json()
+        saved = self.assert_status(self.patch_settings(claim_approval='process', process_id=process.id), 200).json()
         self.assertEqual(saved['process'], {'id': process.id, 'name': 'Expense approval'})
         other_kind = self.env['liwan.operation.process'].create({
             'name': 'Leave look-alike', 'execution_kind': 'hr_leave', 'company_id': self.company.id,
         })
         other_kind.write({'state': 'published'})
-        self.assert_status(self.patch(claim_approval='process', process_id=other_kind.id), 422, 'process_required')
+        self.assert_status(self.patch_settings(claim_approval='process', process_id=other_kind.id), 422, 'process_required')
 
     def test_custody_needs_the_finance_application_and_cannot_close_over_open_custody(self):
         service = self.env['liwan.entitlement.service']
         set_hr_feature(self, 'hr.custody', True)
         if service._liwan_feature_registered('finance.enabled'):
             set_hr_feature(self, 'finance.enabled', False)
-        self.assert_status(self.patch(custody='on'), 422, 'finance_required')
+        self.assert_status(self.patch_settings(custody='on'), 422, 'finance_required')
         if not service._liwan_feature_registered('finance.enabled'):
             self.settings_row().write({'custody': 'on'})
         else:
             set_hr_feature(self, 'finance.enabled', True)
-            self.assert_status(self.patch(custody='on', custody_limit_per_employee=1000), 200)
+            self.assert_status(self.patch_settings(custody='on', custody_limit_per_employee=1000), 200)
         employee = self.env['hr.employee'].create({'name': 'Custody holder', 'company_id': self.company.id})
         custody = self.env['liwan.hr.custody'].create({'employee_id': employee.id, 'amount': 100, 'purpose': 'Trip'})
-        self.assert_status(self.patch(custody='off'), 409, 'custody_open')
+        self.assert_status(self.patch_settings(custody='off'), 409, 'custody_open')
         custody.write({'state': 'cancelled'})
-        self.assert_status(self.patch(custody='off'), 200)
+        self.assert_status(self.patch_settings(custody='off'), 200)
 
     def test_the_custody_switch_counts_open_custody_the_caller_cannot_read(self):
         self.settings_row().write({'custody': 'on'})
@@ -182,17 +182,17 @@ class TestHrExpenseFoundation(LiwanHrCase):
         user = new_test_user(self.env, login='exp_config_submit', password='exp_config_submit_pass_123', groups='base.group_user')
         self.env['liwan.access.service']._liwan_replace_assignments(user, [{'role_id': role.id, 'company_id': self.company.id}])
         self.assertFalse(self.env['liwan.hr.custody'].with_user(user).search_count([('id', '=', custody.id)]))
-        self.assert_status(self.patch(user, custody='off'), 409, 'custody_open')
+        self.assert_status(self.patch_settings(user, custody='off'), 409, 'custody_open')
         self.assertEqual(self.settings_row().custody, 'on')
         custody.write({'state': 'cancelled'})
-        self.assert_status(self.patch(user, custody='off'), 200)
+        self.assert_status(self.patch_settings(user, custody='off'), 200)
 
     def test_custody_is_refused_when_the_tenant_does_not_hold_it(self):
         set_hr_feature(self, 'hr.custody', False)
-        self.assert_status(self.patch(custody='on'), 403, 'feature_not_included')
+        self.assert_status(self.patch_settings(custody='on'), 403, 'feature_not_included')
 
     def test_a_policy_change_is_audited_for_its_owner_only(self):
-        self.assert_status(self.patch(receipt_required='off'), 200)
+        self.assert_status(self.patch_settings(receipt_required='off'), 200)
         events = self.env['liwan.hr.audit.event'].search([
             ('company_id', '=', self.company.id), ('action', '=', 'expense_settings_changed'),
         ])

@@ -19,11 +19,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from arch_policy import registered_vendor
+
 REPO = Path(__file__).resolve().parents[1]
 REGISTER = REPO / 'tools' / 'ci_not_run.json'
 # Test files by name: unittest, node and vitest files, Playwright specs, the e2e runner's and the Storybook RTL suite's.
 TEST_FILE = re.compile(r'(?:^|/)(?:test_[^/]*\.(?:py|mjs|js|ts)|[^/]*\.(?:test\.(?:mjs|js|ts)|spec\.(?:ts|mjs)|e2e\.ts|rtl\.ts))\Z')
-EXCLUDED_ROOTS = ('odoo-addons/',)
+# Odoo addon tests run through Odoo's own test runner (deploy/ci/odoo.sh), the vendor layer's addons included.
+EXCLUDED_ROOTS = ('odoo-addons/', registered_vendor()['root'] + 'odoo-addons/')
 VITEST_DEFAULT_INCLUDE = re.compile(r'\.(?:test|spec)\.[cm]?[jt]sx?\Z')
 PLAYWRIGHT_DEFAULT_MATCH = VITEST_DEFAULT_INCLUDE
 SEPARATORS = {';', '&&', '||', '|', '&', '(', ')', ';;'}

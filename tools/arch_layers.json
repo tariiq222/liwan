@@ -35,6 +35,7 @@
     "base_tier_validation": 3,
     "liwan_operations_pmo": 5,
     "liwan_registry_probe": 3,
+    "liwan_platform_center": 7,
     "liwan_integrations_sa": 3,
     "liwan_payments": 3,
     "liwan_customers": 3,

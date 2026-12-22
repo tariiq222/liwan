@@ -22,7 +22,7 @@ class TestReadOnlyUserApi(LiwanApiCase):
         super().setUpClass()
         cls.company = cls.env.company
         cls.service = cls.env['liwan.entitlement.service'].sudo()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         cls.employee.write({
             'liwan_mobile': '+966590000021', 'liwan_mobile_verified_at': fields.Datetime.now(),
             'email': 'api_emp@example.test',
@@ -114,9 +114,9 @@ class TestReadOnlyUserApi(LiwanApiCase):
         actor = new_test_user(
             self.env, login='cronless_api_emp', password='cronless_api_pass_123', groups='liwan_core.group_employee',
         )
-        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({
             'trial_ends_at': fields.Datetime.now() - timedelta(minutes=1),
-            'post_trial_features': {**self.profile.features, 'users.limit': 0},
+            'post_trial_features': {**self.tenant_profile.features, 'users.limit': 0},
             'post_trial_modules': [],
             'post_trial_digest': 'b' * 64,
             'commercial_revision_id': 'trial-cronless-api',
@@ -127,7 +127,7 @@ class TestReadOnlyUserApi(LiwanApiCase):
         self.authenticate('cronless_api_emp', 'cronless_api_pass_123')
         me = self.api('GET', '/api/v1/me')
         self.assertEqual((me.status_code, me.json().get('read_only')), (200, True))
-        self.assertTrue(self.profile.trial_ends_at)
+        self.assertTrue(self.tenant_profile.trial_ends_at)
         self.assertFalse(actor.liwan_read_only)
 
     def test_an_administrator_who_is_read_only_cannot_write(self):
@@ -153,7 +153,7 @@ class TestSeatAdminApi(LiwanApiCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.company = cls.env.company
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         cls.service = cls.env['liwan.entitlement.service'].sudo()
         cls.admin = new_test_user(
             cls.env, login='seat_api_admin', password='seat_api_admin_pass_123', groups='base.group_user',
@@ -165,7 +165,7 @@ class TestSeatAdminApi(LiwanApiCase):
         })
 
     def _limit(self, key, value):
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**self.profile.features, key: value}})
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**self.tenant_profile.features, key: value}})
 
     def _version(self, user):
         return self.env['liwan.access.service']._liwan_user_version(user)
@@ -233,7 +233,7 @@ class TestSeatAdminApi(LiwanApiCase):
 
     def test_the_branch_routes_list_and_toggle_seats_behind_company_administration(self):
         self._limit('branches.extra_limit', 2)
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})._liwan_apply_branches(
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})._liwan_apply_branches(
             'op-seat', 'rev-1', [{'branch_id': 'seat-b1', 'name': 'Seat B1'}, {'branch_id': 'seat-b2', 'name': 'Seat B2'}],
         )
         company = self.env['liwan.tenant.branch'].search([('branch_uid', '=', 'seat-b1')]).company_id
@@ -286,7 +286,7 @@ class TestSeatAdminApi(LiwanApiCase):
 
     def test_a_branch_administrator_cannot_list_or_change_branch_seats(self):
         self._limit('branches.extra_limit', 2)
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})._liwan_apply_branches(
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})._liwan_apply_branches(
             'op-scope', 'rev-1', [{'branch_id': 'scope-b1', 'name': 'Scope B1'}],
         )
         branch = self.env['liwan.tenant.branch'].search([('branch_uid', '=', 'scope-b1')]).company_id

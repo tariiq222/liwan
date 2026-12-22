@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/vue3-vite'
 import IntegrationProviderGuide from '../../app/components/settings/IntegrationProviderGuide.vue'
 import { storyContext } from '../support/context'
-import { meta as metaConnection, twilio as twilioConnection } from './integrationFixtures'
+import { meta as metaConnection, twilio as twilioConnection, unifonic as unifonicConnection } from './integrationFixtures'
 
 const meta = {
   title: 'Settings/IntegrationProviderGuide', component: IntegrationProviderGuide,
@@ -24,6 +24,8 @@ export const Incomplete: Story = {
 }
 export const TwilioBeforeSave: Story = { name: 'Twilio قبل الحفظ', args: { code: 'twilio' } }
 export const TwilioConnected: Story = { name: 'Twilio متصل', args: { code: 'twilio', connection: twilioConnection } }
+export const UnifonicBeforeSave: Story = { name: 'Unifonic قبل الحفظ', args: { code: 'unifonic' } }
+export const UnifonicConnected: Story = { name: 'Unifonic متصل', args: { code: 'unifonic', connection: unifonicConnection } }
 export const TwilioRefused: Story = {
   name: 'Twilio رفض الرمز',
   args: { code: 'twilio', connection: { ...twilioConnection, state: 'error', status_message: 'رفض المزوّد المفاتيح.' } },

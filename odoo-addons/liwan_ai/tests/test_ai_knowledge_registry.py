@@ -11,20 +11,20 @@ class TestAiKnowledgeRegistry(AiProbe, TransactionCase):
     def setUp(self):
         super().setUp()
         self._install_probe()
-        self.registry = self.env['liwan.ai.knowledge.registry']
+        self.knowledge_registry = self.env['liwan.ai.knowledge.registry']
 
     def _declare(self, *sources):
-        self.patch(type(self.registry), '_liwan_ai_knowledge_sources', lambda model: list(sources))
+        self.patch(type(self.knowledge_registry), '_liwan_ai_knowledge_sources', lambda model: list(sources))
 
     def _assert_rejected(self, source, fragment):
         self._declare(source)
         with self.assertRaises(ValidationError) as caught:
-            self.registry._liwan_ai_knowledge_map()
+            self.knowledge_registry._liwan_ai_knowledge_map()
         self.assertIn(fragment, str(caught.exception))
 
     def test_a_valid_source_is_mapped_by_model(self):
         self._declare(PROBE_SOURCE)
-        self.assertEqual(list(self.registry._liwan_ai_knowledge_map()), ['res.partner'])
+        self.assertEqual(list(self.knowledge_registry._liwan_ai_knowledge_map()), ['res.partner'])
 
     def test_a_sensitive_field_is_refused(self):
         for name in ('phone', 'email'):
@@ -53,8 +53,8 @@ class TestAiKnowledgeRegistry(AiProbe, TransactionCase):
 
     def test_a_capability_that_is_not_registered_is_declared_but_not_held(self):
         self._declare({**PROBE_SOURCE, 'indexer_capabilities': ['ai.use', 'not_installed.things.read']})
-        self.assertEqual(list(self.registry._liwan_ai_knowledge_map()), ['res.partner'])
-        self.assertEqual(self.registry._liwan_ai_indexer_capabilities(), {'ai.use'})
+        self.assertEqual(list(self.knowledge_registry._liwan_ai_knowledge_map()), ['res.partner'])
+        self.assertEqual(self.knowledge_registry._liwan_ai_indexer_capabilities(), {'ai.use'})
 
     def test_a_missing_declaration_text_is_refused(self):
         for name in ('owner', 'feature_key', 'title_field', 'label_ar', 'label_en'):
@@ -68,5 +68,5 @@ class TestAiKnowledgeRegistry(AiProbe, TransactionCase):
     def test_a_duplicate_model_is_refused(self):
         self._declare(PROBE_SOURCE, PROBE_SOURCE)
         with self.assertRaises(ValidationError) as caught:
-            self.registry._liwan_ai_knowledge_map()
+            self.knowledge_registry._liwan_ai_knowledge_map()
         self.assertIn('duplicate source', str(caught.exception))
