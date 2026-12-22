@@ -19,6 +19,9 @@ RECONCILE_AFTER = timedelta(minutes=30)
 # How long an unanswered gateway checkout holds its order from expiring: time for the reconciliation to
 # learn a payment whose notification was lost.
 AWAIT_GATEWAY = timedelta(hours=2)
+# How long an off-session charge whose outcome is not known, or that waits for a 3-D Secure nobody completes, stays
+# open: the payer's hosted checkout of the same document waits for it, and the charge asks the gateway about it.
+UNRESOLVED_CHARGE = timedelta(hours=24)
 # The most checkouts one reconciliation run queries, so a gateway outage cannot make a run unbounded.
 RECONCILE_BATCH = 50
 # One overdue inquiry every this many attempts, the rest taken from the recent checkouts. With the
@@ -65,6 +68,14 @@ def awaiting_gateway(transactions, now):
 def checkout_open(transactions, since):
     """Whether a checkout among ``transactions`` started after ``since`` and may still be paid on the gateway page."""
     return any(tx.state == 'draft' and tx.create_date >= since for tx in transactions)
+
+
+def charge_unresolved(transactions, since):
+    """Whether an off-session charge among ``transactions`` started after ``since`` has no outcome yet."""
+    return any(
+        tx.operation == 'offline' and tx.state == 'draft' and tx.liwan_given_id and tx.create_date >= since
+        for tx in transactions
+    )
 
 
 class CheckoutOpen(UserError):
@@ -136,7 +147,10 @@ class LiwanPaymentsPayer(models.AbstractModel):
             document.lock_for_update(allow_referencing=True)
         except LockError as error:
             raise CheckoutOpen(self.env._("A payment of this document is already being started.")) from error
-        if checkout_open(document.transaction_ids, fields.Datetime.now() - OPEN_CHECKOUT):
+        now = fields.Datetime.now()
+        if checkout_open(document.transaction_ids, now - OPEN_CHECKOUT) or charge_unresolved(
+            document.transaction_ids, now - UNRESOLVED_CHARGE,
+        ):
             raise CheckoutOpen(self.env._("A payment of this document is already open; finish it or try again later."))
         options = {(provider.id, method.id): (provider, method) for provider, method in self._liwan_options(document)}
         if (provider_id, payment_method_id) not in options:

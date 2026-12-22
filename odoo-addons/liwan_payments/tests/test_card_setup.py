@@ -111,7 +111,9 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
         self.assertEqual(set(body), SETUP_KEYS)
         self.assertEqual((body['provider_id'], body['publishable_key']), (self.moyasar.id, PUBLISHABLE_KEY))
         self.assertEqual(body['metadata'], {'liwan_setup': body['state']})
-        self.assertTrue(body['callback_url'].endswith(f'/pay/invoice/{self.invoice.id}?access_token={self.invoice.access_token}'))
+        self.assertTrue(body['callback_url'].endswith('/pay/cards/return'))
+        self.assertNotIn('?', body['callback_url'])
+        self.assertNotIn(self.invoice.access_token, response.text)
         self.assertNotIn(LIVE_KEY, response.text)
         self.assertNotIn(WEBHOOK_SECRET, response.text)
         self.assertFalse(self.saved_cards())
@@ -363,7 +365,8 @@ class TestOrderCardSetup(CardSetupFixture, LiwanOrderCase):
             'access_token': token, 'provider_id': self.moyasar.id, 'consent': True,
         })
         self.assertEqual(started.status_code, 200, started.text)
-        self.assertTrue(started.json()['callback_url'].endswith(f'/pay/order/{order.id}?access_token={token}'))
+        self.assertTrue(started.json()['callback_url'].endswith('/pay/cards/return'))
+        self.assertNotIn(token, started.text)
         state = started.json()['state']
         self.tokens[TOKEN_ID] = gateway_token(state)
         body = {'access_token': token, 'provider_id': self.moyasar.id, 'state': state, 'token_id': TOKEN_ID}

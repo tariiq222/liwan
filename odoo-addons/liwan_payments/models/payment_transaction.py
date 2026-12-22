@@ -80,13 +80,13 @@ class PaymentTransaction(models.Model):
     # The key of one off-session charge attempt (a UUID the gateway keeps as the payment id): a retried request with
     # it returns the first answer instead of charging again, and it is how an attempt whose answer was lost is found.
     liwan_given_id = fields.Char(copy=False, readonly=True)
-    # Why an off-session charge ended in ``error``: a stable code, never the gateway's text.
+    # Why an off-session charge ended in ``error`` (or, as a hint only, that its payment waits for 3-D Secure): a stable
+    # code, never the gateway's text.
     liwan_charge_reason = fields.Selection(
         [
             ('declined', "Declined"),
             ('authentication_required', "Authentication required"),
             ('gateway_refused', "Refused by the gateway"),
-            ('never_sent', "Never reached the gateway"),
         ],
         copy=False, readonly=True,
     )

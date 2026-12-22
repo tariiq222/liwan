@@ -1,15 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-import hashlib
-import hmac
 import logging
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import NamedTuple
-from urllib.parse import urlencode
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
-from odoo.tools import consteq, urls
+from odoo.tools import consteq, hmac, urls
 
 _logger = logging.getLogger(__name__)
 
@@ -20,7 +17,11 @@ STATE_SEPARATOR = '.'
 SIGNED_SEPARATOR = '|'
 # The signed fields: the ids of the partner, the provider and the company, and the consent and expiry times.
 STATE_FIELDS = 5
-SECRET_PARAMETER = 'database.secret'
+# The scope of the state's signature, so no other signature of this database can stand in for it.
+HMAC_SCOPE = 'liwan_payments.card_setup'
+# Where the gateway sends the browser after the bank's check. The address carries nothing of the document: the pay page
+# that serves it restores its own document and access token from the browser's storage (the statement portal, part P7c).
+CARD_RETURN_PATH = '/pay/cards/return'
 # The gateway token's metadata key that holds the state the browser was given; it ties the token to this setup.
 METADATA_KEY = 'liwan_setup'
 GATEWAY_TOKEN_ACTIVE = 'active'
@@ -121,8 +122,8 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
 
     @api.model
     def _liwan_callback_url(self, document):
-        """Where the gateway sends the browser after the bank's check: the document's pay page, with its access token."""
-        return f"{urls.urljoin(document.get_base_url(), document.access_url)}?{urlencode({'access_token': document.access_token})}"
+        """The return address of every setup: the base address and ``CARD_RETURN_PATH``, no query, no access token."""
+        return urls.urljoin(document.get_base_url(), CARD_RETURN_PATH)
 
     @api.model
     def _liwan_sign_state(self, partner, provider, company, consent_at, expires_at):
@@ -135,10 +136,7 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
     @api.model
     def _liwan_signature(self, parts):
         # Elevated: the database secret sits in a system-only parameter, and the payer has no session.
-        secret = self.env['ir.config_parameter'].sudo().get_param(SECRET_PARAMETER)
-        if not secret:
-            raise CardSetupRefused(CardRefusal.CARDS_UNAVAILABLE)
-        return hmac.new(secret.encode(), SIGNED_SEPARATOR.join(parts).encode(), hashlib.sha256).hexdigest()
+        return hmac(self.env(su=True), HMAC_SCOPE, SIGNED_SEPARATOR.join(parts))
 
     @api.model
     def _liwan_read_state(self, state, document, provider):

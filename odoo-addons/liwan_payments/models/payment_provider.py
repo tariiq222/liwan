@@ -195,6 +195,21 @@ class PaymentProvider(models.Model):
                 provider._ensure_payment_method_line()
         return result
 
+    def _archive_linked_tokens(self):
+        """Delete the saved cards at the gateway before stock archives them, when a gateway leaves its live state.
+
+        Stock archives a provider's tokens whenever it changes state away from a non-disabled one. For a gateway that
+        keeps cards that would leave each card chargeable at the gateway while LiwanOS no longer lists it, so each is
+        removed through ``_liwan_remove`` first (the gateway deletes it, then it is archived and scrubbed here). When a
+        removal fails the state change is refused as a whole. A provider that keeps no cards is archived by stock.
+
+        :raise CardRemovalFailed: when the gateway could not delete a card.
+        """
+        keeping = self.filtered(lambda provider: provider._liwan_supports_saved_cards())
+        if keeping:
+            self.env['payment.token'].search([('provider_id', 'in', keeping.ids)])._liwan_remove()
+        super()._archive_linked_tokens()
+
     def _toggle_post_processing_cron(self):
         """Keep the payment post-processing cron on while a transaction still waits for it.
 

@@ -6,7 +6,7 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools import urls
 
-from .payer_service import OPEN_CHECKOUT
+from .payer_service import OPEN_CHECKOUT, UNRESOLVED_CHARGE
 from .payment_provider_moyasar import is_text
 from odoo.addons.liwan_payments.controllers.moyasar import FETCH_FAILURES, RETURN_PATH
 from odoo.addons.payment import utils as payment_utils
@@ -281,10 +281,12 @@ class PaymentTransaction(models.Model):
     def _liwan_moyasar_settle_charge(self, payment):
         """Apply Moyasar's answer to this off-session charge, once it proves to be this attempt's payment.
 
-        A paid payment confirms the money, a failed one ends the attempt as ``declined``, a payment that waits for
-        3-D Secure ends it as ``authentication_required`` (the payer is not there; the gateway's page address is
-        never read or kept). An answer that is not this attempt's payment, or a status it does not know, changes
-        nothing: the attempt stays open and is asked about again.
+        A paid payment confirms the money and a failed one ends the attempt as ``declined``. A payment that is still
+        ``initiated`` waits for the payer's 3-D Secure, which nobody completes, but it is not final: the attempt stays
+        a draft with ``authentication_required`` as a hint (the gateway's page address is never read or kept) and is
+        asked about again, so a payment that is paid later is recorded once; it ends as ``authentication_required``
+        only when it is still ``initiated`` after ``UNRESOLVED_CHARGE``. An answer that is not this attempt's payment,
+        or a status it does not know, changes nothing: the attempt stays open and is asked about again.
         """
         self.ensure_one()
         reason = self._liwan_moyasar_charge_rejection(payment)
@@ -295,13 +297,13 @@ class PaymentTransaction(models.Model):
         if status not in CHARGE_STATUSES:
             _logger.info('Moyasar payment of transaction %s is %s; nothing changes.', self.reference, status)
             return
-        source = payment.get('source')
-        if status == 'initiated' or (
-            status not in CAPTURED and isinstance(source, dict) and is_text(source.get('transaction_url'))
-        ):
-            self._liwan_charge_fail(
-                'authentication_required', self.env._("The card asks for authentication, which a saved card cannot give."),
-            )
+        if status == 'initiated':
+            if self.create_date < fields.Datetime.now() - UNRESOLVED_CHARGE:
+                self._liwan_charge_fail(
+                    'authentication_required', self.env._("The card asked for authentication, which a saved card cannot give."),
+                )
+            else:
+                self.liwan_charge_reason = 'authentication_required'
             return
         self.provider_reference = payment['id']
         self._process('moyasar', {
@@ -313,3 +315,5 @@ class PaymentTransaction(models.Model):
         })
         if self.state == 'error':
             self.liwan_charge_reason = 'declined' if status in DECLINED else 'gateway_refused'
+        elif self.state != 'draft':
+            self.liwan_charge_reason = False

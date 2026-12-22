@@ -184,11 +184,11 @@ verified; the merchant-initiated pay request (path, body, base URL, 3-D Secure a
 deletion of a token are not documented on the official pages that could be read. No Paymob token can exist here.
 
 Moyasar points that are not documented, and what the code does about each: the exact shape of a payment that waits for
-3-D Secure (any `initiated` payment, or a not yet paid one that carries `source.transaction_url`, ends the attempt as
-`authentication_required` and the page address is never read or kept); how long a `given_id` is remembered (an open
-attempt is asked about by `GET /payments/{given_id}` within minutes, never sent again); the HTTP status of deleting an
-unknown token (404 is read as already deleted, any other refusal keeps the card); and the hosted invoice has no save-card
-option, so a card is added in a separate step, not during the invoice checkout.
+3-D Secure (a payment whose status is `initiated` stays an open attempt, it is never failed for that alone, and the
+page address in its `source` is never read, stored or logged); how long a `given_id` is remembered (an open attempt is
+asked about by `GET /payments/{given_id}`, and sent again with the same key only when the gateway has no such payment);
+the HTTP status of deleting an unknown token (404 is read as already deleted, any other refusal keeps the card); and the
+hosted invoice has no save-card option, so a card is added in a separate step, not during the invoice checkout.
 
 Design.
 
@@ -199,45 +199,72 @@ Design.
   (unique per provider; saving it again for the same customer returns the same card, for another is refused with
   `CardRefused.reason == 'other_owner'`). `provider_ref` is the gateway's token id, `payment_details` the last four digits.
   No card number, expiry, name or security code is stored.
-- `payment.token._liwan_remove()` deletes at the gateway first and only then archives the card (its `provider_ref` becomes
-  `removed:<id>`, so the gateway id does not outlive it) or deletes the row when no charge used it. A gateway failure raises
-  `CardRemovalFailed` and changes nothing here.
+- `payment.token._liwan_remove()` deletes at the gateway first and only then archives the card and replaces its
+  `provider_ref` by `removed:<id>`, so the gateway id does not outlive it. The row is never deleted: a charge under way may
+  reference it. A gateway failure raises `CardRemovalFailed` and changes nothing here.
+- Stock archives a provider's tokens whenever the provider leaves a non-disabled state (test, live or disabled).
+  `payment.provider._archive_linked_tokens` removes each saved card of a gateway that keeps cards through `_liwan_remove`
+  first. If one removal fails the whole state change is refused (the providers API answers 422 `cards_not_removed` and keeps
+  the mode); cards already deleted at the gateway before the failure stay chargeable nowhere (a later charge is refused by
+  the gateway as `gateway_refused`) and are removed on the next try. This runs inside the elevated write of
+  `_liwan_payments_set_state`; no `sudo()` is added.
 - `liwan.payments.service._liwan_charge_invoice(invoice, token=None)` answers a plain dict
   `{state, reason, transaction_id}` (plus `response_code` for a decline that names one). States and reasons: `paid`;
   `in_progress` (`in_progress`); `failed` (`declined`, `authentication_required`, `gateway_refused`); `unknown`
   (`unreachable`); `refused`, nothing attempted (`no_card`, `not_supported`, `not_payable`, `already_paid`, `busy`,
   `token_other_owner`). Reasons are codes, never the gateway's text. The card must be active, of an enabled gateway that
-  keeps cards, of the invoice's company and of the invoice's customer (commercial partner).
+  keeps cards, of the invoice's company, and owned by the invoice's partner or that partner's commercial partner: never a
+  sibling contact, never a contact later moved under another company.
 - One attempt, one transaction (`operation = 'offline'`, `liwan_given_id` a fresh UUID). Step one runs on a cursor of its
   own, read committed: it locks the invoice and the card (`LockError` is `busy`), reads the earlier attempts of the invoice
-  and creates the one new attempt, then commits and releases the locks. Step two is the gateway request with no lock held.
-  Step three, on another cursor, locks the attempt, validates the answer (payment id equals the key, exact amount in
-  halalas, currency, reference) and settles it through stock `_process`, then records it on the invoice at once. A refusal
-  (HTTP 4xx) ends the attempt; no answer, HTTP 5xx or an unreadable body leaves it a `draft` (unknown outcome), which is
-  never sent again, only asked about. A caller's rollback never loses the record of an attempt, and the caller reads the
-  invoice again afterwards (its own snapshot predates the work).
-- An open attempt younger than 120 seconds answers `in_progress`; an older one is asked about first (`GET /payments/{given_id}`):
-  found, it is settled and reported; 404, it ended as `never_sent` and a new attempt starts; any other failure is `unknown`
-  and no new attempt starts. A recorded or received payment makes the next call `already_paid` or `in_progress`.
+  and the invoice's hosted checkouts, and creates the one new attempt, then commits and releases the locks. Step two is
+  the gateway request with no lock held. Step three, on another cursor, locks the attempt, validates the answer (payment
+  id equals the key, exact amount in halalas, currency, reference) and settles it through stock `_process`, then records
+  it on the invoice at once. A refusal (HTTP 4xx other than 408, 425 and 429) ends the attempt; no answer, any transport
+  failure, HTTP 5xx, 408, 425, 429 or an unreadable body leave it a `draft` (unknown outcome), which is asked about, and
+  sent again only with the same key.
+- A hosted checkout of the invoice that is open (15 minutes) or has no answer yet (two hours) answers `in_progress`, and
+  an unresolved off-session draft younger than 24 hours makes the payer service refuse a new hosted checkout
+  (`CheckoutOpen`), so the payer cannot pay on both paths at once.
+- An open attempt younger than 120 seconds answers `in_progress`; an older one is asked about first
+  (`GET /payments/{given_id}`): found, it is settled and reported; 404, the same request is sent again with the same
+  `given_id`, amount, currency and card (the gateway returns the first result if the original landed late, else processes
+  it once) and settled from that answer, and when the card is gone or archived the attempt ends as `gateway_refused`; any
+  other failure is `unknown` and no new attempt starts. A payment still `initiated` stays a `draft` with
+  `authentication_required` as a hint only: the call that got that answer reports `failed` / `authentication_required`,
+  every later call reports `in_progress` and asks the gateway again, a payment found paid or captured is recorded as done
+  (once), one found failed, expired or voided ends as `error`, and one still `initiated` after 24 hours ends as
+  `error` / `authentication_required` and a new attempt may start. A recorded or received payment makes the next call
+  `already_paid` or `in_progress`.
 - The cron `ir_cron_resolve_card_charges` (every 15 minutes) asks the same way about drafts older than five minutes, at
   most 50 a run, longest unasked first.
-- The caller runs on an elevated environment (the gateway keys and the token and transaction models are system-only); the
-  cursors of the charge take the caller's user, context and elevation, so this addon adds no `sudo()`.
+- Caller contract. The caller runs on an elevated environment (the gateway keys and the token and transaction models are
+  system-only); the cursors of the charge take the caller's user, context and elevation, so this addon adds no `sudo()`
+  for it. The charge commits on its own cursors: a caller that created or changed the invoice in its own transaction
+  commits first (the cursors cannot see it otherwise) and reads the invoice in a new transaction afterwards (its own
+  snapshot predates the work).
+- The card setup return address is `/pay/cards/return` with no query: it carries neither the document nor its access
+  token. The page that serves it restores its document and access token from the browser's own storage; that page is
+  part P7c. The setup state (signed with `odoo.tools.hmac`, scope `liwan_payments.card_setup`) travels in the token's
+  metadata.
 - `moyasar_publishable_key` is the public half of the account (`pk_test_` or `pk_live_`, checked against the mode when set),
   stored as is. It is the one credential a gateway is configured without (`optional_credentials` in the registry).
 - Logs carry the provider id, the HTTP status, the transaction reference and a reason code only, never a token or key id,
   a `given_id`, a key, card data or the gateway's text.
 
-Limits. An off-session draft younger than 15 minutes blocks the payer's hosted checkout of the same invoice (the stock
-open-checkout rule counts every draft); an attempt still unresolved after that does not, so a payer who pays on the hosted
-page then could pay twice until the cron settles the attempt. Partial capture of an authorized charge is not built: an
-authorized-only payment stays `pending`. Statement-portal routes, a buy link, refunds and renewal logic are later parts.
+Limits. An `authorized`-only or `pending` attempt is never captured by this code and stays open. A reopened invoice after a
+refund answers `already_paid` until the refund part (P7g) handles it. Nothing here refunds: a payment that arrives paid
+after an attempt was ended is not paired with a refund. A hosted checkout older than 15 minutes with an answer, or older
+than two hours without one, no longer blocks the charge. Statement-portal routes, a buy link, refunds and renewal logic
+are later parts.
 
 Evidence: `tests/test_saved_cards.py` (token and consent, strict token shape, every refusal reason, a paid charge recorded
-and `already_paid` after it, decline then retry as a new attempt, 3-D Secure, 4xx, 5xx, timeout and unreadable answers, an
-unknown outcome never sent again, an old draft found or never seen, the cron, removal in both orders, no log line with a token,
-key or given id, and on real committed cursors the invoice lock, one request for two calls in one window, and the survival of the
-record after the caller's rollback).
+and `already_paid` after it, decline then retry as a new attempt, 4xx, 5xx, timeout, transport failures and retryable
+statuses as unknown outcomes, an unknown outcome never sent again, an old draft found, resent with its own key or ended
+when its card is gone, a payment waiting for 3-D Secure reported once then asked about until paid, failed or a day old, the
+hosted checkout and the charge blocking each other, ownership by partner, the cron, removal and the provider state change
+removing cards first, no log line with a token, key or given id, and on real committed cursors the invoice lock, one request
+for two calls in one window, and the survival of the record after the caller's rollback) and `tests/test_card_setup.py`.
 
 ## Refunds
 

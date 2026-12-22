@@ -13,6 +13,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
+from odoo.addons.liwan_payments.models.payment_token import CardRemovalFailed
 from odoo.addons.liwan_payments.serializers.provider import dump_provider
 
 _logger = logging.getLogger(__name__)
@@ -137,7 +138,13 @@ class PaymentProviderController(http.Controller):
             _require_configured(provider)
             provider._liwan_payments_ensure_account_country()
         if state != provider.state:
-            provider._liwan_payments_set_state(state)
+            try:
+                provider._liwan_payments_set_state(state)
+            except CardRemovalFailed as error:
+                raise ApiError(
+                    422, 'cards_not_removed', "the gateway could not remove the saved cards; the mode is unchanged",
+                    field='state',
+                ) from error
         if state != 'disabled':
             _require_synced(provider)
         return dump_provider(provider)

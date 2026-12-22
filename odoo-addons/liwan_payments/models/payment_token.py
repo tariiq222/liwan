@@ -129,8 +129,8 @@ class PaymentToken(models.Model):
 
         The gateway deletes the token so it can no longer be charged (a token it does not know counts as deleted).
         Only then is the local card archived and its gateway id replaced, so the gateway's id does not outlive it
-        here; a card with no charge on record is deleted instead. The caller runs on an elevated environment (the
-        gateway key and this model are system-only).
+        here. The row is never deleted: a charge under way may reference it. The caller runs on an elevated environment
+        (the gateway key and this model are system-only).
 
         :raise CardRemovalFailed: when the gateway refuses or cannot be reached, or the card is in use right now.
         """
@@ -152,7 +152,4 @@ class PaymentToken(models.Model):
         except MoyasarError as error:
             _logger.warning('Removing a saved card failed at provider %s (HTTP %s).', provider.id, error.status)
             raise CardRemovalFailed(self.env._("The gateway could not remove this card; it is kept.")) from error
-        if self.transaction_ids:
-            self.write({'active': False, 'provider_ref': REMOVED_REF % self.id})
-        else:
-            self.unlink()
+        self.write({'active': False, 'provider_ref': REMOVED_REF % self.id})

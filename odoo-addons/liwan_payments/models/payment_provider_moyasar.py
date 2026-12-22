@@ -4,6 +4,8 @@ import logging
 import re
 from urllib.parse import quote
 
+import requests
+
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools import urls
@@ -187,7 +189,7 @@ class PaymentProvider(models.Model):
         ``_log_response`` so a caller can tell a refusal (``status`` is the HTTP status) from no answer at all
         (``status`` is ``None``: the gateway was not reached, or did not answer in time).
 
-        :raise MoyasarError: when the gateway refuses the request or does not answer.
+        :raise MoyasarError: when the gateway refuses the request or does not answer, whatever the transport failure.
         :raise ValueError: when a successful answer is not JSON.
         """
         self.ensure_one()
@@ -196,6 +198,9 @@ class PaymentProvider(models.Model):
             return self.with_context(**{HTTP_STATUS: statuses})._send_api_request(method, endpoint, **kwargs)
         except ValidationError as error:
             raise MoyasarError(statuses.items[-1] if statuses.items else None) from error
+        except requests.RequestException as error:
+            # A transport failure stock does not reduce (an unreadable body, a bad redirect): no usable answer.
+            raise MoyasarError(None) from error
 
     def _liwan_moyasar_fetch_token(self, token_id):
         """The token ``token_id`` as Moyasar holds it, with the secret key of this provider.
