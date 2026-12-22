@@ -70,7 +70,7 @@ suite('entitlement seam', () => {
     expect(row.status).toBe(row.wanted)
     expect(row.suspension_reason).toBe(row.reason)
   }
-  /** A status write names its writer (`liwan.entitlement_writer`, schema_099): these tests stand in for billing's own. */
+  /** A status write names its writer (`liwan.entitlement_writer`, schema_100): these tests stand in for billing's own. */
   async function asBilling(sql: string, params: unknown[]) {
     const client = await pool.connect()
     try {

@@ -15,7 +15,7 @@ import { seedTenant } from './support.js'
 const suite = url ? describe : describe.skip
 const entitlement = { modules: ['liwan_core'], features: { 'tasks.enabled': true }, digest: '0'.repeat(64), compiler_version: 1 }
 
-suite('entitlement source guards (schema_099)', () => {
+suite('entitlement source guards (schema_100)', () => {
   const pool = new Pool({ connectionString: url })
   beforeAll(async () => { await setup(pool) })
   afterAll(async () => { await pool.end() })

@@ -77,7 +77,7 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs |
 | `handover.ts` | `handOver` (to `billing_source`), `parkBillingSubscription`, `bindSubscription` (for C6) |
 
-## 3. Migration (one file; the orchestrator allocates the number, 099 today)
+## 3. Migration (one file; schema_100; 099 belongs to the platform API part)
 
 ```sql
 -- Three sources feed a tenant; a release may come from any of them (C4 writes 'manual' releases with its own sink).
