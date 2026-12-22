@@ -49,7 +49,7 @@ period are the owner decision of 2026-12-21, on `main` since PR #1218 (`AGENTS.m
 | A paid deal whose setup breaks is kept 72 hours with the team alerted, then refunded automatically | P3b (clock), P7g (gateway), P4d (credit note), P4e (hand-off). By hand until all four exist (M4) |
 | A subscription ends one way: read-only, data kept | P3a (terminal `ended`), C1 |
 | A cancelled customer returns on a new agreement | P3a (a new subscription record) |
-| No company is deleted automatically; final deletion only at the customer's request after a 30-day read and export window (hosting contract `docs/superpowers/specs/liwan-shared-saas-and-sovereign-deployment.md:91`, lifecycle item 5, "لا يجوز حذف شركة تلقائيًا") | C1 keeps `tenant-deletion*`; status-log row by part 0.2 |
+| No company is deleted automatically; final deletion only at the customer's request, after a 90-day withdrawal window in which the workspace keeps working (`TENANT_DELETION_WINDOW_DAYS = 90`, owner decision 2026-11-13) and a final hold of 72 hours (`TENANT_DELETION_HOLD_HOURS`, owner decision 2026-11-14), both in `packages/commercial-contracts/src/commercial/tenant-deletion.ts` (hosting contract `docs/superpowers/specs/liwan-shared-saas-and-sovereign-deployment.md:91`, lifecycle item 5, "لا يجوز حذف شركة تلقائيًا") | C1 keeps `tenant-deletion*`; status-log row by part 0.2 |
 | Unsubscribed applications are visible. A trial of one application is opened by the team after the customer's request | P6d, T1, P3a (line-level `free_until`) |
 | Changes and additions are requests to the team; the customer is told what happens next | P6a, P6d, D2 |
 | The tenant's subscription page shows all payments and lets the customer renew and pay | P7c, D2 |
@@ -127,7 +127,7 @@ The `cp-*` stack is stopped. Reference only: tags `archive/2026-12-21-cp-tenant-
   on the customer's behalf (today `routes-b.ts:104-112`, behind a fresh passkey, shown in
   `apps/vendor-admin/app/pages/customers/[id].vue:229-230`) moves to the platform center as capability
   `workspaces.deletion.withdraw` (C3, V3) and to the CLI as `deletion-withdraw` (C4). The passkey
-  step-up goes with the vendor login (decision N4).
+  step-up goes with the vendor login. The withdrawal records a reason (decision N4, closed 2026-12-22); starting a deletion or a restore stays outside the platform center.
 - **Tenant subscription page.** The web server reads the customer's statement from Liwan through the
   statement portal's public API with the portal token the control plane delivers, and renders it
   natively. This stays inside the commercial paths of `apps/web` and is hidden in `non_saas`.
@@ -193,12 +193,15 @@ verification is the scratch block of `docs/agents/odoo-rules.md` with `--test-ta
 - Every new route without a session is added to `tools/route_gate_allowlist.json` with its reason, by
   the orchestrator in the branch of the part that adds the route.
 
+Progress (2026-12-22, facts only): merged are 0.1 (PR #1221), 0.2 (PR #1220), P7a (PR #1223), P7d (PR #1224),
+C0 (PR #1225) and C1 (PR #1228). Two parts were added during execution: G1 (PR #1230, open) and T0.
+
 ### Product
 
 | Part | Goal | Owns | Depends | Size, difficulty | Acceptance | Verify |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0.1 | Spec of section 4; zod for keys and events; fixtures | spec doc, `packages/contracts/src/integrations/**`, `packages/contracts/fixtures/events/**` | F, G (closed 2026-12-21) | S, ordinary | Fixtures parse on both sides | `npm -w packages/contracts test` |
-| 0.2 | AGENTS.md text for the machine-auth exception; the row "deletion only at the customer's request after a 30-day window" in `docs/project-closure/saas-hosting-direction-status.md`. The demo exemption in the hosting contract's lifecycle item 5 and its status-log row landed in PR #1220; this part keeps the rest of its scope | those two files and the hosting contract (orchestrator) | F | S | Owner-approved text | `python3 -B tools/docs_policy.py` |
+| 0.2 | AGENTS.md text for the machine-auth exception; the row "deletion only at the customer's request" (90-day withdrawal window, 72-hour hold) in `docs/project-closure/saas-hosting-direction-status.md`. The demo exemption in the hosting contract's lifecycle item 5 and its status-log row landed in PR #1220; this part keeps the rest of its scope | those two files and the hosting contract (orchestrator) | F | S | Owner-approved text | `python3 -B tools/docs_policy.py` |
 | P1a | Integration keys and the `integration_key` auth, settings UI | `odoo-addons/liwan_integrations_sa/**` (sole writer through P1a, P1b), `apps/web/app/pages/settings/integrations/**` | 0.1 | S, hard | Wrong, rotated or disabled key gives the same 404; scope and record binding enforced; secrets never logged | `odoo:/liwan_integrations_sa` |
 | P1b | Outbound endpoints, signed delivery, retries, delivery log, redeliver | same addon | P1a | S, hard | Signature verifies against the fixture; a failed delivery retries and is logged; the delivery job sends nothing unless `_liwan_may_act_outward()` is true | `odoo:/liwan_integrations_sa` |
 | P2 | Customer external reference, product code, and the company identity a founding needs (legal name, tax number, commercial registration, address, logo) as contract fields | `liwan_customers/**`, `liwan_products/**`, `packages/contracts/src/{customers,products}/**` | 0.1 | S (schema), ordinary | Duplicate reference or code refused 422; privacy erase still clears them | `odoo:/liwan_customers,/liwan_products` |
@@ -235,7 +238,7 @@ verification is the scratch block of `docs/agents/odoo-rules.md` with `--test-ta
 
 | Part | Goal | Owns | Depends | Size, difficulty | Acceptance | Verify |
 | --- | --- | --- | --- | --- | --- | --- |
-| C1 | Neutral entitlement seam: revision store, covered-until, lifecycle (grace, suspend, one-way end read-only, deletion on the customer's request after 30 days). Delivery reads the seam, not orders. Deliverable includes a keep-or-delete table of every file in `src/commercial/` for D4. The keep table keeps `mail-adapter.ts`, `mail-layout.ts` and `outbox.ts`, which the demo engine uses | `src/commercial/delivery-target.ts`, `lifecycle.ts`, `suspension.ts`, `expiry-push.ts`, `tenant-deletion*.ts`, new `src/entitlements/**`, one migration | none | S, hard | Delivery tests pass through the seam; no delivery query names `orders`; the deletion plan no longer needs billing tables to run | `npm -w apps/control-plane test` |
+| C1 | Neutral entitlement seam: revision store, covered-until, lifecycle (grace, suspend, one-way end read-only, deletion on the customer's request after the 90-day withdrawal window and the 72-hour hold). Delivery reads the seam, not orders. Deliverable includes a keep-or-delete table of every file in `src/commercial/` for D4. The keep table keeps `mail-adapter.ts`, `mail-layout.ts` and `outbox.ts`, which the demo engine uses | `src/commercial/delivery-target.ts`, `lifecycle.ts`, `suspension.ts`, `expiry-push.ts`, `tenant-deletion*.ts`, new `src/entitlements/**`, one migration | none | S, hard | Delivery tests pass through the seam; no delivery query names `orders`; the deletion plan no longer needs billing tables to run | `npm -w apps/control-plane test` |
 | C0 | Event receiver core: one signed endpoint for Liwan's events, signature check, idempotency by event id, dispatch by type. C2 registers its handlers on it | new `src/events/**`, `src/config.ts` keys (source URL and secret), one migration | 0.1 | S (security), ordinary | A bad signature or an old timestamp is refused; a replay is a no-op; an unknown type is acknowledged and ignored | `npm -w apps/control-plane test` |
 | DG4a | Demo engine: the six demo routes, the emailed code, CRM lead and reference writes, provisioning through `demo_effect`, the demo registry, expiry and drop, operator CLI. No screen | new `apps/control-plane/src/demo/**`, one migration, `packages/commercial-contracts/src/demo.ts` with its export in `src/index.ts` (after D1), the `demo-` prefix in `packages/commercial-contracts/src/workspace-slug.ts`, demo actions in `packages/commercial-contracts/src/audit.ts`; registration lines in `apps/control-plane/src/http.ts` and `src/shared-worker-main.ts` (after D1, before C0 and C3) and `src/admin.ts` (before C4); keys in `src/config.ts` and `deploy/control-plane/{env.example,env.production.example,shared-worker.env.example}` (before C0 and C2) | DG1; the 0.1 contracts and the P5 and DG3 shapes for coding; DG2a and DG3 merged for the staging proof | S (tenant isolation, security), hard | Turnstile failure stops before any CRM call, mail budget or mail; a free-mail address gets no code; mail budgets and five code attempts hold; a full pool answers `busy` and leaves a lead with no claim; the same email inside 24 hours re-enters the same workspace; a second demo inside the cooldown answers `cooldown`; redeem works once and wipes both boxes; the host is unpublished before the drop; a failed clone revokes the claim; an `active` session whose database is missing is marked dropped, its claim revoked and its host never republished, and a `provisioning` session is never reconciled this way; every outcome reaches the lead reference by retry; visitor fields are cleared when the session ends, and 24 hours after a request that has no session or lead; a mail budget refusal after the intake call keeps the lead; CRM unreachable at `start` sends no code and keeps the request for retry | `npm -w apps/control-plane test` and `npm -w packages/commercial-contracts test` |
 | DG4b | Demo hosts are served and isolated: demo registry read in the guard, the web host utilities and the AI service; 24-hour session on demo hosts only; expired-host redirect; Caddy zone; compose mounts; host checks; release drain, template build and prune; the hardened template build lock | `deploy/shared/{guard,start}.mjs` (after D1); `apps/web/server/utils/{tenantHostResolver,tenantRequest,prospectHost}.ts`, `server/middleware/tenant-boundary.ts`; `apps/ai-service/src/liwan_ai_service/{settings,tenancy,service}.py`; `deploy/stack/{Caddyfile,compose.yml,golden/deltas.json}` (the Caddyfile after D1), `deploy/environments/**` (before D3), `deploy/release/bringup.py`; `deploy/host_checks.py`, `deploy/control-plane/host-checks.env.example`; `deploy/release/release.py` (before V4) and `deploy/release/demo_template.py`; `deploy/control-plane/init-host.sh` and `deploy/test_host_init.py`; tests of each | DG1 | S (tenant isolation), hard | A missing demo registry blocks nothing; a demo target that clashes with a tenant or restore target is refused; paying tenants keep the 1-hour session; sibling demo sessions survive a start or a drop; an unknown non-demo host still gets the AC-01 403; a release drains demos in `quiesce` and `roll_back`; host checks flag an orphan `liwan_demo_*` database; the template build lock is a path created by host init with a fixed owner and group, and an account outside that group cannot hold it; `LIWAN_DEMO_ENABLED` is turned on nowhere before this part is released | `python3 -B -m unittest discover -s deploy/release -t . -p 'test_*.py'`, `python3 -B -m unittest deploy.test_host_init` and `npm test` |
@@ -259,16 +262,24 @@ Migration numbers are allocated by the orchestrator.
 | V5 | Move the Liwan workspace from shared production to its own host: bring up the host on the vendor images (the first vendor image holds V2's addon and an empty web layer; V3 fills it in the next release), back up and restore the database and filestore, re-register it as `dedicated_managed`, switch the intake, event and portal URLs in operator config in one window, then retire the shared copy. The runbook is one ordinary docs PR merged before the operation; the operation itself is no PR and every step needs the owner's words | `docs/operations/environment-bringup.md` (runbook section, orchestrator); host config under `/etc/liwan-release/` (operator) | V4, C4 | S, hard | Restore verified before the switch; no lead, ticket, event or payment lost across the window (the reconciliation pull is run after it); the old copy is read-only until the owner confirms | `python3 -B -m deploy.backup verify` |
 | V4 | Second artifacts `liwan-odoo-vendor` and `liwan-web-vendor` in the same signed release document, image set per pool by config, upstream-proof gate | `deploy/odoo/Dockerfile`, `apps/web/Dockerfile`, `deploy/production-images.json`, `deploy/image_pins.py`, `deploy/test_image_pins.py`, `deploy/ci/publish.sh`, `deploy/release/{manifest,release,pools}.py` and their tests, `deploy/release/README.md` | V1 | S, hard | The customer image has no `vendor/`; a customer host refuses a commit without the Liwan proof | `python3 -B -m unittest discover -s deploy/release -t . -p 'test_*.py'` and the `deploy/test_image_pins.py` run of `docs/testing.md` |
 
+### Added during execution
+
+| Part | Goal | Owns | Depends | Size, difficulty | Acceptance | Verify |
+| --- | --- | --- | --- | --- | --- | --- |
+| G1 | Added during execution: the edge guard forwards the integration key (PR #1230, open) | shared edge guard files, as in PR #1230 | not recorded | not recorded | as in PR #1230 | as in PR #1230 |
+| T0 | Added during execution: the test-helper shadow gate | `tools/**`, as in its branch `tools-test-helper-shadow-gate` | not recorded | not recorded | as in its branch | as in its branch |
+
 ### Demolition
 
-Each is its own PR. D4 takes the full sensitive path (implementer, tester, critical reviewer).
+Each is its own PR. D4a and D4 take the full sensitive path (implementer, tester, critical reviewer).
 
 | Part | Removes | Size | Condition | Verify |
 | --- | --- | --- | --- | --- |
 | D1 | `apps/control-plane/src/leads/**`, `src/public-site/**` except the Turnstile verifier, which moves to `apps/control-plane/src/human-check.ts` with its test and keeps serving find-workspace and the demo, their tables; `sales_manager`, `vendor.leads.manage`, `vendor.deals.approve` in `src/admin-auth/roles.ts` and `packages/commercial-contracts/src/admin.ts`; `packages/commercial-contracts/src/leads.ts`; `apps/web/server/api/commercial/public/contact.*` (the `human-check.post.ts` relay stays, `find-workspace.vue:73` uses it) with the contact route of the edge: `publicContactApi`, its `prospectRoutes` entry and the contact address handling in `deploy/shared/guard.mjs` (`:106-107`, `:113`, `:126-127`) and `@publicContact` in `deploy/stack/Caddyfile` (`:92-96`, `:240`); `forwardPublicContact` in `apps/web/server/utils/customer-commercial.ts`; `apps/vendor-admin/app/pages/leads/**`, `leads.vue` | S (authorization, schema) | P5 live on the Liwan workspace and the site posts to it | `npm -w apps/control-plane test` and `npm test` |
 | D2 | Reshapes `/subscription`: status, all payments, renew and pay (P7c), the purchase panel (P7f), request entries (P6d), the deletion panel. Deletes pages `change.vue`, `branches.vue`, `branches/new.vue`, `invoices/index.vue`, `invoices/[id].vue`, `invoices/print/[id].vue`, `pay/[order].vue`; components `AutoRenewControl.vue`, `BranchSummary.vue`, `CancelPanel.vue`, `PaymentForm.vue`, `PaymentMethodPanel.vue`, `TrialEndPanel.vue`; the matching parts of `useSubscription.ts`, `utils/subscription.ts`, stories and locale keys. Keeps `index.vue`, `status.vue`, `UsagePanel.vue`, `LockedApplication.vue`, `DeleteWorkspacePanel.vue` | S (money, authorization) | P7c and P7f live; the snapshot delivers `customer_portal_url`; C2 delivering | `npm -w apps/web run lint`, `npm -w apps/web run test`, `python3 -B tools/arch_policy.py --write-baseline` |
 | D3 | `apps/vendor-admin/**`; `apps/control-plane/src/admin-auth/**` and its tables; `deploy/vendor-admin/**`; the admin edge host in `deploy/control-plane/compose.production.yml` and the environment examples; VA1 in `tools/arch_policy.py` and its tests; the `vendor` entry of `commercial.pages`; `tools/vendor_admin_local_check.mjs`; the vendor-admin entries of `tools/ci_scope.py`, `tools/check_fast.py`, root `package.json`; AGENTS.md text on VA1, R5's "only vendor client", the vendor-admin check commands and the stage count | S (authorization, security) | V3 has moved every technical page; C4 proven on staging; C2 activates on a paid invoice | `python3 -B tools/arch_policy.py --write-baseline` and `npm test` |
-| D4 | The billing engine in `apps/control-plane/src/commercial/`, by the keep-or-delete table C1 delivers ([table](../specs/2026-12-21-control-plane-commercial-keep-or-delete.md)). At least: `invoices.ts`, `invoice-*.ts`, `payments.ts`, `payment-*.ts`, `form-payment*.ts`, `moyasar-adapter.ts`, `bank-transfer.ts`, `transfer-review*.ts`, `receipts.ts`, `saved-card-*.ts`, `auto-renew.ts`, `renewals.ts`, `renewal-void.ts`, `refund-credit.ts`, `stuck-refund.ts`, `settlements.ts`, `billing-notices.ts`, `billing-settings.ts`, `notice-timings.ts`, `plans.ts`, `bundles.ts`, `default-bundles.ts`, `quotes.ts`, `quote-sources.ts`, `customer-terms.ts`, `free-base*.ts`, `trial*.ts`, `paid-fulfillment-recovery.ts`, `cancellation*.ts`, `ai-topup.ts`, the customer routes for them in `customer-http.ts` (including `/trial/convert`, `/trial/retry`, `/trial/end-preview`), `apps/web/server/api/commercial/payment-callback.ts`, their tables in forward migrations | S (money, schema), full path | D2 and D3 merged; C2 automatic with the pull proven; decision J | `npm -w apps/control-plane test` |
+| D4a | Export of the old billing engine's records before any drop (decision J, closed 2026-12-22): every non-draft invoice with its lines, seller snapshot, adjustments, payment attempts and events, uploaded receipts and orders, written to an archive kept inside the Kingdom, readable without the old engine, with a recorded row count and checksum. A database that holds test data only is dropped after the evidence of that is recorded. Owned files to be fixed when it is scheduled | S (money records, schema), full path with tester and critical reviewer | C2 automatic with the pull proven | Fixed when it is scheduled |
+| D4 | The billing engine in `apps/control-plane/src/commercial/`, by the keep-or-delete table C1 delivers ([table](../specs/2026-12-21-control-plane-commercial-keep-or-delete.md)). At least: `invoices.ts`, `invoice-*.ts`, `payments.ts`, `payment-*.ts`, `form-payment*.ts`, `moyasar-adapter.ts`, `bank-transfer.ts`, `transfer-review*.ts`, `receipts.ts`, `saved-card-*.ts`, `auto-renew.ts`, `renewals.ts`, `renewal-void.ts`, `refund-credit.ts`, `stuck-refund.ts`, `settlements.ts`, `billing-notices.ts`, `billing-settings.ts`, `notice-timings.ts`, `plans.ts`, `bundles.ts`, `default-bundles.ts`, `quotes.ts`, `quote-sources.ts`, `customer-terms.ts`, `free-base*.ts`, `trial*.ts`, `paid-fulfillment-recovery.ts`, `cancellation*.ts`, `ai-topup.ts`, the customer routes for them in `customer-http.ts` (including `/trial/convert`, `/trial/retry`, `/trial/end-preview`), `apps/web/server/api/commercial/payment-callback.ts`, their tables in forward migrations | S (money, schema), full path | D2 and D3 merged; C2 automatic with the pull proven; D4a merged and its archive evidence recorded on every live control database | `npm -w apps/control-plane test` |
 | D5 | Exports of `packages/commercial-contracts/src/{receipts.ts,commercial/**}` and components of `packages/commercial-ui` that nothing imports after D4; `docs/agents/web-rules.md` vendor paragraph; the vendor rows of `docs/parallel-work.md`; `docs/agents/repository-layout.md` | O | D4 merged | `npm test` and `python3 -B tools/docs_policy.py` |
 
 ## 6. Milestones
@@ -356,17 +367,17 @@ Each is its own PR. D4 takes the full sensitive path (implementer, tester, criti
 - After it: the team sees workspaces' technical state, operations, releases, backups, health, AI
   provider and audit inside Liwan and withdraws a deletion request there; the Liwan instance is
   upgraded before customer pools; the CLI covers emergencies.
-- Decisions: N4. Unlocks: D3.
+- Decisions: none open (N4 closed 2026-12-22). Unlocks: D3.
 - Order note: C3 does not depend on M4 and may start earlier.
 
 ### M6: the control-plane billing engine demolished
 - Parts: D4, then X1 and D5 in parallel.
 - After it: the control plane holds no money logic and no free-base field remains anywhere.
-- Decisions: J.
+- Decisions: none open (J closed 2026-12-22, with the precondition of D4a).
 
 ## 7. Decisions
 
-Closed: N1 (Liwan starts now as an ordinary workspace on shared production and moves to its own host
+Closed: N4 (2026-12-22: a team member with the capability `workspaces.deletion.withdraw` withdraws a customer's deletion request in the platform center with a recorded reason; the CLI command `deletion-withdraw` stays for emergencies; starting a deletion or a restore stays outside the platform center), J (2026-12-22, owner's word «اعتمدها»: before any drop migration of the old billing engine's tables runs on a live control database, every non-draft invoice with its lines, seller snapshot, adjustments, payment attempts and events, uploaded receipts and orders is exported to an archive kept inside the Kingdom, readable without the old engine, with a recorded row count and checksum; a database that holds test data only is dropped after the evidence of that is recorded; then forward drop migrations, not a squashed baseline; the export is part D4a), N1 (Liwan starts now as an ordinary workspace on shared production and moves to its own host
 at M5), N2 (no hard maximum; unpaid first invoice: 7 days of grace as a setting with notices, then
 read-only with data kept, then ended; the customer agrees or signs and pays online), A, B, C, H, I, K (a single application's trial is opened by the team on request; `free_until`
 on the line is the mechanism), N3 (the customer's switch stays; the team account has full
@@ -393,12 +404,7 @@ workspace), N14 (the shared Odoo service at launch, revisited under load), N15 (
 50,000 cost units), N16 (2026-12-22: the four outward applications, Inbox, Telephony, Payments and Integrations, are shown read-only in a demo; the outward fences are unchanged), N17 (2026-12-22: one rule for everyone, the web rule that opens an application for reading is general, so a paying customer whose application left the subscription also sees its pages for reading; D18 of the demo spec), and the lead timing (the lead is created at form submit, after the human check and
 before the code is confirmed). The values are operator config in the demo spec.
 
-Open, with the recommended default:
-
-| Id | Decision | Options | Default |
-| --- | --- | --- | --- |
-| N4 | Withdrawing a customer's deletion request without the passkey step | In the platform center with a recorded reason and the capability; or CLI only | Platform center, plus the CLI command |
-| J | Control database | Forward drop migrations; or squash to a new baseline and recreate the staging control database | Forward drops |
+Open: none.
 
 ## 8. Verified and not verified
 
@@ -463,6 +469,13 @@ Not verified:
 - The exact file list of D4 until C1 delivers its table; the exact trial-policy files of X1.
 - The tenant page reading the statement through the portal token is a design choice of this plan; the
   alternative is a plain link to the portal.
+- For the owner or his accountant to settle, not assumed by this plan: whether the company is still not
+  VAT-registered (owner decision 2026-11-06, `docs/project-closure/saas-hosting-direction-status.md:147-150`),
+  whether any real invoice was issued from the old billing engine on production, and the retention periods
+  of the Commercial Books Law and the Zakat rules.
+- C1 (PR #1228): `ended` is terminal in the entitlement seam and refuses delivery with `tenant_ended`;
+  nobody writes it yet and it is not pushed to Odoo. The customer-facing "ended, read-only" reason needs
+  wording from the owner and belongs to parts C2 and P3a.
 - `codex/helpdesk` and `codex/deploy-unified-backups` are live lanes of other sessions and may overlap
   P6a, C5 and V4.
 
@@ -487,7 +500,7 @@ Registering `liwan_subscriptions` (rank 4) and its two bridges (rank 5) is not a
 
 - Sensitive, own PR each on the sensitive path: 0.1, 0.2, P1a, P1b, P2, P3a, P3b, P4a, P4b, P4c, P4d,
   P4e, P5, P6a, P6c, P7a, P7b, P7c, P7d, P7e, P7f, P7g, T1, S1, X1, DG1, DG2a, DG2b, DG2c, DG3, DG4a, DG4b, DG4c, C0, C1, C2, C3, C4, C5, C6, V1, V2, V3,
-  V4, D1, D2, D3, D4.
+  V4, D1, D2, D3, D4a, D4.
 - Ordinary, own PR each: P6b, P6d, DG4d, the V5 runbook.
 - DG0's output is one docs PR: the rewritten demo spec and the demo rows of this plan. PR #1211 had
   merged with its code and the earlier draft of the spec, and DG0 rewrote the spec in place right after.
@@ -514,5 +527,6 @@ Execution constraints (owner, 2026-12-21: the fastest with the fewest errors):
   serves the platform center.
 - In M3 the deal is recorded in Liwan and switched on by hand in the control plane; a missed manual
   step leaves a paid customer without access or an unpaid one with it.
+- Dropping the old billing tables before the archive of D4a is verified would lose issued invoices; D4 may not run on a live control database until the archive's row count and checksum are recorded.
 - An Odoo addon outside `odoo-addons/` needs the catalog check, sudo gate, CI addons path and
   `tools/new_app.py` updated in V1.
