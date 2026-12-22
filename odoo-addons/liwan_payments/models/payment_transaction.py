@@ -171,13 +171,14 @@ class PaymentTransaction(models.Model):
         return bool(rejections.items)
 
     def _liwan_charge_open(self):
-        """Whether the gateway may still change this off-session attempt: a draft, or one ended for 3-D Secure.
+        """Whether the gateway may still change this off-session attempt: a draft, or one ended for 3-D Secure or a key change.
 
         A payment whose 3-D Secure was demanded is voided before its attempt ends, but the gateway is asked about it
-        again for a while, so a capture that still arrives is recorded.
+        again for a while, so a capture that still arrives is recorded. An attempt ended by a key change is not asked about,
+        but a capture that reaches it anyway is recorded.
         """
         self.ensure_one()
-        return self.state == 'draft' or (self.state == 'error' and self.liwan_charge_reason == 'authentication_required')
+        return self.state == 'draft' or (self.state == 'error' and self.liwan_charge_reason in ('authentication_required', 'key_replaced'))
 
     def _liwan_charge_fail(self, reason, message):
         """End this off-session charge as an error that carries its stable ``reason``."""

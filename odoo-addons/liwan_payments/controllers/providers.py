@@ -108,15 +108,22 @@ def _hold_provider(provider):
         )
 
 
+def _charges_unresolved():
+    return ApiError(
+        422, 'charges_unresolved', "a charge of this gateway still waits for its answer; replace the key later",
+        field='credentials',
+    )
+
+
 def _release_cards(provider, values, state, remove):
-    """Free the gateway's saved cards before a change strands them; refuse, or ask to repeat, while any remain."""
+    """Free the gateway's saved cards before a change strands them; refuse, or ask to repeat, while any remain.
+
+    :return: the open charges the new secret key ends, for ``_set_credentials``.
+    """
     try:
-        count, remaining = provider._liwan_payments_release_cards(values, state, remove)
+        count, remaining, endable = provider._liwan_payments_release_cards(values, state, remove)
     except ChargesUnresolved as error:
-        raise ApiError(
-            422, 'charges_unresolved', "a charge of this gateway still waits for its answer; replace the key later",
-            field='credentials',
-        ) from error
+        raise _charges_unresolved() from error
     except MoyasarError as error:
         # Raised before any card is removed: the gateway did not accept the new secret key.
         _logger.warning("Payment provider %s (id %s) refused the new secret key (HTTP %s).", provider.code, provider.id, error.status)
@@ -136,6 +143,15 @@ def _release_cards(provider, values, state, remove):
             422, 'cards_remaining', "more saved cards remain; repeat the request", field='remove_cards',
             details={'count': remaining},
         )
+    return endable
+
+
+def _set_credentials(provider, values, endable):
+    """Store the keys; the charges the new secret key ends are ended in the same transaction."""
+    try:
+        provider._liwan_payments_set_credentials(values, endable)
+    except ChargesUnresolved as error:
+        raise _charges_unresolved() from error
 
 
 def _sync(provider):
@@ -182,9 +198,10 @@ class PaymentProviderController(http.Controller):
         itself), the cards are removed with the keys still in force, at most 50 a request, each removal committed at
         once (a later failure never restores a card the gateway already deleted); 422 ``cards_remaining`` asks the
         tenant to repeat the request. Only when none remain are the new keys and mode applied, and a failure of the
-        gateway check then keeps nothing of them. A new secret key is refused with 422 ``charges_unresolved`` while an
-        off-session charge of the gateway younger than a day waits for the gateway's answer (older ones end as
-        ``key_replaced``), and the request holds the gateway's lock from
+        gateway check then keeps nothing of them. A new secret key (one the gateway does not hold already) is refused with
+        422 ``charges_unresolved`` while an off-session charge of the gateway younger than a day waits for the gateway's
+        answer, or more than 50 are open (repeat the request: every payment found is settled at once); older ones that
+        stay unknown end as ``key_replaced`` in the same transaction as the key, never before a refusal. The request holds the gateway's lock from
         here to its commit: while a card is being saved or charged it answers 409 ``provider_busy``.
         """
         unknown = set(payload) - UPDATE_FIELDS
@@ -201,9 +218,9 @@ class PaymentProviderController(http.Controller):
         if state != 'disabled':
             _require_configured(provider, values)
         _hold_provider(provider)
-        _release_cards(provider, values, state, remove_cards)
+        endable = _release_cards(provider, values, state, remove_cards)
         if values:
-            provider._liwan_payments_set_credentials(values)
+            _set_credentials(provider, values, endable)
         if country:
             provider._liwan_payments_set_account_country(country)
         if state != 'disabled':

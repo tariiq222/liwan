@@ -292,7 +292,7 @@ class PaymentTransaction(models.Model):
         (``authentication_required``) when its answer carries the page of a 3-D Secure demand, which the caller then
         voids; the page address is never kept. ``ended_reason`` is that caller's, after the void (an attempt that carries the
         hint has it too, whoever asks): a payment that is failed, voided, refunded or expired ends the attempt with it.
-        An attempt already ended for 3-D Secure is still recorded when a capture arrives (``paid_after_ended``: the money is due back); any other answer leaves it as it
+        An attempt already ended (for 3-D Secure, or by a key change) is still recorded when a capture arrives (``paid_after_ended``: the money is due back); any other answer leaves it as it
         is. An answer that is not this attempt's payment, or a status it does not know, changes nothing.
 
         :return: whether the answer was this attempt's payment, in a status it acts on.

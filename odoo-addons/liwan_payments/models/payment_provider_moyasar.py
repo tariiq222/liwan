@@ -196,7 +196,11 @@ class PaymentProvider(models.Model):
     def _liwan_moyasar_key_fingerprint(self):
         """A digest of the secret key in force, so a token fetched with it can be told from one fetched with another key."""
         self.ensure_one()
-        return hashlib.sha256((self.moyasar_secret_key or '').encode()).hexdigest()
+        return self._liwan_moyasar_fingerprint_of(self.moyasar_secret_key)
+
+    @staticmethod
+    def _liwan_moyasar_fingerprint_of(secret_key):
+        return hashlib.sha256((secret_key or '').encode()).hexdigest()
 
     def _liwan_moyasar_is_live(self):
         """Whether the stored secret key is a live one: the webhook takes the events of the key's own account mode.

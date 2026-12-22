@@ -49,6 +49,7 @@ from odoo.addons.liwan_payments.models.payments_charge_service import (
     ENDED_RESOLVE_EVERY,
     ENDED_RESOLVE_FOR,
     FRESH_ATTEMPT,
+    KEY_CHANGE_LOOKUP_BATCH,
 )
 
 TOKEN_ID = 'token_9f8e7d6c5b4a'
@@ -1211,14 +1212,14 @@ class TestProviderChangeWithCards(SavedCardCase):
         self.gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
         values = {'moyasar_secret_key': 'sk_test_new'}
         provider = self.moyasar.with_user(self.admin)
-        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=False), (60, 60))
+        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=False)[:2], (60, 60))
         self.assertFalse(self.gateway.sent, 'without remove_cards nothing is removed')
-        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=True), (60, 10))
+        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=True)[:2], (60, 10))
         self.assertEqual(self.gateway.count('DELETE', '/tokens/'), 50)
         self.env.invalidate_all()
         self.assertEqual(len(cards.filtered('active')), 10)
         self.assertEqual(self.moyasar.sudo().moyasar_secret_key, LIVE_KEY, 'no key is written by the removal')
-        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=True), (10, 0))
+        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=True)[:2], (10, 0))
         self.env.invalidate_all()
         self.assertEqual((self.gateway.count('DELETE', '/tokens/'), len(cards.filtered('active'))), (60, 0))
         used = {auth for auth, (method, _path, _body) in zip(self.gateway.auths, self.gateway.sent, strict=True) if method == 'DELETE'}
@@ -1341,6 +1342,91 @@ class TestProviderChangeWithCards(SavedCardCase):
         result = self.charge()
         self.assertEqual((result['state'], result['reason'], result['transaction_id']), ('unknown', 'key_replaced', attempt.id))
         self.assertEqual(len(self.attempts()), 1, 'nothing is charged until a person checks the gateway')
+
+    def overdue_attempt(self, document=None):
+        """An open attempt of the gateway that is older than a day and that the gateway does not know."""
+        attempt = self.open_attempt(document)
+        self.gateway.on('GET', '/payments/', lambda _path, _body: (404, {}))
+        self.age(attempt, UNRESOLVED_CHARGE + timedelta(hours=1))
+        return attempt
+
+    def test_the_same_secret_key_sent_again_looks_up_and_ends_nothing(self):
+        self.save_card()
+        attempt = self.overdue_attempt()
+        self.gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        response = self.patch_provider(credentials={'moyasar_secret_key': LIVE_KEY}, remove_cards=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(self.gateway.count('GET', '/payments/'))
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('draft', False))
+
+    def test_a_refusal_before_the_key_is_written_leaves_an_overdue_attempt_open_and_in_the_cron(self):
+        self.save_card()
+        attempt = self.overdue_attempt()
+        self.gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        response = self.patch_provider(credentials={'moyasar_secret_key': 'sk_live_replacement'})
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'cards_exist'))
+        self.assertFalse(self.gateway.count('GET', '/payments/'), 'a refusal that needs no gateway asks it nothing')
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('draft', False))
+        self.gateway.on('GET', '/payments/', lambda _path, _body: (200, payment_of(attempt)))
+        self.service._liwan_cron_resolve_card_charges()
+        self.env.invalidate_all()
+        self.assertEqual(attempt.state, 'done', 'the cron still watches it')
+
+    def test_a_failed_gateway_check_after_the_key_write_leaves_an_overdue_attempt_open(self):
+        self.save_card()
+        attempt = self.overdue_attempt()
+        answers = iter([(200, {'invoices': []}), (401, {})])
+        self.gateway.on('GET', '/invoices', lambda _path, _body: next(answers))
+        response = self.patch_provider(credentials={'moyasar_secret_key': 'sk_live_replacement'}, remove_cards=True)
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'provider_sync_failed'))
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('draft', False), 'ended only with the key')
+        self.assertEqual(self.moyasar.sudo().moyasar_secret_key, LIVE_KEY)
+
+    def test_an_attempt_the_gateway_was_asked_about_a_moment_ago_is_not_ended(self):
+        self.save_card()
+        attempt = self.overdue_attempt()
+        attempt.liwan_gateway_checked_at = fields.Datetime.now()
+        self.env.flush_all()
+        self.gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        response = self.patch_provider(credentials={'moyasar_secret_key': 'sk_live_replacement'}, remove_cards=True)
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'charges_unresolved'))
+        self.assertEqual((attempt.state, self.moyasar.sudo().moyasar_secret_key), ('draft', LIVE_KEY))
+        self.assertFalse(self.gateway.count('DELETE', '/tokens/'))
+
+    def test_the_lookups_of_one_request_are_bounded_and_a_repeat_converges(self):
+        self.save_card()
+        first = self.overdue_attempt()
+        second = self.overdue_attempt(self.fresh_invoice())
+        self.gateway.on('GET', '/payments/', lambda path, _body: (
+            (200, payment_of(first)) if path.endswith(first.liwan_given_id) else (404, {})
+        ))
+        self.assertEqual(KEY_CHANGE_LOOKUP_BATCH, 50)
+        provider = self.moyasar.sudo()
+        with patch('odoo.addons.liwan_payments.models.payments_charge_service.KEY_CHANGE_LOOKUP_BATCH', 1):
+            attempts = self.service._liwan_charge_open_attempts(provider)
+            self.assertEqual(self.service._liwan_charge_clear_for_key_change(attempts, 'sk_live_replacement'), (1, []))
+            self.assertEqual(self.gateway.count('GET', '/payments/'), 1)
+            self.env.invalidate_all()
+            self.assertEqual((first.state, second.state), ('done', 'draft'), 'what was found is settled and kept')
+            attempts = self.service._liwan_charge_open_attempts(provider)
+            self.assertEqual(
+                self.service._liwan_charge_clear_for_key_change(attempts, 'sk_live_replacement'), (0, [(second.id, None)]),
+            )
+
+    def test_an_attempt_ended_by_a_key_change_answers_unknown_and_records_a_capture_that_still_arrives(self):
+        self.save_card()
+        attempt = self.open_attempt()
+        attempt._liwan_charge_fail('key_replaced', 'ended')
+        self.env.flush_all()
+        result = self.service._liwan_charge_finish(attempt.id)
+        self.assertEqual((result['state'], result['reason'], result['transaction_id']), ('unknown', 'key_replaced', attempt.id))
+        self.service._liwan_charge_finish(attempt.id, payment=payment_of(attempt, 'failed'))
+        self.env.invalidate_all()
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('error', 'key_replaced'))
+        self.service._liwan_charge_finish(attempt.id, payment=payment_of(attempt))
+        self.env.invalidate_all()
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason, attempt.is_post_processed), ('done', 'paid_after_ended', True))
+        self.assertEqual(self.invoice.payment_state, 'paid')
 
 
 class CommittedChargeCase(TransactionCase):
@@ -1505,11 +1591,81 @@ class TestOffSessionChargeConcurrency(CommittedChargeCase):
                         {'moyasar_secret_key': 'sk_test_new'}, 'test', True,
                     )
                     cursor.rollback()
-            self.assertEqual(released, (1, 0))
+            self.assertEqual(released[:2], (1, 0))
             with self.registry.cursor() as cursor:
                 env = api.Environment(cursor, SUPERUSER_ID, world.context)
                 card = env['payment.token'].with_context(active_test=False).browse(world.card_id)
                 self.assertEqual((card.active, card.provider_ref, card.payment_details), (False, f'removed:{card.id}', False))
+        finally:
+            self.discard(world)
+
+    def overdue_attempt_of(self, world, gateway):
+        """Commit an attempt of the world's invoice that the gateway never answered and that is older than a day."""
+        gateway.on('POST', '/payments', lambda _path, _body: (502, {}))
+        with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+            self.assertEqual(self.call(world)['state'], 'unknown')
+        with self.registry.cursor() as cursor:
+            cursor.execute(
+                'UPDATE payment_transaction SET create_date = create_date - %s WHERE partner_id = %s',
+                [UNRESOLVED_CHARGE + timedelta(hours=1), world.partner_id],
+            )
+
+    def change_key(self, world, *, rollback=False):
+        """One request's work as a caller of its own: decide in ``release_cards``, then write the key and end the charges."""
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, world.context)
+            provider = env['payment.provider'].browse(world.provider_id)
+            values = {'moyasar_secret_key': 'sk_live_replacement'}
+            *_, endable = provider._liwan_payments_release_cards(values, 'enabled', True)
+            provider._liwan_payments_set_credentials(values, endable)
+            if rollback:
+                cursor.rollback()
+        return endable
+
+    def test_the_overdue_attempts_end_with_the_key_write_and_a_rollback_keeps_them_open(self):
+        world = self.committed_world()
+        gateway = FakeGateway()
+        gateway.on('GET', '/payments/', lambda _path, _body: (404, {}))
+        gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        try:
+            self.overdue_attempt_of(world, gateway)
+            with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+                endable = self.change_key(world, rollback=True)
+                self.assertEqual(len(endable), 1)
+                self.assertEqual(self.attempts(world), [('draft', False)], 'the endings roll back with the key')
+                self.change_key(world)
+            self.assertEqual(self.attempts(world), [('error', 'key_replaced')])
+        finally:
+            self.discard(world)
+
+    def test_a_payment_found_while_its_row_was_locked_is_settled_not_ended(self):
+        world = self.committed_world()
+        gateway = FakeGateway()
+        gateway.on('GET', '/payments/', lambda _path, _body: (200, payment_for(gateway.last_post, 'paid')))
+        gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        try:
+            self.overdue_attempt_of(world, gateway)
+            with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+                with self.registry.cursor() as holder:
+                    tx = api.Environment(holder, SUPERUSER_ID, world.context)['payment.transaction'].search(
+                        [('partner_id', '=', world.partner_id)],
+                    )
+                    tx.lock_for_update(allow_referencing=True)
+                    with self.registry.cursor() as cursor:
+                        env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                        provider = env['payment.provider'].browse(world.provider_id)
+                        values = {'moyasar_secret_key': 'sk_live_replacement'}
+                        *_, endable = provider._liwan_payments_release_cards(values, 'enabled', True)
+                        cursor.rollback()
+                    holder.rollback()
+                self.assertEqual([payment is not None for _id, payment in endable], [True], 'the answer travels to the ending')
+                self.assertEqual(self.attempts(world), [('draft', False)])
+                with self.registry.cursor() as cursor:
+                    env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                    env['payment.provider'].browse(world.provider_id)._liwan_payments_set_credentials(values, endable)
+            self.assertEqual(self.attempts(world), [('done', False)])
         finally:
             self.discard(world)
 

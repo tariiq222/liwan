@@ -226,14 +226,18 @@ Design.
   gateway refuses is 422 `cards_not_removed`. A new secret key is refused with 422 `charges_unresolved` while an
   off-session charge of the gateway younger than 24 hours is still a draft: a lookup of that charge by another account's
   key would read 404 ("no such payment") for a payment that exists. The block is bounded: before it is decided, every open
-  charge is looked up by its key (a payment found is settled), and one still open after 24 hours is ended as `error` /
-  `key_replaced` (never asked about or sent again). When the stored key is refused by the gateway (401 or 403, a key
+  charge (at most 50 a request: more is `charges_unresolved` too, and a repeat finds fewer, since every payment found is
+  settled and committed) is looked up by its key, and one still open after 24 hours, and not asked about in the last
+  two minutes, is ended as `error` / `key_replaced` (never asked about or sent again). The ending runs on the request's own
+  transaction, under the attempt's row lock, right before the key is written (a payment found for it is settled there
+  first), so any refusal before or after the write leaves the attempt open and in the cron; a request that sends the
+  key the gateway already holds looks up and ends nothing. When the stored key is refused by the gateway (401 or 403, a key
   regenerated or revoked there), the new key, which the gateway has just accepted, replaces it for those lookups and for
   the card deletions of the same request, so the key can still be replaced. Only definite answers count: a payment found,
   or a deletion that answers 204. A 404 to the new key is never read as "never sent" or "token gone" (it may be another
   account): the charge stays open, and a card the new key cannot delete keeps the request at 422 `cards_not_removed`.
-  Forgetting such a card locally without the gateway's deletion is an owner decision and is not built. The one `sudo()` of
-  this path is `_liwan_payments_release_cards`, after the capability and company checks.
+  Forgetting such a card locally without the gateway's deletion is an owner decision and is not built. The `sudo()` of
+  this path are `_liwan_payments_release_cards` and `_liwan_payments_set_credentials`, after the capability and company checks.
 - `liwan.payments.service._liwan_charge_invoice(invoice, token=None)` answers a plain dict
   `{state, reason, transaction_id}` (plus `response_code` for a decline that names one). States and reasons: `paid`;
   `in_progress` (`in_progress`); `failed` (`declined`, `authentication_required`, `gateway_refused`); `unknown`
@@ -302,7 +306,7 @@ Design.
 
 Limits. An attempt ended as `key_replaced` is not resolved by this code: whether Moyasar captured it is unknown, the
 invoice's off-session charges answer `unknown` for good and a person has to check the gateway and the invoice (owner
-follow-up: how that manual reconciliation is done and recorded); the payer's hosted checkout is not blocked by it. A
+follow-up: how that manual reconciliation is done and recorded); the payer's hosted checkout is not blocked by it, and a capture that still reaches it is recorded and flagged `paid_after_ended`. A
 payment the gateway keeps `initiated` without a 3-D Secure demand is never ended by this code and holds the
 payer's hosted checkout only for 24 hours; a capture after that is recorded and flagged as any late payment. Whether the
 void of an `initiated` payment is accepted by Moyasar is not documented: it is tried, and its answer is never trusted, only
@@ -319,7 +323,7 @@ and `already_paid` after it, decline then retry as a new attempt, 4xx, 5xx, time
 statuses as unknown outcomes, an unknown outcome never sent again, an old draft found, resent with its own key or ended
 when its card is gone, a payment demanding 3-D Secure voided and ended only on the gateway's confirmation, a payment left initiated never ended by age or charged beside, a late capture of an ended attempt recorded and flagged, an older attempt of another card left alone, the
 hosted checkout and the charge blocking each other, ownership by partner, the cron, removal and the provider state change
-removing cards first, a mistyped new key removing no card, a key replaced after the open charges were looked up (bounded at 24 hours, `key_replaced` after it, a refused stored key replaced through the new one), no log line with a token, key or given id,
+removing cards first, a mistyped new key removing no card, a key replaced after the open charges were looked up (at most 50 lookups a request, bounded at 24 hours, `key_replaced` after it and only in the transaction of the key write, never by a refused request or for the key the gateway already holds, a payment found while its row was locked settled before the ending, a refused stored key replaced through the new one), no log line with a token, key or given id,
 and on real committed cursors the invoice lock, one request for two calls in one window, the survival of the record after
 the caller's rollback, and the gateway's lock between a change of its keys and a save or charge, with a token fetched before a key change refused) and `tests/test_card_setup.py`.
 

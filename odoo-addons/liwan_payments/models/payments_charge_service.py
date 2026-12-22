@@ -35,6 +35,9 @@ POST_PROCESS_LOCK_MS = 5000
 # voided cannot be captured, but a capture that arrives anyway is recorded and flagged (``paid_after_ended``).
 ENDED_RESOLVE_FOR = timedelta(days=30)
 ENDED_RESOLVE_EVERY = timedelta(hours=1)
+# The most open attempts one change of the gateway's secret key looks up at the gateway; the tenant repeats the request, and
+# every payment found is settled and committed, so a repeat has fewer left.
+KEY_CHANGE_LOOKUP_BATCH = 50
 # A refusal with one of these statuses says nothing about the payment: the outcome is unknown, like a server error.
 RETRYABLE_STATUSES = (408, 409, 425, 429)
 # The states of an answer; ``refused`` means nothing was attempted.
@@ -425,6 +428,8 @@ class LiwanPaymentsChargeService(models.AbstractModel):
             return _result(IN_PROGRESS_STATE, 'in_progress', tx.id)
         if tx.state in ('pending', 'authorized') or (tx.state == 'draft' and answered):
             return _result(IN_PROGRESS_STATE, 'in_progress', tx.id)
+        if tx.state == 'error' and tx.liwan_charge_reason == 'key_replaced':
+            return _result(UNKNOWN_STATE, 'key_replaced', tx.id)
         if tx.state in ('error', 'cancel'):
             return _result(FAILED_STATE, tx.liwan_charge_reason or 'gateway_refused', tx.id)
         return _result(UNKNOWN_STATE, 'unreachable', tx.id)
@@ -447,7 +452,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
             if not tx._liwan_charge_open() or not tx.liwan_given_id:
                 return self._liwan_charge_report(tx)
             now = fields.Datetime.now()
-            if tx.liwan_gateway_checked_at and tx.liwan_gateway_checked_at >= now - FRESH_ATTEMPT:
+            if self._liwan_charge_asked_lately(tx, now):
                 return _result(IN_PROGRESS_STATE, 'in_progress', transaction_id)
             tx.liwan_gateway_checked_at = now
             provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
@@ -517,54 +522,98 @@ class LiwanPaymentsChargeService(models.AbstractModel):
             return [(tx.id, tx.create_date < now - UNRESOLVED_CHARGE) for tx in attempts]
 
     @api.model
+    def _liwan_charge_asked_lately(self, tx, now):
+        """Whether the gateway was asked about ``tx`` less than ``FRESH_ATTEMPT`` ago: a call is still working on it."""
+        return bool(tx.liwan_gateway_checked_at and tx.liwan_gateway_checked_at >= now - FRESH_ATTEMPT)
+
+    @api.model
     def _liwan_charge_clear_for_key_change(self, attempts, replacement_key):
-        """Settle what the gateway can answer about the open ``attempts`` before its secret key is replaced.
+        """Decide, before the gateway's secret key is replaced, what becomes of its open ``attempts``; nothing is ended here.
 
-        Each attempt (``_liwan_charge_open_attempts``) is looked up by its key with the key in force and, when the
-        gateway refuses that key (401 or 403), with ``replacement_key`` (which the caller has had the gateway accept).
-        Only a definite answer, the payment itself, settles an attempt. A "no such payment" or any failure settles
-        nothing: it is never taken for "never sent" (the replacement key may belong to another account), and nothing is
-        sent again. An attempt still open after a day ends as ``key_replaced``: nothing asks about it again and the
-        invoice's charges answer ``unknown`` (``_liwan_charge_earlier``) until a person checks the gateway.
+        At most ``KEY_CHANGE_LOOKUP_BATCH`` attempts (``_liwan_charge_open_attempts``) are looked up by their key, with the
+        key in force and, when the gateway refuses that key (401 or 403), with ``replacement_key`` (which the caller has
+        had the gateway accept). Only a definite answer, the payment itself, settles an attempt, on a cursor that
+        commits at once. A "no such payment" or any failure settles nothing: it is never taken for "never sent" (the
+        replacement key may belong to another account), and nothing is sent again. An attempt still open after a day,
+        and not asked about a moment ago, may end as ``key_replaced`` (the invoice's charges then answer ``unknown``,
+        ``_liwan_charge_earlier``); it is returned for the caller to end together with the key write
+        (``_liwan_charge_end_for_key_change``), never here, so a later refusal leaves it open.
 
-        :return: how many attempts younger than a day still wait for the gateway's answer.
+        :return: ``(waiting, endable)``: how many attempts still wait for the gateway's answer (younger than a day, asked
+            about a moment ago, or beyond the batch), and ``[(transaction id, the payment found or None)]`` to end.
         """
-        waiting = 0
-        for transaction_id, overdue in attempts:
-            if not self._liwan_charge_ask_for_key_change(transaction_id, replacement_key):
+        waiting = max(0, len(attempts) - KEY_CHANGE_LOOKUP_BATCH)
+        endable = []
+        for transaction_id, overdue in attempts[:KEY_CHANGE_LOOKUP_BATCH]:
+            asked = self._liwan_charge_ask_for_key_change(transaction_id, replacement_key)
+            if asked is None:
                 continue
-            if not overdue or not self._liwan_charge_end_for_key_change(transaction_id):
+            payment, fresh = asked
+            if overdue and not fresh:
+                endable.append((transaction_id, payment))
+            else:
                 waiting += 1
-        return waiting
+        return waiting, endable
 
     @api.model
     def _liwan_charge_ask_for_key_change(self, transaction_id, replacement_key):
-        """Look an attempt up by its key and settle what is found; whether it is still open afterwards."""
+        """Look an attempt up by its key and settle what is found.
+
+        :return: ``None`` once the attempt is no longer a draft, else ``(payment, fresh)``: the payment found (``None``
+            when the gateway gave none, or when the attempt was asked about a moment ago and is not looked up again) and
+            whether it was asked about a moment ago.
+        """
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
+            if tx.state != 'draft':
+                return None
+            if self._liwan_charge_asked_lately(tx, fields.Datetime.now()):
+                return None, True
             provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
         gateway = self._liwan_charge_gateway(provider_id, company_id).with_context(**{REPLACEMENT_KEY: replacement_key})
         try:
             payment = gateway._liwan_moyasar_fetch_payment(given_id)
         except MoyasarError as error:
             _logger.info('Transaction %s stays open before a key change (HTTP %s).', transaction_id, error.status)
+            payment = None
         else:
             self._liwan_charge_finish(transaction_id, payment=payment)
         with self._liwan_charge_env() as env:
-            return env['payment.transaction'].browse(transaction_id).state == 'draft'
+            if env['payment.transaction'].browse(transaction_id).state != 'draft':
+                return None
+        return payment, False
 
     @api.model
-    def _liwan_charge_end_for_key_change(self, transaction_id):
-        """End an attempt left open past a day as ``key_replaced``; whether it ended (a locked one is left to wait)."""
-        with self._liwan_charge_env() as env:
-            tx = env['payment.transaction'].browse(transaction_id)
+    def _liwan_charge_end_for_key_change(self, endable):
+        """End the attempts ``_liwan_charge_clear_for_key_change`` left open past a day as ``key_replaced``.
+
+        It runs on the caller's own cursor, right before the key is written, so the endings commit or roll back with
+        the key. Each attempt is locked first and judged again there: a payment found by the lookup is settled under
+        that lock (a lookup whose settlement found the row locked is not lost), one asked about a moment ago waits,
+        and a locked row is left alone. Nothing is ended for an attempt that is no longer a draft.
+
+        :param endable: ``[(transaction id, payment found or None)]``.
+        :return: how many attempts could not be ended because they are locked or were asked about a moment ago.
+        """
+        now = fields.Datetime.now()
+        blocked = 0
+        for transaction_id, payment in endable:
+            tx = self.env['payment.transaction'].browse(transaction_id)
             try:
                 tx.lock_for_update(allow_referencing=True)
             except LockError:
-                return False
+                blocked += 1
+                continue
+            if tx.state != 'draft':
+                continue
+            if self._liwan_charge_asked_lately(tx, now):
+                blocked += 1
+                continue
+            if payment is not None:
+                tx._liwan_moyasar_settle_charge(payment)
             if tx.state == 'draft':
-                tx._liwan_charge_fail('key_replaced', env._("The gateway's key was replaced before the charge was resolved."))
-            return tx.state != 'draft'
+                tx._liwan_charge_fail('key_replaced', self.env._("The gateway's key was replaced before the charge was resolved."))
+        return blocked
 
     @api.model
     def _liwan_cron_resolve_card_charges(self):
