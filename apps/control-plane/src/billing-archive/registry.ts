@@ -114,8 +114,8 @@ export const AUDIT_METADATA_KEYS = ['attempt_id', 'event_id', 'refunded_minor', 
   'amount_minor', 'currency', 'exponent', 'provider', 'mode', 'status', 'outcome', 'kind', 'cause', 'reason_code', 'payment_method_id', 'terms_revision_id',
   'plan_revision_id', 'quote_id', 'release_id', 'payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id']
 /** The two actions whose metadata is the whole before/after of a settings row. */
-export const SETTINGS_ACTIONS = ['billing.settings_updated', 'ai_billing.settings_updated']
-export const sqlList = (values: string[]): string => values.map(value => `'${value.replace(/'/g, "''")}'`).join(', ')
+const SETTINGS_ACTIONS = ['billing.settings_updated', 'ai_billing.settings_updated']
+const sqlList = (values: string[]): string => values.map(value => `'${value.replace(/'/g, "''")}'`).join(', ')
 /** The metadata an archived audit row keeps, built in SQL so the dropped keys never leave the database. */
 const AUDIT_METADATA_SQL = `(SELECT coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(metadata) e
   WHERE e.key IN (${sqlList(AUDIT_METADATA_KEYS)}) OR (action IN (${sqlList(SETTINGS_ACTIONS)}) AND e.key IN ('before', 'after')))::text`

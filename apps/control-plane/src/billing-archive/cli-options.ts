@@ -2,7 +2,7 @@
 // that turns a failure into a message and an exit code (0 ok, 1 verification failed, 2 usage or refusal).
 import { ArchiveAbort } from './canonical.js'
 
-export const URL_VARIABLE = 'BILLING_ARCHIVE_DATABASE_URL'
+const URL_VARIABLE = 'BILLING_ARCHIVE_DATABASE_URL'
 export const USAGE = `usage: billing-archive export --out <absolute dir> [--label <text>]
        billing-archive verify <dir> [--expect <data_checksum>] [--expect-manifest <sha256>] [--against [--scratch <dir>]]
        billing-archive grants --role <name>

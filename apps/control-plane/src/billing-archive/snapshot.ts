@@ -119,7 +119,7 @@ export async function proveCoverage(snapshot: Snapshot): Promise<Coverage> {
 }
 
 /** The pairs a column needs SELECT on. A plain column needs itself; a derived one lists what its expression reads. */
-export const needsOf = (table: TableSpec, col: Col): [string, string][] => col.needs ?? [[table.name, col.name]]
+const needsOf = (table: TableSpec, col: Col): [string, string][] => col.needs ?? [[table.name, col.name]]
 
 /** Aborts, naming table.column, when the role cannot read a column or the invoice number sequence the export needs. */
 export async function proveReadable(snapshot: Snapshot): Promise<void> {

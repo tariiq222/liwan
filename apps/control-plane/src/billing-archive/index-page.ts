@@ -11,7 +11,7 @@ const LINE_HEADERS = ['#', 'Key', 'Timing', 'Description', 'Quantity', 'Unit', '
 const NOTE_HEADERS = ['Id', 'Kind', 'Cause', 'Status', 'Amount', 'Created (Riyadh)', 'Refund reference']
 
 /** Minor units as a decimal with the exponent's digits: 11500 with exponent 2 is "115.00 SAR". */
-export function formatMoney(minor: string, exponent: number, currency: string): string {
+function formatMoney(minor: string, exponent: number, currency: string): string {
   const value = BigInt(minor)
   const abs = value < 0n ? -value : value
   const scale = 10n ** BigInt(exponent)
@@ -21,7 +21,7 @@ export function formatMoney(minor: string, exponent: number, currency: string): 
 }
 
 /** Asia/Riyadh is UTC+03:00 all year (no daylight saving); the archive stores UTC. */
-export function riyadh(timestamp: string | null): string {
+function riyadh(timestamp: string | null): string {
   if (!timestamp) return ''
   const moved = new Date(Date.parse(`${timestamp.slice(0, 19)}Z`) + 3 * 3600_000)
   return moved.toISOString().slice(0, 16).replace('T', ' ')

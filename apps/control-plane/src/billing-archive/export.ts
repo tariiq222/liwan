@@ -6,7 +6,7 @@ import path from 'node:path'
 import { ArchiveAbort, compareText, jsonString, selectExpression, serializeRow, sha256Hex } from './canonical.js'
 import { buildBlocks, indexHtml, indexText, README_TEXT } from './index-page.js'
 import {
-  dataChecksum, groupsFromSql, GROUP_SPECS, invoiceNumbersFromFiles, lineMismatchAnomalies, listFiles, MANIFEST_FILE, referenceClosure, schemaDocument, sortAnomalies, SUMS_FILE, sumsText, tableFile, totalsFromFiles,
+  dataChecksum, groupsFromSql, GROUPS, invoiceNumbersFromFiles, lineMismatchAnomalies, listFiles, MANIFEST_FILE, referenceClosure, schemaDocument, sortAnomalies, SUMS_FILE, sumsText, tableFile, totalsFromFiles,
   type ControlTotals, type ExclusionRecord, type GroupName, type Manifest, type Redaction, type TableEntry,
 } from './manifest.js'
 import { ARCHIVE_FORMAT, AUDIT_METADATA_DROPPED_SQL, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, SCHEMA_VERSION, TABLES, tableSpec, TOOL_VERSION, type TableSpec } from './registry.js'
@@ -19,7 +19,7 @@ const EXTENSIONS: Record<string, string> = { 'application/pdf': 'pdf', 'image/jp
 const ident = (name: string) => `"${name}"`
 
 /** The SQL predicate of the rows an archive table keeps: none of its exclusions apply. */
-export function archivedWhere(spec: TableSpec): string {
+function archivedWhere(spec: TableSpec): string {
   return spec.exclusions?.length ? `NOT (${spec.exclusions.map(e => `COALESCE((${e.where}), false)`).join(' OR ')})` : 'true'
 }
 /** Names the first exclusion that applies, or NULL: a row is counted under one reason only. */
@@ -135,7 +135,7 @@ async function writeReceipt(ctx: Context, row: Record<string, string | null>, de
 /** The control totals again, but as SQL over the snapshot: an independent route to the figures the files give. */
 async function totalsFromSql(snapshot: Snapshot): Promise<ControlTotals> {
   const grouped = async (name: GroupName, table: string, keyExpressions: Record<string, string> = {}) => {
-    const { keys, sums } = GROUP_SPECS[name]
+    const { keys, sums } = GROUPS[name]
     const select = [...keys.map(k => `${keyExpressions[k] ?? ident(k)}::text AS ${ident(k)}`), 'count(*)::text AS count', ...sums.map(s => `sum(${ident(s)})::text AS ${ident(s)}`)]
     const rows = await snapshot.rows(`SELECT ${select.join(', ')} FROM ${ident(table)} WHERE ${archivedWhere(tableSpec(table))} GROUP BY ${keys.map((_, i) => i + 1).join(', ')}`)
     return groupsFromSql(name, rows)

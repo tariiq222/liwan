@@ -92,7 +92,7 @@ export async function readJson<T>(file: string): Promise<T> { return JSON.parse(
 // ---------------------------------------------------------------------------------------------------------------------
 // Control totals
 
-const GROUPS = {
+export const GROUPS = {
   invoices: { keys: ['currency', 'exponent', 'status'], sums: ['subtotal_minor', 'tax_minor', 'total_minor'] },
   adjustments: { keys: ['kind', 'cause', 'status', 'currency'], sums: ['amount_minor'] },
   attempts: { keys: ['provider', 'mode', 'kind', 'status', 'currency'], sums: ['amount_minor'] },
@@ -100,7 +100,6 @@ const GROUPS = {
   ai_topups: { keys: ['refunded', 'currency'], sums: ['amount_minor', 'units'] },
 } as const
 export type GroupName = keyof typeof GROUPS
-export const GROUP_SPECS = GROUPS
 const sortGroups = (rows: Group[], keys: readonly string[]) => rows.sort((a, b) => compareText(keys.map(k => String(a[k])).join('\u0000'), keys.map(k => String(b[k])).join('\u0000')))
 
 /** Groups already-aggregated rows (from SQL) into the shared shape: key values as text, count as a number, sums as text. */

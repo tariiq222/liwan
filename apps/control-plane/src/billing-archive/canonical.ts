@@ -37,10 +37,10 @@ export function secretShape(value: string): string | null {
   return looksLikeSealedBox(value) ? 'sealed box' : null
 }
 
-export type Where = { table: string; column: string; pk: string }
+type Where = { table: string; column: string; pk: string }
 const at = (where: Where) => `${where.table}.${where.column} (pk ${where.pk})`
 
-export function scanValue(value: string, where: Where): void {
+function scanValue(value: string, where: Where): void {
   const label = secretShape(value)
   if (label) throw new ArchiveAbort(`value scan: a ${label} shape in ${at(where)}`)
 }

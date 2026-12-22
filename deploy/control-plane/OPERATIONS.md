@@ -90,8 +90,8 @@ The read-only role in step 1 must not exist while a control backup is taken or r
 
 1. Stop the backup timers: `sudo systemctl stop liwan-control-backup.timer liwan-control-backup-daily.timer`. Keep this window short, because `liwan-control-backup-check.timer` raises `backup_stale` when no fresh backup exists.
 2. Stop `control-api`, `control-worker` and `liwan-shared-worker` (step 3).
-3. Create the role (step 1), write the password file (step 2), `export` (step 3), `verify` and `verify --against` (step 4).
-4. Right away, run `DROP OWNED BY` and `DROP ROLE` and delete the password file (step 5).
+3. Create the role (step 1), write the password file (step 2), `export` (step 3), `verify` and `verify --against` (step 4), and `test-data-report` (step 7: it reads the database, so it runs here, before the role is dropped).
+4. Right away, run `DROP OWNED BY` and `DROP ROLE`, delete the password file and `unset BILLING_ARCHIVE_DATABASE_URL` (step 5).
 5. Restart the timers and take a fresh backup (`sudo systemctl start liwan-control-backup@hourly.service`). Do not start a release before it exists.
 
 A backup captured while the role existed must not be the restore source of the D4 release rehearsal. Use the fresh one from step 5.
@@ -131,13 +131,13 @@ CREATE ROLE liwan_billing_archive LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOIN
 GRANT CONNECT ON DATABASE liwan_control TO liwan_billing_archive;
 GRANT USAGE ON SCHEMA public TO liwan_billing_archive;
 SQL
-archive grants --role liwan_billing_archive > "$ARCHIVE_HOST_DIR/.grants.sql"
-less "$ARCHIVE_HOST_DIR/.grants.sql"      # read it first
-docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 < "$ARCHIVE_HOST_DIR/.grants.sql"
-rm "$ARCHIVE_HOST_DIR/.grants.sql"
+(umask 077; archive grants --role liwan_billing_archive > ~/.billing-archive-grants.sql)   # the archive folder is owned by the control uid, so the file lives in the operator's home
+less ~/.billing-archive-grants.sql      # read it first
+docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 < ~/.billing-archive-grants.sql
+rm ~/.billing-archive-grants.sql
 ```
 
-`grants --role` prints the exact `GRANT` lines for the archived columns and the sequence, from the tool's own registry. Do not write them by hand and do not build them from `schema.json`: derived values such as `token_present` are not database columns, and the extra grants the export needs (`payment_receipts(content)`, `control_plane_state(restored_at)`) are inside that output. The role gets `SELECT` on listed columns only: no credential column such as `payment_methods.provider_token`, and no `INSERT`, `UPDATE`, `DELETE`, `CREATE` or `TRUNCATE`. It can still read the raw JSON columns of the outbox payload and the audit metadata (the tool strips them from the archive), so treat the role as sensitive and drop it right after verification (step 5).
+`grants --role` prints the exact `GRANT` lines for the archived columns and the sequence, from the tool's own registry. Do not write them by hand and do not build them from `schema.json`: derived values (`seller_resolved`, `seller_source`, `file`) are not database columns, and the extra grants the export needs (`payment_receipts(content)`, `control_plane_state(restored_at)`) are inside that output. The role gets `SELECT` on listed columns only: no credential column such as `payment_methods.provider_token`, and no `INSERT`, `UPDATE`, `DELETE`, `CREATE` or `TRUNCATE`. It can still read the raw JSON columns of the outbox payload and the audit metadata (the tool strips them from the archive), so treat the role as sensitive and drop it right after verification (step 5).
 
 ### 2. Keep the connection string out of the shell history
 
@@ -176,6 +176,8 @@ archive verify /archive/<name> --against
 
 Exit codes: `0` ok, `1` verification failed, `2` usage or error.
 
+A killed `verify --against` can leave `.billing-archive-against-*` in the archive directory: remove it.
+
 ### 5. Drop the role
 
 As soon as step 4 passes, remove the role and the password file, before anything else. `DROP OWNED` comes first: the role still holds its column grants, and `DROP ROLE` refuses while it does.
@@ -186,6 +188,7 @@ DROP OWNED BY liwan_billing_archive;
 DROP ROLE liwan_billing_archive;
 SQL
 rm ~/.billing-archive.env
+unset BILLING_ARCHIVE_DATABASE_URL
 ```
 
 Then restart the backup timers and take the fresh backup (see "Order"). `control-api`, `control-worker` and `liwan-shared-worker` stay stopped.
@@ -194,9 +197,9 @@ Then restart the backup timers and take the fresh backup (see "Order"). `control
 
 Read the output, then record these in the release notes of the change:
 
-- The row counts per table, and that the excluded rows (draft invoices, receipts whose file was deleted) are counted and explained.
+- The row counts per table and the excluded rows (draft invoices, receipts whose file was deleted) with their reasons. Take them from `tables` and `exclusions` in `manifest.json`, not from the printed output.
 - `data_checksum` from `manifest.json`.
-- The `sha256` of `manifest.json` itself, as printed by `export` (check it with `sha256sum "$ARCHIVE_HOST_DIR"/<name>/manifest.json`).
+- The `sha256` of `manifest.json` itself, as printed by `export` (check it with `sudo sha256sum "$ARCHIVE_HOST_DIR"/<name>/manifest.json`; the folder is owner-only for the control uid).
 - The full output of `verify <dir> --against`, with the date. It must have been produced after `control-api`, `control-worker` and `liwan-shared-worker` were stopped.
 - The `anomalies` list and the separate `null_references` counts.
 
@@ -207,7 +210,7 @@ The two lists mean different things:
 
 ### 7. Test data only
 
-A database may hold test data only. This is a judgement a person makes. The report helps:
+A database may hold test data only. This is a judgement a person makes. The report helps. It reads the database, so run it inside the role window (see "Order", before step 5); no role is needed afterwards, but record its output:
 
 ```sh
 archive test-data-report [--go-live YYYY-MM-DD]
