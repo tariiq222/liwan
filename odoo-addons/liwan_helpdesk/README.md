@@ -209,8 +209,15 @@ exist yet — with no default team, so a ticket of such a company must name its 
 | `resolution_hours` | 72 (0–8760) | the resolution target the reports compare against; 0 means no target |
 | `portal_enabled` | true | the tenant's own switch for the customer page: when off, `_liwan_require_enabled` answers 404, so the page — and the link built through the same check — are gone, whatever the plan carries |
 | `customer_stage_mail` | `every_change` | when the customer is emailed about their ticket's stage: `every_change` (any stage change; a closed stage sends the `helpdesk.closed` kind), `closed_only` (only a move into a closed stage) or `off`; the company's own setting, changed with `helpdesk.settings.manage` |
+| `requester_ack_mail` | true | the acknowledgement (`helpdesk.ack`) mailed to the requester when a ticket is created for them (an agent's ticket for a customer, or an integration intake): ticket number, the request type's next step when it has one, and the page link; never the subject or description |
+| `requester_reply_mail` | true | the notice (`helpdesk.reply`) mailed when an agent replies publicly: ticket number, the reply and the page link, never the subject; an internal note and the requester's own reply send nothing |
 | `auto_close_days` | 0 (0–365) | inactivity before the automatic close; 0 keeps it off |
 | `auto_close_stage_ids` | empty | the stages the automatic close applies to; empty means every open stage |
+
+A requester email is mailed only when it is one deliverable address as typed (letter case aside); otherwise nothing
+is mailed, not even to the customer contact. A contact or ticket address must be deliverable too. No customer mail
+is queued while the workspace may not act outward (not paid up, suspended or expired); the ticket operation still
+succeeds.
 
 The presets write `visibility`, `first_response_hours`, `reopen_days`, `resolution_hours` and
 `default_priority`; the rest of a row is left alone.

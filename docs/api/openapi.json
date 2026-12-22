@@ -61138,6 +61138,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "requester_ack_mail": {
+            "type": "boolean"
+          },
+          "requester_reply_mail": {
+            "type": "boolean"
+          },
           "resolution_hours": {
             "maximum": 8760,
             "minimum": 0,
@@ -61340,6 +61346,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "requester_ack_mail": {
+            "type": "boolean"
+          },
+          "requester_reply_mail": {
+            "type": "boolean"
+          },
           "resolution_hours": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -61371,6 +61383,8 @@
           "resolution_hours",
           "portal_enabled",
           "customer_stage_mail",
+          "requester_ack_mail",
+          "requester_reply_mail",
           "auto_close_days",
           "auto_close_stage_ids",
           "options"

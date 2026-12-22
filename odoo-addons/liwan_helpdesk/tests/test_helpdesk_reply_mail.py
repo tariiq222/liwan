@@ -49,6 +49,7 @@ class HelpdeskReplyMailTest(LiwanHelpdeskCase):
         self.assertEqual(row.email_to, 'acme@example.test')
         self.assertIn(self.ticket.number, row.subject)
         self.assertIn('We fixed the printer.', row.body_html)
+        self.assertNotIn(self.ticket.name, f'{row.subject} {row.body_html}')
         self.assertIn(f'/support/{self.ticket.id}?token=', row.body_html)
         content = f'{row.subject} {row.body_html}'.lower()
         self.assertNotIn('odoo', content)
