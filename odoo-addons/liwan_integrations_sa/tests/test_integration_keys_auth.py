@@ -1,0 +1,646 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""The ``integration_key`` auth method and the route guard (spec section 9).
+
+The routes below exist for these tests only, under /api/v1/integration/test/, with test-only scopes that the tests
+register in the key scope registry; the feature that owns them is the probe feature.
+"""
+import time
+from datetime import timedelta
+from unittest.mock import patch
+
+from odoo import fields, http
+from odoo.exceptions import AccessError, ConcurrencyError, MissingError, ValidationError
+from odoo.http import request
+from odoo.tests import tagged
+
+from .common import LiwanIntegrationsCase
+from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.tests.common import (
+    PROBE_FEATURE,
+    MembershipCase,
+    set_probe_feature,
+)
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_integrations_sa.controllers.integration import (
+    charge_publishable_key,
+    integration_client_requests,
+    integration_key,
+    integration_route,
+)
+from odoo.addons.liwan_integrations_sa.models import integration_key_usage
+from odoo.addons.liwan_integrations_sa.models.constants import (
+    INTEGRATION_USER,
+    KEY_CLIENT_COUNT_CAP,
+)
+from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
+from odoo.addons.liwan_integrations_sa.models.integration_key_usage import (
+    CLIENT_OVERFLOW,
+    client_bucket,
+    count_client,
+    counter_transaction,
+)
+from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
+
+OWNER = 'liwan_integrations_sa'
+ECHO = '/api/v1/integration/test/echo'
+BOUND = '/api/v1/integration/test/bound'
+CHARGED = '/api/v1/integration/test/charged'
+MISSING = '/api/v1/integration/test/missing'
+UNREGISTERED = '/api/v1/integration/test/unregistered'
+REPLAYED = '/api/v1/integration/test/replayed'
+BOUND_MODEL = 'liwan.integration.connection'
+ORIGIN = 'https://forms.example.com'
+WRONG_VALUE = 'liwan_sk_' + 'A' * 43
+
+
+# Each entry is one attempt of ``replayed`` that fails with a failure Odoo replays; the tests fill it.
+REPLAY_FAILURES = []
+REPLAY_ATTEMPTS = []
+
+
+def scope(key, *, browser_safe=False, binding_model=None, needs_customer=False):
+    return {
+        'key': key, 'owner': OWNER, 'feature': PROBE_FEATURE, 'browser_safe': browser_safe,
+        'binding_model': binding_model, 'needs_customer': needs_customer,
+    }
+
+
+TEST_SCOPES = (
+    scope('test_keys.echo'),
+    scope('test_keys.spare'),
+    scope('test_keys.bound', browser_safe=True, binding_model=BOUND_MODEL),
+    scope('test_keys.ticket', needs_customer=True),
+    scope('test_keys.partner', binding_model='res.partner'),
+)
+
+
+def register_test_scopes(case):
+    registry = type(case.env['liwan.integration.registry'])
+    original = registry._liwan_key_scope_definitions
+    case.patch(registry, '_liwan_key_scope_definitions', lambda model: (*original(model), *TEST_SCOPES))
+
+
+class IntegrationKeyTestController(http.Controller):
+
+    @integration_route(ECHO, scope='test_keys.echo', methods=['GET', 'POST'])
+    def echo(self, **_):
+        key = integration_key()
+        return {'key_id': key.id, 'company_id': request.env.company.id, 'customer_id': key._liwan_customer().id or None}
+
+    @integration_route(f'{BOUND}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
+    def bound(self, record_id, **_):
+        record = integration_key()._liwan_require_bound(BOUND_MODEL, record_id)
+        return {'id': record.id, 'company_id': request.env.company.id}
+
+    @integration_route(f'{CHARGED}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
+    def charged(self, record_id, human_check=True, **_):
+        """A route with a human check: a publishable key is charged after it, as the lead intake does."""
+        key = integration_key()
+        key._liwan_require_bound(BOUND_MODEL, record_id)
+        if not human_check:
+            raise ApiError(422, 'invalid', 'the human check failed', field='human_check')
+        if key.kind == 'publishable':
+            charge_publishable_key(key)
+        return {'id': record_id, 'client_requests': integration_client_requests()}
+
+    @integration_route(f'{REPLAYED}/<int:record_id>', scope='test_keys.bound', methods=['POST'], cors=True)
+    def replayed(self, record_id, **_):
+        """A charged route that fails once with a serialization-style failure, after the counters have committed."""
+        key = integration_key()
+        key._liwan_require_bound(BOUND_MODEL, record_id)
+        if key.kind == 'publishable':
+            charge_publishable_key(key)
+        REPLAY_ATTEMPTS.append(1)
+        if REPLAY_FAILURES:
+            REPLAY_FAILURES.pop()
+            msg = 'forced replay'
+            raise ConcurrencyError(msg)
+        return {'client_requests': integration_client_requests()}
+
+    @integration_route(MISSING, scope='test_keys.echo', methods=['POST'])
+    def missing(self, **_):
+        msg = 'a record the handler words itself'
+        raise MissingError(msg)
+
+    @integration_route(UNREGISTERED, scope='test_keys.unregistered', methods=['POST'])
+    def unregistered(self, **_):
+        return {'reached': True}
+
+
+class IntegrationKeyCase(LiwanIntegrationsCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # The routes of this module were defined after the routing map may have been built.
+        cls.env.registry.clear_cache('routing')
+        cls.machine = cls.env.ref(INTEGRATION_USER)
+
+    def setUp(self):
+        super().setUp()
+        register_test_scopes(self)
+        # The owning application grants the machine identity what its routes read: here, the bound model.
+        self.env['ir.model.access'].create({
+            'name': 'test integration key binding', 'model_id': self.env['ir.model']._get_id(BOUND_MODEL),
+            'group_id': self.env.ref('liwan_integrations_sa.group_integration_key').id, 'perm_read': True,
+        })
+        self.other = self.env['res.company'].create({'name': 'Integration keys company B'})
+        self.intake = self.make_meta()
+        self.foreign_intake = self.make_meta(external_id='999999999999', company=self.other)
+
+    def make_key(self, company=None, **values):
+        values = {'name': 'Test key', 'kind': 'secret', 'scopes': ['test_keys.echo'], **values}
+        Key = self.env['liwan.integration.key'].with_company(company or self.env.company)
+        return Key._liwan_create_key(values)
+
+    def make_publishable(self, **values):
+        return self.make_key(
+            kind='publishable', scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id,
+            allowed_origins=[ORIGIN], **values,
+        )
+
+    def call(self, path, value=None, *, method='POST', scheme='Bearer', headers=None, body=None):
+        sent = {'Content-Type': 'application/json', **(headers or {})}
+        if value is not None:
+            sent['Authorization'] = f'{scheme} {value}'
+        return self.url_open(path, json=(body or {}) if method == 'POST' else None, headers=sent, method=method)
+
+    def answer(self, response):
+        """Everything a caller can compare between two answers but the date."""
+        headers = {name: value for name, value in response.headers.items() if name.lower() != 'date'}
+        return response.status_code, response.content, headers
+
+    def wait_for_a_fresh_minute(self):
+        """Rate counters are per minute: start a counting test with enough of the minute left."""
+        now = fields.Datetime.now()
+        if now.second > 50:
+            time.sleep(61 - now.second)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestIntegrationKeyAuth(IntegrationKeyCase):
+
+    def test_a_valid_key_runs_in_its_company(self):
+        key, value = self.make_key()
+        response = self.call(ECHO, value)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'key_id': key.id, 'company_id': self.env.company.id, 'customer_id': None})
+        self.assertEqual(self.call(ECHO, value, method='GET').status_code, 200)
+        self.assertTrue(key.last_used_at)
+
+    def test_every_refusal_is_the_same_404(self):
+        _key, value = self.make_key()
+        rotated, rotated_value = self.make_key()
+        rotated._liwan_rotate()
+        disabled, disabled_value = self.make_key()
+        disabled.active = False
+        deleted, deleted_value = self.make_key()
+        deleted.unlink()
+        _spare, spare_value = self.make_key(scopes=['test_keys.spare'])
+        _publishable, publishable_value = self.make_publishable()
+        baseline = self.answer(self.call(ECHO))
+        self.assertEqual(baseline[0], 404)
+        self.assertEqual(self.call(ECHO).json(), {'code': 'not_found', 'message': 'Record does not exist'})
+        cases = {
+            'wrong value': lambda: self.call(ECHO, WRONG_VALUE),
+            'other scheme': lambda: self.call(ECHO, value, scheme='Basic'),
+            'two spaces': lambda: self.call(ECHO, f' {value}'),
+            'rotated-out value': lambda: self.call(ECHO, rotated_value),
+            'disabled key': lambda: self.call(ECHO, disabled_value),
+            'deleted key': lambda: self.call(ECHO, deleted_value),
+            'missing scope': lambda: self.call(ECHO, spare_value),
+            'unregistered scope': lambda: self.call(UNREGISTERED, value),
+            'record outside the binding': lambda: self.call(
+                f'{BOUND}/{self.foreign_intake.id}', publishable_value, headers={'Origin': ORIGIN},
+            ),
+            'publishable without origin': lambda: self.call(f'{BOUND}/{self.intake.id}', publishable_value),
+            'publishable with another origin': lambda: self.call(
+                f'{BOUND}/{self.intake.id}', publishable_value, headers={'Origin': 'https://evil.example.com'},
+            ),
+            'preflight of another origin': lambda: self.call(
+                f'{BOUND}/{self.intake.id}', method='OPTIONS', headers={'Origin': 'https://evil.example.com'},
+            ),
+        }
+        for name, request_it in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.answer(request_it()), baseline)
+        set_probe_feature(self, enabled=False)
+        self.assertEqual(self.answer(self.call(ECHO, value)), baseline, 'feature off')
+
+    def test_the_bound_record_of_another_company_is_never_reached(self):
+        _key, value = self.make_publishable()
+        allowed = self.call(f'{BOUND}/{self.intake.id}', value, headers={'Origin': ORIGIN})
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        self.assertEqual(allowed.json(), {'id': self.intake.id, 'company_id': self.env.company.id})
+        self.assertEqual(self.call(f'{BOUND}/{self.foreign_intake.id}', value, headers={'Origin': ORIGIN}).status_code, 404)
+
+    def test_a_key_of_company_b_acts_in_company_b_only(self):
+        key, value = self.make_key(company=self.other)
+        response = self.call(ECHO, value)
+        self.assertEqual(response.json()['company_id'], self.other.id, response.text)
+        self.assertEqual(key.company_id, self.other)
+
+    def test_rotation_kills_the_old_value_at_once(self):
+        key, value = self.make_key()
+        self.assertEqual(self.call(ECHO, value).status_code, 200)
+        new_value = key._liwan_rotate()
+        self.assertNotEqual(new_value, value)
+        self.assertEqual(self.call(ECHO, value).status_code, 404)
+        self.assertEqual(self.call(ECHO, new_value).status_code, 200)
+
+    def test_the_ticket_key_carries_its_customer(self):
+        customer = self.env['res.partner'].create({'name': 'Customer', 'company_id': self.env.company.id})
+        key, value = self.make_key(scopes=['test_keys.ticket', 'test_keys.echo'], customer_id=customer.id)
+        self.assertEqual(self.call(ECHO, value).json()['customer_id'], customer.id)
+        self.assertEqual(key._liwan_customer(), customer)
+
+    def test_the_rate_limit_answers_429_and_counts_in_place(self):
+        self.wait_for_a_fresh_minute()
+        key, value = self.make_key(rate_limit_per_minute=2)
+        self.assertEqual([self.call(ECHO, value).status_code for _ in range(2)], [200, 200])
+        limited = self.call(ECHO, value)
+        self.assertEqual((limited.status_code, limited.json()['code']), (429, 'rate_limited'), limited.text)
+        self.assertTrue(limited.headers['Retry-After'].isdigit())
+        self.assertTrue(1 <= int(limited.headers['Retry-After']) <= 60)
+        buckets = self.env['liwan.integration.key.bucket'].search([('key_id', '=', key.id)])
+        self.assertEqual(len(buckets), 1, 'one row per key and minute, never one per request')
+        self.assertEqual(buckets.request_count, 3)
+
+    def test_a_publishable_key_is_charged_by_its_route_after_the_human_check(self):
+        self.wait_for_a_fresh_minute()
+        key, value = self.make_publishable(rate_limit_per_minute=2)
+        url, origin = f'{CHARGED}/{self.intake.id}', {'Origin': ORIGIN}
+        for _ in range(3):
+            failed = self.call(url, value, headers=origin, body={'human_check': False})
+            self.assertEqual((failed.status_code, failed.json()['field']), (422, 'human_check'), failed.text)
+        Bucket = self.env['liwan.integration.key.bucket']
+        self.assertFalse(Bucket.search([('key_id', '=', key.id), ('client_ip', '=', False)]), 'failed checks charge nothing')
+        answers = [self.call(url, value, headers=origin) for _ in range(2)]
+        self.assertEqual([answer.status_code for answer in answers], [200, 200])
+        # The route reads the count the counter statement itself returned: this request included.
+        self.assertEqual([answer.json()['client_requests'] for answer in answers], [4, 5])
+        self.assertEqual(Bucket.search([('key_id', '=', key.id), ('client_ip', '=', False)]).request_count, 2)
+        limited = self.call(url, value, headers=origin)
+        self.assertEqual((limited.status_code, limited.json()['code']), (429, 'rate_limited'), limited.text)
+        self.assertTrue(1 <= int(limited.headers['Retry-After']) <= 60)
+        self.assertEqual(limited.headers['Access-Control-Allow-Origin'], ORIGIN)
+        client = Bucket.search([('key_id', '=', key.id), ('client_ip', '!=', False)])
+        self.assertEqual((len(client), client.request_count), (1, 6), 'every request counts its client')
+
+    def test_a_secret_key_is_charged_once_by_the_auth_method(self):
+        self.wait_for_a_fresh_minute()
+        key, value = self.make_key(
+            scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id, rate_limit_per_minute=2,
+        )
+        url = f'{CHARGED}/{self.intake.id}'
+        answers = [self.call(url, value) for _ in range(2)]
+        self.assertEqual([answer.status_code for answer in answers], [200, 200])
+        self.assertEqual([answer.json()['client_requests'] for answer in answers], [0, 0], 'a secret key has no client')
+        limited = self.call(url, value)
+        self.assertEqual((limited.status_code, limited.json()['code']), (429, 'rate_limited'), limited.text)
+        buckets = self.env['liwan.integration.key.bucket'].search([('key_id', '=', key.id)])
+        self.assertEqual([(bucket.client_ip, bucket.request_count) for bucket in buckets], [(False, 3)])
+
+    def test_a_route_charges_a_publishable_key_only(self):
+        secret, _value = self.make_key()
+        with self.assertRaises(TypeError):
+            charge_publishable_key(secret)
+
+    def test_a_client_is_its_address_or_its_ipv6_64(self):
+        self.assertEqual(client_bucket('10.0.0.1'), '10.0.0.1')
+        self.assertEqual(client_bucket('::ffff:10.0.0.1'), '10.0.0.1')
+        self.assertEqual(client_bucket('2001:db8:0:1:aaaa::1'), client_bucket('2001:db8:0:1:bbbb::2'))
+        self.assertNotEqual(client_bucket('2001:db8:0:1::1'), client_bucket('2001:db8:0:2::1'))
+        for invalid in ('', 'not-an-address', '10.0.0.1, 10.0.0.2', '10.0.0.256', '2001:db8::1%eth0'):
+            self.assertIsNone(client_bucket(invalid), invalid)
+
+    def test_the_client_count_stops_at_the_cap_and_the_rows_at_their_maximum(self):
+        key, _value = self.make_publishable()
+        now = fields.Datetime.now()
+        Bucket = self.env['liwan.integration.key.bucket']
+        with counter_transaction(self.env, key) as cr:
+            counts = [count_client(cr, key, now, '10.0.0.1') for _ in range(KEY_CLIENT_COUNT_CAP + 3)]
+        self.assertEqual(counts[:3], [1, 2, 3])
+        self.assertEqual(counts[-1], KEY_CLIENT_COUNT_CAP)
+        self.assertEqual(Bucket.search([('key_id', '=', key.id)]).request_count, KEY_CLIENT_COUNT_CAP)
+        Bucket.search([('key_id', '=', key.id)]).unlink()
+        with patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 3), counter_transaction(self.env, key) as cr:
+            for address in ('10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4', '10.0.0.5', '10.0.0.1'):
+                count_client(cr, key, now, address)
+        rows = {bucket.client_ip: bucket.request_count for bucket in Bucket.search([('key_id', '=', key.id)])}
+        self.assertEqual(rows, {'10.0.0.1': 2, '10.0.0.2': 1, '10.0.0.3': 1, CLIENT_OVERFLOW: 2})
+
+    def test_an_overflow_client_has_no_count_of_its_own(self):
+        key, _value = self.make_publishable()
+        now = fields.Datetime.now()
+        with patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 1), counter_transaction(self.env, key) as cr:
+            counts = [count_client(cr, key, now, address) for address in ('10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.1')]
+        self.assertEqual(counts, [1, None, None, 2], 'the shared overflow row is no client\'s count')
+        self.assertEqual(key._liwan_record_use(now, client_ip=None), (0, 0))
+
+    def test_the_route_reads_none_for_an_overflow_client(self):
+        self.wait_for_a_fresh_minute()
+        _key, value = self.make_publishable()
+        with patch.object(integration_key_usage, 'KEY_CLIENT_ROWS_MAX', 0):
+            answer = self.call(f'{CHARGED}/{self.intake.id}', value, headers={'Origin': ORIGIN})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertIsNone(answer.json()['client_requests'])
+
+    def test_a_replayed_request_is_charged_once(self):
+        """Odoo's retry runs the whole request again, authentication included, after the counters committed."""
+        self.wait_for_a_fresh_minute()
+        Key = type(self.env['liwan.integration.key'])
+        publishable, publishable_value = self.make_publishable()
+        secret, secret_value = self.make_key(
+            scopes=['test_keys.bound'], bound_model=BOUND_MODEL, bound_res_id=self.intake.id,
+        )
+        url = f'{REPLAYED}/{self.intake.id}'
+        for key, value, headers in ((publishable, publishable_value, {'Origin': ORIGIN}), (secret, secret_value, {})):
+            with self.subTest(kind=key.kind):
+                REPLAY_ATTEMPTS.clear()
+                REPLAY_FAILURES[:] = [True]
+                with (
+                    patch.object(Key, '_liwan_record_use', autospec=True, side_effect=Key._liwan_record_use) as used,
+                    patch.object(Key, '_liwan_charge_request', autospec=True, side_effect=Key._liwan_charge_request) as charged,
+                ):
+                    answer = self.call(url, value, headers=headers)
+                self.assertEqual(answer.status_code, 200, answer.text)
+                self.assertEqual(len(REPLAY_ATTEMPTS), 2, 'the request was replayed once')
+                self.assertEqual(used.call_count, 1, 'the use and its counters are written once')
+                self.assertEqual(charged.call_count, 1 if key.kind == 'publishable' else 0)
+
+    def test_a_use_is_marked_at_most_once_a_minute_and_never_raises(self):
+        key, _value = self.make_key()
+        now = fields.Datetime.now().replace(microsecond=0)
+        for moment in (now, now + timedelta(seconds=10), now + timedelta(seconds=10)):
+            self.assertEqual(key._liwan_record_use(moment), (0, 0))
+        self.env['liwan.integration.key.usage'].invalidate_model()
+        self.assertEqual(key.usage_ids.last_used_at, now)
+        key._liwan_record_use(now + timedelta(seconds=61))
+        self.env['liwan.integration.key.usage'].invalidate_model()
+        self.assertEqual(key.usage_ids.last_used_at, now + timedelta(seconds=61))
+        self.assertEqual(len(key.usage_ids), 1)
+
+    def test_the_counters_run_on_a_cursor_of_their_own(self):
+        key, _value = self.make_key()
+        with counter_transaction(self.env, key) as cr:
+            self.assertIsNot(cr, self.env.cr)
+
+    def test_a_refused_request_writes_nothing(self):
+        self.wait_for_a_fresh_minute()
+        key, _value = self.make_publishable()
+        _other, value = self.make_key(scopes=['test_keys.spare'])
+        Bucket, Usage = self.env['liwan.integration.key.bucket'], self.env['liwan.integration.key.usage']
+        before = (Bucket.search_count([]), Usage.search_count([]))
+        for headers in ({}, {'Origin': 'https://evil.example.com'}):
+            self.call(f'{BOUND}/{self.intake.id}', value, headers=headers)
+        self.call(ECHO, WRONG_VALUE)
+        self.assertEqual((Bucket.search_count([]), Usage.search_count([])), before)
+        self.assertFalse(key.last_used_at)
+
+    def test_every_refusal_does_the_same_queries(self):
+        _known, known_value = self.make_key()
+        _spare, spare_value = self.make_key(scopes=['test_keys.spare'])
+        disabled, disabled_value = self.make_key()
+        disabled.active = False
+        self.call(ECHO, WRONG_VALUE)  # warms the caches the measured calls share
+
+        def queries(value, **kwargs):
+            before = self.env.cr.sql_log_count
+            response = self.call(ECHO, value, **kwargs)
+            self.assertEqual(response.status_code, 404)
+            return self.env.cr.sql_log_count - before
+
+        counts = {
+            'no header': queries(None),
+            'wrong value': queries(WRONG_VALUE),
+            'other scheme': queries(known_value, scheme='Basic'),
+            'missing scope': queries(spare_value),
+            'disabled key': queries(disabled_value),
+        }
+        self.assertEqual(len(set(counts.values())), 1, counts)
+
+    def test_a_disabled_key_is_refused_with_its_id_in_the_log(self):
+        key, value = self.make_key()
+        key.active = False
+        with self.assertLogs('odoo.addons.liwan_integrations_sa.integration_audit', level='INFO') as captured:
+            self.assertEqual(self.call(ECHO, value).status_code, 404)
+        self.assertTrue(any(f'key={key.id} ' in line and 'outcome=refused' in line for line in captured.output))
+
+    def test_a_404_of_the_handler_is_exactly_the_single_refusal(self):
+        _key, value = self.make_key()
+        baseline = self.answer(self.call(ECHO))
+        for language in ('en-US', 'ar', 'ar-SA,ar;q=0.9'):
+            with self.subTest(language=language):
+                answer = self.answer(self.call(MISSING, value, headers={'Accept-Language': language}))
+                self.assertEqual(answer, baseline)
+        self.assertEqual(self.call(MISSING, value).json(), {'code': 'not_found', 'message': 'Record does not exist'})
+
+    def test_every_preflight_refusal_does_the_same_queries(self):
+        key, _value = self.make_publishable()
+        url = f'{BOUND}/{self.intake.id}'
+
+        def queries(origin):
+            self.env.flush_all()
+            before = self.env.cr.sql_log_count
+            response = self.call(url, method='OPTIONS', headers={'Origin': origin})
+            self.assertEqual(response.status_code, 404)
+            return self.env.cr.sql_log_count - before
+
+        self.call(url, method='OPTIONS', headers={'Origin': 'https://warm.example.com'})
+        refused = queries('https://evil.example.com')
+        self.assertEqual(self.call(url, method='OPTIONS', headers={'Origin': ORIGIN}).status_code, 204)
+        self.intake.company_id = self.other
+        self.assertEqual(queries(ORIGIN), refused, 'an allowed origin whose record left the key company')
+        set_probe_feature(self, enabled=False)
+        queries(ORIGIN)  # the first request after a feature change refills the entitlement caches
+        self.assertEqual(queries(ORIGIN), refused, 'a closed feature')
+        key.unlink()
+        self.assertEqual(queries(ORIGIN), refused, 'no publishable key at all')
+
+    def test_a_read_is_answered_in_a_tenant_suspended_for_non_payment(self):
+        key, value = self.make_key()
+        self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write(
+            {'status': 'suspended', 'suspension_reason': 'non_payment'},
+        )
+        answer = self.call(ECHO, value, method='GET')
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json()['key_id'], key.id)
+
+    def test_an_origin_is_matched_whole(self):
+        for origin in (f'{ORIGIN}\n', f'{ORIGIN}/', f' {ORIGIN}', 'http://forms.example.com', 'https://*.example.com'):
+            with self.subTest(origin=origin), self.assertRaises(ValidationError):
+                self.make_key(
+                    kind='publishable', scopes=['test_keys.bound'], bound_model=BOUND_MODEL,
+                    bound_res_id=self.intake.id, allowed_origins=[origin],
+                )
+
+    def test_the_audit_trail_is_read_by_the_manage_capability(self):
+        manage = self.env.ref('liwan_integrations_sa.group_cap_integrations_manage')
+        rows = self.env['ir.model.access'].search([
+            ('model_id.model', '=', 'liwan.integration.key.audit'), ('group_id', '=', manage.id), ('perm_read', '=', True),
+        ])
+        self.assertTrue(rows)
+
+    def test_a_company_is_created_without_the_machine_identity(self):
+        self.env['ir.model.data'].search([('module', '=', 'liwan_integrations_sa'), ('name', '=', 'user_integration_key')]).unlink()
+        self.env.registry.clear_cache()
+        self.assertTrue(self.env['res.company'].create({'name': 'Company without the identity'}))
+
+    def test_a_failure_of_the_decision_is_the_single_refusal(self):
+        """A bound model the machine identity cannot read must not leak as a 403 or 500."""
+        partner = self.env['res.partner'].create({'name': 'Bound', 'company_id': self.env.company.id})
+        _key, value = self.make_key(
+            scopes=['test_keys.echo', 'test_keys.partner'], bound_model='res.partner', bound_res_id=partner.id,
+        )
+        baseline = self.answer(self.call(ECHO))
+        with self.assertLogs('odoo.addons.liwan_integrations_sa.integration_audit', level='WARNING') as captured:
+            answer = self.answer(self.call(ECHO, value))
+        self.assertEqual(answer, baseline)
+        self.assertEqual(answer[0], 404)
+        failure = [line for line in captured.output if 'error=AccessError' in line]
+        self.assertEqual(len(failure), 1, captured.output)
+        self.assertIn('outcome=refused', failure[0])
+        self.assertNotIn(value, failure[0])
+        self.assertNotIn('Bearer', failure[0])
+
+    def test_the_payload_company_is_the_keys_company(self):
+        key, value = self.make_key()
+        allowed = self.call(ECHO, value, body={'company_id': key.company_id.id})
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+        foreign = self.call(ECHO, value, body={'company_id': self.other.id})
+        self.assertEqual((foreign.status_code, foreign.json()['code']), (404, 'not_found'), foreign.text)
+        foreign_key, foreign_value = self.make_key(company=self.other)
+        self.assertEqual(self.call(ECHO, foreign_value, body={'company_id': self.other.id}).status_code, 200)
+        self.assertEqual(self.call(ECHO, foreign_value, body={'company_id': key.company_id.id}).status_code, 404)
+        self.assertEqual(foreign_key.company_id, self.other)
+
+    def test_a_bound_record_must_stay_in_the_keys_company(self):
+        partner = self.env['res.partner'].create({'name': 'Bound', 'company_id': self.env.company.id})
+        key, _value = self.make_key(scopes=['test_keys.partner'], bound_model='res.partner', bound_res_id=partner.id)
+        self.assertEqual(key._liwan_require_bound('res.partner', partner), partner)
+        for refused in (partner.id + 1, 0, True, 'x'):
+            with self.subTest(record=refused), self.assertRaises(IntegrationRefused):
+                key._liwan_require_bound('res.partner', refused)
+        partner.company_id = self.other
+        with self.assertRaises(IntegrationRefused):
+            key._liwan_require_bound('res.partner', partner)
+        partner.company_id = self.env.company
+        partner.active = False
+        with self.assertRaises(IntegrationRefused):
+            key._liwan_require_bound('res.partner', partner)
+
+    def test_a_publishable_request_for_a_record_moved_to_another_company_is_refused(self):
+        _key, value = self.make_publishable()
+        url = f'{BOUND}/{self.intake.id}'
+        self.assertEqual(self.call(url, value, headers={'Origin': ORIGIN}).status_code, 200)
+        self.intake.company_id = self.other
+        self.assertEqual(self.call(url, value, headers={'Origin': ORIGIN}).status_code, 404)
+
+    def test_old_buckets_are_purged(self):
+        key, _value = self.make_key()
+        Bucket = self.env['liwan.integration.key.bucket']
+        old = Bucket.create({'key_id': key.id, 'minute': fields.Datetime.now() - timedelta(hours=25), 'request_count': 1})
+        recent = Bucket.create({'key_id': key.id, 'minute': fields.Datetime.now() - timedelta(hours=1), 'request_count': 1})
+        Bucket._liwan_purge_old()
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+
+    def test_cors_preflight_and_answer_headers(self):
+        _key, value = self.make_publishable()
+        preflight = self.call(f'{BOUND}/{self.intake.id}', method='OPTIONS', headers={'Origin': ORIGIN})
+        self.assertEqual(preflight.status_code, 204, preflight.text)
+        self.assertEqual(preflight.headers['Access-Control-Allow-Origin'], ORIGIN)
+        self.assertEqual(preflight.headers['Access-Control-Allow-Methods'], 'POST')
+        self.assertEqual(preflight.headers['Access-Control-Allow-Headers'], 'Authorization, Content-Type')
+        self.assertEqual(preflight.headers['Vary'], 'Origin')
+        self.assertNotIn('Access-Control-Allow-Credentials', preflight.headers)
+        answer = self.call(f'{BOUND}/{self.intake.id}', value, headers={'Origin': ORIGIN})
+        self.assertEqual(answer.headers['Access-Control-Allow-Origin'], ORIGIN)
+        self.assertEqual(answer.headers['Access-Control-Expose-Headers'], 'Retry-After')
+        self.assertNotIn('Set-Cookie', answer.headers)
+
+    def test_the_key_value_never_reaches_a_log(self):
+        with self.assertLogs(level='INFO') as captured:
+            key, value = self.make_key()
+            self.call(ECHO, value)
+            self.call(ECHO, WRONG_VALUE)
+            new_value = key._liwan_rotate()
+            self.call(ECHO, value)
+            self.call(ECHO, new_value)
+        text = '\n'.join(captured.output)
+        for secret in (value, new_value, WRONG_VALUE, key.value_hash, 'Bearer '):
+            self.assertNotIn(secret, text)
+        audit = [line for line in captured.output if 'integration_audit' in line]
+        self.assertTrue(any(f'key={key.id} ' in line and 'outcome=ok' in line for line in audit), audit)
+        self.assertTrue(any('key=none ' in line and 'outcome=refused' in line for line in audit), audit)
+
+    def test_both_commercial_modes(self):
+        _key, value = self.make_key()
+        for mode in ('saas', 'non_saas'):
+            with self.subTest(mode=mode):
+                MembershipCase.set_mode(self, mode)
+                self.assertEqual(self.call(ECHO, value).status_code, 200)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestIntegrationKeyMachineIdentity(IntegrationKeyCase):
+
+    def as_machine(self, model, company=None):
+        return self.env[model].with_user(self.machine).with_context(allowed_company_ids=[(company or self.env.company).id])
+
+    def test_the_identity_cannot_sign_in_and_has_no_password(self):
+        self.assertFalse(self.machine.active)
+        self.assertIn(self.env.ref('liwan_integrations_sa.group_integration_key'), self.machine.group_ids)
+        self.assertFalse(self.machine.has_group('base.group_user'))
+
+    def test_the_identity_only_reads_keys_and_counters(self):
+        key, _value = self.make_key()
+        Key = self.as_machine('liwan.integration.key')
+        self.assertEqual(Key.browse(key.id).name, key.name)
+        for operation in ('write', 'unlink', 'create'):
+            with self.subTest(operation=operation), self.assertRaises(AccessError):
+                Key.check_access(operation)
+        for model in ('liwan.integration.key.usage', 'liwan.integration.key.bucket'):
+            records = self.as_machine(model)
+            records.check_access('read')
+            for operation in ('write', 'create', 'unlink'):
+                with self.subTest(model=model, operation=operation), self.assertRaises(AccessError):
+                    records.check_access(operation)
+
+    def test_pinned_to_one_company_the_identity_sees_only_its_keys(self):
+        mine, _value = self.make_key()
+        foreign, _value = self.make_key(company=self.other)
+        everywhere = self.env['liwan.integration.key'].with_user(self.machine).search([])
+        self.assertEqual(everywhere & (mine | foreign), mine | foreign, 'the lookup sees every company')
+        pinned = self.as_machine('liwan.integration.key', self.other).search([])
+        self.assertEqual(pinned & (mine | foreign), foreign)
+
+    def test_the_identity_reads_nothing_else(self):
+        for model in ('res.partner', 'liwan.integration.secret', 'liwan.integration.key.audit', 'liwan.integration.sender'):
+            with self.subTest(model=model), self.assertRaises(AccessError):
+                self.as_machine(model).check_access('read')
+
+    def test_the_identity_is_a_protected_technical_account(self):
+        service = self.env['liwan.access.service']
+        self.assertIn(self.machine.id, service._liwan_technical_user_ids())
+        with self.assertRaises(LiwanAccessRule) as refused:
+            service._liwan_assert_account_reactivation(self.machine)
+        self.assertEqual((refused.exception.code, refused.exception.status), ('protected_user', 403))
+        with self.assertRaises(LiwanAccessRule) as refused:
+            service._liwan_assert_user_scope(self.machine)
+        self.assertEqual((refused.exception.code, refused.exception.status), ('not_found', 404))
+        self.assertNotIn(self.machine, self.env['res.users'].search(service._liwan_account_user_domain({})))
+
+    def test_the_company_grant_needs_the_inactive_account(self):
+        service = self.env['liwan.access.service']
+        acting = service.with_user(self.machine).with_context(allowed_company_ids=self.env.company.ids)
+        self.assertEqual(acting._liwan_model_company_ids('liwan.integration.key', 'read'), self.env.company.ids)
+        self.assertEqual(acting._liwan_model_company_ids('res.partner', 'read'), [])
+        self.machine.active = True
+        self.assertFalse(acting._liwan_acting_integration_user())
+
+    def test_the_identity_is_a_member_of_every_company(self):
+        third = self.env['res.company'].create({'name': 'Integration keys company C'})
+        self.assertIn(third, self.machine.company_ids)
+        self.assertIn(self.other, self.machine.company_ids)
