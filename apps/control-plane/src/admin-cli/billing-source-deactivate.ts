@@ -1,5 +1,5 @@
 import { revokeActivation } from '../billing-source/activation.js'
-import { auditedTransactionPool } from './audit.js'
+import { runAudited } from './audit.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
 import { billingSourceContext } from './billing-source-support.js'
 
@@ -15,6 +15,6 @@ export const billingSourceDeactivate: CliCommand = async ({ pool, config, out },
   if (!found) throw new Error('activation_not_found')
   if (found.ended_at) { out(`already revoked: activation ${activationId}`); return }
   const audit = { action: 'subscription.billing_source_deactivated', subject: activationId, metadata: { subscription_id: found.subscription_id } }
-  await revokeActivation(auditedTransactionPool(pool, parsed, audit), { activationId, actor: parsed.operator, reason: parsed.reason }, ctx)
+  await runAudited(pool, parsed, audit, handle => revokeActivation(handle, { activationId, actor: parsed.operator, reason: parsed.reason }, ctx))
   out(parsed.dryRun ? `dry run: would revoke activation ${activationId} (subscription ${found.subscription_id})` : `revoked activation ${activationId} (subscription ${found.subscription_id})`)
 }

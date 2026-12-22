@@ -85,6 +85,16 @@ suite('the operator writer of the entitlement state guard (requires CONTROL_TEST
     expect((await status(id)).source).toBe('manual')
   })
 
+  it('refuses a status write when no writer is declared, the vendor moves included', async () => {
+    const active = await tenant('manual')
+    const vendor = await tenant('manual', { status: 'suspended', reason: 'vendor' })
+    const undeclared = (sql: string, id: string) => transaction(pool, client => client.query(sql, [id]))
+    await expect(undeclared("UPDATE entitlement_state SET status='suspended',suspension_reason='vendor' WHERE control_tenant_id=$1", active)).rejects.toThrow('entitlement_source_refused')
+    await expect(undeclared("UPDATE entitlement_state SET status='active',suspension_reason=NULL WHERE control_tenant_id=$1", vendor)).rejects.toThrow('entitlement_source_refused')
+    expect(await status(active)).toMatchObject({ status: 'active', suspension_reason: null })
+    expect(await status(vendor)).toMatchObject({ status: 'suspended', suspension_reason: 'vendor' })
+  })
+
   it('keeps the source writers as they were: only the tenant\'s own source writes its status', async () => {
     const id = await tenant('billing_source')
     for (const writer of ['billing', 'manual'] as const) {

@@ -5,6 +5,8 @@ import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { seedTenant } from '../billing-source/__tests__/support.js'
 import { transaction } from '../db.js'
 import { declareWriter } from '../entitlements/source.js'
+import { PENDING_STATUS_SQL, recordStatusPushed, writeSourceStatus } from '../entitlements/lifecycle.js'
+import { setVendorSuspension } from '../entitlements/operator-status.js'
 import { assertReleaseAuthority } from '../entitlements/authority.js'
 import { grantPermanentEntitlement, type ManualGrantInput } from '../entitlements/manual.js'
 import { manualReleaseSink } from '../entitlements/manual-sink.js'
@@ -122,6 +124,24 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     expect((await pool.query('SELECT control_tenant_id FROM billing_source_subscriptions WHERE control_tenant_id=$1', [tenant])).rowCount).toBe(1)
   })
 
+  it('replacing the billing source lifts its non-payment read-only state: active again, the push queued, the lift in the audit row', async () => {
+    const tenant = await seedTenant(pool, 'billing_source')
+    await transaction(pool, async c => { await writeSourceStatus(c, 'billing_source', tenant, { status: 'suspended', reason: 'non_payment' }); await recordStatusPushed(c, tenant, 'suspended', 'non_payment') })
+    expect(await grant(tenant, { replaces: 'billing_source' })).toMatchObject({ outcome: 'granted', replaced: 'billing_source' })
+    expect(await source(tenant)).toMatchObject({ source: 'manual', status: 'active' })
+    expect((await pool.query('SELECT suspension_reason FROM entitlement_state WHERE control_tenant_id=$1', [tenant])).rows[0].suspension_reason).toBeNull()
+    expect((await pool.query(PENDING_STATUS_SQL)).rows).toContainEqual({ tenant_id: tenant, wanted: 'active' })
+    expect((await audits(tenant))[0].metadata).toMatchObject({ replaced: 'billing_source', lifted_non_payment: true })
+  })
+
+  it('a vendor suspension survives the replacement and is lifted only by resume', async () => {
+    const tenant = await seedTenant(pool, 'billing_source')
+    await transaction(pool, async c => { await declareWriter(c, 'operator'); await setVendorSuspension(c, tenant, true) })
+    await grant(tenant, { replaces: 'billing_source' })
+    expect((await pool.query('SELECT status,suspension_reason FROM entitlement_state WHERE control_tenant_id=$1', [tenant])).rows[0]).toEqual({ status: 'suspended', suspension_reason: 'vendor' })
+    expect((await audits(tenant))[0].metadata).not.toHaveProperty('lifted_non_payment')
+  })
+
   it('refuses to replace a billing tenant that is not settled, writing nothing', async () => {
     const pastDue = await billingTenant('past_due')
     const before = await written(pastDue.tenantId)
@@ -134,6 +154,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state)
       VALUES($1,$2,$3,$4,repeat('a',64),'test',1,'busy','queued')`, [randomUUID(), t.tenantId, randomUUID(), { operation: 'reconfigure', authority: {} }])
     await expect(grant(t.tenantId, { replaces: 'billing' })).rejects.toThrow('entitlement_source_switch_busy')
+    await expect(grant(t.tenantId, { replaces: 'billing', dryRun: true })).rejects.toThrow('entitlement_source_switch_busy')
     expect((await source(t.tenantId)).source).toBe('billing')
     expect((await pool.query('SELECT renewal_at FROM subscriptions WHERE id=$1', [t.subscription])).rows[0].renewal_at).not.toBeNull()
     expect(await audits(t.tenantId)).toHaveLength(0)
@@ -207,6 +228,31 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     expect(await releases(tenant)).toHaveLength(1)
   })
 
+  it('re-granting the applied grant while another grant is queued is the in-flight refusal, not already granted', async () => {
+    const tenant = await seedTenant(pool, 'manual')
+    await grant(tenant, { apps: ['crm'] })
+    await deliver(tenant)
+    await grant(tenant, { apps: ['crm', 'people'] })
+    await expect(grant(tenant, { apps: ['crm'] })).rejects.toThrow('a delivery to this tenant is queued; finish or cancel it first')
+    expect(await releases(tenant)).toHaveLength(2)
+    expect(await jobs(tenant)).toHaveLength(2)
+  })
+
+  it('re-granting the applied grant after the other grant\'s delivery failed revokes that grant and queues a new release', async () => {
+    const tenant = await seedTenant(pool, 'manual')
+    const first = await grant(tenant, { apps: ['crm'] })
+    await deliver(tenant)
+    await grant(tenant, { apps: ['crm', 'people'] })
+    await pool.query("UPDATE shared_jobs SET state='failed' WHERE id=$1", [(await jobs(tenant)).at(-1)!.id])
+    expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'granted', digest: first.digest, apps: ['crm'], replaced: null })
+    const rows = await releases(tenant)
+    expect(rows.map(r => r.authorized)).toEqual([true, false, true])
+    expect(rows[2].applied_at).toBeNull()
+    expect((await jobs(tenant)).at(-1)).toMatchObject({ state: 'queued', payload: { authority: { order_id: rows[2].id } } })
+    expect(await deliver(tenant)).toMatchObject({ state: 'verified' })
+    expect(await grant(tenant, { apps: ['crm'] })).toEqual({ outcome: 'already_granted', digest: first.digest })
+  })
+
   describe('the manual sink', () => {
     const jobOf = (tenant: string, r: { id: string; revision_id: string }) =>
       ({ controlTenantId: tenant, authority: { order_id: r.id, target_revision_id: r.revision_id, entitlement: { digest: 'x' }, branches: { apply: [], archive: [] } } }) as unknown as SharedReconfigureJob
@@ -253,7 +299,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
     })
   })
 
-  describe('the periodic jobs leave a manual grant alone', () => {
+  describe('billing\'s own rows around a replaced workspace', () => {
     const api = client(pool)
     const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
     const origin = 'https://liwan.test'
@@ -272,8 +318,8 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       planRevision = published.body
     })
 
-    /** A workspace billing really fed: an applied paid subscription whose renewal fell due and was invoiced, the invoice unpaid and past its due date. */
-    async function billedWorkspace({ cancelRenewal = true } = {}) {
+    /** A workspace billing really fed: an applied paid subscription whose renewal fell due and was invoiced; unless `settleInvoices`, that invoice is still open. */
+    async function billedWorkspace({ cancelRenewal = true, settleInvoices = true } = {}) {
       const customer = randomUUID(), tenantId = randomUUID(), slug = `t${tenantId.replaceAll('-', '').slice(0, 20)}`
       await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Survival customer', 'Manager', `survival-${customer}@example.test`])
       const quote = await createQuoteForCustomer(pool, { customer_id: customer, request: { kind: 'new', plan_revision_id: planRevision.id, bundle_revision_ids: [], cadence: monthly, requested_extra_branches: 0, requested_users: 1, requested_storage_mb: 0 } })
@@ -288,6 +334,7 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       await generateRenewals(pool, { now: new Date('2026-10-02T08:00:00Z'), returnOrigin: fixedReturnOrigin(origin) })
       if (cancelRenewal) await pool.query("UPDATE orders SET cancelled=true WHERE subscription_id=$1 AND kind='renewal'", [order.subscription_id])
       expect((await pool.query("SELECT count(*)::int AS n FROM invoices WHERE subscription_id=$1 AND status='issued'", [order.subscription_id])).rows[0].n).toBe(1)
+      if (cancelRenewal && settleInvoices) await pool.query("UPDATE invoices SET status='void' WHERE subscription_id=$1 AND status='issued'", [order.subscription_id])
       return { tenantId, customer, subscription: order.subscription_id as string }
     }
 
@@ -324,13 +371,45 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       expect(await written(workspace.tenantId)).toBe(before)
     })
 
+    it('refuses to replace billing while money is in flight: an open invoice, a credit pending, a transfer under review, a refund not paid out', async () => {
+      const invoice = async (subscription: string) => (await pool.query("SELECT id,customer_id,currency,exponent,total_minor FROM invoices WHERE subscription_id=$1 ORDER BY created_at LIMIT 1", [subscription])).rows[0]
+      const money = /the billing subscription has money in flight/
+      const refused = async (workspace: { tenantId: string }) => {
+        const before = await written(workspace.tenantId)
+        await expect(grant(workspace.tenantId, { replaces: 'billing' })).rejects.toThrow(money)
+        expect(await written(workspace.tenantId)).toBe(before)
+      }
+      await refused(await billedWorkspace({ settleInvoices: false }))
+
+      const credit = await billedWorkspace()
+      await pool.query("UPDATE invoices SET status='credit_pending' WHERE id=$1", [(await invoice(credit.subscription)).id])
+      await refused(credit)
+
+      const refund = await billedWorkspace()
+      const paid = await invoice(refund.subscription)
+      await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
+        VALUES($1,$2,$3,'credit_note','Refund still to pay out',$4,$5,$6,'pending','test','system','duplicate_payment')`, [randomUUID(), paid.id, paid.customer_id, paid.total_minor, paid.currency, paid.exponent])
+      await refused(refund)
+
+      const transfer = await billedWorkspace()
+      const target = await invoice(transfer.subscription), order = (await pool.query('SELECT id FROM orders WHERE subscription_id=$1 ORDER BY created_at LIMIT 1', [transfer.subscription])).rows[0].id
+      const receipt = randomUUID()
+      await pool.query("INSERT INTO payment_receipts(id,customer_id,invoice_id,content,media_type,size_bytes,sha256,uploaded_by) VALUES($1,$2,$3,'\\x00','application/pdf',1,repeat('a',64),'test')", [receipt, target.customer_id, target.id])
+      await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,amount_minor,currency,exponent,status,kind,receipt_id,recorded_by,review_state)
+        VALUES($1,$2,$3,'bank_transfer','live',100,'SAR',2,'succeeded','bank_transfer',$4,'sales','pending')`, [randomUUID(), order, target.id, receipt])
+      await refused(transfer)
+    })
+
     it('survives every scheduler pass: renewal, dunning, trial and free-base jobs touch neither its release nor its status', async () => {
       const renewing = await billedWorkspace(), locked = await billedWorkspace(), trialing = await billedWorkspace()
       const bare = await seedTenant(pool, 'manual')
       for (const workspace of [renewing, locked, trialing]) { await grant(workspace.tenantId, { replaces: 'billing' }); await deliver(workspace.tenantId) }
       await grant(bare)
       await deliver(bare)
-      // Billing's own rows now say that everything is due, the unpaid invoice is overdue and the renewal is armed again: the jobs must still leave the grant alone.
+      // Billing's own rows now say that everything is due, an unpaid invoice is overdue and the renewal is armed again: the jobs must still leave the grant alone.
+      await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,issued_at,due_at)
+        SELECT gen_random_uuid(),customer_id,subscription_id,order_id,kind,'issued',currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,issued_at,due_at
+        FROM invoices WHERE subscription_id=$1 AND status='void' ORDER BY created_at DESC LIMIT 1`, [renewing.subscription])
       await pool.query("UPDATE subscriptions SET renewal_at='2026-10-01',revision=revision+1 WHERE id=$1", [renewing.subscription])
       await pool.query("UPDATE renewals SET status='superseded' WHERE subscription_id=$1", [renewing.subscription])
       await pool.query(`INSERT INTO free_base_locks(subscription_id,pre_lock_revision_id,period_start,armed_at,trial_ended_at,cause,next_attempt_at)

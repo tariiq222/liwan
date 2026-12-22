@@ -22,7 +22,7 @@ BEGIN
   ELSIF NEW.source <> OLD.source THEN
     IF writer IS DISTINCT FROM 'switch' OR NEW.source='billing' OR OLD.status='ended' THEN RAISE EXCEPTION 'entitlement_source_switch_refused'; END IF;
   ELSIF (NEW.status,NEW.suspension_reason) IS DISTINCT FROM (OLD.status,OLD.suspension_reason) AND writer IS DISTINCT FROM NEW.source
-    AND NOT (writer='operator' AND ((OLD.status='active' AND NEW.status='suspended' AND NEW.suspension_reason='vendor')
+    AND NOT (writer IS NOT DISTINCT FROM 'operator' AND ((OLD.status='active' AND NEW.status='suspended' AND NEW.suspension_reason='vendor')
       OR (OLD.status='suspended' AND OLD.suspension_reason='vendor' AND NEW.status='active' AND NEW.suspension_reason IS NULL))) THEN
     RAISE EXCEPTION 'entitlement_source_refused';
   END IF;

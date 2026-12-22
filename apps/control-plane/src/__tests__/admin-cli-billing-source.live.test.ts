@@ -3,14 +3,16 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Pool } from 'pg'
+import { Pool, type QueryResult } from 'pg'
 import { createRelease } from '../commercial/catalog-releases.js'
 import { migrate } from '../db.js'
-import { MAPPING } from '../billing-source/__tests__/support.js'
+import { MAPPING, snapshotOf } from '../billing-source/__tests__/support.js'
 import { seedSubscription } from '../billing-source/__tests__/source-support.js'
 import { seedTenant } from '../billing-source/__tests__/support.js'
 import { setup } from './commercial-helpers.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
+import { billingSourceActivate } from '../admin-cli/billing-source-activate.js'
+import type { Config } from '../config.js'
 import { runAdminCli } from './helpers/admin-cli.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
@@ -147,6 +149,30 @@ suite('admin CLI billing-source commands (requires CONTROL_TEST_DATABASE_URL)', 
       expect(total).toBe(before + 1)
       expect(await totalAudits()).toBe(total)
     }, 150_000)
+
+    it('keeps no audit row when another operator activated first: the command fails and the transaction rolls back', async () => {
+      const id = nextId(), until = iso(10)
+      await seedSubscription(pool, { id })
+      // The command read the subscription as suspended; by the time it writes, the source already keeps it active.
+      let served = false
+      const stalePool = new Proxy(pool, {
+        get(target, property) {
+          if (property === 'query') return (text: string, values?: unknown[]): Promise<Pick<QueryResult, 'rows' | 'rowCount'>> => {
+            if (!served && /FROM billing_source_subscriptions WHERE subscription_id/.test(text)) { served = true; return Promise.resolve({ rows: [{ snapshot: snapshotOf({ id, status: 'suspended' }) }], rowCount: 1 }) }
+            return target.query(text, values)
+          }
+          const value = Reflect.get(target, property)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      const before = await totalAudits()
+      const args = [String(id), '--valid-until', until, '--reason', 'customer paid by transfer', '--operator', 'alice']
+      await expect(billingSourceActivate({ pool: stalePool, config: { billingSource: { mapping: MAPPING } } as Config, out: () => {} }, args))
+        .rejects.toThrow('subscription became active meanwhile; nothing was activated')
+      expect(served).toBe(true)
+      expect(await activations(id)).toEqual([])
+      expect(await totalAudits()).toBe(before)
+    }, 60_000)
 
     it('refuses wrong ids, a bad date, an ended subscription and an unconfigured source, and writes nothing', async () => {
       const id = nextId(), ended = nextId(), active = nextId()

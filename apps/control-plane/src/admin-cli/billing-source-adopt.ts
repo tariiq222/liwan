@@ -1,5 +1,5 @@
 import { handOver } from '../billing-source/handover.js'
-import { auditedTransactionPool } from './audit.js'
+import { runAudited } from './audit.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
 import { billingSourceContext, liwanSubscriptionId } from './billing-source-support.js'
 import { tenantSource } from './tenant-subscription.js'
@@ -19,6 +19,6 @@ export const billingSourceAdopt: CliCommand = async ({ pool, config, out }, args
   const where = `tenant ${tenantId} subscription ${subscriptionId}`
   if (source === 'billing_source' && bound === tenantId) { out(`already adopted: ${where}`); return }
   const audit = { action: 'tenant.billing_source_adopted', subject: tenantId, metadata: { subscription_id: subscriptionId, from_source: source } }
-  await handOver(auditedTransactionPool(pool, parsed, audit), { tenantId, subscriptionId, actor: parsed.operator, reason: parsed.reason }, ctx)
+  await runAudited(pool, parsed, audit, handle => handOver(handle, { tenantId, subscriptionId, actor: parsed.operator, reason: parsed.reason }, ctx))
   out(parsed.dryRun ? `dry run: would adopt ${where} (from ${source})` : `adopted ${where} (from ${source})`)
 }

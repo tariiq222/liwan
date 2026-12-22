@@ -72,13 +72,15 @@ suite('billing source: handing a workspace over', () => {
   })
 
   it('refuses a workspace with money in billing, and leaves everything as it was', async () => {
-    const paid = await billingWorkspace(), unapplied = await billingWorkspace(), suspended = await billingWorkspace(), cancelling = await billingWorkspace()
+    const paid = await billingWorkspace(), unapplied = await billingWorkspace(), suspended = await billingWorkspace(), cancelling = await billingWorkspace(), invoiced = await billingWorkspace()
+    await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,issued_at,due_at)
+      VALUES($1,$2,$3,'adjustment','issued','SAR',2,0,0,0,'2027-01-01','2027-02-01',now(),now())`, [randomUUID(), invoiced.customer, invoiced.subscription])
     await order(paid, { payment_state: 'paid', fulfillment_state: 'applied' })
     await order(unapplied, { payment_state: 'not_required', fulfillment_state: 'queued' })
     await pool.query('UPDATE subscriptions SET manual_suspension=true,revision=revision+1 WHERE id=$1', [suspended.subscription])
     await pool.query("UPDATE subscriptions SET cancel_requested_at=now(),cancel_requested_by='customer',revision=revision+1 WHERE id=$1", [cancelling.subscription])
     const cases: [Awaited<ReturnType<typeof billingWorkspace>>, string][] = [
-      [paid, 'order_open'], [unapplied, 'order_open'], [suspended, 'subscription_not_settled'], [cancelling, 'subscription_not_settled']]
+      [paid, 'order_open'], [unapplied, 'order_open'], [suspended, 'subscription_not_settled'], [cancelling, 'subscription_not_settled'], [invoiced, 'payment_open']]
     for (const [w, why] of cases) {
       const id = await stored()
       await expect(hand(w.tenant, id)).rejects.toThrow(`billing_source_handover_${why}`)
