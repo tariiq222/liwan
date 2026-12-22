@@ -37,7 +37,9 @@ ENDED_RESOLVE_FOR = timedelta(days=30)
 ENDED_RESOLVE_EVERY = timedelta(hours=1)
 # The most open attempts one change of the gateway's secret key looks up at the gateway; the tenant repeats the request, and
 # every payment found is settled and committed, and every other overdue attempt looked up is stamped as asked, so a repeat
-# looks up the ones never asked first and ends the ones beyond its batch that were asked before.
+# looks up the ones never asked first. More open attempts do not refuse the key change: any earlier ask counts (the cron's
+# own included), and an attempt beyond the first batch looked up that was asked earlier ends as ``key_replaced`` without a
+# lookup; a payment captured for one of those is found only by a person checking the gateway (a documented limit).
 KEY_CHANGE_LOOKUP_BATCH = 50
 # A refusal with one of these statuses says nothing about the payment: the outcome is unknown, like a server error.
 RETRYABLE_STATUSES = (408, 409, 425, 429)
@@ -541,8 +543,10 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         after a day, and not asked about a moment ago, may end as ``key_replaced`` (the invoice's charges then answer
         ``unknown``, ``_liwan_charge_earlier``); it is returned for the caller to end together with the key write
         (``_liwan_charge_end_for_key_change``), never here, so a later refusal leaves it open. One beyond the batch that
-        an earlier request already asked about (``liwan_gateway_checked_at``, older than ``FRESH_ATTEMPT``) may end
-        without a new lookup. When the request is refused anyway (an attempt still waits), the overdue attempts looked
+        was asked about earlier (``liwan_gateway_checked_at``, older than ``FRESH_ATTEMPT``; any earlier ask counts, the
+        cron's own included, which stamps it in ``_liwan_charge_resolve`` before every ask, even one refused for the key)
+        may end as ``key_replaced`` without a new lookup, so a payment captured for it is found only by a person checking
+        the gateway (a documented limit). When the request is refused anyway (an attempt still waits), the overdue attempts looked
         up now are stamped, on a cursor that commits at once, so the repeat does not count them as unasked: the key write
         never follows a stamp of its own request, whose row lock a stamp made after the request's snapshot would fail.
 
@@ -651,8 +655,10 @@ class LiwanPaymentsChargeService(models.AbstractModel):
                 tx._liwan_charge_fail('key_replaced', self.env._("The gateway's key was replaced before the charge was resolved."))
             settled = settled or (tx.state == 'done' and not tx.is_post_processed)
         if settled:
-            self.env['payment.provider']._toggle_post_processing_cron()
-            self.env.ref('payment.cron_post_process_payment_tx')._trigger()
+            cron = self.env.ref('payment.cron_post_process_payment_tx')
+            if not cron.active:  # Writing ``active`` fails while the stock cron is executing; the trigger still fires.
+                self.env['payment.provider']._toggle_post_processing_cron()
+            cron._trigger()
         return blocked
 
     @api.model

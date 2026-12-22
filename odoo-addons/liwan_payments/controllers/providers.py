@@ -200,8 +200,10 @@ class PaymentProviderController(http.Controller):
         tenant to repeat the request. Only when none remain are the new keys and mode applied, and a failure of the
         gateway check then keeps nothing of them. A new secret key (one the gateway does not hold already) is refused with
         422 ``charges_unresolved`` while an off-session charge of the gateway younger than a day waits for the gateway's
-        answer, or more than 50 are open (repeat the request: every payment found is settled at once); older ones that
-        stay unknown end as ``key_replaced`` in the same transaction as the key, never before a refusal. The request holds the gateway's lock from
+        answer (more than 50 open overdue attempts do not refuse it: at most 50 are looked up a request, every payment found is
+        settled at once); older ones that stay unknown end as ``key_replaced`` in the same transaction as the key, never
+        before a refusal. Any earlier ask counts, the cron's own included, so an attempt beyond the first 50 looked up ends
+        as ``key_replaced`` if it was asked earlier; a payment captured for it is found only by a person checking the gateway. The request holds the gateway's lock from
         here to its commit: while a card is being saved or charged it answers 409 ``provider_busy``.
         """
         unknown = set(payload) - UPDATE_FIELDS

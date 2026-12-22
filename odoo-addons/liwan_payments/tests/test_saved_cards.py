@@ -1490,6 +1490,29 @@ class TestProviderChangeWithCards(SavedCardCase):
         self.assertEqual(set(attempts.mapped('liwan_charge_reason')), {'key_replaced'})
         self.assertEqual(self.moyasar.sudo().moyasar_secret_key, 'sk_live_replacement')
 
+    def test_cron_asked_attempts_beyond_the_batch_end_as_key_replaced_without_refusing_the_change(self):
+        self.save_card()
+        refused = (401, {})
+        self.gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        self.gateway.on('GET', '/payments/', self.by_key(refused, (404, {})))
+        self.gateway.on('DELETE', '/tokens/', self.by_key(refused, (204, {})))
+        attempts = self.env['payment.transaction'].concat(*(
+            self.open_attempt(self.fresh_invoice()) for _count in range(KEY_CHANGE_LOOKUP_BATCH + 10)
+        ))
+        self.age(attempts, UNRESOLVED_CHARGE + timedelta(hours=1))
+        # The cron stamped every attempt when it asked about it, even when the stored key was refused.
+        self.env.cr.execute(
+            'UPDATE payment_transaction SET liwan_gateway_checked_at = now() at time zone %s - %s WHERE id IN %s',
+            ['utc', FRESH_ATTEMPT * 2, tuple(attempts.ids)],
+        )
+        self.env.invalidate_all()
+        response = self.patch_provider(credentials={'moyasar_secret_key': 'sk_live_replacement'}, remove_cards=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.looked_up_payments(), KEY_CHANGE_LOOKUP_BATCH, 'only one batch is looked up')
+        self.assertEqual(set(attempts.mapped('state')), {'error'})
+        self.assertEqual(set(attempts.mapped('liwan_charge_reason')), {'key_replaced'})
+        self.assertEqual(self.moyasar.sudo().moyasar_secret_key, 'sk_live_replacement')
+
 
 class CommittedChargeCase(TransactionCase):
     """Real cursors, as the reconciliation race tests use: what these runs commit stays committed until discarded."""
