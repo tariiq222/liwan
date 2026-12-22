@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_registered_feature,
 )
 from odoo.addons.liwan_customers.models.access_service import (
+    CUSTOMERS_MANAGE,
     CUSTOMERS_READ,
     CUSTOMERS_SETTINGS_MANAGE,
 )
@@ -57,10 +58,11 @@ class CustomersSettingsController(http.Controller):
     @http.route('/api/v1/customers/settings/countries', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_registered_feature(SERVICE, FEATURE_HOOK, keys=FEATURE_KEYS, operation='read', match='any')
-    @requires_capability(CUSTOMERS_SETTINGS_MANAGE)
+    @requires_capability(CUSTOMERS_MANAGE, CUSTOMERS_SETTINGS_MANAGE, match='any')
     def list_countries(self, **_):
-        """The countries the phone country can be set to, by name in the session's language. The page that changes the
-        setting needs them, so this asks for the capability and not for the root company."""
+        """The countries by name in the session's language: the settings page sets the phone country from them, and the
+        customer form the country of an address, so a manager of customers or of the settings reads them (not only the
+        root company's)."""
         countries = request.env['res.country'].search([('code', '!=', False)], order='name')
         return dump_countries(countries.filtered(lambda country: len(country.code) == 2))
 

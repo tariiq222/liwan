@@ -96,7 +96,10 @@ class TestCustomersRoutes(CustomersCase):
         self.assertEqual(contact, {
             'id': contact['id'], 'name': 'House contact', 'erased': False, 'phone': '+966551234567', 'email': None,
             'is_company': False, 'parent': {'id': company['id'], 'name': 'Trading house'}, 'active': True,
-            'company': None, 'properties': [],
+            'company': None, 'external_ref': None, 'legal_name': None, 'tax_number': None,
+            'commercial_registration': None,
+            'address': {'street': None, 'street2': None, 'city': None, 'zip': None, 'country': None},
+            'has_logo': False, 'properties': [],
         })
         self.assertEqual(self.listed_ids('house@example'), [company['id']])
         self.assertEqual(self.listed_ids('0551234567'), [contact['id']])

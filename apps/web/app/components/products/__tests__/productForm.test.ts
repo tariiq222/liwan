@@ -47,6 +47,7 @@ const formFile = resolve(import.meta.dirname, '../ProductForm.vue')
 const baseProduct: Product = {
   id: 7,
   name: 'باقة أساسية',
+  code: null,
   type: 'service',
   list_price: 50,
   price: { unit_price: 50, amount_untaxed: 50, amount_tax: 0, amount_total: 50, currency: { id: 1, name: 'SAR', symbol: 'ر.س' } },
@@ -63,6 +64,7 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
   let dirty = false
   let setPriceInput: ((value: string) => void) | undefined
   let setName: ((value: string) => void) | undefined
+  let setCode: ((value: string) => void) | undefined
   let triggerSubmit: (() => void) | undefined
 
   const updateMutate = vi.fn(options.updateImpl ?? (async () => baseProduct))
@@ -90,7 +92,7 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
       '@/composables/products/useProductTaxChoices': {
         useProductTaxChoices: () => ({ data: Vue.ref({ items: [] }) }),
       },
-      './ProductImageField.vue': { __esModule: true, default: Vue.defineComponent({ setup: () => () => null }) },
+      '@/components/shared/form/ImageUploadField.vue': { __esModule: true, default: Vue.defineComponent({ setup: () => () => null }) },
       './ProductTaxField.vue': { __esModule: true, default: Vue.defineComponent({ setup: () => () => null }) },
     },
   })
@@ -141,6 +143,7 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
     emits: ['update:modelValue'],
     setup(props, { emit }) {
       if (props.id === 'product-name') setName = value => emit('update:modelValue', value)
+      if (props.id === 'product-code') setCode = value => emit('update:modelValue', value)
       return () => null
     },
   }))
@@ -159,6 +162,7 @@ function mountProductForm(options: { product?: Product; updateImpl?: () => Promi
     getDirty: () => dirty,
     setPriceInput: (value: string) => setPriceInput?.(value),
     setName: (value: string) => setName?.(value),
+    setCode: (value: string) => setCode?.(value),
     submit: () => triggerSubmit?.(),
     updateMutate,
     createMutate,
@@ -216,6 +220,29 @@ describe('ProductForm money field validation and dirty tracking', () => {
     expect(harness.moneyProps.submitted).toBe(true)
     expect(harness.moneyProps.error).toBe('products.form.errors.list_price')
 
+    harness.unmount()
+  })
+})
+
+describe('ProductForm code', () => {
+  it('sends the typed code in the edit, trimmed', async () => {
+    const harness = mountProductForm({ product: { ...baseProduct, description: null } })
+    await Vue.nextTick()
+    harness.setCode(' PKG-7 ')
+    await Vue.nextTick()
+    expect(harness.getDirty()).toBe(true)
+    harness.submit()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(harness.updateMutate).toHaveBeenCalledWith({ id: 7, patch: { code: 'PKG-7' } })
+    harness.unmount()
+  })
+
+  it('sends nothing for a code that did not change', async () => {
+    const harness = mountProductForm({ product: { ...baseProduct, code: 'PKG-7', description: null } })
+    await Vue.nextTick()
+    harness.submit()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(harness.updateMutate).not.toHaveBeenCalled()
     harness.unmount()
   })
 })

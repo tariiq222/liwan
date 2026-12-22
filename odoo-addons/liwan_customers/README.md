@@ -67,7 +67,20 @@ no application.
   checks the capability in the working and the root company. The one `sudo()` of the addon counts and clears values
   that the company fence hides from the root manager (`_liwan_every_party`).
 - `GET /api/v1/customers/settings/countries` lists the countries (`{id, code, name}`, by name in the session's
-  language, no paging) the phone country can be set to; it needs `customers.settings.manage` in the working company.
+  language, no paging) for the phone country setting and the country of a customer's address; it needs
+  `customers.manage` or `customers.settings.manage` in the working company.
+- A commercial party (no parent) carries its company identity on stock columns plus one field of this addon:
+  `external_ref` (`ref`), `legal_name` (`liwan_legal_name`), `tax_number` (`vat`), `commercial_registration`
+  (`company_registry`), `address` (`street`, `street2`, `city`, `zip`, `country_id`) and a logo (`image_1920`, JPEG
+  or PNG up to 5 MB, parsed by `liwan_api/serializers/image.py`; the wire says only `has_logo`). Texts are trimmed and
+  an empty one clears; a contact refuses them, and a party given a parent must clear its reference, legal name, logo,
+  tax number, commercial registration, address and state in the same write. A tax number refused by the stock VAT check (base_vat, when installed) is `422 invalid` on
+  `tax_number`. The service writes them under its marker; liwan_finance may write the tax, registry and address
+  fields under its own.
+- A non-empty `external_ref` is unique among parties, archived included, of the same company or when either party is
+  shared (`422 invalid` on `external_ref`). The service checks what the caller sees before writing, a constraint on
+  `res.partner` checks every branch, and the unique index `res_partner_liwan_party_ref_unique` covers the same
+  company and two shared parties under concurrent writes.
 - The list and the export also filter on `is_company=true|false` (anything else is `422 invalid`), so a form can search
   company customers to pick a parent.
 - `customers.enabled` is a derived key, not an entitlement: `liwan.entitlement.service` of this addon adds it to
@@ -87,9 +100,22 @@ no application.
   capability: the active parties the caller can see whose name matches `q`, as `{items: [{id, name, is_company,
   phone_last4}], total}`. The phone is never returned whole, and no other field is.
 
-## Known limit of this version
+## Contacts and the company's documents
 
-The service writes no address. When a contact with an address or commercial values (VAT, registry) is created
-under a party or moved to one, stock `res.partner._fields_sync` writes them up to the parent as the caller; for a
-protected actor (a system administrator) the `liwan_core` write guard refuses that parent write, because no
-marker covers address fields yet.
+Stock `res.partner._fields_sync` copies a company's address and tax number down to its contacts, and pushes a
+contact's own values up onto a parent that lacks them. The service keeps that sync from reaching a parent as the caller
+(a protected actor's parent write is refused by the `liwan_core` guard):
+
+- A contact that keeps its parent refuses every document key (reference, legal name, tax number, commercial
+  registration, address, logo), a null included, because clearing an address key on a contact would reach the
+  parent's through stock.
+- Moving a contact to another parent clears the copies it held (address, state, tax number, commercial registration)
+  in the same write, so stock does not push the old company's values up onto the new parent. Only a child of type
+  `contact` holds synced copies; an adopted delivery or invoice child address is its own data and is left alone.
+- The state follows its country: giving an address with a country that does not contain the stored state clears the
+  state.
+- Detaching a contact (`parent_id` null) keeps the copies it holds as its own data. This is a documented rule, not a
+  bug: the values were the contact's own copy and the party now carries them as a commercial party's documents.
+- Erasing a single contact clears its copies (address, tax number, commercial registration) while the company keeps
+  its values. This works through the `_fields_sync` override in `models/res_partner.py`, which honours the context key
+  `SKIP_UPSTREAM_SYNC`, set only by the erase in `models/privacy_hooks.py`.

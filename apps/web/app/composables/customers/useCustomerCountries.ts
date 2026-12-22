@@ -2,7 +2,7 @@ import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { CustomerCountryListSchema } from '@liwan/contracts'
 
-/** Every country, named in the session's language. Only a manager of the settings reads it, so the caller says when. */
+/** Every country, named in the session's language. A manager of customers or of the settings reads it, so the caller says when. */
 export function useCustomerCountries(enabled: MaybeRefOrGetter<boolean>) {
   const { $api } = useApi()
   const { locale } = useI18n()
