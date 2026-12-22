@@ -35,6 +35,15 @@ class TestPlatformCenterRoute(PlatformCenterCase):
         switch_center_feature(self, False)
         self.assert_refused(self.read_as(self.center_admin), 'feature_not_included')
 
+    def test_turning_the_feature_on_never_adds_it_to_the_retained_reads(self):
+        switch_center_feature(self, True)
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        self.assertNotIn('platform_center.enabled', profile.retained_read_features or [])
+        merged = self.env['liwan.entitlement.service']._liwan_merge_retained(
+            ['hr.enabled'], {'platform_center.enabled': True},
+        )
+        self.assertEqual(merged, ['hr.enabled'])
+
     def test_the_holder_of_every_capability_gets_all_nine_in_the_platform_order(self):
         switch_center_feature(self, True)
         response = self.read_as(self.center_admin)

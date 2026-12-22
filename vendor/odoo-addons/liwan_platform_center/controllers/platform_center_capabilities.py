@@ -12,7 +12,10 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_platform_center.models.access_service import CAPABILITY_KEYS
+from odoo.addons.liwan_platform_center.models.access_service import (
+    CAPABILITY_KEYS,
+    PLATFORM_CAPABILITY_KEYS,
+)
 from odoo.addons.liwan_platform_center.models.feature_registry import (
     PLATFORM_CENTER_FEATURE,
 )
@@ -23,7 +26,7 @@ class PlatformCenterCapabilitiesController(http.Controller):
     @http.route('/api/v1/platform-center/capabilities', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature(PLATFORM_CENTER_FEATURE, operation='read')
-    @requires_capability(*CAPABILITY_KEYS.values(), match='any')
+    @requires_capability(*PLATFORM_CAPABILITY_KEYS, match='any')
     def get_capabilities(self, **_):
         service = request.env['liwan.access.service']
         user = request.env.user

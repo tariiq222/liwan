@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from arch_facts import addon_of, build_facts, main, per_addon_sites, render
+from arch_facts import REPO_PATH, VENDOR_ROOT, addon_of, build_facts, main, per_addon_sites, render
+from arch_policy import LAYERS_FILE
 
 HEADER = '# Part of Odoo. See LICENSE file for full copyright and licensing details.\n'
 SUDO_FILE = 'odoo-addons/liwan_core/models/m.py'
@@ -69,6 +70,10 @@ class TestAddonOf(unittest.TestCase):
     def test_a_path_of_either_addon_folder_names_its_addon(self):
         self.assertEqual(addon_of('odoo-addons/liwan_pmo/models/m.py'), 'liwan_pmo')
         self.assertEqual(addon_of('vendor/odoo-addons/liwan_platform_center/models/m.py'), 'liwan_platform_center')
+
+    def test_the_vendor_folder_is_read_from_the_layers_file(self):
+        self.assertEqual(VENDOR_ROOT, json.loads(LAYERS_FILE.read_text(encoding='utf-8'))['vendor']['root'].strip('/'))
+        self.assertTrue(REPO_PATH.search(f'{VENDOR_ROOT}/odoo-addons/liwan_platform_center/models/m.py'))
 
     def test_other_paths_have_no_addon(self):
         for rel in ('apps/web/app.vue', 'vendor/web-layer/package.json', 'vendor/odoo-addons/liwan_platform_center', 'odoo-addons/liwan_pmo'):

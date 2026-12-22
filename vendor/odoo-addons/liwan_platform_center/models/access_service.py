@@ -3,19 +3,20 @@ from odoo import api, models
 
 # The one mapping between the platform API's capability names (PLATFORM_CAPABILITIES in
 # packages/commercial-contracts/src/platform/index.ts, in that order) and the keys of this database's catalog.
+# The keys are literals so tools/route_gate_policy.py reads them from the route's `requires_capability`.
 CAPABILITY_NAMESPACE = 'platform_center'
-PLATFORM_CAPABILITIES = (
-    'workspaces.read',
-    'workspaces.suspend',
-    'workspaces.deletion.withdraw',
-    'operations.manage',
-    'releases.read',
-    'backups.read',
-    'health.read',
-    'ai_provider.manage',
-    'audit.read',
+PLATFORM_CAPABILITY_KEYS = (
+    'platform_center.workspaces.read',
+    'platform_center.workspaces.suspend',
+    'platform_center.workspaces.deletion.withdraw',
+    'platform_center.operations.manage',
+    'platform_center.releases.read',
+    'platform_center.backups.read',
+    'platform_center.health.read',
+    'platform_center.ai_provider.manage',
+    'platform_center.audit.read',
 )
-CAPABILITY_KEYS = {name: f'{CAPABILITY_NAMESPACE}.{name}' for name in PLATFORM_CAPABILITIES}
+CAPABILITY_KEYS = {key.removeprefix(f'{CAPABILITY_NAMESPACE}.'): key for key in PLATFORM_CAPABILITY_KEYS}
 # Acting on a workspace needs seeing it. The rest stand alone: the control plane checks each name itself.
 PERMISSION_DEPENDENCIES = {
     CAPABILITY_KEYS['workspaces.suspend']: {CAPABILITY_KEYS['workspaces.read']},

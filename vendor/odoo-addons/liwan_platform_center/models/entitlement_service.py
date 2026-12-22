@@ -28,3 +28,8 @@ class LiwanPlatformCenterEntitlementService(models.AbstractModel):
         if key == PLATFORM_CENTER_FEATURE:
             return self._liwan_feature_included(key)
         return super()._liwan_feature_read(key)
+
+    @api.model
+    def _liwan_merge_retained(self, previous, features):
+        """Turning the platform center on never lists it as a retained read: the key is not sold, so nothing keeps it."""
+        return [key for key in super()._liwan_merge_retained(previous, features) if key != PLATFORM_CENTER_FEATURE]
