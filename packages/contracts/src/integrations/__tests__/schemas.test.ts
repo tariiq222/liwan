@@ -6,6 +6,7 @@ import {
   IntegrationConnectionUpdateSchema,
   IntegrationOAuthStartResponseSchema,
   IntegrationOAuthStartSchema,
+  IntegrationProviderCapabilitySchema,
   IntegrationProviderListSchema,
   IntegrationProviderSchema,
   IntegrationSecretRotationSchema,
@@ -14,7 +15,7 @@ import {
 
 const PROVIDER = {
   code: 'meta', auth: 'keys', secrets: ['access_token', 'app_secret'], generated_secrets: ['verify_token'], attributes: ['app_id'],
-  uses: [{ key: 'inbox.whatsapp', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: null,
+  uses: [{ key: 'inbox.whatsapp', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: null, capabilities: [], sender_kinds: {},
 }
 const CONNECTION = {
   ref: 'connection:3', id: 3, provider: 'meta', auth: 'keys', external_id: '1029384756', label: 'متجر الورد',
@@ -40,6 +41,26 @@ describe('IntegrationProviderSchema', () => {
     expect(IntegrationProviderSchema.parse({ ...oauth, oauth_ready: true }).oauth_ready).toBe(true)
     expect(IntegrationProviderSchema.parse({ ...oauth, oauth_ready: false }).oauth_ready).toBe(false)
     expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, oauth_ready: undefined })).toThrow()
+  })
+
+  it('carries the declared capabilities from the registry and rejects an unknown one', () => {
+    expect(IntegrationProviderCapabilitySchema.options).toEqual([
+      'messaging.send', 'messaging.templates', 'messaging.status', 'senders.list', 'voice.call', 'voice.status', 'lookup',
+    ])
+    const twilioCaps = ['senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup']
+    expect(IntegrationProviderSchema.parse({ ...PROVIDER, code: 'twilio', capabilities: twilioCaps }).capabilities).toEqual(twilioCaps)
+    expect(IntegrationProviderSchema.parse({ ...PROVIDER, code: 'unifonic', capabilities: ['messaging.send'] }).capabilities).toEqual(['messaging.send'])
+    expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, capabilities: ['fax.send'] })).toThrow()
+    expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, capabilities: undefined })).toThrow()
+  })
+
+  it('names the sender kinds of each channel and rejects an unknown channel, kind or an empty list', () => {
+    const kinds = { sms: ['alphanumeric'] }
+    expect(IntegrationProviderSchema.parse({ ...PROVIDER, code: 'unifonic', sender_kinds: kinds }).sender_kinds).toEqual(kinds)
+    expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, sender_kinds: { fax: ['number'] } })).toThrow()
+    expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, sender_kinds: { sms: ['pigeon'] } })).toThrow()
+    expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, sender_kinds: { sms: [] } })).toThrow()
+    expect(() => IntegrationProviderSchema.parse({ ...PROVIDER, sender_kinds: undefined })).toThrow()
   })
 
   it('is strict and rejects an unknown auth type or a relative settings path', () => {

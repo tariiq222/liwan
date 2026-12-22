@@ -21,6 +21,12 @@ const attributeNames = computed(() => props.provider.attributes.filter(name => n
 // The fields this form draws an input for: a server error on any other field has no place next to one.
 const renderedFields = computed(() => new Set(['external_id', 'label', ...attributeNames.value, ...props.provider.secrets]))
 
+// A provider whose account id is not an id from its dashboard words the field itself (`integrations.field.<key>Of.<code>`).
+function externalIdText(key: 'externalId' | 'externalIdHint') {
+  const own = `integrations.field.${key}Of.${props.provider.code}`
+  return te(own) ? t(own) : t(`integrations.field.${key}`)
+}
+
 const externalId = ref('')
 const label = ref('')
 const attributes = reactive<Record<string, string>>({})
@@ -93,7 +99,7 @@ async function submit() {
     <SettingsIntegrationProviderGuide v-if="hasIntegrationGuide(provider.code)" :code="provider.code" />
     <SharedFormSection panel :title="t('integrations.new.details')">
       <div class="grid gap-4">
-        <UFormField :label="t('integrations.field.externalId')" :description="t('integrations.field.externalIdHint')" name="external_id" required :error="fieldErrors.external_id">
+        <UFormField :label="externalIdText('externalId')" :description="externalIdText('externalIdHint')" name="external_id" required :error="fieldErrors.external_id">
           <UInput :id="`${idBase}-external_id`" v-model="externalId" dir="ltr" class="w-full" required :disabled="busy" data-testid="integration-external-id" />
         </UFormField>
         <UFormField :label="t('integrations.field.label')" :description="t('integrations.field.labelHint')" name="label" :error="fieldErrors.label">

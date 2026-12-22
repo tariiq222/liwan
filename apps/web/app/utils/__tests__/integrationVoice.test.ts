@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { callDuration, callIsFinal, providerHasVoice } from '../integrationVoice'
+import { callDuration, callIsFinal } from '../integrationVoice'
 
 describe('callIsFinal', () => {
   it('keeps polling a call while it rings or is live', () => {
@@ -17,14 +17,5 @@ describe('callDuration', () => {
     expect(callDuration(51)).toBe('0:51')
     expect(callDuration(140)).toBe('2:20')
     expect(callDuration(3600)).toBe('60:00')
-  })
-})
-
-describe('providerHasVoice', () => {
-  const provider = (key: string) => ({ code: 'x', auth: 'keys' as const, secrets: [], generated_secrets: [], attributes: [], uses: [{ key, owner: 'o' }], settings_path: null, oauth_ready: null })
-  it('is true for a voice use and false for messaging and application uses', () => {
-    expect(providerHasVoice(provider('twilio.voice'))).toBe(true)
-    expect(providerHasVoice(provider('twilio.messaging'))).toBe(false)
-    expect(providerHasVoice(provider('inbox.whatsapp'))).toBe(false)
   })
 })

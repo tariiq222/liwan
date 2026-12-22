@@ -5,7 +5,7 @@ import { messageDelivered, messageFailed, messageQueued, messageSent, messageSen
 
 const meta = {
   title: 'Settings/CommunicationMessageStatus', component: CommunicationMessageStatus,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/CommunicationTestCard.vue:127', 'حالة رسالة واحدة: الشارة وسطر يشرح معناها وخطأ المزوّد إن وُجد، وزر إعادة الإرسال الذي يحذّر من الإرسال المزدوج للرسالة غير المؤكدة.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/settings/CommunicationTestCard.vue:142', 'حالة رسالة واحدة: الشارة وسطر يشرح معناها وخطأ المزوّد إن وُجد، وزر إعادة الإرسال الذي يحذّر من الإرسال المزدوج للرسالة غير المؤكدة.') },
   args: { message: messageQueued, canRetry: true, retrying: false },
   render: args => ({ components: { CommunicationMessageStatus }, setup: () => ({ args }), template: '<div class="max-w-xl"><CommunicationMessageStatus v-bind="args" /></div>' }),
 } satisfies Meta<typeof CommunicationMessageStatus>

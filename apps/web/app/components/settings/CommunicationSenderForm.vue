@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import type { IntegrationSender, IntegrationSenderChannel, IntegrationSenderCreate, IntegrationSenderKind } from '@liwan/contracts'
+import { IntegrationSenderChannelSchema, type IntegrationSender, type IntegrationSenderChannel, type IntegrationSenderCreate, type IntegrationSenderKind } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useIntegrationConnections } from '@/composables/useIntegrationConnections'
 import { useIntegrationProviders } from '@/composables/useIntegrationProviders'
 import { useAvailableNumbers, useCreateIntegrationSender } from '@/composables/useIntegrationCommunications'
 import { integrationErrorText, integrationProviderLabel, integrationServerMessage } from '@/utils/integrationLabels'
 import { providerHasSenders } from '@/utils/integrationMessaging'
-import { providerHasVoice } from '@/utils/integrationVoice'
 
 // The form of the sender create panel: the messaging account, the channel, what kind of sender it is and its value. A
 // phone number for SMS is picked from the numbers the provider account really holds (read live from the provider, so
 // a provider refusal shows here with a retry); a WhatsApp number, a sender name, a messaging service and a voice
-// number are typed or picked. The voice channel is offered only when the account's provider declares its voice use.
-// The server checks the kind the channel accepts and that a number belongs to the account, and a refusal leaves the
-// typed values in place.
+// number are typed or picked. The channels and the kinds of each are the ones the provider of the chosen account
+// names (`sender_kinds`), so an account that sends SMS from a sender name only offers nothing else. The server
+// checks the same table and that a number belongs to the account, and a refusal leaves the typed values in place.
 const props = defineProps<{ backTo: string }>()
 const emit = defineEmits<{ created: [sender: IntegrationSender] }>()
 const { t, te } = useI18n()
@@ -28,22 +27,26 @@ const accounts = computed(() => {
   return (connections.data.value?.items ?? []).filter(connection => connection.id !== null && connection.state === 'connected' && codes.has(connection.provider))
 })
 const accountItems = computed(() => accounts.value.map(account => ({ label: account.label || integrationProviderLabel(account.provider, t, te), value: account.id as number })))
-// The voice channel exists only when a provider of a connected account declares its voice use.
-const hasVoice = computed(() => (providers.data.value?.items ?? []).some(providerHasVoice))
 
-// The channels this delivery offers, and the kinds each accepts (the server's own table).
-type Channel = 'sms' | 'whatsapp' | 'voice'
-const KINDS: Record<Channel, IntegrationSenderKind[]> = { sms: ['number', 'alphanumeric', 'service'], whatsapp: ['number', 'service'], voice: ['number'] }
 const connectionId = ref<number | undefined>(undefined)
-const channel = ref<Channel>('sms')
+const channel = ref<IntegrationSenderChannel>('sms')
 const kind = ref<IntegrationSenderKind>('number')
+// What the provider of the chosen account sends from: its channels in the contract's order, and the kinds of each.
+const senderKinds = computed(() => {
+  const account = accounts.value.find(item => item.id === connectionId.value)
+  return (providers.data.value?.items ?? []).find(provider => provider.code === account?.provider)?.sender_kinds ?? {}
+})
+const channels = computed(() => IntegrationSenderChannelSchema.options.filter(item => senderKinds.value[item]?.length))
+const kinds = computed(() => senderKinds.value[channel.value] ?? [])
 const value = ref('')
 const isDefault = ref(false)
 const fieldErrors = ref<Record<string, string>>({})
 const failure = ref('')
 const saved = ref(false)
 watch(accounts, list => { if (connectionId.value === undefined && list.length === 1) connectionId.value = list[0]!.id as number }, { immediate: true })
-watch(channel, () => { if (!KINDS[channel.value].includes(kind.value)) kind.value = 'number'; value.value = '' })
+watch(channels, list => { if (list.length && !list.includes(channel.value)) channel.value = list[0]! }, { immediate: true })
+watch(kinds, list => { if (list.length && !list.includes(kind.value)) kind.value = list.includes('number') ? 'number' : list[0]! }, { immediate: true })
+watch(channel, () => { value.value = '' })
 watch([kind, connectionId], () => { value.value = '' })
 
 const picksNumber = computed(() => (channel.value === 'sms' || channel.value === 'voice') && kind.value === 'number')
@@ -53,8 +56,8 @@ const numberItems = computed(() => (available.data.value?.items ?? [])
   .map(number => ({ label: number.label && number.label !== number.value ? `${number.value} · ${number.label}` : number.value, value: number.value })))
 const providerError = computed(() => (available.error.value ? (available.error.value instanceof ApiError && integrationServerMessage(available.error.value)) || t('integrations.communications.senderForm.providerError') : ''))
 
-const channelItems = computed(() => (hasVoice.value ? (['sms', 'whatsapp', 'voice'] as const) : (['sms', 'whatsapp'] as const)).map(item => ({ label: t(`integrations.communications.channel.${item}`), value: item })))
-const kindItems = computed(() => KINDS[channel.value].map(item => ({ label: t(`integrations.communications.kind.${item}`), value: item })))
+const channelItems = computed(() => channels.value.map(item => ({ label: t(`integrations.communications.channel.${item}`), value: item })))
+const kindItems = computed(() => kinds.value.map(item => ({ label: t(`integrations.communications.kind.${item}`), value: item })))
 const dirty = computed(() => !saved.value && Boolean(value.value.trim() || isDefault.value))
 const busy = computed(() => !hydrated.value || create.isPending.value)
 
@@ -83,7 +86,7 @@ async function submit() {
     fieldErrors.value = { value: problem }
     return focusField('value')
   }
-  const body: IntegrationSenderCreate = { connection_id: connectionId.value, channel: channel.value as IntegrationSenderChannel, kind: kind.value, value: text, ...(isDefault.value ? { is_default: true } : {}) }
+  const body: IntegrationSenderCreate = { connection_id: connectionId.value, channel: channel.value, kind: kind.value, value: text, ...(isDefault.value ? { is_default: true } : {}) }
   try {
     const sender = await create.mutateAsync(body)
     saved.value = true
@@ -106,10 +109,10 @@ async function submit() {
           <USelect :id="`${idBase}-connection_id`" v-model="connectionId" :items="accountItems" class="w-full" :placeholder="t('integrations.communications.senderForm.accountPlaceholder')" :disabled="busy" data-testid="communication-sender-account" />
         </UFormField>
         <UFormField :label="t('integrations.communications.senderForm.channel')" name="channel" required :error="fieldErrors.channel">
-          <USelect :id="`${idBase}-channel`" v-model="channel" :items="channelItems" class="w-full" :disabled="busy" data-testid="communication-sender-channel" />
+          <USelect :id="`${idBase}-channel`" v-model="channel" :items="channelItems" class="w-full" :disabled="busy || !channelItems.length" data-testid="communication-sender-channel" />
         </UFormField>
         <UFormField :label="t('integrations.communications.senderForm.kind')" :description="t(`integrations.communications.senderForm.kindHint.${kind}`)" name="kind" required :error="fieldErrors.kind">
-          <USelect :id="`${idBase}-kind`" v-model="kind" :items="kindItems" class="w-full" :disabled="busy" data-testid="communication-sender-kind" />
+          <USelect :id="`${idBase}-kind`" v-model="kind" :items="kindItems" class="w-full" :disabled="busy || !kindItems.length" data-testid="communication-sender-kind" />
         </UFormField>
         <UFormField :label="t(`integrations.communications.senderForm.value.${kind}`)" name="value" required :error="fieldErrors.value">
           <template v-if="picksNumber">
