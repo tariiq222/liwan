@@ -2,7 +2,7 @@
 from odoo import api, models
 
 from .customers_settings import PROPERTIES_FIELD
-from .res_partner import PRIVACY_MARKER, PRIVACY_WRITE_FIELDS
+from .res_partner import PRIVACY_MARKER, PRIVACY_WRITE_FIELDS, SKIP_UPSTREAM_SYNC
 from odoo.addons.liwan_api.serializers.csv_export import (
     property_cells,
     property_headers,
@@ -212,5 +212,5 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
                 PROPERTIES_FIELD: False, **residence,
             })
             with marked(self.env, {PRIVACY_MARKER: party.ids}):
-                party.with_context(tracking_disable=True).write({name: False for name in sorted(PRIVACY_WRITE_FIELDS) if name in party._fields})
+                party.with_context(tracking_disable=True, **{SKIP_UPSTREAM_SYNC: True}).write({name: False for name in sorted(PRIVACY_WRITE_FIELDS) if name in party._fields})
         return {'customer': len(partners), 'bank_accounts': len(banks), 'attachments': attachment_count, 'tags': tag_count}

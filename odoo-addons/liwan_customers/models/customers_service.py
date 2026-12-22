@@ -8,6 +8,7 @@ from odoo.tools import email_normalize
 from .access_service import CUSTOMERS_READ
 from .customers_settings import PROPERTIES_FIELD
 from .res_partner import PARTY_CREATE_MARKER, PARTY_MARKER
+from odoo.addons.base.models.res_partner import ADDRESS_FIELDS
 from odoo.addons.liwan_api.serializers.image import parse_image
 from odoo.addons.liwan_api.serializers.properties import parse_values, read_items
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -29,13 +30,11 @@ DOCUMENT_TEXTS = {
     'commercial_registration': ('company_registry', 32),
 }
 LOGO_FIELD = 'logo'
-# What stock copies from a company down to its contacts (and pushes back up from a contact onto a parent that lacks them).
-SYNCED_COMPANY_FIELDS = (
-    'vat', 'company_registry', 'street', 'street2', 'city', 'zip', 'state_id', 'country_id',
-)
-# What a party keeps of its company identity. Given a parent, it must lose them in the same write: stock would otherwise
-# overwrite them from the parent, or push the tax number and the address up onto a parent that has none.
-COMPANY_IDENTITY_FIELDS = ('ref', 'liwan_legal_name', 'image_1920', *SYNCED_COMPANY_FIELDS)
+# The commercial numbers of a company that this API holds. Of ``res.partner._commercial_fields()`` only these are data of a
+# party here; the others (industry, the company-dependent properties) are not, so a move leaves them alone. The address is
+# stock's own ``ADDRESS_FIELDS`` and not ``_address_fields()``, which an installed localisation widens (l10n_sa_edi adds its
+# building and plot numbers) beyond the columns this API holds and the write marker covers.
+HELD_COMMERCIAL_FIELDS = frozenset({'vat', 'company_registry'})
 ADDRESS_KEY = 'address'
 # The texts of an address, each the res.partner field of the same name, and its country.
 ADDRESS_TEXTS = ('street', 'street2', 'city', 'zip')
@@ -399,7 +398,7 @@ class LiwanCustomersService(models.AbstractModel):
                 self._liwan_check_becomes_contact(customer, vals)
             elif vals['parent_id'] != customer.parent_id.id:
                 # The copies of the old company would otherwise be pushed up onto the new parent by stock.
-                vals.update(dict.fromkeys(SYNCED_COMPANY_FIELDS, False))
+                vals.update(dict.fromkeys(self._liwan_synced_copy_fields(customer), False))
         return vals
 
     @api.model
@@ -468,11 +467,21 @@ class LiwanCustomersService(models.AbstractModel):
             _refuse_invalid('tax_number', str(error))
 
     @api.model
+    def _liwan_synced_copy_fields(self, customer):
+        """The fields of ``customer`` that stock keeps as copies of its company's: the commercial numbers this API holds
+        and, for a contact only, the address (stock syncs the address of a child of type ``contact`` alone; the address of
+        an adopted delivery or invoice child is its own)."""
+        address = ADDRESS_FIELDS if customer.type == 'contact' else ()
+        commercial = (name for name in self.env['res.partner']._commercial_fields() if name in HELD_COMMERCIAL_FIELDS)
+        return (*address, *commercial)
+
+    @api.model
     def _liwan_check_becomes_contact(self, customer, vals):
-        """422 ``invalid`` on ``parent_id`` when a commercial party given a parent keeps any of its company identity
-        (``COMPANY_IDENTITY_FIELDS``) after this write."""
+        """422 ``invalid`` on ``parent_id`` when a commercial party given a parent keeps any of its company identity (the
+        reference, legal name, logo, tax number, registration, address and state) after this write."""
+        identity = ('ref', 'liwan_legal_name', 'image_1920', *ADDRESS_FIELDS, *HELD_COMMERCIAL_FIELDS)
         stored = customer.with_context(bin_size=True)
-        if any(vals.get(field, stored[field]) for field in COMPANY_IDENTITY_FIELDS):
+        if any(vals.get(field, stored[field]) for field in identity):
             _refuse_invalid('parent_id', 'clear the company identity before making this customer a contact')
 
     @api.model

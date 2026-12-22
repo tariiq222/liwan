@@ -34,6 +34,10 @@ REF_TAKEN = 'this external reference is already used by another customer'
 # liwan.customers.service marks the caller's uid while it creates a party: nobody else creates one.
 PARTY_CREATE_MARKER = 'liwan_customers.party_create'
 PARTY_WRITER_GROUP = 'liwan_customers.group_customers_party_writer'
+# The erase of one contact clears the copies stock keeps of its company's address and tax number; with this context key the
+# write skips the sync up to the parent (it would write the parent as the caller, which the liwan_core guard refuses), and the
+# parent keeps its own values.
+SKIP_UPSTREAM_SYNC = 'liwan_customers.skip_upstream_sync'
 
 
 def _refuse(operation, vals):
@@ -92,6 +96,13 @@ class ResPartner(models.Model):
             if not all(self.mapped('liwan_party')) and self._liwan_party_writer_only('write'):
                 _refuse('write', vals)
         return super().write(vals)
+
+    def _fields_sync(self, values):
+        """Stock's sync, without its two writes up to the parent when ``SKIP_UPSTREAM_SYNC`` is set: only the children
+        follow."""
+        if self.env.context.get(SKIP_UPSTREAM_SYNC):
+            return self._children_sync(values)
+        return super()._fields_sync(values)
 
     @api.model
     def _liwan_party_properties_definition(self):

@@ -297,6 +297,27 @@ class TestCustomersIdentity(CustomersCase):
         self.assertEqual(self.api('GET', f'{CUSTOMERS}/{old["id"]}').json()['address'], old['address'])
         self.assertEqual(self.env['res.partner'].browse(old['id']).state_id, state)
 
+    def test_a_moved_delivery_address_keeps_its_own_address_and_loses_the_copied_numbers(self):
+        self.sign_in('cu_a_staff')
+        saudi = self.env.ref('base.sa')
+        old = self.created({
+            'name': 'Old shipper', 'is_company': True, 'tax_number': '310000000000003', 'commercial_registration': '88',
+            'address': {'street': 'Old St', 'city': 'Dammam', 'country_id': saudi.id},
+        })
+        bare = self.created({'name': 'Bare shipper', 'is_company': True})
+        site = self.env['res.partner'].create({
+            'name': 'Depot', 'parent_id': old['id'], 'type': 'delivery', 'liwan_party': True,
+            'street': 'Depot Rd', 'city': 'Jubail', 'country_id': saudi.id,
+        })
+        self.assertEqual((site.vat, site.company_registry), ('310000000000003', '88'))
+        moved = self.patch_customer(site.id, {'parent_id': bare['id']})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.env.invalidate_all()
+        self.assertEqual((site.street, site.city, site.country_id), ('Depot Rd', 'Jubail', saudi))
+        self.assertFalse(site.vat or site.company_registry)
+        bare_record = self.env['res.partner'].browse(bare['id'])
+        self.assertFalse(bare_record.street or bare_record.vat or bare_record.company_registry)
+
     def test_a_document_key_is_refused_on_a_contact_that_keeps_its_parent_null_included(self):
         self.sign_in('cu_a_staff')
         saudi = self.env.ref('base.sa').id
