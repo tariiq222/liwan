@@ -75,6 +75,8 @@ suite('seed trial migration', () => {
     await pool.query('UPDATE subscriptions SET applied_revision_id=$2, revision=revision+1 WHERE id=$1', [subscriptionId, subscriptionRevisionId])
     const subscriber = (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0]
     await migrate(pool)
+    // Schema 098 moved these columns onto entitlement_state; every other column of the subscription stays as it was.
+    for (const moved of ['commercial_expiry_revision', 'tenant_status_pushed', 'tenant_suspension_reason_pushed', 'tenant_status_failures', 'tenant_status_next_at', 'tenant_status_pending_since']) delete subscriber[moved]
     expect((await pool.query('SELECT * FROM subscriptions WHERE id=$1', [subscriptionId])).rows[0]).toEqual(subscriber)
     expect((await pool.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscriptionRevisionId])).rows[0].snapshot.plan_revision_id).toBe(old.id)
     const after = await revisions()

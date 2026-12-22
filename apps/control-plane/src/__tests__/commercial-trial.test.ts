@@ -6,6 +6,9 @@ import { client, money, monthly, setup, url } from './commercial-helpers.js'
 import { convertTrial, endTrial, extendTrial, startTrial } from '../commercial/trial.js'
 import { routesB } from '../commercial/routes-b.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
+import { acceptQuote } from '../commercial/orders.js'
+import { pushCommercialExpiry } from '../commercial/expiry-push.js'
+import { transaction } from '../db.js'
 import { getSubscription } from '../commercial/subscriptions.js'
 import { expireTrials } from '../commercial/trial-expiry.js'
 import { generateRenewals } from '../commercial/renewals.js'
@@ -273,6 +276,15 @@ suite('commercial trial', () => {
     expect(job?.payload.authority.commercial_valid_until).toBeNull()
     expect(job?.payload.authority.commercial_valid_until_revision).toBe(1)
   })
+  it('refuses a quote made before an expiry push: the push moves the subscription revision', async () => {
+    const c = await trialAt(new Date(), 5)
+    const sub = await getSubscription(pool, c.id)
+    const quote = await createQuoteForCustomer(pool, { customer_id: c.id, request: { ...request(), kind: 'change', requested_users: 4, subscription_id: sub.id } }, new Date())
+    await transaction(pool, tx => pushCommercialExpiry(tx, sub.id, new Date(Date.now() + 3 * 86_400_000)))
+    expect((await getSubscription(pool, c.id)).revision).toBe(sub.revision + 1)
+    await expect(acceptQuote(pool, { quote_id: quote.id, expected_subscription_revision: sub.revision, idempotency_key: randomUUID() }, c.principal))
+      .rejects.toMatchObject({ code: 'revision_conflict' })
+  })
   it('refuses an extension without a reason', async () => {
     const c = await trialAt(now, 5)
     const sub = await getSubscription(pool, c.id)
@@ -375,7 +387,7 @@ suite('commercial trial', () => {
     const extended = await extendTrial(pool, { subscription_id: sub.id, days: 3, reason: 'pending', actor: 'vendor', now })
     expect(extended.trial_ends_at).toBeTruthy()
     // Nothing was pushed, so the monotonic revision must not advance without a job.
-    expect((await pool.query('SELECT commercial_expiry_revision FROM subscriptions WHERE id=$1', [sub.id])).rows[0].commercial_expiry_revision).toBe(0)
+    expect((await pool.query('SELECT st.coverage_revision AS commercial_expiry_revision FROM subscriptions s JOIN entitlement_state st ON st.control_tenant_id=s.tenant_id WHERE s.id=$1', [sub.id])).rows[0].commercial_expiry_revision).toBe(0)
   })
   it('refuses a trial on a tenant known to lack the expiry field', async () => {
     const c = await newCustomer()
