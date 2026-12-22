@@ -4,7 +4,7 @@ import type { Customer, CustomFieldWithValue } from '@liwan/contracts'
 import { ApiError } from '../../useApi'
 import { shouldResetCustomerDraft, topAlertVisible, useCustomerFormFields, useShownCustomerFields } from '../customerFormState'
 
-const customer: Customer = { id: 4, name: 'منى', erased: false, phone: null, email: null, is_company: false, parent: null, active: true, company: null, properties: [] }
+const customer: Customer = { id: 4, name: 'منى', erased: false, phone: null, email: null, is_company: false, parent: null, active: true, company: null, external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, address: { street: null, street2: null, city: null, zip: null, country: null }, has_logo: false, properties: [] }
 
 describe('shouldResetCustomerDraft', () => {
   it('keeps what the user typed when a refetch hands the form the same customer again', () => {
@@ -22,7 +22,7 @@ describe('shouldResetCustomerDraft', () => {
 })
 
 describe('topAlertVisible', () => {
-  const none = { kind: false, parent: false }
+  const none = { kind: false, parent: false, identity: false }
   const refusal = (field: string) => new ApiError(422, 'invalid', 'x', field)
 
   it('shows an unrelated refusal, and none while there is no error', () => {
@@ -40,8 +40,14 @@ describe('topAlertVisible', () => {
   })
 
   it('leaves them to their field when it is rendered', () => {
-    expect(topAlertVisible(refusal('is_company'), { kind: true, parent: false }, false)).toBe(false)
-    expect(topAlertVisible(refusal('parent_id'), { kind: false, parent: true }, false)).toBe(false)
+    expect(topAlertVisible(refusal('is_company'), { kind: true, parent: false, identity: false }, false)).toBe(false)
+    expect(topAlertVisible(refusal('parent_id'), { kind: false, parent: true, identity: false }, false)).toBe(false)
+  })
+
+  it('shows an identity refusal at the top when the identity inputs are not on the form, and leaves it to its input otherwise', () => {
+    expect(topAlertVisible(refusal('address.country_id'), none, false)).toBe(true)
+    expect(topAlertVisible(refusal('legal_name'), { ...none, identity: true }, false)).toBe(false)
+    expect(topAlertVisible(refusal('external_ref'), { ...none, identity: true }, false)).toBe(false)
   })
 
   it('leaves a custom field refusal to its row', () => {

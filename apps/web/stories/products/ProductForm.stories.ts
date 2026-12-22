@@ -39,6 +39,7 @@ export const ManagedInRootCompany: Story = {
   parameters: { msw: { handlers: { api: [session(both, { id: 2, name: 'فرع جدة' }), taxes] } } },
 }
 export const PriceRefused: Story = { name: 'سعر غير صالح', args: { product: products[0] }, parameters: refuse(422, { code: 'invalid', message: 'invalid price', field: 'list_price' }) }
+export const CodeRefused: Story = { name: 'رمز مستخدم', args: { product: products[0] }, parameters: refuse(422, { code: 'invalid', message: 'this product code is already used by another product', field: 'code' }) }
 export const ManagedRefusedOnSave: Story = {
   name: 'رفض الخادم: يُدار من الشركة الرئيسية',
   args: { product: products[0] },
