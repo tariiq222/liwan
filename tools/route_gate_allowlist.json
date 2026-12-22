@@ -247,6 +247,24 @@
       "routes": [
         "liwan_telephony/controllers/telephony_events.py:receive_event"
       ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.delivery.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the delivery state of one subscription.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:write_delivery"
+      ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.usage.write, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It records the usage numbers of one subscription.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:write_usage"
+      ]
+    },
+    {
+      "reason": "Machine route under /api/v1/integration (owner decision F): authenticated by an integration key through auth='integration_key' with scope subscriptions.read, run as the machine identity with ACL rows only (no sudo), feature-gated on subscriptions.enabled, every refusal the single 404. A machine holds no session capability. It returns the subscription snapshots the control plane repairs dropped events with.",
+      "routes": [
+        "liwan_subscriptions/controllers/integration.py:pull_subscriptions"
+      ]
     }
   ]
 }

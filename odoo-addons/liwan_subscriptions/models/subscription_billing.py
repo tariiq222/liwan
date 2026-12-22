@@ -124,13 +124,16 @@ class LiwanSubscriptionBilling(models.Model):
         return self._liwan_expected_period()[0]
 
     def _liwan_refund_allowed(self):
-        """``{allowed, reason}``: a payment may be refunded before the first billing day (``within_founding``) and when
-        it arrived on an ended subscription (``payment_on_ended``); after the first billing day it may not."""
+        """``{allowed, reason}``: a payment may be refunded before the first billing day (``within_founding``), when it
+        arrived on an ended subscription (``payment_on_ended``) and when a failed delivery marked it due while a paid
+        charge is not refunded (``delivery_failed``); otherwise, after the first billing day, it may not."""
         self.ensure_one()
         if self.status == 'ended' and self.charge_ids.filtered(lambda charge: charge.paid_on_ended and not charge.refunded_on):
             return {'allowed': True, 'reason': 'payment_on_ended'}
         if self._liwan_today(self.company_id) < self.founding_ends_on:
             return {'allowed': True, 'reason': 'within_founding'}
+        if self.refund_due_at and self._liwan_has_refundable_payment():
+            return {'allowed': True, 'reason': 'delivery_failed'}
         return {'allowed': False, 'reason': 'after_founding'}
 
     # ---- the charge rows ----

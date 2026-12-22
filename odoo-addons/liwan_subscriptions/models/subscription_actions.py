@@ -135,6 +135,7 @@ class LiwanSubscriptionActions(models.Model):
             self.env['liwan.subscription.line'].create([
                 {'subscription_id': subscription.id, 'product_id': variant.id, **line} for variant, line in lines
             ])
+        subscription._liwan_emit_revision(created=True)
         subscription._liwan_log('created', 'seller')
         return subscription
 

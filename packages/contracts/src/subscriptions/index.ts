@@ -111,6 +111,8 @@ export const SubscriptionLineSchema = z.object({
   quantity: z.number().int().min(1),
   unit_price: Money,
   free_until: IsoDay.nullable(),
+  usage_used: z.number().min(0),
+  usage_limit: z.number().min(0),
 }).strict()
 
 export const SubscriptionChargeSchema = z.object({
@@ -151,7 +153,7 @@ export const SubscriptionSummarySchema = z.object({
 
 export const SubscriptionRefundSchema = z.object({
   allowed: z.boolean(),
-  reason: z.enum(['payment_on_ended', 'within_founding', 'after_founding']),
+  reason: z.enum(['payment_on_ended', 'within_founding', 'delivery_failed', 'after_founding']),
 }).strict()
 
 export const SubscriptionSchema = SubscriptionSummarySchema.extend({
@@ -167,6 +169,9 @@ export const SubscriptionSchema = SubscriptionSummarySchema.extend({
   delivery_state: SubscriptionDeliveryStateSchema,
   delivery_reason: z.string().nullable(),
   workspace_url: z.string().nullable(),
+  usage_reported_at: UtcTimestamp.nullable(),
+  delivery_failed_at: UtcTimestamp.nullable(),
+  refund_due_at: UtcTimestamp.nullable(),
   lines: z.array(SubscriptionLineSchema),
   charges: z.array(SubscriptionChargeSchema),
   refund: SubscriptionRefundSchema,
@@ -179,12 +184,12 @@ export const SubscriptionListSchema = z.object({ items: z.array(SubscriptionSumm
 export const SubscriptionNoticeEventSchema = z.enum([
   'founding_ending', 'payment_overdue', 'suspended', 'suspension_ending', 'ended', 'activated', 'payment_on_ended',
   'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment', 'refund_ignored',
-  'refund_old_period',
+  'refund_old_period', 'delivery_failed', 'refund_due', 'delivery_unpaid',
 ])
 
 export const SubscriptionLogKindSchema = z.enum([
   'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
-  'void', 'refund', 'invoice', 'alert',
+  'void', 'refund', 'invoice', 'alert', 'refund_due',
 ])
 
 export const SubscriptionLogRowSchema = z.object({

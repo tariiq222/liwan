@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The clocks of a subscription: the grace after a missed payment, the suspension after it, the end after that.
+"""The clocks of a subscription: the grace after a missed payment, the suspension after it, the end after that, and the
+72-hour refund clock of a failed delivery (``subscription_integration.py``, run by the same hourly cron).
 
 ``_liwan_timer_decision`` is a pure read of the stored facts and answers at most one due step; ``_liwan_settle_timers``
 performs it (one hop per call, so a state's own clock starts on the real day it is reached). The hourly cron runs both
@@ -167,6 +168,7 @@ class LiwanSubscriptionTimers(models.Model):
                             subscription._liwan_settle_timers()
                             if subscription.status != 'ended':
                                 subscription._liwan_send_reminders()
+                                subscription._liwan_settle_delivery_clock()
                 except Exception:
                     _logger.exception('subscription %s timers failed', subscription.id)
             if cron._commit_progress(len(ids[start:start + BATCH])) <= 0:

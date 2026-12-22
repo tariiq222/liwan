@@ -1,10 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from datetime import date, timedelta
+import base64
+import ipaddress
+import json
+import os
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 from odoo import Command
 from odoo.tests import new_test_user
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 SUBSCRIPTIONS = '/api/v1/subscriptions'
@@ -24,6 +30,8 @@ class LiwanSubscriptionsCase(LiwanApiCase):
     by assigning ``self.today``. Customer mail goes to ``self.mails`` and may be switched off with ``self.outward``.
     """
     START = date(2027, 1, 10)
+    # The moment of the controlled clock (naive UTC): the revision stamp and the delivery clock read it through ``_liwan_now``.
+    MOMENT = datetime(2027, 1, 10, 9, 0, 0)
 
     @classmethod
     def setUpClass(cls):
@@ -85,10 +93,12 @@ class LiwanSubscriptionsCase(LiwanApiCase):
     def setUp(self):
         super().setUp()
         self.today = self.START
+        self.moment = self.MOMENT
         self.outward = True
         self.mails = []
         case = self
         self.patch(type(self.env['liwan.subscription']), '_liwan_today', lambda model, company=None: case.today)
+        self.patch(type(self.env['liwan.subscription']), '_liwan_now', lambda model: case.moment)
         self.patch(type(self.env['liwan.entitlement.service']), '_liwan_may_act_outward', lambda model: case.outward)
 
         def send(model, record_model, res_id, kind, recipients, subject, body, *args, **kwargs):
@@ -162,3 +172,64 @@ class LiwanSubscriptionsCase(LiwanApiCase):
         response = self.api_as(user, method, path, json)
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
+
+
+SHAPE_SCALARS = (str, int, float, bool)
+
+
+def shape_problems(actual, expected, path='data'):
+    """Where ``actual`` differs from ``expected`` in keys or in the type of a value both hold (a ``None`` on either side is
+    a nullable member, so it matches anything)."""
+    if expected is None or actual is None:
+        return []
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict) or set(actual) != set(expected):
+            return [f'{path}: keys {sorted(actual) if isinstance(actual, dict) else actual!r} != {sorted(expected)}']
+        return [problem for key in expected for problem in shape_problems(actual[key], expected[key], f'{path}.{key}')]
+    if isinstance(expected, list):
+        if not isinstance(actual, list):
+            return [f'{path}: not a list']
+        return [problem for item in actual for problem in shape_problems(item, expected[0], f'{path}[]')] if expected else []
+    return [] if type(actual) is type(expected) else [f'{path}: {type(actual).__name__} != {type(expected).__name__}']
+
+
+class SubscriptionEventsCase(LiwanSubscriptionsCase):
+    """A real endpoint that receives the three subscription events, so each event is stored in the outbox of the
+    transaction: ``self.events()`` reads what a receiver would be sent, and a rolled-back change leaves nothing there."""
+    TYPES = ('subscription.created', 'subscription.updated', 'subscription.ended')
+    FIXTURES = 'packages/contracts/fixtures/events'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        key_patch = patch.dict(os.environ, {secret_box.KEYS_ENV: f'k1:{key}', secret_box.KEY_ID_ENV: 'k1'})
+        key_patch.start()
+        cls.addClassCleanup(key_patch.stop)
+
+    def setUp(self):
+        super().setUp()
+        webhook = type(self.env['liwan.integration.webhook'])
+        self.patch(webhook, '_liwan_resolve', lambda model, host, port: [ipaddress.ip_address('93.184.216.34')])
+        self.env['liwan.integration.endpoint'].with_company(self.company)._liwan_create_endpoint({
+            'name': 'Control plane', 'url': 'https://hooks.example.com/in', 'event_types': list(self.TYPES),
+        })
+
+    def events(self, subscription=None):
+        """The stored events of the company in sequence order, as their envelopes; those of ``subscription`` when given."""
+        rows = self.env['liwan.integration.event'].search([('company_id', '=', self.company.id)], order='sequence')
+        envelopes = [json.loads(row.body) for row in rows]
+        return [item for item in envelopes if subscription is None or item['data']['id'] == subscription.id]
+
+    def fixture(self, name):
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), *['..'] * 3))
+        with open(os.path.join(root, self.FIXTURES, f'{name}.json'), encoding='utf-8') as handle:
+            return json.load(handle)['event']
+
+    def dress(self, party):
+        """Give the customer every member the snapshot can carry."""
+        party.write({
+            'street': 'King Fahd Road 100', 'city': 'Riyadh', 'zip': '12211', 'country_id': self.env.ref('base.sa').id,
+            'vat': '300000000000003', 'company_registry': '1010000000', 'phone': '+966500000001', 'ref': 'CUST-0318',
+        })
+        return party

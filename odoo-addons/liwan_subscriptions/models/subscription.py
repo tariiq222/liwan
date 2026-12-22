@@ -34,7 +34,7 @@ SNAPSHOT_FIELDS = (
 )
 # Written only inside ``gate.opened`` by the transition and billing methods.
 PROTECTED_FIELDS = frozenset({
-    'reference', 'status', 'revision', 'paid_until', 'founding_ends_on', 'renewal_stopped', 'anchor_date', 'grace_ends_on',
+    'reference', 'status', 'revision', 'revised_at', 'delivery_failed_at', 'refund_due_at', 'paid_until', 'founding_ends_on', 'renewal_stopped', 'anchor_date', 'grace_ends_on',
     'suspension_ends_on', 'ended_on', 'company_id', 'partner_id', 'currency_id',
 })
 LOGIN_MAX = 254
@@ -98,6 +98,14 @@ class LiwanSubscription(models.Model):
     workspace_url = fields.Char()
     usage_reported_at = fields.Datetime()
     revision = fields.Integer(required=True, default=1, readonly=True, copy=False)
+    # The moment of the last revision bump (UTC, to the second): the ``updated_at`` of the snapshot, its event and the pull.
+    # Only a bump moves it; a usage report or any other write leaves it.
+    revised_at = fields.Datetime(required=True, default=fields.Datetime.now, readonly=True, copy=False)
+    # The moment ``delivery_state`` became ``failed`` from another state, null otherwise: the 72-hour refund clock starts here.
+    delivery_failed_at = fields.Datetime(readonly=True, copy=False)
+    # The moment the system marked the subscription as owing a refund (a paid deal whose delivery stayed failed 72 hours).
+    refund_due_at = fields.Datetime(readonly=True, copy=False)
+    refund_due = fields.Boolean(compute='_compute_refund_due')
     line_ids = fields.One2many('liwan.subscription.line', 'subscription_id')
     charge_ids = fields.One2many('liwan.subscription.charge', 'subscription_id')
     log_ids = fields.One2many('liwan.subscription.log', 'subscription_id')
@@ -127,7 +135,7 @@ class LiwanSubscription(models.Model):
     )
     _status_founding_ends_on = models.Index('(status, founding_ends_on)')
     _status_paid_until = models.Index('(status, paid_until)')
-    _write_date_id = models.Index('(write_date, id)')
+    _revised_at_id = models.Index('(revised_at, id)')
 
     @api.constrains('partner_id', 'company_id')
     def _check_partner_company(self):
@@ -135,6 +143,11 @@ class LiwanSubscription(models.Model):
             company = subscription.partner_id.company_id
             if company and company not in subscription.company_id.parent_ids:
                 invalid('customer_id', 'the customer belongs to another company')
+
+    @api.depends('refund_due_at')
+    def _compute_refund_due(self):
+        for subscription in self:
+            subscription.refund_due = bool(subscription.refund_due_at)
 
     @api.depends('company_id')
     def _compute_reference(self):
@@ -158,6 +171,11 @@ class LiwanSubscription(models.Model):
         company = company or self.env.company
         return fields.Date.context_today(self.with_context(tz=company.partner_id.tz or BILLING_TIMEZONE))
 
+    @api.model
+    def _liwan_now(self):
+        """The moment, naive UTC to the second: the one clock of the revision and the delivery clock."""
+        return fields.Datetime.now()
+
     def _liwan_coverage_end(self):
         """The last day the customer needs nothing more: the day before the first billing day, or the paid-until day."""
         self.ensure_one()
@@ -174,13 +192,14 @@ class LiwanSubscription(models.Model):
     def create(self, vals_list):
         for vals in vals_list:
             vals.update(
-                status='founding', revision=1, paid_until=False, anchor_date=False, grace_ends_on=False,
+                status='founding', revision=1, revised_at=self._liwan_now(), delivery_failed_at=False, refund_due_at=False,
+                paid_until=False, anchor_date=False, grace_ends_on=False,
                 suspension_ends_on=False, ended_on=False, renewal_stopped=False, delivery_state='pending',
             )
         return super().create(vals_list)
 
     def write(self, vals):
-        if 'revision' in vals:
+        if 'revision' in vals or 'revised_at' in vals:
             forbidden('the revision is bumped by the system, never written')
         if not gate.is_open(self):
             protected = sorted(PROTECTED_FIELDS & set(vals))
@@ -194,7 +213,10 @@ class LiwanSubscription(models.Model):
                 conflict('frozen', 'the external reference and the administrator login are fixed once the workspace is delivered')
         watched = [name for name in SNAPSHOT_FIELDS if name in vals]
         before = {subscription.id: tuple(subscription[name] for name in watched) for subscription in self} if watched else {}
+        delivery_before = {subscription.id: subscription.delivery_state for subscription in self} if 'delivery_state' in vals else {}
         result = super().write(vals)
+        if delivery_before:
+            self._liwan_follow_delivery_clock(delivery_before)
         if watched:
             self.filtered(
                 lambda subscription: tuple(subscription[name] for name in watched) != before[subscription.id],
@@ -246,19 +268,24 @@ class LiwanSubscription(models.Model):
 
     @api.model
     def _liwan_bump_where(self, where, params, live_only=True):
-        """Raise by one the revision of the subscriptions matching ``where`` (a fragment over this table). A change that
-        comes from outside a subscription (its customer, a product code) leaves an ended subscription alone: its
-        snapshot is final."""
+        """Raise by one the revision of the subscriptions matching ``where`` (a fragment over this table), stamp the moment
+        and emit the event of each new revision. A change that comes from outside a subscription (its customer, a product
+        code) leaves an ended subscription alone: its snapshot is final. This is the one place a revision rises after the
+        creation, so every path emits exactly once per revision."""
         self.flush_model()
         cr = self.env.cr
         live = " AND status <> 'ended'" if live_only else ''
         cr.execute(f"SELECT id FROM {self._table} WHERE ({where}){live} ORDER BY id FOR NO KEY UPDATE", params)
         ids = tuple(row[0] for row in cr.fetchall())
         if ids:
+            now = self._liwan_now()
             cr.execute(
-                f"UPDATE {self._table} SET revision = revision + 1, write_date = (now() AT TIME ZONE 'UTC') WHERE id IN %s", (ids,),
+                f'UPDATE {self._table} SET revision = revision + 1, revised_at = %s, write_date = %s WHERE id IN %s',
+                (now, now, ids),
             )
-            self.browse(ids).invalidate_recordset(['revision', 'write_date'])
+            bumped = self.browse(ids)
+            bumped.invalidate_recordset(['revision', 'revised_at', 'write_date'])
+            bumped._liwan_emit_revision()
 
     @api.model
     def _liwan_bump_partners(self, partner_ids):
