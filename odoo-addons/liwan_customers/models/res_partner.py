@@ -99,7 +99,8 @@ class ResPartner(models.Model):
 
     def _fields_sync(self, values):
         """Stock's sync, without its two writes up to the parent when ``SKIP_UPSTREAM_SYNC`` is set: only the children
-        follow."""
+        follow. It also skips stock's copy down from the parent (step 1), so the key is only for a write that sets no
+        ``parent_id`` or ``type`` (the erase)."""
         if self.env.context.get(SKIP_UPSTREAM_SYNC):
             return self._children_sync(values)
         return super()._fields_sync(values)

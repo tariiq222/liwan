@@ -116,3 +116,6 @@ contact's own values up onto a parent that lacks them. The service keeps that sy
   state.
 - Detaching a contact (`parent_id` null) keeps the copies it holds as its own data. This is a documented rule, not a
   bug: the values were the contact's own copy and the party now carries them as a commercial party's documents.
+- Erasing a single contact clears its copies (address, tax number, commercial registration) while the company keeps
+  its values. This works through the `_fields_sync` override in `models/res_partner.py`, which honours the context key
+  `SKIP_UPSTREAM_SYNC`, set only by the erase in `models/privacy_hooks.py`.
