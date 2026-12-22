@@ -80,7 +80,6 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const tlsKey = process.env.CONTROL_TLS_KEY
   const tlsCert = process.env.CONTROL_TLS_CERT
   if (!isLoopbackHost(host) && (!tlsKey || !tlsCert)) throw new Error('HTTPS is required outside loopback')
-<<<<<<< HEAD
   return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), ...(liwanEvents ? { liwanEvents } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(backupReportDir ? { backupReportDir } : {}), ...(platform ? { platform } : {}), ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
 }
 
