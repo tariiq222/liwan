@@ -16,7 +16,7 @@ class LiwanSubscriptionsResPartner(models.Model):
         return tuple(name for name in PARTNER_SNAPSHOT_FIELDS if name in self._fields)
 
     def write(self, vals):
-        """A change of a field the snapshot carries raises the revision of the customer's live subscriptions."""
+        """A change of a field the snapshot carries raises the revision of the customer's subscriptions."""
         watched = [name for name in self._liwan_subscription_partner_fields() if name in vals]
         if not watched:
             return super().write(vals)

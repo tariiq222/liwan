@@ -46,6 +46,13 @@ def _refuse(field, message):
     raise ApiError(422, 'invalid', message, field=field)
 
 
+def _text(value, field, message):
+    """``value`` when it is text the database can store (no NUL, no lone surrogate), else 422 on ``field``."""
+    if not isinstance(value, str) or '\x00' in value or any('\ud800' <= char <= '\udfff' for char in value):
+        _refuse(field, message)
+    return value
+
+
 def _refuse_unknown(payload, allowed):
     unknown = sorted(set(payload) - set(allowed))
     if unknown:
@@ -74,9 +81,15 @@ def _reported_at(payload):
 
 
 def _https_url(value, field):
-    parts = urlsplit(value) if isinstance(value, str) and value.isprintable() and ' ' not in value else None
-    if parts is None or parts.scheme != 'https' or not parts.hostname:
-        _refuse(field, f'{field} must be an https URL')
+    message = f'{field} must be an https URL'
+    if not _text(value, field, message).isprintable() or ' ' in value:
+        _refuse(field, message)
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        _refuse(field, message)
+    if parts.scheme != 'https' or not parts.hostname:
+        _refuse(field, message)
     return value
 
 
@@ -92,8 +105,10 @@ def parse_delivery(payload):
     if payload.get('state') not in DELIVERY_STATES:
         _refuse('state', f'state must be one of {DELIVERY_STATES}')
     reason = payload.get('reason')
-    if 'reason' in payload and (not isinstance(reason, str) or len(reason) > REASON_MAX):
-        _refuse('reason', f'reason must be text of at most {REASON_MAX} characters')
+    if 'reason' in payload:
+        message = f'reason must be text of at most {REASON_MAX} characters'
+        if len(_text(reason, 'reason', message)) > REASON_MAX:
+            _refuse('reason', message)
     workspace_url = payload.get('workspace_url')
     if 'workspace_url' in payload:
         workspace_url = _https_url(workspace_url, 'workspace_url')
@@ -111,8 +126,8 @@ def parse_usage(payload):
         if not isinstance(item, dict):
             _refuse('lines', 'a line must be an object')
         _refuse_unknown(item, ('product_code', 'used', 'limit'))
-        code = item.get('product_code')
-        if not isinstance(code, str) or not code:
+        code = _text(item.get('product_code'), 'lines', 'product_code must be text')
+        if not code:
             _refuse('lines', 'product_code must be text')
         if 'used' not in item:
             _refuse('lines', 'used is required')
@@ -138,13 +153,15 @@ def parse_pull(args):
     return updated_since, int(after_id), int(limit)
 
 
-def _subscription(subscription_id):
-    """The subscription of this company the key writes, or the single refusal.
-
-    The subscriptions scopes take no bound record: a key that carries one is outside what these routes serve.
-    """
+def _refuse_bound_key():
+    """The subscriptions scopes take no bound record: a key that carries one is outside what these routes serve. Judged
+    before the body or the query is read, so such a key learns nothing from it."""
     if integration_key().bound_model:
         raise IntegrationRefused()
+
+
+def _subscription(subscription_id):
+    """The subscription of this company the key writes, or the single refusal."""
     subscription = request.env[MODEL].search([('id', '=', subscription_id)], limit=1)
     if not subscription:
         raise IntegrationRefused()
@@ -156,6 +173,7 @@ class SubscriptionsIntegrationController(http.Controller):
     @integration_route(f'{ITEM}/delivery', scope=SCOPE_DELIVERY, methods=['PUT'])
     @requires_feature(FEATURE, operation='write')
     def write_delivery(self, subscription_id, **payload):
+        _refuse_bound_key()
         state, reported_at, reason, workspace_url = parse_delivery(payload)
         return _subscription(subscription_id)._liwan_apply_delivery(
             state, reported_at, reason=reason, workspace_url=workspace_url,
@@ -164,14 +182,14 @@ class SubscriptionsIntegrationController(http.Controller):
     @integration_route(f'{ITEM}/usage', scope=SCOPE_USAGE, methods=['PUT'])
     @requires_feature(FEATURE, operation='write')
     def write_usage(self, subscription_id, **payload):
+        _refuse_bound_key()
         lines, reported_at = parse_usage(payload)
         return _subscription(subscription_id)._liwan_apply_usage(lines, reported_at)
 
     @integration_route(BASE, scope=SCOPE_READ, methods=['GET'])
     @requires_feature(FEATURE, operation='read')
     def pull_subscriptions(self, **_):
-        if integration_key().bound_model:
-            raise IntegrationRefused()
+        _refuse_bound_key()
         updated_since, after_id, limit = parse_pull(request.httprequest.args)
         found, total = request.env[MODEL]._liwan_pull_snapshots(updated_since, after_id, limit)
         return {'items': [dump_snapshot(subscription) for subscription in found], 'total': total}

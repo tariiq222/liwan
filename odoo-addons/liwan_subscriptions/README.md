@@ -90,12 +90,13 @@ written by a caller). Each bump stamps `revised_at` (UTC, to the second) in the 
   `renewal_stopped`, `delivery_state` (`SNAPSHOT_FIELDS`); a write that changes nothing does not bump;
 - on its lines: a line added or removed, a changed quantity or free day (a price alone does not bump);
 - on its customer: `name`, `liwan_legal_name` (where the field exists), `vat`, `company_registry`, `street`, `city`, `zip`,
-  `country_id`, `phone`, `email`, `image_1920`, `ref` bump every live subscription of that customer;
+  `country_id`, `phone`, `email`, `image_1920`, `ref` bump every subscription of that customer, ended ones included;
 - on a product: a change of `default_code` bumps the subscriptions that have a line on it.
 
 Clearing the code of a product that any subscription uses is 422 (`product_code_in_use`), and a code that is only blanks counts
 as empty. Not bumping: prices, usage, `workspace_url`, `delivery_reason`, the seller, charges, notices, the log, the grace and
-suspension dates. Changes that come from outside the subscription never touch an ended one.
+suspension dates. An ended subscription still rises with its customer, a product code or an erase: its snapshot changes, and a
+receiver must see that as a newer revision.
 
 ## Outbound events
 
@@ -117,8 +118,8 @@ leaves no event and no sequence number). A revision rises in two places only, an
 
 - the creation (revision 1, `subscription.created`, emitted once the lines exist);
 - `_liwan_bump_where`, the one SQL bump behind every later rise: a write of a snapshot field, the lines, the customer, a product
-  code and the delivery report. The type is `subscription.ended` for the revision that ended the subscription (an ended one never
-  rises again) and `subscription.updated` for every other.
+  code and the delivery report. The type is `subscription.ended` only for the revision in which the status became `ended`, and
+  `subscription.updated` for every other, the later revisions of an ended subscription included.
 
 A transaction that bumps twice emits two events with consecutive revisions, each carrying the state of its own moment (the event is
 built right after its bump, never at the end of the transaction); nothing is coalesced and no revision is skipped or repeated. A
@@ -144,8 +145,12 @@ All three are methods of `liwan.subscription` (`models/subscription_integration.
   report brings one (an https address). Only a change of state bumps the revision and emits `subscription.updated`.
 - Usage writes `usage_used` of each reported line and `usage_limit` only when the report gives a limit. A `product_code` that is
   not a line of the subscription is ignored and the others apply; a line left out keeps its numbers. No revision, no event.
-- **Ended subscriptions.** The snapshot of an ended subscription is final, so a delivery report on one is ignored (`applied` False,
-  nothing written, never reopened). A usage report is still recorded: usage is not in the snapshot and describes real consumption.
+- **Ended subscriptions.** A delivery report on one writes nothing and is answered `applied` True with the current revision (a
+  False would make the caller restamp and send it again for ever); nothing is reopened. A usage report is still recorded: usage is
+  not in the snapshot and describes real consumption.
+- **Machine identity.** Its ACL rows let it write the subscription and its lines; `write()` refuses (AccessError) every field but
+  the ones the two reports write (`MACHINE_FIELDS`, `MACHINE_LINE_FIELDS`). A key bound to a record is refused (404) before the
+  body or query is read. A malformed address, a NUL character or a lone surrogate in a string is 422.
 - The pull returns the rows with `(revised_at, id) > (updated_since, after_id)` in that order, ended ones included, at most `limit`;
   `total` counts every such row, not only the page. `updated_since` may be aware or naive UTC. Which rows are visible is the
   caller's record rule. `revised_at` is moved only by a revision bump, so a usage report never moves a subscription in the pull;
@@ -156,9 +161,10 @@ All three are methods of `liwan.subscription` (`models/subscription_integration.
 Owner rule: a paid deal whose setup breaks is kept 72 hours with the team alerted, then refunded. This addon owns the clock and the
 mark; it does not refund (the billing bridge reads the mark).
 
-- `delivery_failed_at`: set (to the current moment, never to the caller's `reported_at`) when `delivery_state` becomes `failed` from
-  another state; a repeated failed report keeps it; any state that is not `failed` clears it. It is maintained in `write()`, so any
-  path that changes `delivery_state` follows the clock. A subscription created `pending` has none.
+- `delivery_failed_at`: set (to the current moment, never to the caller's `reported_at`) by a `failed` state while no clock runs.
+  Only `delivered` stops it: a repeated `failed` or a `pending` retry keeps the original start, and so does ending the
+  subscription. It is maintained in `write()`, so any path that changes `delivery_state` follows the clock. A subscription created
+  `pending` has none.
 - **`refund_due_at`** (datetime, null unless marked) and its computed boolean **`refund_due`** are the state other addons read.
   `DELIVERY_REFUND_HOURS = 72` lives in `models/subscription_integration.py`.
 - A failure wakes the hourly timers at once (`ir.cron._trigger`, a moment after the report), and they tell the team: the caller of
@@ -168,14 +174,16 @@ mark; it does not refund (the billing bridge reads the mark).
   internal member of the company who holds `subscriptions.manage`, one mail to their deliverable addresses while the tenant may
   act outward (notice audience `team`), and one `alert` row in the log. A delivery that arrives before the timers run leaves no
   alert.
-- The hourly timer (`_liwan_run_timers`, same lock and savepoint) calls `_liwan_settle_delivery_clock`: when the state is still
-  `failed`, 72 hours have passed since `delivery_failed_at` (`>=`), the subscription is not ended and `refund_due_at` is null: with a charge
-  settled `paid` and not refunded it sets `refund_due_at` once, writes a `refund_due` log row and alerts the team (`refund_due`);
-  with none it alerts once that there is nothing to refund (`delivery_unpaid`) and marks nothing (a payment that arrives later is
-  marked at the next run).
-- Delivery (`delivered`) stops the clock: it clears `delivery_failed_at` and, while the subscription is not ended, `refund_due_at`.
-  A `pending` report stops the clock too and leaves the mark. A failure after a success starts a new clock. An ended subscription
-  gets no new mark and keeps one it already had.
+- The hourly timer (`_liwan_run_timers`, same lock and savepoint) calls `_liwan_settle_delivery_clock` for every live
+  subscription and for every ended one whose clock runs and is not marked: when 72 hours have passed since `delivery_failed_at`
+  (`>=`) and `refund_due_at` is null, with a charge settled `paid` and not refunded it sets `refund_due_at` once, writes a
+  `refund_due` log row and alerts the team (`refund_due`); with none it alerts once that there is nothing to refund
+  (`delivery_unpaid`) and marks nothing (a payment that arrives later is marked at the next run).
+- `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. An invoice refund that leaves
+  no paid charge clears both too.
+- While the feature is closed the routes refuse the reports, so the timer only holds the clocks: each one older than 70 hours is
+  moved forward to 70, so at least `CLOSED_GATE_MARGIN_HOURS` (2) remain when the feature opens. The notices of the episode move
+  with its start, so nobody is told twice.
 
 ## Charges and billing
 

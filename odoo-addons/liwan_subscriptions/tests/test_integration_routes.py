@@ -145,13 +145,15 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         self.assertEqual(again.json(), {'applied': True, 'revision': first['revision']})
         self.assertFalse(self.new_events(subscription, before))
 
-    def test_an_ended_subscription_ignores_a_delivery_report_but_keeps_its_usage(self):
+    def test_an_ended_subscription_accepts_a_delivery_report_unwritten_and_keeps_its_usage(self):
         _key, value = self.machine_key()
         subscription = self.make()
         subscription._liwan_transition('ended', 'seller', 'closed for the test')
         before = len(self.events(subscription))
         delivery = self.put_delivery(subscription, value, state='delivered', workspace_url=WORKSPACE, reported_at=self.at(-60))
-        self.assertEqual((delivery.status_code, delivery.json()), (200, {'applied': False}), delivery.text)
+        self.assertEqual(
+            (delivery.status_code, delivery.json()), (200, {'applied': True, 'revision': self.reload(subscription).revision}), delivery.text,
+        )
         self.assertEqual(self.reload(subscription).delivery_state, 'pending')
         usage = self.put_usage(subscription, value, reported_at=self.at(-60), lines=[{'product_code': 'APP-CRM', 'used': 2}])
         self.assertTrue(usage.json()['applied'], usage.text)
@@ -341,6 +343,44 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         within = self.put_delivery(subscription, value, state='delivered', reported_at=self.at(200))
         self.assertEqual(within.status_code, 200, within.text)
 
+    def test_a_malformed_address_or_a_nul_character_is_a_422_never_a_500(self):
+        _key, value = self.machine_key()
+        subscription = self.make()
+        good = self.at(-60)
+        delivery = {'state': 'delivered', 'reported_at': good}
+        for field, body in (
+            ('workspace_url', {**delivery, 'workspace_url': 'https://[abc'}),
+            ('workspace_url', {**delivery, 'workspace_url': 'https://ac\x00me.example.sa'}),
+            ('reason', {**delivery, 'reason': 'no\x00capacity'}),
+            ('reason', {**delivery, 'reason': '\ud800'}),
+            ('state', {**delivery, 'state': 'failed\x00'}),
+            ('reported_at', {**delivery, 'reported_at': good + '\x00'}),
+        ):
+            with self.subTest(field=field, body=body):
+                self.assertInvalid(self.put_delivery(subscription, value, **body), field)
+        self.assertInvalid(self.put_usage(
+            subscription, value, reported_at=good, lines=[{'product_code': 'APP\x00', 'used': 1}],
+        ), 'lines')
+        self.assertInvalid(self.pull(value, after_id='%00'), 'after_id')
+        self.assertEqual(self.reload(subscription).delivery_state, 'pending')
+
+    def test_a_bound_key_is_refused_before_its_body_or_query_is_read(self):
+        subscription = self.make()
+        bound, value = self.machine_key()
+        self.env.cr.execute(
+            "UPDATE liwan_integration_key SET bound_model = 'liwan.subscription', bound_res_id = %s WHERE id = %s",
+            (subscription.id, bound.id),
+        )
+        bound.invalidate_recordset()
+        baseline = self.answer(self.put_delivery(subscription, None, state='delivered', reported_at=self.at(-60)))
+        for name, request_it in (
+            ('delivery', lambda: self.put_delivery(subscription, value, nonsense=1)),
+            ('usage', lambda: self.put_usage(subscription, value, lines='x')),
+            ('pull', lambda: self.key_call(f'{BASE}?limit=0', value)),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.answer(request_it()), baseline)
+
     def test_a_malformed_usage_body_is_a_422_and_changes_nothing(self):
         _key, value = self.machine_key()
         subscription = self.make()
@@ -411,6 +451,15 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
         mine = env['liwan.subscription'].browse(subscription.id)
         line = env['liwan.subscription.line'].search([('subscription_id', '=', subscription.id)], limit=1)
         attempts = {
+            **{
+                f'write {name}': lambda name=name, changed=changed: mine.write({name: changed})
+                for name, changed in {
+                    'admin_name': 'Mallory', 'admin_login': 'mallory@example.sa', 'external_ref': 'EXT-1', 'cycle': 'yearly',
+                    'user_id': self.reader.id, 'renewal_stopped': True,
+                }.items()
+            },
+            'write a usage limit and a price': lambda: line.write({'usage_limit': 1.0, 'unit_price': 0.0}),
+            'write the line product': lambda: line.write({'product_id': self.desk.product_variant_id.id}),
             'unlink the subscription': mine.unlink,
             'unlink a line': line.unlink,
             'create a subscription': lambda: env['liwan.subscription'].create({'partner_id': subscription.partner_id.id}),
@@ -427,6 +476,18 @@ class TestSubscriptionsIntegrationRoutes(SubscriptionEventsCase):
             with self.subTest(name), self.assertRaises(AccessError), self.env.cr.savepoint():
                 attempt()
         self.assertEqual(self.reload(subscription).status, 'founding')
+
+    def test_the_machine_identity_writes_what_its_reports_report(self):
+        subscription = self.make()
+        env = self.machine_env()
+        env['liwan.subscription'].browse(subscription.id)._liwan_apply_delivery(
+            'failed', fields.Datetime.now(), reason='no capacity', workspace_url=WORKSPACE,
+        )
+        env['liwan.subscription'].browse(subscription.id)._liwan_apply_usage(
+            [{'product_code': 'APP-CRM', 'used': 2, 'limit': 9}], fields.Datetime.now(),
+        )
+        self.reload(subscription)
+        self.assertEqual((subscription.delivery_state, self.line_of(subscription, self.crm).usage_used), ('failed', 2))
 
     def test_the_machine_identity_sees_only_its_own_company(self):
         subscription = self.make()

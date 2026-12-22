@@ -116,7 +116,7 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         revisions = [item['data']['revision'] for item in events]
         self.assertEqual(revisions, list(range(1, len(revisions) + 1)))
 
-    def test_a_customer_edit_emits_one_event_per_live_subscription_and_none_for_an_ended_one(self):
+    def test_a_customer_edit_emits_one_update_per_subscription_ended_ones_included(self):
         party = self.new_party()
         ended = self.make(party=party)
         ended._liwan_end('over')
@@ -124,8 +124,27 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         live = self.make(party=party)
         party.write({'name': 'Renamed Trading'})
         self.assertEqual(self.revisions(live), [('subscription.created', 1), ('subscription.updated', 2)])
-        self.assertEqual(self.events(live)[-1]['data']['company_profile']['name'], 'Renamed Trading')
-        self.assertEqual([item['type'] for item in self.events(ended)], ['subscription.created', 'subscription.ended'])
+        self.assertEqual(
+            self.revisions(ended), [('subscription.created', 1), ('subscription.ended', 2), ('subscription.updated', 3)],
+        )
+        self.assertEqual(self.events(ended)[-1]['data']['company_profile']['name'], 'Renamed Trading')
+        self.assertEqual(self.events(ended)[-1]['data'], dump_snapshot(ended))
+
+    def test_a_product_code_and_a_privacy_erase_update_an_ended_subscription(self):
+        subscription = self.make()
+        subscription._liwan_end('over')
+        self.crm.product_variant_id.write({'default_code': 'APP-CRM-3'})
+        self.env['liwan.customers.privacy.hooks']._liwan_subject_erase(subscription.partner_id)
+        events = self.events(subscription)
+        # The erase makes two revisions: the customer's own data, and the administrator.
+        self.assertEqual([item['data']['revision'] for item in events], [1, 2, 3, 4, 5])
+        self.assertEqual(
+            [item['type'] for item in events],
+            ['subscription.created', 'subscription.ended', *['subscription.updated'] * 3],
+        )
+        self.assertEqual(events[2]['data']['lines'][0]['product_code'], 'APP-CRM-3')
+        self.assertEqual(events[-1]['data']['admin']['name'], f'Erased {subscription.id}')
+        self.assertEqual(events[-1]['data'], dump_snapshot(subscription))
 
     def test_a_customer_field_the_snapshot_does_not_carry_emits_nothing(self):
         subscription = self.make()

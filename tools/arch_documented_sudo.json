@@ -442,7 +442,7 @@
     },
     "odoo-addons/liwan_subscriptions/models/subscription_events.py": {
       "count": 1,
-      "kind": "own_design",
+      "kind": "required",
       "reason": "liwan_subscriptions outbound events: `reader = subscription.sudo()` in `_liwan_emit_revision` builds the snapshot inside the transaction of whoever caused the revision (a customer or product-code edit by a user without subscriptions.read, or the machine identity of a delivery report); `access_liwan_subscription_reader`, `access_liwan_subscription_line_reader` and `liwan_subscription_company_rule` would block it and the event would be lost or partial. Only the serialized snapshot leaves, into the signed outbox."
     },
     "odoo-addons/liwan_telephony/controllers/telephony_events.py": {

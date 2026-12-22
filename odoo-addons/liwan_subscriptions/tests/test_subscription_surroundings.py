@@ -73,7 +73,8 @@ class TestPrivacyAndExport(LiwanSubscriptionsCase):
         subscription.invalidate_recordset()
         self.assertEqual(counts['subscriptions'], 1)
         self.assertEqual((subscription.admin_name, subscription.admin_login), (f'Erased {subscription.id}', f'erased-{subscription.id}'))
-        self.assertEqual((subscription.status, subscription.revision), ('ended', revision + 1))
+        # Two revisions: the erase of the customer's own data, and of the administrator.
+        self.assertEqual((subscription.status, subscription.revision), ('ended', revision + 2))
 
     def test_the_tenant_export_has_a_dataset_for_each_model_and_names_the_notice_log(self):
         export = self.env['liwan.tenant.export.hooks']

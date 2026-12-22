@@ -327,6 +327,9 @@ class LiwanSubscriptionBilling(models.Model):
             return UNKNOWN
         with gate.opened('liwan.subscription.charge'):
             charge.write({'refunded_on': today})
+        if not subscription._liwan_has_refundable_payment():
+            # Nothing is left to refund, so neither the clock nor the mark stands.
+            subscription._liwan_write({'delivery_failed_at': False, 'refund_due_at': False})
         subscription._liwan_log('refund', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)
         latest = max(subscription.charge_ids.filtered('settlement').mapped('sequence'))
         if subscription.status == 'ended':

@@ -12,6 +12,7 @@ from odoo import api, models
 from . import gate
 from .access_service import READ
 from .errors import conflict, invalid
+from .integration_registry import EVENT_CREATED
 from .periods import CYCLES
 from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
 from .subscription_billing import MISMATCH
@@ -135,7 +136,7 @@ class LiwanSubscriptionActions(models.Model):
             self.env['liwan.subscription.line'].create([
                 {'subscription_id': subscription.id, 'product_id': variant.id, **line} for variant, line in lines
             ])
-        subscription._liwan_emit_revision(created=True)
+        subscription._liwan_emit_revision(EVENT_CREATED)
         subscription._liwan_log('created', 'seller')
         return subscription
 

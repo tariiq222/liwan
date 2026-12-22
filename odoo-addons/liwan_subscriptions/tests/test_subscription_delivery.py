@@ -80,12 +80,17 @@ class TestDeliveryReport(SubscriptionEventsCase):
         self.refused(lambda: subscription._liwan_apply_delivery('delivered', self.at(), workspace_url='http://x.example.sa'), 422, 'invalid', field='workspace_url')
         self.assertEqual((subscription.delivery_state, subscription.revision, subscription.delivery_reported_at), ('pending', 1, False))
 
-    def test_an_ended_subscription_ignores_the_delivery_report_and_is_never_reopened(self):
+    def test_a_delivery_report_on_an_ended_subscription_is_accepted_and_writes_nothing(self):
         subscription = self.make()
         subscription._liwan_end('over')
         events = self.events(subscription)
-        self.assertEqual(subscription._liwan_apply_delivery('delivered', self.at(), workspace_url=WORKSPACE), {'applied': False})
-        self.assertEqual((subscription.status, subscription.delivery_state, subscription.workspace_url, subscription.delivery_reported_at), ('ended', 'pending', False, False))
+        answer = {'applied': True, 'revision': subscription.revision}
+        for seconds in (0, 0, 5):
+            self.assertEqual(subscription._liwan_apply_delivery('delivered', self.at(seconds), workspace_url=WORKSPACE), answer)
+        self.assertEqual(
+            (subscription.status, subscription.delivery_state, subscription.workspace_url, subscription.delivery_reported_at),
+            ('ended', 'pending', False, False),
+        )
         self.assertEqual(self.events(subscription), events)
 
     # ---- usage ----

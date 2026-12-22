@@ -5,11 +5,11 @@ A revision rises in exactly two places: the creation (revision 1, emitted by ``_
 exist) and ``_liwan_bump_where`` (every later bump, whichever path asked for it: a write of a snapshot field, the lines, the
 customer, a product code, the delivery report). Both call ``_liwan_emit_revision`` right after the new revision is stored,
 inside the business transaction, so a rolled-back change leaves no event and a transaction that bumps twice emits two events
-with consecutive revisions, each with the state of its own moment.
+with consecutive revisions, each with the state of its own moment. ``subscription.ended`` is the revision in which the status
+became ``ended``; every other later revision is ``subscription.updated``, an ended subscription's included.
 """
 from odoo import models
 
-from .integration_registry import EVENT_CREATED, EVENT_ENDED, EVENT_UPDATED
 from odoo.addons.liwan_subscriptions.serializers.snapshot import dump_snapshot
 
 
@@ -21,16 +21,8 @@ class LiwanSubscriptionEvents(models.Model):
         supplies it."""
         self.ensure_one()
 
-    def _liwan_event_type(self, created=False):
-        """``created`` for the first revision, ``ended`` for the revision that ended the subscription (an ended one never
-        gets another), ``updated`` otherwise."""
-        self.ensure_one()
-        if created:
-            return EVENT_CREATED
-        return EVENT_ENDED if self.status == 'ended' else EVENT_UPDATED
-
-    def _liwan_emit_revision(self, created=False):
-        """Emit the event of the revision each of these subscriptions has just reached, in id order."""
+    def _liwan_emit_revision(self, event):
+        """Emit ``event`` with the revision each of these subscriptions has just reached, in id order."""
         self.env.flush_all()
         for subscription in self.sorted('id'):
             # The event says the same whoever caused the revision (a customer edit by a user who cannot read
@@ -38,4 +30,4 @@ class LiwanSubscriptionEvents(models.Model):
             reader = subscription.sudo()
             reader.invalidate_recordset(['line_ids'])
             events = reader.env['liwan.integration.event'].with_company(reader.company_id)
-            events._liwan_emit(reader._liwan_event_type(created), dump_snapshot(reader))
+            events._liwan_emit(event, dump_snapshot(reader))
