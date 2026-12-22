@@ -1,6 +1,9 @@
 import { z } from 'zod'
+import { RequestTypeCodeSchema } from './requestTypes'
 
 export * from './bridges'
+export * from './intake'
+export * from './requestTypes'
 export * from './settings'
 
 const ReferenceSchema = z.object({ id: z.number().int().positive(), name: z.string() }).strict()
@@ -32,6 +35,8 @@ export const HelpdeskTicketRowSchema = z.object({
   requester: RequesterSchema,
   category: ReferenceSchema.nullable(),
   type: ReferenceSchema.nullable(),
+  // The kind of request a product sent with an integration key; null for any other ticket.
+  request_type: RequestTypeCodeSchema.nullable(),
   channel: ReferenceSchema.nullable(),
   tags: z.array(ReferenceSchema),
   sla: HelpdeskSlaSchema,
@@ -51,6 +56,10 @@ export const HelpdeskTicketSchema = HelpdeskTicketRowSchema.extend({
   assigned_at: z.string().nullable(),
   closed_at: z.string().nullable(),
   attachments: z.array(HelpdeskAttachmentSchema),
+  // The person in the product who sent the request, as received (`requester` is the ticket's own customer).
+  request_requester: z.object({ name: z.string(), email: z.string(), login: z.string() }).strict().nullable(),
+  request_page: z.string().nullable(),
+  request_application: z.string().nullable(),
   portal_link: z.string().nullable(),
 }).strict()
 

@@ -156,6 +156,19 @@ class PortalApiTest(HttpCase):
             )
             self.assertEqual(self.page(other).status_code, 200)
 
+    def test_each_public_route_is_counted_and_answers_429_past_the_limit(self):
+        calls = (
+            ('read', self.page),
+            ('reply', lambda ticket: self.page(ticket, suffix='/messages', method='POST', json={'body': 'hi'})),
+            ('close', lambda ticket: self.page(ticket, suffix='/close', method='POST', json={})),
+        )
+        for name, call in calls:
+            with self.subTest(name), patch('odoo.addons.liwan_helpdesk.controllers.portal.TICKET_LIMIT', 1):
+                ticket = self.ticket()
+                self.assertNotEqual(call(ticket).status_code, 429)
+                spent = call(ticket)
+                self.assertEqual((spent.status_code, spent.json()['code']), (429, 'rate_limited'), spent.text)
+
     def test_the_token_is_created_once(self):
         ticket = self.ticket()
         token = ticket[TOKEN_FIELD]

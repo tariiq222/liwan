@@ -2,12 +2,14 @@
 """What LiwanOS adds to the OCA ticket.
 
 The engine owns the ticket, its team, stage, category, tag, channel and SLA. The application adds the
-three facts the engine has no place for: which internal user asked for the ticket (the self-service
+facts the engine has no place for: which internal user asked for the ticket (the self-service
 requester, distinct from the customer contact), when an agent first answered it (the first-response
-number the reports measure), and the tickets an agent declares related. Nothing here duplicates an
-engine field.
+number the reports measure), the tickets an agent declares related, and what a product's integration key sent
+(the kind of request and who in the product asked). Nothing here duplicates an engine field.
 """
 from odoo import fields, models
+
+from .helpdesk_request_type import REQUEST_TYPES
 
 RELATED_RELATION = 'liwan_helpdesk_ticket_related_rel'
 
@@ -30,6 +32,14 @@ class HelpdeskTicket(models.Model):
     liwan_related_ticket_ids = fields.Many2many(
         'helpdesk.ticket', RELATED_RELATION, 'ticket_id', 'related_id', string='Related tickets', copy=False,
     )
+    # What an integration key sent: the kind of request, the person in the product who asked (the customer is the
+    # ticket's partner) and where they were. Plain text as received, never markup.
+    liwan_request_type = fields.Selection(REQUEST_TYPES, string='Request type', index='btree_not_null', copy=False)
+    liwan_requester_name = fields.Char(string='Requester name', copy=False)
+    liwan_requester_email = fields.Char(string='Requester email', copy=False)
+    liwan_requester_login = fields.Char(string='Requester login', copy=False)
+    liwan_request_page = fields.Char(string='Request page', copy=False)
+    liwan_request_application = fields.Char(string='Request application', copy=False)
 
     def _notify_get_recipients(self, message, msg_vals=False, **kwargs):
         """No stock email notification for a ticket message.

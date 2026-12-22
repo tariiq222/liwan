@@ -14,6 +14,7 @@ const row = {
   requester: { kind: 'customer' as const, id: 4, name: 'Acme' },
   category: null,
   type: null,
+  request_type: null,
   channel: null,
   tags: [],
   sla: { state: 'none' as const, deadline: null, rows: [] },
@@ -40,6 +41,9 @@ describe('helpdesk contracts', () => {
       assigned_at: null,
       closed_at: null,
       attachments: [],
+      request_requester: null,
+      request_page: null,
+      request_application: null,
       portal_link: null,
     }
     expect(HelpdeskTicketSchema.parse(ticket).first_response.due).toBe('2026-11-16T16:00:00Z')

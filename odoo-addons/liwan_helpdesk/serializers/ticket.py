@@ -55,6 +55,16 @@ def requester(ticket):
     return {'kind': 'guest', 'name': ticket.partner_name or ticket.partner_email or ''}
 
 
+def request_requester(ticket):
+    """The person in the product who sent the request, as received; null for a ticket no integration key opened."""
+    if not ticket.liwan_request_type:
+        return None
+    return {
+        'name': ticket.liwan_requester_name, 'email': ticket.liwan_requester_email,
+        'login': ticket.liwan_requester_login,
+    }
+
+
 SLA_URGENCY = ('none', 'on_track', 'due_soon', 'overdue')
 
 
@@ -99,6 +109,7 @@ def dump_row(ticket, reads_types=True):
         'requester': requester(ticket),
         'category': _category(ticket.category_id),
         'type': _ref(ticket.type_id) if reads_types and 'type_id' in ticket._fields else None,
+        'request_type': ticket.liwan_request_type or None,
         'channel': _ref(ticket.channel_id),
         'tags': _refs(ticket.tag_ids),
         'sla': sla(ticket),
@@ -116,6 +127,9 @@ def dump_ticket(ticket, settings, reads_types=True, portal_link=None):
         'first_response': first_response(ticket, settings),
         'assigned_at': iso(ticket.assigned_date),
         'closed_at': iso(ticket.closed_date),
+        'request_requester': request_requester(ticket),
+        'request_page': ticket.liwan_request_page or None,
+        'request_application': ticket.liwan_request_application or None,
         'portal_link': portal_link,
     }
 
