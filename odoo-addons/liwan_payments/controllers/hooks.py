@@ -86,6 +86,31 @@ def _is_paymob_notification(body):
     )
 
 
+def _is_moyasar_notification(body):
+    """Whether ``body`` has the texts and flags the Moyasar webhook reads, before its secret is checked.
+
+    A missing secret is left to the webhook, which refuses it as a wrong one. A payment that no hosted invoice
+    started carries no ``invoice_id``; it is acknowledged and changes nothing.
+    """
+    payment = body.get('data')
+    return (
+        isinstance(body.get('secret_token'), str | None)
+        and isinstance(body.get('type'), str)
+        and isinstance(body.get('live'), bool)
+        and isinstance(payment, dict)
+        and isinstance(payment.get('id'), str) and bool(payment['id'])
+        and (payment.get('invoice_id') is None or (isinstance(payment['invoice_id'], str) and bool(payment['invoice_id'])))
+        and _is_storable(body)
+    )
+
+
+# The webhooks whose JSON body a gateway's controller reads without checking its shape, and the check for each.
+NOTIFICATION_SHAPES = {
+    ('paymob', 'webhook'): _is_paymob_notification,
+    ('moyasar', 'webhook'): _is_moyasar_notification,
+}
+
+
 def _readable_params(code, kind, params):
     """Whether stock can query the parameters: no NUL, and a Paymob return naming a reference names its order."""
     if any('\x00' in value for value in params.values()):
@@ -96,10 +121,11 @@ def _readable_params(code, kind, params):
 class GatewayCallbackController(http.Controller):
     """The gateway's server-to-server notification and the payer's return, relayed by Nuxt.
 
-    The gateway calls the stock path (e.g. ``/payment/paymob/webhook``) on the tenant's host; the
+    The gateway calls its provider path (e.g. ``/payment/paymob/webhook``) on the tenant's host; the
     edge sends it to Nuxt, which relays it here unchanged (method, query, body, content type). The
-    stock provider controller is reached through the routing map, so its signature check and
-    ``_process`` run as stock wrote them, overrides included; no stock method body is copied.
+    provider controller is reached through the routing map, so its signature check and ``_process``
+    run as it wrote them, overrides included; no stock method body is copied. Moyasar has no stock
+    module: its controller is LiwanOS's own (``moyasar.py``).
     There is no feature gate: a tenant that switches payments off still records the money that
     is already on its way, and so does a read-only branch (the context key lifts the branch fence for
     this request only).
@@ -144,20 +170,21 @@ class GatewayCallbackController(http.Controller):
 
     @staticmethod
     def _readable_body(code, kind):
-        """Whether stock can read the body.
+        """Whether the gateway's controller can read the body.
 
-        The Paymob webhook is read as JSON whatever its content type, so it must hold a whole notification.
-        Of any other callback only a JSON body is checked, to be an object; a form or an empty body is left to stock.
+        A webhook listed in ``NOTIFICATION_SHAPES`` is read as JSON whatever its content type, so it must hold a
+        whole notification. Of any other callback only a JSON body is checked, to be an object; a form or an empty
+        body is left to the controller.
         """
-        paymob_notification = (code, kind) == ('paymob', 'webhook')
+        shape = NOTIFICATION_SHAPES.get((code, kind))
         sent_json = request.httprequest.method == 'POST' and request.httprequest.mimetype == 'application/json'
-        if not (paymob_notification or sent_json):
+        if not (shape or sent_json):
             return True
         try:
             body = request.get_json_data()
         except (ValueError, RecursionError):
             return False
-        return isinstance(body, dict) and (not paymob_notification or _is_paymob_notification(body))
+        return isinstance(body, dict) and (not shape or shape(body))
 
     @staticmethod
     def _post_process(transactions):

@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { invoicePaidSchema, subscriptionSnapshotSchema } from '../catalogue.js'
+import { envelopeSchema } from '../envelope.js'
+import { EventRejected, handlerRegistry, type EventHandler, type EventHandlerContext } from '../handler.js'
+import { eventHandlers } from '../handlers.js'
+import { fixture, FIXTURES } from './fixtures.js'
+
+const SUBSCRIPTION_TYPES = ['subscription.created', 'subscription.updated', 'subscription.ended']
+
+describe('envelope', () => {
+  it.each(FIXTURES.map(item => [item.name, item] as const))('accepts the %s event and its raw body', (_name, item) => {
+    expect(envelopeSchema.parse(item.event)).toEqual(item.event)
+    expect(envelopeSchema.parse(JSON.parse(item.signed.body))).toEqual(item.event)
+  })
+  const event = fixture('subscription.created').event
+  it.each([
+    ['an extra key', { ...event, extra: 1 }],
+    ['a missing key', Object.fromEntries(Object.entries(event).filter(([key]) => key !== 'sequence'))],
+    ['an uppercase id', { ...event, id: event.id.toUpperCase() }],
+    ['a non-v4 id', { ...event, id: '6f1c2d3e-4a5b-1c6d-8e7f-0a1b2c3d4e5f' }],
+    ['a malformed type', { ...event, type: 'Subscription.created' }],
+    ['a one-part type', { ...event, type: 'subscription' }],
+    ['version 2', { ...event, version: 2 }],
+    ['sequence 0', { ...event, sequence: 0 }],
+    ['a fractional sequence', { ...event, sequence: 1.5 }],
+    ['a local occurred_at', { ...event, occurred_at: '2026-12-21T09:00:00+03:00' }],
+    ['an impossible occurred_at', { ...event, occurred_at: '2026-02-30T09:00:00Z' }],
+    ['array data', { ...event, data: [] }],
+    ['null data', { ...event, data: null }],
+  ])('refuses %s', (_case, value) => {
+    expect(envelopeSchema.safeParse(value).success).toBe(false)
+  })
+})
+
+describe('catalogue data schemas', () => {
+  it.each(SUBSCRIPTION_TYPES)('parses the %s fixture data as a subscription snapshot', (type) => {
+    const data = fixture(type).event.data
+    expect(subscriptionSnapshotSchema.parse(data)).toEqual(data)
+  })
+  const data = fixture('subscription.created').event.data
+  it('refuses a snapshot with a missing or an extra key, also in a nested object', () => {
+    const { covered_until: _dropped, ...missing } = data
+    expect(subscriptionSnapshotSchema.safeParse(missing).success).toBe(false)
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, extra: null }).success).toBe(false)
+    const profile = data.company_profile as Record<string, unknown>
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, company_profile: { ...profile, extra: null } }).success).toBe(false)
+    const { email: _email, ...profileMissing } = profile
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, company_profile: profileMissing }).success).toBe(false)
+  })
+  it('refuses a non-https portal URL, a malformed date and a local timestamp', () => {
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: 'http://billing.example.com/x' }).success).toBe(false)
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, renewal_date: '2027-3-1' }).success).toBe(false)
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, updated_at: '2026-12-21T09:00:00' }).success).toBe(false)
+  })
+  it('parses the finance.invoice.paid fixture data and refuses a zero quantity', () => {
+    const invoice = fixture('finance.invoice.paid').event.data
+    expect(invoicePaidSchema.parse(invoice)).toEqual(invoice)
+    expect(invoicePaidSchema.safeParse({ ...invoice, lines: [{ product_code: null, quantity: 0 }] }).success).toBe(false)
+  })
+})
+
+describe('handler registry', () => {
+  const handler = (type: string): EventHandler<unknown> => ({ type, data: z.unknown(), handle: async () => {} })
+  it('registers no handler yet', () => {
+    // C0 registers nothing; the factory does not touch its context yet.
+    const registered = eventHandlers({} as EventHandlerContext)
+    expect(registered).toEqual([])
+    expect(handlerRegistry(registered).size).toBe(0)
+  })
+  it('keeps one handler per valid type', () => {
+    expect([...handlerRegistry([handler('subscription.created'), handler('finance.invoice.paid')]).keys()]).toEqual(['subscription.created', 'finance.invoice.paid'])
+  })
+  it('refuses a duplicate or malformed type at construction', () => {
+    expect(() => handlerRegistry([handler('subscription.created'), handler('subscription.created')])).toThrow(/more than one handler/)
+    expect(() => handlerRegistry([handler('Subscription')])).toThrow(/not a valid event type/)
+  })
+  it('accepts only a short fixed reason for a refusal', () => {
+    expect(new EventRejected('stale_customer').reason).toBe('stale_customer')
+    expect(() => new EventRejected('Not a code')).toThrow()
+    expect(() => new EventRejected('x'.repeat(41))).toThrow()
+  })
+})

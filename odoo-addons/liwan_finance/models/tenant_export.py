@@ -257,6 +257,7 @@ SETTINGS_FIELDS = (
     *(f'module_{key}' for key in MODULE_KEYS),
     *CHOICE_KEYS,
     *CREDIT_LIMIT_KEYS,
+    'payment_reminders_enabled',
     'approved_invoice_max_age_days',
     'create_date',
     'write_date',
@@ -398,6 +399,14 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 self.env, APP, 'finance_posting_policies', 'Posting policies', 'liwan.finance.posting.policy',
                 fields=('id', 'company_id', 'settings_id', 'kind', 'approval', 'threshold', 'currency_id',
                         'process_id', 'segregation', 'invoice_date_on_post', 'write_date'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_payment_reminder_steps', 'Payment reminder days',
+                'liwan.finance.payment.reminder.step', fields=('id', 'company_id', 'settings_id', 'offset_days'),
+            ),
+            model_dataset(
+                self.env, APP, 'finance_payment_reminders', 'Payment reminders sent', 'liwan.finance.payment.reminder',
+                fields=('id', 'company_id', 'move_id', 'offset_days', 'due_date', 'mail_id', 'create_date'),
             ),
             model_dataset(
                 self.env, APP, 'finance_payment_intents', 'Payment allocations', 'liwan.finance.payment.intent',

@@ -146,6 +146,19 @@ export const FinanceApprovalSettingsSchema = inheritableSettings.extend({
   pending_approval_count: z.number().int().nonnegative(),
 }).strict()
 
+export const FINANCE_PAYMENT_REMINDER_OFFSET_MIN = -30
+export const FINANCE_PAYMENT_REMINDER_OFFSET_MAX = 90
+export const FINANCE_PAYMENT_REMINDER_MAX_COUNT = 6
+
+/**
+ * The payment reminder schedule: days relative to a customer invoice's due date (negative before it, 0 on it, positive
+ * after it), sorted ascending and unique. The daily run mails the customer of each posted, unpaid invoice once per step.
+ */
+export const FinancePaymentReminderOffsetsSchema = z.array(
+  z.number().int().min(FINANCE_PAYMENT_REMINDER_OFFSET_MIN).max(FINANCE_PAYMENT_REMINDER_OFFSET_MAX),
+).min(1).max(FINANCE_PAYMENT_REMINDER_MAX_COUNT)
+  .refine(offsets => new Set(offsets).size === offsets.length, { message: 'Each reminder day may appear once' })
+
 /** `can_manage`: the caller holds `finance.setup.manage` in the working company and in its parent company (the working company itself for a root). */
 export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   modules,
@@ -162,6 +175,9 @@ export const FinanceSettingsSchema = FinanceApprovalSettingsSchema.extend({
   credit_limit_mode: FinanceCreditLimitModeSchema,
   credit_open_cheques: FinanceCreditOpenChequesSchema,
   account_default_credit_limit: FinanceCreditLimitAmountSchema,
+  /** Off by default; the schedule defaults to `[-3, 0, 7]`. */
+  payment_reminders_enabled: z.boolean(),
+  payment_reminder_offsets: FinancePaymentReminderOffsetsSchema,
   can_manage: z.boolean(),
   revision: z.number().int().positive(),
 }).strict()
@@ -182,6 +198,8 @@ const settingsChanges = z.object({
   credit_limit_mode: FinanceCreditLimitModeSchema.optional(),
   credit_open_cheques: FinanceCreditOpenChequesSchema.optional(),
   account_default_credit_limit: FinanceCreditLimitAmountSchema.optional(),
+  payment_reminders_enabled: z.boolean().optional(),
+  payment_reminder_offsets: FinancePaymentReminderOffsetsSchema.optional(),
   branch_policy: FinanceBranchPolicySchema.optional(),
   payment_posting_mode: FinancePaymentPostingModeSchema.optional(),
   approved_invoice_max_age_days: inheritableSettings.shape.approved_invoice_max_age_days.optional(),

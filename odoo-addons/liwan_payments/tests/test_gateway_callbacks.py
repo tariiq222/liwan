@@ -120,7 +120,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.patch(type(self.env['payment.provider']), '_send_api_request',
                    lambda provider, method, endpoint, **kwargs: payload['obj'])
         self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
-        self.env['payment.transaction']._liwan_cron_reconcile_paymob()
+        self.env['payment.transaction']._liwan_cron_reconcile_checkouts()
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'done')
         self.assertEqual(self.post_webhook(payload, self.signature(payload)).status_code, 200)
@@ -137,7 +137,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.patch(type(self.env['payment.provider']), '_send_api_request',
                    lambda provider, method, endpoint, **kwargs: queried.append(kwargs))
         self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
-        self.env['payment.transaction']._liwan_cron_reconcile_paymob()
+        self.env['payment.transaction']._liwan_cron_reconcile_checkouts()
         self.assertEqual(queried, [])
         self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', self.tx.id)]), 1)
 
