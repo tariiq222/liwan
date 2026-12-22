@@ -122228,6 +122228,15 @@
           "platform": {
             "additionalProperties": false,
             "properties": {
+              "demo_expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "is_demo": {
+                "type": "boolean"
+              },
               "policy_revision": {
                 "maximum": 9007199254740991,
                 "minimum": 0,
@@ -122251,7 +122260,8 @@
                   "active",
                   "suspended",
                   "payment_suspended",
-                  "expired"
+                  "expired",
+                  "demo_expired"
                 ],
                 "type": "string"
               },
@@ -122271,6 +122281,8 @@
             "required": [
               "schema_version",
               "policy_revision",
+              "is_demo",
+              "demo_expires_at",
               "state",
               "valid_until",
               "read_only",
@@ -123428,6 +123440,15 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "demo_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_demo": {
+            "type": "boolean"
+          },
           "policy_revision": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -123451,7 +123472,8 @@
               "active",
               "suspended",
               "payment_suspended",
-              "expired"
+              "expired",
+              "demo_expired"
             ],
             "type": "string"
           },
@@ -123471,6 +123493,8 @@
         "required": [
           "schema_version",
           "policy_revision",
+          "is_demo",
+          "demo_expires_at",
           "state",
           "valid_until",
           "read_only",
@@ -123742,6 +123766,15 @@
           "platform": {
             "additionalProperties": false,
             "properties": {
+              "demo_expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "is_demo": {
+                "type": "boolean"
+              },
               "policy_revision": {
                 "maximum": 9007199254740991,
                 "minimum": 0,
@@ -123765,7 +123798,8 @@
                   "active",
                   "suspended",
                   "payment_suspended",
-                  "expired"
+                  "expired",
+                  "demo_expired"
                 ],
                 "type": "string"
               },
@@ -123785,6 +123819,8 @@
             "required": [
               "schema_version",
               "policy_revision",
+              "is_demo",
+              "demo_expires_at",
               "state",
               "valid_until",
               "read_only",
@@ -162752,7 +162788,8 @@
           "active",
           "suspended",
           "payment_suspended",
-          "expired"
+          "expired",
+          "demo_expired"
         ],
         "type": "string"
       },
