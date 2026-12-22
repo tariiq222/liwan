@@ -2001,9 +2001,10 @@
       "addon": "liwan_customers",
       "auth": "user",
       "capability_keys": [
+        "customers.manage",
         "customers.settings.manage"
       ],
-      "capability_match": "all",
+      "capability_match": "any",
       "capability_source": "decorator",
       "feature_keys": [
         "registry:liwan.customers.service"

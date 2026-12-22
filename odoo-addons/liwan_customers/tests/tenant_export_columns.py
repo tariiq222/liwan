@@ -30,6 +30,8 @@ COLUMNS = {
         'write_date',
         'properties',
         'liwan_non_resident',
+        'ref',
+        'liwan_legal_name',
     ),
     'customer_bank_accounts': (
         'id',

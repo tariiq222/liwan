@@ -73,8 +73,13 @@ class TestCustomersCountriesAndKindFilter(CustomersCase):
         self.settings.phone_country_id = saudi
         self.assertEqual(self.api('GET', SETTINGS).json()['phone_country'], {'id': saudi.id, 'code': 'SA', 'name': saudi.name})
 
-    def test_a_customers_reader_cannot_list_countries(self):
+    def test_a_customers_manager_lists_countries_and_a_reader_cannot(self):
         self.sign_in('cu_a_staff')
+        response = self.api('GET', COUNTRIES)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(self.env.ref('base.sa').id, [item['id'] for item in response.json()['items']])
+        # Read and export, but neither customers.manage nor customers.settings.manage.
+        self.sign_in('cu_exporter')
         self.assertEqual(self.api('GET', COUNTRIES).status_code, 403)
 
     def test_the_list_filters_on_is_company_and_combines_with_the_search(self):
