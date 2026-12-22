@@ -133,7 +133,7 @@ class StaticStageTest(unittest.TestCase):
                      'unittest tools/shared_saas_lifecycle/test_*.py', 'tools/catalog_check.py', 'tools/migration_guard.py',
                      'tools/git_policy.py', 'tools/arch_policy.py', 'tools/semgrep_gate.py', 'tools/forbidden_terms.py',
                      'deploy/image_pins.py', 'npm run check:audit', 'discover -s deploy/release', 'node --test',
-                     'npm -w apps/web run postinstall', 'max-old-space-size=8192 npm -w apps/web run lint'),
+                     'npm -w apps/web run postinstall', 'max-old-space-size=12288 npm -w apps/web run lint'),
         'tests': ('npm -w apps/web run postinstall', 'npm -w apps/vendor-admin run postinstall',
                   'npx playwright install chromium', 'npm test'),
     }
