@@ -77,6 +77,15 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     expect(await state(tenantId)).toMatchObject({ status: 'active' })
   })
 
+  it('stores and evaluates a snapshot with a null portal URL unchanged', async () => {
+    const id = nextId()
+    expect(await apply(snapshotOf({ id, revision: 1, customer_portal_url: null }))).toBe('stored')
+    const stored = (await pool.query('SELECT snapshot FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].snapshot
+    expect(stored.customer_portal_url).toBeNull()
+    await expect(evaluate(id)).resolves.not.toThrow()
+    expect((await pool.query('SELECT snapshot FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].snapshot.customer_portal_url).toBeNull()
+  })
+
   it('records the revision a pull saw: a pull stores it, an event does not, and a lower revision from the pull does not', async () => {
     const seen = async (id: number) => (await pool.query('SELECT pull_seen_revision AS seen FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].seen
     const fromEvent = nextId(), fromPull = nextId()

@@ -53,6 +53,13 @@ describe('catalogue data schemas', () => {
     expect(subscriptionSnapshotSchema.safeParse({ ...data, renewal_date: '2027-3-1' }).success).toBe(false)
     expect(subscriptionSnapshotSchema.safeParse({ ...data, updated_at: '2026-12-21T09:00:00' }).success).toBe(false)
   })
+  it('accepts a null portal URL (no portal yet) but refuses an empty string, and still requires the key', () => {
+    expect(subscriptionSnapshotSchema.parse({ ...data, customer_portal_url: null }).customer_portal_url).toBeNull()
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: '' }).success).toBe(false)
+    expect(subscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: 'http://billing.example.com/x' }).success).toBe(false)
+    const { customer_portal_url: _dropped, ...missing } = data
+    expect(subscriptionSnapshotSchema.safeParse(missing).success).toBe(false)
+  })
   it('parses the finance.invoice.paid fixture data and refuses a zero quantity', () => {
     const invoice = fixture('finance.invoice.paid').event.data
     expect(invoicePaidSchema.parse(invoice)).toEqual(invoice)

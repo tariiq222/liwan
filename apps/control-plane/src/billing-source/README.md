@@ -675,4 +675,4 @@ export function enqueueReleaseDelivery(client: PoolClient, input: { tenantId: st
 Not in C2: workspace provisioning from the snapshot (C6); re-basing the restore reconcile on the seam (D4
 prerequisite); the paid-invoices pull (P4c, contradiction 5); clearing the stored snapshot of a deleted workspace in
 `commercial/tenant-deletion-run.ts` (C1's file, scheduled with C6); delivering `customer_portal_url` to the tenant
-page (D2).
+page (D2). D2 delivers `customer_portal_url`; `null` means "no portal yet" (show no link, never an empty string).
