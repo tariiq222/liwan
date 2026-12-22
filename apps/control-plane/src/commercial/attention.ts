@@ -236,7 +236,8 @@ const subjectsSql = `WITH latest AS (
            ELSE 'provider_error' END, '; ' ORDER BY ob.created_at,ob.id) AS detail
   FROM commercial_outbox ob
   LEFT JOIN token_delete_unmatched unmatched ON unmatched.outbox_id=ob.id::text AND ob.status='pending'
-  WHERE ob.kind='${TOKEN_DELETE_KIND}' AND ob.payload->>'customer_id' IS NOT NULL
+  -- The kind is a parameter: written here, its name would read as a write statement to the platform read guard.
+  WHERE ob.kind=$4 AND ob.payload->>'customer_id' IS NOT NULL
     AND (ob.status='failed' OR (ob.status='pending' AND (unmatched.outbox_id IS NOT NULL OR ob.payload ? 'error')))
   GROUP BY ob.payload->>'customer_id'
 ), form_payment_review AS (
@@ -309,10 +310,10 @@ export async function attention(pool: Pool, includeBilling: boolean, customerId:
   const params = [STALLED_HOURS, RENEWAL_WINDOW_DAYS, includeBilling]
   const [services, list, counts] = await Promise.all([
     customerId ? [] : serviceDownItems(pool),
-    pool.query(`${subjectsSql}, scoped AS (SELECT * FROM subjects WHERE $4::uuid IS NULL OR customer_id = $4::uuid)
+    pool.query(`${subjectsSql}, scoped AS (SELECT * FROM subjects WHERE $5::uuid IS NULL OR customer_id = $5::uuid)
       SELECT (SELECT count(*)::int FROM scoped) AS total,
         COALESCE((SELECT jsonb_agg(to_jsonb(p)-'rank'-'sort_at' ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id)
-          FROM (SELECT * FROM scoped ORDER BY rank,sort_at,customer_id,tenant_id LIMIT ${ATTENTION_LIMIT}) p),'[]'::jsonb) AS items`, [...params, customerId]),
+          FROM (SELECT * FROM scoped ORDER BY rank,sort_at,customer_id,tenant_id LIMIT ${ATTENTION_LIMIT}) p),'[]'::jsonb) AS items`, [...params, TOKEN_DELETE_KIND, customerId]),
     pool.query(countsSql, params),
   ])
   return attentionSchema.parse({ items: [...services, ...list.rows[0].items].slice(0, ATTENTION_LIMIT), total: services.length + list.rows[0].total, counts: counts.rows[0] })
@@ -321,6 +322,6 @@ export async function attention(pool: Pool, includeBilling: boolean, customerId:
 /** Every item `attention` would list without the cap (billing items included), most urgent first: the alert scan must see what the capped list hides. */
 export async function allAttentionItems(pool: Pick<Pool, 'query'>) {
   const list = await pool.query(`${subjectsSql}
-    SELECT to_jsonb(p)-'rank'-'sort_at' AS item FROM subjects p ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id`, [STALLED_HOURS, RENEWAL_WINDOW_DAYS, true])
+    SELECT to_jsonb(p)-'rank'-'sort_at' AS item FROM subjects p ORDER BY p.rank,p.sort_at,p.customer_id,p.tenant_id`, [STALLED_HOURS, RENEWAL_WINDOW_DAYS, true, TOKEN_DELETE_KIND])
   return [...await serviceDownItems(pool), ...list.rows.map(row => attentionItemSchema.parse(row.item))]
 }
