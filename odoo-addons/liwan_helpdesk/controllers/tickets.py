@@ -28,6 +28,9 @@ from odoo.addons.liwan_helpdesk.models.access_service import (
     REQUESTS_READ,
     WRITE,
 )
+from odoo.addons.liwan_helpdesk.models.helpdesk_request_type import (
+    REQUEST_TYPE_CODES,
+)
 from odoo.addons.liwan_helpdesk.serializers.ticket import (
     PRIORITIES,
     dump_row,
@@ -125,6 +128,10 @@ def list_domain(args):
         domain.append(('type_id', '=', parse_positive_int(args['type'], 'type')))
     if args.get('channel'):
         domain.append(('channel_id', '=', parse_positive_int(args['channel'], 'channel')))
+    if args.get('request_type'):
+        if args['request_type'] not in REQUEST_TYPE_CODES:
+            raise ApiError(422, 'invalid', 'Invalid request type.', field='request_type')
+        domain.append(('liwan_request_type', '=', args['request_type']))
     if args.get('tag'):
         domain.append(('tag_ids', 'in', [parse_positive_int(args['tag'], 'tag')]))
     if args.get('priority'):

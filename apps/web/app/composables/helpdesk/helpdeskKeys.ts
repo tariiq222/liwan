@@ -1,3 +1,5 @@
+import { REQUEST_TYPE_CODES, type RequestTypeCode } from '@liwan/contracts'
+
 // Query keys of the Support Desk. Every key starts with `['helpdesk']`.
 export const helpdeskKeys = {
   all: ['helpdesk'] as const,
@@ -9,6 +11,8 @@ export const helpdeskKeys = {
   settings: (companyId: number | undefined) => ['helpdesk', 'settings', { companyId }] as const,
   resources: (companyId: number | undefined) => ['helpdesk', 'settings', 'resources', { companyId }] as const,
   sla: (companyId: number | undefined) => ['helpdesk', 'settings', 'sla', { companyId }] as const,
+  intakes: (companyId: number | undefined) => ['helpdesk', 'settings', 'intakes', { companyId }] as const,
+  requestTypes: (companyId: number | undefined) => ['helpdesk', 'settings', 'request-types', { companyId }] as const,
 }
 
 /** The team a new ticket's form starts on: the tenant's default team, or the first team when the settings name none. */
@@ -26,12 +30,13 @@ export interface HelpdeskListState {
   stage: number | null
   assignee: HelpdeskAssignee
   priority: string | null
+  requestType: RequestTypeCode | null
   sla: 'overdue' | null
   page: number
 }
 
 export const HELPDESK_PAGE_SIZE = 25
-export const HELPDESK_LIST_KEYS = ['state', 'q', 'team', 'stage', 'assignee', 'priority', 'sla', 'page'] as const
+export const HELPDESK_LIST_KEYS = ['state', 'q', 'team', 'stage', 'assignee', 'priority', 'requestType', 'sla', 'page'] as const
 export const HELPDESK_LIST_PATH = '/helpdesk'
 
 const STATES: HelpdeskState[] = ['open', 'closed', 'all']
@@ -57,6 +62,7 @@ export function parseHelpdeskListQuery(query: Record<string, unknown>): Helpdesk
     stage: positive(query.stage),
     assignee: ASSIGNEES.includes(assignee) ? assignee : null,
     priority: ['low', 'medium', 'high', 'urgent'].includes(text(query.priority)) ? text(query.priority) : null,
+    requestType: REQUEST_TYPE_CODES.find(code => code === text(query.requestType)) ?? null,
     sla: text(query.sla) === 'overdue' ? 'overdue' : null,
     page: Math.max(1, positive(query.page) ?? 1),
   }
@@ -74,6 +80,7 @@ export function helpdeskApiQuery(state: HelpdeskListState): Record<string, strin
   if (state.stage) query.stage = state.stage
   if (state.assignee) query.assignee = state.assignee
   if (state.priority) query.priority = state.priority
+  if (state.requestType) query.request_type = state.requestType
   if (state.sla) query.sla = state.sla
   return query
 }

@@ -247,6 +247,12 @@
       "routes": [
         "liwan_telephony/controllers/telephony_events.py:receive_event"
       ]
+    },
+    {
+      "reason": "The tenant's ticket intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `helpdesk.tickets.create`, the key's company, the bound intake and the feature before the handler runs, and the machine identity holds a create-only ACL on tickets; no user capability applies. Every refusal is the same 404.",
+      "routes": [
+        "liwan_helpdesk/controllers/intake.py:create_ticket"
+      ]
     }
   ]
 }
