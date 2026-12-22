@@ -19,6 +19,11 @@ from odoo.addons.liwan_finance.models.finance_settings import (
     NO_AGE_LIMIT,
 )
 from odoo.addons.liwan_finance.models.posting_policy import DEFAULTS
+from odoo.addons.liwan_finance.serializers.payment_reminders import (
+    REMINDER_KEYS,
+    dump_payment_reminders,
+    parse_payment_reminders,
+)
 
 
 def dump_sections(modules):
@@ -66,6 +71,7 @@ def dump_settings(settings, modules, choices, revision, can_manage):
         **{key: choices[key] for key in CHOICE_KEYS},
         'credit_limit_mode': credit_limit_mode_for(env.company, local),
         'account_default_credit_limit': default_credit_limit(env, env.company),
+        **dump_payment_reminders(settings._liwan_source_row(env.company)),
         **_controls(env, effective),
         'pending_approval_count': pending,
         'scheduled_document_count': current.env['account.move'].search_count(
@@ -114,7 +120,7 @@ def _parse_choice(key, raw):
 def parse_settings_patch(payload, company=None):
     """Preserve null, zero and omitted age as three different inputs."""
     unknown = sorted(
-        set(payload) - {'modules', 'revision', 'effective_source_revision', 'confirm_own', 'policy', AGE_KEY, *CHOICE_KEYS, *CREDIT_LIMIT_KEYS},
+        set(payload) - {'modules', 'revision', 'effective_source_revision', 'confirm_own', 'policy', AGE_KEY, *CHOICE_KEYS, *CREDIT_LIMIT_KEYS, *REMINDER_KEYS},
     )
     if unknown:
         raise ApiError(422, 'invalid', f'field {unknown[0]!r} is not accepted', field=unknown[0])
@@ -123,7 +129,8 @@ def parse_settings_patch(payload, company=None):
         raise ApiError(422, 'invalid', 'revision must be a positive integer', field='revision')
     present_choices = [key for key in CHOICE_KEYS if key in payload]
     present_credit = [key for key in CREDIT_LIMIT_KEYS if key in payload]
-    if not {'modules', AGE_KEY, 'policy'} & payload.keys() and not present_choices and not present_credit:
+    reminders = parse_payment_reminders(payload)
+    if not {'modules', AGE_KEY, 'policy'} & payload.keys() and not present_choices and not present_credit and not reminders:
         raise ApiError(422, 'invalid', 'nothing to change')
     modules = _parse_modules(payload['modules']) if 'modules' in payload else None
     choices = {key: _parse_choice(key, payload[key]) for key in present_choices}
@@ -158,4 +165,5 @@ def parse_settings_patch(payload, company=None):
     return {
         'revision': revision, 'modules': modules, 'choices': choices, 'policy': payload.get('policy'),
         'effective_source_revision': source, 'confirm_own': confirm, 'credit_limit': credit_limit or None,
+        'reminders': reminders or None,
     }

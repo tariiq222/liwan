@@ -48647,6 +48647,17 @@
         ],
         "type": "object"
       },
+      "FinancePaymentReminderOffsetsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "items": {
+          "maximum": 90,
+          "minimum": -30,
+          "type": "integer"
+        },
+        "maxItems": 6,
+        "minItems": 1,
+        "type": "array"
+      },
       "FinancePaymentSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -53202,6 +53213,19 @@
             ],
             "type": "string"
           },
+          "payment_reminder_offsets": {
+            "items": {
+              "maximum": 90,
+              "minimum": -30,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "type": "array"
+          },
+          "payment_reminders_enabled": {
+            "type": "boolean"
+          },
           "policy": {
             "additionalProperties": false,
             "properties": {
@@ -54303,6 +54327,19 @@
             ],
             "type": "string"
           },
+          "payment_reminder_offsets": {
+            "items": {
+              "maximum": 90,
+              "minimum": -30,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "type": "array"
+          },
+          "payment_reminders_enabled": {
+            "type": "boolean"
+          },
           "pending_approval_count": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -54762,6 +54799,8 @@
           "credit_limit_mode",
           "credit_open_cheques",
           "account_default_credit_limit",
+          "payment_reminders_enabled",
+          "payment_reminder_offsets",
           "can_manage",
           "revision"
         ],

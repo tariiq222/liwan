@@ -73,6 +73,8 @@ const DEFAULT_POLICY_ROW = { segregation: 'off' as const, approval: 'off' as con
 const INITIAL_SETTINGS: FinanceSettings = {
   modules: SECTION_MODULES,
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',

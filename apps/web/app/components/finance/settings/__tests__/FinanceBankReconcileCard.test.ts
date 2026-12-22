@@ -16,6 +16,8 @@ const defaultRow = { segregation: 'off' as const, approval: 'off' as const, thre
 const settings: FinanceSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   credit_open_cheques: 'count',
   vendor_withholding: 'suggest',
   statement_locked_lines: 'refuse_file',

@@ -81,6 +81,8 @@ const NO_SCHEDULE = { auto_post: 'no' as const, until: null, origin_id: null, au
 const makeInitialSettings = (): FinanceSettings => ({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: true, cheques: false, approvals: false },
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
