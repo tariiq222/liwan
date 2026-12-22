@@ -264,13 +264,14 @@ def validate(root, app, name_ar, name_en, route=None):
     layers = _load_exact(root, ARCH_LAYERS)
     existing = {name.removeprefix('liwan_') for name in layers.get('ranks', {})}
     existing |= set(layers.get('web_apps', {}))
-    addons = Path(root) / 'odoo-addons'
-    if addons.is_dir():
-        existing |= {path.name.removeprefix('liwan_') for path in addons.iterdir() if path.is_dir()}
+    arch_policy = _arch_policy_module()
+    for addons in arch_policy.addon_roots(Path(root), layers['vendor']):
+        if addons.is_dir():
+            existing |= {path.name.removeprefix('liwan_') for path in addons.iterdir() if path.is_dir()}
     if app in existing:
         msg = f'{app!r} is already an addon, application or area'
         raise ScaffoldError(msg)
-    hits = _arch_policy_module().new_app_r2_hits(Path(root), layers, app)
+    hits = arch_policy.new_app_r2_hits(Path(root), layers, app)
     if hits:
         shown = ', '.join(f'{path} ({n})' for path, n in list(hits.items())[:3])
         msg = (f'{app!r} collides with a name foundation or shared-service code already uses '
