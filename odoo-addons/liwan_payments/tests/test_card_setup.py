@@ -1,15 +1,20 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 from odoo import fields
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
-from .common import LiwanOrderCase, LiwanPayerCase
+from .common import LiwanOrderCase, LiwanPayerCase, branch_values
 from .test_gateway_callbacks import captured_logs
 from .test_moyasar import CARD_NAME, LIVE_KEY, WEBHOOK_SECRET, MoyasarFixture
 from odoo.addons.liwan_api.tests.common import set_probe_feature
-from odoo.addons.liwan_payments.models.card_setup_service import STATE_TIME_FORMAT
+from odoo.addons.liwan_payments.models.card_setup_service import (
+    STATE_TIME_FORMAT,
+    CardRefusal,
+    CardSetupRefused,
+)
 
 PUBLISHABLE_KEY = 'pk_live_moyasar_public_by_design'
 TOKEN_ID = 'token_9d1c2e7a3b4f'
@@ -102,6 +107,20 @@ class CardSetupFixture(MoyasarFixture):
 @tagged('post_install', '-at_install', 'liwan')
 class TestCardSetup(CardSetupFixture, LiwanPayerCase):
     """The payer saves a card in two public steps; only the gateway's own answer for this setup attaches one."""
+
+    def test_a_branch_document_uses_only_a_gateway_of_its_own_company(self):
+        """A card takes its gateway's company, and a charge of the document accepts only a card of the document's own."""
+        branch = self.env['res.company'].create(branch_values('Card branch', self.env.company))
+        service = self.env[SETUP]
+        for company, allowed in ((branch, False), (self.env.company, True)):
+            with self.subTest(company=company.name):
+                document = SimpleNamespace(company_id=company)
+                if allowed:
+                    self.assertEqual(service._liwan_provider(document, self.moyasar.id), self.moyasar)
+                else:
+                    with self.assertRaises(CardSetupRefused) as caught:
+                        service._liwan_provider(document, self.moyasar.id)
+                    self.assertEqual(caught.exception.refusal, CardRefusal.CARDS_UNAVAILABLE)
 
     def test_the_setup_answers_what_the_browser_sends_the_gateway(self):
         response = self.begin()

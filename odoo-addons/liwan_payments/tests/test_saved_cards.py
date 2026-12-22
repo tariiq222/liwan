@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import requests
 from psycopg2 import IntegrityError
+from psycopg2.errors import SerializationFailure
 
 from odoo import SUPERUSER_ID, Command, api, fields
 from odoo.exceptions import ValidationError
@@ -80,6 +81,10 @@ def payment_for(body, status='paid', **overrides):
     }
 
 
+# The body of a successful answer that is not JSON.
+UNREADABLE = object()
+
+
 def payment_of(attempt, status='paid', **overrides):
     """The payment Moyasar holds for an off-session attempt, as ``GET /payments/{given_id}`` answers."""
     body = {
@@ -98,21 +103,31 @@ class FakeGateway:
 
     def __init__(self):
         self.sent = []
+        self.auths = []
         self.routes = {}
 
     def __call__(self, method, url, **kwargs):
         path = url.split('/v1', 1)[1]
         body = kwargs.get('json')
         self.sent.append((method, path, body))
+        self.auths.append(kwargs.get('auth'))
         candidates = [key for key in self.routes if key[0] == method and path.startswith(key[1])]
         if not candidates:
             message = f'unexpected request {method} {path}'
             raise AssertionError(message)
         status, answer = self.routes[max(candidates, key=lambda key: len(key[1]))](path, body)
-        response = Response(url, answer, status=status)
+        response = Response(url, {} if answer is UNREADABLE else answer, status=status)
         if status == 204:
             response.text = ''
+        if answer is UNREADABLE:
+            response.text = 'not json'
+            response.json = self.unreadable
         return response
+
+    @staticmethod
+    def unreadable():
+        message, document = 'Expecting value', 'not json'
+        raise requests.exceptions.JSONDecodeError(message, document, 0)
 
     def on(self, method, prefix, function):
         self.routes[method, prefix] = function
@@ -137,6 +152,7 @@ class SavedCardCase(MoyasarFixture, LiwanPayerCase):
         super().setUp()
         self.gateway = FakeGateway()
         self.gateway.on('POST', '/payments', lambda _path, body: (201, payment_for(body)))
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
         self.enterContext(patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=self.gateway))
         self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
 
@@ -167,6 +183,11 @@ class SavedCardCase(MoyasarFixture, LiwanPayerCase):
         })
         document.action_post()
         return document
+
+    def unstamp(self, attempt):
+        """Forget when the gateway was last asked about ``attempt``, so the next resolve asks again."""
+        attempt.liwan_gateway_checked_at = False
+        self.env.flush_all()
 
     @staticmethod
     def raising(error):
@@ -377,7 +398,7 @@ class TestOffSessionCharge(SavedCardCase):
         saved.active = False
         self.assertEqual(self.charge(token=saved)['reason'], 'no_card')
         self.assertEqual(self.charge(token=self.env['payment.token'].browse(999999999))['reason'], 'no_card')
-        self.assertFalse(self.gateway.sent)
+        self.assertFalse(self.gateway.posts())
 
     def test_a_gateway_that_keeps_no_cards_is_refused(self):
         paymob_card = self.env['payment.token'].create({
@@ -440,6 +461,7 @@ class TestOffSessionCharge(SavedCardCase):
         self.assertEqual(self.gateway.count('GET', '/payments/'), 0, 'a young attempt is not asked about')
         self.age(attempt, FRESH_ATTEMPT + timedelta(seconds=1))
         for _call in range(2):
+            self.unstamp(attempt)
             result = self.charge()
             self.assertEqual((result['state'], result['reason']), ('in_progress', 'in_progress'))
             self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('draft', 'authentication_required'))
@@ -576,7 +598,7 @@ class TestOffSessionCharge(SavedCardCase):
         self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', attempt.id)]), 1)
         self.assertEqual({body['given_id'] for body in self.gateway.posts()}, {attempt.liwan_given_id})
 
-    def test_an_older_attempt_whose_card_is_gone_is_ended_without_a_new_request(self):
+    def test_an_older_attempt_whose_card_is_gone_is_not_sent_again(self):
         saved = self.save_card()
         attempt = self.open_attempt()
         self.age(attempt, CRON_RESOLVE_AFTER + timedelta(minutes=1))
@@ -586,28 +608,108 @@ class TestOffSessionCharge(SavedCardCase):
         self.assertEqual(self.charge()['reason'], 'no_card', 'no card, nothing attempted; the cron settles the old one')
         self.service._liwan_cron_resolve_card_charges()
         self.env.invalidate_all()
-        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('error', 'gateway_refused'))
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('error', 'not_resent'))
         self.assertEqual(len(self.gateway.posts()), 1)
         result = self.service._liwan_charge_resolve(attempt.id)
-        self.assertEqual((result['state'], result['reason']), ('failed', 'gateway_refused'))
+        self.assertEqual((result['state'], result['reason']), ('failed', 'not_resent'))
 
-    def test_a_resend_the_gateway_refuses_ends_the_attempt(self):
+    def test_a_resend_the_gateway_refuses_is_confirmed_by_the_key_before_it_ends_the_attempt(self):
+        self.save_card()
+        answers = {'found': None, 'unknown': 500, 'none': 404}
+        for label, status in answers.items():
+            with self.subTest(label):
+                document = self.fresh_invoice()
+                attempt = self.open_attempt(document)
+                self.age(attempt, FRESH_ATTEMPT + timedelta(seconds=1))
+                asked = []
+
+                def route(_path, _body, status=status, attempt=attempt, asked=asked):
+                    asked.append(1)
+                    if len(asked) == 1 or status == 404:
+                        return 404, {}
+                    return (200, payment_of(attempt)) if status is None else (status, {})
+                self.gateway.on('GET', '/payments/', route)
+                self.gateway.on('POST', '/payments', lambda _path, _body: (400, {'message': PROVIDER_SECRET}))
+                result = self.charge(document)
+                self.assertEqual(len(asked), 2, 'the refused resend is confirmed by asking by the key')
+                if label == 'found':
+                    self.assertEqual((result['state'], attempt.state), ('paid', 'done'))
+                elif label == 'unknown':
+                    self.assertEqual((result['state'], result['reason'], attempt.state), ('unknown', 'unreachable', 'draft'))
+                else:
+                    self.assertEqual((result['reason'], attempt.liwan_charge_reason), ('gateway_refused', 'gateway_refused'))
+                self.gateway.on('POST', '/payments', lambda _path, body: (201, payment_for(body)))
+
+    def assert_not_resent(self, change):
+        """An open attempt the gateway does not know, after ``change(document, attempt)``: ended, nothing sent."""
+        self.save_card()
+        self.gateway.on('GET', '/payments/', lambda _path, _body: (404, {}))
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        document = self.fresh_invoice()
+        attempt = self.open_attempt(document)
+        self.age(attempt, FRESH_ATTEMPT + timedelta(seconds=1))
+        change(document, attempt)
+        self.env.flush_all()
+        result = self.service._liwan_charge_resolve(attempt.id)
+        self.assertEqual((result['state'], result['reason']), ('failed', 'not_resent'))
+        self.env.invalidate_all()
+        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('error', 'not_resent'))
+        self.assertEqual(len(self.gateway.posts()), 1, 'nothing was sent again')
+
+    def test_a_resend_is_refused_when_the_invoice_was_paid_meanwhile(self):
+        self.assert_not_resent(lambda document, _attempt: self.patch(type(document), '_liwan_pay_state', lambda _move: 'paid'))
+
+    def test_a_resend_is_refused_when_the_amount_due_changed_meanwhile(self):
+        self.assert_not_resent(lambda document, _attempt: self.patch(type(document), '_liwan_pay_amount', lambda _move: 100.0))
+
+    def test_a_resend_is_refused_when_a_hosted_checkout_opened_meanwhile(self):
+        self.assert_not_resent(
+            lambda document, _attempt: self.moyasar_transaction(invoice_ids=[Command.set(document.ids)]),
+        )
+
+    def test_a_resend_is_refused_when_the_attempt_is_older_than_a_day(self):
+        self.assert_not_resent(lambda _document, attempt: self.age(attempt, UNRESOLVED_CHARGE + timedelta(minutes=1)))
+
+    def test_a_resend_is_refused_when_the_card_was_archived_meanwhile(self):
+        self.assert_not_resent(lambda _document, _attempt: self.env['payment.token'].search([]).write({'active': False}))
+
+    def test_a_resend_is_refused_when_the_card_belongs_to_another_customer_now(self):
+        def move_card(_document, attempt):
+            attempt.token_id.partner_id = self.env['res.partner'].create({'name': 'New owner'})
+        self.assert_not_resent(move_card)
+
+    def test_two_resolves_of_one_attempt_ask_the_gateway_once(self):
         self.save_card()
         attempt = self.open_attempt()
         self.age(attempt, FRESH_ATTEMPT + timedelta(seconds=1))
-        self.gateway.on('GET', '/payments/', lambda _path, _body: (404, {}))
-        self.gateway.on('POST', '/payments', lambda _path, _body: (400, {'message': PROVIDER_SECRET}))
-        self.assertEqual(self.charge()['reason'], 'gateway_refused')
-        self.assertEqual((attempt.state, attempt.liwan_charge_reason), ('error', 'gateway_refused'))
+        nested = []
+        seen = []
+
+        def route(_path, _body):
+            self.env.invalidate_all()
+            seen.append(bool(attempt.liwan_gateway_checked_at))
+            nested.append(self.service._liwan_charge_resolve(attempt.id))
+            return 200, payment_of(attempt)
+        self.gateway.on('GET', '/payments/', route)
+        result = self.service._liwan_charge_resolve(attempt.id)
+        self.assertEqual(result['state'], 'paid')
+        self.assertEqual(seen, [True], 'the ask is stamped before the request is sent')
+        self.assertEqual((nested[0]['state'], nested[0]['reason']), ('in_progress', 'in_progress'))
+        self.assertEqual(self.gateway.count('GET', '/payments/'), 1)
+        again = self.service._liwan_charge_resolve(attempt.id)
+        self.assertEqual(again['state'], 'paid')
+        self.assertEqual(self.gateway.count('GET', '/payments/'), 1)
 
     def test_an_older_attempt_that_cannot_be_asked_about_blocks_a_new_charge(self):
         self.save_card()
         attempt = self.open_attempt()
         self.age(attempt, FRESH_ATTEMPT + timedelta(seconds=1))
         for status in (500, 401):
+            self.unstamp(attempt)
             self.gateway.on('GET', '/payments/', lambda _path, _body, status=status: (status, {}))
             result = self.charge()
             self.assertEqual((result['state'], result['reason'], result['transaction_id']), ('unknown', 'unreachable', attempt.id))
+        self.unstamp(attempt)
         self.gateway.on('GET', '/payments/', self.timeout_on_post)
         self.assertEqual(self.charge()['state'], 'unknown')
         self.assertEqual(len(self.gateway.posts()), 1)
@@ -714,6 +816,7 @@ class TestOffSessionCharge(SavedCardCase):
             'redirects': self.raising(requests.exceptions.TooManyRedirects()),
             'invalid url': self.raising(requests.exceptions.InvalidURL()),
             '408': lambda _path, _body: (408, {}),
+            '409': lambda _path, _body: (409, {}),
             '425': lambda _path, _body: (425, {}),
             '429': lambda _path, _body: (429, {}),
         }
@@ -728,6 +831,59 @@ class TestOffSessionCharge(SavedCardCase):
             self.gateway.on('GET', '/tokens/', failures['chunked'])
             self.moyasar._liwan_moyasar_fetch_token(TOKEN_ID)
         self.assertIsNone(caught.exception.status)
+
+    def test_a_hosted_checkout_declined_a_minute_ago_still_blocks_the_charge(self):
+        self.save_card()
+        for label, make in (
+            ('moyasar', lambda link: self.moyasar_transaction(**link)),
+            ('paymob', lambda link: self.paymob_transaction(115.0, **link)),
+        ):
+            for state in ('error', 'draft'):
+                with self.subTest(label=label, state=state):
+                    document = self.fresh_invoice()
+                    hosted = make({'invoice_ids': [Command.set(document.ids)]})
+                    hosted.state = state
+                    self.age(hosted, minutes=1)
+                    self.assertEqual(self.charge(document)['reason'], 'in_progress')
+                    self.assertFalse(self.gateway.posts())
+                    self.age(hosted, minutes=16 if state == 'error' else 180)
+                    self.assertEqual(self.charge(document)['state'], 'paid', 'after the window it no longer blocks')
+                    self.gateway.sent.clear()
+
+    def test_a_payment_received_but_not_yet_recorded_is_in_progress_until_it_is_recorded(self):
+        self.save_card()
+        recording = type(self.env['payment.transaction'])._post_process
+
+        def failing(_transactions):
+            message = 'recording failed'
+            raise ValidationError(message)
+        self.patch(type(self.env['payment.transaction']), '_post_process', failing)
+        with mute_logger('odoo.addons.liwan_payments.models.payment_transaction'):
+            result = self.charge()
+        attempt = self.attempts()
+        self.assertEqual((attempt.state, attempt.is_post_processed), ('done', False))
+        self.assertEqual((result['state'], result['reason'], result['transaction_id']), ('in_progress', 'in_progress', attempt.id))
+        self.assertEqual(self.charge()['reason'], 'in_progress')
+        self.assertEqual(len(self.gateway.posts()), 1)
+        self.patch(type(self.env['payment.transaction']), '_post_process', recording)
+        attempt._post_process()  # What the stock post-processing cron does for every received, unrecorded payment.
+        self.env.invalidate_all()
+        self.assertEqual((attempt.is_post_processed, self.invoice.payment_state), (True, 'paid'))
+        self.assertEqual(self.charge()['reason'], 'already_paid')
+
+    def test_an_unreadable_successful_answer_is_an_unknown_outcome_never_a_failure(self):
+        self.save_card()
+        document = self.fresh_invoice()
+        self.gateway.on('POST', '/payments', lambda _path, _body: (200, UNREADABLE))
+        result = self.charge(document)
+        self.assertEqual((result['state'], result['reason']), ('unknown', 'unreachable'))
+        attempt = self.attempts(document)
+        self.assertEqual(attempt.state, 'draft')
+        self.age(attempt, FRESH_ATTEMPT + timedelta(seconds=1))
+        self.gateway.on('GET', '/payments/', lambda _path, _body: (200, UNREADABLE))
+        self.assertEqual(self.charge(document)['state'], 'unknown')
+        self.assertEqual(len(self.gateway.posts()), 1)
+        self.assertEqual(attempt.state, 'draft')
 
     def test_no_log_line_holds_a_token_a_given_id_a_key_or_gateway_text(self):
         self.save_card()
@@ -774,7 +930,9 @@ class TestCardRemoval(SavedCardCase):
         saved = self.save_card()
         self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (404, {'message': PROVIDER_SECRET}))
         saved._liwan_remove()
-        self.assertEqual((saved.exists().active, saved.provider_ref), (False, f'removed:{saved.id}'))
+        self.assertEqual(
+            (saved.exists().active, saved.provider_ref, saved.payment_details), (False, f'removed:{saved.id}', False),
+        )
         self.assertEqual(self.gateway.count('DELETE', '/tokens/'), 1)
 
     def test_a_gateway_failure_keeps_the_card_active_and_chargeable(self):
@@ -815,11 +973,43 @@ class TestCardRemoval(SavedCardCase):
             self.moyasar.sudo().write({'state': 'test'})
         self.assertEqual((self.moyasar.state, cards.mapped('active')), ('enabled', [True, True]))
         self.login_admin()
-        response = self.api('PATCH', f'/api/v1/payments/providers/{self.moyasar.id}', json={'state': 'test'})
+        response = self.api('PATCH', f'/api/v1/payments/providers/{self.moyasar.id}', json={
+            'state': 'test', 'credentials': {'moyasar_secret_key': 'sk_test_new'}, 'remove_cards': True,
+        })
         self.assertEqual((response.status_code, response.json()['code']), (422, 'cards_not_removed'))
         self.assertNotIn(PROVIDER_SECRET, response.text)
         self.env.invalidate_all()
         self.assertEqual((self.moyasar.state, cards.mapped('active')), ('enabled', [True, True]))
+
+    def test_archiving_a_card_by_a_plain_write_deletes_it_at_the_gateway_first(self):
+        saved = self.save_card()
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (500, {'message': PROVIDER_SECRET}))
+        with self.assertRaises(CardRemovalFailed), self.env.cr.savepoint():
+            saved.write({'active': False})
+        self.assertTrue(saved.active, 'a gateway failure keeps the card')
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        saved.write({'active': False})
+        self.assertEqual(self.gateway.sent[-1], ('DELETE', f'/tokens/{TOKEN_ID}', None))
+        self.assertFalse(saved.active)
+
+    def test_deactivating_the_cards_payment_method_deletes_it_at_the_gateway_first(self):
+        saved = self.save_card()
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (500, {}))
+        with self.assertRaises(CardRemovalFailed), self.env.cr.savepoint():
+            saved.payment_method_id.sudo().write({'active': False})
+        self.assertTrue(saved.active)
+
+    def test_the_privacy_erase_write_deletes_the_card_at_the_gateway_first(self):
+        saved = self.save_card()
+        erase = {'active': False, 'payment_details': False, 'provider_ref': f'erased-{saved.id}'}
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (500, {}))
+        with self.assertRaises(CardRemovalFailed), self.env.cr.savepoint():
+            saved.write(erase)
+        self.assertEqual((saved.active, saved.provider_ref), (True, TOKEN_ID))
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        saved.write(erase)
+        self.assertEqual(self.gateway.sent[-1], ('DELETE', f'/tokens/{TOKEN_ID}', None))
+        self.assertEqual((saved.active, saved.provider_ref), (False, f'erased-{saved.id}'))
 
     def test_a_card_of_a_gateway_that_keeps_none_is_not_removed_locally(self):
         stock = self.env['payment.token'].create({
@@ -830,6 +1020,89 @@ class TestCardRemoval(SavedCardCase):
             stock._liwan_remove()
         self.assertTrue(stock.active)
         self.assertFalse(self.gateway.sent)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestProviderChangeWithCards(SavedCardCase):
+    """A mode or key change that would strand saved cards is refused, or removes them first with the old key."""
+
+    def patch_provider(self, **body):
+        self.login_admin()
+        response = self.api('PATCH', f'/api/v1/payments/providers/{self.moyasar.id}', json=body)
+        self.env.invalidate_all()
+        return response
+
+    def cards(self, count=2):
+        return self.env['payment.token'].concat(*(self.save_card(token_id=f'token_{index}') for index in range(count)))
+
+    def test_a_change_that_would_strand_cards_is_refused_without_remove_cards(self):
+        cards = self.cards()
+        self.gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        changes = (
+            {'state': 'test'}, {'state': 'disabled'}, {'credentials': {'moyasar_secret_key': 'sk_live_replacement'}},
+        )
+        for change in changes:
+            with self.subTest(change=sorted(change)):
+                response = self.patch_provider(**change)
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'cards_exist'))
+                self.assertEqual(response.json()['details'], {'count': 2})
+                self.assertFalse(self.gateway.count('DELETE', '/tokens/'))
+                self.assertEqual((self.moyasar.state, cards.mapped('active')), ('enabled', [True, True]))
+        ok = self.patch_provider(credentials={'moyasar_publishable_key': 'pk_live_public'})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(cards.mapped('active'), [True, True])
+        self.assertEqual(self.patch_provider(remove_cards='yes').status_code, 422)
+        self.assertEqual(self.patch_provider(remove_cards=True).json()['code'], 'invalid')
+
+    def test_a_key_of_the_wrong_mode_removes_nothing(self):
+        cards = self.cards()
+        for body in (
+            {'state': 'test'},
+            {'state': 'test', 'credentials': {'moyasar_secret_key': 'sk_live_not_for_test'}},
+            {'state': 'test', 'credentials': {'moyasar_secret_key': 'sk_test_ok', 'moyasar_publishable_key': 'pk_live_x'}},
+        ):
+            with self.subTest(body=sorted(body)):
+                response = self.patch_provider(**body, remove_cards=True)
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+                self.assertFalse(self.gateway.count('DELETE', '/tokens/'))
+                self.assertEqual((self.moyasar.state, cards.mapped('active')), ('enabled', [True, True]))
+
+    def test_more_cards_than_a_batch_are_removed_fifty_at_a_time_with_the_old_key(self):
+        cards = self.cards(60)
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        values = {'moyasar_secret_key': 'sk_test_new'}
+        provider = self.moyasar.with_user(self.admin)
+        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=False), (60, 60))
+        self.assertFalse(self.gateway.sent, 'without remove_cards nothing is removed')
+        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=True), (60, 10))
+        self.assertEqual(self.gateway.count('DELETE', '/tokens/'), 50)
+        self.env.invalidate_all()
+        self.assertEqual(len(cards.filtered('active')), 10)
+        self.assertEqual(self.moyasar.sudo().moyasar_secret_key, LIVE_KEY, 'no key is written by the removal')
+        self.assertEqual(provider._liwan_payments_release_cards(values, 'test', remove=True), (10, 0))
+        self.env.invalidate_all()
+        self.assertEqual((self.gateway.count('DELETE', '/tokens/'), len(cards.filtered('active'))), (60, 0))
+        used = {auth for auth, (method, _path, _body) in zip(self.gateway.auths, self.gateway.sent, strict=True) if method == 'DELETE'}
+        self.assertEqual(used, {(LIVE_KEY, '')})
+
+    def test_the_cards_are_removed_with_the_old_key_when_a_new_key_and_mode_come_together(self):
+        cards = self.cards()
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        self.gateway.on('GET', '/invoices', lambda _path, _body: (200, {'invoices': []}))
+        response = self.patch_provider(state='test', credentials={'moyasar_secret_key': 'sk_test_new'}, remove_cards=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        by_request = list(zip(self.gateway.sent, self.gateway.auths, strict=True))
+        self.assertEqual({auth for (method, _path, _body), auth in by_request if method == 'DELETE'}, {(LIVE_KEY, '')})
+        self.assertEqual({auth for (_method, path, _body), auth in by_request if path == '/invoices'}, {('sk_test_new', '')})
+        self.assertEqual((self.moyasar.state, cards.mapped('active')), ('test', [False, False]))
+
+    def test_a_failed_gateway_check_after_the_removal_is_reported(self):
+        self.cards()
+        self.gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        self.gateway.on('GET', '/invoices', lambda _path, _body: (401, {}))
+        response = self.patch_provider(state='test', credentials={'moyasar_secret_key': 'sk_test_new'}, remove_cards=True)
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'provider_sync_failed'))
+        self.assertEqual(self.gateway.count('DELETE', '/tokens/'), 2)
 
 
 class CommittedChargeCase(TransactionCase):
@@ -956,5 +1229,46 @@ class TestOffSessionChargeConcurrency(CommittedChargeCase):
             self.assertEqual(result['state'], 'unknown')
             self.assertEqual(self.attempts(world), [('draft', False)], 'the record of the request is not lost')
             self.assertEqual(len(gateway.posts()), 1)
+        finally:
+            self.discard(world)
+
+    def test_a_charge_changes_the_invoice_row_so_a_hosted_start_on_an_older_snapshot_cannot_miss_it(self):
+        """The hosted start locks the invoice on a repeatable-read snapshot; Postgres refuses that lock after a change."""
+        world = self.committed_world()
+        gateway = FakeGateway()
+        gateway.on('POST', '/payments', lambda _path, _body: (502, {}))
+        try:
+            with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+                with self.registry.cursor() as snapshot:
+                    held = api.Environment(snapshot, SUPERUSER_ID, world.context)['account.move'].browse(world.move_id)
+                    before = held.write_date
+                    self.assertEqual(self.call(world)['state'], 'unknown')
+                    with self.assertRaises(SerializationFailure), mute_logger('odoo.sql_db'):
+                        held.lock_for_update(allow_referencing=True)
+                    snapshot.rollback()
+                with self.registry.cursor() as cursor:
+                    moved = api.Environment(cursor, SUPERUSER_ID, world.context)['account.move'].browse(world.move_id).write_date
+            self.assertGreater(moved, before)
+        finally:
+            self.discard(world)
+
+    def test_the_cards_removed_before_a_failure_stay_removed(self):
+        """Each removal commits on a cursor of its own: the caller's later failure restores no card."""
+        world = self.committed_world()
+        gateway = FakeGateway()
+        gateway.on('DELETE', '/tokens/', lambda _path, _body: (204, {}))
+        try:
+            with patch('odoo.addons.payment.models.payment_provider.requests.request', side_effect=gateway):
+                with self.registry.cursor() as cursor:
+                    env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                    released = env['payment.provider'].browse(world.provider_id)._liwan_payments_release_cards(
+                        {'moyasar_secret_key': 'sk_test_new'}, 'test', True,
+                    )
+                    cursor.rollback()
+            self.assertEqual(released, (1, 0))
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, world.context)
+                card = env['payment.token'].with_context(active_test=False).browse(world.card_id)
+                self.assertEqual((card.active, card.provider_ref, card.payment_details), (False, f'removed:{card.id}', False))
         finally:
             self.discard(world)

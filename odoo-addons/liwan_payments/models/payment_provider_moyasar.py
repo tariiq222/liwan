@@ -143,18 +143,28 @@ class PaymentProvider(models.Model):
             return super()._parse_response_content(response, **kwargs)
         return response.json() if response.text else {}
 
+    def _liwan_moyasar_check_modes(self, values, state):
+        """Check, with no request, that the keys that will be in force suit the mode ``state``.
+
+        ``values`` are the credentials a request is about to write; any other key is the stored one.
+
+        :raise ValidationError: when the secret or the publishable key is for the other mode.
+        """
+        self.ensure_one()
+        secret = values.get('moyasar_secret_key', self.moyasar_secret_key)
+        if not (secret or '').startswith(MOYASAR_KEY_PREFIX.get(state, '')):
+            raise ValidationError(self.env._("The Moyasar secret key is not for this mode."))
+        publishable = values.get('moyasar_publishable_key', self.moyasar_publishable_key)
+        if publishable and not publishable.startswith(MOYASAR_PUBLISHABLE_PREFIX.get(state, '')):
+            raise ValidationError(self.env._("The Moyasar publishable key is not for this mode."))
+
     def action_check_moyasar_keys(self):
         """Check the secret key against the provider's mode and the gateway; answer as a stock provider action.
 
         :raise ValidationError: when the key is for the other mode or the gateway refuses it.
         """
         self.ensure_one()
-        if not (self.moyasar_secret_key or '').startswith(MOYASAR_KEY_PREFIX.get(self.state, '')):
-            raise ValidationError(self.env._("The Moyasar secret key is not for this mode."))
-        if self.moyasar_publishable_key and not self.moyasar_publishable_key.startswith(
-            MOYASAR_PUBLISHABLE_PREFIX.get(self.state, ''),
-        ):
-            raise ValidationError(self.env._("The Moyasar publishable key is not for this mode."))
+        self._liwan_moyasar_check_modes({}, self.state)
         self._send_api_request('GET', MOYASAR_KEY_CHECK)
         return {
             'type': 'ir.actions.client',
@@ -189,8 +199,8 @@ class PaymentProvider(models.Model):
         ``_log_response`` so a caller can tell a refusal (``status`` is the HTTP status) from no answer at all
         (``status`` is ``None``: the gateway was not reached, or did not answer in time).
 
-        :raise MoyasarError: when the gateway refuses the request or does not answer, whatever the transport failure.
-        :raise ValueError: when a successful answer is not JSON.
+        :raise MoyasarError: when the gateway refuses the request or does not answer, whatever the transport failure;
+            a successful answer that is not JSON (stock's ``requests`` error) is no usable answer either.
         """
         self.ensure_one()
         statuses = Collector()
@@ -236,15 +246,12 @@ class PaymentProvider(models.Model):
         except MoyasarError as error:
             if error.status != 404:
                 raise
-        except ValueError:
-            pass  # An answer that is not JSON can only follow a success (stock reads the body after the status check).
 
     def _liwan_moyasar_create_payment(self, payload, reference):
         """Send one charge request (``POST /payments``); ``payload['given_id']`` makes a retry return the first answer.
 
         :raise MoyasarError: when Moyasar refuses the request or does not answer; the outcome is then unknown
-            unless ``status`` is a 4xx.
-        :raise ValueError: when a successful answer is not JSON: the payment may exist.
+            unless ``status`` is a 4xx (a body that is not JSON has no status: the payment may exist).
         """
         self.ensure_one()
         return self._liwan_moyasar_call('POST', '/payments', json=payload, reference=reference)
@@ -252,8 +259,7 @@ class PaymentProvider(models.Model):
     def _liwan_moyasar_fetch_payment(self, given_id):
         """The payment Moyasar holds under ``given_id``.
 
-        :raise MoyasarError: with ``status`` 404 when no such payment was ever created.
-        :raise ValueError: when the answer is not JSON.
+        :raise MoyasarError: with ``status`` 404 when no such payment is known; ``None`` when no usable answer came.
         """
         self.ensure_one()
         return self._liwan_moyasar_call('GET', f'/payments/{quote(given_id, safe="")}')

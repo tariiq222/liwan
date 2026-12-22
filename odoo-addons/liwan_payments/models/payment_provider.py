@@ -14,6 +14,8 @@ _PAYMOB_LOG_CONTEXT = 'liwan_paymob_log'
 _PAYMOB_INQUIRY_ERROR_CONTEXT = 'liwan_paymob_inquiry_error'
 _PAYMOB_LOG_TOKEN = object()
 
+# The most saved cards one request removes at the gateway; the tenant repeats the request for the rest.
+CARD_REMOVAL_BATCH = 50
 MANAGER_GROUP = 'liwan_payments.group_cap_payments_providers_manage'
 # The fields that authenticate the gateway itself. Stock cofines only the secret key to system
 # administrators and leaves the HMAC and API keys readable by any role holding the model's ACL
@@ -182,6 +184,54 @@ class PaymentProvider(models.Model):
             raise AccessError(self.env._("This gateway belongs to another company."))
         self.sudo().write({'state': state, 'is_published': state == 'enabled'})
 
+    def _liwan_payments_card_count(self):
+        """How many active saved cards this gateway holds, counted on a cursor of its own (so committed removals show)."""
+        self.ensure_one()
+        with self.env.registry.cursor() as cursor:
+            return self.env(cr=cursor)['payment.token'].search_count([('provider_id', '=', self.id)])
+
+    def _liwan_payments_release_cards(self, values, state, remove):
+        """Free the saved cards of this gateway before a change that would strand them: its mode or its secret key.
+
+        A change that leaves ``enabled``, or replaces the Moyasar secret key, strands every saved card: the cards are
+        archived by stock, or the new key cannot delete them. With cards present and ``remove`` false nothing is done
+        and the caller refuses the change. With ``remove`` true the local checks run first (the keys that will be in
+        force must match the target mode: nothing is removed for a request that cannot succeed), then at most
+        ``CARD_REMOVAL_BATCH`` cards are removed with the keys still in force, one cursor per card that commits at once,
+        so a later failure never restores a card the gateway already deleted.
+
+        The caller's capability and the provider's company are checked here, then the work runs elevated (the gateway
+        key and the token model are system-only). Nothing of the new keys is written.
+
+        :param dict values: the credentials of the request, by field.
+        :param str state: the mode the request leaves the gateway in.
+        :return: ``(count, remaining)``: the cards before, and after the removal (equal when nothing was removed).
+        :raise ValidationError: a key that is not for the target mode.
+        :raise CardRemovalFailed: when the gateway could not delete a card.
+        """
+        self.ensure_one()
+        if not self._liwan_supports_saved_cards():
+            return 0, 0
+        self.env['liwan.access.service']._liwan_require_capability(PROVIDERS_MANAGE)
+        if self.company_id != self.env.company:
+            raise AccessError(self.env._("This gateway belongs to another company."))
+        if state == 'enabled' and 'moyasar_secret_key' not in values:
+            return 0, 0
+        elevated = self.sudo()
+        count = elevated._liwan_payments_card_count()
+        if not count or not remove:
+            return count, count
+        elevated._liwan_moyasar_check_modes(values, state)
+        # The removal precedes every write of a key: the DELETE is signed with the key now in force, so a 404 really
+        # means the gateway does not know the token, never that the account behind a replaced key does not.
+        for _card in range(CARD_REMOVAL_BATCH):
+            with elevated.env.registry.cursor() as cursor:
+                card = elevated.env(cr=cursor)['payment.token'].search([('provider_id', '=', self.id)], order='id', limit=1)
+                if not card:
+                    break
+                card._liwan_remove()
+        return count, elevated._liwan_payments_card_count()
+
     def write(self, vals):
         """Bind an offered gateway to its payment journal as soon as it is switched on.
 
@@ -194,21 +244,6 @@ class PaymentProvider(models.Model):
             for provider in self.filtered(lambda p: p._liwan_payments_definition() and p.journal_id):
                 provider._ensure_payment_method_line()
         return result
-
-    def _archive_linked_tokens(self):
-        """Delete the saved cards at the gateway before stock archives them, when a gateway leaves its live state.
-
-        Stock archives a provider's tokens whenever it changes state away from a non-disabled one. For a gateway that
-        keeps cards that would leave each card chargeable at the gateway while LiwanOS no longer lists it, so each is
-        removed through ``_liwan_remove`` first (the gateway deletes it, then it is archived and scrubbed here). When a
-        removal fails the state change is refused as a whole. A provider that keeps no cards is archived by stock.
-
-        :raise CardRemovalFailed: when the gateway could not delete a card.
-        """
-        keeping = self.filtered(lambda provider: provider._liwan_supports_saved_cards())
-        if keeping:
-            self.env['payment.token'].search([('provider_id', 'in', keeping.ids)])._liwan_remove()
-        super()._archive_linked_tokens()
 
     def _toggle_post_processing_cron(self):
         """Keep the payment post-processing cron on while a transaction still waits for it.

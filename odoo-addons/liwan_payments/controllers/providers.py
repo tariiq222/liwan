@@ -20,7 +20,7 @@ _logger = logging.getLogger(__name__)
 
 FEATURE = 'payments.enabled'
 STATES = ('disabled', 'test', 'enabled')
-UPDATE_FIELDS = {'state', 'credentials', 'account_country'}
+UPDATE_FIELDS = {'state', 'credentials', 'account_country', 'remove_cards'}
 MAX_CREDENTIAL_LENGTH = 512
 # What the stock sync raises when the gateway is unreachable, refuses the keys (ValidationError)
 # or answers a body it cannot read (ValueError for bad JSON, KeyError for a missing key).
@@ -76,11 +76,43 @@ def _parse_state(state):
     return state
 
 
-def _require_configured(provider):
-    missing = provider._liwan_payments_missing_credentials()
+def _parse_remove_cards(value):
+    if not isinstance(value, bool):
+        raise ApiError(422, 'invalid', "remove_cards must be true or false", field='remove_cards')
+    return value
+
+
+def _require_configured(provider, entered=()):
+    """Refuse to switch a gateway on while a credential it needs is missing, counting what the request enters."""
+    missing = [field for field in provider._liwan_payments_missing_credentials() if field not in entered]
     if missing:
         raise ApiError(
             422, 'provider_not_configured', "enter every credential first", field=f'credentials.{missing[0]}',
+        )
+
+
+def _cards_not_removed():
+    return ApiError(
+        422, 'cards_not_removed', "the gateway could not remove a saved card; the mode and the keys are unchanged",
+        field='state',
+    )
+
+
+def _release_cards(provider, values, state, remove):
+    """Free the gateway's saved cards before a change strands them; refuse, or ask to repeat, while any remain."""
+    try:
+        count, remaining = provider._liwan_payments_release_cards(values, state, remove)
+    except CardRemovalFailed as error:
+        raise _cards_not_removed() from error
+    if count and not remove:
+        raise ApiError(
+            422, 'cards_exist', "the gateway holds saved cards; send remove_cards to remove them first",
+            field='remove_cards', details={'count': count},
+        )
+    if remaining:
+        raise ApiError(
+            422, 'cards_remaining', "more saved cards remain; repeat the request", field='remove_cards',
+            details={'count': remaining},
         )
 
 
@@ -121,30 +153,39 @@ class PaymentProviderController(http.Controller):
         Whenever the gateway is on after the update, the gateway check runs in the same request,
         because the account is prepared for one mode with one set of keys; if the check fails,
         nothing of the update is kept.
+
+        A change that would strand the gateway's saved cards (leaving the live mode, or replacing the Moyasar secret
+        key) is refused with 422 ``cards_exist`` unless the body says ``remove_cards: true``. Then, once everything
+        that can be checked without the gateway has passed, the cards are removed with the keys still in force, at
+        most 50 a request, each removal committed at once (a later failure never restores a card the gateway already
+        deleted); 422 ``cards_remaining`` asks the tenant to repeat the request. Only when none remain are the new
+        keys and mode applied, and a failure of the gateway check then keeps nothing of them.
         """
         unknown = set(payload) - UPDATE_FIELDS
         if unknown:
             field = sorted(unknown)[0]
             raise ApiError(422, 'unknown_field', f"field {field!r} is not writable", field=field)
-        if not payload:
+        if not set(payload) - {'remove_cards'}:
             raise ApiError(422, 'invalid', "no fields to update")
         provider = _offered_provider(provider_id)
         state = _parse_state(payload['state']) if 'state' in payload else provider.state
-        if 'credentials' in payload:
-            provider._liwan_payments_set_credentials(_parse_credentials(provider, payload['credentials']))
-        if 'account_country' in payload:
-            provider._liwan_payments_set_account_country(_parse_account_country(provider, payload['account_country']))
+        remove_cards = _parse_remove_cards(payload['remove_cards']) if 'remove_cards' in payload else False
+        values = _parse_credentials(provider, payload['credentials']) if 'credentials' in payload else {}
+        country = _parse_account_country(provider, payload['account_country']) if 'account_country' in payload else None
         if state != 'disabled':
-            _require_configured(provider)
+            _require_configured(provider, values)
+        _release_cards(provider, values, state, remove_cards)
+        if values:
+            provider._liwan_payments_set_credentials(values)
+        if country:
+            provider._liwan_payments_set_account_country(country)
+        if state != 'disabled':
             provider._liwan_payments_ensure_account_country()
         if state != provider.state:
             try:
                 provider._liwan_payments_set_state(state)
-            except CardRemovalFailed as error:
-                raise ApiError(
-                    422, 'cards_not_removed', "the gateway could not remove the saved cards; the mode is unchanged",
-                    field='state',
-                ) from error
+            except CardRemovalFailed as error:  # A card saved since the check: stock archives it through the same hook.
+                raise _cards_not_removed() from error
         if state != 'disabled':
             _require_synced(provider)
         return dump_provider(provider)

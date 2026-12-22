@@ -133135,6 +133135,9 @@
             },
             "type": "object"
           },
+          "remove_cards": {
+            "type": "boolean"
+          },
           "state": {
             "enum": [
               "disabled",

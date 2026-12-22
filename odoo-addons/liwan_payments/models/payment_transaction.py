@@ -87,6 +87,7 @@ class PaymentTransaction(models.Model):
             ('declined', "Declined"),
             ('authentication_required', "Authentication required"),
             ('gateway_refused', "Refused by the gateway"),
+            ('not_resent', "Not sent again"),
         ],
         copy=False, readonly=True,
     )

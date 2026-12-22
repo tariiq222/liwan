@@ -124,13 +124,48 @@ class PaymentToken(models.Model):
             raise CardRefused(self.env._("This gateway has no card payment method."), 'not_supported')
         return method
 
+    def _handle_archiving(self):
+        """Delete each saved card at the gateway before stock archives it, whatever archives it.
+
+        Stock calls this, elevated, before every ``active = False`` write: our own removal, a gateway leaving its live
+        state, a payment method being deactivated and the privacy erase. A card is archived only once the gateway no
+        longer holds it, and its gateway id and last digits are replaced, so no archived row names a gateway token.
+
+        :raise CardRemovalFailed: when the gateway could not delete a card; nothing is archived.
+        """
+        super()._handle_archiving()
+        for token in self:
+            token._liwan_forget_at_gateway()
+
+    def _liwan_forget_at_gateway(self):
+        """Delete this card at the gateway (a token it does not know counts as deleted), then drop its gateway id.
+
+        A no-op for a gateway that keeps no cards.
+
+        :raise CardRemovalFailed: when the gateway refuses or cannot be reached, or the card is in use right now.
+        """
+        self.ensure_one()
+        provider = self.provider_id
+        if not provider._liwan_supports_saved_cards():
+            return
+        try:
+            self.lock_for_update(allow_referencing=True)
+        except LockError as error:
+            raise CardRemovalFailed(self.env._("This card is in use right now; try again in a moment.")) from error
+        try:
+            provider._liwan_moyasar_delete_token(self.provider_ref)
+        except MoyasarError as error:
+            _logger.warning('Removing a saved card failed at provider %s (HTTP %s).', provider.id, error.status)
+            raise CardRemovalFailed(self.env._("The gateway could not remove this card; it is kept.")) from error
+        self.write({'provider_ref': REMOVED_REF % self.id, 'payment_details': False})
+
     def _liwan_remove(self):
         """Remove each card at the gateway first, then here; a gateway failure changes nothing here.
 
-        The gateway deletes the token so it can no longer be charged (a token it does not know counts as deleted).
-        Only then is the local card archived and its gateway id replaced, so the gateway's id does not outlive it
-        here. The row is never deleted: a charge under way may reference it. The caller runs on an elevated environment
-        (the gateway key and this model are system-only).
+        Archiving deletes the token at the gateway first (``_handle_archiving``), so it can no longer be charged, and
+        replaces the card's gateway id and clears its last digits, so neither outlives the card here. The row is never
+        deleted: a charge under way may reference it. The caller runs on an elevated environment (the gateway
+        key and this model are system-only).
 
         :raise CardRemovalFailed: when the gateway refuses or cannot be reached, or the card is in use right now.
         """
@@ -140,16 +175,9 @@ class PaymentToken(models.Model):
 
     def _liwan_remove_one(self):
         self.ensure_one()
-        try:
-            self.lock_for_update(allow_referencing=True)
-        except LockError as error:
-            raise CardRemovalFailed(self.env._("This card is in use right now; try again in a moment.")) from error
-        provider = self.provider_id
-        if not provider._liwan_supports_saved_cards():
+        if not self.provider_id._liwan_supports_saved_cards():
             raise CardRemovalFailed(self.env._("This gateway does not keep cards."))
-        try:
-            provider._liwan_moyasar_delete_token(self.provider_ref)
-        except MoyasarError as error:
-            _logger.warning('Removing a saved card failed at provider %s (HTTP %s).', provider.id, error.status)
-            raise CardRemovalFailed(self.env._("The gateway could not remove this card; it is kept.")) from error
-        self.write({'active': False, 'provider_ref': REMOVED_REF % self.id})
+        if self.active:
+            self.write({'active': False})  # The archiving hook deletes at the gateway and drops the id.
+        else:
+            self._liwan_forget_at_gateway()  # An archived row is not covered by the hook.

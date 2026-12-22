@@ -197,17 +197,27 @@ Design.
   `provider._liwan_moyasar_fetch_token(token_id)` returned for the token the browser created, fetched with the tenant's
   secret key and checked strictly (id, status, brand, last four digits, metadata). A gateway token belongs to one customer
   (unique per provider; saving it again for the same customer returns the same card, for another is refused with
-  `CardRefused.reason == 'other_owner'`). `provider_ref` is the gateway's token id, `payment_details` the last four digits.
+  `CardRefused.reason == 'other_owner'`). The card setup accepts only a gateway of the document's own company, not a
+  parent's, so every saved card is chargeable. `provider_ref` is the gateway's token id, `payment_details` the last four digits.
   No card number, expiry, name or security code is stored.
-- `payment.token._liwan_remove()` deletes at the gateway first and only then archives the card and replaces its
-  `provider_ref` by `removed:<id>`, so the gateway id does not outlive it. The row is never deleted: a charge under way may
-  reference it. A gateway failure raises `CardRemovalFailed` and changes nothing here.
-- Stock archives a provider's tokens whenever the provider leaves a non-disabled state (test, live or disabled).
-  `payment.provider._archive_linked_tokens` removes each saved card of a gateway that keeps cards through `_liwan_remove`
-  first. If one removal fails the whole state change is refused (the providers API answers 422 `cards_not_removed` and keeps
-  the mode); cards already deleted at the gateway before the failure stay chargeable nowhere (a later charge is refused by
-  the gateway as `gateway_refused`) and are removed on the next try. This runs inside the elevated write of
-  `_liwan_payments_set_state`; no `sudo()` is added.
+- Deleting at the gateway has one place: `payment.token._handle_archiving`, which stock calls, elevated, before every
+  `active = False` write. So archiving a saved card by any path (our own `_liwan_remove`, a gateway leaving its live state,
+  a payment method being deactivated, the privacy erase of `liwan_payments_customers`) deletes the token at the gateway
+  first; a gateway 404 counts as deleted, any other failure raises `CardRemovalFailed` and nothing is archived (the erase
+  is refused as a whole). `_liwan_remove()` then archives the card, replaces `provider_ref` by `removed:<id>` and clears
+  `payment_details`, so neither the gateway id nor the last digits outlive it. The row is never deleted: a charge under way
+  may reference it.
+- Changing a gateway that holds saved cards (providers API, 19.0.1.10.0; assumed default, owner to confirm). A PATCH that
+  would leave `enabled` or replace the Moyasar secret key while the provider has active saved cards is refused with 422
+  `cards_exist` (`details.count`) unless the body carries `remove_cards: true`. With it, everything that can be checked
+  without the gateway runs first (unknown fields, required credentials, the secret and publishable keys that will be in
+  force against the target mode); then at most 50 cards are removed per request with the keys still in force, one cursor
+  per card that commits at once (a later failure restores no card the gateway already deleted); while cards remain the
+  answer is 422 `cards_remaining` (`details.count`) and the tenant repeats the request; only when none remain are the new
+  keys and the mode applied and the gateway check run, and a failure of that check then rolls back the settings only. The
+  removal precedes every key write, so a 404 from the gateway really means it does not know the token. A removal the
+  gateway refuses is 422 `cards_not_removed`. The one `sudo()` of this path is `_liwan_payments_release_cards`, after the
+  capability and company checks.
 - `liwan.payments.service._liwan_charge_invoice(invoice, token=None)` answers a plain dict
   `{state, reason, transaction_id}` (plus `response_code` for a decline that names one). States and reasons: `paid`;
   `in_progress` (`in_progress`); `failed` (`declined`, `authentication_required`, `gateway_refused`); `unknown`
@@ -216,26 +226,37 @@ Design.
   keeps cards, of the invoice's company, and owned by the invoice's partner or that partner's commercial partner: never a
   sibling contact, never a contact later moved under another company.
 - One attempt, one transaction (`operation = 'offline'`, `liwan_given_id` a fresh UUID). Step one runs on a cursor of its
-  own, read committed: it locks the invoice and the card (`LockError` is `busy`), reads the earlier attempts of the invoice
-  and the invoice's hosted checkouts, and creates the one new attempt, then commits and releases the locks. Step two is
-  the gateway request with no lock held. Step three, on another cursor, locks the attempt, validates the answer (payment
-  id equals the key, exact amount in halalas, currency, reference) and settles it through stock `_process`, then records
-  it on the invoice at once. A refusal (HTTP 4xx other than 408, 425 and 429) ends the attempt; no answer, any transport
-  failure, HTTP 5xx, 408, 425, 429 or an unreadable body leave it a `draft` (unknown outcome), which is asked about, and
-  sent again only with the same key.
-- A hosted checkout of the invoice that is open (15 minutes) or has no answer yet (two hours) answers `in_progress`, and
-  an unresolved off-session draft younger than 24 hours makes the payer service refuse a new hosted checkout
+  own, read committed: it locks the invoice and the card (`LockError` is `busy`), reads the earlier attempts and the
+  invoice's hosted checkouts, and creates the one new attempt after touching the invoice row (a real row change: a hosted
+  checkout that starts on an older snapshot has its lock refused by Postgres, so it cannot miss the attempt), then commits
+  and releases the locks. Step two is the gateway request with no lock held. Step three locks the attempt on a
+  read-committed cursor, validates the answer (payment id equals the key, exact amount in halalas, currency, reference),
+  settles it through stock `_process` and commits; recording the payment on the invoice then runs on a second cursor with
+  the default isolation, after the attempt's row is locked there. A payment received but not yet recorded (the recording
+  failed; the stock cron retries it) answers `in_progress`, never `paid`. A refusal (HTTP 4xx other than 408, 409, 425 and
+  429) ends the attempt; no answer, any transport failure, HTTP 5xx, those statuses or an unreadable body leave it a `draft`
+  (unknown outcome), which is asked about, and sent again only with the same key.
+- Any hosted checkout of the invoice (`online_redirect`, any gateway) blocks the charge with `in_progress` while it is
+  younger than 15 minutes in a state the gateway can still pay (draft, pending or error: a declined Moyasar invoice stays
+  payable until it expires, a Paymob order can be captured on a retry) or while it has no answer yet (two hours). An
+  unresolved off-session draft younger than 24 hours makes the payer service refuse a new hosted checkout
   (`CheckoutOpen`), so the payer cannot pay on both paths at once.
 - An open attempt younger than 120 seconds answers `in_progress`; an older one is asked about first
-  (`GET /payments/{given_id}`): found, it is settled and reported; 404, the same request is sent again with the same
-  `given_id`, amount, currency and card (the gateway returns the first result if the original landed late, else processes
-  it once) and settled from that answer, and when the card is gone or archived the attempt ends as `gateway_refused`; any
-  other failure is `unknown` and no new attempt starts. A payment still `initiated` stays a `draft` with
-  `authentication_required` as a hint only: the call that got that answer reports `failed` / `authentication_required`,
-  every later call reports `in_progress` and asks the gateway again, a payment found paid or captured is recorded as done
-  (once), one found failed, expired or voided ends as `error`, and one still `initiated` after 24 hours ends as
-  `error` / `authentication_required` and a new attempt may start. A recorded or received payment makes the next call
-  `already_paid` or `in_progress`.
+  (`GET /payments/{given_id}`). Resolves are serialized: under the attempt's row lock, one asked about less than 120 seconds
+  ago is skipped (`in_progress`) and the ask is stamped before the request. Found, the payment is settled and reported. A
+  404 proves nothing, so the same request may be sent again with the same `given_id` (the gateway returns the first result
+  if the original landed late, else processes it once), but only after the invoice and the attempt are locked and
+  everything that made the first request lawful is checked again: the attempt is still open and younger than 24 hours, the
+  invoice is still payable for the same amount and currency, the card is still active and the invoice's, and no other
+  payment of the invoice is on its way or open on a hosted page. If any check fails nothing is sent and the attempt ends
+  as `error` / `not_resent` (`failed` / `not_resent`). A 4xx answer to a resend does not fail the attempt by itself: the
+  gateway is asked by the key first (found, it is settled; 404, the attempt ends as `gateway_refused`; anything else is
+  `unknown`). Any other failure of the ask is `unknown` and no new attempt starts. A payment still `initiated` stays a
+  `draft` with `authentication_required` as a hint only: the call that got that answer reports `failed` /
+  `authentication_required`, every later call reports `in_progress` and asks the gateway again, a payment found paid or
+  captured is recorded as done (once), one found failed, expired or voided ends as `error`, and one still `initiated` after
+  24 hours ends as `error` / `authentication_required` and a new attempt may start. A recorded or received payment makes
+  the next call `already_paid` or `in_progress`.
 - The cron `ir_cron_resolve_card_charges` (every 15 minutes) asks the same way about drafts older than five minutes, at
   most 50 a run, longest unasked first.
 - Caller contract. The caller runs on an elevated environment (the gateway keys and the token and transaction models are
@@ -252,7 +273,9 @@ Design.
 - Logs carry the provider id, the HTTP status, the transaction reference and a reason code only, never a token or key id,
   a `given_id`, a key, card data or the gateway's text.
 
-Limits. An `authorized`-only or `pending` attempt is never captured by this code and stays open. A reopened invoice after a
+Limits. A payment that stays `initiated` is ended after 24 hours, and a capture that arrives after that is neither prevented nor
+recorded by this part (it needs an owner decision together with the due-back refund report of P7g). An `authorized`-only
+or `pending` attempt is never captured by this code and stays open. A reopened invoice after a
 refund answers `already_paid` until the refund part (P7g) handles it. Nothing here refunds: a payment that arrives paid
 after an attempt was ended is not paired with a refund. A hosted checkout older than 15 minutes with an answer, or older
 than two hours without one, no longer blocks the charge. Statement-portal routes, a buy link, refunds and renewal logic

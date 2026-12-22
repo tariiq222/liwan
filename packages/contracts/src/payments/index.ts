@@ -33,6 +33,9 @@ export const PaymentProviderListSchema = z.object({
 /**
  * PATCH body: switch the mode, enter credentials, choose the account country, or several at once.
  * Credentials are write-only. While the gateway is on, the server re-checks it in the same request.
+ * A change that would strand the gateway's saved cards (leaving live, or replacing the Moyasar secret key) is refused
+ * with 422 `cards_exist` unless `remove_cards` is true; then the server removes at most 50 cards per request and answers
+ * 422 `cards_remaining` until none are left, and only then applies the change.
  */
 export const PaymentProviderUpdateSchema = z.object({
   state: PaymentProviderStateSchema.optional(),
@@ -40,7 +43,8 @@ export const PaymentProviderUpdateSchema = z.object({
     .refine(values => Object.keys(values).length > 0, { message: 'enter at least one credential' })
     .optional(),
   account_country: z.string().length(2).optional(),
-}).strict().refine(body => Object.keys(body).length > 0, {
+  remove_cards: z.boolean().optional(),
+}).strict().refine(body => Object.keys(body).some(key => key !== 'remove_cards'), {
   message: 'state, credentials or account_country is required',
 })
 

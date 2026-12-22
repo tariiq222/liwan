@@ -111,8 +111,10 @@ class LiwanPaymentsCardSetup(models.AbstractModel):
     def _liwan_provider(self, document, provider_id):
         """The enabled gateway the document's company may use that saves cards; anything else is ``cards_unavailable``."""
         # Elevated: the payer has no session and the provider's ACL (and its key fields) is system-only, as in the payer service.
+        # The document's own company only, not a parent's: the saved card takes the provider's company, and a charge
+        # of this document accepts a card of exactly that company.
         providers = self.env['payment.provider'].sudo().search([
-            *self.env['payment.provider']._check_company_domain(document.company_id.id), ('state', '=', 'enabled'),
+            ('company_id', '=', document.company_id.id), ('state', '=', 'enabled'),
         ])
         # Filtered here, not searched by id: a huge integer would overflow the database column.
         provider = providers.filtered(lambda candidate: candidate.id == provider_id)
