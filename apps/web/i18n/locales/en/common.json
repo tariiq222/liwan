@@ -581,6 +581,9 @@
       },
       "purchase": {
         "description": "Purchase orders, receiving and supplier purchase approvals."
+      },
+      "subscriptions": {
+        "description": "Customer subscriptions: lines and prices, the founding period, the cycle, renewal, suspension and ending."
       }
     }
   }

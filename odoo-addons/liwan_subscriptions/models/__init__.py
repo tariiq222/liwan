@@ -1,0 +1,23 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from . import (
+    access_service,
+    ai_agent,
+    customers_service,
+    feature_registry,
+    mail_message,
+    notification_types,
+    privacy_hooks,
+    product_product,
+    products_service,
+    res_partner,
+    subscription,
+    subscription_actions,
+    subscription_billing,
+    subscription_charge,
+    subscription_line,
+    subscription_log,
+    subscription_notice,
+    subscription_timers,
+    subscriptions_settings,
+    tenant_export,
+)

@@ -8186,6 +8186,63 @@
       "handler": "setup_progress",
       "no_capability_reason": null
     },
+    "GET /api/v1/subscriptions": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "list_subscriptions",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/settings": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read",
+        "subscriptions.settings.manage"
+      ],
+      "capability_match": "any",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "get_subscription",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/subscriptions/{subscription_id}/log": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "read_log",
+      "no_capability_reason": null
+    },
     "GET /api/v1/tags": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -11054,6 +11111,20 @@
         "pmo.enabled"
       ],
       "handler": "patch_project_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/subscriptions/{subscription_id}": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "edit_subscription",
       "no_capability_reason": null
     },
     "PATCH /api/v1/tasks/{task_id}": {
@@ -18078,6 +18149,118 @@
       "handler": "apply_preset",
       "no_capability_reason": null
     },
+    "POST /api/v1/subscriptions": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "create_subscription",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/activate": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.activate"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "activate",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/cover": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.activate"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "cover",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/cycle": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "change_cycle",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/end": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.end"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "end",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/founding-end": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "set_founding_end",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/renewal/resume": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "resume_renewal",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/subscriptions/{subscription_id}/renewal/stop": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "stop_renewal",
+      "no_capability_reason": null
+    },
     "POST /api/v1/tags": {
       "addon": "liwan_pmo",
       "auth": "user",
@@ -18614,6 +18797,34 @@
       "capability_source": "decorator",
       "feature_keys": [],
       "handler": "put_setup_progress",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/subscriptions/settings": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "write_settings",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/subscriptions/{subscription_id}/lines": {
+      "addon": "liwan_subscriptions",
+      "auth": "user",
+      "capability_keys": [
+        "subscriptions.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "subscriptions.enabled"
+      ],
+      "handler": "set_lines",
       "no_capability_reason": null
     },
     "PUT /api/v1/tasks/{task_id}/dependencies": {
