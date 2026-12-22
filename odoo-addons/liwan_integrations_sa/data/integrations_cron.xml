@@ -50,4 +50,34 @@
         <field name="interval_type">hours</field>
         <field name="active" eval="True"/>
     </record>
+    <record id="ir_cron_integration_event_delivery" model="ir.cron">
+        <field name="name">liwan integrations: send due outbound events</field>
+        <field name="model_id" ref="model_liwan_integration_dispatch"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_run_deliveries()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
+    <record id="ir_cron_integration_event_settle" model="ir.cron">
+        <field name="name">liwan integrations: settle outbound event attempts that recorded no result</field>
+        <field name="model_id" ref="model_liwan_integration_dispatch"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_settle_stale_claims()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">5</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
+    <record id="ir_cron_integration_event_purge" model="ir.cron">
+        <field name="name">liwan integrations: purge outbound events older than 30 days</field>
+        <field name="model_id" ref="model_liwan_integration_event"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_purge_old()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+        <field name="active" eval="True"/>
+    </record>
 </odoo>

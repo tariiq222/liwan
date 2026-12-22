@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import IntegrationConnectionsCard from '@/components/settings/IntegrationConnectionsCard.vue'
+import IntegrationDeliveriesCard from '@/components/settings/IntegrationDeliveriesCard.vue'
+import IntegrationEndpointsCard from '@/components/settings/IntegrationEndpointsCard.vue'
 import IntegrationKeysCard from '@/components/settings/IntegrationKeysCard.vue'
 import IntegrationProvidersCard from '@/components/settings/IntegrationProvidersCard.vue'
 import { oauthReasonKey } from '@/utils/integrationLabels'
@@ -9,9 +11,10 @@ import { oauthReasonKey } from '@/utils/integrationLabels'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const { can } = useAccess()
 const { parts, shows } = useSettingsPage('integrations')
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
-const isRecordPage = computed(() => /^\/settings\/integrations\/(?:connections|communications)(?:\/|$)|^\/settings\/integrations\/keys\/(?!new(?:\/|$))/.test(normalizedPath.value))
+const isRecordPage = computed(() => /^\/settings\/integrations\/(?:connections|communications)(?:\/|$)|^\/settings\/integrations\/(?:keys|endpoints)\/(?!new(?:\/|$))/.test(normalizedPath.value))
 
 // The provider's OAuth callback returns here with `result=connected` or `error=<reason>`. The page reads it once,
 // shows it, and clears it from the address so a refresh does not repeat the notice.
@@ -39,6 +42,8 @@ onMounted(() => {
         <UAlert v-else-if="notice?.kind === 'error'" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('integrations.oauth.failedTitle')" :description="t(oauthReasonKey(notice.reason))" data-testid="integration-oauth-failed" />
         <IntegrationConnectionsCard v-if="shows('connections')" />
         <IntegrationKeysCard v-if="shows('keys')" />
+        <IntegrationEndpointsCard v-if="shows('endpoints')" />
+        <IntegrationDeliveriesCard v-if="shows('deliveries')" :can-redeliver="can('integrations.manage')" />
         <IntegrationProvidersCard v-if="shows('providers')" />
       </template>
     </SharedSettingsPage>

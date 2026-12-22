@@ -633,6 +633,140 @@
         "save": "Save",
         "saved": "Key saved."
       }
+    },
+    "endpoints": {
+      "title": "Event endpoints",
+      "hint": "https addresses in your systems that LiwanOS sends signed company events to. The secret shows once, when you make an endpoint or rotate its secret.",
+      "new": "New endpoint",
+      "empty": "No endpoint yet",
+      "emptyHint": "Add an address in your system to get what happens in LiwanOS, like a paid invoice or a new lead.",
+      "state": {
+        "active": "Active",
+        "disabled_failing": "Switched off after failures",
+        "disabled": "Switched off"
+      },
+      "failingShort": "LiwanOS switched it off after 24 hours of failed deliveries. Fix the address, then switch it on.",
+      "failures": "{count} failed attempts in a row",
+      "lastSuccess": "Last delivered {at}",
+      "neverSucceeded": "Nothing delivered yet",
+      "owner": {
+        "liwan_finance": "Finance",
+        "liwan_crm": "CRM",
+        "liwan_subscriptions": "Subscriptions"
+      },
+      "eventType": {
+        "subscription": {
+          "created": "Subscription created",
+          "updated": "Subscription updated",
+          "ended": "Subscription ended"
+        },
+        "finance": {
+          "invoice": {
+            "paid": "Invoice paid"
+          }
+        },
+        "crm": {
+          "lead": {
+            "created": "Lead created"
+          }
+        }
+      },
+      "form": {
+        "details": "Endpoint details",
+        "name": "Name",
+        "nameHint": "Say which system receives the events, for example the accounting system.",
+        "url": "Address",
+        "urlHint": "A public https address. LiwanOS refuses internal network addresses and does not follow redirects.",
+        "events": "Events",
+        "eventsHint": "Choose the events that reach this address. Nothing else is sent to it.",
+        "noEventTypes": "No event is available yet",
+        "noEventTypesHint": "Events appear when an installed application that is switched on registers them.",
+        "unavailable": "Events no longer available",
+        "submit": "Make endpoint"
+      },
+      "errors": {
+        "required": "This field is required",
+        "urlInvalid": "Enter a full https address, like https://example.com/events",
+        "eventTypesRequired": "Choose at least one event"
+      },
+      "reveal": {
+        "createdTitle": "Endpoint {name} is ready",
+        "rotatedTitle": "New secret for {name}",
+        "warning": "Copy the secret now. It will not be shown again. Your system uses it to check that an event comes from LiwanOS.",
+        "rotatedWarning": "Copy the new secret now. It will not be shown again. The old secret stays valid beside it for 24 hours, so switch your system over in that time."
+      },
+      "record": {
+        "back": "Integrations",
+        "notFound": "There is no endpoint with this number.",
+        "status": "Status",
+        "failingTitle": "LiwanOS switched this endpoint off",
+        "failingDescription": "Deliveries to it failed for a full 24 hours, so it was switched off on {at}. Fix the address, then switch it on. Nothing is sent again automatically: redeliver what you need from the log.",
+        "disabledDescription": "The endpoint is switched off and receives nothing. Switching it on does not send what it missed.",
+        "failures": "Failed attempts in a row",
+        "lastSuccess": "Last delivered",
+        "disabledAt": "Switched off at",
+        "disable": "Switch off",
+        "enable": "Switch on",
+        "disabled": "Endpoint switched off.",
+        "enabled": "Endpoint switched on.",
+        "rotate": "Rotate secret",
+        "confirmRotateTitle": "Rotate this endpoint's secret?",
+        "confirmRotateDescription": "LiwanOS signs with the new secret. The old secret stays valid beside it for 24 hours, so you can switch your system over.",
+        "confirmRotate": "Yes, rotate",
+        "delete": "Delete",
+        "confirmDeleteTitle": "Delete this endpoint?",
+        "confirmDeleteDescription": "Sending to it stops at once and it cannot be brought back.",
+        "confirmDelete": "Yes, delete",
+        "settings": "Settings",
+        "settingsHint": "Change the name, the address or the events.",
+        "save": "Save",
+        "saved": "Endpoint saved."
+      },
+      "deliveries": {
+        "title": "Delivery log",
+        "hint": "Every attempt to send an event to your endpoints, automatic or manual. LiwanOS keeps them 30 days and never stores the event body or the secret in them.",
+        "search": "Search by the whole event id",
+        "searchPartial": "Enter the whole event id to apply the filter.",
+        "refresh": "Refresh",
+        "filters": {
+          "status": "Status",
+          "endpoint": "Endpoint",
+          "all": "All"
+        },
+        "columns": {
+          "time": "Time",
+          "endpoint": "Endpoint",
+          "event": "Event",
+          "attempt": "Attempt",
+          "status": "Status",
+          "http": "Reply code",
+          "duration": "Duration",
+          "error": "Failure",
+          "next": "Next attempt",
+          "actions": "Actions"
+        },
+        "status": {
+          "delivered": "Delivered",
+          "failed": "Failed"
+        },
+        "manual": "Manual",
+        "none": "None",
+        "durationMs": "{ms} ms",
+        "error": {
+          "http": "HTTP {status} reply",
+          "timeout": "Timed out",
+          "tls": "Certificate check failed",
+          "connect": "Could not connect",
+          "dns": "Could not resolve the address",
+          "blocked_address": "Address not allowed"
+        },
+        "redeliver": "Redeliver",
+        "redeliverBlocked": "Switch the endpoint on first",
+        "redelivered": "Event delivered.",
+        "redeliverFailed": "Redelivery failed: {error}",
+        "empty": "No attempts yet",
+        "emptyFiltered": "No attempts match the filters"
+      }
     }
   }
 }

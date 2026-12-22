@@ -213,6 +213,97 @@ origins of a publishable key, active; `DELETE`: 204), `keys/<id>/rotate` (`POST`
 Reads need `integrations.read`, writes `integrations.manage`, all behind `integrations.enabled`, in the current
 company only: another company's key answers 404.
 
+## Signed outbound events
+
+Applications publish events to the endpoints a company registered; the service signs and sends them (spec
+`docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md`, sections 3 to 5). The service defines no
+event type and names no application.
+
+### Register and emit (the three lines an application writes)
+
+```python
+# 1. register the type, in the owning application (a model that extends the registry)
+class FinanceEventTypes(models.AbstractModel):
+    _inherit = 'liwan.integration.registry'
+
+    @api.model
+    def _liwan_event_type_definitions(self):
+        return super()._liwan_event_type_definitions() + (
+            {'type': 'finance.invoice.paid', 'owner': 'liwan_finance', 'feature': 'finance.enabled'},
+        )
+
+# 2. emit, inside the business transaction that makes it true
+self.env['liwan.integration.event']._liwan_emit('finance.invoice.paid', {'invoice_id': invoice.id, ...})
+```
+
+`_liwan_emit(type, data)` raises `ValidationError` for a type nobody registered or data that is not a JSON object
+(or is over 256 KB). It records nothing while the owner's feature or `integrations.enabled` is closed, and nothing when
+no active endpoint of the current company receives the type. Otherwise it writes the event (the envelope body, once, as
+every attempt will send it) and one dispatch per receiving endpoint in the caller's transaction: a rollback leaves no
+trace and nothing is ever sent. It does no network I/O and no commit, and leaves the caller's precommit callbacks and
+policy markers alone. It elevates once (one documented `sudo()`), because the emitting application holds no ACL on the
+outbox models.
+
+Concurrent emitters of one company take their numbers from the same counter row. Under REPEATABLE READ the second one
+waits for the first transaction and then fails with a serialization error: an HTTP caller is retried by Odoo, a cron
+emitter is not and must catch `psycopg2.errors.SerializationFailure` and run again. Numbers stay unique, gap-free and in
+commit order.
+
+### Models
+
+- `liwan.integration.endpoint`: one address of one company: `name`, `url`, `event_types` (registered names), `state`
+  (`active`, `disabled_failing`, `disabled`), `consecutive_failures`, `last_success_at`, `disabled_at`. There is no
+  `active` field (Odoo would hide an inactive record from every search): the wire flag is `state == 'active'`. The
+  secret `whsec_` + 32 random bytes in base64url is sealed (`secret_current_enc`, `secret_previous_enc` with
+  `previous_valid_until`) and returned once, by `_liwan_create_endpoint` and `_liwan_rotate`. A rotation keeps the old
+  secret signing a second `v1` for 24 hours; a rotation inside an overlap drops the oldest at once. Leaving `active`
+  cancels the pending dispatches; re-enabling replays nothing. `_liwan_check_url(url)` raises `ValidationError` when the
+  URL breaks the address rules, and is also a constraint of every create and URL update.
+- `liwan.integration.event` (and `liwan.integration.event.counter`): the outbox, with the per-company `sequence`.
+  The number comes from one atomic upsert on the company's counter row whose lock lasts until the emitting transaction
+  ends, so numbers follow commit order, have no gaps, and a rollback gives the number back. A concurrent emitter of the
+  company waits and then fails with a serialization error (see the emit recipe above).
+- `liwan.integration.dispatch`: one row per (event, endpoint): `state` (`pending`, `delivered`, `exhausted`,
+  `cancelled`), `attempts` (automatic ones), `first_attempt_at`, `next_attempt_at`, `claim_token`, `claimed_at`.
+- `liwan.integration.delivery`: the log, one row per attempt (`attempt`, `manual`, `status`, `http_status`,
+  `duration_ms`, `error`, `next_attempt_at`; `event_uuid` is the envelope `id`). It never holds response bytes, the
+  secret, the signature or the body; `error` is `http_<status>`, `timeout`, `tls`, `connect`, `dns` or `blocked_address`.
+- `liwan.integration.webhook` (`models/webhook_sender.py`): the one place that signs and sends. `_liwan_open` is its
+  single network seam; tests patch it.
+
+Events, dispatches and log rows are kept 30 days (daily cron), which is also how long a manual redeliver is allowed.
+
+### Delivery
+
+- Signature: `Liwan-Signature: t=<unix>,v1=<hex>[,v1=<hex>]`, HMAC-SHA256 keyed by the whole secret over `t.` and the exact
+  body bytes, a fresh `t` per attempt, the new secret first during a rotation.
+- Success is HTTP 2xx within 10 seconds. Anything else fails: non-2xx (a 3xx is never followed: `http_302`), timeout,
+  TLS, connect, DNS, a refused address. The answer is read up to 64 KiB and dropped. The 10 seconds are one wall-clock
+  budget for the whole attempt (connect, TLS handshake, request, answer): a watchdog shuts the socket down at the
+  deadline, so a receiver that sends a byte every few seconds ends as `timeout` too. A name lookup is cut at 5 seconds of
+  that budget and counts as an unresolved name. Only the name lookup of a forward proxy's own host cannot be cut.
+- Retries: 1 min, 5 min, 30 min, 2 h, 6 h, 12 h after the previous attempt (each 0 to 10 percent longer), then one last
+  attempt exactly 24 hours after the first, then `exhausted`. When that last attempt fails and the endpoint delivered
+  nothing in the window, it becomes `disabled_failing` and `_liwan_notify_endpoint_disabled()` runs once (a no-op hook;
+  `liwan_integrations_notify` sends the bell notice).
+- Claiming: the cron claims a due dispatch with one conditional update (`FOR UPDATE SKIP LOCKED`) and commits the claim
+  before the call; a claim with no result after 5 minutes settles as a failed `timeout` attempt. Two workers never send the
+  same attempt, but delivery is at least once across a crash: **a receiver must deduplicate on the event `id`**. The
+  transaction that read the call (URL, body, secrets) ends with that commit, so the network call holds no snapshot; the
+  result is written on a fresh one and only that write is retried (3 tries) when a concurrent commit on the endpoint
+  conflicts. A manual redeliver locks the endpoint row before sending, so such a conflict fails before the POST. One cron
+  run makes at most 20 attempts per endpoint and stops at the cron's time budget; the rest is triggered again.
+- While `liwan.entitlement.service._liwan_may_act_outward()` is false the cron sends nothing and leaves the queue as it is,
+  and a manual redeliver is refused. A dispatch whose 24 hour window ended while sending was blocked becomes `exhausted`
+  without an attempt and never counts against the endpoint.
+- Address rules, checked at create, on every URL update and on every attempt after DNS resolution: `https` only, any port,
+  no user information or fragment, and no loopback, private, link-local, CGNAT, multicast, unspecified, reserved or cloud
+  metadata address (IPv4, IPv6 and IPv4-mapped alike) among any answer of the name. The connection goes to the checked
+  address (the TLS handshake still names the host, and the certificate is verified against it), so DNS rebinding cannot
+  move it. Where `HTTPS_PROXY` names the shared deployment's allow-listing proxy (`odoo-egress`), the call goes through it
+  by name; the proxy resolves and refuses private ranges when it connects, and a name this process cannot resolve is left
+  to it.
+
 ## Upgrade
 
 `migrations/19.0.1.1.0/pre-connection-shape.py` deletes the old status-only rows and drops the `kind` column.

@@ -416,3 +416,4 @@ export type IntegrationLookupResult = z.infer<typeof IntegrationLookupResultSche
 export * from './events'
 export * from './keys'
 export * from './keyScopes'
+export * from './eventTypes'
