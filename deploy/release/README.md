@@ -907,8 +907,9 @@ The Liwan host may run `linux/arm64` (an Oracle Arm host). Every customer pool s
 - A pool on a host platform its image set does not allow is refused before anything is fetched, as `pool_platform_refused`:
   the `customer` set allows `linux/amd64` only, the `vendor` set (the Liwan host) allows `linux/amd64` and `linux/arm64`.
   A customer pool on an Arm machine never falls back to another architecture. `run` does not refuse an unfinished run this
-  way: it resumes it (a changed set ends or rolls it back as `image_set_changed`), and no image is pulled for a platform the
-  set does not allow.
+  way: it resumes it. Up to `snapshotted` a changed set ends or rolls it back as `image_set_changed`; a run interrupted during
+  `upgrading` or `starting` rolls back as `interrupted`; one at `opening` or later is committed without a pull, and the next
+  `run` is refused.
 - A pull by digest succeeds for an image of any architecture, so after each pull the command inspects the image and refuses one
   whose architecture differs from the host's as `image_platform_mismatch`.
 - The release document is uniform: every published reference records both `linux/amd64` and `linux/arm64`. A host on the old
