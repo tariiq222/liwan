@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HelpdeskTeamResource, RequestType } from '@liwan/contracts'
+import type { HelpdeskTeamResource, RequestType, RequestTypeUpdate } from '@liwan/contracts'
 import { useUpdateHelpdeskRequestType } from '@/composables/helpdesk/useHelpdeskIntake'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
@@ -29,19 +29,22 @@ const dirty = computed(() => !submitted.value && (
 ))
 const disabled = computed(() => !hydrated.value || save.isPending.value)
 
+// Only what differs from the loaded request type is sent: a team-only change must not write the default texts as overrides.
+function changes(): RequestTypeUpdate {
+  const body: RequestTypeUpdate = {}
+  if (teamId.value !== baseline.teamId) body.team_id = teamId.value === NONE ? null : Number(teamId.value)
+  if (nextStepAr.value.trim() !== baseline.nextStepAr) body.next_step_ar = nextStepAr.value.trim()
+  if (nextStepEn.value.trim() !== baseline.nextStepEn) body.next_step_en = nextStepEn.value.trim()
+  return body
+}
+
 async function submit() {
   attempted.value = true
   if (disabled.value || !valid.value) return
   failure.value = null
+  const body = changes()
   try {
-    await save.mutateAsync({
-      code: props.requestType.code,
-      body: {
-        team_id: teamId.value === NONE ? null : Number(teamId.value),
-        next_step_ar: nextStepAr.value.trim(),
-        next_step_en: nextStepEn.value.trim(),
-      },
-    })
+    if (Object.keys(body).length) await save.mutateAsync({ code: props.requestType.code, body })
     submitted.value = true
     emit('done')
   } catch (cause) {

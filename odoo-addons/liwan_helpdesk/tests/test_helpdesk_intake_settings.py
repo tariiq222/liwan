@@ -135,6 +135,31 @@ class IntakeSettingsRoutesTest(LiwanHelpdeskCase):
         self.assertEqual(empty.status_code, 200)
         self.assertFalse(self.env['liwan.helpdesk.request.type'].search([('code', '=', 'feedback')]))
 
+    def test_null_returns_a_next_step_to_its_default(self):
+        self.as_user(self.manager)
+        worded = self.api('PATCH', f'{REQUEST_TYPES}/issue', json={
+            'next_step_ar': 'نص خاص', 'next_step_en': 'Our own text', 'team_id': self.team.id,
+        })
+        self.assertEqual((worded.json()['next_step_ar'], worded.json()['next_step_en']), ('نص خاص', 'Our own text'))
+        back = self.api('PATCH', f'{REQUEST_TYPES}/issue', json={'next_step_en': None})
+        self.assertEqual(back.status_code, 200, back.text)
+        self.assertEqual((back.json()['next_step_ar'], back.json()['next_step_en']),
+                         ('نص خاص', DEFAULT_NEXT_STEPS['issue'][1]))
+        stored = self.env['liwan.helpdesk.request.type'].search([('code', '=', 'issue')])
+        self.assertEqual((stored.next_step_ar, stored.next_step_en, stored.team_id), ('نص خاص', False, self.team))
+        self.api('PATCH', f'{REQUEST_TYPES}/issue', json={'next_step_ar': None})
+        self.assertEqual(self.api('GET', REQUEST_TYPES).json()['items'][1]['next_step_ar'], DEFAULT_NEXT_STEPS['issue'][0])
+        nothing = self.api('PATCH', f'{REQUEST_TYPES}/feedback', json={'next_step_ar': None, 'team_id': None})
+        self.assertEqual(nothing.status_code, 200, nothing.text)
+        self.assertFalse(self.env['liwan.helpdesk.request.type'].search([('code', '=', 'feedback')]))
+
+    def test_an_empty_body_is_a_422_not_a_500(self):
+        self.as_user(self.manager)
+        for method, path in (('POST', INTAKES), ('PATCH', f'{REQUEST_TYPES}/issue')):
+            with self.subTest(path):
+                response = self.url_open(path, data=b'', headers={'Content-Type': 'application/json'}, method=method)
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+
     def test_a_request_type_write_is_validated(self):
         self.as_user(self.manager)
         other_team = seed_team(self.env, self.other_company, 'Foreign team')
@@ -142,7 +167,6 @@ class IntakeSettingsRoutesTest(LiwanHelpdeskCase):
             ('question', {'team_id': None}, 404, None),
             ('issue', {'next_step_ar': ''}, 422, 'next_step_ar'),
             ('issue', {'next_step_en': 'x' * 501}, 422, 'next_step_en'),
-            ('issue', {'next_step_en': None}, 422, 'next_step_en'),
             ('issue', {'next_step_en': 'a\u202eb'}, 422, 'next_step_en'),
             ('issue', {'next_step_ar': 'a\ud800'}, 422, 'next_step_ar'),
             ('issue', {'team_id': other_team.id}, 422, 'team_id'),

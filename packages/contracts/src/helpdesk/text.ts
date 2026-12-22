@@ -13,7 +13,9 @@ const length = (value: string) => [...value].length
 /** A stripped text of 1 to `max` code points under the character rule above. */
 export const safeText = (max: number, { multiline = false }: { multiline?: boolean } = {}) => {
   const forbidden = multiline ? FORBIDDEN_MULTILINE : FORBIDDEN
+  // The refine keeps the code-point count; `meta` carries the same bounds into the JSON schema (the OpenAPI document).
   return z.string().trim()
     .refine(value => length(value) >= 1 && length(value) <= max, `must be 1 to ${max} characters`)
     .refine(value => !forbidden.test(value), 'control or bidirectional override characters')
+    .meta({ minLength: 1, maxLength: max })
 }

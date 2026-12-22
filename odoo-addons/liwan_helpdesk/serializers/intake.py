@@ -9,6 +9,8 @@ import unicodedata
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_helpdesk.models.helpdesk_intake import NAME_MAX
 from odoo.addons.liwan_helpdesk.models.helpdesk_request_type import (
+    ARABIC,
+    ENGLISH,
     NEXT_STEP_MAX,
     REQUEST_TYPE_CODES,
 )
@@ -29,6 +31,12 @@ EMAIL_MAX = 254
 # line breaks and tabs), and so are lone surrogates and the bidi embeddings, overrides and isolates that reorder
 # what a reader sees. Joiners and the left-to-right, right-to-left and Arabic letter marks stay: Arabic and emoji need them.
 MULTILINE_ALLOWED = frozenset('\n\r\t')
+# What zod's ``.trim()`` and ``/\s/`` (JavaScript) call white space: the same set here, so both sides cut and refuse alike.
+# Python's own ``strip()`` also cuts U+001C to U+001F and U+0085, which JavaScript keeps (those are refused as controls).
+JS_WHITESPACE = (
+    '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a'
+    '\u2028\u2029\u202f\u205f\u3000\ufeff'
+)
 BIDI_CONTROLS = frozenset(chr(code) for code in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 
 
@@ -45,7 +53,7 @@ def text(value, field, maximum, *, multiline=False):
     """``value`` stripped, when it is a non-empty string of at most ``maximum`` characters with no control character."""
     if not isinstance(value, str):
         reject('must be text', field)
-    value = value.strip()
+    value = value.strip(JS_WHITESPACE)
     if not value or len(value) > maximum:
         reject('must be 1 to %d characters' % maximum, field)
     allowed = MULTILINE_ALLOWED if multiline else frozenset()
@@ -57,7 +65,7 @@ def text(value, field, maximum, *, multiline=False):
 def email(value):
     value = text(value, 'user.email', EMAIL_MAX)
     local, _at, domain = value.partition('@')
-    if not local or not domain or '@' in domain or any(char.isspace() for char in value):
+    if not local or not domain or '@' in domain or any(char in JS_WHITESPACE for char in value):
         reject('must be an email address', 'user.email')
     return value
 
@@ -114,8 +122,8 @@ def dump_request_type(row):
     return {
         'code': row.code,
         'team': ref(row.team_id),
-        'next_step_ar': row._liwan_next_step('ar'),
-        'next_step_en': row._liwan_next_step('en'),
+        'next_step_ar': row._liwan_next_step(ARABIC),
+        'next_step_en': row._liwan_next_step(ENGLISH),
     }
 
 
@@ -152,7 +160,7 @@ def parse_intake(payload, *, create):
 
 
 def parse_request_type(payload):
-    """The values of a request type write: the team (``null`` clears it) and the two next step texts."""
+    """The values of a request type write: the team and the two next step texts (``null`` clears each)."""
     if not isinstance(payload, dict) or set(payload) - REQUEST_TYPE_FIELDS:
         raise ApiError(422, 'invalid', 'Invalid request fields.')
     values = {}
@@ -160,5 +168,6 @@ def parse_request_type(payload):
         values['team_id'] = _optional_id(payload, 'team_id')
     for field in ('next_step_ar', 'next_step_en'):
         if field in payload:
-            values[field] = text(payload[field], field, NEXT_STEP_MAX, multiline=True)
+            # ``null`` returns the text to its default: nothing is stored.
+            values[field] = False if payload[field] is None else text(payload[field], field, NEXT_STEP_MAX, multiline=True)
     return values

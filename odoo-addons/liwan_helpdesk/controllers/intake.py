@@ -10,7 +10,15 @@ from odoo import http
 from odoo.exceptions import AccessError
 from odoo.http import request
 
-from odoo.addons.liwan_api.controllers.common import chooses_company, requires_feature
+from odoo.addons.liwan_api.controllers.common import (
+    ApiError,
+    chooses_company,
+    requires_feature,
+)
+from odoo.addons.liwan_helpdesk.models.helpdesk_request_type import (
+    ARABIC,
+    ENGLISH,
+)
 from odoo.addons.liwan_helpdesk.models.key_scopes import SCOPE
 from odoo.addons.liwan_helpdesk.serializers.intake import parse_request
 from odoo.addons.liwan_integrations_sa.controllers.integration import (
@@ -19,14 +27,19 @@ from odoo.addons.liwan_integrations_sa.controllers.integration import (
 )
 from odoo.addons.liwan_integrations_sa.models.errors import IntegrationRefused
 
-ENGLISH = 'en'
-ARABIC = 'ar'
-
 
 def answer_language():
     """``en`` when the first tag of ``Accept-Language`` is English, else ``ar``."""
     first = (request.httprequest.headers.get('Accept-Language') or '').split(',')[0].split(';')[0].strip().lower()
     return ENGLISH if first == ENGLISH or first.startswith(ENGLISH + '-') else ARABIC
+
+
+def json_body():
+    """The decoded JSON of the request, or 422 when there is none (an unparsable one never reaches a route)."""
+    try:
+        return request.get_json_data()
+    except ValueError as error:
+        raise ApiError(422, 'invalid', 'Invalid request fields.') from error
 
 
 def key_customer(key):
@@ -56,7 +69,7 @@ class HelpdeskIntakeController(http.Controller):
         key = integration_key()
         intake = key._liwan_require_bound('liwan.helpdesk.intake', key.bound_res_id)
         customer = key_customer(key)
-        values = parse_request(request.get_json_data())
+        values = parse_request(json_body())
         request_type = request.env['liwan.helpdesk.request.type']._liwan_for(intake.company_id, values['type'])
         ticket = intake._liwan_open_ticket(customer, request_type, values)
         return request.make_json_response({

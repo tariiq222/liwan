@@ -15,6 +15,9 @@ REQUEST_TYPES = (
     ('subscription_cancel', 'Subscription cancellation'),
 )
 REQUEST_TYPE_CODES = tuple(code for code, _label in REQUEST_TYPES)
+# The two languages of a next step, in the order of the defaults below.
+ARABIC = 'ar'
+ENGLISH = 'en'
 # What the sender is told happens next when the tenant words nothing itself: Arabic first, then English.
 DEFAULT_NEXT_STEPS = {
     'feedback': (
@@ -83,12 +86,12 @@ class LiwanHelpdeskRequestType(models.Model):
         row = self._liwan_for(company, code)
         if row.id:
             row.write(values)
-        elif values:
+        elif any(values.values()):
             row = self.create({'company_id': company.id, 'code': code, **values})
         return row
 
     def _liwan_next_step(self, language):
-        """The next step text in ``language`` (``en`` or ``ar``): the tenant's, else the default of the code."""
+        """The next step text in ``language`` (``ENGLISH`` or ``ARABIC``): the tenant's, else the default of the code."""
         self.ensure_one()
         default_ar, default_en = DEFAULT_NEXT_STEPS[self.code]
-        return (self.next_step_en or default_en) if language == 'en' else (self.next_step_ar or default_ar)
+        return (self.next_step_en or default_en) if language == ENGLISH else (self.next_step_ar or default_ar)

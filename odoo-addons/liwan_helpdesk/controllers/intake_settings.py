@@ -13,6 +13,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_helpdesk.controllers.intake import json_body
 from odoo.addons.liwan_helpdesk.models.helpdesk_request_type import REQUEST_TYPE_CODES
 from odoo.addons.liwan_helpdesk.serializers.intake import (
     dump_intake,
@@ -62,7 +63,7 @@ class HelpdeskIntakeSettingsController(http.Controller):
     @requires_feature('helpdesk.enabled')
     @requires_capability(SETTINGS_MANAGE)
     def create_intake(self, **_):
-        values = checked_references(parse_intake(request.get_json_data(), create=True))
+        values = checked_references(parse_intake(json_body(), create=True))
         row = intakes().create({'company_id': request.env.company.id, **values})
         return request.make_json_response(dump_intake(row), status=201)
 
@@ -72,7 +73,7 @@ class HelpdeskIntakeSettingsController(http.Controller):
     @requires_capability(SETTINGS_MANAGE)
     def update_intake(self, intake_id, **_):
         row = find_intake(intake_id)
-        row.write(checked_references(parse_intake(request.get_json_data(), create=False)))
+        row.write(checked_references(parse_intake(json_body(), create=False)))
         return dump_intake(row)
 
     @http.route('/api/v1/helpdesk/request-types', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -91,6 +92,6 @@ class HelpdeskIntakeSettingsController(http.Controller):
     def update_request_type(self, code, **_):
         if code not in REQUEST_TYPE_CODES:
             raise ApiError(404, 'not_found', 'Request type does not exist')
-        values = checked_references(parse_request_type(request.get_json_data()))
+        values = checked_references(parse_request_type(json_body()))
         row = request.env['liwan.helpdesk.request.type']._liwan_save(request.env.company, code, values)
         return dump_request_type(row)

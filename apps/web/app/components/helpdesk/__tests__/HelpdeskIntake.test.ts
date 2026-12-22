@@ -121,15 +121,35 @@ describe('HelpdeskRequestTypeForm', () => {
     return { mount, mutateAsync }
   }
 
-  it('sends the team (null clears it) and the trimmed texts of its own code', async () => {
+  it('sends only the team when only the team changed, so no default text becomes an override', async () => {
     const { mount, mutateAsync } = mountForm()
     try {
       mount.state.teamId = 'none'
+      await mount.state.submit()
+      expect(mutateAsync).toHaveBeenCalledWith({ code: 'issue', body: { team_id: null } })
+      expect(mount.emitted).toContainEqual(['done', undefined])
+    } finally {
+      mount.stop()
+    }
+  })
+
+  it('sends a changed text trimmed, and only that text', async () => {
+    const { mount, mutateAsync } = mountForm()
+    try {
       mount.state.nextStepAr = '  شكرًا لك  '
       await mount.state.submit()
-      expect(mutateAsync).toHaveBeenCalledWith({
-        code: 'issue', body: { team_id: null, next_step_ar: 'شكرًا لك', next_step_en: 'We got your report' },
-      })
+      expect(mutateAsync).toHaveBeenCalledWith({ code: 'issue', body: { next_step_ar: 'شكرًا لك' } })
+    } finally {
+      mount.stop()
+    }
+  })
+
+  it('sends nothing and closes when nothing changed', async () => {
+    const { mount, mutateAsync } = mountForm()
+    try {
+      mount.state.nextStepEn = `${requestType.next_step_en}  `
+      await mount.state.submit()
+      expect(mutateAsync).not.toHaveBeenCalled()
       expect(mount.emitted).toContainEqual(['done', undefined])
     } finally {
       mount.stop()

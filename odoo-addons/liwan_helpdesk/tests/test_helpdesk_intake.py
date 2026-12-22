@@ -340,6 +340,34 @@ class IntakeRouteTest(IntakeCase):
         self.assertTrue(ticket.ticket_sla_ids.deadline)
         self.assertEqual(ticket.ticket_sla_ids.create_uid, self.machine)
 
+    def test_an_empty_or_unparsable_body_is_never_a_500(self):
+        headers = {'Content-Type': 'application/json', 'Authorization': f'Bearer {self.value}'}
+        for name, data, status in (('no body', b'', 422), ('array', b'[]', 422), ('null', b'null', 422)):
+            with self.subTest(name):
+                response = self.url_open(TICKETS, data=data, headers=headers, method='POST')
+                self.assertEqual((response.status_code, response.json()['code']), (status, 'invalid'), response.text)
+        # Odoo's own dispatcher answers an unparsable body before any route or key is looked at.
+        broken = self.url_open(TICKETS, data=b'{"type":', headers=headers, method='POST')
+        self.assertEqual(broken.status_code, 400)
+
+    def test_white_space_is_the_javascript_set(self):
+        for name, value, field in (
+            ('unit separator', 'Hi\u001f', 'subject'),
+            ('next line', 'Hi\u0085', 'subject'),
+            ('only a byte order mark', '\ufeff', 'subject'),
+            ('only no-break spaces', '\u00a0\u3000\u2028', 'subject'),
+        ):
+            with self.subTest(name):
+                response = self.call(request_body(subject=value))
+                self.assertEqual((response.status_code, response.json()['field']), (422, field), response.text)
+        ticket = self.opened(self.call(request_body(subject='\ufeff\u00a0 Hi \u3000\ufeff')))
+        self.assertEqual(ticket.name, 'Hi')
+        user = request_body()['user']
+        for name, address in (('byte order mark', 'a\ufeff@customer.test'), ('ideographic space', 'a@cust\u3000omer.test')):
+            with self.subTest(name):
+                response = self.call(request_body(user={**user, 'email': address}))
+                self.assertEqual((response.status_code, response.json()['field']), (422, 'user.email'), response.text)
+
     def test_strings_are_stripped(self):
         ticket = self.opened(self.call(request_body(
             subject='  Spaced  ', user={'name': ' Huda ', 'email': ' huda@customer.test ', 'login': ' huda '},

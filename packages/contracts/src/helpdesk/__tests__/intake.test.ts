@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   HelpdeskRequestAnswerSchema,
   HelpdeskRequestSchema,
@@ -10,6 +11,7 @@ import {
   REQUEST_TYPE_CODES,
   RequestTypeCodeSchema,
   RequestTypeListSchema,
+  RequestTypeSchema,
   RequestTypeUpdateSchema,
 } from '..'
 
@@ -149,6 +151,11 @@ describe('the request types a tenant words', () => {
     expect(RequestTypeUpdateSchema.safeParse({ code: 'issue' }).success).toBe(false)
   })
 
+  it('takes a null next step to go back to the default, and still refuses an empty one', () => {
+    expect(RequestTypeUpdateSchema.safeParse({ next_step_ar: null, next_step_en: null }).success).toBe(true)
+    expect(RequestTypeUpdateSchema.safeParse({ next_step_ar: '' }).success).toBe(false)
+  })
+
   it('bounds the next step texts to 1..500 characters', () => {
     expect(RequestTypeUpdateSchema.safeParse({ next_step_ar: 'x'.repeat(500) }).success).toBe(true)
     expect(RequestTypeUpdateSchema.safeParse({ next_step_en: 'x'.repeat(501) }).success).toBe(false)
@@ -203,5 +210,27 @@ describe('the ticket of a product request', () => {
     }
     expect(HelpdeskTicketSchema.parse(ticket).request_requester?.login).toBe('sara')
     expect(HelpdeskTicketSchema.safeParse({ ...ticket, request_requester: { name: 'Sara' } }).success).toBe(false)
+  })
+})
+
+describe('the JSON schema of the bounded texts (the OpenAPI document)', () => {
+  const json = (schema: z.ZodType) => z.toJSONSchema(schema, { io: 'output', cycles: 'ref', reused: 'inline', unrepresentable: 'any' }) as {
+    properties: Record<string, { minLength?: number; maxLength?: number; anyOf?: { minLength?: number; maxLength?: number }[]; properties?: Record<string, { minLength?: number; maxLength?: number }> }>
+  }
+  const bounds = (property?: { minLength?: number; maxLength?: number; anyOf?: { minLength?: number; maxLength?: number }[] }) => {
+    const text = property?.anyOf ? property.anyOf.find(item => item.maxLength !== undefined) : property
+    return [text?.minLength, text?.maxLength]
+  }
+
+  it('keeps minLength and maxLength of the request, the intake name and the next steps', () => {
+    const request = json(HelpdeskRequestSchema)
+    expect(bounds(request.properties.subject)).toEqual([1, 200])
+    expect(bounds(request.properties.body)).toEqual([1, 5000])
+    expect(bounds(request.properties.application)).toEqual([1, 64])
+    expect(bounds(request.properties.page)).toEqual([1, 2048])
+    expect(bounds(request.properties.user!.properties!.email)).toEqual([1, 254])
+    expect(bounds(json(IntakeCreateSchema).properties.name)).toEqual([1, 120])
+    expect(bounds(json(RequestTypeUpdateSchema).properties.next_step_ar)).toEqual([1, 500])
+    expect(bounds(json(RequestTypeSchema).properties.next_step_en)).toEqual([1, 500])
   })
 })

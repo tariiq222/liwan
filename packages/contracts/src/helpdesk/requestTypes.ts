@@ -43,11 +43,11 @@ export const RequestTypeListSchema = z.strictObject({
   total: z.number().int().nonnegative(),
 })
 
-/** `PATCH`: any subset; a `null` team clears it. */
+/** `PATCH`: any subset; a `null` team clears it, and a `null` next step goes back to the declared default. */
 export const RequestTypeUpdateSchema = z.strictObject({
   team_id: z.number().int().positive().nullable().optional(),
-  next_step_ar: safeText(NEXT_STEP_MAX, { multiline: true }).optional(),
-  next_step_en: safeText(NEXT_STEP_MAX, { multiline: true }).optional(),
+  next_step_ar: safeText(NEXT_STEP_MAX, { multiline: true }).nullable().optional(),
+  next_step_en: safeText(NEXT_STEP_MAX, { multiline: true }).nullable().optional(),
 })
 
 export type RequestTypeCode = z.infer<typeof RequestTypeCodeSchema>
