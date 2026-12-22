@@ -99,6 +99,14 @@ class TestIntegrationKeySettings(IntegrationKeyCase):
         self.assertEqual(self.create(scopes=['test_keys.ticket'], customer_id=customer.id).status_code, 201)
         self.assertEqual(self.env['liwan.integration.key'].search_count([]), 2)
 
+    def test_a_scope_of_a_closed_feature_is_refused_on_create(self):
+        set_probe_feature(self, enabled=False)
+        refused = self.api('POST', f'{BASE}/keys', {'name': 'Site', **self.publishable_body()})
+        self.assertError(refused, 422, 'invalid')
+        self.assertEqual(refused.json()['field'], 'scopes')
+        set_probe_feature(self, enabled=True)
+        self.assertEqual(self.api('POST', f'{BASE}/keys', {'name': 'Site', **self.publishable_body()}).status_code, 201)
+
     def test_origins_on_a_secret_key_are_refused_on_update(self):
         key_id = self.create().json()['key']['id']
         response = self.api('PATCH', f'{BASE}/keys/{key_id}', {'allowed_origins': [ORIGIN]})

@@ -57,8 +57,8 @@ async function forward(mode: 'shared' | 'dedicated', path: string, extra: Record
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const headers: Record<string, string> = {
-    host: 'a.example.test', authorization: KEY, origin: 'https://shop.example.test', 'accept-language': 'ar', cookie: 'session_id=browser-session', 'content-type': 'application/json', ...extra,
-    ...(mode === 'shared' ? { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' } : {}),
+    host: 'a.example.test', authorization: KEY, origin: 'https://shop.example.test', 'accept-language': 'ar', cookie: 'session_id=browser-session', 'content-type': 'application/json',
+    ...(mode === 'shared' ? { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' } : {}), ...extra,
   }
   const event = { method: 'OPTIONS', path, node: { req: Object.assign(new EventEmitter(), { headers }), res: new EventEmitter() } } as unknown as H3Event
   try {
@@ -110,10 +110,38 @@ describe('the caller address on an integration request (dedicated edge)', () => 
     expect(received.cookie).toBeUndefined()
   })
 
-  it('carries the trusted address through the bound transport and never a browser-supplied one', async () => {
-    const { received } = await forward('shared', '/api/v1/integration/crm/leads', { 'x-forwarded-host': 'evil.example.test', 'x-real-ip': '198.51.100.7' }, 'x-liwan-client-ip')
+  it('forwards the address the guard set on the bound hop as x-liwan-client-ip, never a browser-supplied header', async () => {
+    const { received } = await forward('shared', '/api/v1/integration/crm/leads', { 'x-liwan-client-ip': '203.0.113.9', 'x-forwarded-for': '198.51.100.7', 'x-forwarded-host': 'evil.example.test', 'x-real-ip': '198.51.100.7' }, 'x-liwan-client-ip')
+    expect(received['x-liwan-client-ip']).toBe('203.0.113.9')
+    expect(received['x-forwarded-for']).toBeUndefined()
     expect(received['x-forwarded-host']).toBeUndefined()
     expect(received['x-real-ip']).toBeUndefined()
     expect(received.host).toBe('a.example.test')
+  })
+
+  it('forwards the bound hop address without the auth-proxy setting, and an IPv6 one as it is', async () => {
+    expect((await forward('shared', '/api/v1/integration/crm/leads', { 'x-liwan-client-ip': '2001:db8::7' })).received['x-liwan-client-ip']).toBe('2001:db8::7')
+  })
+
+  it('forwards no address when the guard set none or a malformed one', async () => {
+    for (const value of [undefined, '', 'not-an-ip', '203.0.113.9 ', '203.0.113.9, 198.51.100.7', 'fe80::1%eth0']) {
+      const { received } = await forward('shared', '/api/v1/integration/crm/leads', value === undefined ? {} : { 'x-liwan-client-ip': value })
+      expect(received['x-liwan-client-ip']).toBeUndefined()
+      expect(received['x-liwan-proxy-token']).toBeDefined()
+    }
+  })
+
+  it('refuses a request whose hop is not the trusted one, so a visitor-sent address never travels', async () => {
+    await expect(forward('shared', '/api/v1/integration/crm/leads', { 'x-liwan-client-ip': '198.51.100.7', 'x-liwan-proxy-token': 'forged'.repeat(8) })).rejects.toBeDefined()
+  })
+
+  it('never sends the address on a path outside the integration namespace', async () => {
+    const { received } = await forward('shared', '/api/v1/public/payments/invoices/7', { 'x-liwan-client-ip': '203.0.113.9' })
+    expect(received['x-liwan-client-ip']).toBeUndefined()
+  })
+
+  it('never sends x-liwan-client-ip to a dedicated upstream that no edge configured', async () => {
+    const { received } = await forward('dedicated', '/api/v1/integration/crm/leads', { 'x-liwan-client-ip': '198.51.100.7' })
+    expect(received['x-liwan-client-ip']).toBeUndefined()
   })
 })

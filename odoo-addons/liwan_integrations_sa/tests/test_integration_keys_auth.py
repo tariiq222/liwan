@@ -4,6 +4,7 @@
 The routes below exist for these tests only, under /api/v1/integration/test/, with test-only scopes that the tests
 register in the key scope registry; the feature that owns them is the probe feature.
 """
+import os
 import time
 from datetime import timedelta
 from unittest.mock import patch
@@ -345,6 +346,65 @@ class TestIntegrationKeyAuth(IntegrationKeyCase):
             answer = self.call(f'{CHARGED}/{self.intake.id}', value, headers={'Origin': ORIGIN})
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertIsNone(answer.json()['client_requests'])
+
+    def shared_stack(self, mode='shared'):
+        """Run the request as the shared stack's Odoo container does: the deployment's environment, not the request, says so."""
+        return patch.dict(os.environ, {'LIWAN_TENANCY_MODE': mode})
+
+    def test_on_the_shared_stack_the_client_is_the_header_the_guard_relays(self):
+        self.wait_for_a_fresh_minute()
+        key, value = self.make_publishable()
+        url, Bucket = f'{CHARGED}/{self.intake.id}', self.env['liwan.integration.key.bucket']
+        sent = {'Origin': ORIGIN}
+        with self.shared_stack():
+            first = self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '203.0.113.9'})
+            self.assertEqual((first.status_code, first.json()['client_requests']), (200, 1), first.text)
+            other = self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '2001:db8:0:1::7'})
+            self.assertEqual((other.status_code, other.json()['client_requests']), (200, 1), other.text)
+            self.assertEqual(self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '203.0.113.9'}).json()['client_requests'], 2)
+        buckets = Bucket.search([('key_id', '=', key.id), ('client_ip', '!=', False)])
+        self.assertEqual({bucket.client_ip: bucket.request_count for bucket in buckets}, {'203.0.113.9': 2, '2001:db8:0:1::': 1})
+
+    def test_on_the_shared_stack_a_publishable_key_without_a_valid_client_is_the_single_404(self):
+        _key, value = self.make_publishable()
+        url, sent = f'{CHARGED}/{self.intake.id}', {'Origin': ORIGIN}
+        refusal = self.call(url, value, headers={'Origin': 'https://evil.example.com'})
+        self.assertEqual(refusal.status_code, 404)
+        with self.shared_stack():
+            self.call(url, value, headers={**sent, 'X-Liwan-Client-Ip': '203.0.113.9'})  # warms the caches the measured calls share
+            Bucket = self.env['liwan.integration.key.bucket']
+            before = Bucket.search_count([])
+            queries = {}
+            for label, headers in {
+                'missing': sent, 'empty': {**sent, 'X-Liwan-Client-Ip': ''}, 'not an address': {**sent, 'X-Liwan-Client-Ip': 'not-an-ip'},
+                'a list': {**sent, 'X-Liwan-Client-Ip': '203.0.113.9, 198.51.100.7'}, 'scoped': {**sent, 'X-Liwan-Client-Ip': 'fe80::1%eth0'},
+                'wrong origin': {'Origin': 'https://evil.example.com', 'X-Liwan-Client-Ip': '203.0.113.9'},
+            }.items():
+                before_queries = self.env.cr.sql_log_count
+                answer = self.call(url, value, headers=headers)
+                queries[label] = self.env.cr.sql_log_count - before_queries
+                self.assertEqual(self.answer(answer), self.answer(refusal), label)
+        self.assertEqual(len(set(queries.values())), 1, queries)
+        self.assertEqual(Bucket.search_count([]), before, 'a refused request writes nothing')
+
+    def test_on_the_shared_stack_a_secret_key_needs_no_client_address(self):
+        _key, value = self.make_key()
+        with self.shared_stack():
+            self.assertEqual(self.call(ECHO, value).status_code, 200)
+
+    def test_off_the_shared_stack_a_forged_client_header_is_ignored(self):
+        """Whatever ``Host`` a direct caller sends, only the deployment's tenancy mode makes the header count."""
+        self.wait_for_a_fresh_minute()
+        key, value = self.make_publishable()
+        url = f'{CHARGED}/{self.intake.id}'
+        for mode in ('', 'dedicated'):
+            for forged in ('198.51.100.1', '198.51.100.2', 'not-an-ip'):
+                with self.shared_stack(mode):
+                    answer = self.call(url, value, headers={'Origin': ORIGIN, 'Host': self.env.cr.dbname, 'X-Liwan-Client-Ip': forged})
+                self.assertEqual(answer.status_code, 200, answer.text)
+        buckets = self.env['liwan.integration.key.bucket'].search([('key_id', '=', key.id), ('client_ip', '!=', False)])
+        self.assertEqual({bucket.client_ip: bucket.request_count for bucket in buckets}.keys() & {'198.51.100.1', '198.51.100.2'}, set())
+        self.assertEqual(sum(buckets.mapped('request_count')), 6, 'one direct client, counted by REMOTE_ADDR')
 
     def test_a_replayed_request_is_charged_once(self):
         """Odoo's retry runs the whole request again, authentication included, after the counters committed."""

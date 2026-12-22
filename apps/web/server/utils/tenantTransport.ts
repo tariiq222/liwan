@@ -352,8 +352,8 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
       const value = getHeader(event, name)
       if (value) headers[name] = value
     }
-    // The caller's address is what authUpstreamHeaders computed from the edge, never the browser's own X-Forwarded-*.
-    for (const name of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto']) {
+    // The caller's address is what integrationUpstreamHeaders computed from the edge, never the browser's own X-Forwarded-*.
+    for (const name of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-liwan-client-ip']) {
       const value = options.headers?.[name]
       if (value) headers[name] = value
     }

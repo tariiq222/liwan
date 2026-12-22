@@ -62,10 +62,10 @@ def _parse_scopes(payload):
     value = payload['scopes']
     if not isinstance(value, list) or not value or not all(isinstance(item, str) for item in value):
         reject('scopes must be a list of one or more scopes', 'scopes')
-    registered = request.env['liwan.integration.registry']._liwan_key_scope_map()
-    unknown = [scope for scope in value if scope not in registered]
+    offered = _open_scopes()
+    unknown = [scope for scope in value if scope not in offered]
     if unknown:
-        reject(f'scope {unknown[0]!r} is not registered', 'scopes')
+        reject(f'scope {unknown[0]!r} is not available', 'scopes')
     return value
 
 

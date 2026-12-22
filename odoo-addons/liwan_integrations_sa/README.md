@@ -174,9 +174,13 @@ key's company alone (`allowed_company_ids = [key.company_id]`, and the key's com
 
 Rate limits. A secret key is charged by the auth method: over its per-minute limit the route answers 429
 `rate_limited` with `Retry-After` before the handler runs. A publishable key is not charged by the auth method, which
-only counts its client (the address Odoo's proxy handling leaves in `REMOTE_ADDR`, as for the sign-in throttle: with
-`proxy_mode` the `X-Forwarded-For` the Nuxt hop sets from the edge. On the shared stack the edge must carry the client
-address, otherwise every client shares the hop's one bucket: a deploy item tracked apart from this addon). Its route
+only counts its client. Address source: on the shared stack (`LIWAN_TENANCY_MODE=shared`, which the shared Odoo container
+sets) the client is the `X-Liwan-Client-Ip` header, which the edge (Caddy) sets from the socket peer and the guard relays when
+it is a valid IP from its trusted peer; there a request with that header missing or not a plain IP address is the single
+404, because one shared bucket would let anyone use up every other client's limit. On every other deployment (dedicated,
+development) the client is `REMOTE_ADDR`, with Odoo's `proxy_mode` set by the operator so that the proxy's
+`X-Forwarded-For` applies, and the header is ignored whatever the request says. The deployment decides it, never a
+request's `Host`. A secret key needs no client. A publishable key's route
 charges it with `charge_publishable_key(key)` after the human check passes (spec section 12), which answers the same
 429 when the key is over its limit, so failed human checks never use up a form's limit. Charging a secret key there is
 a programming error (`TypeError`).
