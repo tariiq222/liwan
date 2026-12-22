@@ -640,6 +640,20 @@
       "handler": "delete_connection",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/integrations/keys/{key_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "delete_key",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/integrations/senders/{sender_id}": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -6203,6 +6217,48 @@
       "handler": "read_connection",
       "no_capability_reason": null
     },
+    "GET /api/v1/integrations/key-scopes": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_key_scopes",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/key-scopes/{scope}/binding-options": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_binding_options",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/integrations/keys": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "list_keys",
+      "no_capability_reason": null
+    },
     "GET /api/v1/integrations/messaging/messages": {
       "addon": "liwan_integrations_sa",
       "auth": "user",
@@ -10304,6 +10360,20 @@
         "integrations.enabled"
       ],
       "handler": "patch_connection",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/integrations/keys/{key_id}": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "update_key",
       "no_capability_reason": null
     },
     "PATCH /api/v1/integrations/senders/{sender_id}": {
@@ -16014,6 +16084,34 @@
         "integrations.enabled"
       ],
       "handler": "test_connection",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/keys": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "create_key",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integrations/keys/{key_id}/rotate": {
+      "addon": "liwan_integrations_sa",
+      "auth": "user",
+      "capability_keys": [
+        "integrations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "integrations.enabled"
+      ],
+      "handler": "rotate_key",
       "no_capability_reason": null
     },
     "POST /api/v1/integrations/lookup/test": {

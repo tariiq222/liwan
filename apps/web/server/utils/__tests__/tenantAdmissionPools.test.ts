@@ -51,7 +51,7 @@ it('lets authenticated bodies and responses proceed while the public pool is sat
 
 it('lets public traffic proceed while the authenticated pool is saturated', async () => {
   await saturate('session')
-  for (const scope of ['public', 'booking'] as const) {
+  for (const scope of ['public', 'booking', 'integration'] as const) {
     for (const kind of ['body', 'response'] as const) {
       expect(await settledWithin(hold(scope, kind).inside)).toBe(true)
     }
