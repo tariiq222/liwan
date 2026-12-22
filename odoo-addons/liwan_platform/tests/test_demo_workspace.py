@@ -24,18 +24,18 @@ class DemoCase(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         # Fixture-only classification: the ORM refuses to change it, as it must in production.
         cls.env.cr.execute("""
             UPDATE liwan_tenant_profile SET commercial_mode='saas', entitlement_source='control_plane',
                 valid_until=NULL, commercial_valid_until=NULL WHERE id=%s
-        """, [cls.profile.id])
-        cls.profile.invalidate_recordset()
+        """, [cls.tenant_profile.id])
+        cls.tenant_profile.invalidate_recordset()
         cls.service = cls.env['liwan.entitlement.service']
         cls.employee = new_test_user(cls.env, login='demo_emp', password=PASSWORD, groups='liwan_core.group_employee')
 
     def _operator(self):
-        return self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
+        return self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
 
     def _make_demo(self, expires_in=None):
         """Turn the tenant into a demo; ``expires_in`` is a timedelta from now (negative: already expired)."""
@@ -55,47 +55,47 @@ class DemoCase(TransactionCase):
 class TestDemoPolicyFields(DemoCase):
 
     def test_a_new_tenant_is_not_a_demo(self):
-        self.assertIs(self.profile.is_demo, False)
-        self.assertFalse(self.profile.demo_expires_at)
-        self.assertFalse(self.profile._fields['is_demo'].copy)
-        self.assertFalse(self.profile._fields['demo_expires_at'].copy)
+        self.assertIs(self.tenant_profile.is_demo, False)
+        self.assertFalse(self.tenant_profile.demo_expires_at)
+        self.assertFalse(self.tenant_profile._fields['is_demo'].copy)
+        self.assertFalse(self.tenant_profile._fields['demo_expires_at'].copy)
 
     def test_only_the_operator_context_writes_the_two_fields(self):
         admin = new_test_user(self.env, login='demo_sys_admin', groups='liwan_core.group_employee,base.group_system')
         for env_profile in (
-            self.profile.sudo(),
-            self.profile.sudo().with_context(**{OPERATOR_CONTEXT: False}),
-            self.profile.with_user(admin),
-            self.profile.with_user(self.employee),
-            self.profile.with_user(admin).with_context(**{OPERATOR_CONTEXT: True}),
+            self.tenant_profile.sudo(),
+            self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: False}),
+            self.tenant_profile.with_user(admin),
+            self.tenant_profile.with_user(self.employee),
+            self.tenant_profile.with_user(admin).with_context(**{OPERATOR_CONTEXT: True}),
         ):
             for vals in ({'is_demo': True}, {'demo_expires_at': fields.Datetime.now()}):
                 with self.subTest(vals=vals), self.assertRaises(AccessError), self.cr.savepoint():
                     env_profile.write(vals)
-        self.assertIs(self.profile.is_demo, False)
+        self.assertIs(self.tenant_profile.is_demo, False)
 
     def test_the_operator_marks_a_demo_and_the_policy_revision_moves(self):
-        revision = self.profile.policy_revision
+        revision = self.tenant_profile.policy_revision
         expires = fields.Datetime.now() + timedelta(hours=24)
         self._operator().write({'is_demo': True, 'demo_expires_at': expires})
-        self.assertIs(self.profile.is_demo, True)
-        self.assertEqual(self.profile.demo_expires_at, expires)
-        self.assertGreater(self.profile.policy_revision, revision)
+        self.assertIs(self.tenant_profile.is_demo, True)
+        self.assertEqual(self.tenant_profile.demo_expires_at, expires)
+        self.assertGreater(self.tenant_profile.policy_revision, revision)
 
     def test_an_expiry_without_a_demo_is_refused_by_sql(self):
         with self.assertRaises(IntegrityError), self.cr.savepoint():
-            self.cr.execute('UPDATE liwan_tenant_profile SET demo_expires_at = now() WHERE id=%s', [self.profile.id])
+            self.cr.execute('UPDATE liwan_tenant_profile SET demo_expires_at = now() WHERE id=%s', [self.tenant_profile.id])
 
     def test_a_demo_that_is_not_saas_is_refused_by_sql(self):
         with self.assertRaises(IntegrityError), self.cr.savepoint():
             self.cr.execute("""
                 UPDATE liwan_tenant_profile SET is_demo = true, commercial_mode='non_saas',
                     entitlement_source='local_policy' WHERE id=%s
-            """, [self.profile.id])
+            """, [self.tenant_profile.id])
 
     def test_a_saas_demo_without_expiry_is_allowed_by_sql(self):
-        self.cr.execute('UPDATE liwan_tenant_profile SET is_demo = true WHERE id=%s', [self.profile.id])
-        self.cr.execute('UPDATE liwan_tenant_profile SET demo_expires_at = now() WHERE id=%s', [self.profile.id])
+        self.cr.execute('UPDATE liwan_tenant_profile SET is_demo = true WHERE id=%s', [self.tenant_profile.id])
+        self.cr.execute('UPDATE liwan_tenant_profile SET demo_expires_at = now() WHERE id=%s', [self.tenant_profile.id])
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -155,10 +155,10 @@ class TestDemoOutwardPredicates(DemoCase):
 
     def test_the_predicate_takes_the_profile_and_tolerates_a_registry_that_is_not_ready(self):
         self._make_demo()
-        self.assertFalse(self.service._liwan_external_comms_allowed(self.profile))
+        self.assertFalse(self.service._liwan_external_comms_allowed(self.tenant_profile))
         with patch.object(self.env.registry, 'ready', False):
             self.assertTrue(self.service._liwan_external_comms_allowed())
-            self.assertFalse(self.service._liwan_external_comms_allowed(self.profile))
+            self.assertFalse(self.service._liwan_external_comms_allowed(self.tenant_profile))
 
 
 @tagged('post_install', '-at_install', 'liwan')

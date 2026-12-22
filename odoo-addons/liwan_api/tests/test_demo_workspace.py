@@ -18,17 +18,17 @@ class TestDemoWorkspaceApi(LiwanApiCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         # Fixture-only classification: the ORM refuses to change it, as it must in production.
         cls.env.cr.execute("""
             UPDATE liwan_tenant_profile SET commercial_mode='saas', entitlement_source='control_plane',
                 valid_until=NULL, commercial_valid_until=NULL WHERE id=%s
-        """, [cls.profile.id])
-        cls.profile.invalidate_recordset()
+        """, [cls.tenant_profile.id])
+        cls.tenant_profile.invalidate_recordset()
 
     def _make_demo(self, expires_in):
         expires = fields.Datetime.now() + expires_in if expires_in is not None else False
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'is_demo': True, 'demo_expires_at': expires})
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'is_demo': True, 'demo_expires_at': expires})
         self.env.flush_all()
 
     def _sign_in(self):
@@ -48,7 +48,7 @@ class TestDemoWorkspaceApi(LiwanApiCase):
         self.assertEqual(platform['state'], 'active')
         expiry = platform['demo_expires_at']
         self.assertRegex(expiry, r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
-        self.assertEqual(expiry, self.profile.demo_expires_at.isoformat(timespec='seconds') + 'Z')
+        self.assertEqual(expiry, self.tenant_profile.demo_expires_at.isoformat(timespec='seconds') + 'Z')
 
     def test_a_sealed_template_demo_has_the_flag_and_no_expiry(self):
         self._make_demo(None)
