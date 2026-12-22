@@ -119,6 +119,17 @@ describe.skipIf(!url)('platform API through the control plane server (live Postg
     }
   })
 
+  it('leaves /v1/platform/ai-provider to the vendor admin login: 401, never the platform 404 or signature path', async () => {
+    const nonces = async () => Number((await pool.query('SELECT count(*) FROM service_nonces WHERE issuer=$1', [platform.issuer])).rows[0].count)
+    const before = await nonces()
+    for (const path of ['/v1/platform/ai-provider/presets', '/v1/platform/ai-provider']) {
+      const answer = await fetch(withPlatform + path)
+      expect(answer.status, path).toBe(401)
+      expect((await answer.json() as { code: string }).code, path).not.toBe('not_found')
+    }
+    expect(await nonces()).toBe(before)
+  })
+
   it('has no route that starts or confirms a deletion or restores a workspace', async () => {
     const customer = await customerAsking()
     const actor = freshUser()
