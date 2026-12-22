@@ -184,7 +184,7 @@ All models are company scoped except the settings (one per tenant).
   `currency_id`, `cycle`, `status`, `founding_ends_on`, `paid_until`, `renewal_stopped`, `anchor_date`, `grace_ends_on`,
   `suspension_ends_on`, `ended_on`, `delivery_state` (`pending`, `delivered`, `failed`), `delivery_reason`,
   `delivery_reported_at`, `workspace_url`, `usage_reported_at`, `revision`, and the lines, charges and log.
-  With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so two concurrent creates take turns and the later one is retried on fresh data.
+  With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so concurrent creates in the tenant (any customer) take turns and the later one is retried on fresh data.
 - `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
   exclusive), `free_until`, `usage_used`, `usage_limit` (numbers >= 0). One line per product.
 - `liwan.subscription.charge`: `sequence`, `period_start`, `period_end`, `due_on`, `invoice_id` (opaque), `invoiced_on`,
