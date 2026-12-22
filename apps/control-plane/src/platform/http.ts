@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import type { Pool } from 'pg'
 import { verifyPlatformRequest } from '@liwan/commercial-contracts/platform/server'
+import { AI_PROVIDER_ROOT } from '../ai-provider/http.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { logCode } from '../log-text.js'
 import { claimServiceNonce } from '../service-nonces.js'
@@ -18,7 +19,9 @@ const UNAUTHORIZED: PlatformResponse = { status: 401, data: { code: 'unauthorize
 const FORBIDDEN: PlatformResponse = { status: 403, data: { code: 'forbidden', message: 'Forbidden' } }
 const UNAVAILABLE: PlatformResponse = { status: 503, data: { code: 'service_unavailable', message: 'Control service is unavailable' } }
 
-const isPlatformPath = (pathname: string) => pathname === '/v1/platform' || pathname.startsWith('/v1/platform/')
+/** The vendor AI-provider routes live under /v1/platform too; they are not part of this API and stay with the vendor router. */
+const isVendorAiProviderPath = (pathname: string) => pathname === AI_PROVIDER_ROOT || pathname.startsWith(`${AI_PROVIDER_ROOT}/`)
+const isPlatformPath = (pathname: string) => (pathname === '/v1/platform' || pathname.startsWith('/v1/platform/')) && !isVendorAiProviderPath(pathname)
 
 /**
  * The platform API: null for any other path, 404 for an unknown route or a deployment without the API, then in this order: the caller's address,

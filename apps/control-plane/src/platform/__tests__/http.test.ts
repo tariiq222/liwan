@@ -33,6 +33,18 @@ describe('platform routing before any signature', () => {
     expect(sql).toEqual([])
   })
 
+  it('leaves the vendor ai-provider family to the vendor router, with or without platform config, and nothing else of that name', async () => {
+    const { pool, sql } = fakePool()
+    for (const pathname of ['/v1/platform/ai-provider', '/v1/platform/ai-provider/presets']) {
+      expect(await platformHttp(pool, config, { ...signed({ path, actor: 7 }), pathname }), pathname).toBeNull()
+      expect(await platformHttp(pool, undefined, { ...signed({ path, actor: 7 }), pathname }), pathname).toBeNull()
+    }
+    expect(sql).toEqual([])
+    const lookalike = { ...signed({ path, actor: 7 }), pathname: '/v1/platform/ai-provider-x' }
+    expect(await platformHttp(pool, undefined, lookalike)).toEqual({ status: 404, data: { code: 'not_found', message: 'Endpoint not found' } })
+    expect((await platformHttp(pool, config, lookalike))?.status).toBe(404)
+  })
+
   it('answers 404 to every platform path when the API is off, like any unknown route', async () => {
     const { pool, sql } = fakePool()
     const off = await platformHttp(pool, undefined, signed({ path, actor: 7 }))
