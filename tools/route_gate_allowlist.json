@@ -164,6 +164,10 @@
     {
       "reason": "Anonymous payer of one customer invoice or online order under /api/v1/public/ (auth='public', no session): the document's access token, checked by the stock portal check, is the authorization; no capability applies.",
       "routes": [
+        "liwan_payments/controllers/cards.py:begin_invoice_card",
+        "liwan_payments/controllers/cards.py:begin_order_card",
+        "liwan_payments/controllers/cards.py:finish_invoice_card",
+        "liwan_payments/controllers/cards.py:finish_order_card",
         "liwan_payments/controllers/payer.py:get_invoice",
         "liwan_payments/controllers/payer.py:get_order",
         "liwan_payments/controllers/payer.py:start_invoice_payment",
