@@ -249,6 +249,31 @@ class RouteTests(unittest.TestCase):
         self.assertEqual((raw[0]['handler'], raw[0]['decorators']), ('f', ['route', 'api_handler', 'requires_feature']))
 
 
+class IntegrationRouteTests(unittest.TestCase):
+    """The route of an integration key is gated by its scope; a bound-record check is not a capability gate."""
+
+    ROUTE = (
+        "class C:\n    @integration_route('/api/v1/integration/x', scope='a.b', methods=['POST'])\n"
+        "    @requires_feature('hr.enabled')\n"
+    )
+
+    def test_a_body_require_call_earns_no_capability_gate(self):
+        route = only(self.ROUTE + "    def f(self):\n        key = integration_key()\n"
+                     "        key._liwan_require_bound('a.b', key.bound_res_id)\n        return {}\n")
+        self.assertEqual((route.auth, route.has_capability), ('integration_key', False))
+        problems = policy.route_problems([route], NO_ALLOW)
+        self.assertEqual(len(problems), 1)
+        self.assertIn('has no capability gate', problems[0])
+        self.assertEqual(route.key, 'liwan_hr/controllers/sample.py:f')
+
+    def test_the_allowlist_covers_it_and_the_decorator_still_counts(self):
+        route = only(self.ROUTE + "    def f(self):\n        return {}\n")
+        allow = {**NO_ALLOW, 'no_capability': {route.key: 'scope a.b'}}
+        self.assertEqual(policy.route_problems([route], allow), [])
+        decorated = only(self.ROUTE + "    @requires_capability('a.read')\n    def f(self):\n        return {}\n")
+        self.assertEqual(policy.route_problems([decorated], NO_ALLOW), [])
+
+
 class AllowlistTests(unittest.TestCase):
     def test_allowlist_covers_a_route_and_a_stale_entry_is_an_error(self):
         route = only(HEAD + "    def f(self): pass\n")

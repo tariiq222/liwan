@@ -70,7 +70,17 @@ class LiwanHelpdeskPortal(models.AbstractModel):
         A ticket created before the token column existed gets one here; the route that reads the page never writes.
         """
         self._liwan_require_enabled(ticket)
-        base = self.env['ir.config_parameter'].sudo().get_param('web.base.url', '').rstrip('/')
+        return self._liwan_url(ticket)
+
+    @api.model
+    def _liwan_url(self, ticket):
+        """The customer's absolute link of ``ticket``, with no check that the page is on.
+
+        The link resolves only while the tenant carries the page and keeps it switched on; a new ticket already holds
+        its token, so the intake route builds the link it answers with through this, and an agent's copy goes through
+        ``_liwan_link``.
+        """
+        base = (ticket.get_base_url() or '').rstrip('/')
         token = ticket[TOKEN_FIELD] or self._liwan_issue_token(ticket)
         return '%s/support/%s?token=%s' % (base, ticket.id, token)
 

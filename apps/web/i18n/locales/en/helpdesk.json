@@ -36,7 +36,8 @@
       "anyAssignee": "Everyone",
       "mine": "Assigned to me",
       "unassigned": "Unassigned",
-      "overdue": "Overdue"
+      "overdue": "Overdue",
+      "anyRequestType": "Every request type"
     },
     "columns": {
       "subject": "Subject",
@@ -46,7 +47,8 @@
       "assignee": "Assignee",
       "sla": "Service level",
       "created": "Opened",
-      "team": "Team"
+      "team": "Team",
+      "requestType": "Request type"
     },
     "priority": {
       "low": "Low",
@@ -111,7 +113,10 @@
       "copied": "Link copied.",
       "copyFailed": "Could not copy the link. Copy it manually from the field.",
       "assignTo": "Assign the ticket to",
-      "assign": "Assign"
+      "assign": "Assign",
+      "requestRequester": "Sent by",
+      "requestApplication": "Application",
+      "requestPage": "Page"
     },
     "thread": {
       "title": "Conversation",
@@ -254,7 +259,35 @@
       "autoCloseDays": "Close inactive tickets after (days)",
       "autoCloseDaysHint": "Zero turns automatic closing off.",
       "autoCloseStages": "Auto-close stages",
-      "autoCloseStagesHint": "With no stage chosen it applies to every open stage."
+      "autoCloseStagesHint": "With no stage chosen it applies to every open stage.",
+      "intakes": {
+        "section": "Product requests",
+        "sectionHint": "How requests sent from your products with an integration key become tickets.",
+        "title": "Intakes",
+        "add": "New intake",
+        "editTitle": "Edit intake",
+        "empty": "No intake yet. Add one to bind an integration key to the Support Desk.",
+        "team": "Team",
+        "teamHint": "Where its tickets land when the request type names no team.",
+        "category": "Category",
+        "fromSettings": "From the support settings",
+        "disabled": "Disabled",
+        "enabled": "Enabled",
+        "enabledHint": "A disabled intake refuses its key, and no ticket is created.",
+        "nameHint": "The name the key shows when you bind it.",
+        "failed": "The intake could not be saved."
+      },
+      "requestTypes": {
+        "title": "Request types",
+        "team": "Team",
+        "teamHint": "Its tickets go to this team before the intake's team.",
+        "noTeam": "The intake's team",
+        "nextStepAr": "Next step in Arabic",
+        "nextStepEn": "Next step in English",
+        "nextStepHint": "What the sender shows its user once the ticket is open, up to 500 characters. The sender picks the language.",
+        "nextStepRequired": "The next step is required.",
+        "failed": "The request type could not be saved."
+      }
     },
     "merge": {
       "title": "Merge duplicates",
@@ -343,6 +376,13 @@
         "archived": "This opportunity is archived and cannot be linked to a ticket",
         "missing": "The ticket or the opportunity was not found, or you cannot see it."
       }
+    },
+    "requestTypes": {
+      "feedback": "Feedback",
+      "issue": "Issue",
+      "app_trial": "Application trial",
+      "subscription_change": "Subscription change",
+      "subscription_cancel": "Subscription cancellation"
     }
   }
 }

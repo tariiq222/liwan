@@ -23,6 +23,9 @@ describe('helpdesk settings routes in manifest', () => {
     ['/settings/apps/helpdesk/stages/4/edit', 'helpdesk.settings.manage'],
     ['/settings/apps/helpdesk/sla/new', 'helpdesk.settings.manage'],
     ['/settings/apps/helpdesk/sla/4/edit', 'helpdesk.settings.manage'],
+    ['/settings/apps/helpdesk/intakes/new', 'helpdesk.settings.manage'],
+    ['/settings/apps/helpdesk/intakes/4/edit', 'helpdesk.settings.manage'],
+    ['/settings/apps/helpdesk/request-types/issue/edit', 'helpdesk.settings.manage'],
   ])('maps %s to %s', (path, capability) => {
     expect(requiredCapabilityForPath(path)).toBe(capability)
   })
@@ -36,6 +39,9 @@ describe('helpdesk settings routes in manifest', () => {
       '/settings/apps/helpdesk/stages/4/edit',
       '/settings/apps/helpdesk/sla/new',
       '/settings/apps/helpdesk/sla/4/edit',
+      '/settings/apps/helpdesk/intakes/new',
+      '/settings/apps/helpdesk/intakes/4/edit',
+      '/settings/apps/helpdesk/request-types/issue/edit',
     ]) {
       expect(canReachPath(reader, path), path).toBe(false)
       expect(canReachPath(manager, path), path).toBe(true)

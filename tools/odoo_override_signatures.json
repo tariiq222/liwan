@@ -1495,6 +1495,27 @@
       ]
     },
     {
+      "addon": "liwan_integrations_sa",
+      "file": "odoo-addons/liwan_integrations_sa/models/ir_http.py",
+      "line": 122,
+      "class": "LiwanIntegrationsIrHttp",
+      "model": "ir.http",
+      "method": "_authenticate",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_http.py",
+          "line": 271,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls, endpoint",
+          "body_sha256": "1c9b71c9ad316cc8"
+        }
+      ]
+    },
+    {
       "addon": "liwan_inventory",
       "file": "odoo-addons/liwan_inventory/models/sale_order_line.py",
       "line": 8,

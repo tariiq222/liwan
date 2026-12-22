@@ -2,7 +2,7 @@
 """What the Support Desk holds about one person, and the datasets a tenant takes away.
 
 The engine copies the requester's name and email onto the ticket when a customer is linked, so an
-erase clears those copies and keeps the service record: the number, the team, the stages, the SLA
+erase clears those copies, and the sender an integration key named, and keeps the service record: the number, the team, the stages, the SLA
 answers and the dates. The export carries the tickets and the settings, never the chatter.
 """
 from odoo import api, models
@@ -16,7 +16,8 @@ TICKET_FIELDS = (
     'id', 'number', 'name', 'company_id', 'team_id', 'stage_id', 'priority', 'partner_id',
     'partner_name', 'partner_email', 'user_id', 'liwan_requester_user_id', 'category_id', 'type_id',
     'channel_id', 'tag_ids', 'last_stage_update', 'assigned_date', 'closed_date', 'liwan_first_response_at',
-    'liwan_last_activity_at',
+    'liwan_last_activity_at', 'liwan_request_type', 'liwan_requester_name', 'liwan_requester_email',
+    'liwan_requester_login', 'liwan_request_page', 'liwan_request_application',
     'create_date', 'create_uid', 'write_date', 'write_uid',
 )
 SETTINGS_FIELDS = (
@@ -25,11 +26,16 @@ SETTINGS_FIELDS = (
     'customer_stage_mail', 'auto_close_days', 'auto_close_stage_ids',
     'create_date', 'create_uid', 'write_date', 'write_uid',
 )
-# The contact values the ticket keeps next to the link to the party.
-PERSONAL_FIELDS = ('partner_name', 'partner_email')
+# The contact values the ticket keeps next to the link to the party, and the person in the product an integration key
+# named as the sender, with the page they were on.
+PERSONAL_FIELDS = (
+    'partner_name', 'partner_email', 'liwan_requester_name', 'liwan_requester_email', 'liwan_requester_login',
+    'liwan_request_page',
+)
 EXPORT_HEADER = (
     'id', 'number', 'subject', 'created', 'closed', 'stage', 'team', 'priority', 'customer_id',
-    'requester', 'assignee', 'first_response',
+    'requester', 'assignee', 'first_response', 'request_type', 'request_requester_name',
+    'request_requester_email', 'request_requester_login', 'request_page', 'request_application',
 )
 
 
@@ -79,7 +85,9 @@ class LiwanHelpdeskPrivacyHooks(models.AbstractModel):
                 'rows': [
                     [ticket.id, ticket.number, ticket.name, ticket.create_date, ticket.closed_date,
                      ticket.stage_id.name, ticket.team_id.name, ticket.priority, ticket.partner_id.id,
-                     ticket.liwan_requester_user_id.name, ticket.user_id.name, ticket.liwan_first_response_at]
+                     ticket.liwan_requester_user_id.name, ticket.user_id.name, ticket.liwan_first_response_at,
+                     ticket.liwan_request_type, ticket.liwan_requester_name, ticket.liwan_requester_email,
+                     ticket.liwan_requester_login, ticket.liwan_request_page, ticket.liwan_request_application]
                     for ticket in tickets
                 ],
             },
