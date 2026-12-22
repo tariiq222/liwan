@@ -49,7 +49,7 @@ class TestPayrollPaymentSnapshot(PayrollCase):
             cls, cls.worker, 10000, 2500, 1000, iban=IBAN, gosi_registration_date=date(2020, 1, 1),
         )
         cls.compensation.bank_id = cls.bank
-        cls.profile = cls.env['liwan.hr.payroll.bank.profile'].create({
+        cls.bank_profile = cls.env['liwan.hr.payroll.bank.profile'].create({
             'name': 'Snapshot layout', 'kind': 'bank', 'company_id': cls.env.company.id,
             'column_ids': [(0, 0, {'sequence': sequence, 'source': source, 'label': source}) for sequence, source in (
                 (1, 'identification'), (2, 'iban'), (3, 'bank_code'), (4, 'net'), (5, 'value_date'),
@@ -91,7 +91,7 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         return res.content
 
     def _bank_file(self, run, value_date='2026-12-01'):
-        return self._download(run, 'bank-file', profile_id=self.profile.id, value_date=value_date)
+        return self._download(run, 'bank-file', profile_id=self.bank_profile.id, value_date=value_date)
 
     def _slip(self, run, employee=None):
         return run.slip_ids.filtered(lambda slip: slip.employee_id == (employee or self.worker))
@@ -178,7 +178,7 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         warnings = self.api('GET', f'{RUNS}/{run.id}').json()['warnings']
         self.assertIn({'code': 'missing_iban', 'employee': {'id': self.worker.id, 'name': self.worker.name}}, warnings)
         self.assertTrue(self._row(run, self.worker)['iban_missing'])
-        res = self.api('POST', f'{RUNS}/{run.id}/bank-file', json={'profile_id': self.profile.id, 'value_date': '2026-12-01'})
+        res = self.api('POST', f'{RUNS}/{run.id}/bank-file', json={'profile_id': self.bank_profile.id, 'value_date': '2026-12-01'})
         self.assertEqual(res.status_code, 422, res.text)
         self.assertEqual(res.json()['code'], 'missing_iban')
         self.assertEqual(res.json()['details'], {'employee_ids': [self.worker.id]})
@@ -216,7 +216,7 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         self.assertEqual(len(kept), 1)
         self.assertEqual(
             (kept.company_id, kept.kind, kept.profile_id, kept.value_date, kept.filename, kept.create_uid),
-            (run.company_id, 'bank', self.profile, date(2026, 12, 1), 'salaries-2026-11.csv', self.officer),
+            (run.company_id, 'bank', self.bank_profile, date(2026, 12, 1), 'salaries-2026-11.csv', self.officer),
         )
         self.assertEqual(kept.checksum, hashlib.sha256(first).hexdigest())
         self.assertEqual(base64.b64decode(kept.with_user(self.officer).content), first)
@@ -239,7 +239,7 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         File = self.File.with_user(self.officer)
         with self.assertRaises(AccessError):
             File.create({
-                'company_id': run.company_id.id, 'run_id': run.id, 'kind': 'bank', 'profile_id': self.profile.id,
+                'company_id': run.company_id.id, 'run_id': run.id, 'kind': 'bank', 'profile_id': self.bank_profile.id,
                 'value_date': date(2026, 12, 1), 'filename': 'forged.csv', 'checksum': 'x', 'content': b'eA==',
             })
         with self.assertRaises(AccessError):
@@ -247,18 +247,18 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         with self.assertRaises(AccessError):
             kept.unlink()
         with self.assertRaises(AccessError):
-            self.File.with_user(self.own)._liwan_keep(run, 'bank', self.profile, date(2026, 12, 1), 'x.csv', b'x')
+            self.File.with_user(self.own)._liwan_keep(run, 'bank', self.bank_profile, date(2026, 12, 1), 'x.csv', b'x')
 
     def test_a_payroll_reader_gets_no_payment_file_and_the_finance_holder_does(self):
         """Read alone is refused 403 on both files; ``hr.payroll.finance.manage`` generates one and reads the bytes back."""
         run = self._approved_run()
         self._login(self.reader)
         for route in ('bank-file', 'wps-file'):
-            res = self.api('POST', f'{RUNS}/{run.id}/{route}', json={'profile_id': self.profile.id, 'value_date': '2026-12-01'})
+            res = self.api('POST', f'{RUNS}/{run.id}/{route}', json={'profile_id': self.bank_profile.id, 'value_date': '2026-12-01'})
             self.assertEqual((res.status_code, res.json()['code']), (403, 'forbidden'), route)
         self.assertEqual(self.File.search_count([('run_id', '=', run.id)]), 0)
         self._login(self.finance)
-        res = self.api('POST', f'{RUNS}/{run.id}/bank-file', json={'profile_id': self.profile.id, 'value_date': '2026-12-01'})
+        res = self.api('POST', f'{RUNS}/{run.id}/bank-file', json={'profile_id': self.bank_profile.id, 'value_date': '2026-12-01'})
         self.assertEqual(res.status_code, 200, res.text)
         kept = self.File.with_user(self.finance).search([('run_id', '=', run.id)])
         self.assertEqual(len(kept), 1)
@@ -337,20 +337,20 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         with self.assertRaises(AccessError):
             attachments.with_user(foreign).with_company(other).read(['datas'])
         with self.assertRaisesRegex(AccessError, 'payroll_file_company_out_of_scope'):
-            File._liwan_keep(run, 'bank', self.profile, date(2026, 12, 1), 'x.csv', b'x')
+            File._liwan_keep(run, 'bank', self.bank_profile, date(2026, 12, 1), 'x.csv', b'x')
 
     def test_a_concurrent_keep_of_the_same_content_is_retried(self):
         """The loser of a UNIQUE race raises a retryable ``ConcurrencyError``; the retry finds the winner's row."""
         run = self._approved_run()
         File = self.File.with_user(self.officer)
-        kept = File._liwan_keep(run, 'bank', self.profile, date(2026, 12, 1), 'a.csv', b'same')
+        kept = File._liwan_keep(run, 'bank', self.bank_profile, date(2026, 12, 1), 'a.csv', b'same')
         original = type(self.File).search
 
         def miss(records, domain, *args, **kwargs):
             return records.browse() if ('checksum', '=', kept.checksum) in domain else original(records, domain, *args, **kwargs)
         with patch.object(type(self.File), 'search', miss), mute_logger('odoo.sql_db'), self.assertRaises(ConcurrencyError):
-            File._liwan_keep(run, 'bank', self.profile, date(2026, 12, 1), 'a.csv', b'same')
-        self.assertEqual(File._liwan_keep(run, 'bank', self.profile, date(2026, 12, 1), 'a.csv', b'same'), kept)
+            File._liwan_keep(run, 'bank', self.bank_profile, date(2026, 12, 1), 'a.csv', b'same')
+        self.assertEqual(File._liwan_keep(run, 'bank', self.bank_profile, date(2026, 12, 1), 'a.csv', b'same'), kept)
 
     # --- the profile a kept file names ------------------------------------------------------------
 
@@ -375,11 +375,11 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         content = self._bank_file(run)
         kept = self.File.search([('run_id', '=', run.id)])
         self._login(self.config)
-        refused = self.api('DELETE', f'{PROFILES}/{self.profile.id}', json={'revision': 1})
+        refused = self.api('DELETE', f'{PROFILES}/{self.bank_profile.id}', json={'revision': 1})
         self.assertEqual(refused.status_code, 409, refused.text)
         self.assertEqual(refused.json()['code'], 'profile_in_use')
         # The profile, the kept row and its bytes stay, and the refusal is not logged as a delete.
-        profile = self.env['liwan.hr.payroll.bank.profile'].browse(self.profile.id)
+        profile = self.env['liwan.hr.payroll.bank.profile'].browse(self.bank_profile.id)
         self.assertTrue(profile.exists())
         self.assertEqual(profile.revision, 1)
         self.assertEqual(self.File.search_count([('run_id', '=', run.id)]), 1)
@@ -397,10 +397,10 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         run = self._approved_run()
         self._bank_file(run)
         self._login(self.config)
-        stale = self.api('DELETE', f'{PROFILES}/{self.profile.id}', json={'revision': 2})
+        stale = self.api('DELETE', f'{PROFILES}/{self.bank_profile.id}', json={'revision': 2})
         self.assertEqual(stale.status_code, 409, stale.text)
         self.assertEqual(stale.json()['code'], 'conflict')
-        self.assertTrue(self.env['liwan.hr.payroll.bank.profile'].browse(self.profile.id).exists())
+        self.assertTrue(self.env['liwan.hr.payroll.bank.profile'].browse(self.bank_profile.id).exists())
         self.assertEqual(self.Event.search_count([('action', '=', 'bank_profile_deleted')]), 0)
 
     def test_a_file_kept_after_the_check_is_answered_by_the_database_key(self):
@@ -411,13 +411,13 @@ class TestPayrollPaymentSnapshot(PayrollCase):
         original = File.search_count
 
         def miss(records, domain, *args, **kwargs):
-            return 0 if ('profile_id', '=', self.profile.id) in domain else original(records, domain, *args, **kwargs)
+            return 0 if ('profile_id', '=', self.bank_profile.id) in domain else original(records, domain, *args, **kwargs)
         self.patch(File, 'search_count', miss)
         self._login(self.config)
-        raced = self.api('DELETE', f'{PROFILES}/{self.profile.id}', json={'revision': 1})
+        raced = self.api('DELETE', f'{PROFILES}/{self.bank_profile.id}', json={'revision': 1})
         self.assertEqual(raced.status_code, 409, raced.text)
         self.assertEqual(raced.json()['code'], 'profile_in_use')
-        self.assertTrue(self.env['liwan.hr.payroll.bank.profile'].browse(self.profile.id).exists())
+        self.assertTrue(self.env['liwan.hr.payroll.bank.profile'].browse(self.bank_profile.id).exists())
         self.assertEqual(self.Event.search_count([('action', '=', 'bank_profile_deleted')]), 0)
         # The violation was rolled back to its own savepoint: the request's transaction still answers.
         self.assertEqual(self.api('GET', PROFILES).status_code, 200)

@@ -25,7 +25,7 @@ BANK_SCOPE = 'Only the bank accounts of customer parties.'
 PARTY_FIELDS = (
     'id', 'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'street', 'street2', 'city', 'zip', 'state_id',
     'country_id', 'vat', 'company_registry', 'website', 'function', 'comment', 'company_id', 'category_id', 'create_date',
-    'write_date', PROPERTIES_FIELD, 'liwan_non_resident',
+    'write_date', PROPERTIES_FIELD, 'liwan_non_resident', 'ref', 'liwan_legal_name',
 )
 BANK_FIELDS = ('id', 'partner_id', 'bank_id', 'acc_number', 'acc_holder_name', 'active')
 TAG_FIELDS = ('id', 'name', 'parent_id', 'active', 'color')

@@ -3,8 +3,8 @@ import type { ProductManagedElsewhere } from './productManagement'
 interface Refusal { status?: number; code?: string; field?: string; details?: unknown }
 
 /** The fields of the product form a 422 can name. */
-export type ProductFormField = 'name' | 'type' | 'list_price' | 'description' | 'image' | 'taxes' | 'invoice_policy'
-const FORM_FIELDS: readonly string[] = ['name', 'type', 'list_price', 'description', 'image', 'taxes', 'invoice_policy'] satisfies readonly ProductFormField[]
+export type ProductFormField = 'name' | 'code' | 'type' | 'list_price' | 'description' | 'image' | 'taxes' | 'invoice_policy'
+const FORM_FIELDS: readonly string[] = ['name', 'code', 'type', 'list_price', 'description', 'image', 'taxes', 'invoice_policy'] satisfies readonly ProductFormField[]
 // A refusal with its own words in the top alert, even when it names a field.
 const OWN_WORDS_CODES: readonly string[] = ['product_in_use', 'policy_in_use']
 

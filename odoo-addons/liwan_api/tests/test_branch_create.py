@@ -12,8 +12,8 @@ class TestBranchCreateApi(LiwanApiCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.company = cls.env.company
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
-        cls.profile._liwan_initialize_legacy_policy(
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile._liwan_initialize_legacy_policy(
             cls.env['liwan.feature.registry']._liwan_installed_module_ids(),
         )
         cls.admin = new_test_user(
@@ -30,13 +30,13 @@ class TestBranchCreateApi(LiwanApiCase):
         source = 'control_plane' if mode == 'saas' else 'local_policy'
         self.env.cr.execute(
             "UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, valid_until=NULL WHERE id=%s",
-            [mode, source, self.profile.id],
+            [mode, source, self.tenant_profile.id],
         )
-        self.profile.invalidate_recordset()
+        self.tenant_profile.invalidate_recordset()
 
     def _set_limit(self, limit):
-        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write(
-            {'features': {**self.profile.features, 'branches.extra_limit': limit}},
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write(
+            {'features': {**self.tenant_profile.features, 'branches.extra_limit': limit}},
         )
 
     def test_admin_creates_branches_up_to_the_limit(self):

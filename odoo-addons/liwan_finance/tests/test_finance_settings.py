@@ -39,7 +39,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.reader = cls.user_with(READER_LOGIN, ['finance.setup.read'])
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         usd = cls.env.ref('base.USD')
         usd.active = True
         cls.env['res.currency.rate'].create({
@@ -95,7 +95,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
 
     def running_asset(self):
         created = self.api('POST', ASSETS, json={
-            'profile_id': self.profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01',
+            'profile_id': self.depreciation_profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01',
         })
         self.assertEqual(created.status_code, 201, created.text)
         validated = self.api('POST', f'{ASSETS}/{created.json()["id"]}/validate', json={})
@@ -350,7 +350,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
     def test_switching_locked_depreciation_to_refuse_is_refused_while_a_draft_ordinary_asset_starts_in_a_locked_period(self):
         self.company.fiscalyear_lock_date = '2026-10-31'
         draft = self.env['account.asset'].with_company(self.company).create({
-            'profile_id': self.profile.id, 'name': 'Late draft', 'purchase_value': 12000, 'date_start': '2026-10-15',
+            'profile_id': self.depreciation_profile.id, 'name': 'Late draft', 'purchase_value': 12000, 'date_start': '2026-10-15',
         })
         # Even a setup-only manager (without finance.assets.read) hits the 422 refusal, never an AccessError.
         self.grantee(MANAGER_ONLY_LOGIN, [self.company], member=[self.company])
@@ -369,7 +369,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
     def test_switching_locked_depreciation_to_refuse_ignores_personal_lock_exception(self):
         self.company.fiscalyear_lock_date = '2026-10-31'
         self.env['account.asset'].with_company(self.company).create({
-            'profile_id': self.profile.id, 'name': 'Locked Draft', 'purchase_value': 12000, 'date_start': '2026-10-15',
+            'profile_id': self.depreciation_profile.id, 'name': 'Locked Draft', 'purchase_value': 12000, 'date_start': '2026-10-15',
         })
         self.env['account.lock_exception'].create({
             'company_id': self.company.id,
@@ -544,7 +544,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
 
     def test_a_draft_asset_does_not_hold_assets_on(self):
         created = self.api('POST', ASSETS, json={
-            'profile_id': self.profile.id, 'name': 'Draft desk', 'purchase_value': 500, 'date_start': '2026-01-01',
+            'profile_id': self.depreciation_profile.id, 'name': 'Draft desk', 'purchase_value': 500, 'date_start': '2026-01-01',
         })
         self.assertEqual(created.status_code, 201, created.text)
         self.assertFalse(self.write_ok({'assets': False})['modules']['assets'])
@@ -566,7 +566,7 @@ class TestFinanceSettings(LiwanFinanceOcaCase):
     def test_assets_cannot_be_switched_off_while_a_draft_vendor_bill_carries_an_asset_profile(self):
         bill = self.api('POST', INVOICES, json=self.bill_body(lines=[{
             'name': 'Meeting table', 'quantity': 1, 'price_unit': 12000, 'account_id': self.account('106002').id,
-            'asset_profile_id': self.profile.id,
+            'asset_profile_id': self.depreciation_profile.id,
         }]))
         self.assertEqual(bill.status_code, 201, bill.text)
         self.assertRefused(self.write({'assets': False}), 422, 'assets_in_draft_bills', 'modules.assets')

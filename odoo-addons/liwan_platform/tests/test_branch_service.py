@@ -12,26 +12,26 @@ class TestBranchService(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
-        cls.profile._liwan_initialize_legacy_policy(
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile._liwan_initialize_legacy_policy(
             cls.env['liwan.feature.registry']._liwan_installed_module_ids(),
         )
-        cls._op(cls).write({'features': {**cls.profile.features, 'branches.extra_limit': 3}})
+        cls._op(cls).write({'features': {**cls.tenant_profile.features, 'branches.extra_limit': 3}})
 
     def _op(self):
-        return self.profile.with_context(**{OPERATOR_CONTEXT: True})
+        return self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True})
 
     def _set_mode(self, mode):
         # Fixture-only conversion; production ORM conversion is deliberately forbidden.
         source = 'control_plane' if mode == 'saas' else 'local_policy'
         self.env.cr.execute(
             "UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, valid_until=NULL WHERE id=%s",
-            [mode, source, self.profile.id],
+            [mode, source, self.tenant_profile.id],
         )
-        self.profile.invalidate_recordset()
+        self.tenant_profile.invalidate_recordset()
 
     def _set_limit(self, limit):
-        self._op().write({'features': {**self.profile.features, 'branches.extra_limit': limit}})
+        self._op().write({'features': {**self.tenant_profile.features, 'branches.extra_limit': limit}})
 
     def _apply(self, uids, op='op-1'):
         return self._op()._liwan_apply_branches(
@@ -50,7 +50,7 @@ class TestBranchService(TransactionCase):
         self.assertEqual(first, again)
         self.assertEqual(self.env['liwan.tenant.branch'].search_count([('branch_uid', '=', 'b1')]), 1)
         company = self.env['res.company'].browse(first[0]['odoo_company_id'])
-        self.assertEqual(company.parent_id, self.profile.root_company_id)
+        self.assertEqual(company.parent_id, self.tenant_profile.root_company_id)
 
     def test_conflict_on_archived_binding(self):
         self._apply(['b1'])
@@ -62,13 +62,13 @@ class TestBranchService(TransactionCase):
         with self.assertRaisesRegex(AccessError, 'branch_requires_subscription'):
             self.env['res.company'].with_user(
                 self.env.ref('base.user_admin'),
-            ).create({'name': 'X', 'parent_id': self.profile.root_company_id.id})
+            ).create({'name': 'X', 'parent_id': self.tenant_profile.root_company_id.id})
 
     def test_non_operator_rejected(self):
         with self.assertRaises(AccessError):
-            self.profile._liwan_apply_branches('op', 'r', [{'branch_id': 'b1', 'name': 'B'}])
+            self.tenant_profile._liwan_apply_branches('op', 'r', [{'branch_id': 'b1', 'name': 'B'}])
         with self.assertRaises(AccessError):
-            self.profile.with_context(**{OPERATOR_CONTEXT: True}).with_user(
+            self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).with_user(
                 self.env.ref('base.user_admin'),
             )._liwan_apply_branches('op', 'r', [{'branch_id': 'b1', 'name': 'B'}])
 
@@ -170,7 +170,7 @@ class TestBranchService(TransactionCase):
         with self.assertRaisesRegex(ValidationError, 'branch_not_found'):
             self._op()._liwan_restore_branch('op', 'missing')
         with self.assertRaises(AccessError):
-            self.profile._liwan_restore_branch('op', 'b1')
+            self.tenant_profile._liwan_restore_branch('op', 'b1')
 
     def test_bind_outside_root_rejected(self):
         self._apply(['b1'])
@@ -191,11 +191,11 @@ class TestBranchService(TransactionCase):
             ('commercial_applied_at', '2026-01-01 00:00:00'),
         ):
             with self.assertRaises(AccessError):
-                self.profile.write({field: value})
-        revision = self.profile.policy_revision
+                self.tenant_profile.write({field: value})
+        revision = self.tenant_profile.policy_revision
         self._op().write({'commercial_revision_id': 'r1'})
-        self.assertEqual(self.profile.commercial_revision_id, 'r1')
-        self.assertEqual(self.profile.policy_revision, revision)
+        self.assertEqual(self.tenant_profile.commercial_revision_id, 'r1')
+        self.assertEqual(self.tenant_profile.policy_revision, revision)
 
     def test_zero_limit_blocks_first_extra_branch_and_null_allows(self):
         self._set_limit(0)
@@ -207,10 +207,10 @@ class TestBranchService(TransactionCase):
         self.assertEqual(self.env['liwan.tenant.branch'].search_count([]), 1)
 
     def test_legacy_absence_keeps_unlimited_branch_semantics(self):
-        self._op().write({'features': {k: v for k, v in self.profile.features.items()
+        self._op().write({'features': {k: v for k, v in self.tenant_profile.features.items()
                                      if k != 'branches.extra_limit'}})
         self._apply(['legacy'])
-        self.assertNotIn('branches.extra_limit', self.profile.features)
+        self.assertNotIn('branches.extra_limit', self.tenant_profile.features)
         self.assertEqual(self.env['liwan.tenant.branch'].search_count([]), 1)
 
     def test_one_limit_permits_one_and_refuses_next(self):
@@ -246,12 +246,12 @@ class TestBranchService(TransactionCase):
         self.assertEqual(allowed.search([]).ids, a.ids)
         self.assertEqual(allowed.with_context(allowed_company_ids=[b.company_id.id]).search([]).ids, b.ids)
         hq_user = new_test_user(self.env, login='branch_hq_employee', groups='base.group_user',
-                                company_id=self.profile.root_company_id.id,
-                                company_ids=[(6, 0, self.profile.root_company_id.ids)])
+                                company_id=self.tenant_profile.root_company_id.id,
+                                company_ids=[(6, 0, self.tenant_profile.root_company_id.ids)])
         self.assertFalse(self.env['liwan.tenant.branch'].with_user(hq_user).with_context(
-            allowed_company_ids=self.profile.root_company_id.ids,
+            allowed_company_ids=self.tenant_profile.root_company_id.ids,
         ).search([]))
-        hq_operator = self._op().with_context(allowed_company_ids=self.profile.root_company_id.ids)
+        hq_operator = self._op().with_context(allowed_company_ids=self.tenant_profile.root_company_id.ids)
         hq_operator._liwan_archive_branch('archive-b', 'b')
         self.assertEqual(b.state, 'archived')
 
@@ -267,7 +267,7 @@ class TestBranchService(TransactionCase):
         service = self.env['liwan.entitlement.service']
         company = service._liwan_create_branch(' Jeddah ')
         self.assertEqual(company.name, 'Jeddah')
-        self.assertEqual(company.parent_id, self.profile.root_company_id)
+        self.assertEqual(company.parent_id, self.tenant_profile.root_company_id)
         with self.assertRaises(LiwanAccessRule):
             service._liwan_create_branch('Dammam')
         with self.assertRaisesRegex(ValidationError, 'branch_name_invalid'):

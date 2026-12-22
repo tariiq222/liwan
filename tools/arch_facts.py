@@ -24,14 +24,19 @@ from pathlib import Path
 from arch_policy import (
     BASELINE_FILE,
     DOCUMENTED_SUDO_FILE,
+    ADDONS_DIR,
     LAYERS_FILE,
     ROOT,
     collect,
     documented_counts,
+    registered_vendor,
 )
 
+# The vendor layer's folder, from the `vendor` block of tools/arch_layers.json (a path ends in `/`).
+VENDOR_ROOT = registered_vendor()['root'].strip('/')
+
 # A repository path inside a baseline key: R10 keys append `:<route>`, R3 bridge keys prefix a kind word.
-REPO_PATH = re.compile(r'(?:apps|deploy|docs|e2e|odoo-addons|packages|tools)/[^\s:,()]+')
+REPO_PATH = re.compile(r'(?:apps|deploy|docs|e2e|odoo-addons|packages|tools|' + re.escape(VENDOR_ROOT) + r')/[^\s:,()]+')
 
 
 def load_json(path: Path) -> dict:
@@ -40,9 +45,11 @@ def load_json(path: Path) -> dict:
 
 
 def addon_of(rel: str) -> str | None:
-    """The addon of an `odoo-addons/<addon>/...` path; None for a file outside `odoo-addons`."""
+    """The addon of an `odoo-addons/<addon>/...` or `<vendor root>/odoo-addons/<addon>/...` path; None for any other file."""
     parts = rel.split('/')
-    return parts[1] if len(parts) > 2 and parts[0] == 'odoo-addons' else None
+    if len(parts) > 3 and parts[:2] == [VENDOR_ROOT, ADDONS_DIR]:
+        return parts[2]
+    return parts[1] if len(parts) > 2 and parts[0] == ADDONS_DIR else None
 
 
 def per_addon_sites(counts: dict[str, int]) -> list[dict]:

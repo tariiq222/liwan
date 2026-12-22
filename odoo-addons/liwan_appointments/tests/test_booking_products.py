@@ -58,7 +58,7 @@ class BookingProductsCase(LiwanPaidBookingCase, MembershipCase):
     def type_url(self, booking_type):
         return f'/api/v1/appointments/types/{booking_type.id}/payment'
 
-    def patch(self, booking_type, payload):
+    def patch_booking_type(self, booking_type, payload):
         return self.api('PATCH', self.type_url(booking_type), json=payload)
 
     def assertRefused(self, response, status, code):
@@ -76,8 +76,8 @@ class TestBookingProductCapabilities(BookingProductsCase):
                 self.set_mode(mode)
                 self.sign_in('bp_plain')
                 for payload in ({'price': 80}, {'product_id': existing.id}):
-                    self.assertRefused(self.patch(self.fresh_type, payload), 403, 'forbidden')
-                self.assertRefused(self.patch(self.paid_type, {'price': 80}), 403, 'forbidden')
+                    self.assertRefused(self.patch_booking_type(self.fresh_type, payload), 403, 'forbidden')
+                self.assertRefused(self.patch_booking_type(self.paid_type, {'price': 80}), 403, 'forbidden')
                 self.assertFalse(self.fresh_type._liwan_product())
                 self.assertEqual(self.paid_type._liwan_product().list_price, 115.0)
 
@@ -110,8 +110,8 @@ class TestBookingProductCapabilities(BookingProductsCase):
                 self.set_mode(mode)
                 self.sign_in('bp_vendor_support')
                 for payload in ({'price': 80}, {'product_id': existing.id}):
-                    self.assertRefused(self.patch(self.fresh_type, payload), 403, 'forbidden')
-                self.assertRefused(self.patch(self.paid_type, {'price': 80}), 403, 'forbidden')
+                    self.assertRefused(self.patch_booking_type(self.fresh_type, payload), 403, 'forbidden')
+                self.assertRefused(self.patch_booking_type(self.paid_type, {'price': 80}), 403, 'forbidden')
         # Support cannot even read a booking type, so the access layer refuses before the payment rule runs.
         with self.assertRaises(AccessError):
             self.fresh_type.with_user(support)._liwan_set_payment(price=80)
@@ -121,7 +121,7 @@ class TestBookingProductCapabilities(BookingProductsCase):
     def test_a_product_created_through_the_payment_route_stays_purchasable_as_stock_defaults_it(self):
         """The product is a service product sold online; the route sets no purchase flag, so stock's default holds."""
         self.authenticate('appointments_manager', 'appointments_manager_pass_123')
-        self.assertEqual(self.patch(self.fresh_type, {'price': 80}).status_code, 200)
+        self.assertEqual(self.patch_booking_type(self.fresh_type, {'price': 80}).status_code, 200)
         product = self.fresh_type._liwan_product()
         self.assertTrue(product.product_tmpl_id.purchase_ok)
         self.assertTrue(product.product_tmpl_id.sale_ok)
@@ -132,7 +132,7 @@ class TestBookingProductCapabilities(BookingProductsCase):
             with self.subTest(mode=mode), self.undone():
                 self.set_mode(mode)
                 self.authenticate('appointments_manager', 'appointments_manager_pass_123')
-                created = self.patch(self.fresh_type, {'price': 80})
+                created = self.patch_booking_type(self.fresh_type, {'price': 80})
                 self.assertEqual(created.status_code, 200, created.text)
                 product = self.fresh_type._liwan_product()
                 self.assertEqual(
@@ -143,10 +143,10 @@ class TestBookingProductCapabilities(BookingProductsCase):
                     (product.product_tmpl_id.liwan_product, product.resource_booking_type_id, created.json()['product_id']),
                     (True, self.fresh_type, product.product_tmpl_id.id),
                 )
-                priced = self.patch(self.fresh_type, {'price': 95})
+                priced = self.patch_booking_type(self.fresh_type, {'price': 95})
                 self.assertEqual((priced.status_code, priced.json()['price']), (200, 95.0))
                 other = self.env['resource.booking.type'].create({'name': 'Other', 'duration': 0.5})
-                linked = self.patch(other, {'product_id': existing.id, 'price': 55})
+                linked = self.patch_booking_type(other, {'product_id': existing.id, 'price': 55})
                 self.assertEqual((linked.status_code, linked.json()['product_id']), (200, existing.id), linked.text)
                 self.assertEqual((existing.resource_booking_type_id, existing.list_price), (other, 55.0))
 
@@ -156,11 +156,11 @@ class TestBookingProductCapabilities(BookingProductsCase):
             with self.subTest(mode=mode), self.undone():
                 self.set_mode(mode)
                 self.sign_in('bp_linker')
-                self.assertRefused(self.patch(self.fresh_type, {'price': 60}), 403, 'forbidden')
+                self.assertRefused(self.patch_booking_type(self.fresh_type, {'price': 60}), 403, 'forbidden')
                 self.assertFalse(self.fresh_type._liwan_product())
-                linked = self.patch(self.fresh_type, {'product_id': existing.id})
+                linked = self.patch_booking_type(self.fresh_type, {'product_id': existing.id})
                 self.assertEqual((linked.status_code, linked.json()['price']), (200, 40.0), linked.text)
-                self.assertRefused(self.patch(self.fresh_type, {'price': 60}), 403, 'forbidden')
+                self.assertRefused(self.patch_booking_type(self.fresh_type, {'price': 60}), 403, 'forbidden')
                 self.assertEqual(existing.list_price, 40.0)
 
 
@@ -181,17 +181,17 @@ class TestBookingProductPrice(BookingProductsCase):
                     self.set_mode(mode)
                     self.authenticate('appointments_manager', 'appointments_manager_pass_123')
                     free = self.unpriced_product()
-                    refused = self.patch(self.fresh_type, {'product_id': free.id, 'online_payment': payment})
+                    refused = self.patch_booking_type(self.fresh_type, {'product_id': free.id, 'online_payment': payment})
                     self.assertRefused(refused, 422, 'invalid')
                     self.assertEqual(refused.json()['field'], 'price')
                     self.assertEqual(self.fresh_type.liwan_online_payment, 'none')
                     # Linking alone is allowed (a free type), and so is a priced one afterwards.
-                    self.assertEqual(self.patch(self.fresh_type, {'product_id': free.id}).status_code, 200)
-                    refused = self.patch(self.fresh_type, {'online_payment': payment})
+                    self.assertEqual(self.patch_booking_type(self.fresh_type, {'product_id': free.id}).status_code, 200)
+                    refused = self.patch_booking_type(self.fresh_type, {'online_payment': payment})
                     self.assertRefused(refused, 422, 'invalid')
                     self.assertEqual(refused.json()['field'], 'price')
                     self.assertEqual(self.fresh_type.liwan_online_payment, 'none')
-                    accepted = self.patch(self.fresh_type, {'online_payment': payment, 'price': 60})
+                    accepted = self.patch_booking_type(self.fresh_type, {'online_payment': payment, 'price': 60})
                     self.assertEqual(accepted.status_code, 200, accepted.text)
                     self.assertEqual((self.fresh_type.liwan_online_payment, free.list_price), (payment, 60.0))
 
@@ -225,10 +225,10 @@ class TestBookingProductPrice(BookingProductsCase):
                 self.set_mode(mode)
                 self.authenticate('appointments_manager', 'appointments_manager_pass_123')
                 priced = self.service_product('Priced')
-                accepted = self.patch(self.fresh_type, {'product_id': priced.id, 'online_payment': 'full'})
+                accepted = self.patch_booking_type(self.fresh_type, {'product_id': priced.id, 'online_payment': 'full'})
                 self.assertEqual((accepted.status_code, accepted.json()['price']), (200, 40.0), accepted.text)
-                self.assertEqual(self.patch(self.paid_type, {'online_payment': 'none'}).status_code, 200)
-                self.assertEqual(self.patch(self.paid_type, {'online_payment': 'deposit', 'deposit_percent': 25}).status_code, 200)
+                self.assertEqual(self.patch_booking_type(self.paid_type, {'online_payment': 'none'}).status_code, 200)
+                self.assertEqual(self.patch_booking_type(self.paid_type, {'online_payment': 'deposit', 'deposit_percent': 25}).status_code, 200)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -251,22 +251,22 @@ class TestBookingProductPicking(BookingProductsCase):
                     (goods, 422, 'invalid'), (archived, 404, 'not_found'), (taken, 409, 'conflict'),
                     (stock, 404, 'not_found'),
                 ):
-                    refused = self.patch(self.fresh_type, {'product_id': product.id})
+                    refused = self.patch_booking_type(self.fresh_type, {'product_id': product.id})
                     self.assertRefused(refused, status, code)
                     if status != 404:
                         self.assertEqual(refused.json()['field'], 'product_id')
-                self.assertRefused(self.patch(self.fresh_type, {'product_id': 999999999}), 404, 'not_found')
+                self.assertRefused(self.patch_booking_type(self.fresh_type, {'product_id': 999999999}), 404, 'not_found')
                 self.assertFalse(self.fresh_type._liwan_product())
                 free = self.service_product('Free')
-                self.assertEqual(self.patch(self.fresh_type, {'product_id': free.id}).status_code, 200)
+                self.assertEqual(self.patch_booking_type(self.fresh_type, {'product_id': free.id}).status_code, 200)
                 self.assertEqual(self.fresh_type._liwan_product().product_tmpl_id, free)
 
     def test_a_type_sold_by_one_product_does_not_move_to_another(self):
         other = self.service_product('Other')
         self.authenticate('appointments_manager', 'appointments_manager_pass_123')
-        self.assertRefused(self.patch(self.paid_type, {'product_id': other.id}), 409, 'conflict')
+        self.assertRefused(self.patch_booking_type(self.paid_type, {'product_id': other.id}), 409, 'conflict')
         own = self.paid_type._liwan_product().product_tmpl_id
-        self.assertEqual(self.patch(self.paid_type, {'product_id': own.id}).status_code, 200)
+        self.assertEqual(self.patch_booking_type(self.paid_type, {'product_id': own.id}).status_code, 200)
         self.assertFalse(other.resource_booking_type_id)
 
 
@@ -281,14 +281,14 @@ class TestBookingProductCompany(BookingProductsCase):
                 self.set_mode(mode)
                 self.sign_in('bp_branch')
                 for payload in ({'price': 50}, {'product_id': shared.id}):
-                    refused = self.patch(self.branch_type, payload)
+                    refused = self.patch_booking_type(self.branch_type, payload)
                     self.assertRefused(refused, 403, 'forbidden')
                     self.assertEqual(refused.json()['details']['reason'], 'managed_in_root_company')
                 self.assertFalse(self.branch_type._liwan_product())
                 # The branch manager still changes how the type is paid once it has a product.
                 self.authenticate('appointments_manager', 'appointments_manager_pass_123')
-                self.assertEqual(self.patch(self.fresh_type, {'price': 50}).status_code, 200)
-                self.assertEqual(self.patch(self.fresh_type, {'online_payment': 'deposit'}).status_code, 200)
+                self.assertEqual(self.patch_booking_type(self.fresh_type, {'price': 50}).status_code, 200)
+                self.assertEqual(self.patch_booking_type(self.fresh_type, {'online_payment': 'deposit'}).status_code, 200)
 
     def test_a_branch_manager_prices_its_own_product_under_branch_sharing(self):
         self.settings = self.env['liwan.products.settings']._liwan_current()
@@ -297,10 +297,10 @@ class TestBookingProductCompany(BookingProductsCase):
                 self.set_mode(mode)
                 self.settings.sharing = 'branch'
                 self.sign_in('bp_branch')
-                created = self.patch(self.branch_type, {'price': 50})
+                created = self.patch_booking_type(self.branch_type, {'price': 50})
                 self.assertEqual(created.status_code, 200, created.text)
                 self.assertEqual(self.branch_type._liwan_product().company_id, self.branch_a)
-                self.assertEqual(self.patch(self.branch_type, {'price': 70}).json()['price'], 70.0)
+                self.assertEqual(self.patch_booking_type(self.branch_type, {'price': 70}).json()['price'], 70.0)
 
 
 @tagged('post_install', '-at_install', 'liwan')

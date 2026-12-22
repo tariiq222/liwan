@@ -33,11 +33,17 @@ one product. A service product (template or variant) is never deleted except by 
 The single-writer guard: for everyone but the superuser, a create that makes a service product (checked on the records
 made, so a `default_liwan_product` or `default_product_tmpl_id` context key cannot slip past it), and a write that touches a
 definition field of a service product (`name`, `type`, `list_price`, `description_sale`, `image_1920`, `active`,
-`company_id`, `liwan_product` and every contributed field), is refused with
+`company_id`, `liwan_product`, `default_code` (the product code) and every contributed field), is refused with
 `AccessError('use_liwan_products_service:<model>_<operation>:<fields>')` unless the service marked it. The same holds on
 `product.product`: a variant of a service product is created only while the service creates or writes its template,
 and a variant write of `active`, `product_tmpl_id`, `lst_price`, `image_variant_1920` or a definition field is
 refused outside the service.
+
+The product code is stock's `default_code` (wire `code`, at most 64 characters, empty stores nothing). It is unique among
+service products, archived included, when they have the same company or either is shared. A partial unique index on
+`product_template` guarantees the same-company case under concurrency; the constraint `_check_liwan_default_code` on
+`product.template` covers the shared-vs-company case and also runs when a product is adopted (`liwan_product` or
+`company_id` written). A duplicate answers 422 `invalid` on field `code`.
 
 Not single-writer (other code may write them on a service product, after `_liwan_require_write` where a consumer
 owns the decision): `supplier_taxes_id`, `uom_id`, `sale_ok`, `standard_price`, payments' refund fields and the OCA
@@ -99,7 +105,7 @@ needs `products.manage` (it is not a price key), checked before the value is rea
 `image`. The service stores the file in `image_1920`, so a catalog item listing the product watches it (a change
 resyncs the item and renews its public image address). The smallest size (500 x 500) is the catalog's own rule when it
 lists a product, not the product's. The image is part of the definition: no code but the service writes it (the
-single-writer guard). Parsing lives in `models/product_image.py`, whose `inspect_image(raw)` (`(format word, width, height)` of a header, or
+single-writer guard). Parsing lives in `liwan_api/serializers/image.py` (shared with the customer logo), whose `inspect_image(raw)` (`(format word, width, height)` of a header, or
 None) is the one shared inspector: the Meta catalog bridge builds its own minimum-size rule on it and keeps no copy.
 
 D23: a product with no company (shared) is created, edited, priced, archived and restored only in a root-company

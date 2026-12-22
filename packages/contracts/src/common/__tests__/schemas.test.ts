@@ -93,7 +93,7 @@ describe('MeSchema', () => {
       modules: ['liwan_pmo', 'liwan_meetings', 'liwan_hr'],
       entitlements: { 'pmo.enabled': true, 'users.limit': null, 'projects.max_projects': 12 },
       platform: {
-        schema_version: 1, policy_revision: 3, state: 'expired', valid_until: '2026-01-01',
+        schema_version: 1, policy_revision: 3, is_demo: false, demo_expires_at: null, state: 'expired', valid_until: '2026-01-01',
         read_only: true, readable_features: ['pmo.enabled'], writable_features: [],
       },
       terminology: { ar: { project: 'مبادرة' }, en: { project: 'Initiative' } },

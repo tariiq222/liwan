@@ -266,6 +266,7 @@
     "signInToContinue": "Sign in to continue",
     "invalidCredentials": "Invalid credentials",
     "tenantSuspended": "Your company’s subscription is suspended, so sign-in is unavailable. Contact your company administrator.",
+    "demoExpired": "This demo has ended. You can request a new one from the Liwan website.",
     "loginFailed": "Sign-in failed",
     "rateLimited": "Too many attempts in a short time. Wait a moment and try again.",
     "serviceUnavailable": "The service is temporarily unavailable. Try again shortly.",
