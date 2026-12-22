@@ -1,19 +1,20 @@
 import type { PlatformBackupStatus, PlatformBackupWorkspace } from '@liwan/commercial-contracts/platform/read'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
+import { workspaceTo } from '../operations/operationView'
 
 export type BackupRow = Pick<PlatformBackupWorkspace, 'scheduled' | 'drill' | 'watch'> & {
   id: string
   label: string
-  /** The workspace page; the control plane's own row has none. */
+  /** The workspace page, for a viewer who may open it; the control plane's own row has none. */
   to?: { path: string }
   /** Absent for the control plane's own row, which has no manual backups. */
   manual?: PlatformBackupWorkspace['manual']
 }
 
 /** The control plane's own evidence first, under `controlLabel`, then one row per workspace of the page. */
-export function backupRows(status: PlatformBackupStatus, controlLabel: string): BackupRow[] {
+export function backupRows(status: PlatformBackupStatus, controlLabel: string, canOpen: boolean): BackupRow[] {
   const workspaces: BackupRow[] = status.items.map(item => ({
-    id: item.workspace_id, label: item.workspace_name, to: { path: `/platform-center/workspaces/${item.workspace_id}` },
+    id: item.workspace_id, label: item.workspace_name, to: canOpen ? workspaceTo(item.workspace_id) : undefined,
     scheduled: item.scheduled, drill: item.drill, watch: item.watch, manual: item.manual,
   }))
   return status.control ? [{ id: 'control-plane', label: controlLabel, ...status.control }, ...workspaces] : workspaces

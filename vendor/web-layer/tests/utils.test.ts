@@ -23,6 +23,7 @@ describe('platformCenterErrorCode', () => {
 
   it('words a known code from the shell locale and the rest as generic', () => {
     expect(platformCenterErrorKey({ data: { data: { code: 'service_unavailable' } } })).toBe('platformCenter.errors.service_unavailable')
+    for (const code of ['tenant_read_only', 'user_read_only']) expect(platformCenterErrorKey({ data: { data: { code } } })).toBe(`platformCenter.errors.${code}`)
     expect(platformCenterErrorKey({ data: { data: { code: 'forbidden_field' } } })).toBe('platformCenter.errors.generic')
   })
 })

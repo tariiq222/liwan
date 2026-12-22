@@ -1,6 +1,7 @@
 {
   "platformCenterWorkspaces": {
     "record": "Workspace",
+    "auditLink": "Platform log for this customer",
     "search": "Search by workspace name",
     "allModes": "All modes",
     "empty": "No workspaces",

@@ -6,6 +6,7 @@ import WorkspaceBackups from '../../../components/platform-center/workspaces/Wor
 import WorkspaceOperations from '../../../components/platform-center/workspaces/WorkspaceOperations.vue'
 import WorkspacePolicy from '../../../components/platform-center/workspaces/WorkspacePolicy.vue'
 import WorkspaceWithdraw from '../../../components/platform-center/workspaces/WorkspaceWithdraw.vue'
+import { customerAuditTo } from '../../../components/platform-center/audit/auditView'
 import { operationTo } from '../../../components/platform-center/operations/operationView'
 import { WORKSPACES_PATH, WORKSPACE_STATUS_TONES } from '../../../components/platform-center/workspaces/workspaces'
 import { usePlatformCenterApi } from '../../../composables/usePlatformCenterApi'
@@ -19,6 +20,7 @@ const { data, error, status, refresh } = usePlatformCenterApi(() => `/workspaces
 const loading = computed(() => status.value === 'idle' || status.value === 'pending')
 const title = computed(() => data.value?.name ?? (loading.value ? '' : t('platformCenterWorkspaces.record')))
 const canReadBackups = computed(() => can('platform_center.backups.read'))
+const auditTo = computed(() => customerAuditTo(data.value?.customer_id ?? null, can('platform_center.audit.read')))
 const canWithdraw = computed(() => can('platform_center.workspaces.deletion.withdraw'))
 /** A provisioning stage or status in words; one the centre has no word for is shown as the control plane wrote it. */
 function provisioningText(group: 'stages' | 'status', value: string) {
@@ -30,6 +32,9 @@ function provisioningText(group: 'stages' | 'status', value: string) {
 <template>
   <SharedRecordPage :title="title" :back-to="backTo" :loading="loading" :error="error" :keep-content="Boolean(data)" aside-first @retry="refresh">
     <template v-if="data" #tags><SharedStatusBadge :tone="WORKSPACE_STATUS_TONES[data.status]" :label="t(`platformCenterWorkspaces.status.${data.status}`)" /></template>
+    <template v-if="auditTo" #actions>
+      <UButton :to="auditTo" color="neutral" variant="outline" icon="i-lucide-scroll-text" :label="t('platformCenterWorkspaces.auditLink')" />
+    </template>
     <template v-if="data" #aside>
       <SharedPropertiesPanel :title="t('platformCenterWorkspaces.properties.title')">
         <SharedPropertyRow :label="t('platformCenterWorkspaces.properties.id')"><bdi dir="ltr" class="break-all">{{ data.id }}</bdi></SharedPropertyRow>

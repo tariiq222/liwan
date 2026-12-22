@@ -1,6 +1,7 @@
 {
   "platformCenterWorkspaces": {
     "record": "مساحة العمل",
+    "auditLink": "سجل المنصة لهذا العميل",
     "search": "ابحث باسم مساحة العمل",
     "allModes": "كل الأنماط",
     "empty": "لا توجد مساحات عمل",

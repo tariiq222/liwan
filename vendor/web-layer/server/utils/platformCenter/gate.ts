@@ -1,4 +1,4 @@
-import { getHeader, getQuery, getRequestURL, setResponseHeader, type H3Event } from 'h3'
+import { getHeader, getQuery, getRequestURL, isError, setResponseHeader, setResponseStatus, type H3Event } from 'h3'
 import { assertSameSiteJson } from '~~/server/utils/same-site'
 import { boundedTenantBody, withTenantBody } from '~~/server/utils/tenantTransport'
 import { callControlPlane } from './client'
@@ -49,14 +49,14 @@ async function inputFromBody(event: H3Event): Promise<Record<string, unknown>> {
 }
 
 /**
- * The platform centre's one entry. In this order, each step before any control-plane call:
+ * In this order, each step before any control-plane call:
  * the configuration (unset: 404), the route (unknown: 404), a write's same-site JSON check, the session cookie (401), the
- * client's own fields (an identity field: 400), the acting user and the capabilities read from the visitor's own Odoo session,
- * the route's capability (403), a write's rate limit, the route's input (422). Only then is the control plane called, signed by
- * this instance, carrying the id from `/api/v1/me`. The answer is parsed with the route's schema and sent uncached.
+ * client's own fields (an identity field: 400), a write's query string (422), the acting user and the capabilities read from
+ * the visitor's own Odoo session, a write by a read-only tenant or account (403), the route's capability (403), a write's rate
+ * limit, the route's input (422). Only then is the control plane called, signed by this instance, carrying the id from
+ * `/api/v1/me`. The answer is parsed with the route's schema.
  */
-export async function handlePlatformCenter(event: H3Event, runtime: PlatformCenterRuntimeConfig): Promise<unknown> {
-  setResponseHeader(event, 'cache-control', 'no-store')
+async function answer(event: H3Event, runtime: PlatformCenterRuntimeConfig): Promise<unknown> {
   const config = platformCenterConfig(runtime)
   if (!config) return notFound()
   const pathname = getRequestURL(event).pathname
@@ -66,13 +66,29 @@ export async function handlePlatformCenter(event: H3Event, runtime: PlatformCent
   const write = route.method !== 'GET'
   if (write) assertSameSiteJson(event)
   if (!getHeader(event, 'cookie')) return fail(401, 'unauthorized', 'A signed-in session is required')
-  const query = write ? null : getQuery(event)
-  if (query) assertNoForgedFields(query)
+  const query = getQuery(event)
+  assertNoForgedFields(query)
+  // A write's input is its body and nothing else.
+  if (write && getRequestURL(event).search) return invalid('query')
   const body = write ? await inputFromBody(event) : null
   const session = await readPlatformSession(event, config.odooUrl)
+  if (write && session.writeRefusal) return fail(403, session.writeRefusal, 'This account has read-only access')
   if (!session.capabilities.has(route.capability)) return forbidden()
   if (write && !allowPlatformWrite(session.userId)) return fail(429, 'rate_limited', 'Too many requests, try again shortly')
-  const parsed = route.input.safeParse(body ?? inputFromQuery(route, query ?? {}))
+  const parsed = route.input.safeParse(body ?? inputFromQuery(route, query))
   if (!parsed.success) return invalid(String(parsed.error.issues[0]?.path[0] ?? 'body'))
   return callControlPlane(config, { path: route.upstream(match), actorUserId: session.userId, input: parsed.data as Record<string, unknown>, response: route.response })
+}
+
+/** The platform centre's one entry: every answer, a refusal included, is sent uncached. */
+export async function handlePlatformCenter(event: H3Event, runtime: PlatformCenterRuntimeConfig): Promise<unknown> {
+  setResponseHeader(event, 'cache-control', 'no-store')
+  try {
+    return await answer(event, runtime)
+  } catch (error) {
+    // Nitro's error handler rewrites a thrown 404 to `Cache-Control: no-cache`, so a 404 is answered here.
+    if (!isError(error) || error.statusCode !== 404) throw error
+    setResponseStatus(event, 404)
+    return { statusCode: 404, data: error.data }
+  }
 }

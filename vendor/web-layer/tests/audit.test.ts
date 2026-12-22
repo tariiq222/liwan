@@ -3,9 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { AUDIT_ACTIONS, AUDIT_OPERATION_STATUSES, AUDIT_OPERATION_TYPES, auditSubjectKindSchema } from '@liwan/commercial-contracts'
 import { platformAuditResultSchema } from '@liwan/commercial-contracts/platform'
-import {
-  AUDIT_CATEGORIES, auditActionLabel, auditActorLabel, auditFilterCount, auditFilters, auditSubject, CALL_RESULT_TONE, callUserId,
-} from '../app/components/platform-center/audit/auditView'
+import { AUDIT_CATEGORIES, CALL_RESULT_TONE, auditActionLabel, auditActorLabel, auditFilterCount, auditFilters, auditSubject, callUserId, customerAuditTo } from '../app/components/platform-center/audit/auditView'
 
 const read = (code: string, name: string) => JSON.parse(readFileSync(join(__dirname, '..', 'i18n', 'locales', code, `${name}.json`), 'utf8')) as Record<string, unknown>
 function translator(code: string) {
@@ -72,5 +70,14 @@ describe('audit subjects', () => {
 
   it('has no page for a customer and no name for a withheld subject', () => {
     expect(auditSubject({ subject: null, subject_ref: ref('customer') }, true)).toEqual({ name: null, to: null })
+  })
+})
+
+describe('the workspace record\'s link to the log', () => {
+  it('filters the log to the owning customer, only for a reader of the log and only when there is a customer', () => {
+    const customer = '88888888-2222-4333-8444-555555555555'
+    expect(customerAuditTo(customer, true)).toEqual({ path: '/platform-center/audit', query: { customer_id: customer } })
+    expect(customerAuditTo(customer, false)).toBeNull()
+    expect(customerAuditTo(null, true)).toBeNull()
   })
 })

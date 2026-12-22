@@ -26,5 +26,5 @@ export function platformCenterErrorCode(error: unknown): string {
 /** The locale key that words a failed call, from the shell file's `platformCenter.errors`; unknown codes fall back to the generic message. */
 export function platformCenterErrorKey(error: unknown): string {
   const code = platformCenterErrorCode(error)
-  return ['unauthorized', 'forbidden', 'not_found', 'invalid', 'rate_limited', 'service_unavailable'].includes(code) ? `platformCenter.errors.${code}` : 'platformCenter.errors.generic'
+  return ['unauthorized', 'forbidden', 'tenant_read_only', 'user_read_only', 'not_found', 'invalid', 'rate_limited', 'service_unavailable'].includes(code) ? `platformCenter.errors.${code}` : 'platformCenter.errors.generic'
 }

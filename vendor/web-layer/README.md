@@ -16,11 +16,14 @@ unusable (key under 32 bytes, a non-loopback `http` URL) means every route below
 
 The browser calls `/api/platform-center/<path>` only. The server, in this order and each step before any control-plane call:
 config (404), route (404), a write's same-site JSON check (415/403), session cookie (401), client identity fields (400),
-`/api/v1/me` for the acting id and `/api/v1/platform-center/capabilities` for the capability names (both through the
-visitor's own session), the route's capability (403), a write's rate limit (10 a minute per user, 429), the route's input
-(422). Then it signs `{actor_user_id, input}` with the service key and POSTs it to the control plane. No cookie or browser header
+a write's query string (422: a write takes its body and nothing else), `/api/v1/me` for the acting id and the two read-only
+flags and `/api/v1/platform-center/capabilities` for the capability names (both through the visitor's own session), a write
+by a read-only tenant or account (403 `tenant_read_only` for `platform.read_only` of `/api/v1/me`, 403 `user_read_only`
+for its `read_only`; only an explicit `false` lets the write on, and reads are not affected), the route's capability (403),
+a write's rate limit (10 a minute per user, 429), the route's input (422). Then it signs `{actor_user_id, input}` with the service key and POSTs it to the control plane. No cookie or browser header
 goes along. The answer is parsed with the route's schema again; a control-plane 401, 5xx, timeout or mismatch is 503. Every
-response is `Cache-Control: no-store`. Errors are `{statusCode, data: {code, message}}`.
+response is `Cache-Control: no-store`; a 404 is answered by the gate itself, because Nitro's error handler would rewrite a
+thrown one to `no-cache`. Errors are `{statusCode, data: {code, message}}`.
 
 A query or body key `actor_user_id` (any case, any depth) is refused with 400. The call log filter is therefore `user_id`.
 

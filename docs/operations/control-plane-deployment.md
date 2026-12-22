@@ -96,7 +96,7 @@ Health checks:
 - API: `docker compose ... ps` shows `control-api` healthy (the probe calls `GET /healthz`, which includes `SELECT 1`). From the web tier network, `GET https://control-api:4187/healthz` returns 200.
 - Migrate: exits 0; running it again is a no-op.
 - Shared worker: `systemctl status liwan-shared-worker`; `journalctl -u liwan-shared-worker | grep commercial_scheduler_tick` shows ticks.
-- Service health: the Services section of the console overview shows every component as running, and `systemctl list-timers liwan-service-health-alert.timer` lists the host alert timer (see Service health below).
+- Service health: the platform center overview (`/platform-center`, capability `health.read`) shows every component as running, and `systemctl list-timers liwan-service-health-alert.timer` lists the host alert timer (see Service health below).
 - Console: `vendor-console` healthy; the admin host serves the sign-in page; sign in with the enrollment link.
 - Webhook: from outside, `POST` to another path of the control host answers 404; `GET` of the event path answers 404; a Moyasar test event reaches the log as an accepted or a named rejection (`signature_invalid`, `merchant_mismatch`, `mode_mismatch`).
 - Mail and alerts: no dry-run command exists. Use test recipients on a test customer, and one Telegram test event. Turnstile is exercised by one test contact request on an authorized deployment.
@@ -104,7 +104,7 @@ Health checks:
 
 ## Service health
 
-The vendor console overview has a Services section, and a service that stops raises an attention item and a host alert. The design is `docs/superpowers/specs/2026-11-22-service-health-console-design.md`. It is read only: nothing in it starts, stops or restarts anything.
+The platform center overview (`/platform-center`, capability `health.read`) has a Services section, and a service that stops raises an attention item and a host alert. The design is `docs/superpowers/specs/2026-11-22-service-health-console-design.md`. It is read only: nothing in it starts, stops or restarts anything.
 
 What reports, into the table `service_heartbeats` (one row per component, updated in place, no history):
 

@@ -5,6 +5,9 @@ import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { OPERATIONS_PATH, workspaceTo } from '../operations/operationView'
 
 export const AUDIT_PATH = '/platform-center/audit'
+/** The platform log filtered to a customer, for a viewer who may read it; null without a customer. */
+export const customerAuditTo = (customerId: string | null, canRead: boolean) => canRead && customerId ? { path: AUDIT_PATH, query: { customer_id: customerId } } : null
+
 /** The action families offered by the filter; `action` also accepts any exact action from a link. */
 export const AUDIT_CATEGORIES = ['auth', 'account', 'tenant', 'operation', 'catalog', 'catalog_release', 'plan', 'bundle', 'order', 'invoice', 'payment', 'customer_terms'] as const
 

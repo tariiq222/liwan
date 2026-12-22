@@ -46,6 +46,21 @@ describe('registerAppManifest', () => {
     expect(() => registerAppManifest({ ...layered, rail: [{ ...layered.rail[0]!, id: first!.rail[0]!.id }] })).toThrow(/already declared/)
   })
 
+  it('refuses a route prefix that is, contains or sits inside one an application or another layer claims', () => {
+    for (const prefix of ['/projects', '/projects/layered', '/account']) {
+      expect(() => registerAppManifest({ ...layered, routePrefixes: ['/layered', prefix] }), prefix).toThrow(/already declared/)
+    }
+    expect(activeManifests()).toHaveLength(appManifests.length)
+    registerAppManifest(layered)
+    expect(() => registerAppManifest({ ...layered, id: 'other', rail: [] })).toThrow(/already declared/)
+  })
+
+  it('finds no clash among the applications\' own route prefixes', () => {
+    const claimed = appManifests.flatMap(manifest => manifest.routePrefixes)
+    const clashes = claimed.filter((prefix, index) => claimed.some((other, at) => at !== index && (prefix === other || prefix.startsWith(`${other}/`))))
+    expect(clashes).toEqual([])
+  })
+
   it('keeps the rail order across discovered and registered manifests', () => {
     registerAppManifest(layered)
     const orders = activeManifests().map(manifest => Math.min(...manifest.rail.map(entry => entry.order)))

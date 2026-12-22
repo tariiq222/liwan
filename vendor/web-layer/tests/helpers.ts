@@ -1,5 +1,5 @@
 import http from 'node:http'
-import { createApp, defineEventHandler, toNodeListener } from 'h3'
+import { createApp, defineEventHandler, setResponseHeader, toNodeListener } from 'h3'
 import { verifyPlatformRequest, type VerifiedPlatformRequest } from '@liwan/commercial-contracts/platform/server'
 import { handlePlatformCenter } from '../server/utils/platformCenter/gate'
 import type { PlatformCenterRuntimeConfig } from '../server/utils/platformCenter/config'
@@ -9,6 +9,9 @@ export const ISSUER = 'liwan-platform-center'
 export const SESSION_COOKIE = 'session_id=abc123'
 export const WORKSPACE = '11111111-2222-4333-8444-555555555555'
 export const ALL_CAPABILITIES = ['workspaces.read', 'workspaces.suspend', 'workspaces.deletion.withdraw', 'operations.manage', 'releases.read', 'backups.read', 'health.read', 'ai_provider.manage', 'audit.read']
+
+/** `/api/v1/me` of an account that may write. */
+export const ME = { id: 42, name: 'Staff', read_only: false, platform: { read_only: false } }
 
 export type Answer = { status: number; body?: unknown }
 export type Seen = { url: string; method: string; headers: http.IncomingHttpHeaders; raw: string }
@@ -32,7 +35,7 @@ export async function startCentre() {
   const odooSeen: Seen[] = []
   const controlSeen: Seen[] = []
   const state = {
-    me: { status: 200, body: { id: 42, name: 'Staff' } } as Answer,
+    me: { status: 200, body: ME } as Answer,
     capabilities: { status: 200, body: { capabilities: ALL_CAPABILITIES } } as Answer,
     control: { status: 200, body: { items: [], total: 0, page: 1, page_size: 25 } } as Answer,
   }
@@ -48,7 +51,8 @@ export async function startCentre() {
   const runtime: PlatformCenterRuntimeConfig = {
     platformCenterControlUrl: urlOf(control), platformServiceIssuer: ISSUER, platformServiceKey: KEY, odooUrl: urlOf(odoo),
   }
-  const app = createApp()
+  // Nitro's error handler rewrites a thrown 404 to `no-cache`; the fake app does the same, so a thrown one fails the header checks.
+  const app = createApp({ onError: (error, event) => { if (error.statusCode === 404) setResponseHeader(event, 'cache-control', 'no-cache') } })
   app.use('/api/platform-center', defineEventHandler(event => handlePlatformCenter(event, runtime)))
   const web = await listen(toNodeListener(app))
   const base = urlOf(web)

@@ -5,11 +5,19 @@ import { tenantRequest } from '~~/server/utils/tenantRequest'
 import { tenantTransport } from '~~/server/utils/tenantTransport'
 import { fail, unavailable } from './failure'
 
-/** `/api/v1/me` carries far more; only the id is read, and it is the only identity the centre ever signs. */
-const meSchema = z.object({ id: platformActorIdSchema })
+/** `/api/v1/me` carries far more; only the id (the only identity the centre ever signs) and the two read-only flags are read. */
+const meSchema = z.object({ id: platformActorIdSchema, read_only: z.unknown().optional(), platform: z.unknown().optional() })
+const writableTenantSchema = z.object({ read_only: z.literal(false) })
 const capabilitiesSchema = z.object({ capabilities: z.array(z.string()) })
 
-export type PlatformSession = { userId: number; capabilities: ReadonlySet<PlatformCapability> }
+export type PlatformWriteRefusal = 'tenant_read_only' | 'user_read_only'
+export type PlatformSession = { userId: number; capabilities: ReadonlySet<PlatformCapability>; writeRefusal: PlatformWriteRefusal | null }
+
+/** Why this account may not write: only an explicit `false` in each flag allows it, so a missing or non-boolean one refuses. */
+function writeRefusal(me: z.infer<typeof meSchema>): PlatformWriteRefusal | null {
+  if (!writableTenantSchema.safeParse(me.platform).success) return 'tenant_read_only'
+  return me.read_only === false ? null : 'user_read_only'
+}
 
 type OdooAnswer = { status: number; body: unknown }
 
@@ -38,11 +46,12 @@ export async function readPlatformSession(event: H3Event, odooUrl: string): Prom
   if (me.status >= 500 || me.status === 0) return unavailable()
   const identity = me.status === 200 ? meSchema.safeParse(me.body) : null
   if (!identity?.success) return fail(401, 'unauthorized', 'A signed-in session is required')
+  const actor = { userId: identity.data.id, writeRefusal: writeRefusal(identity.data) }
   const granted = await odooGet(event, odooUrl, '/api/v1/platform-center/capabilities')
   if (granted.status === 401) return fail(401, 'unauthorized', 'A signed-in session is required')
-  if (granted.status === 403 || granted.status === 404) return { userId: identity.data.id, capabilities: new Set() }
+  if (granted.status === 403 || granted.status === 404) return { ...actor, capabilities: new Set() }
   const list = granted.status === 200 ? capabilitiesSchema.safeParse(granted.body) : null
   if (!list?.success) return unavailable()
   const known = list.data.capabilities.flatMap(name => { const parsed = platformCapabilitySchema.safeParse(name); return parsed.success ? [parsed.data] : [] })
-  return { userId: identity.data.id, capabilities: new Set(known) }
+  return { ...actor, capabilities: new Set(known) }
 }

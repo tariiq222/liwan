@@ -8,6 +8,7 @@ import { backupRows, type BackupRow } from '../../../components/platform-center/
 import { usePlatformCenterApi } from '../../../composables/usePlatformCenterApi'
 
 const { t } = useI18n()
+const { can } = useAccess()
 const route = useRoute()
 const router = useRouter()
 const hydrated = useHydrated()
@@ -20,7 +21,7 @@ useLastPageClamp({ page: () => page.value, total: () => data.value?.total, pageS
 const loading = computed(() => status.value === 'pending')
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / PLATFORM_READ_PAGE_SIZE)))
 const checkedAt = computed(() => data.value?.checked_at ?? '')
-const rows = computed<BackupRow[]>(() => data.value && !error.value ? backupRows(data.value, t('platformCenterBackups.control')) : [])
+const rows = computed<BackupRow[]>(() => data.value && !error.value ? backupRows(data.value, t('platformCenterBackups.control'), can('platform_center.workspaces.read')) : [])
 const sections = ['scheduled', 'watch', 'manual', 'drill'] as const
 const columns = computed<TableColumn<BackupRow>[]>(() => [
   { id: 'source', header: t('platformCenterBackups.source') },

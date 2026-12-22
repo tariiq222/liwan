@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PLATFORM_CENTER_ROUTES } from '../server/utils/platformCenter/routes'
 import { resetPlatformWriteLimitForTests } from '../server/utils/platformCenter/rateLimit'
-import { ALL_CAPABILITIES, ISSUER, KEY, SESSION_COOKIE, startCentre, WORKSPACE } from './helpers'
+import { ALL_CAPABILITIES, ISSUER, KEY, ME, SESSION_COOKIE, startCentre, WORKSPACE } from './helpers'
 
 let centre: Awaited<ReturnType<typeof startCentre>>
 const baseRuntime = { ...{} as object }
@@ -13,7 +13,7 @@ beforeEach(() => {
   centre.odooSeen.length = 0
   centre.controlSeen.length = 0
   Object.assign(centre.runtime, baseRuntime)
-  centre.state.me = { status: 200, body: { id: 42, name: 'Staff' } }
+  centre.state.me = { status: 200, body: ME }
   centre.state.capabilities = { status: 200, body: { capabilities: ALL_CAPABILITIES } }
   centre.state.control = { status: 200, body: { items: [], total: 0, page: 1, page_size: 25 } }
   resetPlatformWriteLimitForTests()
@@ -256,12 +256,47 @@ describe('the withdrawal', () => {
     expect(centre.controlSeen).toHaveLength(0)
   })
 
+  it('refuses any query string, an identity key with 400 as a read does, and calls nothing', async () => {
+    for (const query of ['?x=1', '?page=1', '?&']) {
+      const answer = await centre.post(`${path}${query}`, { reason: 'a good reason' })
+      expect(answer.status, query).toBe(422)
+      expect(JSON.parse(answer.text).data.code, query).toBe('invalid')
+    }
+    const forged = await centre.post(`${path}?actor_user_id=9`, { reason: 'a good reason' })
+    expect(forged.status).toBe(400)
+    expect(JSON.parse(forged.text).data.code).toBe('forbidden_field')
+    expect(centre.odooSeen).toHaveLength(0)
+    expect(centre.controlSeen).toHaveLength(0)
+  })
+
   it('limits one user to ten writes a minute', async () => {
     centre.state.control = { status: 200, body: { deletion: null } }
     for (let i = 0; i < 10; i++) expect((await centre.post(path, { reason: 'a good reason' })).status).toBe(200)
     const limited = await centre.post(path, { reason: 'a good reason' })
     expect(limited.status).toBe(429)
     expect(centre.controlSeen).toHaveLength(10)
+  })
+})
+
+describe('a write by a read-only tenant or account', () => {
+  const path = `/workspaces/${WORKSPACE}/deletion/withdraw`
+  const writable = { read_only: false }
+
+  it.each([
+    ['a read-only account', { read_only: true, platform: writable }, 'user_read_only'],
+    ['no account flag', { platform: writable }, 'user_read_only'],
+    ['a non-boolean account flag', { read_only: 'false', platform: writable }, 'user_read_only'],
+    ['a read-only tenant', { read_only: false, platform: { read_only: true } }, 'tenant_read_only'],
+    ['no platform block', { read_only: false }, 'tenant_read_only'],
+    ['no tenant flag', { read_only: false, platform: {} }, 'tenant_read_only'],
+    ['a non-boolean tenant flag', { read_only: false, platform: { read_only: 0 } }, 'tenant_read_only'],
+  ])('refuses the write for %s with 403 and calls no control plane, while reads go on', async (_, flags, code) => {
+    centre.state.me = { status: 200, body: { id: 42, ...flags } }
+    const answer = await centre.post(path, { reason: 'a good reason' })
+    expect(answer.status).toBe(403)
+    expect(JSON.parse(answer.text).data.code).toBe(code)
+    expect(centre.controlSeen).toHaveLength(0)
+    expect((await centre.get('/workspaces')).status).toBe(200)
   })
 })
 
@@ -298,6 +333,10 @@ describe('the control plane\'s answer', () => {
 
   it('sends every answer uncached, errors included', async () => {
     expect((await centre.get('/workspaces', {})).headers.get('cache-control')).toBe('no-store')
-    expect((await centre.get('/nope')).headers.get('cache-control')).toBe('no-store')
+    const unknown = await centre.get('/nope')
+    expect(unknown.headers.get('cache-control')).toBe('no-store')
+    expect(JSON.parse(unknown.text)).toEqual({ statusCode: 404, data: { code: 'not_found', message: 'Not found' } })
+    centre.state.control = { status: 404, body: { code: 'not_found' } }
+    expect((await centre.get(`/workspaces/${WORKSPACE}/state`)).headers.get('cache-control')).toBe('no-store')
   })
 })

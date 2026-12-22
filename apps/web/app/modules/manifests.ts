@@ -22,13 +22,15 @@ export function allManifests(): readonly AppManifest[] {
 
 /**
  * Seam for a Nuxt layer that adds an application to this build: the layer's plugin registers its manifest once, before the
- * first navigation. The manifest must be new (id, rail ids and route prefixes); registering the same id twice or one that
- * clashes with a discovered manifest throws, so a layer can never shadow an application.
+ * first navigation; registering the same id again does nothing. An id or rail id an application already declares, or a route
+ * prefix that is, contains or sits inside a claimed one, throws, so a layer can never shadow an application.
  */
 export function registerAppManifest(manifest: AppManifest): void {
   if (registered.some(item => item.id === manifest.id)) return
   const taken = new Set(appManifests.flatMap(item => [item.id, ...item.rail.map(entry => entry.id)]))
+  const claimed = allManifests().flatMap(item => item.routePrefixes)
   const clash = [manifest.id, ...manifest.rail.map(entry => entry.id)].find(id => taken.has(id))
+    ?? manifest.routePrefixes.find(prefix => claimed.some(other => owns(prefix, other) || owns(other, prefix)))
   if (clash) throw new Error(`registerAppManifest: ${clash} is already declared by an application`)
   registered = [...registered, manifest]
   for (const listener of registrationListeners) listener(manifest)

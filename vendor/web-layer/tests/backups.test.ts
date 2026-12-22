@@ -17,7 +17,7 @@ const status = platformBackupStatusSchema.parse({
 
 describe('the backup evidence rows', () => {
   it('puts the control plane first, without a link or manual backups, then links each workspace to its page', () => {
-    const [control, workspace] = backupRows(status, 'Control')
+    const [control, workspace] = backupRows(status, 'Control', true)
     expect(control).toMatchObject({ id: 'control-plane', label: 'Control', scheduled })
     expect(control!.to).toBeUndefined()
     expect(control!.manual).toBeUndefined()
@@ -25,7 +25,13 @@ describe('the backup evidence rows', () => {
   })
 
   it('has only the workspaces when the control plane reports nothing about itself', () => {
-    expect(backupRows({ ...status, control: null }, 'Control').map(row => row.id)).toEqual([ID])
+    expect(backupRows({ ...status, control: null }, 'Control', true).map(row => row.id)).toEqual([ID])
+  })
+
+  it('names a workspace without linking it for a viewer who may not open workspaces', () => {
+    const [, workspace] = backupRows(status, 'Control', false)
+    expect(workspace).toMatchObject({ id: ID, label: 'Workspace' })
+    expect(workspace!.to).toBeUndefined()
   })
 
   it('tones the scheduled backup by its worst fact', () => {
