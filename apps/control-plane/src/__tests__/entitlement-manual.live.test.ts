@@ -371,7 +371,17 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       expect(await written(workspace.tenantId)).toBe(before)
     })
 
-    it('refuses to replace billing while money is in flight: an open invoice, a credit pending, a transfer under review, a refund not paid out', async () => {
+    it('allows replacing billing after a partial refund was paid out: a credit-pending invoice with a refunded credit note', async () => {
+      const workspace = await billedWorkspace()
+      const paid = (await pool.query('SELECT id,customer_id,currency,exponent,total_minor FROM invoices WHERE subscription_id=$1 ORDER BY created_at LIMIT 1', [workspace.subscription])).rows[0]
+      await pool.query("UPDATE invoices SET status='credit_pending' WHERE id=$1", [paid.id])
+      await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause,refund_reference,refunded_by,refunded_at)
+        VALUES($1,$2,$3,'credit_note','Refund paid out',$4,$5,$6,'refunded','test','system','duplicate_payment',$7,'test',now())`, [randomUUID(), paid.id, paid.customer_id, paid.total_minor, paid.currency, paid.exponent, `re_${randomUUID()}`])
+      await grant(workspace.tenantId, { replaces: 'billing' })
+      expect((await source(workspace.tenantId)).source).toBe('manual')
+    })
+
+    it('refuses to replace billing while money is in flight: an open invoice, a transfer under review, a refund not paid out', async () => {
       const invoice = async (subscription: string) => (await pool.query("SELECT id,customer_id,currency,exponent,total_minor FROM invoices WHERE subscription_id=$1 ORDER BY created_at LIMIT 1", [subscription])).rows[0]
       const money = /the billing subscription has money in flight/
       const refused = async (workspace: { tenantId: string }) => {
@@ -381,12 +391,9 @@ suite('manual permanent entitlement grant (requires CONTROL_TEST_DATABASE_URL)',
       }
       await refused(await billedWorkspace({ settleInvoices: false }))
 
-      const credit = await billedWorkspace()
-      await pool.query("UPDATE invoices SET status='credit_pending' WHERE id=$1", [(await invoice(credit.subscription)).id])
-      await refused(credit)
-
       const refund = await billedWorkspace()
       const paid = await invoice(refund.subscription)
+      await pool.query("UPDATE invoices SET status='credit_pending' WHERE id=$1", [paid.id])
       await pool.query(`INSERT INTO invoice_adjustments(id,invoice_id,customer_id,kind,reason,amount_minor,currency,exponent,status,created_by,origin,cause)
         VALUES($1,$2,$3,'credit_note','Refund still to pay out',$4,$5,$6,'pending','test','system','duplicate_payment')`, [randomUUID(), paid.id, paid.customer_id, paid.total_minor, paid.currency, paid.exponent])
       await refused(refund)

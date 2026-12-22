@@ -14,8 +14,8 @@ const unsettled = (code: BillingUnsettledCode, message: string): never => { thro
  * (`handOver` to the billing source, a manual grant). Locks the tenant's subscription `FOR SHARE` and returns it, or `undefined`
  * when billing has none. Refuses (`BillingUnsettled`) a subscription that is not active, is suspended by hand, has a
  * cancellation or a change pending or a trial still running, holds a free-base lock, has an order that is unapplied, or
- * has money in flight: a bank transfer awaiting review, an invoice still open (issued or credit pending), a credit note
- * not refunded yet. With `moneyAllowed: false` (the zero-total switch) any order that took or needs payment refuses too;
+ * has money in flight: a bank transfer awaiting review, an invoice still open (issued), a credit note
+ * not refunded yet. A credit-pending invoice is terminal, so it settles with its refunded credit note. With `moneyAllowed: false` (the zero-total switch) any order that took or needs payment refuses too;
  * with `true` a settled, applied paid order is history, while an order awaiting payment or a refund is not.
  */
 export async function assertBillingSettled(client: Pick<PoolClient, 'query'>, tenantId: string, input: { moneyAllowed: boolean }): Promise<Record<string, any> | undefined> {
@@ -30,7 +30,7 @@ export async function assertBillingSettled(client: Pick<PoolClient, 'query'>, te
   const orders = await client.query(`SELECT 1 FROM orders WHERE subscription_id=$1 AND NOT cancelled AND (fulfillment_state<>'applied' OR ${unpaid}) FOR SHARE`, [subscription.id])
   if (orders.rowCount) return unsettled('order_open', 'the billing subscription has an order that is not settled')
   const money = await client.query(`SELECT 1 FROM payment_attempts a JOIN orders o ON o.id=a.order_id WHERE o.subscription_id=$1 AND a.review_state='pending'
-    UNION ALL SELECT 1 FROM invoices WHERE subscription_id=$1 AND status IN ('issued','credit_pending')
+    UNION ALL SELECT 1 FROM invoices WHERE subscription_id=$1 AND status='issued'
     UNION ALL SELECT 1 FROM invoice_adjustments a JOIN invoices i ON i.id=a.invoice_id WHERE i.subscription_id=$1 AND a.kind='credit_note' AND a.status='pending'`, [subscription.id])
   if (money.rowCount) return unsettled('payment_open', 'the billing subscription has money in flight (a transfer under review, an open invoice or a refund not paid out)')
   return subscription
