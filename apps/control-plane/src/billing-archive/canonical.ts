@@ -17,10 +17,11 @@ export function jsonString(value: string): string {
 }
 
 const SECRET_PATTERNS: [label: string, pattern: RegExp][] = [
-  ['live or test provider key', /(?:sk|pk)_(?:live|test)_/],
-  ['bearer credential', /Bearer /],
+  ['live or test provider key', /(?:sk|pk)_(?:live|test)_/i],
+  ['webhook signing secret', /whsec_/i],
+  ['bearer credential', /Bearer /i],
   ['JWT', /eyJ[A-Za-z0-9_-]{10,}/],
-  ['PEM block', /-----BEGIN [A-Z ]+-----/],
+  ['PEM block', /-----BEGIN [A-Z ]+-----/i],
 ]
 const KEY_ID = /^[a-z0-9_-]{1,32}$/
 // A sealed box is `len(1) key_id iv(12) tag(16) body` (admin-auth/crypto.ts); in a JSON payload it travels base64 encoded.
@@ -54,10 +55,10 @@ export function checkJson(text: string, tree: Tree, where: Where): void {
     if (value === null) return
     if (typeof value === 'string') { scanValue(value, where); return }
     if (typeof value !== 'object') return
-    if (node !== true && typeof node !== 'object') return
     for (const [key, child] of Object.entries(value)) {
-      const named = node === true ? undefined : node[key]
-      const wildcard = node === true ? true : node['*']
+      // Own keys only: `node[key]` would read the prototype for a key such as constructor or toString and let it past every check.
+      const named = node !== true && Object.hasOwn(node, key) ? node[key] : undefined
+      const wildcard = node === true ? true : Object.hasOwn(node, '*') ? node['*'] : undefined
       const next = named ?? wildcard
       if (next === undefined) throw new ArchiveAbort(`unknown key ${[...path, key].join('.')} in ${at(where)}`)
       if (named === undefined && DENIED_KEYS.has(key)) throw new ArchiveAbort(`denied key ${[...path, node === true ? key : '*'].join('.')} in ${at(where)}`)
@@ -107,6 +108,3 @@ export function serializeRow(spec: TableSpec, row: Record<string, string | null>
   for (const name of spec.extra ?? []) parts.push(`${jsonString(name)}:${extra[name] ?? 'null'}`)
   return `{${parts.join(',')}}\n`
 }
-
-// Money sums run on BigInt: a total in minor units can pass 2^53.
-export const sumMinor = (values: Iterable<string | null | undefined>): bigint => { let total = 0n; for (const value of values) total += BigInt(value ?? '0'); return total }

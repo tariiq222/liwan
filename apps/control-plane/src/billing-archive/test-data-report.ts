@@ -1,4 +1,5 @@
-import { Client } from 'pg'
+import { databaseUrl, exitCode, parseOptions, Usage } from './cli-options.js'
+import { Snapshot } from './snapshot.js'
 
 /**
  * The test-data report of the billing archive tool (part D4a).
@@ -51,26 +52,26 @@ function probes(goLive: string | null): Probe[] {
   ]
 }
 
-async function probe(client: Client, p: Probe): Promise<Signal> {
-  const { rows } = await client.query<{ n: string; ids: string[] | null }>(
+async function probe(snapshot: Snapshot, p: Probe): Promise<Signal> {
+  const { rows } = await snapshot.query(
     `SELECT count(*)::text AS n, (array_agg(${p.idExpr} ORDER BY ${p.idExpr}))[1:${EXAMPLE_LIMIT}] AS ids FROM ${p.from} WHERE ${p.where}`, p.params ?? [])
-  return { name: p.name, strength: p.strength, pointsTo: p.pointsTo, count: Number(rows[0]!.n), examples: rows[0]!.ids ?? [] }
+  return { name: p.name, strength: p.strength, pointsTo: p.pointsTo, count: Number(rows[0]!.n), examples: (rows[0]!.ids as string[] | null) ?? [] }
 }
 
-async function one(client: Client, sql: string): Promise<string> {
-  return (await client.query<{ v: string }>(sql)).rows[0]!.v
+async function one(snapshot: Snapshot, sql: string): Promise<string> {
+  return (await snapshot.rows(sql))[0]!.v!
 }
 
 /** Counts that frame the signals: how much billing data there is at all. Only numbers, never rows. */
-async function context(client: Client): Promise<string[]> {
+async function context(snapshot: Snapshot): Promise<string[]> {
   const lines: string[] = []
   for (const table of ['customers', 'tenants', 'orders', 'payment_attempts', 'payment_events', 'payment_receipts', 'bank_transfer_claims'])
-    lines.push(`rows ${table}: ${await one(client, `SELECT count(*)::text AS v FROM ${table}`)}`)
-  const byStatus = (await client.query<{ status: string; n: string }>('SELECT status, count(*)::text AS n FROM invoices GROUP BY status ORDER BY status')).rows
+    lines.push(`rows ${table}: ${await one(snapshot, `SELECT count(*)::text AS v FROM ${table}`)}`)
+  const byStatus = await snapshot.rows('SELECT status, count(*)::text AS n FROM invoices GROUP BY status ORDER BY status')
   lines.push(`rows invoices: ${byStatus.reduce((sum, r) => sum + Number(r.n), 0)}${byStatus.length ? ` (${byStatus.map(r => `${r.status} ${r.n}`).join(', ')})` : ''}`)
-  const range = (await client.query<{ first: string | null; last: string | null }>("SELECT to_char(min(issued_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS first, to_char(max(issued_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS last FROM invoices WHERE status <> 'draft'")).rows[0]!
+  const range = (await snapshot.rows("SELECT to_char(min(issued_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS first, to_char(max(issued_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS last FROM invoices WHERE status <> 'draft'"))[0]!
   lines.push(`issue dates of non-draft invoices (UTC): ${range.first ? `${range.first} to ${range.last}` : 'none'}`)
-  lines.push(`distinct audit actors: ${await one(client, 'SELECT count(DISTINCT actor)::text AS v FROM audit_events')}`)
+  lines.push(`distinct audit actors: ${await one(snapshot, 'SELECT count(DISTINCT actor)::text AS v FROM audit_events')}`)
   return lines
 }
 
@@ -80,58 +81,43 @@ function render(signal: Signal): string {
 }
 
 function parseArgs(args: string[]): { goLive: string | null } {
-  let goLive: string | null = null
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] !== '--go-live') throw new UsageError(`unknown argument "${args[i]}"`)
-    const value = args[++i]
-    if (value === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) throw new UsageError('--go-live needs a date as YYYY-MM-DD')
-    goLive = value
-  }
+  const { positional, values } = parseOptions(args, [], ['--go-live'])
+  if (positional.length) throw new Usage(`unknown argument "${positional[0]}"`)
+  const goLive = values['--go-live'] ?? null
+  if (goLive !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(goLive) || Number.isNaN(Date.parse(`${goLive}T00:00:00Z`)))) throw new Usage('--go-live needs a date as YYYY-MM-DD')
   return { goLive }
 }
 
-class UsageError extends Error {}
-
 /**
  * Print the test-data report. Exit code 0 when the report was produced, whatever it shows; 2 on a usage or database error.
- * Nothing is written to the database: the whole run is one READ ONLY snapshot that ends in a rollback.
+ * Nothing is written to the database: the whole run is one READ ONLY snapshot (the archive's own, in UTC) that ends in a rollback.
  */
-export async function runTestDataReport(args: string[], env: NodeJS.ProcessEnv): Promise<number> {
-  let goLive: string | null
-  try { ({ goLive } = parseArgs(args)) } catch (e) { process.stderr.write(`test-data-report: ${(e as Error).message}\nusage: test-data-report [--go-live YYYY-MM-DD]\n`); return 2 }
-  const connectionString = env.BILLING_ARCHIVE_DATABASE_URL
-  if (!connectionString) { process.stderr.write('test-data-report: BILLING_ARCHIVE_DATABASE_URL is not set\n'); return 2 }
+export function runTestDataReport(args: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  return exitCode(async () => {
+    const { goLive } = parseArgs(args)
+    const snapshot = await Snapshot.open(databaseUrl(env))
+    try {
+      await snapshot.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`)
+      const database = await one(snapshot, 'SELECT current_database() AS v')
+      const signals: Signal[] = []
+      for (const p of probes(goLive)) signals.push(await probe(snapshot, p))
+      const lines = await context(snapshot)
 
-  const client = new Client({ connectionString })
-  try {
-    await client.connect()
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-    await client.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`)
-    const database = await one(client, 'SELECT current_database() AS v')
-    const signals: Signal[] = []
-    for (const p of probes(goLive)) signals.push(await probe(client, p))
-    const lines = await context(client)
-    await client.query('ROLLBACK')
-
-    const out = [
-      'TEST-DATA REPORT FOR THE BILLING TABLES',
-      'This report does not decide anything. It lists signals; a person reads them, decides, and records the decision.',
-      'Counts, signal names and at most 5 example ids only. No names, emails, references or amounts are printed.',
-      '',
-      `database name looks like a test database: ${DATABASE_NAME_PATTERN.test(database) ? 'yes' : 'no'}`,
-      ...lines,
-      goLive ? `go-live date given: ${goLive}` : 'go-live date not given: the signal issued_invoices_before_go_live is not computed',
-      '',
-      'strength: strong = a fact about how the money moved; unknown = does not say; weak = a hint that can be wrong.',
-      'points_to: real = looks like real customer money; test = looks like a fixture; unclear = cannot tell.',
-      ...signals.map(render),
-    ]
-    process.stdout.write(`${out.join('\n')}\n`)
-    return 0
-  } catch (e) {
-    process.stderr.write(`test-data-report: ${(e as Error).message}\n`)
-    return 2
-  } finally {
-    await client.end().catch(() => undefined)
-  }
+      const out = [
+        'TEST-DATA REPORT FOR THE BILLING TABLES',
+        'This report does not decide anything. It lists signals; a person reads them, decides, and records the decision.',
+        'Counts, signal names and at most 5 example ids only. No names, emails, references or amounts are printed.',
+        '',
+        `database name looks like a test database: ${DATABASE_NAME_PATTERN.test(database) ? 'yes' : 'no'}`,
+        ...lines,
+        goLive ? `go-live date given: ${goLive}` : 'go-live date not given: the signal issued_invoices_before_go_live is not computed',
+        '',
+        'strength: strong = a fact about how the money moved; unknown = does not say; weak = a hint that can be wrong.',
+        'points_to: real = looks like real customer money; test = looks like a fixture; unclear = cannot tell.',
+        ...signals.map(render),
+      ]
+      process.stdout.write(`${out.join('\n')}\n`)
+      return 0
+    } finally { await snapshot.close() }
+  })
 }

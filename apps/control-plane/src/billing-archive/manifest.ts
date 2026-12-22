@@ -23,7 +23,16 @@ export type ControlTotals = {
   events: Group[]
   ai_topups: Group[]
 }
-export type InvoiceNumbers = { years: Record<string, { count: number; min: string; max: string; gaps: string[] }>; unparsed: string[] }
+/**
+ * The numbers are one global sequence (NSQ-YYYY-NNNNNN, the suffix never restarts): `range.to` is the larger of the highest suffix and the last
+ * value the sequence issued, and `missing` lists, as ranges, every suffix from 1 to `range.to` that no archived invoice carries.
+ */
+export type InvoiceNumbers = {
+  years: Record<string, { count: number; min: string; max: string }>
+  range: { to: string; sequence_last_issued: string | null }
+  missing: { count: number; ranges: string[]; truncated: boolean }
+  unparsed: string[]
+}
 export type Manifest = {
   format: string
   tool_version: string
@@ -33,7 +42,10 @@ export type Manifest = {
   control_totals: ControlTotals
   invoice_numbers: InvoiceNumbers
   redactions: Redaction[]
+  /** Real problems only: an unresolved reference, an unreadable token marker, lines that do not add up. */
   anomalies: Anomaly[]
+  /** NULL values of nullable references, counted per `table.column`. A NULL parent is normal data, not an anomaly. */
+  null_references: Record<string, number>
   exclusions: ExclusionRecord[]
   files: Record<string, string>
   data_checksum: string
@@ -140,8 +152,11 @@ export async function totalsFromFiles(dir: string): Promise<ControlTotals> {
 
 const SAMPLE = 20
 
-/** Follows every registry reference. A value that is in no archived table nor an excluded row is an anomaly; a NULL parent is counted only. */
-export async function closureAnomalies(dir: string, exclusions: ExclusionRecord[]): Promise<Anomaly[]> {
+/**
+ * Follows every registry reference. A non-NULL value that is in no archived table and no excluded row is an `unresolved_reference`, one that
+ * points at an excluded row an `excluded_reference`; a NULL value is only counted, per `table.column`.
+ */
+export async function referenceClosure(dir: string, exclusions: ExclusionRecord[]): Promise<{ anomalies: Anomaly[]; nullReferences: Record<string, number> }> {
   const targets = new Map<string, Set<string>>()
   for (const spec of TABLES) for (const ref of spec.refs ?? []) for (const to of ref.to) targets.set(to, new Set())
   for (const [target, set] of targets) {
@@ -151,11 +166,12 @@ export async function closureAnomalies(dir: string, exclusions: ExclusionRecord[
   const excluded = new Map<string, Set<string>>()
   for (const e of exclusions) { const set = excluded.get(e.table) ?? new Set(); for (const id of e.ids ?? []) set.add(id); excluded.set(e.table, set) }
   const found = new Map<string, Anomaly>()
+  const nulls = new Map<string, number>()
   const note = (kind: string, spec: TableSpec, column: string, pk: string) => {
     const id = `${kind}\u0000${spec.name}\u0000${column}`
     const entry = found.get(id) ?? { kind, table: spec.name, column, count: 0, sample_ids: [] as string[] }
     entry.count++
-    if (kind !== 'null_reference' && entry.sample_ids!.length < SAMPLE) entry.sample_ids!.push(pk)
+    if (entry.sample_ids!.length < SAMPLE) entry.sample_ids!.push(pk)
     found.set(id, entry)
   }
   for (const spec of TABLES) {
@@ -164,20 +180,42 @@ export async function closureAnomalies(dir: string, exclusions: ExclusionRecord[
       const pk = keyOf(spec, row)
       for (const ref of spec.refs) {
         const value = row[ref.column]
-        if (value === null || value === undefined) { note('null_reference', spec, ref.column, pk); continue }
+        if (value === null || value === undefined) { const name = `${spec.name}.${ref.column}`; nulls.set(name, (nulls.get(name) ?? 0) + 1); continue }
         if (ref.to.some(to => targets.get(to)!.has(String(value)))) continue
         if (ref.to.some(to => excluded.get(to.split('.')[0]!)?.has(String(value)))) note('excluded_reference', spec, ref.column, pk)
         else note('unresolved_reference', spec, ref.column, pk)
       }
     }
   }
-  return [...found.values()].map(a => (a.sample_ids!.length ? a : { kind: a.kind, table: a.table, column: a.column, count: a.count })).sort((a, b) => compareText(`${a.kind}.${a.table}.${a.column}`, `${b.kind}.${b.table}.${b.column}`))
+  return {
+    anomalies: [...found.values()].sort((a, b) => compareText(`${a.kind}.${a.table}.${a.column}`, `${b.kind}.${b.table}.${b.column}`)),
+    nullReferences: Object.fromEntries([...nulls].sort(([a], [b]) => compareText(a, b))),
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Invoice numbers
 
-/** Per year of the number (NSQ-YYYY-NNNNNN): how many, the lowest and highest numeric suffix, and the suffixes missing in between as ranges. */
+const MAX_MISSING_RANGES = 200
+
+/** The ranges of the integers in 1..`to` that `numbers` (sorted, unique) does not hold, as text, with how many integers they cover. */
+function missingRanges(numbers: bigint[], to: bigint): InvoiceNumbers['missing'] {
+  const ranges: string[] = []
+  let count = 0n, previous = 0n, total = 0
+  const gap = (from: bigint, until: bigint) => {
+    if (until < from) return
+    count += until - from + 1n; total++
+    if (ranges.length < MAX_MISSING_RANGES) ranges.push(from === until ? String(from) : `${from}-${until}`)
+  }
+  for (const number of numbers) { gap(previous + 1n, number - 1n); previous = number }
+  gap(previous + 1n, to)
+  return { count: Number(count), ranges, truncated: total > ranges.length }
+}
+
+/**
+ * The numbers of the archived invoices: per year how many and the lowest and highest suffix, then the suffixes missing from the one global
+ * sequence between 1 and the larger of the highest suffix and the sequence's last issued value (read from the archived sequence row).
+ */
 export async function invoiceNumbersFromFiles(dir: string): Promise<InvoiceNumbers> {
   const byYear = new Map<string, bigint[]>()
   const unparsed: string[] = []
@@ -187,17 +225,17 @@ export async function invoiceNumbersFromFiles(dir: string): Promise<InvoiceNumbe
     if (!match) { unparsed.push(row.number); continue }
     byYear.set(match[1]!, [...(byYear.get(match[1]!) ?? []), BigInt(match[2]!)])
   }
+  const bySuffix = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0)
   const years: InvoiceNumbers['years'] = {}
   for (const year of [...byYear.keys()].sort(compareText)) {
-    const numbers = byYear.get(year)!.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    const gaps: string[] = []
-    for (let i = 1; i < numbers.length; i++) {
-      const from = numbers[i - 1]! + 1n, to = numbers[i]! - 1n
-      if (to >= from) gaps.push(from === to ? String(from) : `${from}-${to}`)
-    }
-    years[year] = { count: numbers.length, min: String(numbers[0]), max: String(numbers[numbers.length - 1]), gaps }
+    const numbers = byYear.get(year)!.sort(bySuffix)
+    years[year] = { count: numbers.length, min: String(numbers[0]), max: String(numbers[numbers.length - 1]) }
   }
-  return { years, unparsed: unparsed.sort(compareText) }
+  const all = [...new Set([...byYear.values()].flat().map(String))].map(BigInt).sort(bySuffix)
+  let lastIssued: bigint | null = null
+  for await (const row of readRows(dir, 'invoice_number_seq')) lastIssued = row.is_called ? BigInt(row.last_value) : BigInt(row.last_value) - 1n
+  const to = lastIssued !== null && lastIssued > (all[all.length - 1] ?? 0n) ? lastIssued : (all[all.length - 1] ?? 0n)
+  return { years, range: { to: String(to), sequence_last_issued: lastIssued === null ? null : String(lastIssued) }, missing: missingRanges(all, to), unparsed: unparsed.sort(compareText) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

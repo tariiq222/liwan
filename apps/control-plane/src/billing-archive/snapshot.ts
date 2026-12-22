@@ -33,13 +33,17 @@ export class Snapshot {
   /** Streams a query in batches through a cursor of the snapshot (the rows are never all in memory). */
   async *cursor(sql: string, batch = 500): AsyncGenerator<Record<string, string | null>[]> {
     await this.query(`DECLARE billing_archive_cursor NO SCROLL CURSOR FOR ${sql}`)
+    let failure: unknown
     try {
       for (;;) {
         const rows = await this.rows(`FETCH FORWARD ${batch} FROM billing_archive_cursor`)
         if (!rows.length) return
         yield rows
       }
-    } finally { await this.query('CLOSE billing_archive_cursor') }
+    } catch (error) { failure = error; throw error } finally {
+      // After a failed FETCH the transaction is aborted and CLOSE fails too: that second error must not replace the first (the real one).
+      try { await this.query('CLOSE billing_archive_cursor') } catch (error) { if (failure === undefined) throw error }
+    }
   }
 
   async close(): Promise<void> {

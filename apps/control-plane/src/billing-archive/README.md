@@ -6,13 +6,20 @@ and a browser are enough).
 
 ```
 BILLING_ARCHIVE_DATABASE_URL=postgres://<read-only role>@host/db \
-  npm -w apps/control-plane run billing-archive -- export --out <dir> [--label <text>]
-npm -w apps/control-plane run billing-archive -- verify <dir> [--against]
+  npm -w apps/control-plane run billing-archive -- export --out <absolute dir> [--label <text>]
+npm -w apps/control-plane run billing-archive -- verify <dir> [--expect <data_checksum>] [--against [--scratch <dir>]]
+npm -w apps/control-plane run billing-archive -- grants --role <name>
 ```
 
-`verify` is offline. `verify --against` also exports the live database in a fresh snapshot and names every table and
-key that differs from the folder (rows deleted, added or changed, receipt files). Exit codes: 0 ok, 1 verification
-failed, 2 usage or refusal. Printed output holds counts, ids of anomalies and file paths, never customer data.
+`export --out` must be an absolute path (a relative one exits 2). `verify` is offline: besides the files, sums and counts it rebuilds
+`index.txt` and `index.html` from the archived tables and compares them byte for byte, and cross-checks the manifest's exclusion
+records with `excluded_rows`. `--expect <data_checksum>` fails (exit 1) when the manifest carries another checksum: use it after the
+D4 drop, when there is no live database left to compare with. `verify --against` also exports the live database in a fresh snapshot
+and names every table and key that differs from the folder (rows deleted, added or changed, receipt files), and compares the
+archive's `data_checksum`, per-table source, archived and excluded counts, exclusions and redactions with the live export. The live
+export goes to a hidden folder next to the archive, or into `--scratch <dir>` (created owner-only); it is always removed and never
+written to the system temp folder. Exit codes: 0 ok, 1 verification failed, 2 usage or refusal. Printed output holds counts, ids of
+anomalies and file paths, never customer data (workspace slugs are counted, not named).
 
 **D4 drop migrations must not run before the output of `verify --against` is recorded.**
 `test-data-report` is a separate command with its own notes (`test-data-report.ts`).
@@ -47,7 +54,7 @@ Each is listed with its reason in `manifest.json` (`tables.<t>.columns_excluded`
 
 | Table | Columns | Reason |
 | --- | --- | --- |
-| payment_attempts | callback_secret, provider_intent_ref, redirect_url | provider secrets and the payer's checkout link |
+| payment_attempts | callback_secret, redirect_url | the callback secret and the payer's checkout link. `provider_intent_ref` (the provider's payment-intent id, the only provider link of a form attempt) is archived: it pays nothing without the vendor's secret key and the intent's client secret, which are not stored |
 | payment_methods | provider_token, token_fingerprint, exp_month, exp_year | sealed card token (never opened), its keyed digest, card expiry. `token_present` (boolean) is derived with `IS NOT NULL`; a role without SELECT on `provider_token` gets `null` and the anomaly `token_present_unreadable` |
 | payment_receipts | content | written to `receipts/<id>.<ext>`, checked against `sha256` and `size_bytes` while exporting |
 | customers | admin_name, admin_login, enrollment_request_id, creation_request_id, creation_digest | personal contact data and operational bookkeeping |
@@ -64,13 +71,14 @@ Each is listed with its reason in `manifest.json` (`tables.<t>.columns_excluded`
 JSON columns carry a key allow-list tree in the registry. An unknown key aborts naming table, column and key path
 (never the value); `client_address` and the personal keys of a closed deletion record are denied in every JSON column
 unless the column's tree names the key itself (the invoice's seller block does, for its own email and phone). Every
-emitted string is scanned for `sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`, `Bearer `, JWTs, PEM headers and the shape
-of a sealed box; a hit aborts naming table, column and key only. bytea never reaches a data file.
+emitted string is scanned (case-insensitively where case carries no meaning) for `sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`, `whsec_`,
+`Bearer `, JWTs, PEM headers and the shape of a sealed box; keys are matched as own keys of the tree, so `constructor` or `toString`
+in a JSON column is an unknown key, not a pass; a hit aborts naming table, column and key only. bytea never reaches a data file.
 
 ## Layout and determinism
 
 ```
-manifest.json    source, snapshot, counts, control totals, anomalies, exclusions, redactions, files, data_checksum
+manifest.json    source, snapshot, counts, control totals, anomalies, null_references, exclusions, redactions, files, data_checksum
 SHA256SUMS       "<sha256>  <path>" per file (everything but manifest.json), sorted: `sha256sum -c SHA256SUMS`
 schema.json      columns, types, keys, order, withheld columns with reasons, row exclusions
 tables/<t>.ndjson  one line per row in primary key order, registry column order
@@ -91,14 +99,17 @@ Folders are created `0700` and files `0600` (owner only), because the archive ho
 1. Every file listed in `SHA256SUMS` exists and matches; no file is unlisted; `manifest.files` and `data_checksum` agree.
 2. Per table: line count is `archived_rows`, `source_rows` is `archived_rows` plus the excluded rows, the lines carry the registry's columns.
 3. Control totals recomputed from the NDJSON on BigInt: invoices per (currency, exponent, status) for subtotal, tax and total; per invoice the non-tax lines add to subtotal, the tax lines to tax and total is their sum; adjustments per (kind, cause, status, currency); attempts per (provider, mode, kind, status, currency); events per (status, outcome, currency); AI top-ups refunded or not. The export computes the same figures in SQL inside the snapshot and aborts when they differ from the files.
-4. Reference closure: every non-NULL reference resolves inside the archive, to an excluded draft row, or is an anomaly (`unresolved_reference`); NULL parents are counted (`null_reference`). `(provider, provider_ref)` is not unique (rejected transfers) and is not asserted.
+4. Reference closure: every non-NULL reference resolves inside the archive, to an excluded draft row (`excluded_reference`), or is an anomaly (`unresolved_reference`). NULL values of nullable references are data, not anomalies: they are counted per `table.column` in `manifest.null_references`. `manifest.anomalies` holds real problems only. `(provider, provider_ref)` is not unique (rejected transfers) and is not asserted.
 5. Receipt files: sha256 and size recomputed from the bytes against the row; every file in `receipts/` is named by a row.
-6. Invoice numbers per year: count, lowest and highest numeric suffix, gaps.
-7. `--against`: a fresh snapshot of the live database, compared table by table and key by key.
+6. Invoice numbers: the suffix is one global sequence across every `NSQ-YYYY-` prefix. Per year: count, lowest and highest suffix. Globally: every suffix from 1 to the larger of the highest suffix and the sequence's last issued value that no archived invoice carries, as ranges (at most 200 ranges, with the full count). `invoice_number_seq.last_value` is read inside the snapshot but sequences are non-transactional, so it is not snapshot-consistent: it can be ahead of the invoices (a number taken by a transaction that rolled back or was not yet visible) and it can differ again at `--against`.
+7. Index pages: `index.txt` and `index.html` equal the pages rebuilt from the archived tables, byte for byte; the manifest's exclusion records equal `excluded_rows` and the number of listed ids.
+8. `--against`: a fresh snapshot of the live database, compared table by table and key by key, then the manifest's own claims against the live manifest. `--expect <data_checksum>` is the check that remains after the drop.
 
 ## Running as a read-only role
 
-Create a role with `SELECT` on exactly the registry's emitted columns (column-level grants), `SELECT (content)` on
-`payment_receipts`, `SELECT (restored_at)` on `control_plane_state` and `SELECT` on `invoice_number_seq`. It needs no
-grant on a withheld column; the tests (`billing-archive-fixtures.ts`) build such a role. `has_column_privilege` is
-checked before the first row is read, so a missing grant stops the run naming `table.column`.
+`billing-archive grants --role <name>` prints, to stdout and nothing else, the `GRANT` statements of the role (name matching
+`[a-z_][a-z0-9_]*`): `USAGE` on the schema, column-level `SELECT` on the real database columns of each archived table, `SELECT (content)`
+on `payment_receipts`, `SELECT (restored_at)` on `control_plane_state` and `SELECT` on `invoice_number_seq`. Derived output columns
+(`seller_resolved`, `seller_source`, `token_present`, `file`) and every withheld column (the card token included) get no grant. The
+list comes from the registry, and the tests build their role from exactly this output. `CREATE ROLE` and `GRANT CONNECT` are not
+printed: they are in the runbook. `has_column_privilege` is checked before the first row is read, so a missing grant stops the run naming `table.column`.

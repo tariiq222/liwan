@@ -3,10 +3,11 @@ import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Client, Pool } from 'pg'
+import { runCli } from '../billing-archive/cli.js'
 import { exportArchive } from '../billing-archive/export.js'
 import { listFiles } from '../billing-archive/manifest.js'
 import { verifyAgainstLive, verifyArchive } from '../billing-archive/verify.js'
-import { createFixtureDb, hasDatabase, ID, RECEIPT_BYTES, SECRETS, TOKEN_BOX, WITHHELD_NAMES, type FixtureDb } from './billing-archive-fixtures.js'
+import { createFixtureDb, hasDatabase, ID, INTENT_REF, RECEIPT_BYTES, SECRETS, TOKEN_BOX, WITHHELD_NAMES, type FixtureDb } from './billing-archive-fixtures.js'
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -39,6 +40,21 @@ suite('billing archive export', () => {
     expect((await readdir(dir)).sort()).toEqual(['README.txt', 'SHA256SUMS', 'index.html', 'index.txt', 'manifest.json', 'receipts', 'schema.json', 'tables'])
     // owner only: no group or other permission bit on the folder, its sub-folders or any file
     for (const entry of ['', 'tables', 'receipts', ...await listFiles(dir)]) expect((await stat(path.join(dir, entry))).mode & 0o077, entry).toBe(0)
+  })
+
+  it('prints one line per anomaly kind and a count of null references, never each of them', async () => {
+    const out: string[] = []
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => { out.push(String(chunk)); return true }) as never)
+    let code: number
+    const dir = target()
+    try { code = await runCli(['export', '--out', dir], { BILLING_ARCHIVE_DATABASE_URL: fx.readerUrl }) } finally { stdout.mockRestore() }
+    const text = out.join('')
+    expect(code).toBe(0)
+    expect(text).toContain('anomaly token_present_unreadable: 1 value(s) in 1 column(s)')
+    expect(text).toMatch(/null references: \d+ column\(s\), \d+ value\(s\)/)
+    expect(text).not.toContain('null_reference')
+    expect(text.split('\n').filter(line => line.startsWith('anomaly '))).toHaveLength(1)
+    expect((await verifyArchive(dir)).failures).toEqual([])
   })
 
   it('leaves the draft invoice and everything that belongs to it out, and counts them', async () => {
@@ -94,13 +110,29 @@ suite('billing archive export', () => {
     expect(invoices.get(ID.invoiceOpen)!.seller_resolved.legal_name_en).toBe('Fixture Seller Co')
     expect((await lines(dir, 'orders')).map(r => r.id)).toContain(ID.orderNoInvoice)
     expect((await lines(dir, 'payment_events')).find(r => r.id === ID.eventUnbound)!.attempt_id).toBeNull()
-    expect(manifest.anomalies.find(a => a.kind === 'null_reference' && a.table === 'payment_events')).toMatchObject({ count: 1 })
+    // a NULL parent is data, counted in its own section; anomalies hold real problems only
+    expect(manifest.null_references['payment_events.attempt_id']).toBe(1)
+    expect(Object.keys(manifest.null_references)).toEqual([...Object.keys(manifest.null_references)].sort())
+    expect(manifest.anomalies.map(a => a.kind)).not.toContain('null_reference')
     expect(manifest.anomalies.filter(a => a.kind === 'unresolved_reference')).toEqual([])
-    expect(manifest.invoice_numbers.years['2026']).toEqual({ count: 4, min: '1', max: '5', gaps: ['3'] })
+    expect(manifest.invoice_numbers.years['2026']).toEqual({ count: 4, min: '1', max: '5' })
+    // one global sequence: 3 is missing inside 2026 and 6-8 across the year boundary (the sequence is at 9)
+    expect(manifest.invoice_numbers.range).toEqual({ to: '9', sequence_last_issued: '9' })
+    expect(manifest.invoice_numbers.missing).toEqual({ count: 4, ranges: ['3', '6-8'], truncated: false })
+    expect((await lines(dir, 'payment_attempts')).find(r => r.id === ID.attemptLive)!.provider_intent_ref).toBe(INTENT_REF)
     expect((await lines(dir, 'invoice_number_seq'))[0]).toEqual({ last_value: '9', is_called: true })
     // minor-unit sums run on BigInt and tie to the lines
     expect(manifest.control_totals.invoice_line_mismatches).toEqual([])
     expect(manifest.control_totals.invoices.find(g => g.status === 'void')).toMatchObject({ total_minor: '9007199254740993', count: 1 })
+  })
+
+  it('reports the numbers between the highest invoice and the last value of the sequence as missing', async () => {
+    await asOwner("SELECT setval('invoice_number_seq', 12, true)")
+    try {
+      const { manifest } = await exportArchive({ url: fx.readerUrl, out: target() })
+      expect(manifest.invoice_numbers.range).toEqual({ to: '12', sequence_last_issued: '12' })
+      expect(manifest.invoice_numbers.missing).toEqual({ count: 7, ranges: ['3', '6-8', '10-12'], truncated: false })
+    } finally { await asOwner("SELECT setval('invoice_number_seq', 9, true)") }
   })
 
   it('writes receipts as files checked against their rows, and counts the deleted one', async () => {
@@ -129,6 +161,7 @@ suite('billing archive export', () => {
   it('reports the token as present only when the role may read it', async () => {
     const asReader = await exportArchive({ url: fx.readerUrl, out: target() })
     expect((await lines(asReader.dir, 'payment_methods'))[0]!.token_present).toBeNull()
+    expect(asReader.manifest.anomalies.map(a => a.kind)).toEqual(['token_present_unreadable'])
     expect(asReader.manifest.anomalies).toContainEqual({ kind: 'token_present_unreadable', table: 'payment_methods', column: 'token_present', count: 1 })
     const asOwner = await exportArchive({ url: fx.url, out: target() })
     expect((await lines(asOwner.dir, 'payment_methods'))[0]!.token_present).toBe(true)

@@ -6,10 +6,10 @@ import path from 'node:path'
 import { ArchiveAbort, compareText, jsonString, selectExpression, serializeRow, sha256Hex } from './canonical.js'
 import { buildBlocks, indexHtml, indexText, README_TEXT } from './index-page.js'
 import {
-  closureAnomalies, dataChecksum, groupsFromSql, GROUP_SPECS, invoiceNumbersFromFiles, listFiles, MANIFEST_FILE, schemaDocument, SUMS_FILE, sumsText, tableFile, totalsFromFiles,
+  dataChecksum, groupsFromSql, GROUP_SPECS, invoiceNumbersFromFiles, listFiles, MANIFEST_FILE, referenceClosure, schemaDocument, SUMS_FILE, sumsText, tableFile, totalsFromFiles,
   type Anomaly, type ControlTotals, type ExclusionRecord, type GroupName, type Manifest, type Redaction, type TableEntry,
 } from './manifest.js'
-import { ARCHIVE_FORMAT, AUDIT_METADATA_DROPPED_SQL, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, SCHEMA_VERSION, TABLES, TOOL_VERSION, type TableSpec } from './registry.js'
+import { ARCHIVE_FORMAT, AUDIT_METADATA_DROPPED_SQL, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, SCHEMA_VERSION, TABLES, tableSpec, TOOL_VERSION, type TableSpec } from './registry.js'
 import { proveCoverage, proveReadable, Snapshot, sourceFacts, needsOf, type QueryHook } from './snapshot.js'
 
 export type ExportOptions = { url: string; out: string; label?: string | null; hook?: QueryHook }
@@ -137,14 +137,13 @@ async function writeReceipt(ctx: Context, row: Record<string, string | null>, de
 
 /** The control totals again, but as SQL over the snapshot: an independent route to the figures the files give. */
 async function totalsFromSql(snapshot: Snapshot): Promise<ControlTotals> {
-  const spec = (name: string) => TABLES.find(t => t.name === name)!
   const grouped = async (name: GroupName, table: string, keyExpressions: Record<string, string> = {}) => {
     const { keys, sums } = GROUP_SPECS[name]
     const select = [...keys.map(k => `${keyExpressions[k] ?? ident(k)}::text AS ${ident(k)}`), 'count(*)::text AS count', ...sums.map(s => `sum(${ident(s)})::text AS ${ident(s)}`)]
-    const rows = await snapshot.rows(`SELECT ${select.join(', ')} FROM ${ident(table)} WHERE ${archivedWhere(spec(table))} GROUP BY ${keys.map((_, i) => i + 1).join(', ')}`)
+    const rows = await snapshot.rows(`SELECT ${select.join(', ')} FROM ${ident(table)} WHERE ${archivedWhere(tableSpec(table))} GROUP BY ${keys.map((_, i) => i + 1).join(', ')}`)
     return groupsFromSql(name, rows)
   }
-  const mismatches = await snapshot.rows(`SELECT i.id FROM invoices i WHERE ${archivedWhere(spec('invoices')).replace(/\b(status)\b/g, 'i.$1')} AND (
+  const mismatches = await snapshot.rows(`SELECT i.id FROM invoices i WHERE ${archivedWhere(tableSpec('invoices')).replace(/\b(status)\b/g, 'i.$1')} AND (
     i.subtotal_minor <> coalesce((SELECT sum(l.amount_minor) FROM invoice_lines l WHERE l.invoice_id = i.id AND l.kind <> 'tax'), 0)
     OR i.tax_minor <> coalesce((SELECT sum(l.amount_minor) FROM invoice_lines l WHERE l.invoice_id = i.id AND l.kind = 'tax'), 0)
     OR i.total_minor <> i.subtotal_minor + i.tax_minor) ORDER BY i.id`)
@@ -157,9 +156,9 @@ async function totalsFromSql(snapshot: Snapshot): Promise<ControlTotals> {
 
 async function redactions(snapshot: Snapshot): Promise<Redaction[]> {
   const out: Redaction[] = []
-  const audit = TABLES.find(t => t.name === 'audit_events')!
+  const audit = tableSpec('audit_events')
   for (const row of await snapshot.rows(AUDIT_METADATA_DROPPED_SQL.replace('%WHERE%', archivedWhere(audit)))) out.push({ table: 'audit_events', column: 'metadata', key: row.key!, count: Number(row.count) })
-  const outbox = TABLES.find(t => t.name === 'commercial_outbox')!
+  const outbox = tableSpec('commercial_outbox')
   const dropped = (await snapshot.rows(`SELECT count(*) FILTER (WHERE payload ? 'error')::text AS error, count(*) FILTER (WHERE payload ? 'token')::text AS token FROM commercial_outbox WHERE ${archivedWhere(outbox)}`))[0]!
   for (const key of ['error', 'token']) if (Number(dropped[key]) > 0) out.push({ table: 'commercial_outbox', column: 'payload', key, count: Number(dropped[key]) })
   return out
@@ -220,7 +219,8 @@ async function finish({ ctx, options, facts, coverage, readable, tables, sqlTota
   for (const key of Object.keys(totals) as (keyof ControlTotals)[])
     if (JSON.stringify(totals[key]) !== JSON.stringify(sqlTotals[key])) throw new ArchiveAbort(`control totals differ between the snapshot and the data files: ${key}`)
   ctx.exclusions.sort((a, b) => compareText(`${a.table}.${a.reason}`, `${b.table}.${b.reason}`))
-  const anomalies: Anomaly[] = [...await closureAnomalies(root, ctx.exclusions)]
+  const closure = await referenceClosure(root, ctx.exclusions)
+  const anomalies: Anomaly[] = [...closure.anomalies]
   for (const kind of readable) anomalies.push({ kind, table: 'payment_methods', column: 'token_present', count: tables.payment_methods!.archived_rows })
   if (totals.invoice_line_mismatches.length) anomalies.push({ kind: 'invoice_lines_do_not_add_up', table: 'invoices', column: 'subtotal_minor', count: totals.invoice_line_mismatches.length, sample_ids: totals.invoice_line_mismatches.slice(0, 20) })
   anomalies.sort((a, b) => compareText(`${a.kind}.${a.table}.${a.column}`, `${b.kind}.${b.table}.${b.column}`))
@@ -241,6 +241,7 @@ async function finish({ ctx, options, facts, coverage, readable, tables, sqlTota
     source: { ...facts, schema_version: SCHEMA_VERSION, label: options.label ?? null },
     tables, totals: { tables: TABLES.length, rows, receipts: ctx.receipts.count, receipts_bytes: ctx.receipts.bytes },
     control_totals: totals, invoice_numbers: await invoiceNumbersFromFiles(root), redactions: dropped.sort((a, b) => compareText(`${a.table}.${a.key}`, `${b.table}.${b.key}`)), anomalies,
+    null_references: closure.nullReferences,
     exclusions: ctx.exclusions, files: Object.fromEntries(Object.keys(files).sort(compareText).map(f => [f, files[f]!])), data_checksum: dataChecksum(files),
   }
   await writeFile(path.join(root, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: FILE_MODE })

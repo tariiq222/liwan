@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Client } from 'pg'
 import { exportArchive } from '../billing-archive/export.js'
+import { dataChecksum, hashFile, listFiles, MANIFEST_FILE, SUMS_FILE, sumsText } from '../billing-archive/manifest.js'
 import { verifyAgainstLive, verifyArchive } from '../billing-archive/verify.js'
 import { createFixtureDb, hasDatabase, ID, type FixtureDb } from './billing-archive-fixtures.js'
 
@@ -17,6 +18,22 @@ suite('billing archive verify', () => {
   let counter = 0
   /** A copy of the good archive to damage. */
   const copy = async () => { const dir = path.join(scratch, `copy-${++counter}`); await cp(archive, dir, { recursive: true }); return dir }
+  /** Rewrites SHA256SUMS, manifest.files, the table hashes and data_checksum to match the files as they are now: an edit that covers its tracks. */
+  const reseal = async (dir: string) => {
+    const files: Record<string, string> = {}
+    for (const file of await listFiles(dir)) if (file !== MANIFEST_FILE && file !== SUMS_FILE) files[file] = (await hashFile(path.join(dir, file))).sha256
+    await writeFile(path.join(dir, SUMS_FILE), sumsText(files))
+    const manifest = JSON.parse(await readFile(path.join(dir, MANIFEST_FILE), 'utf8'))
+    manifest.files = files
+    manifest.data_checksum = dataChecksum(files)
+    for (const entry of Object.values<any>(manifest.tables)) entry.sha256 = files[entry.file]
+    await writeFile(path.join(dir, MANIFEST_FILE), JSON.stringify(manifest))
+  }
+  const editManifest = async (dir: string, edit: (manifest: any) => void) => {
+    const manifest = JSON.parse(await readFile(path.join(dir, MANIFEST_FILE), 'utf8'))
+    edit(manifest)
+    await writeFile(path.join(dir, MANIFEST_FILE), JSON.stringify(manifest))
+  }
   const failuresOf = async (dir: string) => (await verifyArchive(dir)).failures.join('\n')
 
   beforeAll(async () => {
@@ -88,6 +105,80 @@ suite('billing archive verify', () => {
     expect(failures).toContain('tables/orders.ndjson: 3 lines, the manifest says 4')
   })
 
+  it('rebuilds index.html and index.txt from the tables, so a changed total on a page fails even when the sums are rewritten to match', async () => {
+    const dir = await copy()
+    const html = await readFile(path.join(dir, 'index.html'), 'utf8')
+    expect(html).toContain('103.50 SAR')
+    await writeFile(path.join(dir, 'index.html'), html.replace('103.50 SAR', '1.50 SAR'))
+    await reseal(dir)
+    const failures = await failuresOf(dir)
+    expect(failures).toBe('index.html: differs from the page rebuilt from the data files')
+    const text = await readFile(path.join(dir, 'index.txt'), 'utf8')
+    await writeFile(path.join(dir, 'index.txt'), text.replace('103.50 SAR', '1.50 SAR'))
+    await reseal(dir)
+    expect(await failuresOf(dir)).toContain('index.txt: differs from the page rebuilt from the data files')
+  })
+
+  it('cross-checks the exclusion records against excluded_rows and the listed ids', async () => {
+    const dir = await copy()
+    await editManifest(dir, manifest => { manifest.exclusions.find((e: any) => e.table === 'invoices').count = 2 })
+    const failures = await failuresOf(dir)
+    expect(failures).toContain('exclusions: invoices draft_invoice lists 1 ids for a count of 2')
+    expect(failures).toContain('exclusions: invoices draft_invoice count differs from tables.invoices.excluded_rows')
+    const other = await copy()
+    await editManifest(other, manifest => { manifest.exclusions = manifest.exclusions.filter((e: any) => e.table !== 'invoice_lines') })
+    expect(await failuresOf(other)).toContain('exclusions: invoice_lines draft_invoice is in excluded_rows but has no exclusion record')
+  })
+
+  it('--expect fails when the manifest carries another data_checksum', async () => {
+    const manifest = JSON.parse(await readFile(path.join(archive, MANIFEST_FILE), 'utf8'))
+    expect((await verifyArchive(archive, { expect: manifest.data_checksum })).failures).toEqual([])
+    expect((await verifyArchive(archive, { expect: 'a'.repeat(64) })).failures).toEqual(['manifest.json: data_checksum is not the expected one'])
+  })
+
+  it('--against fails an archive whose source counts and exclusions were edited to stay consistent offline', async () => {
+    const dir = await copy()
+    await editManifest(dir, manifest => {
+      manifest.tables.invoices.source_rows += 1
+      manifest.tables.invoices.excluded_rows.draft_invoice += 1
+      const record = manifest.exclusions.find((e: any) => e.table === 'invoices')
+      record.count += 1
+      record.ids.push('00000000-0000-4000-8000-0000000abcde')
+    })
+    expect(await failuresOf(dir)).toBe('')
+    const differences = (await verifyAgainstLive(dir, fx.readerUrl)).join('\n')
+    expect(differences).toContain("invoices: the manifest's source, archived and excluded row counts differ from the live export")
+    expect(differences).toContain('exclusions: the manifest differs from the live export')
+  })
+
+  it('--against writes its live export next to the archive or into --scratch, owner only, and leaves nothing behind', async () => {
+    const before = (await readdir(scratch)).sort()
+    expect(await verifyAgainstLive(archive, fx.readerUrl)).toEqual([])
+    expect((await readdir(scratch)).sort()).toEqual(before)
+    const work = path.join(scratch, 'nested', 'work')
+    expect(await verifyAgainstLive(archive, fx.readerUrl, { scratch: work })).toEqual([])
+    expect(await readdir(work)).toEqual([])
+    expect((await stat(work)).mode & 0o777).toBe(0o700)
+  })
+
+  it('--against names a damaged line by file and line number, never by its text', async () => {
+    const dir = await copy()
+    const file = path.join(dir, 'tables', 'customers.ndjson')
+    const rows = (await readFile(file, 'utf8')).split('\n')
+    rows[1] = 'FRAGMENT-OF-A-VALUE {not json'
+    await writeFile(file, rows.join('\n'))
+    const error = await verifyAgainstLive(dir, fx.readerUrl).catch(e => e as Error)
+    expect((error as Error).message).toBe('tables/customers.ndjson: line 2 is not valid JSON')
+    expect(await failuresOf(dir)).not.toContain('FRAGMENT')
+  })
+
+  it('--against counts workspace slugs and prints none of them', async () => {
+    const dir = await copy()
+    await writeFile(path.join(dir, 'tables', 'workspace_slugs.ndjson'), '')
+    const differences = (await verifyAgainstLive(dir, fx.readerUrl)).filter(line => line.startsWith('workspace_slugs:'))
+    expect(differences).toEqual(['workspace_slugs: 1 row(s) in the database but not in the archive: keys not printed'])
+  })
+
   it('--against names an invoice deleted from the source after the export', async () => {
     const c = new Client({ connectionString: fx.url })
     await c.connect()
@@ -98,6 +189,7 @@ suite('billing archive verify', () => {
       await c.query('DELETE FROM invoices WHERE id = $1', [ID.invoiceBig])
       const differences = (await verifyAgainstLive(archive, fx.readerUrl)).join('\n')
       expect(differences).toContain(`invoices: 1 row(s) in the archive but not in the database: ${ID.invoiceBig}`)
+      expect(differences).toContain('data_checksum: the archive and the live export differ')
       await c.query('INSERT INTO invoices SELECT * FROM jsonb_populate_record(NULL::invoices, $1::jsonb)', [JSON.stringify(before)])
     } finally { await c.end() }
   })

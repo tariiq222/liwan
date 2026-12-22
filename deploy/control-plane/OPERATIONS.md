@@ -84,52 +84,79 @@ Behavior to know when operating it:
 
 The old billing engine's tables are dropped by the D4 migrations. Before that, the records are exported to a folder that can be read without Liwan code. The tool is `apps/control-plane/src/billing-archive`. It only reads the database. It uploads nothing and sends nothing anywhere.
 
-### 1. Make a read-only role
+### 0. How the command runs on the control host
 
-Run this once as the database owner. The role can read only the columns that are archived. It cannot write, and it cannot read credentials such as `payment_methods.provider_token`.
+The production image has no npm and a read-only root filesystem, so the tool runs through the `control-admin` service (profile `admin`), like the reseal command in [control-plane-deployment.md](../../docs/operations/control-plane-deployment.md). The database is reachable only on the internal `control_data` network, so the tool must run inside the compose project. The archive folder is a host directory mounted into the container. Define this once in the shell on the control host (bash), from the deployed checkout:
 
-```sql
-CREATE ROLE liwan_billing_archive LOGIN PASSWORD '<set it from a file, see below>';
-GRANT CONNECT ON DATABASE <control database> TO liwan_billing_archive;
-GRANT USAGE ON SCHEMA public TO liwan_billing_archive;
--- one line per archived table, listing only its archived columns, for example:
-GRANT SELECT (id, number, customer_id, status, total_minor) ON invoices TO liwan_billing_archive;
-GRANT SELECT ON invoice_number_seq TO liwan_billing_archive;
+```sh
+ARCHIVE_HOST_DIR=<absolute host directory>   # storage inside the Kingdom
+sudo install -d -m 0700 -o "$LIWAN_CONTROL_UID" -g "$LIWAN_CONTROL_GID" "$ARCHIVE_HOST_DIR"
+archive() {
+  docker compose -f deploy/control-plane/compose.production.yml -f deploy/control-plane/compose.host-link.yml \
+    --env-file <compose env> --profile admin run --rm -T \
+    -v "$ARCHIVE_HOST_DIR":/archive -e BILLING_ARCHIVE_DATABASE_URL \
+    --entrypoint node control-admin --import tsx src/billing-archive/main.ts "$@"
+}
 ```
 
-The full list of tables and columns is `schema.json` in any archive and the registry in the tool. Do not grant `SELECT` on a whole table that has excluded columns. Do not grant `INSERT`, `UPDATE`, `DELETE`, `CREATE` or `TRUNCATE`. Drop the role after the work.
+- Inside the container the archive lives under `/archive`. `--out` must be an absolute path, so use `/archive/<name>`; the folder must not exist yet.
+- The destination is on storage inside the Kingdom and owner-only (mode `0700`, owned by the control account). Copying it elsewhere is the operator's job, and the copy must also stay inside the Kingdom.
+- `-e BILLING_ARCHIVE_DATABASE_URL` without a value passes the variable from the shell, so the connection string is never on a command line.
+- `verify <dir>` without `--against` needs no database. It runs the same way.
 
-### 2. Keep the password out of the shell history
+### 1. Make a read-only role
 
-Put the connection string in a file only the operator can read, and load it into the environment:
+`liwan_control_owner` has no `CREATEROLE`, so run this as the bootstrap superuser `liwan_control`, inside `control-db`. Pick a password of letters and digits only (it goes into a URL) and read it without echo, in the same shell as step 2:
+
+```sh
+read -rs ARCHIVE_PW   # type it, nothing is shown
+docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 <<SQL
+CREATE ROLE liwan_billing_archive LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD '${ARCHIVE_PW}';
+GRANT CONNECT ON DATABASE liwan_control TO liwan_billing_archive;
+GRANT USAGE ON SCHEMA public TO liwan_billing_archive;
+SQL
+archive grants --role liwan_billing_archive > "$ARCHIVE_HOST_DIR/.grants.sql"
+less "$ARCHIVE_HOST_DIR/.grants.sql"      # read it first
+docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 < "$ARCHIVE_HOST_DIR/.grants.sql"
+rm "$ARCHIVE_HOST_DIR/.grants.sql"
+```
+
+`grants --role` prints the exact `GRANT` lines for the archived columns and the sequence, from the tool's own registry. Do not write them by hand and do not build them from `schema.json`: derived values such as `token_present` are not database columns, and the extra grants the export needs (`payment_receipts(content)`, `control_plane_state(restored_at)`) are inside that output. The role gets `SELECT` on listed columns only: no credential column such as `payment_methods.provider_token`, and no `INSERT`, `UPDATE`, `DELETE`, `CREATE` or `TRUNCATE`.
+
+### 2. Keep the connection string out of the shell history
+
+Write it to a file only the operator can read, from a here-doc, never as an argument:
 
 ```sh
 umask 077
-printf 'BILLING_ARCHIVE_DATABASE_URL=%s\n' 'postgresql://liwan_billing_archive:<password>@<host>:5432/<control database>' > ~/.billing-archive.env
+cat > ~/.billing-archive.env <<ENV
+BILLING_ARCHIVE_DATABASE_URL=postgresql://liwan_billing_archive:${ARCHIVE_PW}@control-db:5432/liwan_control
+ENV
+unset ARCHIVE_PW
 set -a; . ~/.billing-archive.env; set +a
 ```
 
-Never type the connection string on the command line.
+The file is deleted in step 8.
 
 ### 3. Export
 
-Run it with the writers stopped, or at an off-peak time. The export reads one consistent snapshot, so a running system does not break it, but a stopped one gives the cleanest record.
+Stop `control-api` (and `control-worker` if it runs), or run off-peak. The export reads in one read-only transaction that holds a single snapshot for its whole run. A running system does not break it, but a stopped one gives the cleanest record, and the snapshot is then held only briefly.
 
 ```sh
-npm -w apps/control-plane run billing-archive -- export --out <dir> --label <text>
+archive export --out /archive/<name> --label <text>
 ```
 
-`<dir>` must not exist. Choose a local path on storage that is inside the Kingdom. Copying it elsewhere is the operator's job, and it must stay inside the Kingdom. `<text>` is a free label for the run, for example `before-d4-production`.
+`<text>` is a free label for the run, for example `before-d4-production`.
 
 ### 4. Verify
 
 ```sh
-npm -w apps/control-plane run billing-archive -- verify <dir>
-npm -w apps/control-plane run billing-archive -- verify <dir> --against
+archive verify /archive/<name>
+archive verify /archive/<name> --against
 ```
 
 - `verify <dir>` works from the files alone: checksums, row counts, totals, links between records and receipt hashes.
-- `verify <dir> --against` also reads the live database in a new snapshot and lists every difference by table and id.
+- `verify <dir> --against` also reads the live database in a new snapshot and lists every difference by table and id. For the comparison it writes a scratch export, by default a hidden sibling of the archive (owner-only, removed afterwards). `--scratch <dir>` names another absolute path inside the mount.
 
 Exit codes: `0` ok, `1` verification failed, `2` usage or error.
 
@@ -139,22 +166,49 @@ Read the output, then record these in the release notes of the change:
 
 - The row counts per table, and that the excluded rows (draft invoices, receipts whose file was deleted) are counted and explained.
 - `data_checksum` from `manifest.json`.
-- The `sha256` of `manifest.json` itself (`sha256sum <dir>/manifest.json`).
+- The `sha256` of `manifest.json` itself (`sha256sum "$ARCHIVE_HOST_DIR"/<name>/manifest.json`).
 - The full output of `verify <dir> --against`, with the date.
-- The anomalies list. Every anomaly needs a written reason or a fix. An empty list is the expected result.
+- The `anomalies` list and the separate `null_references` counts.
+
+The two lists mean different things:
+
+- `anomalies` are real problems (`unresolved_reference` and the other kinds). Every anomaly needs a written reason, or a fix and a new export, before the drop. An empty list is the expected result.
+- `null_references` are counts of empty reference columns. They are information, not problems. Record them; they do not stop the drop.
 
 ### 6. Test data only
 
 A database may hold test data only. This is a judgement a person makes. The report helps:
 
 ```sh
-npm -w apps/control-plane run billing-archive -- test-data-report [--go-live YYYY-MM-DD]
+archive test-data-report [--go-live YYYY-MM-DD]
 ```
 
 It prints counts, signal names and at most 5 example ids. It never prints customer data and never decides. Read it, decide, and record the output and the decision. Signals that point to real money (live Moyasar successes, live saved cards) need a human answer before the database is treated as test data. A succeeded bank transfer is marked unknown: the tool cannot tell a test transfer from a real one.
 
-### The rule
+### 7. The rule
 
-- The D4 drop migrations must not run on a live control database before the output of `verify <dir> --against` is recorded.
-- A database with test data only may be dropped after the test-data report is recorded.
-- A failed verify (exit `1`) or an unexplained anomaly stops the drop.
+The D4 drop migrations do not run on a live control database when any of these holds:
+
+- `verify <dir>` or `verify <dir> --against` exited non-zero.
+- Any anomaly has no written reason.
+- `data_checksum`, the manifest `sha256` and the `--against` output are not yet recorded.
+
+A database with test data only may be dropped after the test-data report and the decision are recorded.
+
+### 8. After the drop
+
+Prove the kept archive is the recorded one:
+
+```sh
+archive verify /archive/<name> --expect <data_checksum from the release notes>
+```
+
+Then remove the role and the password file. `DROP OWNED` comes first: the role still holds its column grants, and `DROP ROLE` refuses while it does.
+
+```sh
+docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 <<'SQL'
+DROP OWNED BY liwan_billing_archive;
+DROP ROLE liwan_billing_archive;
+SQL
+rm ~/.billing-archive.env
+```

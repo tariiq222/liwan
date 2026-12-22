@@ -3,7 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Client, Pool } from 'pg'
 import { migrate } from '../db.js'
-import { TABLES } from '../billing-archive/registry.js'
+import { grantStatements } from '../billing-archive/grants.js'
 import { url } from './commercial-helpers.js'
 
 export const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -23,7 +23,6 @@ export const ID = {
 export const SECRETS = {
   callbackSecret: 'cb_secret_FIXTURE_0123456789abcdefghijklmnop',
   redirectToken: 'FIXTURE_REDIRECT_SESSION_TOKEN',
-  intentRef: 'pi_FIXTURE_INTENT_REF',
   adminLogin: 'fixture-admin-login@secret.example',
   adminName: 'Fixture Secret Administrator',
   outboxError: 'FIXTURE_OUTBOX_ERROR_TEXT',
@@ -33,7 +32,9 @@ export const SECRETS = {
   hostReceipt: 'FIXTURE_HOST_RECEIPT',
 }
 /** Excluded column names an archive's data files must not carry (the manifest and schema.json name them on purpose). */
-export const WITHHELD_NAMES = ['callback_secret', 'provider_intent_ref', 'redirect_url', 'provider_token', 'token_fingerprint', 'exp_month', 'exp_year', 'admin_login', 'admin_name', 'code_hash', 'evidence']
+/** The provider's intent id of the live form attempt: archived on purpose (it pays nothing without the vendor's keys). */
+export const INTENT_REF = 'pi_FIXTURE_INTENT_REF'
+export const WITHHELD_NAMES = ['callback_secret', 'redirect_url', 'provider_token', 'token_fingerprint', 'exp_month', 'exp_year', 'admin_login', 'admin_name', 'code_hash', 'evidence']
 export const RECEIPT_BYTES = Buffer.from('%PDF-1.4 fixture receipt')
 export const TOKEN_BOX = Buffer.concat([Buffer.from([5]), Buffer.from('ring1', 'latin1'), Buffer.alloc(12, 7), Buffer.alloc(16, 9), Buffer.from('FIXTURE_SEALED_TOKEN_BODY')])
 export const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
@@ -128,7 +129,7 @@ async function seed(client: Client) {
   const attempt = (id: string, invoiceId: string, order: string, provider: string, mode: string, kind: string, status: string, extra: Record<string, unknown> = {}) => q(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,kind,provider_intent_ref,callback_secret,redirect_url,receipt_id,recorded_by,review_state,payment_method_id,succeeded_at,created_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,'SAR',2,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'2026-12-02T10:00:00.000001Z')`,
   [id, order, invoiceId, provider, mode, extra.provider_ref ?? null, extra.amount ?? 10350, status, kind, extra.intent ?? null, extra.secret ?? null, extra.redirect ?? null, extra.receipt ?? null, extra.recorded_by ?? null, extra.review ?? null, extra.method ?? null, extra.succeeded ?? null])
-  await attempt(ID.attemptLive, ID.invoicePaid, ID.orderPaid, 'moyasar', 'live', 'form', 'succeeded', { provider_ref: 'pay_fixture_1', intent: SECRETS.intentRef, secret: SECRETS.callbackSecret, redirect: `https://pay.example.test/checkout?s=${SECRETS.redirectToken}`, succeeded: '2026-12-02T10:30:00Z' })
+  await attempt(ID.attemptLive, ID.invoicePaid, ID.orderPaid, 'moyasar', 'live', 'form', 'succeeded', { provider_ref: 'pay_fixture_1', intent: INTENT_REF, secret: SECRETS.callbackSecret, redirect: `https://pay.example.test/checkout?s=${SECRETS.redirectToken}`, succeeded: '2026-12-02T10:30:00Z' })
   await attempt(ID.attemptSimulator, ID.invoicePaid, ID.orderPaid, 'simulator', 'simulator', 'hosted_invoice', 'failed', { amount: 500 })
   await attempt(ID.attemptTransfer, ID.invoiceOpen, ID.orderNoInvoice, 'bank_transfer', 'live', 'bank_transfer', 'pending', { amount: 2300, receipt: ID.receipt, recorded_by: 'account:1', review: 'pending' })
   await attempt(ID.attemptDraft, ID.invoiceDraft, ID.orderPaid, 'moyasar', 'test', 'hosted_invoice', 'created', { amount: 115 })
@@ -163,7 +164,7 @@ async function seed(client: Client) {
   await q("SELECT setval('invoice_number_seq', 9, true)")
 }
 
-/** Creates the scratch database, migrates it, seeds it and makes a read-only role that holds column grants for exactly what the registry emits. */
+/** Creates the scratch database, migrates it, seeds it and makes a read-only role with exactly the grants the `grants` command prints. */
 export async function createFixtureDb(label: string): Promise<FixtureDb> {
   const name = `liwan_control_scratch_arch${label}${randomUUID().slice(0, 8).replace(/-/g, '')}`
   const admin = new Pool({ connectionString: withDb('postgres') })
@@ -179,15 +180,7 @@ export async function createFixtureDb(label: string): Promise<FixtureDb> {
   const reader = `liwan_archive_reader_${randomUUID().slice(0, 8).replace(/-/g, '')}`
   await pool.query(`CREATE ROLE ${reader} LOGIN PASSWORD 'scratch-password'`)
   await pool.query(`GRANT CONNECT ON DATABASE ${name} TO ${reader}`)
-  await pool.query(`GRANT USAGE ON SCHEMA public TO ${reader}`)
-  for (const table of TABLES) {
-    if (table.kind === 'sequence') { await pool.query(`GRANT SELECT ON ${table.name} TO ${reader}`); continue }
-    const columns = new Set(table.columns.filter(c => !c.sql || !c.needs).map(c => c.name))
-    for (const col of table.columns) for (const [t, c] of col.needs ?? []) if (t === table.name && c !== 'provider_token') columns.add(c)
-    if (table.name === 'payment_receipts') columns.add('content')
-    await pool.query(`GRANT SELECT (${[...columns].map(c => `"${c}"`).join(', ')}) ON ${table.name} TO ${reader}`)
-  }
-  await pool.query(`GRANT SELECT (restored_at) ON control_plane_state TO ${reader}`)
+  for (const statement of grantStatements(reader)) await pool.query(statement)
   const readerUrl = new URL(dbUrl)
   readerUrl.username = reader; readerUrl.password = 'scratch-password'
   const cleanup = async () => {

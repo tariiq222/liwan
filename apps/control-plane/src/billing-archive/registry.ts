@@ -114,7 +114,7 @@ const SETTINGS_BEFORE_AFTER: Tree = Object.fromEntries([...BILLING_SETTINGS_VIEW
 /** Keys of `audit_events.metadata` the archive keeps (ids, amounts and states). Every other key is dropped and counted in manifest.redactions. */
 export const AUDIT_METADATA_KEYS = ['attempt_id', 'event_id', 'refunded_minor', 'order_id', 'invoice_id', 'receipt_id', 'subscription_id', 'customer_id', 'adjustment_id',
   'amount_minor', 'currency', 'exponent', 'provider', 'mode', 'status', 'outcome', 'kind', 'cause', 'reason_code', 'payment_method_id', 'terms_revision_id',
-  'plan_revision_id', 'quote_id', 'release_id']
+  'plan_revision_id', 'quote_id', 'release_id', 'payment_id', 'provider_ref', 'void_invoice_ids', 'consent_text_version', 'target_revision_id']
 /** The two actions whose metadata is the whole before/after of a settings row. */
 export const SETTINGS_ACTIONS = ['billing.settings_updated', 'ai_billing.settings_updated']
 export const sqlList = (values: string[]): string => values.map(value => `'${value.replace(/'/g, "''")}'`).join(', ')
@@ -138,10 +138,12 @@ export const DENIED_KEYS = new Set(['client_address', 'to', 'email', 'recipient'
 
 /** The families of audit action that belong to billing. An action in a family that the list below does not know aborts the run. */
 export const BILLING_ACTION_PREFIXES = ['payment.', 'payment_method.', 'payment_token.', 'invoice.', 'invoices.', 'transfer.', 'receipt.', 'order.', 'ai_topup.', 'ai_billing.',
-  'billing.', 'customer_terms.', 'subscription.', 'trial.', 'auto_renew.', 'free_base_lock.']
+  'billing.', 'customer_terms.', 'subscription.', 'trial.', 'auto_renew.', 'free_base_lock.', 'plan.', 'bundle.']
 /** Every billing action the control plane writes (packages/commercial-contracts audit.ts AUDIT_ACTIONS, the billing families). A test keeps the two lists equal. */
 export const BILLING_ACTIONS = [
   'ai_billing.settings_updated', 'ai_topup.refunded', 'auto_renew.disabled', 'auto_renew.enabled', 'auto_renew.not_enabled', 'billing.settings_updated', 'customer_terms.created',
+  'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
+  'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
   'free_base_lock.failed', 'invoice.credit_pending', 'invoice.credit_refunded', 'invoice.refund_requested', 'invoice.replaced', 'invoice.voided', 'invoices.exported',
   'order.accepted', 'order.cancelled',
   'payment.bank_transfer_duplicate', 'payment.bank_transfer_received', 'payment.card_not_saved', 'payment.direct_payment_missing', 'payment.duplicate_charge', 'payment.duplicate_refunded',
@@ -201,10 +203,12 @@ export const TABLES: TableSpec[] = [
     columns: cols('invoice_id:uuid due_at:ts created_by:text created_at:ts'),
     withheld: [], exclusions: [underDraft('invoice_id')], refs: [{ column: 'invoice_id', to: ['invoices.id'] }] },
   { name: 'payment_attempts', tier: 'A', key: ['id'],
-    columns: cols(`id:uuid order_id:uuid invoice_id:uuid provider:text mode:text provider_ref:text merchant_ref:text amount_minor:bigint currency:text exponent:int status:text created_at:ts updated_at:ts
+    columns: cols(`id:uuid order_id:uuid invoice_id:uuid provider:text mode:text provider_ref:text provider_intent_ref:text merchant_ref:text amount_minor:bigint currency:text exponent:int status:text created_at:ts updated_at:ts
       value_date:date succeeded_at:ts kind:text save_card:bool consent_at:ts consent_text_version:text declined_payment_ref:text opened_by:text payment_method_id:uuid charge_sent_at:ts
       payment_hold_until:ts receipt_id:uuid recorded_by:text review_state:text reviewed_by:text reviewed_at:ts review_reason:text trial_ends_at:ts`),
-    withheld: [...withheld(CREDENTIAL, 'callback_secret', 'provider_intent_ref'), { column: 'redirect_url', reason: 'a provider checkout link that carries the payer session: it is never archived' }],
+    // provider_intent_ref is the provider's payment-intent id (schema_061), the only provider link of a form attempt. Reading or cancelling an intent
+    // takes the vendor's secret key and paying one takes its client_secret (never stored here), so the id alone pays nothing: it is archived.
+    withheld: [...withheld(CREDENTIAL, 'callback_secret'), { column: 'redirect_url', reason: 'a provider checkout link that carries the payer session: it is never archived' }],
     exclusions: [underDraft('invoice_id')],
     refs: [{ column: 'order_id', to: ['orders.id'] }, { column: 'invoice_id', to: ['invoices.id'] }, { column: 'payment_method_id', to: ['payment_methods.id'] }, { column: 'receipt_id', to: ['payment_receipts.id'] }] },
   { name: 'payment_events', tier: 'A', key: ['id'],
@@ -376,9 +380,9 @@ export const NOT_BILLING: { name: string; reason: string }[] = [
   ...['operation_events_id_seq', 'shared_job_events_id_seq', 'usage_snapshots_id_seq', 'vendor_accounts_id_seq'].map(name => ({ name, reason: 'id sequence of a table that is not archived' })),
 ]
 
+/** The registry entry of an archived table; an unknown name is a programming error. */
 export const tableSpec = (name: string): TableSpec => {
   const spec = TABLES.find(t => t.name === name)
   if (!spec) throw new Error(`billing-archive: no such registry table ${name}`)
   return spec
 }
-export const archivedNames = (): string[] => TABLES.map(t => t.name)
