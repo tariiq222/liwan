@@ -1,0 +1,9 @@
+{
+  "subscriptions": {
+    "title": "Subscriptions",
+    "empty": "No records yet",
+    "nav": {
+      "records": "Records"
+    }
+  }
+}
