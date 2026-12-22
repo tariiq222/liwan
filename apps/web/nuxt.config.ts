@@ -93,6 +93,9 @@ export default defineNuxtConfig({
     customerCommercialIssuer: '',
     customerCommercialPublicOrigin: '',
     customerCommercialTenantId: '',
+    // In-product feedback form (server/api/feedback): the vendor Helpdesk intake and the file holding each tenant's intake key.
+    feedbackIntakeUrl: '',
+    feedbackIntakeKeysFile: '',
     // Origins of the marketing site (comma separated) that may read the public pricing and post the contact form.
     marketingSiteOrigins: '',
     odooUrl: odoo,

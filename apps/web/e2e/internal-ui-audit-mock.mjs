@@ -11,6 +11,7 @@ import { crmPreviewWrite } from './crm-ui-preview-data.mjs'
 import { INBOX_CAPABILITIES, INBOX_FEATURES, inboxPreviewData, resetInboxPreview } from './inbox-ui-preview-data.mjs'
 import { handleCommercial } from './commercial-mock-routes.mjs'
 import { handlePublicAppointments } from './appointments-mock-routes.mjs'
+import { handleFeedbackIntake } from './feedback-mock-routes.mjs'
 import { baselineGateCheck, handleBaselines } from './pmo-baseline-mock-routes.mjs'
 import { handleChanges } from './pmo-change-mock-routes.mjs'
 import { handleEvm } from './pmo-evm-mock-routes.mjs'
@@ -493,6 +494,8 @@ async function handle(req, res) {
 
   // The payer's routes answer without a session: the access token in the request is the only credential.
   if (await handlePublicPayments(req, res, path, url, { json, readBody })) return
+  // The vendor Helpdesk intake the feedback form calls answers by its key alone, never by session.
+  if (await handleFeedbackIntake(req, res, path, { json, readBody })) return
   // The invited requester's routes answer without a session too: the booking's access token is the only credential.
   if (await handlePublicAppointments(req, res, path, url, { json, readBody })) return
   // The customer's quotation link answers without a session too: the quotation's access token is the only credential.

@@ -208,6 +208,9 @@ services:
       # Optional error reporting (deploy/OPERATIONS.md, "Error reporting"). Empty DSN: nothing is initialised or sent.
       NUXT_SENTRY_DSN: "${NUXT_SENTRY_DSN:-}"
       NUXT_SENTRY_ENVIRONMENT: "${NUXT_SENTRY_ENVIRONMENT:-}"
+      # In-product feedback form: the vendor Helpdesk intake and the key file under /etc/liwan (deploy/environments/README.md). Empty: the form is not offered.
+      NUXT_FEEDBACK_INTAKE_URL: "${NUXT_FEEDBACK_INTAKE_URL:-}"
+      NUXT_FEEDBACK_INTAKE_KEYS_FILE: "${NUXT_FEEDBACK_INTAKE_KEYS_FILE:-}"
       # @if LIWAN_STACK_COMMERCIAL_EDGE
       NUXT_CUSTOMER_COMMERCIAL_ENABLED: "true"
       NUXT_PUBLIC_CUSTOMER_COMMERCIAL_ENABLED: "true"
