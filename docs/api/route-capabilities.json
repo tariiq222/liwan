@@ -3555,6 +3555,20 @@
       "handler": "get_status",
       "no_capability_reason": null
     },
+    "GET /api/v1/helpdesk/intakes": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "list_intakes",
+      "no_capability_reason": null
+    },
     "GET /api/v1/helpdesk/reference": {
       "addon": "liwan_helpdesk",
       "auth": "user",
@@ -3583,6 +3597,20 @@
         "helpdesk.reports"
       ],
       "handler": "reports",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/helpdesk/request-types": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "list_request_types",
       "no_capability_reason": null
     },
     "GET /api/v1/helpdesk/settings": {
@@ -9487,6 +9515,34 @@
       "handler": "patch_tax",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/helpdesk/intakes/{intake_id}": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "update_intake",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/helpdesk/request-types/{code}": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "update_request_type",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/helpdesk/settings": {
       "addon": "liwan_helpdesk",
       "auth": "user",
@@ -13841,6 +13897,20 @@
       "handler": "request_mode",
       "no_capability_reason": null
     },
+    "POST /api/v1/helpdesk/intakes": {
+      "addon": "liwan_helpdesk",
+      "auth": "user",
+      "capability_keys": [
+        "helpdesk.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "create_intake",
+      "no_capability_reason": null
+    },
     "POST /api/v1/helpdesk/settings/categories": {
       "addon": "liwan_helpdesk",
       "auth": "user",
@@ -16043,6 +16113,18 @@
       ],
       "handler": "create_tag",
       "no_capability_reason": null
+    },
+    "POST /api/v1/integration/helpdesk/tickets": {
+      "addon": "liwan_helpdesk",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [
+        "helpdesk.enabled"
+      ],
+      "handler": "create_ticket",
+      "no_capability_reason": "The tenant's ticket intake under /api/v1/integration/ (auth='integration_key', decision F): the integration key is the credential. The auth method checks the scope `helpdesk.tickets.create`, the key's company, the bound intake and the feature before the handler runs, and the machine identity holds a create-only ACL on tickets; no user capability applies. Every refusal is the same 404."
     },
     "POST /api/v1/integrations/connections": {
       "addon": "liwan_integrations_sa",

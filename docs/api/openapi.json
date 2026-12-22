@@ -61255,6 +61255,100 @@
         ],
         "type": "object"
       },
+      "HelpdeskRequestAnswerSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "follow_up_url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "next_step": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ticket_number": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_number",
+          "follow_up_url",
+          "next_step"
+        ],
+        "type": "object"
+      },
+      "HelpdeskRequestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "body": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "page": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "feedback",
+              "issue",
+              "app_trial",
+              "subscription_change",
+              "subscription_cancel"
+            ],
+            "type": "string"
+          },
+          "user": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "maxLength": 254,
+                "minLength": 1,
+                "type": "string"
+              },
+              "login": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "email",
+              "login"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "type",
+          "subject",
+          "body",
+          "page",
+          "user"
+        ],
+        "type": "object"
+      },
       "HelpdeskResourceSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -62678,6 +62772,23 @@
                   ],
                   "type": "string"
                 },
+                "request_type": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "feedback",
+                        "issue",
+                        "app_trial",
+                        "subscription_change",
+                        "subscription_cancel"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "requester": {
                   "additionalProperties": false,
                   "properties": {
@@ -62874,6 +62985,7 @@
                 "requester",
                 "category",
                 "type",
+                "request_type",
                 "channel",
                 "tags",
                 "sla",
@@ -63076,6 +63188,23 @@
             ],
             "type": "string"
           },
+          "request_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "feedback",
+                  "issue",
+                  "app_trial",
+                  "subscription_change",
+                  "subscription_cancel"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "requester": {
             "additionalProperties": false,
             "properties": {
@@ -63272,6 +63401,7 @@
           "requester",
           "category",
           "type",
+          "request_type",
           "channel",
           "tags",
           "sla",
@@ -63488,6 +63618,62 @@
             },
             "type": "array"
           },
+          "request_application": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_page": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_requester": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "login": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "email",
+                  "login"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "feedback",
+                  "issue",
+                  "app_trial",
+                  "subscription_change",
+                  "subscription_cancel"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "requester": {
             "additionalProperties": false,
             "properties": {
@@ -63684,6 +63870,7 @@
           "requester",
           "category",
           "type",
+          "request_type",
           "channel",
           "tags",
           "sla",
@@ -63695,6 +63882,9 @@
           "assigned_at",
           "closed_at",
           "attachments",
+          "request_requester",
+          "request_page",
+          "request_application",
           "portal_link"
         ],
         "type": "object"
@@ -112499,6 +112689,331 @@
         ],
         "type": "object"
       },
+      "IntakeCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "category_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "IntakeListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "category": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "priority": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "0",
+                        "1",
+                        "2",
+                        "3"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "team": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "enabled",
+                "team",
+                "category",
+                "priority"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "IntakePrioritySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ],
+        "type": "string"
+      },
+      "IntakeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "team",
+          "category",
+          "priority"
+        ],
+        "type": "object"
+      },
+      "IntakeUpdateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "category_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "IntegrationAuthSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -145467,6 +145982,194 @@
           "expires_at",
           "last_used_at"
         ],
+        "type": "object"
+      },
+      "RequestTypeCodeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "feedback",
+          "issue",
+          "app_trial",
+          "subscription_change",
+          "subscription_cancel"
+        ],
+        "type": "string"
+      },
+      "RequestTypeListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "feedback",
+                    "issue",
+                    "app_trial",
+                    "subscription_change",
+                    "subscription_cancel"
+                  ],
+                  "type": "string"
+                },
+                "next_step_ar": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "next_step_en": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "team": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "team",
+                "next_step_ar",
+                "next_step_en"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "RequestTypeSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "feedback",
+              "issue",
+              "app_trial",
+              "subscription_change",
+              "subscription_cancel"
+            ],
+            "type": "string"
+          },
+          "next_step_ar": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "next_step_en": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "team",
+          "next_step_ar",
+          "next_step_en"
+        ],
+        "type": "object"
+      },
+      "RequestTypeUpdateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "next_step_ar": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_step_en": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "RoleAssignmentInputSchema": {
@@ -187295,6 +187998,137 @@
         }
       }
     },
+    "/api/v1/helpdesk/intakes": {
+      "get": {
+        "operationId": "liwan_helpdesk.HelpdeskIntakeSettingsController.list_intakes.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_intakes",
+        "tags": [
+          "liwan_helpdesk"
+        ],
+        "x-liwan": {
+          "addon": "liwan_helpdesk",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "helpdesk",
+          "controller": "HelpdeskIntakeSettingsController",
+          "feature_keys": [
+            "helpdesk.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_intakes",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
+      "post": {
+        "operationId": "liwan_helpdesk.HelpdeskIntakeSettingsController.create_intake.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "create_intake",
+        "tags": [
+          "liwan_helpdesk"
+        ],
+        "x-liwan": {
+          "addon": "liwan_helpdesk",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "helpdesk",
+          "controller": "HelpdeskIntakeSettingsController",
+          "feature_keys": [
+            "helpdesk.enabled"
+          ],
+          "feature_operation": null,
+          "handler": "create_intake",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/helpdesk/intakes/{intake_id}": {
+      "patch": {
+        "operationId": "liwan_helpdesk.HelpdeskIntakeSettingsController.update_intake.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "intake_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "update_intake",
+        "tags": [
+          "liwan_helpdesk"
+        ],
+        "x-liwan": {
+          "addon": "liwan_helpdesk",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "helpdesk",
+          "controller": "HelpdeskIntakeSettingsController",
+          "feature_keys": [
+            "helpdesk.enabled"
+          ],
+          "feature_operation": null,
+          "handler": "update_intake",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/helpdesk/reference": {
       "get": {
         "operationId": "liwan_helpdesk.HelpdeskSettingsController.reference.get",
@@ -187372,6 +188206,99 @@
           "feature_operation": "read",
           "handler": "reports",
           "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/helpdesk/request-types": {
+      "get": {
+        "operationId": "liwan_helpdesk.HelpdeskIntakeSettingsController.list_request_types.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "list_request_types",
+        "tags": [
+          "liwan_helpdesk"
+        ],
+        "x-liwan": {
+          "addon": "liwan_helpdesk",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "helpdesk",
+          "controller": "HelpdeskIntakeSettingsController",
+          "feature_keys": [
+            "helpdesk.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "list_request_types",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/helpdesk/request-types/{code}": {
+      "patch": {
+        "operationId": "liwan_helpdesk.HelpdeskIntakeSettingsController.update_request_type.patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "update_request_type",
+        "tags": [
+          "liwan_helpdesk"
+        ],
+        "x-liwan": {
+          "addon": "liwan_helpdesk",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "helpdesk",
+          "controller": "HelpdeskIntakeSettingsController",
+          "feature_keys": [
+            "helpdesk.enabled"
+          ],
+          "feature_operation": null,
+          "handler": "update_request_type",
+          "readonly": false,
           "route_type": "json2"
         }
       }
@@ -207124,6 +208051,47 @@
           ],
           "feature_operation": "write",
           "handler": "put_working_hours",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/integration/helpdesk/tickets": {
+      "post": {
+        "description": "Integration key in `Authorization: Bearer`, no session cookie. Every refused request (unknown or disabled key, missing scope, unbound record, origin) answers the same 404.",
+        "operationId": "liwan_helpdesk.HelpdeskIntakeController.create_ticket.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "create_ticket",
+        "tags": [
+          "liwan_helpdesk"
+        ],
+        "x-liwan": {
+          "addon": "liwan_helpdesk",
+          "api_handler": true,
+          "auth": "integration_key",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "HelpdeskIntakeController",
+          "feature_keys": [
+            "helpdesk.enabled"
+          ],
+          "feature_operation": null,
+          "handler": "create_ticket",
           "readonly": false,
           "route_type": "json2"
         }

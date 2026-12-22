@@ -382,10 +382,12 @@ def select_working_company(company_id):
 
 
 def chooses_company(func):
-    """Declare that the route's ``company_id`` payload names the company to work in, which the route checks itself.
+    """Declare that the route handles a payload ``company_id`` itself, which the generic check would otherwise answer first.
 
-    Every other write answers not-found for a payload company outside the request set; for the switch that set is
-    the company being left, so the generic check would refuse the very choice the route exists to make.
+    Every other write answers not-found for a payload company outside the request set. A route marked here owns the
+    answer: the company switch checks the company it is asked to work in (the request set is the company being left, so
+    the generic check would refuse the very choice the route exists to make), and a route whose company comes from
+    elsewhere (an integration key) refuses a body ``company_id`` itself as an unknown field.
     """
     func._liwan_chooses_company = True
     return func
