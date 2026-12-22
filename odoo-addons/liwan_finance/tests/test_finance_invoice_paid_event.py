@@ -1,0 +1,355 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""``finance.invoice.paid``: announced once per customer invoice that becomes paid, whatever created it."""
+import base64
+import importlib.util
+import ipaddress
+import json
+import os
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+from odoo import Command
+from odoo.tests import tagged
+
+from .write_common import INVOICES, PASSWORD, PAYMENTS, LiwanFinanceWriteCase
+from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_core.models import secret_box
+from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
+from odoo.addons.liwan_finance.models.payment_reminder import MAIL_KIND
+
+SENDER = 'no-reply@liwanos.example'
+PUBLIC_ADDRESS = '93.184.216.34'
+ENDPOINT_URL = 'https://hooks.example.com/in'
+CUSTOMER_REF = 'CUST-0318'
+UNDO = 'undo the transaction'
+DATA_KEYS = {'invoice_id', 'customer_external_ref', 'lines'}
+LINE_KEYS = {'product_code', 'quantity'}
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceInvoicePaidEvent(LiwanFinanceWriteCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        key_patch = patch.dict(os.environ, {secret_box.KEYS_ENV: f'k1:{key}', secret_box.KEY_ID_ENV: 'k1'})
+        key_patch.start()
+        cls.addClassCleanup(key_patch.stop)
+        cls.env['ir.config_parameter'].set_param('mail.default.from', SENDER)
+        cls.customer = cls.env['res.partner'].create({'name': 'Event Customer', 'ref': CUSTOMER_REF, 'email': 'customer@example.com', 'liwan_party': True})
+        cls.vendor.country_id = cls.env.ref('base.sa')
+        cls.crm = cls.env['product.product'].create({'name': 'CRM', 'default_code': 'APP-CRM', 'type': 'service'})
+        cls.credit = cls.env['product.product'].create({'name': 'AI credit', 'default_code': 'AI-CREDIT-100', 'type': 'service'})
+        cls.codeless = cls.env['product.product'].create({'name': 'No code', 'type': 'service'})
+
+    def setUp(self):
+        super().setUp()
+        # The endpoint URL is checked against DNS: it resolves to a public address, nothing leaves the test.
+        self.patch(
+            type(self.env['liwan.integration.webhook']), '_liwan_resolve',
+            lambda model, host, port: [ipaddress.ip_address(PUBLIC_ADDRESS)],
+        )
+        self.endpoints = {company: self.subscribe(company) for company in (self.company, self.other_company)}
+
+    # --- helpers ---------------------------------------------------------------------------------------
+
+    def subscribe(self, company):
+        """An active endpoint of ``company`` that receives the event, so events are really stored."""
+        endpoint, _secret = self.env['liwan.integration.endpoint'].with_company(company)._liwan_create_endpoint({
+            'name': 'Receiver', 'url': ENDPOINT_URL, 'event_types': [EVENT_TYPE],
+        })
+        return endpoint
+
+    def line(self, product=None, quantity=1, **values):
+        return Command.create({
+            'name': product.name if product else 'Free text', 'product_id': product.id if product else False,
+            'quantity': quantity, 'price_unit': 100, 'tax_ids': [], **values,
+        })
+
+    def make_move(self, move_type='out_invoice', lines=None, company=None, partner=None, post=True, **values):
+        company = company or self.company
+        move = self.env['account.move'].with_company(company).create({
+            'move_type': move_type, 'partner_id': (partner or self.customer).id, 'invoice_date': '2026-10-18',
+            'invoice_date_due': '2026-10-18', 'invoice_line_ids': lines or [self.line(self.crm, 2)], **values,
+        })
+        if post:
+            move.action_post()
+        return move
+
+    def settle(self, move, amount=None):
+        """Register a payment of ``amount`` (the whole residual by default) on ``move``."""
+        company = move.company_id
+        self.env['account.payment.register'].with_company(company).with_context(
+            active_model='account.move', active_ids=move.ids,
+        ).create({
+            'amount': move.amount_residual if amount is None else amount, 'payment_date': '2026-11-01',
+            'journal_id': self._journal(company, 'bank').id,
+        }).action_create_payments()
+
+    def events(self, company=None):
+        return self.env['liwan.integration.event'].sudo().search([
+            ('event_type', '=', EVENT_TYPE), ('company_id', '=', (company or self.company).id),
+        ], order='id')
+
+    def data_of(self, event):
+        return json.loads(event.body)['data']
+
+    def only_event(self, company=None):
+        event = self.events(company)
+        self.assertEqual(len(event), 1, event.mapped('body'))
+        return event
+
+    # --- the event -------------------------------------------------------------------------------------
+
+    def test_paying_in_full_emits_one_event_with_the_exact_data(self):
+        section = Command.create({'display_type': 'line_section', 'name': 'Section'})
+        move = self.make_move(lines=[
+            section, self.line(self.crm, 5), self.line(self.credit, 2), self.line(self.codeless, 1.5),
+            self.line(None, 3), self.line(self.crm, 0), self.line(self.crm, -1),
+        ])
+        self.assertTrue(move.amount_total > 0)
+        self.assertFalse(self.events())
+        self.settle(move)
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
+        event = self.only_event()
+        self.assertEqual(self.data_of(event), {
+            'invoice_id': move.id,
+            'customer_external_ref': CUSTOMER_REF,
+            'lines': [
+                {'product_code': 'APP-CRM', 'quantity': 5},
+                {'product_code': 'AI-CREDIT-100', 'quantity': 2},
+                {'product_code': None, 'quantity': 1.5},
+                {'product_code': None, 'quantity': 3},
+            ],
+        })
+        self.assertTrue(move.liwan_paid_announced_at)
+
+    def test_the_data_has_exactly_the_contract_keys_and_plain_numbers(self):
+        move = self.make_move(lines=[self.line(self.crm, 5), self.line(self.codeless, 0.1)])
+        self.settle(move)
+        data = self.data_of(self.only_event())
+        self.assertEqual(set(data), DATA_KEYS)
+        self.assertEqual([set(entry) for entry in data['lines']], [LINE_KEYS, LINE_KEYS])
+        self.assertEqual([entry['quantity'] for entry in data['lines']], [5, 0.1])
+        self.assertIsInstance(data['lines'][0]['quantity'], int)
+        self.assertIn('"quantity":5}', self.only_event().body)
+
+    def test_a_customer_without_a_reference_is_sent_with_null(self):
+        nameless = self.env['res.partner'].create({'name': 'No Ref', 'liwan_party': True})
+        move = self.make_move(partner=nameless)
+        self.settle(move)
+        self.assertIsNone(self.data_of(self.only_event())['customer_external_ref'])
+
+    def test_a_contact_reports_the_reference_of_its_commercial_party(self):
+        contact = self.env['res.partner'].create({'name': 'Accounts desk', 'parent_id': self.customer.id})
+        move = self.make_move(partner=contact)
+        self.settle(move)
+        self.assertEqual(self.data_of(self.only_event())['customer_external_ref'], CUSTOMER_REF)
+
+    def test_the_payment_route_announces_it_too(self):
+        created = self.api('POST', INVOICES, json=self.invoice_body(partner_id=self.customer.id))
+        self.assertEqual(created.status_code, 201, created.text)
+        posted = self.post_invoice(created.json()['id'])
+        paid = self.api('POST', PAYMENTS, json=self.pay_body([posted]))
+        self.assertEqual(paid.status_code, 201, paid.text)
+        self.assertEqual(self.data_of(self.only_event())['invoice_id'], posted['id'])
+
+    def test_a_payer_with_only_payment_capabilities_announces_it_too(self):
+        move = self.make_move()
+        payer = self.user_with('paid_event_payer', [
+            'finance.payments.manage', 'finance.payments.post', 'finance.payments.read', 'finance.invoices.read',
+        ])
+        self.authenticate(payer.login, PASSWORD)
+        body = self.pay_body([{'id': move.id, 'amount_residual': move.amount_residual}])
+        self.assertEqual(self.api('POST', PAYMENTS, json=body).status_code, 201)
+        self.assertEqual(self.data_of(self.only_event())['invoice_id'], move.id)
+
+    def test_a_debit_note_counts(self):
+        origin = self.make_move()
+        debit = self.make_move(debit_origin_id=origin.id)
+        self.assertTrue(debit.debit_origin_id)
+        self.settle(debit)
+        self.assertEqual(self.data_of(self.only_event())['invoice_id'], debit.id)
+
+    # --- exactly once ----------------------------------------------------------------------------------
+
+    def test_a_second_payment_call_or_reconcile_emits_nothing_more(self):
+        move = self.make_move()
+        self.settle(move)
+        move._invoice_paid_hook()
+        move._liwan_announce_paid()
+        self.assertEqual(len(self.events()), 1)
+
+    def test_paying_again_after_an_unreconcile_emits_nothing_more(self):
+        move = self.make_move()
+        self.settle(move)
+        announced = move.liwan_paid_announced_at
+        move.line_ids.filtered(lambda line: line.account_id.account_type == 'asset_receivable').remove_move_reconcile()
+        self.assertEqual(move.payment_state, 'not_paid')
+        self.settle(move)
+        self.assertIn(move.payment_state, ('paid', 'in_payment'))
+        self.assertEqual(len(self.events()), 1)
+        self.assertEqual(move.liwan_paid_announced_at, announced)
+
+    def test_a_partial_payment_emits_nothing_and_completing_it_emits_once(self):
+        move = self.make_move()
+        self.settle(move, 50)
+        self.assertEqual(move.payment_state, 'partial')
+        self.assertFalse(self.events())
+        self.assertFalse(move.liwan_paid_announced_at)
+        self.settle(move)
+        self.assertEqual(len(self.events()), 1)
+
+    def test_in_payment_turning_paid_after_the_statement_emits_nothing_more(self):
+        move = self.make_move()
+        self.settle(move)
+        move.write({'payment_state': 'paid'})
+        move._invoice_paid_hook()
+        self.assertEqual(len(self.events()), 1)
+
+    def test_a_zero_total_invoice_is_announced_when_it_is_posted(self):
+        move = self.make_move(lines=[self.line(self.crm, 1, price_unit=0)])
+        self.assertEqual(move.payment_state, 'paid')
+        self.assertEqual(self.data_of(self.only_event())['invoice_id'], move.id)
+
+    def test_two_invoices_paid_together_emit_in_id_order(self):
+        first, second = self.make_move(), self.make_move()
+        self.env['account.payment.register'].with_context(
+            active_model='account.move', active_ids=(second | first).ids,
+        ).create({
+            'payment_date': '2026-11-01', 'journal_id': self._journal(self.company, 'bank').id, 'group_payment': True,
+        }).action_create_payments()
+        self.assertEqual([self.data_of(event)['invoice_id'] for event in self.events()], [first.id, second.id])
+
+    # --- what is not announced -------------------------------------------------------------------------
+
+    def test_a_bill_a_credit_note_and_a_draft_emit_nothing(self):
+        bill = self.make_move('in_invoice', partner=self.vendor, lines=[
+            self.line(self.crm, 2, tax_ids=[Command.set(self.purchase_vat.ids)]),
+        ])
+        refund = self.make_move('out_refund')
+        draft = self.make_move(post=False)
+        self.settle(bill)
+        self.settle(refund)
+        draft._invoice_paid_hook()
+        self.assertFalse(self.events())
+        self.assertFalse(any((bill | refund | draft).mapped('liwan_paid_announced_at')))
+
+    def test_a_cancelled_invoice_emits_nothing(self):
+        move = self.make_move()
+        move.button_draft()
+        move.button_cancel()
+        move._invoice_paid_hook()
+        self.assertFalse(move.liwan_paid_announced_at)
+        self.assertFalse(self.events())
+
+    # --- nobody listens --------------------------------------------------------------------------------
+
+    def test_a_closed_feature_stores_nothing_but_decides_it_once(self):
+        move = self.make_move()
+        set_probe_feature(self, key='finance.enabled', enabled=False)
+        self.settle(move)
+        self.assertFalse(self.events())
+        self.assertTrue(move.liwan_paid_announced_at)
+        set_probe_feature(self, key='finance.enabled', enabled=True)
+        move._invoice_paid_hook()
+        self.assertFalse(self.events())
+
+    def test_closed_integrations_store_nothing_but_set_the_flag(self):
+        move = self.make_move()
+        set_probe_feature(self, key='integrations.enabled', enabled=False)
+        self.settle(move)
+        self.assertFalse(self.events())
+        self.assertTrue(move.liwan_paid_announced_at)
+
+    def test_without_a_subscriber_nothing_is_stored_and_the_flag_is_set(self):
+        self.endpoints[self.company].unlink()
+        move = self.make_move()
+        self.settle(move)
+        self.assertFalse(self.events())
+        self.assertTrue(move.liwan_paid_announced_at)
+        self.subscribe(self.company)
+        move._invoice_paid_hook()
+        self.assertFalse(self.events())
+
+    # --- transaction and company -----------------------------------------------------------------------
+
+    def test_a_rollback_leaves_neither_the_flag_nor_the_event(self):
+        move = self.make_move()
+        with self.assertRaises(RuntimeError), self.env.cr.savepoint():
+            self.settle(move)
+            self.assertEqual(len(self.events()), 1)
+            raise RuntimeError(UNDO)
+        self.env.invalidate_all()
+        self.assertFalse(move.liwan_paid_announced_at)
+        self.assertFalse(self.events())
+        self.settle(move)
+        self.assertEqual(len(self.events()), 1)
+
+    def test_the_event_belongs_to_the_company_of_the_invoice(self):
+        mine = self.make_move()
+        theirs = self.make_move(company=self.other_company, partner=self.partner)
+        self.settle(mine)
+        self.settle(theirs)
+        self.assertEqual(self.data_of(self.only_event(self.company))['invoice_id'], mine.id)
+        self.assertEqual(self.data_of(self.only_event(self.other_company))['invoice_id'], theirs.id)
+
+    def test_the_company_of_the_invoice_wins_over_the_company_of_the_user(self):
+        theirs = self.make_move(company=self.other_company, partner=self.partner)
+        self.settle(theirs)
+        self.env['account.move'].with_company(self.company)._invoice_paid_hook()
+        self.assertFalse(self.events(self.company))
+        self.assertEqual(len(self.events(self.other_company)), 1)
+
+    # --- the stored fact -------------------------------------------------------------------------------
+
+    def test_a_copy_and_a_reversal_do_not_inherit_the_flag(self):
+        move = self.make_move()
+        self.settle(move)
+        self.assertTrue(move.liwan_paid_announced_at)
+        self.assertFalse(move.copy().liwan_paid_announced_at)
+        reversal = move._reverse_moves([{'invoice_date': '2026-11-02'}])
+        self.assertFalse(reversal.liwan_paid_announced_at)
+
+    def test_the_backfill_marks_history_only_and_is_idempotent(self):
+        paid = self.make_move()
+        self.settle(paid)
+        unpaid = self.make_move()
+        for move in paid:
+            self.env.cr.execute('UPDATE account_move SET liwan_paid_announced_at = NULL WHERE id = %s', (move.id,))
+        self.env.invalidate_all()
+        script, = (Path(__file__).parents[1] / 'migrations').glob('19.0.1.26.0/post-invoice-paid-announced.py')
+        spec = importlib.util.spec_from_file_location('post_invoice_paid_announced', script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate(self.env.cr, None)
+        self.env.invalidate_all()
+        self.assertFalse(paid.liwan_paid_announced_at)
+        module.migrate(self.env.cr, '19.0.1.25.0')
+        self.env.invalidate_all()
+        stamp = paid.liwan_paid_announced_at
+        self.assertTrue(stamp)
+        self.assertFalse(unpaid.liwan_paid_announced_at)
+        module.migrate(self.env.cr, '19.0.1.25.0')
+        self.env.invalidate_all()
+        self.assertEqual(paid.liwan_paid_announced_at, stamp)
+
+    # --- reminders -------------------------------------------------------------------------------------
+
+    def test_a_payment_still_cancels_the_queued_payment_reminder(self):
+        row = self.env['liwan.finance.settings'].search([('company_id', '=', self.company.id)])
+        row.write({'payment_reminders_enabled': True})
+        move = self.make_move(invoice_date_due='2026-11-20')
+        reminders = self.env['liwan.finance.payment.reminder']
+        with patch.object(type(reminders), '_liwan_today', lambda _self, _company: date(2026, 11, 20)), \
+                patch.object(type(self.env['ir.cron']), '_commit_progress', return_value=float('inf')):
+            reminders._liwan_run_payment_reminders()
+        mail = self.env['mail.mail'].search([
+            ('model', '=', 'account.move'), ('res_id', '=', move.id), ('liwan_kind', '=', MAIL_KIND),
+        ])
+        self.assertEqual(mail.state, 'outgoing')
+        self.settle(move)
+        self.assertEqual(mail.state, 'cancel')
+        self.assertEqual(len(self.events()), 1)

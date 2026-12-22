@@ -1571,6 +1571,21 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   step sent, unique on `(move_id, offset_days, due_date)`: two overlapping runs cannot send the same step twice, and a
   changed due date starts its steps again.
 
+## Event `finance.invoice.paid`
+
+- Registered in the integrations event registry (`models/integration_registry.py`, feature `finance.enabled`) and emitted
+  by `models/invoice_paid_event.py` from `_invoice_paid_hook`, in the transaction that pays the invoice: once per customer
+  invoice (`out_invoice`, debit notes included; never credit notes, bills or receipts) that Odoo reports as `paid` or
+  `in_payment`, whatever created it (payment route, bank reconciliation, payment gateway, zero total at posting).
+- `data` is exactly `{invoice_id, customer_external_ref, lines: [{product_code, quantity}]}`: the `res.partner.ref` of the
+  commercial party (or null), and one entry per product line with a quantity above zero in sequence order (a line without
+  a product or without a code is sent with a null `product_code`). No totals, number or currency.
+- Exactly once: `liwan_paid_announced_at` is written and flushed before the emit. The announcement is decided once, also
+  when nobody listens or the feature is off, so an endpoint created later never receives history (the `19.0.1.26.0`
+  migration marks every already paid invoice). Odoo's REPEATABLE READ makes a concurrent claim fail with a serialization
+  error that Odoo retries. A copy or a reversal does not inherit the mark. An invoice unreconciled and paid again is not
+  announced again, and a refund is its own later fact.
+
 ## Fiscal positions and Saudi import VAT
 
 - `GET /fiscal-positions[?q=&archived=&limit=&offset=]` and `GET /fiscal-positions/<id>` (`finance.taxes.read`), plus
