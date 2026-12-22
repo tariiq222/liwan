@@ -95,14 +95,15 @@ suite('billing source pull pass', () => {
     expect((await state()).last_success_started_at).not.toBeNull()
   })
 
-  it('aborts the pass at an apply error: the later items are not applied and nothing moves', async () => {
+  it('isolates an item that fails to apply: the walk goes on, the pass fails at its end and nothing moves', async () => {
     const client = stubClient()
     client.pullPage.mockResolvedValue({ items: [item(1, 1), item(2, 2), item(3, 3)], total: 3 })
-    apply.mockResolvedValueOnce('stored').mockRejectedValueOnce(new Error('deadlock detected'))
+    apply.mockResolvedValueOnce('stored').mockRejectedValueOnce(new Error('deadlock detected for secret-payload')).mockResolvedValueOnce('stored')
     const log = vi.fn()
     expect(await runPullPass(pool, { client, ctx, log })).toEqual({ state: 'failed', errorClass: 'apply_failed', consecutiveFailures: 1 })
-    expect(apply).toHaveBeenCalledTimes(2)
+    expect(apply).toHaveBeenCalledTimes(3)
     expect(await state()).toMatchObject({ cursor_updated_at: null, last_success_started_at: null, last_error: 'apply_failed' })
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret-payload')
   })
 
   it('aborts at a last row whose position cannot be read, since the next page could not continue', async () => {

@@ -98,6 +98,19 @@ describe('source client failure classes', () => {
     expect((await failure(clientWith((async () => new Response('x', { headers: { 'content-length': '99999999' } })) as unknown as typeof fetch).pullPage(page))).code).toBe('invalid_body')
   })
 
+  it('caps the body as a stream: past the cap the stream is cancelled after the chunk that crossed it', async () => {
+    let pulled = 0
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled++; controller.enqueue(new Uint8Array(1_000_000)) },
+      cancel() { cancelled = true },
+    })
+    const send = (async () => new Response(stream)) as unknown as typeof fetch
+    expect((await failure(clientWith(send).pullPage({ updatedSince: 'x', afterId: 0, limit: 1 }))).code).toBe('invalid_body')
+    expect(cancelled).toBe(true)
+    expect(pulled).toBeLessThan(12)
+  })
+
   it('classifies by names and codes only', () => {
     expect(classifyTransportError(new Error(KEY))).toBe('connect')
     expect(classifyTransportError(undefined)).toBe('connect')

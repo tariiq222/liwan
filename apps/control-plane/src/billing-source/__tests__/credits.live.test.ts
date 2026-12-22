@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { AI_UNITS_MAX } from '@liwan/commercial-contracts'
 import { createRelease } from '../../commercial/catalog-releases.js'
@@ -9,6 +9,7 @@ import { transaction } from '../../db.js'
 import { switchSource, type TenantSource } from '../../entitlements/source.js'
 import { insertRelease, markApplied } from '../../entitlements/store.js'
 import type { InvoicePaid } from '../../events/catalogue.js'
+import { runEvaluatePass } from '../evaluate-pass.js'
 import { packCreditTotal, recordPaidInvoice, resolveHeldCredits, storageCreditMb } from '../credits.js'
 import type { BillingSourceContext, BillingSourceMapping } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
@@ -162,5 +163,44 @@ suite('billing source: pack credits', () => {
     expect(await rows(paid.invoice_id)).toMatchObject([{ state: 'credited', kind: 'storage', amount: '20480' }])
     expect(await storageCreditMb(pool, tenant)).toBe(20480n)
     expect(Number(await storage())).toBe(before + 20480)
+  })
+
+  const openIssue = async (kind: string, subject: string) => (await pool.query('SELECT detail FROM billing_source_issues WHERE kind=$1 AND subject=$2 AND resolved_at IS NULL', [kind, subject])).rows[0]
+
+  it('opens an issue for an unmapped line and for a refusal, and closes each when its credit lands or the mapping names the code', async () => {
+    const { tenant } = await workspace()
+    const ref = `CUST-${randomUUID()}`
+    await subscribe(ref, tenant)
+    const unknown = invoice(ref, [{ product_code: 'AI-LATER', quantity: 1 }])
+    const huge = invoice(ref, [{ product_code: 'AI-CREDIT-100', quantity: Math.ceil(AI_UNITS_MAX / 100000) + 1 }])
+    const fraction = invoice(ref, [{ product_code: 'AI-CREDIT-100', quantity: 1.5 }])
+    for (const paid of [unknown, huge, fraction]) await record(paid)
+    const subject = (paid: InvoicePaid) => `invoice:${paid.invoice_id}:0`
+    expect(await openIssue('unmapped_code', subject(unknown))).toEqual({ detail: { product_code: 'AI-LATER' } })
+    expect(await openIssue('credit_refused', subject(huge))).toEqual({ detail: { cause: 'over_cap', product_code: 'AI-CREDIT-100' } })
+    expect(await openIssue('credit_refused', subject(fraction))).toEqual({ detail: { cause: 'quantity_invalid', product_code: 'AI-CREDIT-100' } })
+    mapping = { ...MAPPING, products: { ...MAPPING.products, 'AI-LATER': { kind: 'ai_pack', units_per_unit: 1 }, 'AI-CREDIT-100': { kind: 'ai_pack', units_per_unit: 1 } } }
+    try {
+      await resolve(ref)
+      expect(await openIssue('unmapped_code', subject(unknown))).toBeUndefined()
+      expect(await rows(huge.invoice_id)).toMatchObject([{ state: 'credited' }])
+      expect(await openIssue('credit_refused', subject(huge))).toBeUndefined()
+      expect(await openIssue('credit_refused', subject(fraction))).toBeDefined()
+    } finally { mapping = MAPPING }
+  })
+
+  it('credits a held pack in the periodic pass once its customer has a bound subscription', async () => {
+    const { tenant, customer } = await workspace()
+    const ref = `CUST-${randomUUID()}`
+    const paid = invoice(ref, [{ product_code: 'AI-CREDIT-100', quantity: 1 }])
+    await record(paid)
+    await subscribe(ref, tenant)
+    expect(await rows(paid.invoice_id)).toMatchObject([{ state: 'held', cause: 'customer_unknown' }])
+    const before = await grantedUnits(pool, customer)
+    await runEvaluatePass(pool, { ctx: ctx(), log: vi.fn() })
+    expect(await rows(paid.invoice_id)).toMatchObject([{ state: 'credited', amount: '100000' }])
+    expect(await grantedUnits(pool, customer)).toBe(before + 100000)
+    await runEvaluatePass(pool, { ctx: ctx(), log: vi.fn() })
+    expect(await grantedUnits(pool, customer)).toBe(before + 100000)
   })
 })

@@ -3,6 +3,7 @@ import { transaction } from '../db.js'
 import { OPEN_DELETION_STATES } from '../commercial/tenant-deletion-read.js'
 import { sourceOf, switchSource } from '../entitlements/source.js'
 import { customerOfTenant } from '../entitlements/store.js'
+import { lockCandidates, resolveHeldCredits } from './credits.js'
 import { evaluateSubscription } from './evaluate.js'
 import type { BillingSourceContext } from './mapping.js'
 
@@ -61,11 +62,14 @@ async function assertBillingMayHandOver(client: PoolClient, tenantId: string): P
  * Hands a workspace to this source: the Liwan subscription feeds the tenant from now on. One transaction: the stored
  * snapshot must exist, be unbound or bound to this tenant, and not be ended; from `billing` the zero-total checks pass and
  * billing's renewal is parked; the source switches (audited with actor and reason), the subscription is bound and
- * evaluated. A tenant this source already feeds is only bound and evaluated again.
+ * evaluated, and the pack credits held for its customer are credited. A tenant this source already feeds is only bound and evaluated again.
  */
 export async function handOver(pool: Pool, input: { tenantId: string; subscriptionId: string; actor: string; reason: string }, ctx: BillingSourceContext): Promise<void> {
   const { tenantId, subscriptionId, actor, reason } = input
   await transaction(pool, async client => {
+    // The first lock of this writer's order is the customer's subscription rows (the pack credits take them too).
+    const customerRef: string | null = (await client.query('SELECT customer_ref FROM billing_source_subscriptions WHERE subscription_id=$1', [subscriptionId])).rows[0]?.customer_ref ?? null
+    if (customerRef) await lockCandidates(client, customerRef)
     const snapshot = (await client.query('SELECT control_tenant_id,status FROM billing_source_subscriptions WHERE subscription_id=$1 FOR UPDATE', [subscriptionId])).rows[0]
     if (!snapshot) return refuse('snapshot_missing')
     if (snapshot.control_tenant_id !== null && snapshot.control_tenant_id !== tenantId) return refuse('subscription_bound')
@@ -79,5 +83,7 @@ export async function handOver(pool: Pool, input: { tenantId: string; subscripti
     if (source !== 'billing_source') await switchSource(client, { tenantId, to: 'billing_source', actor, reason })
     await bindSubscription(client, { subscriptionId, tenantId })
     await evaluateSubscription(client, subscriptionId, ctx)
+    // Packs paid before the workspace existed are held for this customer: the tenant they credit exists now.
+    if (customerRef) await resolveHeldCredits(client, customerRef, ctx)
   })
 }

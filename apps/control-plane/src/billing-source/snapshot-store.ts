@@ -16,24 +16,32 @@ async function lockStored(client: PoolClient, subscriptionId: string): Promise<S
 
 /** Inserts the first snapshot; false when a concurrent writer committed it first (its row is then locked and compared). */
 async function insertFirst(client: PoolClient, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<boolean> {
-  const inserted = await client.query(`INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin) VALUES($1,$2,$3::jsonb,$4)
-    ON CONFLICT (subscription_id) DO NOTHING`, [snapshot.id, snapshot.revision, JSON.stringify(snapshot), origin])
+  const inserted = await client.query(`INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin,pull_seen_revision) VALUES($1,$2,$3::jsonb,$4,$5)
+    ON CONFLICT (subscription_id) DO NOTHING`, [snapshot.id, snapshot.revision, JSON.stringify(snapshot), origin, origin === 'pull' ? snapshot.revision : null])
   return inserted.rowCount === 1
 }
 
 async function replace(client: PoolClient, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<void> {
-  await client.query('UPDATE billing_source_subscriptions SET revision=$2,snapshot=$3::jsonb,origin=$4,stored_at=clock_timestamp() WHERE subscription_id=$1',
+  await client.query(`UPDATE billing_source_subscriptions SET revision=$2,snapshot=$3::jsonb,origin=$4,stored_at=clock_timestamp(),
+    pull_seen_revision=CASE WHEN $4='pull' THEN $2 ELSE pull_seen_revision END WHERE subscription_id=$1`,
     [snapshot.id, snapshot.revision, JSON.stringify(snapshot), origin])
+}
+
+/** The pull saw the stored revision again: that confirms what an event stored, and the held subscription is evaluated with it. */
+async function confirmSeen(client: PoolClient, snapshot: SubscriptionSnapshot, ctx: BillingSourceContext): Promise<void> {
+  const advanced = await client.query('UPDATE billing_source_subscriptions SET pull_seen_revision=$2 WHERE subscription_id=$1 AND pull_seen_revision IS DISTINCT FROM $2', [snapshot.id, snapshot.revision])
+  if (advanced.rowCount) await evaluateSubscription(client, String(snapshot.id), ctx)
 }
 
 /**
  * A snapshot of the same revision is a replay unless its body differs, which means two bodies for one revision: the stored one
  * stays and the team is told. A lower revision from the pull means the source went backwards (a restore of Liwan).
  */
-async function refuseOlder(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<'unchanged' | 'older'> {
+async function refuseOlder(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull', ctx: BillingSourceContext): Promise<'unchanged' | 'older'> {
   const subject = `subscription:${snapshot.id}`
   if (snapshot.revision === stored.revision) {
     if (!isDeepStrictEqual(stored.snapshot, snapshot)) await openIssue(client, { kind: 'revision_conflict', subject, detail: { revision: snapshot.revision } })
+    else if (origin === 'pull') await confirmSeen(client, snapshot, ctx)
     return 'unchanged'
   }
   if (origin === 'pull') await openIssue(client, { kind: 'revision_regressed', subject, detail: { stored: stored.revision, pulled: snapshot.revision } })
@@ -64,7 +72,7 @@ export async function applySnapshot(client: PoolClient, snapshot: SubscriptionSn
     stored = await lockStored(client, subscriptionId)
   }
   if (!stored) throw new Error('billing_source_snapshot_missing')
-  if (snapshot.revision <= stored.revision) return refuseOlder(client, stored, snapshot, origin)
+  if (snapshot.revision <= stored.revision) return refuseOlder(client, stored, snapshot, origin, ctx)
   if (await refusesReopen(client, stored, snapshot, origin)) return 'unchanged'
   await replace(client, snapshot, origin)
   if (snapshot.status !== 'suspended' && snapshot.status !== 'ended') await supersedeManualActivation(client, subscriptionId)

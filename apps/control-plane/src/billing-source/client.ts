@@ -52,6 +52,25 @@ export function classifyTransportError(error: unknown): string {
   return 'connect'
 }
 
+/** The body as text, read as a stream: past the cap the stream is cancelled and the read fails, so an oversized body is never held whole. */
+async function readCapped(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    received += value.byteLength
+    if (received > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {})
+      throw new SourceError('invalid_body')
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 /** The instance base URL without a trailing slash; https, or http on this machine only. */
 function baseUrl(sourceUrl: string): string {
   const url = URL.canParse(sourceUrl) ? new URL(sourceUrl) : undefined
@@ -78,11 +97,10 @@ export function createSourceClient(options: SourceClientOptions): SourceClient {
         throw new SourceError(`http_${response.status}`)
       }
       if (Number(response.headers.get('content-length')) > MAX_BODY_BYTES) throw new SourceError('invalid_body')
-      text = await response.text()
+      text = await readCapped(response)
     } catch (error) {
       throw error instanceof SourceError ? error : new SourceError(classifyTransportError(error))
     }
-    if (text.length > MAX_BODY_BYTES) throw new SourceError('invalid_body')
     try { return JSON.parse(text) } catch { throw new SourceError('invalid_body') }
   }
 

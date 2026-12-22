@@ -6,7 +6,7 @@ import type { SubscriptionSnapshot } from '../events/catalogue.js'
 import { endActivation, liveManualActivation, recordAutomaticActivation } from './activation-records.js'
 import { openIssue, resolveIssue } from './issues.js'
 import { activationLapsed, restrictiveConfirmed, wantedLifecycle } from './lifecycle.js'
-import { mapLines, packOf, type BillingSourceContext, type BillingSourceMapping, type MappedLines, type Queryable } from './mapping.js'
+import { mapLines, mappingFingerprint, packOf, type BillingSourceContext, type BillingSourceMapping, type MappedLines, type Queryable } from './mapping.js'
 import { lastPullSuccessStartedAt } from './pull.js'
 import { compileRelease } from './release-compiler.js'
 import { authorRelease, closeRefusedJobs, deliveryJobState, retireUnapplied, unappliedReleaseCount } from './releases.js'
@@ -15,12 +15,14 @@ import { reportDelivery, type WritebackReason } from './writeback.js'
 const SOURCE = 'billing_source'
 /** Waits before a failed delivery of the same release is authored again, by the count of unapplied releases; the last repeats hourly. */
 const RETRY_WAIT_MINUTES = [5, 15, 60]
+/** Releases authored in a row for the same snapshot revision and mapping, none applied, before the source stops authoring more. */
+export const MAX_DELIVERY_ATTEMPTS = 5
 
 /** Why a subscription is not (fully) evaluated; null means it is in step with its source. The same list is the CHECK of `hold`. */
 export type Hold = 'unbound' | 'other_source' | 'unmapped_code' | 'compile_refused' | 'awaiting_pull' | 'awaiting_status_push'
   | 'delivery_in_flight' | 'delivery_failed' | 'tenant_unavailable'
 
-type SubscriptionRow = { subscription_id: string; revision: number; snapshot: SubscriptionSnapshot; stored_at: Date; control_tenant_id: string | null; hold: Hold | null }
+type SubscriptionRow = { subscription_id: string; revision: number; pull_seen_revision: number | null; delivery_attempts: number; delivery_attempts_key: string | null; snapshot: SubscriptionSnapshot; stored_at: Date; control_tenant_id: string | null; hold: Hold | null }
 type TenantState = {
   control_tenant_id: string; source: string; status: 'active' | 'suspended' | 'ended'; suspension_reason: 'non_payment' | 'vendor' | null
   applied_release_id: string | null; status_pushed: string | null; suspension_reason_pushed: string | null
@@ -31,7 +33,7 @@ type Lifecycle = { kind: 'active' } | { kind: 'waiting'; hold: Hold } | { kind: 
 const subjectOf = (row: SubscriptionRow) => `subscription:${row.subscription_id}`
 
 async function lockSubscription(client: PoolClient, subscriptionId: string): Promise<SubscriptionRow> {
-  const row = (await client.query(`SELECT subscription_id::text,revision,snapshot,stored_at,control_tenant_id,hold FROM billing_source_subscriptions
+  const row = (await client.query(`SELECT subscription_id::text,revision,pull_seen_revision,delivery_attempts,delivery_attempts_key,snapshot,stored_at,control_tenant_id,hold FROM billing_source_subscriptions
     WHERE subscription_id=$1 FOR UPDATE`, [subscriptionId])).rows[0]
   if (!row) throw new Error('billing_source_subscription_missing')
   return row
@@ -101,14 +103,14 @@ async function applyLifecycle(client: Queryable, row: SubscriptionRow, tenantId:
     if (wanted !== 'ended') await openIssue(client, { kind: 'ended_reopen_refused', subject: subjectOf(row), detail: { revision: row.revision } })
     return { kind: 'inactive', hold: null }
   }
-  const confirmed = restrictiveConfirmed(row, watermark)
+  const confirmed = restrictiveConfirmed(row)
   if (wanted === 'active') return ensureActive(client, row, tenantId, state)
   return wanted === 'suspended' ? suspendTenant(client, tenantId, state, confirmed) : endTenant(client, tenantId, state, confirmed)
 }
 
 /** An open `unmapped_code` issue closes once the mapping names its code as something a subscription line may carry. */
 async function resolveNamedCodes(client: Queryable, mapping: BillingSourceMapping): Promise<void> {
-  const open = (await client.query("SELECT subject FROM billing_source_issues WHERE kind='unmapped_code' AND resolved_at IS NULL")).rows
+  const open = (await client.query("SELECT subject FROM billing_source_issues WHERE kind='unmapped_code' AND subject LIKE 'code:%' AND resolved_at IS NULL")).rows
   for (const { subject } of open as { subject: string }[]) {
     if (packOf(mapping, subject.slice('code:'.length)) === 'other') await resolveIssue(client, 'unmapped_code', subject)
   }
@@ -140,6 +142,17 @@ async function retryWaitOver(client: Queryable, row: SubscriptionRow, tenantId: 
   return ctx.now().getTime() >= failed.created_at.getTime() + waitMinutes * 60_000
 }
 
+const attemptKey = (row: SubscriptionRow, ctx: BillingSourceContext) => `${row.revision}:${mappingFingerprint(ctx.mapping)}`
+
+/** The attempts spent on this snapshot revision under this mapping: a new revision or a new mapping starts again from none. */
+const attemptsSpent = (row: SubscriptionRow, ctx: BillingSourceContext) => row.delivery_attempts_key === attemptKey(row, ctx) ? row.delivery_attempts : 0
+
+/** Counts the release about to be authored; the count starts again when the revision or the mapping is another one. */
+async function countAttempt(client: Queryable, row: SubscriptionRow, ctx: BillingSourceContext): Promise<void> {
+  await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=$3,delivery_attempts_key=$2 WHERE subscription_id=$1`,
+    [row.subscription_id, attemptKey(row, ctx), attemptsSpent(row, ctx) + 1])
+}
+
 async function bindingOf(client: Queryable, tenantId: string): Promise<Record<string, any> | undefined> {
   return (await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true AND NOT retired', [tenantId])).rows[0]
 }
@@ -150,6 +163,7 @@ async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: strin
   if (applied?.source === SOURCE && applied.entitlement.digest === entitlement.digest) {
     await retireUnapplied(client, tenantId)
     await resolveIssue(client, 'delivery_failed', subjectOf(row))
+    await client.query('UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1', [row.subscription_id])
     return null
   }
   const newest = await newestRelease(client, tenantId, SOURCE)
@@ -159,9 +173,15 @@ async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: strin
   if (job === 'needs_intervention') return 'delivery_failed'
   const blocked = await closeRefusedJobs(client, tenantId)
   if (blocked) return blocked
+  // A release the tenant keeps refusing is not authored again and again: after the cap the hold stays and the team is told.
+  if (attemptsSpent(row, ctx) >= MAX_DELIVERY_ATTEMPTS) {
+    await openIssue(client, { kind: 'delivery_failed', subject: subjectOf(row), detail: { attempts: MAX_DELIVERY_ATTEMPTS } })
+    return 'delivery_failed'
+  }
   if (sameDigest && !await retryWaitOver(client, row, tenantId, state, sameDigest, ctx)) return 'delivery_failed'
   const binding = await bindingOf(client, tenantId)
   if (!binding) return 'tenant_unavailable'
+  await countAttempt(client, row, ctx)
   await authorRelease(client, { tenantId, entitlement, binding })
   return 'delivery_in_flight'
 }

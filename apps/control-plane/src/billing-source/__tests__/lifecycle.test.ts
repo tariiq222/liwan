@@ -14,17 +14,16 @@ describe('wantedLifecycle', () => {
 })
 
 describe('restrictiveConfirmed', () => {
-  const row = { stored_at: at('2026-12-10T12:00:00Z') }
-  it('needs a successful pull that started after the snapshot was stored', () => {
-    expect(restrictiveConfirmed(row, null)).toBe(false)
-    expect(restrictiveConfirmed(row, at('2026-12-10T11:59:59Z'))).toBe(false)
-    expect(restrictiveConfirmed(row, at('2026-12-10T12:00:00Z'))).toBe(false)
-    expect(restrictiveConfirmed(row, at('2026-12-10T12:00:01Z'))).toBe(true)
+  it('needs a pull that returned the row at its stored revision or a later one', () => {
+    expect(restrictiveConfirmed({ revision: 3, pull_seen_revision: null })).toBe(false)
+    expect(restrictiveConfirmed({ revision: 3, pull_seen_revision: 2 })).toBe(false)
+    expect(restrictiveConfirmed({ revision: 3, pull_seen_revision: 3 })).toBe(true)
+    expect(restrictiveConfirmed({ revision: 3, pull_seen_revision: 4 })).toBe(true)
   })
 })
 
 describe('activationLapsed', () => {
-  const row = { stored_at: at('2026-12-10T12:00:00Z') }
+  const row = { stored_at: at('2026-12-10T12:00:00Z'), revision: 3, pull_seen_revision: 3 }
   it('does not lapse during its last day', () => {
     expect(activationLapsed('2026-12-20', row, at('2026-12-21T05:00:00Z'), at('2026-12-20T23:59:59Z'))).toBe(false)
   })
@@ -35,8 +34,11 @@ describe('activationLapsed', () => {
     expect(activationLapsed('2026-12-20', row, at('2026-12-21T05:00:00Z'), now)).toBe(true)
   })
   it('also needs the pull to start after the snapshot was stored, when that is later', () => {
-    const late = { stored_at: at('2026-12-21T05:30:00Z') }
+    const late = { ...row, stored_at: at('2026-12-21T05:30:00Z') }
     expect(activationLapsed('2026-12-20', late, at('2026-12-21T05:00:00Z'), at('2026-12-21T06:00:00Z'))).toBe(false)
     expect(activationLapsed('2026-12-20', late, at('2026-12-21T05:45:00Z'), at('2026-12-21T06:00:00Z'))).toBe(true)
+  })
+  it('needs the row itself confirmed by a pull', () => {
+    expect(activationLapsed('2026-12-20', { ...row, pull_seen_revision: 2 }, at('2026-12-21T05:00:00Z'), at('2026-12-21T06:00:00Z'))).toBe(false)
   })
 })

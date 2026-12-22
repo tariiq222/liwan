@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
 import type { ReleaseSink } from '../entitlements/sinks.js'
-import { appliedRevision, markApplied, releaseOf } from '../entitlements/store.js'
+import { markApplied, releaseOf } from '../entitlements/store.js'
 import { resolveIssue } from './issues.js'
 import { reportDelivery } from './writeback.js'
 
@@ -15,7 +15,7 @@ async function lock(client: PoolClient, job: SharedReconfigureJob): Promise<void
 }
 
 /**
- * The job must deliver the newest authorized release of this source; a restore re-delivers the applied revision. The
+ * The job must deliver the newest authorized release of this source. The
  * tenant runs one revision at a time and refuses any other predecessor (`stale_target`), so a superseded release must
  * never be delivered. A tenant no subscription is bound to has nothing that may release anything (`order_not_released`).
  */
@@ -23,10 +23,6 @@ async function verifyTarget(client: PoolClient, job: SharedReconfigureJob): Prom
   const bound = await client.query('SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1', [job.controlTenantId])
   if (!bound.rowCount) throw Error('order_not_released')
   const target = job.authority.target_revision_id
-  if (job.restore) {
-    if (await appliedRevision(client, job.controlTenantId) !== target) throw Error('stale_target')
-    return
-  }
   const newest = (await client.query(`SELECT id,revision_id FROM entitlement_releases WHERE control_tenant_id=$1 AND source='billing_source' AND authorized
     ORDER BY created_at DESC,id DESC LIMIT 1`, [job.controlTenantId])).rows[0]
   if (!newest || newest.id !== job.authority.order_id || newest.revision_id !== target) throw Error('stale_target')
@@ -48,6 +44,7 @@ async function applied(pool: Pool, input: { releaseId: string }): Promise<void> 
     const binding = (await client.query('SELECT host FROM shared_registry_bindings WHERE control_tenant_id=$1', [release.control_tenant_id])).rows[0]
     await reportDelivery(client, { subscriptionId, state: 'delivered', ...(binding ? { workspaceUrl: `https://${binding.host}` } : {}) })
     await resolveIssue(client, 'delivery_failed', `subscription:${subscriptionId}`)
+    await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=0,delivery_attempts_key=NULL WHERE subscription_id=$1`, [subscriptionId])
     await client.query(`UPDATE billing_source_subscriptions SET hold=NULL,held_since=NULL WHERE subscription_id=$1 AND hold IN ('delivery_in_flight','delivery_failed')`, [subscriptionId])
   })
 }

@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { transaction } from '../db.js'
-import { subscriptionSnapshotSchema } from '../events/catalogue.js'
+import { subscriptionSnapshotSchema, type SubscriptionSnapshot } from '../events/catalogue.js'
 import { SourceError, type SourceClient } from './client.js'
 import { openIssue, resolveIssue } from './issues.js'
 import type { BillingSourceContext, Queryable } from './mapping.js'
@@ -35,7 +35,7 @@ class PassFailed extends Error {
 
 type PassStart = { cursor_updated_at: string | null; started_at: Date }
 type PassDeps = { client: SourceClient; ctx: BillingSourceContext; signal?: AbortSignal; log?: (message: string, error?: unknown) => void }
-type Totals = { items: number; stored: number; invalid: number; lastUpdatedAt: string | undefined }
+type Totals = { items: number; stored: number; invalid: number; failed: number; lastUpdatedAt: string | undefined }
 
 export async function runPullPass(pool: Pool, deps: PassDeps): Promise<PullResult> {
   const lock = await pool.connect()
@@ -49,13 +49,15 @@ async function pass(pool: Pool, deps: PassDeps): Promise<PullResult> {
   // The watermark candidate is read before the first request, from the database clock like every stored_at it is compared with.
   const started = (await pool.query(`UPDATE billing_source_pull_state SET last_attempt_at=clock_timestamp()
     RETURNING cursor_updated_at, last_attempt_at AS started_at`)).rows[0] as PassStart
-  const totals: Totals = { items: 0, stored: 0, invalid: 0, lastUpdatedAt: undefined }
+  const totals: Totals = { items: 0, stored: 0, invalid: 0, failed: 0, lastUpdatedAt: undefined }
   try {
     await pages(pool, deps, started, totals)
     if (totals.invalid) {
       await openIssue(pool, { kind: 'pull_item_invalid', subject: 'pull', detail: { count: totals.invalid } })
       throw new PassFailed('item_invalid')
     }
+    // Every item was tried before the pass fails, so one bad item does not hide the others; neither cursor nor watermark moves.
+    if (totals.failed) throw new PassFailed('apply_failed')
   } catch (error) {
     const errorClass = error instanceof SourceError ? error.code : error instanceof PassFailed ? error.errorClass : 'apply_failed'
     // A pass cut short by a shutdown is not a failure of the source.
@@ -74,6 +76,17 @@ async function pass(pool: Pool, deps: PassDeps): Promise<PullResult> {
   return { state: 'ok', items: totals.items, stored: totals.stored }
 }
 
+/** One item in its own transaction. A failure is counted and logged by its error class only (never its message, which may quote the payload). */
+async function applyItem(pool: Pool, deps: PassDeps, snapshot: SubscriptionSnapshot, totals: Totals): Promise<'stored' | 'unchanged' | 'older' | 'failed'> {
+  try {
+    return await transaction(pool, client => applySnapshot(client, snapshot, 'pull', deps.ctx))
+  } catch (error) {
+    totals.failed++
+    deps.log?.(`billing source pull could not apply subscription ${snapshot.id}: ${(error as { name?: unknown } | null)?.name ?? 'Error'}`)
+    return 'failed'
+  }
+}
+
 /** Walks the keyset pages from the cursor, applying each item in its own transaction. An item that fails the schema is counted and the walk goes on. */
 async function pages(pool: Pool, deps: PassDeps, started: PassStart, totals: Totals): Promise<void> {
   let updatedSince = started.cursor_updated_at ? new Date(Date.parse(started.cursor_updated_at) - OVERLAP_MS).toISOString() : EPOCH
@@ -86,7 +99,8 @@ async function pages(pool: Pool, deps: PassDeps, started: PassStart, totals: Tot
       const parsed = subscriptionSnapshotSchema.safeParse(raw)
       if (!parsed.success) { totals.invalid++; continue }
       const snapshot = parsed.data
-      const outcome = await transaction(pool, client => applySnapshot(client, snapshot, 'pull', deps.ctx))
+      const outcome = await applyItem(pool, deps, snapshot, totals)
+      if (outcome === 'failed') continue
       if (outcome === 'stored') {
         totals.stored++
         await resolveIssue(pool, 'revision_regressed', `subscription:${snapshot.id}`)

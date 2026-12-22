@@ -114,11 +114,11 @@ suite('billing source: delivery retries and the release sink', () => {
   })
 
   describe('billingSourceReleaseSink', () => {
-    const jobFor = (tenant: string, orderId: string, target: string, restore = false) =>
-      ({ controlTenantId: tenant, restore, authority: { order_id: orderId, target_revision_id: target } }) as unknown as SharedReconfigureJob
+    const jobFor = (tenant: string, orderId: string, target: string) =>
+      ({ controlTenantId: tenant, authority: { order_id: orderId, target_revision_id: target } }) as unknown as SharedReconfigureJob
     const verify = (j: SharedReconfigureJob) => transaction(pool, client => billingSourceReleaseSink.verifyTarget(client, j))
 
-    it('accepts only the newest authorized release, or the applied revision for a restore', async () => {
+    it('accepts only the newest authorized release', async () => {
       const w = await workspace()
       await verify(jobFor(w.tenant, w.release.id, w.release.revisionId))
       const newer = { ...w.release, id: randomUUID(), revisionId: randomUUID(), entitlement: entitlement(6) }
@@ -126,9 +126,6 @@ suite('billing source: delivery retries and the release sink', () => {
       await expect(verify(jobFor(w.tenant, w.release.id, w.release.revisionId))).rejects.toThrow('stale_target')
       await expect(verify(jobFor(w.tenant, newer.id, w.release.revisionId))).rejects.toThrow('stale_target')
       await verify(jobFor(w.tenant, newer.id, newer.revisionId))
-      await markApplied(pool, w.release.id)
-      await verify(jobFor(w.tenant, w.release.id, w.release.revisionId, true))
-      await expect(verify(jobFor(w.tenant, newer.id, newer.revisionId, true))).rejects.toThrow('stale_target')
     })
 
     it('refuses a tenant no Liwan subscription is bound to', async () => {

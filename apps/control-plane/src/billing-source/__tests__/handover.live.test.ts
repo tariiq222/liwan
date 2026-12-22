@@ -5,6 +5,7 @@ import { createRelease } from '../../commercial/catalog-releases.js'
 import { setup, url } from '../../__tests__/commercial-helpers.js'
 import { transaction } from '../../db.js'
 import { switchSource } from '../../entitlements/source.js'
+import { recordPaidInvoice } from '../credits.js'
 import { bindSubscription, handOver } from '../handover.js'
 import type { BillingSourceContext } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
@@ -109,5 +110,19 @@ suite('billing source: handing a workspace over', () => {
     const second = await stored()
     await expect(transaction(pool, client => bindSubscription(client, { subscriptionId: String(second), tenantId: w.tenant }))).rejects.toThrow('billing_source_handover_tenant_already_bound')
     await expect(transaction(pool, client => bindSubscription(client, { subscriptionId: String(id), tenantId: randomUUID() }))).rejects.toThrow('billing_source_handover_subscription_unavailable')
+  })
+
+  it('credits the packs held for the customer once the workspace is handed over, once', async () => {
+    const w = await billingWorkspace(), ref = `CUST-${randomUUID()}`
+    const id = await stored({ customer: { id: nextId(), external_ref: ref } })
+    await order(w, { payment_state: 'not_required', fulfillment_state: 'applied' })
+    const invoiceId = nextId()
+    await transaction(pool, client => recordPaidInvoice(client, { invoice_id: invoiceId, customer_external_ref: ref, lines: [{ product_code: 'AI-CREDIT-100', quantity: 2 }] }, ctx))
+    const ledger = async () => (await pool.query('SELECT state,cause,amount::text AS amount,control_tenant_id FROM billing_source_pack_credits WHERE invoice_id=$1', [invoiceId])).rows
+    expect(await ledger()).toEqual([{ state: 'held', cause: 'customer_unknown', amount: null, control_tenant_id: null }])
+    await hand(w.tenant, id)
+    expect(await ledger()).toEqual([{ state: 'credited', cause: null, amount: '200000', control_tenant_id: w.tenant }])
+    await hand(w.tenant, id)
+    expect(await ledger()).toEqual([{ state: 'credited', cause: null, amount: '200000', control_tenant_id: w.tenant }])
   })
 })

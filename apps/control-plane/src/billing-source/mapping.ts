@@ -1,8 +1,21 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { capacityMapSchema } from '@liwan/commercial-contracts'
 import type { SubscriptionSnapshot } from '../events/catalogue.js'
+
+const fingerprints = new WeakMap<BillingSourceMapping, string>()
+
+/** A short digest of the whole mapping: it changes with any edit of the operator file, so a retry count can tell one mapping from the next. */
+export function mappingFingerprint(mapping: BillingSourceMapping): string {
+  let fingerprint = fingerprints.get(mapping)
+  if (!fingerprint) {
+    fingerprint = createHash('sha256').update(JSON.stringify(mapping)).digest('hex').slice(0, 16)
+    fingerprints.set(mapping, fingerprint)
+  }
+  return fingerprint
+}
 
 /** What every function of this folder needs besides its database client: the operator mapping and the clock. */
 export type BillingSourceContext = { mapping: BillingSourceMapping; now: () => Date }

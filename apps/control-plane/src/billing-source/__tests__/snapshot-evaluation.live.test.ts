@@ -8,7 +8,7 @@ import { recordStatusPushed } from '../../entitlements/lifecycle.js'
 import type { SubscriptionSnapshot } from '../../events/catalogue.js'
 import { EventRejected } from '../../events/handler.js'
 import { activateManually, revokeActivation } from '../activation.js'
-import { evaluateSubscription } from '../evaluate.js'
+import { evaluateSubscription, MAX_DELIVERY_ATTEMPTS } from '../evaluate.js'
 import type { BillingSourceContext, BillingSourceMapping } from '../mapping.js'
 import { applySnapshot } from '../snapshot-store.js'
 import { MAPPING, seedTenant, snapshotOf } from './support.js'
@@ -39,7 +39,12 @@ suite('billing source: snapshots, lifecycle and releases', () => {
   const releases = async (tenantId: string) => (await pool.query('SELECT id,source,authorized,entitlement FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows
   const jobs = async (tenantId: string) => (await pool.query('SELECT state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at', [tenantId])).rows
   const openIssues = async (kind: string) => (await pool.query('SELECT subject,detail FROM billing_source_issues WHERE kind=$1 AND resolved_at IS NULL', [kind])).rows
-  const watermarkAfterStored = () => pool.query("UPDATE billing_source_pull_state SET last_success_started_at=clock_timestamp()+interval '10 days'")
+  /** A pass that returned every stored row at its revision, and started after all of them were stored. */
+  const confirmRows = () => pool.query('UPDATE billing_source_subscriptions SET pull_seen_revision=revision')
+  const watermarkAfterStored = async () => {
+    await pool.query("UPDATE billing_source_pull_state SET last_success_started_at=clock_timestamp()+interval '10 days'")
+    await confirmRows()
+  }
   const watermark = (sql: string) => pool.query(`UPDATE billing_source_pull_state SET last_success_started_at=${sql}`)
 
   /** A bound tenant with a first active snapshot applied and delivered to the queue. */
@@ -70,6 +75,20 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     expect(await jobs(tenantId)).toEqual([{ state: 'queued' }])
     expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
     expect(await state(tenantId)).toMatchObject({ status: 'active' })
+  })
+
+  it('records the revision a pull saw: a pull stores it, an event does not, and a lower revision from the pull does not', async () => {
+    const seen = async (id: number) => (await pool.query('SELECT pull_seen_revision AS seen FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].seen
+    const fromEvent = nextId(), fromPull = nextId()
+    await apply(snapshotOf({ id: fromEvent, revision: 1 }))
+    await apply(snapshotOf({ id: fromPull, revision: 1 }), 'pull')
+    expect([await seen(fromEvent), await seen(fromPull)]).toEqual([null, 1])
+    await apply(snapshotOf({ id: fromEvent, revision: 2 }))
+    expect(await seen(fromEvent)).toBeNull()
+    await apply(snapshotOf({ id: fromEvent, revision: 1 }), 'pull')
+    expect(await seen(fromEvent)).toBeNull()
+    await apply(snapshotOf({ id: fromEvent, revision: 2 }), 'pull')
+    expect(await seen(fromEvent)).toBe(2)
   })
 
   it('treats a replay as a no-op and reports two bodies of one revision', async () => {
@@ -115,7 +134,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     expect(await jobs(tenantId)).toHaveLength(1)
   })
 
-  it.each([['yesterday', -1], ['tomorrow', 1]])('does not suspend before a pull that started after the snapshot succeeded (covered_until %s)', async (_label, offsetDays) => {
+  it.each([['yesterday', -1], ['tomorrow', 1]])('does not suspend before a pull returned the subscription at its revision (covered_until %s)', async (_label, offsetDays) => {
     const covered = new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10)
     const { id, tenantId } = await active()
     await watermark('NULL')
@@ -125,8 +144,13 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     await watermark("(SELECT stored_at - interval '1 minute' FROM billing_source_subscriptions WHERE subscription_id=" + id + ')')
     await evaluate(id)
     expect(await state(tenantId)).toMatchObject({ status: 'active' })
-    await watermarkAfterStored()
+    // An empty pass (a watermark after the snapshot, the row not returned) confirms nothing.
+    await watermark("clock_timestamp() + interval '10 days'")
     await evaluate(id)
+    expect(await state(tenantId)).toMatchObject({ status: 'active' })
+    expect(await row(id)).toMatchObject({ hold: 'awaiting_pull' })
+    // The pass that returns the row at its revision confirms the suspension.
+    expect(await apply(snapshotOf({ id, revision: 2, status: 'suspended', covered_until: covered }), 'pull')).toBe('unchanged')
     expect(await state(tenantId)).toMatchObject({ status: 'suspended', suspension_reason: 'non_payment' })
     expect(await row(id)).toMatchObject({ hold: null })
     expect((await releases(tenantId)).every(release => !release.authorized)).toBe(true)
@@ -251,6 +275,7 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       expect(await state(tenantId)).toMatchObject({ status: 'active' })
       const record = (await pool.query("SELECT actor,reason,valid_until::text AS valid_until FROM billing_source_activations WHERE subscription_id=$1 AND kind='manual'", [id])).rows[0]
       expect(record).toEqual({ actor: 'ops@example.test', reason: 'agreed grace period', valid_until: validUntil })
+      await confirmRows()
       clock = new Date(Date.now() + 4 * DAY_MS)
       await watermark("clock_timestamp() + interval '1 day'")
       await evaluate(id)
@@ -288,6 +313,48 @@ suite('billing source: snapshots, lifecycle and releases', () => {
       await expect(activateManually(pool, { ...base, validUntil: '2026-02-30' }, ctx())).rejects.toThrow('activation_valid_until_invalid')
       await expect(activateManually(pool, { ...base, subscriptionId: '1' }, ctx())).rejects.toThrow('billing_source_subscription_missing')
       await expect(revokeActivation(pool, { activationId: randomUUID(), actor: 'ops', reason: 'whatever' }, ctx())).rejects.toThrow('activation_not_found')
+    })
+  })
+
+  describe('delivery retry cap', () => {
+    /** The tenant refused the release before any write: its job is closed, as recovery does, and the next evaluation may author again. */
+    const refuse = (tenantId: string) => pool.query("UPDATE shared_jobs SET state='failed' WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')", [tenantId])
+    const attempts = async (id: number) => (await pool.query('SELECT delivery_attempts AS n FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].n
+    const afterWaits = () => { clock = new Date(Date.now() + 100 * 3_600_000) }
+
+    it('stops authoring after five refused releases of one revision and starts again when the revision or the mapping changes', async () => {
+      const { id, tenantId } = await active()
+      afterWaits()
+      for (let attempt = 1; attempt < MAX_DELIVERY_ATTEMPTS; attempt++) {
+        await refuse(tenantId)
+        await evaluate(id)
+      }
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS)
+      expect(await attempts(id)).toBe(MAX_DELIVERY_ATTEMPTS)
+      await refuse(tenantId)
+      await evaluate(id)
+      await evaluate(id)
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS)
+      expect(await row(id)).toMatchObject({ hold: 'delivery_failed' })
+      expect(await openIssues('delivery_failed')).toContainEqual({ subject: `subscription:${id}`, detail: { attempts: MAX_DELIVERY_ATTEMPTS } })
+      // A new snapshot revision restarts the count.
+      await apply(snapshotOf({ id, revision: 2, status: 'active' }))
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 1)
+      expect(await attempts(id)).toBe(1)
+      // So does another mapping, for the same revision.
+      for (let attempt = 1; attempt < MAX_DELIVERY_ATTEMPTS; attempt++) {
+        await refuse(tenantId)
+        await evaluate(id)
+      }
+      await refuse(tenantId)
+      await evaluate(id)
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + MAX_DELIVERY_ATTEMPTS)
+      mapping = { ...MAPPING, base: { ...MAPPING.base, users: MAPPING.base.users + 1 } }
+      try {
+        await evaluate(id)
+        expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + MAX_DELIVERY_ATTEMPTS + 1)
+        expect(await attempts(id)).toBe(1)
+      } finally { mapping = MAPPING }
     })
   })
 })

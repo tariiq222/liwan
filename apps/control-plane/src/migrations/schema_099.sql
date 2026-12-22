@@ -112,6 +112,7 @@ CREATE TABLE billing_source_subscriptions (
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot)='object'),
   origin text NOT NULL CHECK (origin IN ('event','pull')),
   stored_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  pull_seen_revision integer CHECK (pull_seen_revision >= 1),  -- the highest revision a reconciliation pull returned for this row: it confirms a restrictive change
   external_ref text GENERATED ALWAYS AS (snapshot->>'external_ref') STORED,
   customer_ref text GENERATED ALWAYS AS (snapshot#>>'{customer,external_ref}') STORED,
   status text GENERATED ALWAYS AS (snapshot->>'status') STORED,
@@ -119,6 +120,8 @@ CREATE TABLE billing_source_subscriptions (
   hold text CHECK (hold IN ('unbound','other_source','unmapped_code','compile_refused','awaiting_pull','awaiting_status_push',
                             'delivery_in_flight','delivery_failed','tenant_unavailable')),
   held_since timestamptz, evaluated_at timestamptz,
+  -- Releases authored in a row for one snapshot revision and mapping (`delivery_attempts_key`, 'revision:fingerprint'), none applied: the retry cap.
+  delivery_attempts integer NOT NULL DEFAULT 0 CHECK (delivery_attempts >= 0), delivery_attempts_key text,
   CHECK ((control_tenant_id IS NULL) = (bound_at IS NULL)), CHECK ((hold IS NULL) = (held_since IS NULL))
 );
 CREATE INDEX billing_source_subscriptions_customer ON billing_source_subscriptions(customer_ref) WHERE customer_ref IS NOT NULL;
@@ -173,7 +176,7 @@ CREATE TABLE billing_source_pack_credits (
   CHECK (state<>'credited' OR (kind IS NOT NULL AND amount IS NOT NULL AND control_tenant_id IS NOT NULL))
 );
 CREATE INDEX billing_source_pack_credits_tenant ON billing_source_pack_credits(control_tenant_id, kind) WHERE state='credited';
-CREATE INDEX billing_source_pack_credits_open ON billing_source_pack_credits(customer_ref) WHERE state IN ('unmapped','held');
+CREATE INDEX billing_source_pack_credits_open ON billing_source_pack_credits(customer_ref) WHERE state IN ('unmapped','held','refused');
 -- The report: one open row per fact the team must see. The unmapped-codes report is kind 'unmapped_code'.
 CREATE TABLE billing_source_issues (
   id uuid PRIMARY KEY,

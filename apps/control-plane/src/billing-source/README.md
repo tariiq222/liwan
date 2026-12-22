@@ -189,6 +189,7 @@ CREATE TABLE billing_source_subscriptions (
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot)='object'),
   origin text NOT NULL CHECK (origin IN ('event','pull')),
   stored_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  pull_seen_revision integer CHECK (pull_seen_revision >= 1),  -- the highest revision a reconciliation pull returned for this row: it confirms a restrictive change
   external_ref text GENERATED ALWAYS AS (snapshot->>'external_ref') STORED,
   customer_ref text GENERATED ALWAYS AS (snapshot#>>'{customer,external_ref}') STORED,
   status text GENERATED ALWAYS AS (snapshot->>'status') STORED,
@@ -196,6 +197,8 @@ CREATE TABLE billing_source_subscriptions (
   hold text CHECK (hold IN ('unbound','other_source','unmapped_code','compile_refused','awaiting_pull','awaiting_status_push',
                             'delivery_in_flight','delivery_failed','tenant_unavailable')),
   held_since timestamptz, evaluated_at timestamptz,
+  -- Releases authored in a row for one snapshot revision and mapping (`delivery_attempts_key`, 'revision:fingerprint'), none applied: the retry cap.
+  delivery_attempts integer NOT NULL DEFAULT 0 CHECK (delivery_attempts >= 0), delivery_attempts_key text,
   CHECK ((control_tenant_id IS NULL) = (bound_at IS NULL)), CHECK ((hold IS NULL) = (held_since IS NULL))
 );
 CREATE INDEX billing_source_subscriptions_customer ON billing_source_subscriptions(customer_ref) WHERE customer_ref IS NOT NULL;
@@ -250,7 +253,7 @@ CREATE TABLE billing_source_pack_credits (
   CHECK (state<>'credited' OR (kind IS NOT NULL AND amount IS NOT NULL AND control_tenant_id IS NOT NULL))
 );
 CREATE INDEX billing_source_pack_credits_tenant ON billing_source_pack_credits(control_tenant_id, kind) WHERE state='credited';
-CREATE INDEX billing_source_pack_credits_open ON billing_source_pack_credits(customer_ref) WHERE state IN ('unmapped','held');
+CREATE INDEX billing_source_pack_credits_open ON billing_source_pack_credits(customer_ref) WHERE state IN ('unmapped','held','refused');
 -- The report: one open row per fact the team must see. The unmapped-codes report is kind 'unmapped_code'.
 CREATE TABLE billing_source_issues (
   id uuid PRIMARY KEY,
@@ -316,11 +319,12 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
   without a new event.
 - `ended` is terminal and one-way (database guard of `schema_098`). A later snapshot of that subscription with another
   status is refused: `EventRejected('subscription_ended')` from an event, issue `ended_reopen_refused` from the pull.
-- The gate, `restrictiveConfirmed(row, watermark)`: `pull_state.last_success_started_at > row.stored_at`, both from the
-  database clock. A complete pass that began after the snapshot was stored would have returned any newer revision.
-  A `covered_until` in the past is older than `stored_at`, so the rule implies "the pull succeeded since the last known
-  `covered_until`"; a `covered_until` in the future adds no wait to an early suspension or end. One residual window: a
-  Liwan transaction that commits after the pass read it is seen by its own event or by the next pass.
+- The gate, `restrictiveConfirmed(row)`: `row.pull_seen_revision >= row.revision`. A restrictive change (suspend, end) is
+  confirmed per row, only by a pull that returned that subscription at the stored revision or a later one (the pull sets
+  `pull_seen_revision` when it stores the row, or when it sees the stored revision again). A pass that did not return the
+  row, such as an empty pass, confirms nothing, so the global watermark no longer gates a suspension. A `covered_until` in
+  the future adds no wait to an early suspension or end. The manual-activation lapse also needs the watermark: a pass
+  that started after the end of `valid_until` and after the snapshot was stored.
 - Activation. Automatic: the source says `founding` or `active` (a paid invoice reaches us as that snapshot). Manual:
   `activateManually(pool, { subscriptionId, actor, reason, validUntil })` overrides a `suspended` status until
   `validUntil`, a later `founding`/`active` snapshot (`superseded`) or `revokeActivation`; it never overrides `ended`.
@@ -376,6 +380,9 @@ release is an authorized unapplied release of this source (`FOR UPDATE SKIP LOCK
 - Otherwise the same job is queued again (same `operation_id`: the tenant effect observes first and returns the
   existing receipt). The schedule uses `shared_jobs.recovery_attempts` and `recovery_at` (`schema_044`), as
   `commercial-recovery.ts` does for `trial-end` jobs: 5, 15, 60 minutes.
+- The cap: after `MAX_DELIVERY_ATTEMPTS` (5) releases authored in a row for the same snapshot revision and mapping
+  fingerprint (`delivery_attempts`, `delivery_attempts_key`), none applied, step 6 authors no more: `hold='delivery_failed'`
+  and issue `delivery_failed` stay until the revision or the mapping changes, which restarts the count (as does an applied release).
 - After the third retry the job stays in `needs_intervention` for the operator (it may have written, so the tenant's
   revision is unknown): issue `delivery_failed` with the sanitized code. Only then, and only when the tenant has no
   applied release at all (`entitlement_state.applied_release_id IS NULL`), `reportDelivery('failed')` (A5).
@@ -445,7 +452,8 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 - A pass is successful only when every item of every page parsed and was applied or was a no-op. An item that fails
   the schema is counted, the paging goes on so the other subscriptions still get their permissive changes, and the
   pass ends unsuccessful with issue `pull_item_invalid`. Any other error while applying an item, a transport failure, a
-  non-2xx or an unparsable page aborts the pass at once. An unsuccessful pass moves neither `cursor_updated_at` nor
+  non-2xx or an unparsable page aborts the pass at once. An item whose apply fails is isolated: it is counted
+  (`totals.failed`), only its error class is logged, the walk goes on, and the pass ends `apply_failed` at the end. An unsuccessful pass moves neither `cursor_updated_at` nor
   `last_success_started_at`, so no restrictive change is confirmed past an item this code could not read. `404` is the
   instance's refusal (key, scope, feature): class `http_404`.
 - Write-back. `reportDelivery` and `reportUsage` upsert when the body differs (usage also when the last report is older
@@ -465,12 +473,14 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 
 `finance.invoice.paid`: for each line with a product code, `packOf` decides. A pack or an unknown code inserts a ledger
 row `ON CONFLICT (invoice_id, line_no) DO NOTHING`; other kinds and null codes are skipped. Then
-`resolveHeldCredits(customer_ref)`: an `unmapped` row is read against the mapping again (now a pack: go on; now another
+`resolveHeldCredits(customer_ref)`, which also runs in `handOver` (after the tenant is bound) and in every periodic
+evaluate pass for each customer with an open `unmapped` or `held` row: an `unmapped` row is read against the mapping again (now a pack: go on; now another
 kind: deleted). The tenant is the one bound, non-ended subscription of that `customer_ref` whose tenant's source is
 `billing_source` (none: `held/customer_unknown` or `held/other_source`; several: `held/customer_ambiguous`). A quantity
 that is not a whole number is `refused/quantity_invalid`. Storage: set `credited`, then `evaluateSubscription` (a new
 `storage.limit_mb` is a new release). A second event for the same invoice changes nothing: the primary key is the
-idempotency.
+idempotency. An `unmapped` row keeps an `unmapped_code` issue (subject `invoice:<id>:<line>`) and a refusal opens
+`credit_refused`; each closes when its row is credited, held or deleted (a `refused` row is tried again with the others).
 
 AI. The ledger is keyed on the tenant. Delivery of the balance still runs through `commercial/ai-ledger.ts`, which
 finds the tenant through billing's `subscriptions` row (`:63`, `:95`, `:110`) and the `customers` row
@@ -543,7 +553,8 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Dropped event repaired by the pull | skip an update, run a pass against a stub instance that returns it: the seam matches |
 | Pull racing an event | the same revision from both at once: one stored, no deadlock, one release |
 | No suspension before the pull succeeded | a `suspended` snapshot with `covered_until` yesterday: status stays `active` with `hold='awaiting_pull'` while the watermark is null, not later than `stored_at`, or the pull fails; `suspended/non_payment` after a successful later pass; a future `covered_until` adds no wait |
-| Unreadable pull item | a page with one item carrying an unknown key: cursor and watermark unchanged, issue `pull_item_invalid`, the suspension above stays held; an apply error aborts the pass |
+| Unreadable pull item | a page with one item carrying an unknown key: cursor and watermark unchanged, issue `pull_item_invalid`, the suspension above stays held; an apply error is isolated per item and fails the pass at its end |
+| Per-row confirmation | an empty successful pass does not confirm a suspension; a pass that returned the row at its revision does |
 | Ended is terminal | the two-step end through `awaiting_status_push`, `ended_at` set; a later `active` snapshot is rejected `subscription_ended` |
 | One paid pack credits once | the invoice fixture under two envelope ids, then `resolveHeldCredits` again: one `credited` row, `grantedUnits` rises once, one AI push that is delivered, not superseded |
 | Paid event before its subscription | `held/customer_unknown`, credited after binding |
