@@ -66,10 +66,15 @@ class LiwanIntegrationSender(models.Model):
                 ))
             if not KIND_PATTERNS[sender.kind].fullmatch(sender.value or ''):
                 raise ValidationError(self.env._('%(value)s is not a valid %(kind)s sender.', value=sender.value, kind=sender.kind))
-            capability = CHANNEL_CAPABILITIES[sender.channel]
-            if capability not in sender.connection_id._liwan_definition()['capabilities']:
+            definition = sender.connection_id._liwan_definition()
+            if CHANNEL_CAPABILITIES[sender.channel] not in definition['capabilities']:
                 raise ValidationError(self.env._(
                     'The provider of this connection cannot be used for %(channel)s.', channel=sender.channel,
+                ))
+            if sender.kind not in definition['sender_kinds'].get(sender.channel, ()):
+                raise ValidationError(self.env._(
+                    'The provider of this connection has no %(kind)s sender for %(channel)s.',
+                    kind=sender.kind, channel=sender.channel,
                 ))
 
     @api.model_create_multi

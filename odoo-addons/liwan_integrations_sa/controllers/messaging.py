@@ -52,11 +52,12 @@ class IntegrationMessagingController(http.Controller):
         if connection_id is None:
             reject('connection_id is required', 'connection_id')
         connection = find_connection(connection_id)
-        module_list = getattr(providers.MODULES.get(connection.provider), 'list_templates', None)
-        if not callable(module_list):
+        if 'messaging.templates' not in connection._liwan_definition()['capabilities']:
             reject('this provider has no message templates', 'connection_id')
         try:
-            templates = module_list(connection.external_id, connection._liwan_provider_credentials())
+            templates = providers.MODULES[connection.provider].list_templates(
+                connection.external_id, connection._liwan_provider_credentials(),
+            )
         except errors.ProviderError as error:
             raise provider_failure(error) from None
         items = [dump_template(template) for template in templates]

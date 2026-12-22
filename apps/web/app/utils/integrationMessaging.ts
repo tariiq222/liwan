@@ -28,8 +28,8 @@ export function messageIsFinal(message: Pick<IntegrationMessageStateView, 'state
 /** Only these can be sent again, and `unconfirmed` may already have reached the provider: the retry warns first. */
 export const messageCanRetry = (message: Pick<IntegrationMessageStateView, 'state'>) => message.state === 'failed' || message.state === 'unconfirmed'
 
-/** A provider whose uses include messaging or voice can hold senders (`twilio.messaging`); a use of an application (`inbox.whatsapp`) cannot. */
-export const providerHasSenders = (provider: IntegrationProvider) => provider.uses.some(use => /\.(messaging|voice)$/.test(use.key))
+/** A provider that names the kinds of sender its accounts send from can hold senders; one that names none (`meta`) cannot. */
+export const providerHasSenders = (provider: IntegrationProvider) => Object.keys(provider.sender_kinds).length > 0
 
 /** "1=value" lines of the template variables field, as the object the provider takes. A line without `=` is invalid. */
 export function parseTemplateVariables(text: string): Record<string, string> | null {
