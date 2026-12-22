@@ -212,8 +212,9 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
         const revisionId = randomUUID(), orderId = randomUUID()
         await client.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,$3,$4,$5)',
           [revisionId, sub.id, sub.revision + 1, JSON.stringify({ ...applied, entitlement, quote_id: quote.id }), quote.id])
-        // The revision guard refuses a revision-only write. Occupy sub.revision+1, then clear the target in the same
-        // transaction so a catalog follow is not a customer change in flight. The committed row has a null target.
+        // Occupy sub.revision+1 with the new revision, then clear the target in the same transaction so a catalog follow
+        // is not a customer change in flight. The committed row has a null target. (The revision guard no longer refuses a
+        // revision-only write; the two steps stay so the subscription's revision advances twice, as it always did.)
         await client.query('UPDATE subscriptions SET target_revision_id=$2,revision=revision+1 WHERE id=$1', [sub.id, revisionId])
         await client.query('UPDATE subscriptions SET target_revision_id=NULL,revision=revision+1 WHERE id=$1 AND target_revision_id=$2', [sub.id, revisionId])
         await client.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,expected_applied_revision_id,
