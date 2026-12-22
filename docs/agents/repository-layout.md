@@ -409,6 +409,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
   components in `app/components/personal-tasks`. Presentational building blocks live in
   the `packages/ui` Nuxt layer (`@liwan/ui`, shared by every Nuxt app);
   `app/components/shared/{data,form}` keeps only those that need app data; commercial UI lives in `packages/commercial-ui`.
+- `vendor/` is the vendor layer (rank 7, the top of the dependency order; root declared in the `vendor` block of
+  `tools/arch_layers.json`). `vendor/odoo-addons/` holds vendor addons and `vendor/web-layer` the vendor web layer. It is
+  the only place allowed to use the control-plane client, it is excluded from customer images, and nothing outside it
+  imports or extends it. The platform center addon and the web layer are added to it by later parts of the plan
+  `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
 - `deploy` holds per-customer Docker, Caddy, provisioning, and branding
   templates.
 

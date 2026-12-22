@@ -8,7 +8,7 @@ import { deliveredEntitlement, observeTenantNext, pushAiIfStale } from '../comme
 import { PRE_WRITE_REFUSALS } from './commercial-recovery.js'
 import { assertReleaseAuthority } from '../entitlements/authority.js'
 import { releaseSink } from '../entitlements/providers.js'
-import { customerOfTenant, markApplied, releaseOf } from '../entitlements/store.js'
+import { appliedRevision, customerOfTenant, markApplied, releaseOf } from '../entitlements/store.js'
 import { findBlockingJob, lockTenantJobs } from './job-store.js'
 import { auditQuarantine, logQuarantine, quarantineCode } from './job-quarantine.js'
 import type { ObserveRunner } from './subscription-reconcile.js'
@@ -23,7 +23,7 @@ export interface SubscriptionAdapter {
 }
 function digest(job:SharedReconfigureJob) {return createHash('sha256').update(JSON.stringify(job)).digest('hex')}
 /** What an AI push that a newer revision overtook records instead of a tenant receipt. */
-type SupersededReceipt = Partial<SubscriptionReceipt> & { superseded: true; applied_revision_id: string }
+type SupersededReceipt = Partial<SubscriptionReceipt> & { superseded: true; applied_revision_id: string | null }
 async function assertCurrentBinding(client:PoolClient,job:SharedReconfigureJob) {
   const binding=await client.query('SELECT * FROM shared_registry_bindings WHERE control_tenant_id=$1 AND enabled=true FOR SHARE',[job.controlTenantId])
   const b=binding.rows[0]
@@ -78,7 +78,7 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
     if(job.authority.ai_push){
       // A newer revision applied after this push was queued: that delivery read the live values itself and its completion
       // check (or the sweep) corrects anything newer, so this push is superseded and completes without touching the tenant.
-      const current=(await client.query('SELECT customer_id,applied_revision_id FROM subscriptions WHERE tenant_id=$1 FOR SHARE',[job.controlTenantId])).rows[0]
+      const current=(await client.query('SELECT 1 FROM subscriptions WHERE tenant_id=$1 FOR SHARE',[job.controlTenantId])).rows[0]
       if(!current){
         // Nothing to deliver to and nobody to push for: a balance change that cannot be applied must not look done. It
         // ends `failed` (which does not block the tenant), is logged, and shows on the operation feed. A subscription is
@@ -88,8 +88,9 @@ export async function runSubscriptionReconfigure(pool:Pool,id:string,runner?:Sub
         await client.query("UPDATE shared_jobs SET state='failed',lease_until=NULL,journal=$2 WHERE id=$1",[id,{stage:'failed',operation_id:job.authority.operation_id,error_code:code}])
         return {failed:code}
       }
-      if(current.applied_revision_id!==job.authority.target_revision_id){
-        const receipt:SupersededReceipt={superseded:true,applied_revision_id:current.applied_revision_id}
+      const applied=await appliedRevision(client,job.controlTenantId)
+      if(applied!==job.authority.target_revision_id){
+        const receipt:SupersededReceipt={superseded:true,applied_revision_id:applied}
         await client.query("UPDATE shared_jobs SET state='verified',receipt=$2,lease_until=NULL,journal=$3 WHERE id=$1",[id,receipt,{stage:'verified',operation_id:job.authority.operation_id,superseded:true}])
         return {superseded:receipt}
       }

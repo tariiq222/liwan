@@ -70,6 +70,17 @@ suite('entitlement seam', () => {
     expect(row.status).toBe(row.wanted)
     expect(row.suspension_reason).toBe(row.reason)
   }
+  /** A status write names its writer (`liwan.entitlement_writer`, schema_099): these tests stand in for billing's own. */
+  async function asBilling(sql: string, params: unknown[]) {
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query("SELECT set_config('liwan.entitlement_writer','billing',true)")
+      const result = await client.query(sql, params)
+      await client.query('COMMIT')
+      return result
+    } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
+  }
   const state = async (tenantId: string) => (await pool.query('SELECT * FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0]
 
   it('creates a release when a delivery is recorded', async () => {
@@ -163,13 +174,13 @@ suite('entitlement seam', () => {
 
   it('makes ended terminal and refuses an inconsistent status', async () => {
     const t = await tenant(), sub = await subscription(t)
-    await expect(pool.query("UPDATE entitlement_state SET status='ended' WHERE control_tenant_id=$1", [t])).rejects.toThrow(/check/)
-    await expect(pool.query("UPDATE entitlement_state SET status='suspended',suspension_reason=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/check/)
-    await pool.query("UPDATE entitlement_state SET status='suspended',suspension_reason='vendor' WHERE control_tenant_id=$1", [t])
-    await pool.query("UPDATE entitlement_state SET status='ended',suspension_reason=NULL,ended_at=now() WHERE control_tenant_id=$1", [t])
+    await expect(asBilling("UPDATE entitlement_state SET status='ended' WHERE control_tenant_id=$1", [t])).rejects.toThrow(/check/)
+    await expect(asBilling("UPDATE entitlement_state SET status='suspended',suspension_reason=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/check/)
+    await asBilling("UPDATE entitlement_state SET status='suspended',suspension_reason='vendor' WHERE control_tenant_id=$1", [t])
+    await asBilling("UPDATE entitlement_state SET status='ended',suspension_reason=NULL,ended_at=now() WHERE control_tenant_id=$1", [t])
     expect((await state(t)).status_pending_since).toBeNull()
-    await expect(pool.query("UPDATE entitlement_state SET status='active',ended_at=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
-    await expect(pool.query("UPDATE entitlement_state SET status='suspended',suspension_reason='vendor',ended_at=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
+    await expect(asBilling("UPDATE entitlement_state SET status='active',ended_at=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
+    await expect(asBilling("UPDATE entitlement_state SET status='suspended',suspension_reason='vendor',ended_at=NULL WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
     await expect(pool.query("UPDATE entitlement_state SET ended_at=now() - interval '1 day' WHERE control_tenant_id=$1", [t])).rejects.toThrow(/entitlement_ended/)
     await expect(pool.query('DELETE FROM entitlement_state WHERE control_tenant_id=$1', [t])).rejects.toThrow(/entitlement_ended/)
     // Billing never reopens an ended tenant.
@@ -340,7 +351,7 @@ suite('entitlement seam', () => {
       await deliver(change)
       await setSubscription(sub.id, `target_revision_id='${r2}'`)
       await authorize(job(t, change, r2, 18))
-      await pool.query("UPDATE entitlement_state SET status='ended',suspension_reason=NULL,ended_at=now() WHERE control_tenant_id=$1", [t])
+      await asBilling("UPDATE entitlement_state SET status='ended',suspension_reason=NULL,ended_at=now() WHERE control_tenant_id=$1", [t])
       await expect(authorize(job(t, change, r2, 18))).rejects.toThrow('tenant_ended')
       await expect(authorize(job(t, first, r1, 11, { authority: { ...job(t, first, r1, 11).authority, previous_revision_id: r1, ai_push: true } }))).rejects.toThrow('tenant_ended')
       // A restore re-delivers what the tenant ran.

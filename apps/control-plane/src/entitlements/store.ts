@@ -4,7 +4,7 @@ type Queryable = Pick<PoolClient, 'query'>
 
 /** What a release grants: the modules, the features and the digest the tenant must report back. */
 export type ReleaseEntitlement = { modules: unknown; features: Record<string, unknown>; digest: string; compiler_version: unknown }
-export type ReleaseSource = 'billing'
+export type ReleaseSource = 'billing' | 'billing_source'
 /** One immutable `entitlement_releases` row. */
 export type Release = {
   id: string; control_tenant_id: string; source: ReleaseSource; revision_id: string
@@ -36,4 +36,26 @@ export async function bumpCoverageRevision(client: Queryable, tenantId: string):
 /** The customer that owns the tenant, or undefined when none does. */
 export async function customerOfTenant(client: Queryable, tenantId: string): Promise<string | undefined> {
   return (await client.query('SELECT id FROM customers WHERE tenant_id=$1', [tenantId])).rows[0]?.id
+}
+
+/** Records a release a source authorizes for its tenant (authorized, not applied). Its `created_at` orders it after every earlier one, also inside one transaction. */
+export async function insertRelease(client: Queryable, release: { id: string; tenantId: string; source: ReleaseSource; revisionId: string; entitlement: ReleaseEntitlement }): Promise<void> {
+  await client.query('INSERT INTO entitlement_releases(id,control_tenant_id,source,revision_id,entitlement,authorized,created_at) VALUES($1,$2,$3,$4,$5,true,clock_timestamp())',
+    [release.id, release.tenantId, release.source, release.revisionId, release.entitlement])
+}
+
+/** Withdraws the source's releases of the tenant that are authorized and not applied; returns their ids. */
+export async function revokeUnapplied(client: Queryable, tenantId: string, source: ReleaseSource): Promise<string[]> {
+  const rows = (await client.query('UPDATE entitlement_releases SET authorized=false WHERE control_tenant_id=$1 AND source=$2 AND applied_at IS NULL AND authorized RETURNING id', [tenantId, source])).rows
+  return rows.map(row => row.id as string)
+}
+
+/** The source's newest release of the tenant (by `created_at`, then id), whatever its state. */
+export async function newestRelease(client: Queryable, tenantId: string, source: ReleaseSource): Promise<Release | undefined> {
+  return (await client.query('SELECT * FROM entitlement_releases WHERE control_tenant_id=$1 AND source=$2 ORDER BY created_at DESC,id DESC LIMIT 1', [tenantId, source])).rows[0] as Release | undefined
+}
+
+/** The revision of the tenant's applied release, or null before its first delivery. */
+export async function appliedRevision(client: Queryable, tenantId: string): Promise<string | null> {
+  return (await client.query('SELECT a.revision_id FROM entitlement_state s JOIN entitlement_releases a ON a.id=s.applied_release_id WHERE s.control_tenant_id=$1', [tenantId])).rows[0]?.revision_id ?? null
 }

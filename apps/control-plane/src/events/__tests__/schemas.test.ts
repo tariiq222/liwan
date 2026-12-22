@@ -62,9 +62,8 @@ describe('catalogue data schemas', () => {
 
 describe('handler registry', () => {
   const handler = (type: string): EventHandler<unknown> => ({ type, data: z.unknown(), handle: async () => {} })
-  it('registers no handler yet', () => {
-    // C0 registers nothing; the factory does not touch its context yet.
-    const registered = eventHandlers({} as EventHandlerContext)
+  it('registers no handler while the billing source is not configured', () => {
+    const registered = eventHandlers({ config: {} } as EventHandlerContext)
     expect(registered).toEqual([])
     expect(handlerRegistry(registered).size).toBe(0)
   })

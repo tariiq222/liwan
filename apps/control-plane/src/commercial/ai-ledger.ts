@@ -6,6 +6,7 @@ import { lockTenantJobs } from '../shared/job-store.js'
 import { deliveryTarget, enqueueDelivery } from '../entitlements/delivery.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
+import { packCreditTotal } from '../billing-source/credits.js'
 
 type Q = Pick<Pool, 'query'>
 
@@ -17,10 +18,10 @@ export async function aiBillingSettings(db: Q): Promise<AiBillingSettings> {
     usd_rate: String(row.usd_rate), trial_allowance_minor: Number(row.trial_allowance_minor), monthly_allowance_minor: Number(row.monthly_allowance_minor) }
 }
 
-/** The customer's cumulative granted total: every top-up not refunded, in AI cost units. */
+/** The customer's cumulative granted total in AI cost units: every top-up not refunded, and the AI packs the billing source credited. */
 export async function grantedUnits(db: Q, customerId: string): Promise<number> {
   const r = await db.query('SELECT COALESCE(sum(units),0)::text AS total FROM ai_topups WHERE customer_id=$1 AND refunded_at IS NULL', [customerId])
-  return Number(r.rows[0].total)
+  return Number(r.rows[0].total) + Number(await packCreditTotal(db, customerId, 'ai'))
 }
 
 /**
