@@ -8,17 +8,21 @@
          opportunities included). The mode is read from the opportunity's company settings inside
          the query; a company without a settings row reads as the default `own`. Unassigned
          opportunities pass only for crm.leads.assign holders. models/visibility.py
-         `_liwan_domain` and `_liwan_check_write` are the Python mirror; keep them in step. -->
+         `_liwan_domain` and `_liwan_check_write` are the Python mirror; keep them in step.
+         The one exception is the machine identity of the integration keys (it holds no capability): the lead route
+         of the lead intake may read and write the OPEN opportunities of the request's company, to match a repeat
+         submission and merge it. It has no unlink row. -->
     <record id="rule_crm_lead_visibility_read" model="ir.rule">
         <field name="name">liwan CRM opportunities: visibility policy (read)</field>
         <field name="model_id" ref="crm.model_crm_lead"/>
-        <field name="domain_force">[
+        <field name="domain_force">([('company_id', '=', company_id), ('won_status', '=', 'pending')]
+            if user.has_group('liwan_integrations_sa.group_integration_key') else [
             ('company_id', 'in', user.liwan_crm_read_company_ids.ids),
             '|', '|',
             ('user_id', '=', user.id),
             ('company_id', 'in', user.liwan_crm_assign_company_ids.ids),
             '&amp;', ('user_id', '!=', False), ('company_id.liwan_crm_settings_ids.visibility', '=', 'all'),
-        ]</field>
+        ])</field>
         <field name="perm_read" eval="True"/>
         <field name="perm_write" eval="False"/>
         <field name="perm_create" eval="False"/>
@@ -27,10 +31,11 @@
     <record id="rule_crm_lead_visibility_write" model="ir.rule">
         <field name="name">liwan CRM opportunities: own where the user reads CRM, or any where they may assign (write)</field>
         <field name="model_id" ref="crm.model_crm_lead"/>
-        <field name="domain_force">[
+        <field name="domain_force">([('company_id', '=', company_id), ('won_status', '=', 'pending')]
+            if user.has_group('liwan_integrations_sa.group_integration_key') else [
             ('company_id', 'in', user.liwan_crm_read_company_ids.ids),
             '|', ('user_id', '=', user.id), ('company_id', 'in', user.liwan_crm_assign_company_ids.ids),
-        ]</field>
+        ])</field>
         <field name="perm_read" eval="False"/>
         <field name="perm_write" eval="True"/>
         <field name="perm_create" eval="False"/>

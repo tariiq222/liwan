@@ -49,6 +49,8 @@ SETTINGS_FIELDS = (
     'visibility',
     'write_date',
 )
+# Runtime bookkeeping of the lead intake, not data a tenant takes away: the distribution flag and the repeat-text digest.
+LEAD_RUNTIME_FIELDS = ('liwan_awaiting_distribution', 'liwan_intake_digest')
 DATASETS = (
     ('crm_leads', 'Leads', 'crm.lead', True),
     ('crm_stages', 'Stages', 'crm.stage', False),
@@ -65,11 +67,16 @@ class LiwanCrmTenantExport(models.AbstractModel):
         return [
             *super()._liwan_export_datasets(),
             *(
-                model_dataset(self.env, APP, key, title, model, attachments=files)
+                model_dataset(
+                    self.env, APP, key, title, model, attachments=files,
+                    exclude=LEAD_RUNTIME_FIELDS if key == 'crm_leads' else (),
+                )
                 for key, title, model, files in DATASETS
             ),
             model_dataset(self.env, APP, 'crm_settings', 'Settings', 'liwan.crm.settings', fields=SETTINGS_FIELDS),
             model_dataset(self.env, APP, 'crm_sources', 'Sources', 'utm.source', fields=('id', 'name', 'active')),
+            # The lead intakes are settings the tenant chose, and the leads' ``liwan_intake_id`` points at them.
+            model_dataset(self.env, APP, 'crm_intakes', 'Lead intakes', 'crm.lead.intake'),
         ]
 
     @api.model
@@ -80,4 +87,5 @@ class LiwanCrmTenantExport(models.AbstractModel):
             'liwan.crm.rotation': REASON_RUNTIME,
             'liwan.crm.import.batch': REASON_RUNTIME,
             'liwan.crm.import.mapping': REASON_RUNTIME,
+            'liwan.crm.lead.intake.bucket': REASON_RUNTIME,
         }

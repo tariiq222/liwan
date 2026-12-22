@@ -1749,6 +1749,34 @@
       "handler": "list_imports",
       "no_capability_reason": null
     },
+    "GET /api/v1/crm/intakes": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "list_intakes",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/crm/intakes/{intake_id}": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.read"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "get_intake",
+      "no_capability_reason": null
+    },
     "GET /api/v1/crm/lost-reasons": {
       "addon": "liwan_crm",
       "auth": "user",
@@ -8695,6 +8723,16 @@
       "handler": "download",
       "no_capability_reason": null
     },
+    "OPTIONS /api/v1/integration/crm/leads": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "create_lead",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/admin/access/branches": {
       "addon": "liwan_api",
       "auth": "user",
@@ -9038,6 +9076,20 @@
         "chat.enabled"
       ],
       "handler": "patch_settings",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/crm/intakes/{intake_id}": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "patch_intake",
       "no_capability_reason": null
     },
     "PATCH /api/v1/crm/lost-reasons/{reason_id}": {
@@ -11921,6 +11973,20 @@
         "crm.import"
       ],
       "handler": "preview_import",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/crm/intakes": {
+      "addon": "liwan_crm",
+      "auth": "user",
+      "capability_keys": [
+        "crm.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "crm.enabled"
+      ],
+      "handler": "create_intake",
       "no_capability_reason": null
     },
     "POST /api/v1/crm/lost-reasons": {
@@ -16182,6 +16248,16 @@
         "inbox.enabled"
       ],
       "handler": "create_tag",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/integration/crm/leads": {
+      "addon": "liwan_crm",
+      "auth": "integration_key",
+      "capability_keys": [],
+      "capability_match": null,
+      "capability_source": "none",
+      "feature_keys": [],
+      "handler": "create_lead",
       "no_capability_reason": null
     },
     "POST /api/v1/integration/helpdesk/tickets": {

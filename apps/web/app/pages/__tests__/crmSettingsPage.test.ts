@@ -17,7 +17,7 @@ const idle = marker('other')
 
 function render(settings: { can_manage_tenant_lists: boolean }, can: (capability: string) => boolean = () => true) {
   const lists = Object.fromEntries(LISTS.map(name => [`@/components/crm/settings/${name}.vue`, { __esModule: true, default: marker(name) }]))
-  const others = Object.fromEntries(['CrmCustomFieldsCard', 'CrmDistributionCard', 'CrmFollowupCard', 'CrmPackageListCard', 'CrmPresetCard', 'CrmPricingCard', 'CrmPrivacyCard', 'CrmTermsCard']
+  const others = Object.fromEntries(['CrmCustomFieldsCard', 'CrmDistributionCard', 'CrmFollowupCard', 'CrmIntakesSection', 'CrmPackageListCard', 'CrmPresetCard', 'CrmPricingCard', 'CrmPrivacyCard', 'CrmTermsCard']
     .map(name => [`@/components/crm/settings/${name}.vue`, { __esModule: true, default: idle }]))
   return renderShared(file, {}, {}, {
     stubs: { ...DEFAULT_STUBS, SharedSettingsPage: section('main'), SharedPageHeader: section('header'), SharedPageState: PageState, SharedForbiddenState: section('div'), SharedRouteTabs: section('nav') },

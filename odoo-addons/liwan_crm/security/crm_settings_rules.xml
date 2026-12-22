@@ -10,4 +10,43 @@
         <field name="model_id" ref="model_liwan_crm_rotation"/>
         <field name="domain_force">[('company_id', '=', company_id)]</field>
     </record>
+    <record id="rule_crm_lead_intake_company" model="ir.rule">
+        <field name="name">liwan CRM lead intake: allowed companies</field>
+        <field name="model_id" ref="model_crm_lead_intake"/>
+        <!-- The allowed companies, not the current one: the guard of an integration key looks the bound intake up before
+             it pins the request to the key's company. The routes of the settings page name the current company. -->
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_liwan_crm_lead_intake_bucket_company" model="ir.rule">
+        <field name="name">liwan CRM lead intake buckets: current company</field>
+        <field name="model_id" ref="model_liwan_crm_lead_intake_bucket"/>
+        <field name="domain_force">[('company_id', '=', company_id)]</field>
+    </record>
+    <!-- The machine identity of the integration keys reads the Turnstile connection of its company and the secrets of
+         that connection, and nothing of any other provider, for the human check of the lead route. A group rule applies
+         to the members of its group only: the managers of integrations and every other group keep their own rows. -->
+    <record id="rule_liwan_integration_connection_turnstile_integration_key" model="ir.rule">
+        <field name="name">liwan CRM: the integration key reads the connected Turnstile connection only</field>
+        <field name="model_id" ref="liwan_integrations_sa.model_liwan_integration_connection"/>
+        <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
+        <field name="domain_force">[('provider', '=', 'turnstile'), ('state', '=', 'connected')]</field>
+    </record>
+    <record id="rule_liwan_integration_secret_turnstile_integration_key" model="ir.rule">
+        <field name="name">liwan CRM: the integration key reads the secrets of the Turnstile connection only</field>
+        <field name="model_id" ref="liwan_integrations_sa.model_liwan_integration_secret"/>
+        <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
+        <field name="domain_force">[('connection_id.provider', '=', 'turnstile'), ('connection_id.state', '=', 'connected')]</field>
+    </record>
+    <!-- The one partner the lead route reads is its own: the author of the note it posts on a merged lead. No user, no
+         customer and no other contact. -->
+    <record id="rule_res_partner_integration_key_own" model="ir.rule">
+        <field name="name">liwan CRM: the integration key reads its own partner only</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="groups" eval="[Command.link(ref('liwan_integrations_sa.group_integration_key'))]"/>
+        <field name="domain_force">[('id', '=', user.partner_id.id)]</field>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+    </record>
 </odoo>

@@ -24,6 +24,12 @@
       "routes": [
         "liwan_ai/controllers/ai.py:record_usage_service"
       ]
+    },
+    {
+      "reason": "The integration_key auth method checks the key's scope, its owner feature crm.enabled and the bound intake before the handler runs and answers the single 404 otherwise (AGENTS.md, Product contracts).",
+      "routes": [
+        "liwan_crm/controllers/lead_intake.py:create_lead"
+      ]
     }
   ],
   "no_capability": [

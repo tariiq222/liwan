@@ -8,6 +8,8 @@ export const crmKeys = {
   access: (companyId: number | undefined) => ['crm', 'access', { companyId }] as const,
   list: (name: CrmListName) => ['crm', 'lists', name] as const,
   choices: (name: CrmListName) => ['crm', 'choices', name] as const,
+  intakes: ['crm', 'intakes'] as const,
+  intake: (id: number) => ['crm', 'intakes', id] as const,
   opportunities: ['crm', 'opportunities'] as const,
   opportunityList: (params: object) => ['crm', 'opportunities', 'list', params] as const,
   opportunity: (id: number) => ['crm', 'opportunities', 'record', id] as const,

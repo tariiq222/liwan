@@ -2,6 +2,7 @@
 import CrmCustomFieldsCard from '@/components/crm/settings/CrmCustomFieldsCard.vue'
 import CrmDistributionCard from '@/components/crm/settings/CrmDistributionCard.vue'
 import CrmFollowupCard from '@/components/crm/settings/CrmFollowupCard.vue'
+import CrmIntakesSection from '@/components/crm/settings/CrmIntakesSection.vue'
 import CrmNamedListCard from '@/components/crm/settings/CrmNamedListCard.vue'
 import CrmOutcomeListCard from '@/components/crm/settings/CrmOutcomeListCard.vue'
 import CrmPackageListCard from '@/components/crm/settings/CrmPackageListCard.vue'
@@ -12,7 +13,7 @@ import CrmStageListCard from '@/components/crm/settings/CrmStageListCard.vue'
 import CrmTermsCard from '@/components/crm/settings/CrmTermsCard.vue'
 import { useCrmSettings } from '@/composables/crm/useCrmSettings'
 
-// The CRM application's settings under Settings > Applications: the preset card, then one tab per manifest group.
+// The CRM application's settings under Settings > Applications: the preset card, then one tab per manifest group (basics, workflow, lead intakes, sales, privacy).
 // Reading needs `crm.settings.read`, changing anything `crm.settings.manage`. Each value card saves only its own fields
 // with the revision it was made from, through the page's one save bar; the five lists save row by row. Hidden tabs stay
 // mounted (v-show), so an unsaved draft survives a tab switch.
@@ -57,6 +58,9 @@ async function reloadSettings() {
               <CrmNamedListCard v-if="shows('lostReasons')" kind="lost-reasons" :title="t('crm.settings.lostReasons.title')" :hint="t('crm.settings.lostReasons.hint')" :can-edit="canManageLists" />
               <CrmNamedListCard v-if="shows('sources')" kind="sources" :title="t('crm.settings.sources.title')" :hint="t('crm.settings.sources.hint')" :can-edit="canManageLists" />
             </div>
+          </div>
+          <div v-show="activeTab === 'intake'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-intake">
+            <CrmIntakesSection v-if="shows('intakes')" :can-edit="canManage" />
           </div>
           <div v-show="activeTab === 'sales'" class="grid gap-(--liwan-gap-card)" data-testid="settings-panel-sales">
             <CrmPricingCard v-if="shows('pricing')" :settings="settings.data.value" :can-edit="canManage" :reload-settings="reloadSettings" />
