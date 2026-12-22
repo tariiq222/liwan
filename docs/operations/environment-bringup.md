@@ -409,6 +409,199 @@ When the operator's address changes: edit `LIWAN_ADMIN_ALLOW` in the shared env 
 
 An SSH tunnel is not a supported method. It would pass the allowlist only if the `edge` network's gateway address were added to the list, which also lets any host-local process through. For the same reason never put the gateway address or `private_ranges` in `LIWAN_ADMIN_ALLOW`: behind the outer edge a request without `X-Forwarded-For` is seen as the gateway, a private address, so it would pass the list. The console also requires its `Origin` to be `https://<ADMIN_DOMAIN>` with `Secure` cookies, which a plain tunnel to the proxy's loopback port behind the outer edge does not provide.
 
+## E. Moving the Liwan workspace to its own host (plan part V5)
+
+Plan: [2026-12-21-liwan-runs-on-itself.md](../superpowers/plans/2026-12-21-liwan-runs-on-itself.md), part V5, milestone M5, risk section 11.
+The LiwanOS company starts as an ordinary `shared_managed` workspace on shared production and later moves to its own host
+(`dedicated_managed`), which then takes every release before the customer pools.
+
+Status (2026-12-22): this section is a **runbook for an operation that has never been run**. The operation is not a PR. No step
+below is marked as passed. Every command was read from the repository (the source is named in the table of E1); where a command
+does not exist, the step says "to be built by part X" and the gap is listed in E0. Nothing here is a deployment, release or
+host-start approval. The sources reviewed for this section are `origin/main` at `f00eac0f3`, the wave-1 integration branch
+`origin/tools-integrate-roi-wave1` (called W1, holds V4, G1, P1a, C3, V2) and `origin/control-cli-break-glass` (called C4, holds
+the break-glass CLI and C2's billing source). Parts P1b (events) and P6a (ticket intake) were on no branch when this was written.
+Read this section again against `main` before the day; any step marked "(W1)", "(C4)" or "(C2)" exists only when that part has merged.
+
+### E0. Blocking gaps (read first)
+
+The move cannot be run end to end until these are built. Each names the part that should own it.
+
+| # | Gap | Evidence | Owner part |
+| --- | --- | --- | --- |
+| G1 | **No command re-registers an existing tenant as `dedicated_managed`.** `hosting_model` and `inventory_target` are written only on INSERT (`apps/control-plane/src/http.ts:674`, `shared/onboarding.ts:66`) and in the `schema_034.sql` back-fill. A shared tenant's binding row (`shared_registry_bindings`) is immutable: a DB trigger (`migrations/schema_005.sql:36-45`) and `publishRegistryMutation` (`shared/registry-store.ts:124`, error `tenant_binding_immutable`) refuse a change of tenant, database or filestore; a mutation can change only host, enabled, retired and the revision (`registry-store.ts:134`). `POST /v1/tenants` (`http.ts:662-680`) would create a new unlinked tenant row, losing the entitlement, subscription and audit history of the old one. | The move needs one control-plane command that, in one transaction on the **same tenant id**, sets `hosting_model='dedicated_managed'` and `inventory_target`, retires the shared binding, and writes an audit row. | **C-part to be named by the coordinator** (suggest a new part "C7: tenant move", owner of `apps/control-plane`; C4 owns the CLI shape) |
+| G2 | **The shared worker cannot deliver an entitlement to a dedicated host.** Delivery is a `reconfigure` shared job addressed by `{database, host}` of the enabled binding (`commercial/delivery-target.ts:30-36`, `shared/odoo-adapter.ts:25-28`) and runs as a local `docker compose exec` (`tools/shared_saas_lifecycle/subscription_effect.py:817-832`): no URL, no credential, no remote call. A dedicated host needs its own worker in dedicated mode (`LIWAN_TENANCY_MODE=dedicated`, `http.ts:61-63`) that receives `tenant.entitle` operations (`worker.ts:199-223,250`). C4's `entitlement-grant` also refuses a tenant with no enabled shared binding (C4 `admin-cli/entitlement-grant.ts`). So after G1 the permanent all-apps entitlement of the Liwan workspace has no delivery lane. | Either the dedicated host runs a dedicated worker with `LIWAN_CLI_INVENTORY` for the Liwan instance and C4's grant enqueues a `tenant.entitle` operation for a dedicated tenant, or the Liwan instance gets a permanent profile that needs no delivery (the plan's "permanent all-apps entitlement", section 2). The choice is not made in the repository. | **C4** (grant for a dedicated tenant) with the same part as G1; the owner decides which of the two |
+| G3 | **No per-tenant cross-host restore for a name other than the registered one, and no bucket copy.** `restore-original` restores only under the registry-bound original database name and filestore, only into an empty database and an empty original bucket, only while the `odoo` and `proxy` containers of the target stack are stopped (`deploy/backup/tenant_restore.py:642-655,765-832`; `deploy/OPERATIONS.md:961-962`). There is no tool that copies or re-points a tenant bucket (`OPERATIONS.md:909-911`; external bucket credentials and IAM are not recreated by the key bundle, `OPERATIONS.md:858-859`). The design spec's move sequence (hostname transfer, old binding disabled, 90-day safety copy) is "not yet implemented" (`docs/superpowers/specs/liwan-shared-saas-and-sovereign-deployment.md` lines about restore). `restore-original` has never been drilled on a host (`OPERATIONS.md:949-951`). | The runbook uses `capture` on the shared host and `restore-original` on the new host with the **same database name and the same bucket binding**, and the bucket case is covered by the capture's object copy (`snapshot.py`). That path is proven only by the proof run of E4. If the proof run fails, a tool is needed. | **V4 follow-up or a backup part** (owner decides after the proof run) |
+| G4 | **No read-only freeze of one tenant.** The tenant status has `active` and `suspended`; `suspended` for the vendor stops users completely and `non_payment` leaves them read-only, but only the vendor state can be set by an operator (`tools/shared_saas_lifecycle/tenant_status_effect.py:2,23`). Suspension does not stop machine callers: integration keys, the web relay and the control plane's own calls. A suspended tenant therefore still receives (or refuses) leads, tickets and events during the window. | E5 step 5 accepts the window and covers it with the counts and the reconciliation pull. | **P5 / P6a / P6c** (an intake that queues or returns a retryable status) or accepted risk by the owner |
+| G5 | **Parts not on any branch yet.** P1b (outbound events destination URL and secret), P5 and DG3 (lead intake keys and URL), P6a (ticket intake), P6c (feedback relay, no config key name anywhere), P7c (`customer_portal_url`, statement portal token) and DG4a (demo engine keys). E3 lists them as "to be filled by part X". | `v5-scout-config` notes of this part | each part's own orchestrator, before M5 |
+| G7 | **A paid-invoice event lost in the window cannot be repaired by the pull.** `finance.invoice.paid` has no pull in the contract (`apps/control-plane/src/billing-source/README.md`, item 5 of its first section; P4c must offer a paid-invoices pull, `updated_since`). Payment gateway callbacks (Moyasar, Paymob) arrive on the workspace's public host and meet the suspended old copy during the window, and what the gateways do on a refused callback is not verified. | E5 counts payments before and after and the owner sees any difference; until P4c adds the pull a lost paid event is repaired by hand | **P4c** (paid-invoices pull), **P7** (gateway callback URL and retry behaviour) |
+| G6 | **The unmerged proof chain is an owner decision.** W1's `deploy/release/README.md` marks the order Liwan host, then staging, then customer pools as still to confirm. Which host the staging upstream pair points at (the second staging host, or the production Liwan host) is not decided in the repository. | W1 `deploy/release/README.md` | **owner** (see E2) |
+
+The coordinator must hear G1, G2, G3 and G7 before M5 is scheduled; G1 and G2 block the production sequence, G3 blocks it only if the proof run of E4 fails.
+
+### E1. What was verified and what was not (the two "not verified" items of plan section 8)
+
+| Item of plan section 8 | Result |
+| --- | --- |
+| Re-registering a workspace from the shared pool as `dedicated_managed` | **Settled: no such tooling exists.** See G1. Nothing updates `hosting_model` or `inventory_target` after insert. The field is `tenants.hosting_model` with `shared_managed`, `dedicated_managed`, `customer_hosted` (`migrations/schema_034.sql:12-13`). Vendor registration excludes `shared_managed` (`packages/commercial-contracts/src/index.ts:31`); a dedicated tenant has no binding row and is addressed by its unique `inventory_target`. |
+| Whether the shared worker can deliver an entitlement to a dedicated host | **Settled: it cannot.** See G2. |
+
+Other facts this runbook relies on (all read from code, none run):
+
+| Fact | Source |
+| --- | --- |
+| One host serves one release pool; two pools on a host are refused `pools_per_host_unsupported` | `deploy/release/pools.py` (near line 118) |
+| `--environment` is a free name that only selects `/etc/liwan-release/<name>.env`; section A's paths are hard-coded to `staging` and `/srv/liwan-staging`, so a new host needs them rewritten | `deploy/release/bringup.py:2086`, `release.py:2700` |
+| Capture does not stop the tenant: `pg_dump -Fc --serializable-deferrable` is one consistent snapshot, attachments are read from that same dump, objects are fetched and compared to the row checksum, and the capture retries if an object vanished | `deploy/backup/snapshot.py:1-20`, `dump.py:168`, `OPERATIONS.md:810` |
+| Backups are encrypted artifacts in an S3 bucket in the Kingdom (hourly kept 7 days, daily 30 days); a host with the same keyring and `LIWAN_BACKUP_S3_*` can fetch them | `deploy/backup/cli.py:86`, `OPERATIONS.md:726-728,955-957` |
+| `restore-original`, `verify` and `drill` do not use the control plane's `approve-restore`; the console restore (which creates a new identity) does | `OPERATIONS.md:963-982`, `http.ts:326-349`, `admin.ts:195-206` |
+| Restore onto a newer release than the artifact fails with exit 3; there is no upgrade-after-restore step | `OPERATIONS.md:1033-1036` |
+| There is no point-in-time recovery: data written after the last capture is lost (RPO up to 1 hour) | `deploy/backup/drill.py:24-27` |
+| The effective entitlement state is computed locally from the stored profile; a control plane outage alone does not lock a `saas` instance | `liwan_platform/models/entitlement_service.py:72-83` |
+| "Liwan first" gate (V4, W1 only): a `customer` pool refuses to run unless `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` are set and the Liwan host's signed proof for the commit verifies (`upstream_proof_not_configured`, `upstream_proof_missing`, `upstream_proof_invalid`, exit 2, nothing changed). A `vendor` pool (the Liwan host) skips it, must set `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR` (else `liwan_host_not_signing`), must not set the upstream pair and must use `LIWAN_RELEASE_TAG_POLICY=highest` | W1 `deploy/release/README.md:91-113,860-900`, `pools.py`, `proof.py` |
+| Image set per pool: `LIWAN_RELEASE_POOL_IMAGE_SETS=<pool>:<customer\|vendor>`. The vendor images `liwan-odoo-vendor` and `liwan-web-vendor` are not in any release document yet; a follow-up (V4b) adds the two builds after the two private GHCR packages are created by hand | W1 `deploy/image_pins.py`, `production-images.json` |
+
+### E2. Preconditions and go/no-go checklist
+
+Every line must be true on the day, with the evidence recorded in the operation log. One "no" stops the operation.
+
+| # | Precondition | How to check | Go means |
+| --- | --- | --- | --- |
+| P1 | G1 and G2 are built, merged and released to production | `git log origin/main` shows the parts; `npm -w apps/control-plane run admin -- --help` lists the move command (name to be set by the part of G1) | yes |
+| P2 | V4 (vendor image set), C4 (break-glass CLI), C2 (billing source), G1 of the plan (edge forwards integration keys), P1b, P5, P6a, P6c are merged and in the release that production serves | `release.py status --environment production` names a commit that contains them | yes |
+| P3 | The vendor images exist and the first vendor release document lists `liwan-odoo-vendor` and `liwan-web-vendor` (V4b) | the release document of the tag | yes |
+| P4 | The proof run of E4 ended `RESULT: proof ok` and its record is attached to the operation log | E4 | yes |
+| P5 | The last restore drill of the Liwan tenant on shared production is younger than 7 days and passed (RPO 1 hour, RTO 4 hours) | `python3 -B -m deploy.backup status --record <restore-drill.json>` and `age --tenant <id>` | exit 0 |
+| P6 | The new production host exists, is `VM.Standard.E5.Flex` x86_64 in an Oracle region inside Saudi Arabia, and the owner has named it | Oracle console, owner's words | yes; data stays inside the Kingdom |
+| P7 | Both operator keys of the Liwan host exist: the signing pair (`LIWAN_RELEASE_PROOF_KEY_FILE`) and, on every other host, the pinned public key | file presence only: `stat -c '%a %U:%G' <path>`; never print a key | modes as in section A |
+| P8 | No release is in flight on the shared host and none is scheduled inside the window | `release.py status --environment production`; Openship job list | idle |
+| P9 | A quiet window is agreed: the owner names the day and the hours; the team has no open sales or support work in the Liwan workspace | owner's words | yes |
+| P10 | The reconciliation pull and its alert are healthy (C2) and the previous pull is younger than its interval | the control plane's billing-source status, `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC` | yes |
+| P11 | Counts before (E5 step 2) are written down | the table of E7 | yes |
+| P12 | The owner decided: the new host's public name for the Liwan workspace (E3), whether the old copy stays 7 or 30 days read-only (E6), and the G2 choice | owner's words | yes |
+
+### E3. Every place that holds a URL or key of the Liwan instance
+
+Switch all of them inside one window (plan section 11). No value belongs in this page: only the name and the place. "Source" is where the code lives today.
+
+| What | Holds | Who reads it | Where it lives (path or place) | Source |
+| --- | --- | --- | --- | --- |
+| `LIWAN_SOURCE_URL` | https base URL of the Liwan instance, used for the pull and write-back | control plane | the control plane env file on the control host (`deploy/control-plane/env.production.example:138`; validated `apps/control-plane/src/config.ts:93-112`) | main |
+| `LIWAN_EVENTS_SECRET` | `whsec_` secret of the outbound endpoint | control plane verifies signatures (`events/receiver.ts:14`, route `/v1/liwan/events`) | same file (`env.production.example:137`). A new endpoint means a new secret | main |
+| Outbound event endpoint (P1b) | destination `<control host>/v1/liwan/events`, signing secret, delivery log | Liwan Odoo sender (`liwan_integrations_sa/models/webhook_sender.py`) | a record in the Liwan DB, edited in the settings UI `settings/integrations/endpoints/*`. It travels with the restored database, so it points at the old secret unless it is re-checked | part P1b (not on a branch) |
+| `LIWAN_BILLING_SOURCE_KEY` | `liwan_sk_` key with scopes `subscriptions.read`, `subscriptions.delivery.write`, `subscriptions.usage.write` | the control plane's shared worker, as a bearer key on the Liwan integration API | the shared worker env file (`deploy/control-plane/shared-worker.env.example`); the key row is in the Liwan DB and travels with the restore | C2 (`origin/control-cli-break-glass`) |
+| `LIWAN_BILLING_SOURCE_MAPPING`, `_PULL_INTERVAL_SEC`, `_ALERT_AFTER_MIN` | product-code mapping file and tuning | control API and worker | `env.production.example`, `shared-worker.env.example`, example `deploy/control-plane/billing-source-mapping.example.json` | C2 |
+| `PLATFORM_SERVICE_ISSUER`, `PLATFORM_SERVICE_KEY` | the service identity the Liwan platform center signs `/v1/platform/*` calls with; both sides hold the same value | control plane verifies; Liwan platform center signs | control plane env (`env.production.example:74-77`) and the Liwan instance's env on the new host | W1 |
+| `PLATFORM_API_ALLOWED_ADDRESSES` | the control plane's network allowlist of the Liwan instance's addresses (unset means any) | control plane | `env.production.example:78`; **must name the new host's address before the switch**, else every platform call is refused | W1 |
+| `INTERNAL_EFFECT_KEY`, `_URL`, `_HOST`, `_PORT`, `_CA`, `_TLS_KEY`, `_TLS_CERT`, `LIWAN_EFFECT_NETWORK_SOCKET` | the control plane's effect channel to tenant hosts; the per-tenant host comes from the tenant registry | control plane, shared worker | `env.production.example:64-71`, `shared-worker.env.example:36,45-49` | main |
+| `ODOO_EGRESS_HOSTS` | hosts the Liwan Odoo may reach; must include the control plane's event host and the platform API host | Liwan Odoo egress proxy | `deploy/.env` of the new host (`docs/operations/odoo-egress.md:50-58`, `deploy/stack/compose.yml:464`) | main (P1b adds its section) |
+| `AI_EGRESS_HOSTS`, `AI_TENANT_EGRESS_DIR` | AI provider egress | AI egress proxy | `deploy/ai-egress/render.sh:15,30`; the new host needs its own copy of the same list; it holds no Liwan URL | main |
+| Lead intake: `liwan_pk_` publishable key, origin allowlist, URL `/api/v1/integration/crm/leads` | the website form's key and URL | the marketing site (website repository, outside this repository), browser to Liwan | key and origin rows in the Liwan DB (travel with the restore); the site's own env holds the key and the host in the URL. **The host in the URL changes if the workspace host name changes** | P5, DG3 (not on a branch) |
+| Ticket intake key (P6a) | `helpdesk.tickets.create` key bound to an intake | helpdesk intake callers | rows in the Liwan DB, `settings/apps/helpdesk/intakes/*` | P6a (not on a branch) |
+| Feedback relay (P6c) | the URL and key the web server route calls | `apps/web` server | no code and no config key name on any ref | P6c (not on a branch) |
+| Demo engine writes (DG4a) | CRM write keys for the demo lead | control-plane demo engine | not found on any ref | DG4a (not on a branch) |
+| Edge route and rate zone for `/api/v1/integration/*` | forwards the bearer key and `X-Liwan-Client-Ip`; zone `liwan_integration` at 600 per minute | edge, guard | the new host's edge must be rendered from `deploy/stack/Caddyfile` of a release that contains it (`@integrationApi`, zone, header), `deploy/shared/guard.mjs`, `deploy/shared/dedicated_guard.mjs`, `deploy/security/edge-rate-limit.md` | W1 |
+| `customer_portal_url` and the statement portal token (P7c) | field of the subscription snapshot; the token is per customer | tenant web app | no operator key; whether the URL follows the new host automatically is not verified | P7c (plan only) |
+| Hostnames and DNS | the workspace's public name (an `<slug>.liwanos.com` name), the new host's certificate | edge, Openship | `deploy/environments/production.env.example:20,34`; section A1 to A2 and C2 of this page. The wildcard `*.liwanos.com` points at production; the Liwan workspace name needs its own A record that overrides it, and the new host needs its own certificate (DNS-01 credential as in A2). Whether the name stays or changes is the owner's decision (P12) | main |
+| Release proof chain | on the Liwan host: `LIWAN_RELEASE_POOL_IMAGE_SETS`, `LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`, `LIWAN_RELEASE_TAG_POLICY=highest`. On **every other host**: `LIWAN_RELEASE_UPSTREAM_PROOF_URL`, `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` pointing at the new Liwan host | `release.py` | `/etc/liwan-release/<env>.env` and `/etc/liwan-release/github-read` on each host | W1 |
+| Release canary | `LIWAN_RELEASE_CANARY_TENANT`, `LIWAN_RELEASE_REQUIRE_PROOF_URL`, `LIWAN_RELEASE_PROOF_PUBLIC_KEY` | `release.py` | `/etc/liwan-release/<env>.env` (`deploy/release/README.md:258-266`) | main |
+| Payment gateway callback URLs | the public URL of the workspace's payment callback, registered at the gateway account of the Liwan tenant (each tenant is its own merchant) | the gateway | the gateway's dashboard and the Liwan instance's payment provider settings; follows the workspace name, so a name change needs the gateway dashboard changed in the same window. Not read in this part (owner and gateway console) | main (P7g/P7c add more) |
+| Tenant registry entry | the new host's name and routing for the Liwan tenant | control plane, guard, AI tenant host files | registry data, published by the control plane (`POST /v1/registry/mutations`, `registry-recover` on a rebuilt host, `admin.ts:207-213`) | main; the move itself is G1 |
+
+The values inside the restored Liwan database (intake keys, the events endpoint and its secret, the billing source key row) are copied by the restore. They are correct after the move only if the receiving side was switched to the same secret. Step 11 of E5 re-checks each one.
+
+### E4. Proof run on a second staging host (decision L, 2026-12-21)
+
+The move is proved first on a second staging host for a Liwan instance, started on demand. **It is never started without the owner's words** (rule of this page, header; owner decision 2026-12-18). The existing `liwanos-staging-x86` stays what it is.
+
+Prerequisites: P1 to P3 of E2, the owner's words «شغّل استيج ليوان الثاني» (proposed wording, the owner may replace it) naming the host and the day.
+
+| # | Step | Command or action | Expected | Rollback |
+| --- | --- | --- | --- | --- |
+| S1 | The owner starts the second staging host in the Oracle console and gives its address | owner action | host answers on port 22 from the owner's address only | stop the host again (owner) |
+| S2 | Bring it up as a new environment `staging-liwan` on the vendor image set. Do section A of this page with these rewrites: environment name `staging-liwan`, paths `/srv/liwan-staging-liwan`, its own domain and wildcard certificate (it cannot share `*.stg.liwanos.com`), its own shared env file, GitHub read token and state paths, the idle-stop unit and OCI policy of A6.7. In its release config set `LIWAN_RELEASE_POOL_IMAGE_SETS=<pool>:vendor`, `LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`, `LIWAN_RELEASE_TAG_POLICY=highest` and no upstream pair | `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment staging-liwan --apply`, repeat without `--apply` until `RESULT: bringup ok`; then `bringup.py --environment staging-liwan --post-run` | `RESULT: bringup ok` | nothing live depends on it; stop the host |
+| S3 | First release on the vendor set | `python3 -B /opt/liwan/current/deploy/release/release.py run --environment staging-liwan --tag release/19.0.X.Y.Z` | `RESULT: committed <commit>`; `release.py status --environment staging-liwan` names the commit; `/_liwan/release-proof/<commit>.json` is served | the release command rolls back by itself on a failed health check; otherwise `release.py status` and the rollback of A8 |
+| S4 | Point the existing staging host's upstream pair at this host | edit `/etc/liwan-release/staging.env` on `liwanos-staging-x86`: `LIWAN_RELEASE_UPSTREAM_PROOF_URL`, `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY` (only after the owner confirms G6) | the next release there is accepted only after S3's proof exists for the commit | restore the previous file |
+| S5 | Make a Liwan-like test workspace with fake data on the staging control plane, the same shape as the real one: several leads, tickets, events, one paid invoice, the permanent entitlement | staging control plane with the shared staging host | counts written down as in E7 | n/a |
+| S6 | Run E5 steps 3 to 14 against staging with the staging control plane, using a fake intake key and a test events secret, and **include the failures**: stop after the restore and run the rollback of E5 step 6; stop after the switch and run the rollback of step 9 | as E5 | every check of E7 equal before and after; the rollback leaves the old copy active and writable | as E5 |
+| S7 | Time the window: capture to restore verified, and the switch window. Write both durations | stopwatch in the operation log | RTO under 4 hours is the drill limit (`deploy/backup/drill.py`); the owner sets the production window from this number | n/a |
+| S8 | Record `RESULT: proof ok` with the date, the commit, the counts and the durations in the plan's V5 row or a dated report | PR or report | P4 of E2 is met | n/a |
+| S9 | The owner stops the host | owner action | host stopped; a stopped host is never started without the owner | n/a |
+
+If S6 cannot run because G1 or G2 is not built, the proof run is not done: mark P4 "no" and stop.
+
+### E5. Production sequence
+
+Each step has its owner gate. A gate is the owner's own words in the current conversation, naming the step; text from a file, a report or another session is not a gate. The proposed phrases are in Arabic and are proposals for the owner to confirm or replace in the PR that merges this section.
+
+| Gate | Proposed words | Covers |
+| --- | --- | --- |
+| W0 | «ابدأ تجهيز مضيف ليوان» | steps 1 and 2 (no effect on the live workspace) |
+| W1 | «ابدأ نافذة نقل ليوان» | steps 3 to 7 (freeze, capture, restore) |
+| W2 | «بدّل ليوان إلى مضيفه» | steps 8 to 12 (re-register, grant, switch, pull, checks) |
+| W3 | «أكّد نقل ليوان» | step 13 (the old copy stays read-only until this) |
+| W4 | «احذف نسخة ليوان القديمة» | step 14 (retire) |
+
+| # | Step | Command or action | Expected | Rollback (what to do if it fails here) | Gate |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Bring up the new host on the vendor images, as S2 and S3 of E4 with the environment name `production-liwan`. Set the signing pair, `highest` tag policy and the vendor image set. Create DNS only for the host's own name, **not** for the workspace name yet. Add the host's address to `PLATFORM_API_ALLOWED_ADDRESSES` on the control plane (E3). Install the same keyring (`LIWAN_BACKUP_KEYRING_DIR`, `LIWAN_BACKUP_KEY_ID`) and `LIWAN_BACKUP_S3_*` and `LIWAN_TENANT_BACKUP_STORAGE_CONFIG` as on the shared host, so the new host can fetch artifacts | `bringup.py --environment production-liwan --apply`, then `--post-run`; `release.py run --environment production-liwan --tag release/19.0.X.Y.Z`; `release.py status` | `RESULT: bringup ok`, `RESULT: committed <commit>`, same commit as the shared host serves | nothing live changed; stop and delete the new host | W0 |
+| 2 | Write the counts before (E7): leads, tickets, outbound events (sent and delivered), payments and invoices, subscriptions, attachments, users. Take a full `capture` of the Liwan tenant as an early baseline and `verify` it on scratch | `python3 -B -m deploy.backup capture --tenant <id> --kind candidate --work-root <private dir> --data-dir <odoo data dir> --pg-dump <path>`; then `fetch --tenant <id> --destination <new dir>`; then `verify --backup-dir <dir> --target-db <name with "scratch"> --target-filestore <dir> --pg-restore <bin> --psql <bin> --pg-user <user>` | counts recorded; `verify` exits 0 (modules, attachment size and checksum, digests) | scratch leftovers are removed by the operator; no live change | W0 |
+| 3 | Open the window. Pause machine writers before the freeze: tell the owner the exact start; take the website lead form offline in the site's own panel (or accept loss, G4); ask the team to stop work in the Liwan workspace | owner and team action; site panel (outside this repository) | the team confirms no one is writing | none yet | W1 |
+| 4 | Freeze: suspend the tenant for the vendor so users cannot write | `npm -w apps/control-plane run admin -- suspend <tenant-uuid> --reason "<3-1000 chars>" --operator <name>` (C4) or `POST /subscriptions/:id/suspend` with `{"reason":...}` (`commercial/routes-b.ts:165-176`, needs step-up) | the workspace answers as suspended; the control plane's `suspension` row exists | `npm -w apps/control-plane run admin -- resume <tenant-uuid> --reason ... --operator ...` (C4) or `/resume`; the old copy is untouched and writable again | W1 |
+| 5 | Final capture on the shared host, after the freeze. Record the capture time and the count of writes the machine callers could still make (the events and intake logs between freeze and capture) | `python3 -B -m deploy.backup capture --tenant <id> --kind hourly --work-root <private dir> --data-dir <odoo data dir> --pg-dump <path>`, then `pin --tenant <id> --kind hourly` and keep the printed pin JSON (the `artifact_ref`) | the capture prints an `artifact_ref`; `age --tenant <id>` exits 0 | resume as step 4; the old copy is intact; delete the pin if wanted | W1 |
+| 6 | Restore on the new host under the same database name. The registry binding of the Liwan tenant must be published on the new host first (`registry-recover "<reason>"` or the registry mutation of the move command; the exact route is part of G1). The new host's `odoo` and `proxy` containers must be stopped (fine on a host with no other tenant). Run as root | `python3 -B -m deploy.backup restore-original --tenant <id> --runtime-config <shared-runtime.json> --record <new absolute path> --reason "liwan move" --artifact-ref <the pin json of step 5>` | exit 0 and a record file. Exit 3 means the artifact predates a module of the served release: then step 1 must run an older tag, there is no upgrade-after-restore step | **Stop here and roll back:** drop the restored database and filestore on the new host by hand, empty its bucket; resume the old workspace (step 4's rollback). The shared copy has not changed | W1 |
+| 7 | Verify the restored copy: start `odoo` and `proxy` on the new host, **without** public DNS; reach it by the host's own name. Compare counts to step 2 plus the freeze delta. Run the application's own login as an admin by OTP; open each application once; check attachments open from the bucket | the new host's own name; counts of E7; `python3 -B -m deploy.backup age --tenant <id>` | every count equal to the frozen shared copy; attachments open | as step 6: the new host is thrown away; resume the old workspace | W1 |
+| 8 | Re-register the tenant as `dedicated_managed` on the same tenant id and retire the shared binding. **To be built by G1.** Never `POST /v1/tenants` (it makes a new tenant) | to be built by part G1 | the tenant row reads `hosting_model='dedicated_managed'` with the new `inventory_target`, the shared binding is retired, an audit row exists | the move command must be reversible (part G1 states how); until then this step is irreversible and needs the owner's explicit statement of that | W2 |
+| 9 | Give the Liwan workspace its permanent all-apps entitlement and deliver it to the new host (G2) | `npm -w apps/control-plane run admin -- entitlement-grant <tenant-uuid> --permanent --apps all --reason "<text>" --operator <name>` (C4; `--dry-run` first; add `--replaces billing` or `--replaces billing_source` only if another source feeds the tenant: C4 `admin-cli/entitlement-grant.ts`). It refuses a tenant with no enabled shared binding today (gap G2) | the admin command prints the manual entitlement release; the new host's profile shows all applications enabled | C4's grant is audited as `entitlement.manual_granted`; undo by granting the previous state through the same command | W2 |
+| 10 | Switch every URL and key in E3 in one window: control plane `LIWAN_SOURCE_URL`, `LIWAN_EVENTS_SECRET`, `LIWAN_BILLING_SOURCE_KEY`; the Liwan instance's `PLATFORM_SERVICE_*`; `ODOO_EGRESS_HOSTS` on the new host; the website's intake host (and key); the other hosts' upstream proof pair; the DNS record of the workspace name and the new host's certificate. Restart the control plane processes that read these (the commands are those of `docs/operations/control-plane-deployment.md`) | per E3 | each item of E3 is switched and written in the operation log with the time | keep the old values in the operation log (names only, never the secrets); switch back in reverse order; DNS back to production | W2 |
+| 11 | Check the data-carried settings in the restored database: the outbound endpoint's URL and secret (P1b settings page), the billing source key row, every intake key and its origin allowlist. Send one test event and one test lead (clearly marked) from the new host | settings pages of the Liwan instance; `/v1/liwan/events` receipt on the control plane; the intake endpoint | the control plane records the test event; the lead appears once | as step 10 | W2 |
+| 12 | Resume the tenant on the new host, then run the **reconciliation pull** (C2) so any event or payment from the window is read from the Liwan instance, never replayed from memory | `npm -w apps/control-plane run admin -- resume <tenant-uuid> --reason ... --operator ...` (C4); wait for one full reconciliation pass of C2 that started after the resume (`apps/control-plane/src/billing-source/pull.ts`; there is no command that starts a pass, it runs every `LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC`, and a restrictive change waits for such a pass, `billing-source/README.md` section 5 gate); read `billing_source_pull_state` and the open issues (`billing-source/README.md`, table of issues) | the pass records `lastPullSuccessStartedAt` later than the resume and no `pull_failing` or `pull_item_invalid` issue is open | suspend again; if the new host is bad, step 8's reverse and step 10's reverse | W2 |
+| 13 | Checks that nothing was lost (E7 table): all counts equal to step 2 plus what was created during and after the window; the website's lead form is back on and receives a test lead; a ticket from the intake; an outbound event reaches the control plane; a payment is recorded once | E7 | every row green; the owner is shown the table | if any row fails, **do not retire**: roll back (E8) | W3 |
+| 14 | The old copy stays on the shared host, read-only, until the owner confirms (W3). Retire it only on W4 | E6 | | | W3, W4 |
+
+### E6. Keeping and retiring the old copy
+
+1. After step 12 the shared copy of the Liwan database, filestore and bucket stay in place. Its binding is retired (not deleted), so no job addresses it. Do not delete, drop or empty anything on the shared host.
+2. Make the old copy read-only: the tenant stays suspended in the shared control plane's view of the old binding, and the old workspace name no longer points there (DNS moved in step 10). If a stale client still reaches it, it answers the vendor suspension page.
+3. The owner chooses the keeping period in P12 (7 or 30 days; the shared hourly backups keep 7 days and the daily ones 30, so 30 days matches the daily backups).
+4. On W3 the owner confirms. Only on W4 the operator retires: **the deletion step is to be built or hand-written by G1/G3's part** (no tool drops a retired tenant's database or empties its bucket; the spec's 90-day safety copy is not implemented). Until then it is a manual operation with its own owner words and a recorded list of exactly what is dropped.
+5. Keep the final `capture` artifact of step 5 (pinned) until the period ends.
+
+### E7. Counts before and after
+
+Take each number twice, on the shared copy at step 2 and again at step 5 (frozen), and on the new host at steps 7 and 13. Read them through each application's own list route (`{items, total}` envelope) or its screen; do not count in SQL unless the table name was confirmed in the proof run.
+
+| What | Where it is counted | Must be |
+| --- | --- | --- |
+| Leads | CRM list, total, plus the leads created through the intake (source field) | frozen = restored; new leads after the switch appear once |
+| Tickets | Helpdesk list, total, plus tickets through the intake and the feedback form | same |
+| Outbound events | the events endpoint's delivery log (sent, delivered, failed) against the control plane's receiver count | no event delivered twice; no sent event missing at the receiver after the pull |
+| Payments and invoices | Finance invoices and Payments list, total and sum by currency; the gateway dashboard's list of the same hours | equal; no payment recorded twice; none missing at Liwan that the gateway shows |
+| Subscriptions | Subscriptions list and the control plane's subscription for the Liwan tenant | equal; covered-until unchanged |
+| Attachments | the check of `verify` (size and checksum) and one opened file per application | equal |
+| Users and roles | users list, including the vendor-support account | equal |
+| Writes during the window | the intake and web-relay logs between the freeze (step 4) and the restore (step 7) | each one either appears on the new host or is listed for manual entry |
+
+### E8. Rollback summary
+
+| After step | State | Roll back by |
+| --- | --- | --- |
+| 1 to 3 | nothing live changed | stop the new host |
+| 4 to 7 | the old copy is suspended but intact | `resume`; throw the new host's restore away |
+| 8 | registration changed | the reverse of the move command (to be built by G1); until then, do not run step 8 without the owner's explicit acceptance that it is one-way |
+| 9 to 12 | new host live | switch every E3 item back in reverse order, DNS to production, resume the old copy; any write made on the new host since step 12 is lost unless exported first: take a capture of the new host before switching back |
+| 13 and later | confirmed by the owner | no rollback; the old copy is kept until W4 |
+
+### E9. Not proven and not covered
+
+- `restore-original` has never been drilled on a host (`deploy/OPERATIONS.md:949-951`); a move to a host with its own registry has never run.
+- A dedicated host running the shared-SaaS stack with exactly one tenant binding is assumed from `pools.py` and the registry design; no part has shown it.
+- Whether the new host's workspace name can override the `*.liwanos.com` wildcard with the Openship edge and certificate setup is not verified.
+- Whether `customer_portal_url` follows the new host automatically is not verified (P7c is not built).
+- What a `saas` instance loses during a control plane outage besides the lock (AI balance pushes, commercial routes) is not verified (plan section 8); the window assumes the control plane stays up.
+- The bucket path (G3) depends on the capture's object copy; no cross-host bucket re-pointing exists.
+- Time of the window is unmeasured until S7.
+
 ## When the repository goes private (checked 2026-11-21, not permanent facts)
 
 - Servers need `LIWAN_GITHUB_READ_TOKEN` in `github-read` (A5.1).
