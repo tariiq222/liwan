@@ -35,7 +35,7 @@ test('pages carry a script policy without unsafe-inline and a fresh nonce', asyn
   for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`)
 })
 
-test('sign-in and the overview run with no policy violation', async ({ page }) => {
+test('sign-in and the customers list run with no policy violation', async ({ page }) => {
   const violations = watchViolations(page)
   await page.goto('/login')
   await hydrated(page)
@@ -44,7 +44,7 @@ test('sign-in and the overview run with no policy violation', async ({ page }) =
   await page.locator('#password').fill(ADMIN_PASSWORD)
   await page.locator('#totp-code').fill(TOTP_CODE)
   await page.getByRole('button', { name: 'دخول', exact: true }).click()
-  await expect(page).toHaveURL(/\/overview$/)
+  await expect(page).toHaveURL(/\/customers$/)
   await hydrated(page)
   expect(violations).toEqual([])
 })

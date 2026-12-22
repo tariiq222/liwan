@@ -9,18 +9,14 @@
       "unavailable": "The service is unavailable right now. Try again shortly"
     },
     "nav": {
-      "overview": "Today",
       "analytics": "Analytics",
       "customers": "Customers",
       "catalog": "Liwan applications",
       "operations": "Operations",
-      "backup-status": "Backup status",
-      "releases": "Application releases",
       "leads": "Leads",
       "invoices": "Invoices",
       "billing-settings": "Billing settings",
       "ai-billing-settings": "AI billing",
-      "audit": "Audit",
       "team": "Team",
       "ai-provider": "AI provider"
     },

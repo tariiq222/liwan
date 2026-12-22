@@ -294,11 +294,10 @@ const retry = () => Promise.all([refresh(), refreshUsage()])
       <p v-else-if="usage" class="text-sm text-muted" data-testid="catalog-app-pricing">{{ t('vendor.catalog.app.pricingNone') }}</p>
       <p v-else class="text-sm text-muted" data-testid="catalog-app-pricing-unavailable">{{ t('vendor.catalog.app.pricingUnavailable') }}</p>
       <SharedRecordSection variant="list" :title="t('vendor.catalog.app.history')" data-testid="catalog-app-history">
-        <NuxtLink
+        <div
           v-for="item in history"
           :key="item.entry.id"
-          :to="`/catalog/releases/${encodeURIComponent(item.entry.id)}`"
-          class="flex items-center gap-3 px-(--liwan-card-pad) py-3 hover:bg-elevated/40"
+          class="flex items-center gap-3 px-(--liwan-card-pad) py-3"
           data-testid="catalog-app-history-item"
         >
           <span class="grid size-8 shrink-0 place-items-center rounded-control bg-elevated text-muted" aria-hidden="true">
@@ -316,8 +315,7 @@ const retry = () => Promise.all([refresh(), refreshUsage()])
             <VendorCatalogDiffDetail v-if="item.diff && item.appChanges && !item.diffInline" :diff="item.diff" :app-id="appId" class="mt-2" />
           </div>
           <SharedStatusBadge size="sm" :tone="lifecycleBadge(item.entry).tone" :label="t(lifecycleBadge(item.entry).labelKey)" />
-          <UIcon name="i-lucide-chevron-left" class="size-4 shrink-0 text-muted ltr:rotate-180" aria-hidden="true" />
-        </NuxtLink>
+        </div>
       </SharedRecordSection>
     </template>
   </SharedRecordPage>

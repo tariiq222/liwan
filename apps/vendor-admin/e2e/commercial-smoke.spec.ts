@@ -14,10 +14,10 @@ test.describe('Plan 6e: the vendor admin stack', () => {
     expect((await list.json()).total).toBe(3)
   })
 
-  test('the vendor overview loads behind its gate', async ({ page }) => {
-    await open(page, '/overview')
+  test('the customers list loads behind its gate', async ({ page }) => {
+    await open(page, '/customers')
     await expectNoSecondH1(page)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('اليوم')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('العملاء')
   })
 
   test('a mutation from another origin is still refused by the vendor BFF', async ({ page }) => {

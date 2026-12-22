@@ -304,14 +304,12 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/vendor-admin/app/components/team/InvitationLink.vue` | رابط الدعوة مع تاريخ انتهائه وزر النسخ | `UButton`, `UFormField`, `UInput` |
 | `apps/vendor-admin/app/components/team/RolePicker.vue` | اختيار أدوار الفريق | `UCheckbox` |
 | `apps/vendor-admin/app/components/vendor/AppPricingEditor.vue` | محرر السعر والحدود المضمّن للإضافة في صفحة التطبيق: يعدّل الأسعار والحدود ويحفظ ويتحقق وينشر بخطوة واحدة مع حماية المسودة | `SharedFormSection`, `SharedRecordSection`, `SharedUnsavedChanges`, `UAlert`, `UButton`, `UFormField`, `UTextarea`, `VendorCapacityLimitsEditor`, `VendorPriceListEditor` |
-| `apps/vendor-admin/app/components/vendor/AttentionList.vue` | قائمة «يحتاج تصرّفك» في صفحة اليوم: اسم العميل والإجراء ورابط المكان الدقيق | `NuxtLink`, `UIcon` |
-| `apps/vendor-admin/app/components/vendor/AuditSubject.vue` | موضوع حدث التدقيق: نوع السجل واسمه المحلول من الخادم مع رابط إلى صفحته عند وجودها | `NuxtLink` |
+| `apps/vendor-admin/app/components/vendor/AttentionList.vue` | قائمة «يحتاج تصرّفك»: اسم العميل والإجراء ورابط المكان الدقيق | `NuxtLink`, `UIcon` |
 | `apps/vendor-admin/app/components/vendor/BundleForm.vue` | نموذج الإضافة التجارية | `CapacityLimitsEditor`, `PriceListEditor`, `SharedFormSection`, `SharedUnsavedChanges`, `UAlert`, `UButton`, `UCheckbox`, `UFormField`, `UIcon`, `UInput`, `USelect`, `UTextarea` |
 | `apps/vendor-admin/app/components/vendor/CapacityLimitsEditor.vue` | محرر حدود السعة | `UFormField`, `VendorLimitControl` |
 | `apps/vendor-admin/app/components/vendor/CatalogFacts.vue` | شريط حقائق سجل الكتالوج تحت العنوان: الحالة ثم السعر والمحتوى والعملاء | |
 | `apps/vendor-admin/app/components/vendor/CatalogGlossary.vue` | معجم القسم التجاري أعلى صفحاته: بطاقة مطويّة مفتوحة افتراضيًا تعرّف التطبيق وإصداره والإضافة والباقة بجملة لكل واحد | `UIcon` |
 | `apps/vendor-admin/app/components/vendor/CatalogTabs.vue` | تبويبات قسم تطبيقات ليوان (الباقات والإضافات والتطبيقات) عبر `SharedRouteTabs` | `SharedRouteTabs` |
-| `apps/vendor-admin/app/components/vendor/CatalogDiffChips.vue` | وسم مضغوط لتغييرات إصدار التطبيقات: شريحة لكل عائلة تغيّرت، و«أول استيراد» عند غياب إصدار أقدم | `UBadge` |
 | `apps/vendor-admin/app/components/vendor/CatalogDiffDetail.vue` | تفاصيل الفرق بين إصدارَي تطبيقات، كاملًا أو مقصورًا على تطبيق واحد: المضاف والمحذوف وتغيّر حدود العرض | `UBadge` |
 | `apps/vendor-admin/app/components/vendor/CustomerGlance.vue` | ملخص العميل في لمحة: الباقة والتجديد وآخر فاتورة والمساحة وما يحتاج متابعة مع رابط لتبويبه | `SharedMetricTile`, `SharedStatusBadge`, `UButton`, `UIcon` |
 | `apps/vendor-admin/app/components/vendor/CustomerTermsForm.vue` | نموذج شروط العميل | `SharedFormSection`, `SharedUnsavedChanges`, `UAlert`, `UButton`, `UFormField`, `UInput`, `USelect`, `UTextarea` |
@@ -319,8 +317,6 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/vendor-admin/app/components/vendor/EntitlementSummary.vue` | ملخص الاستحقاقات: التطبيقات والميزات المختارة والحدود | `UBadge` |
 | `apps/vendor-admin/app/components/vendor/FormSubsection.vue` | عنوان فرعي ووصف وخط فاصل لكتلة داخل بطاقة قسم النموذج | |
 | `apps/vendor-admin/app/components/vendor/LifecyclePanel.vue` | إجراءات دورة حياة الاشتراك بتأكيد داخلي | `SharedFormSection`, `SharedInlineConfirm`, `SharedUnsavedChanges`, `UAlert`, `UButton`, `UFormField`, `UTextarea` |
-| `apps/vendor-admin/app/components/vendor/CatalogReleaseAction.vue` | إنشاء إصدار الإضافات من إصدار منشور بسبب إلزامي | `SharedFormSection`, `SharedUnsavedChanges`, `UAlert`, `UButton`, `UFormField`, `UTextarea` |
-| `apps/vendor-admin/app/components/vendor/HealthStrip.vue` | شريط خدمات اللوحة في صفحة اليوم: شريحة لكل عملية أو محوّل بحالتها والوقت منذ آخر نبضة، وآخر فحص لمساحات العمل، ورسالة بدل الشرائح إن تعذّرت القراءة | `UIcon` |
 | `apps/vendor-admin/app/components/vendor/StuckRefundActions.vue` | إجراءات الاسترداد التلقائي العالق على إشعار دائن: فحص من جديد ورفع الحجز وتسجيل الاسترداد العائد مع بيانات التعارض | `NuxtLink`, `SharedInlineConfirm`, `SharedUnsavedChanges`, `UButton`, `UFormField`, `UIcon`, `USelect`, `UTextarea` |
 | `apps/vendor-admin/app/components/vendor/ProcessLog.vue` | سجل عملية العميل: خطوات المدفوعات من الأحدث إلى الأقدم، 25 في الصفحة، مع الفاعل والسبب والقيم المتغيرة وروابط الفاتورة والإيصال | `NuxtLink`, `SharedPageState`, `SharedPagination`, `SharedRecordSection`, `UButton` |
 | `apps/vendor-admin/app/components/vendor/LimitControl.vue` | قائمة نوع الحد وحقل العدد جنبًا إلى جنب | `UInput`, `USelect` |
@@ -329,12 +325,11 @@ Storybook هو فهرس المكونات الملزم، وقاعدة ما يُش
 | `apps/vendor-admin/app/components/vendor/PolicyComparison.vue` | مقارنة إعدادات المساحة المطلوبة بالمرصودة صفًا صفًا مع حالة كل صف | `SharedEmptyState`, `SharedStatusBadge` |
 | `apps/vendor-admin/app/components/vendor/PriceListEditor.vue` | محرر قائمة الأسعار؛ مبلغ كل سطر `SharedMoneyField` بوحدة الريال | `SharedEmptyState`, `SharedMoneyField`, `UButton`, `UFormField`, `USelect` |
 | `apps/vendor-admin/app/components/vendor/ProvisioningSteps.vue` | مراحل تجهيز مساحة العمل قائمة مرتبة: منجزة وحالية وقادمة | `UIcon` |
-| `apps/vendor-admin/app/components/vendor/StatusStrip.vue` | شريط الحالة المضغوط في صفحة اليوم: أعداد تفتح القوائم التي تعدّها | `NuxtLink` |
 | `apps/vendor-admin/app/components/vendor/SubscriptionSummary.vue` | ملخص اشتراك العميل والطلب المعلّق ومساحة لإجراءاته | `SharedPropertiesPanel`, `SharedPropertyRow`, `SharedStatusBadge`, `UAlert` |
 | `apps/vendor-admin/app/components/vendor/SubscriptionTimeline.vue` | خط زمني لمراحل الاشتراك: المطبّق والتغيير المطلوب والطلب المعلّق | `SharedStatusBadge`, `UIcon` |
+| `apps/vendor-admin/app/components/vendor/TodayAttention.vue` | قسم «يحتاج تصرّفك» أعلى قائمة العملاء: القائمة العامة مع حالات التحميل والفشل والفراغ وعدد المعروض من الإجمالي، وأعداد الحالة التجارية | `SharedEmptyState`, `SharedKpiStrip`, `SharedPageState`, `UIcon`, `VendorAttentionList` |
 | `apps/vendor-admin/app/components/vendor/TrialPanel.vue` | لوحة التجربة في صفحة العميل: تاريخ الانتهاء والأيام المتبقية، وتمديد أو إنهاء بتأكيد مضمّن وسبب | `SharedInlineConfirm`, `SharedRecordSection`, `UAlert`, `UButton`, `UFormField`, `UInput`, `UTextarea` |
 | `apps/vendor-admin/app/components/vendor/TrialStartPanel.vue` | بدء تجربة لعميل بلا اشتراك من صفحته: اختيار باقة تقدّم تجربة ودورة الفوترة ثم بدء التجربة (تُنشئ مساحة العمل إن لم توجد) | `SharedRecordSection`, `UAlert`, `UButton`, `UFormField`, `USelect` |
-| `apps/vendor-admin/app/components/vendor/BackupEvidence.vue` | تعرض حالة النسخ المجدولة ووقت آخر نسخة محلية ونتيجة تجربة الاستعادة في الجدول وعلى الجوال مع تمييز الأدلة الناقصة | `SharedStatusBadge` |
 | `apps/vendor-admin/app/components/vendor/BackupsPanel.vue` | قسم النسخ الاحتياطية لمساحة عمل على المنصة المشتركة: النسخ المتحقَّق منها ومن بدأها وموافقة الاستعادة المفتوحة والنسخ المستعادة، وبدء نسخة جديدة أثناء التشغيل بسبب وتأكيد مضمّن، واستعادة نسخة في نسخة منفصلة أو متابعة موافقة مفتوحة، أو سبب تعذّر البدء | `SharedInlineConfirm`, `SharedPageState`, `SharedRecordSection`, `SharedStatusBadge`, `UAlert`, `UButton`, `UFormField`, `UTextarea` |
 | `apps/vendor-admin/app/components/vendor/TenantOperationsPanel.vue` | تبويب عمليات مساحة العميل: إضافة عملية بتأكيد مضمّن وآخر العمليات ومنطقة حساسة لصلاحية العمليات | `SharedForbiddenState`, `SharedInlineConfirm`, `SharedPageState`, `SharedRecordSection`, `SharedStatusBadge`, `UAlert`, `UButton`, `UCheckbox`, `UFormField`, `UInput`, `USelect`, `UTextarea` |
 | `apps/vendor-admin/app/components/vendor/TenantProperties.vue` | خصائص مساحة العميل: الحالة والنمط والاستضافة والكتالوج وآخر فحص | `SharedPageState`, `SharedPropertiesPanel`, `SharedPropertyRow`, `SharedStatusBadge`, `UButton` |

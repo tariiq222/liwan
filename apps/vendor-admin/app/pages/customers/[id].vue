@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { formatBusinessDate, formatBusinessDateTime } from '@/utils/vendorTime'
-import { deletionWithdrawable, isDeletionShown, isWorkspaceRetiring } from '@/utils/vendorDeletion'
+import { isDeletionShown, isWorkspaceRetiring } from '@/utils/vendorDeletion'
 import { invoiceStatusBadge } from '@liwan/commercial-ui/app/utils/commercialBadges'
 import { formatCommercialMoney } from '@liwan/commercial-ui/app/utils/commercial'
 import { commercialErrorKey } from '@/utils/vendorCommercial'
-import { adminLoginErrorKey, cancellationErrorKey, cardActionErrorKey, deletionErrorKey, renewalErrorKey, branchSummaryText, customersReturnTo, isNotAvailable, subscriptionDisplayState } from '@/utils/vendorSubscriptions'
+import { adminLoginErrorKey, cancellationErrorKey, cardActionErrorKey, renewalErrorKey, branchSummaryText, customersReturnTo, isNotAvailable, subscriptionDisplayState } from '@/utils/vendorSubscriptions'
 import { useVendorSubscriptions } from '@/composables/useVendorSubscriptions'
 import { useVendorCommercial } from '@/composables/useVendorCommercial'
 import { useCopyLink } from '@/composables/useCopyLink'
@@ -28,7 +28,6 @@ const { data: customer, error, pending, refresh } = await useAsyncData(() => `ve
 })
 const hydrated = useHydrated()
 const canInvoices = computed(() => can('vendor.invoices.read'))
-const canAudit = computed(() => can('vendor.audit.read'))
 const offeredTabs = computed(() => CUSTOMER_TABS.filter(key => key !== 'invoices' || canInvoices.value))
 const tab = computed(() => clientTab(route.query.tab, offeredTabs.value))
 const tabs = computed(() => clientTabItems(offeredTabs.value, tab.value, route, key => t(`vendor.clientTabs.${key}`), 'customer-tab'))
@@ -61,7 +60,7 @@ const release = computed(() => extra.value?.releases.value?.find(r => r.id === v
 const selections = computed(() => entitledSelections(release.value, view.value?.applied?.entitlement.features))
 const branchText = computed(() => (extra.value?.branches.value ? branchSummaryText(extra.value.branches.value) : null))
 const invoices = computed(() => extra.value?.invoices.value?.items ?? [])
-// What needs the vendor for this customer, on the tab each item is resolved on: its reason and action are the overview's.
+// What needs the vendor for this customer, on the tab each item is resolved on.
 // The day counts are taken at the moment the data was read, so a page left open does not show them stale after a refresh.
 const now = computed(() => extra.value?.loadedAt ?? new Date())
 const tabAttention = computed(() => (extra.value?.attention.value?.items ?? []).filter(item => attentionTab(item) === tab.value))
@@ -226,7 +225,7 @@ async function changeCard() {
     await refreshCancellationState()
   } catch (cause) { cardFailure.value = t(cardActionErrorKey(cause)) } finally { cardBusy.value = false }
 }
-// The customer's own workspace-deletion request: the console shows its dates and what happened to the renewal, and withdraws it on the customer's behalf with a reason and a fresh passkey confirmation. It cannot ask for or confirm one.
+// The customer's own workspace-deletion request: the console shows its dates and what happened to the renewal. It cannot ask for, confirm or withdraw one.
 const { data: deletionRun, refresh: refreshDeletion } = await useAsyncData(() => `vendor:customer-deletion:${id.value}`, async () => (isChild.value ? null : (await soft(() => api.tenantDeletionRun(id.value))).value?.run ?? null))
 const deletion = computed(() => (isDeletionShown(deletionRun.value?.request) ? deletionRun.value!.request : null))
 const workspaceDeleted = computed(() => deletion.value?.state === 'deleted' || tenant.value?.status === 'deleted')
@@ -236,22 +235,6 @@ const workspaceRetiring = computed(() => isWorkspaceRetiring(deletion.value) || 
 // Declared here, after `workspaceRetiring`: the poll reads it as soon as it is created.
 const progress = useWorkspaceProvisioning(tenantId, () => !isChild.value && !workspaceRetiring.value && (tab.value === 'summary' || tab.value === 'workspace'))
 const workspaceDeletedText = computed(() => t('vendor.customers.deletion.workspaceDeleted', { date: formatBusinessDate(deletion.value?.deleted_at ?? '') }))
-const deletionWithdrawOpen = ref(false)
-const deletionReason = ref('')
-const deletionBusy = ref(false)
-const deletionFailure = ref<string | undefined>()
-const canWithdrawDeletion = computed(() => can('vendor.subscriptions.manage') && !error.value && deletion.value !== null && deletionWithdrawable(deletion.value))
-const validDeletionReason = computed(() => deletionReason.value.trim().length >= 3 && deletionReason.value.trim().length <= 1000)
-function closeDeletion() { deletionWithdrawOpen.value = false; deletionReason.value = ''; deletionFailure.value = undefined }
-async function withdrawDeletion() {
-  if (!hydrated.value || deletionBusy.value || !canWithdrawDeletion.value || !validDeletionReason.value) return
-  deletionBusy.value = true; deletionFailure.value = undefined
-  try {
-    await api.withdrawTenantDeletion(id.value, deletionReason.value)
-    closeDeletion()
-    await refreshDeletion()
-  } catch (cause) { deletionFailure.value = t(deletionErrorKey(cause)) } finally { deletionBusy.value = false }
-}
 const deletionMessage = computed(() => deletion.value && t(`vendor.customers.deletion.${deletion.value.state}`, {
   requested: formatBusinessDate(deletion.value.requested_at), confirmed: formatBusinessDate(deletion.value.confirmed_at ?? ''), due: formatBusinessDate(deletion.value.due_at ?? ''),
   hold: formatBusinessDateTime(deletion.value.hold_until ?? ''), deleting: formatBusinessDateTime(deletion.value.deleting_at ?? ''), deleted: formatBusinessDate(deletion.value.deleted_at ?? ''),
@@ -382,13 +365,6 @@ async function cancelPendingOrder() {
             <div v-if="deletion" class="mt-4 space-y-3" data-testid="deletion-request">
               <UAlert :color="deletion.state === 'requested' || deletion.state === 'confirmed' ? 'warning' : 'error'" variant="subtle" icon="i-lucide-trash-2" :title="deletionMessage ?? undefined" :description="deletionRenewal ?? undefined" />
               <VendorDeletionRunPanel v-if="deletionRun" :run="deletionRun" />
-              <UAlert v-if="deletionFailure" color="error" variant="subtle" role="alert" :title="deletionFailure" />
-              <template v-if="canWithdrawDeletion">
-                <SharedInlineConfirm v-if="deletionWithdrawOpen" :title="t('vendor.customers.deletion.withdrawTitle')" :description="t('vendor.customers.deletion.withdrawHint')" :confirm-label="t('vendor.customers.deletion.withdraw')" color="primary" :pending="deletionBusy" :disabled="!hydrated || deletionBusy || !validDeletionReason" @confirm="withdrawDeletion" @cancel="closeDeletion">
-                  <UFormField :label="t('vendor.customers.deletion.reason')" required class="mt-3"><UTextarea v-model="deletionReason" :maxlength="1000" :disabled="!hydrated || deletionBusy" class="w-full" /></UFormField>
-                </SharedInlineConfirm>
-                <UButton v-else color="neutral" variant="outline" size="sm" icon="i-lucide-rotate-ccw" :disabled="!hydrated" data-testid="withdraw-deletion" @click="deletionWithdrawOpen = true">{{ t('vendor.customers.deletion.withdraw') }}</UButton>
-              </template>
             </div>
             <VendorTrialPanel v-if="view && (view.state === 'trialing' || view.trial_reopenable)" :subscription="view" class="mt-4" @done="async () => { await refresh(); await refreshExtra() }" />
             <p v-if="view?.pending_order && can('vendor.subscriptions.manage')" class="mt-3 text-sm text-muted">{{ t('vendor.customers.changeBlocked') }}</p>
@@ -482,11 +458,8 @@ async function cancelPendingOrder() {
             <VendorSubscriptionTimeline :subscription="view" :plan-name="planNameOf" />
           </SharedRecordSection>
           <VendorProcessLog v-if="canInvoices" :customer-id="id" />
-          <SharedRecordSection v-if="canAudit" variant="panel" :title="t('vendor.customers.sections.audit')" :description="t('vendor.customers.history.whoHint')">
-            <UButton :to="{ path: '/audit', query: { customer_id: id } }" color="neutral" variant="outline" icon="i-lucide-scroll-text">{{ t('vendor.customers.openAudit') }}</UButton>
-          </SharedRecordSection>
         </template>
       </div>
 </SharedRecordPage>
-  <SharedUnsavedChanges v-if="!isChild" :dirty="Boolean(cancelReason.trim()) || Boolean(suspensionReason.trim()) || Boolean(deletionReason.trim()) || Boolean(adminLoginReason.trim()) || Boolean(adminLoginValue.trim()) || Boolean(renewalReason.trim()) || Boolean(cardReason.trim()) || operationsDirty" guard-route-updates />
+  <SharedUnsavedChanges v-if="!isChild" :dirty="Boolean(cancelReason.trim()) || Boolean(suspensionReason.trim()) || Boolean(adminLoginReason.trim()) || Boolean(adminLoginValue.trim()) || Boolean(renewalReason.trim()) || Boolean(cardReason.trim()) || operationsDirty" guard-route-updates />
 </template>

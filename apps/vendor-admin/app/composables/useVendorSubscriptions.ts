@@ -1,6 +1,6 @@
 import { commercialFailure } from '@/utils/vendorCommercial'
 import { normalizeQuoteResponse, withoutDraftTerms } from '@/utils/vendorSubscriptions'
-import type { Attention, PaymentReceipt, ProcessLogList, RecordedTransferRequest, RecordedTransferResult, TransferReviewRequest, TransferReviewResult, TenantDeletionRequest, TenantDeletionRun, Adjustment, BranchSummary, ClientList, Quote, SubscriptionView, UsageSnapshot, CustomerTermsRevision, Order, PaymentAttempt, VoidRenewalOutcome, CustomerInvoice, InvoiceExport, ReturnedRefundResolution } from '@liwan/commercial-contracts'
+import type { Attention, PaymentReceipt, ProcessLogList, RecordedTransferRequest, RecordedTransferResult, TransferReviewRequest, TransferReviewResult, TenantDeletionRun, Adjustment, BranchSummary, ClientList, Quote, SubscriptionView, UsageSnapshot, CustomerTermsRevision, Order, PaymentAttempt, VoidRenewalOutcome, CustomerInvoice, InvoiceExport, ReturnedRefundResolution } from '@liwan/commercial-contracts'
 import type { AdminLoginChange, AdminLoginPreview, StuckRefundResult, VendorCustomer, VendorInvoice, VendorInvoiceList } from '@/utils/vendorSubscriptions'
 
 /** Typed access to the vendor customer / subscription / invoice endpoints (proxy /api/vendor/v1 → /v1). Totals and prices always come from the server. */
@@ -21,7 +21,7 @@ export function useVendorSubscriptions() {
     subscription: (id: string) => request<SubscriptionView>(`commercial/subscriptions/${seg(id)}`),
     branches: (subscriptionId: string) => request<BranchSummary>(`commercial/subscriptions/${seg(subscriptionId)}/branches`),
     usage: (subscriptionId: string) => request<UsageSnapshot>(`commercial/subscriptions/${seg(subscriptionId)}/usage`),
-    /** What needs the vendor for one customer (the same list as the overview, limited to this customer). */
+    /** What needs the vendor for one customer. */
     attention: (customerId: string) => request<Attention>('commercial/attention', { query: { customer_id: customerId } }),
     listInvoices: (query: Record<string, unknown>) => request<VendorInvoiceList>('commercial/invoices', { query }),
     invoice: (id: string) => request<VendorInvoice>(`commercial/invoices/${seg(id)}`),
@@ -78,8 +78,6 @@ export function useVendorSubscriptions() {
     resumeRenewal: (id: string, reason: string) => request<SubscriptionView>(`commercial/subscriptions/${seg(id)}/resume-renewal`, { method: 'POST', body: { reason: reason.trim() } }),
     /** The customer's latest workspace-deletion request (any state) with its frozen plan, pre-checks and step ledger, or null. The customer asks for and confirms it; the console only reads it. */
     tenantDeletionRun: (customerId: string) => request<{ run: TenantDeletionRun | null }>(`commercial/customers/${seg(customerId)}/deletion/run`),
-    /** Withdraws the open deletion request on the customer's behalf, any time before the deletion passes its point of no return. It never resumes a renewal the deletion stopped. */
-    withdrawTenantDeletion: (customerId: string, reason: string) => request<{ deletion: TenantDeletionRequest | null }>(`commercial/customers/${seg(customerId)}/deletion/withdraw`, { method: 'POST', body: { reason: reason.trim() } }),
     /** Changes the address that receives every control-plane mail for the workspace. No Odoo user, password or login changes; both addresses are told. */
     changeAdminLogin: (customerId: string, body: { admin_login: string; reason: string }) => request<{ change: AdminLoginChange }>(`commercial/customers/${seg(customerId)}/admin-login`, { method: 'PATCH', body: { admin_login: body.admin_login.trim(), reason: body.reason.trim() } }),
     /** Writes nothing: refuses a workspace nobody has activated, and says how many other customers already hold the address. */

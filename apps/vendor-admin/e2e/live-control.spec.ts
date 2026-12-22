@@ -87,7 +87,7 @@ async function enroll(page: Page, app: Authenticator, password: string, shots?: 
   if (shots) await shot(page, `${shots}-3-recovery-codes`)
   await page.getByLabel('حفظت الرموز في مكان آمن').check()
   await page.getByRole('button', { name: 'متابعة إلى لوحة الإدارة' }).click()
-  await expect(page).toHaveURL(/\/overview$/)
+  await expect(page).toHaveURL(/\/customers$/)
   return codes
 }
 
@@ -135,8 +135,8 @@ test('the owner enrolls from the bootstrap link: passkey, password, authenticato
   expect(new URL(page.url()).hash).toBe('')
   const codes = await enroll(page, ownerApp, OWNER_PASSWORD, 'enroll')
   expect(codes).toHaveLength(10)
-  await expect(page.getByRole('heading', { level: 1, name: 'اليوم' })).toBeVisible()
-  await shot(page, 'overview-after-enroll')
+  await expect(page.getByRole('heading', { level: 1, name: 'العملاء' })).toBeVisible()
+  await shot(page, 'customers-after-enroll')
   // The real database holds a confirmed authenticator, a passkey and a password hash for the owner.
   const state = await pool.query(`SELECT a.status, a.password_hash IS NOT NULL AS has_password,
       (SELECT count(*) FROM vendor_passkeys p WHERE p.account_id=a.id)::int AS passkeys,
@@ -167,13 +167,13 @@ test('sign out, then sign in with the passkey; the cookie is HttpOnly, SameSite=
   const status = await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(response => response.status))
   expect(status).toBe(204)
   expect((await context.cookies()).filter(cookie => cookie.name === 'liwan_admin')).toEqual([])
-  await page.goto('/overview')
-  await expect(page).toHaveURL(/\/login\?next=\/overview$/)
+  await page.goto('/customers')
+  await expect(page).toHaveURL(/\/login\?next=\/customers$/)
   const verified = page.waitForResponse(response => response.url().endsWith('/api/auth/passkey-verify'))
   await page.getByRole('button', { name: 'الدخول بمفتاح المرور' }).click()
   const flags = cookieFlags((await (await verified).headersArray()).filter(header => header.name.toLowerCase() === 'set-cookie').map(header => header.value))
   expect(flags).toEqual({ httpOnly: true, sameSiteStrict: true, secure: false, path: true, hostPrefixed: false })
-  await expect(page).toHaveURL(/\/overview$/)
+  await expect(page).toHaveURL(/\/customers$/)
   expect(await page.evaluate(() => document.cookie)).not.toContain('liwan_admin')
 })
 
@@ -246,7 +246,7 @@ test('password and authenticator code sign in works once; the same code is refus
   await fallbackSignIn(first.page, OWNER_EMAIL, OWNER_PASSWORD, code)
   const flags = cookieFlags((await (await signedIn).headersArray()).filter(header => header.name.toLowerCase() === 'set-cookie').map(header => header.value))
   expect(flags).toEqual({ httpOnly: true, sameSiteStrict: true, secure: false, path: true, hostPrefixed: false })
-  await expect(first.page).toHaveURL(/\/overview$/)
+  await expect(first.page).toHaveURL(/\/customers$/)
   await first.context.close()
 
   const replay = await newSession(browser)

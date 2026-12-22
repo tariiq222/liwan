@@ -12,10 +12,41 @@ const byRail = (list: readonly AppManifest[]): readonly AppManifest[] =>
 export const appManifests: readonly AppManifest[] = byRail(Object.values(discovered).map(module => module.default))
 
 let override: readonly AppManifest[] | null = null
+let registered: readonly AppManifest[] = []
+const registrationListeners: Array<(manifest: AppManifest) => void> = []
 
-/** Manifests in force: the discovered ones, or the list a test installed with `withManifests`. */
+/** The discovered manifests plus the ones a layer registered, in rail order. */
+export function allManifests(): readonly AppManifest[] {
+  return registered.length ? byRail([...appManifests, ...registered]) : appManifests
+}
+
+/**
+ * Seam for a Nuxt layer that adds an application to this build: the layer's plugin registers its manifest once, before the
+ * first navigation. The manifest must be new (id, rail ids and route prefixes); registering the same id twice or one that
+ * clashes with a discovered manifest throws, so a layer can never shadow an application.
+ */
+export function registerAppManifest(manifest: AppManifest): void {
+  if (registered.some(item => item.id === manifest.id)) return
+  const taken = new Set(appManifests.flatMap(item => [item.id, ...item.rail.map(entry => entry.id)]))
+  const clash = [manifest.id, ...manifest.rail.map(entry => entry.id)].find(id => taken.has(id))
+  if (clash) throw new Error(`registerAppManifest: ${clash} is already declared by an application`)
+  registered = [...registered, manifest]
+  for (const listener of registrationListeners) listener(manifest)
+}
+
+/** Subscribes to every manifest registered from now on; the registry keeps its derived maps in step with it. */
+export function onAppManifestRegistered(listener: (manifest: AppManifest) => void): void {
+  registrationListeners.push(listener)
+}
+
+/** Test seam: forget the registered manifests (and nothing else). */
+export function resetRegisteredManifestsForTests(): void {
+  registered = []
+}
+
+/** Manifests in force: the discovered and registered ones, or the list a test installed with `withManifests`. */
 export function activeManifests(): readonly AppManifest[] {
-  return override ?? appManifests
+  return override ?? allManifests()
 }
 
 /** One declaration of bell kinds: the application's feature gates it (null for the platform), `capabilities` open the bell. */

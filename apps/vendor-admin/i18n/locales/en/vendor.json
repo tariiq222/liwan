@@ -120,12 +120,20 @@
       "customer": "Customer"
     },
     "today": {
-      "title": "Today",
+      "statusTitle": "Overall status",
+      "status": {
+        "subscriptionsActive": "Active subscriptions",
+        "subscriptionsPending": "Pending subscriptions",
+        "pastDue": "Past due",
+        "stalled": "Stalled activations",
+        "setupRequired": "Customers needing setup",
+        "renewals": "Renewals due in 7 days or missed"
+      },
       "attentionTitle": "Needs your action",
       "nothing": "Nothing needs your action right now",
       "nothingHint": "Everything is on track. Anything that needs follow-up will appear here.",
       "moreItems": "Showing the first {shown} of {total}, most urgent first.",
-      "attentionUnavailable": "The list of what needs your action could not be loaded. The counts below are still available.",
+      "attentionUnavailable": "The list of what needs your action could not be loaded.",
       "duration": "less than a day | one day | {count} days",
       "kinds": {
         "past_due": "Overdue for {duration}",
@@ -188,7 +196,6 @@
         "tenant_deletion_due": "Open the request",
         "tenant_deletion_stuck": "Open the deletion",
         "form_payment_review": "Open the invoices",
-        "form_payment_review_provider": "Open the audit log",
         "transfer_review_pending": "Review the transfer"
       },
       "health": {
@@ -199,41 +206,10 @@
           "mail_adapter": "Mail service",
           "alert_channel": "Alert channel",
           "api_payment_adapter": "Payment provider (API)"
-        },
-        "title": "Services",
-        "hint": "Whether the processes behind the console are running and their adapters could be started. Nothing here starts or stops anything.",
-        "states": {
-          "ok": "Running",
-          "stale": "Not reporting",
-          "unavailable": "Not available",
-          "never_seen": "Never reported",
-          "unknown": "Unknown: the worker is not reporting"
-        },
-        "agoMinutes": "last beat less than a minute ago | last beat one minute ago | last beat {count} minutes ago",
-        "agoHours": "last beat less than an hour ago | last beat one hour ago | last beat {count} hours ago",
-        "agoDays": "last beat less than a day ago | last beat one day ago | last beat {count} days ago",
-        "failedJobs": "Failed in the last tick: {jobs}",
-        "unreadable": "The health of the services could not be read right now. The counts and the list are not affected.",
-        "lastWorkspaceCheck": "Last workspace check"
-      },
-      "statusTitle": "Overall status",
-      "statusLabel": "Overall status counts",
-      "status": {
-        "tenants": "Customer installations",
-        "tenantsActive": "Active installations",
-        "pendingOperations": "Pending operations",
-        "failedOperations": "Failed operations or needs attention",
-        "subscriptionsActive": "Active subscriptions",
-        "subscriptionsPending": "Pending subscriptions",
-        "pastDue": "Past due",
-        "stalled": "Stalled activations",
-        "setupRequired": "Customers needing setup",
-        "renewals": "Renewals due in 7 days or missed"
-      },
-      "statusHint": "Counted from customer and subscription records; not collected revenue. Shared and dedicated operations are included, once per operation."
+        }
+      }
     },
     "tenants": {
-      "details": "Customer installation",
       "noTargets": "No available environments are currently listed.",
       "noPublishedCatalog": "A published applications release is required before registering an installation.",
       "target": "Installation environment",
@@ -335,10 +311,7 @@
       "tabs": "Liwan applications sections",
       "applications": "Applications",
       "addons": "Add-ons",
-      "releases": "Releases",
       "notPublishedTitle": "This version is not published yet.",
-      "legacyDraft": "An old import that was never validated; import this version again to validate it",
-      "toReleases": "Go to releases",
       "glossary": {
         "summary": "The difference between applications, add-ons, and plans, in half a minute",
         "app": "Application",
@@ -350,14 +323,8 @@
         "plan": "Plan",
         "planText": "What the customer actually buys every month; it includes the applications you approved for them."
       },
-      "version": "Version",
       "sellableApps": "Applications for sale",
-      "imported": "Imported on",
       "empty": "No version is imported yet. The platform operator imports one from the server with catalog-import; the release pipeline publishes it, and it then appears here.",
-      "details": "Applications version",
-      "versionDetails": "Version details",
-      "appsTitle": "Applications in this version",
-      "noApps": "This version has no applications.",
       "app": {
         "title": "Application",
         "description": "Description",
@@ -397,30 +364,12 @@
         }
       },
       "timeline": {
-        "published": "Published on",
-        "duration": "Time to publish",
-        "age": "Since publish",
-        "importedAtMeta": "Imported {date}",
-        "publishedAtMeta": "Published {date}",
-        "importer": "Imported by",
-        "importedBy": "Imported by {name}",
-        "publishedBy": "Published by {name}",
-        "changes": "Changes",
-        "firstImport": "First import; there is no older version to compare with.",
-        "spanMinutes": "less than a minute | one minute | {count} minutes",
-        "spanHours": "less than an hour | one hour | {count} hours",
-        "spanDays": "less than a day | one day | {count} days"
+        "firstImport": "First import; there is no older version to compare with."
       },
       "diff": {
         "none": "No changes.",
-        "first": "First import",
         "appsAdded": "{count} application added | {count} applications added",
         "appsRemoved": "{count} application removed | {count} applications removed",
-        "featuresAdded": "{count} feature added | {count} features added",
-        "featuresRemoved": "{count} feature removed | {count} features removed",
-        "limitsChanged": "{count} limit changed | {count} limits changed",
-        "sellableChanged": "{count} sale flag changed | {count} sale flags changed",
-        "modulesChanged": "{count} module changed | {count} modules changed",
         "appAdded": "New application",
         "appsAddedList": "Applications added",
         "appsRemovedList": "Applications removed",
@@ -432,12 +381,6 @@
       },
       "sellable": "For sale",
       "baseModules": "Base modules",
-      "publishedTitle": "This version is published.",
-      "toBundles": "Start building add-ons on it",
-      "release": {
-        "title": "Create a release for add-ons",
-        "hint": "Add-ons are built on a published add-on release from these applications. Needs a passkey confirmation."
-      },
       "labels": {
         "apps": {
           "core": "Identity and permissions",
@@ -457,66 +400,6 @@
           "storage": "Attachment capacity",
           "projectLimit": "Project capacity"
         }
-      }
-    },
-    "backupStatus": {
-      "title": "Backup status",
-      "source": "Source",
-      "control": "Control plane database",
-      "scheduled": "Scheduled backups",
-      "watch": "Independent monitoring",
-      "noWatch": "No monitoring report available",
-      "watchState": {
-        "fresh": "Recent backup observed",
-        "stale": "Backup age exceeds the watch threshold",
-        "unknown": "Monitoring result unknown",
-        "uncovered": "Source outside monitoring coverage"
-      },
-      "manual": "Manual backups",
-      "drill": "Latest restore drill",
-      "checkedAt": "Status checked at",
-      "reportTime": "Last report",
-      "captureTime": "Latest complete snapshot",
-      "noCaptureTime": "Latest snapshot time unknown",
-      "ageMinutes": "Snapshot age in minutes {minutes}",
-      "refresh": "Refresh status",
-      "empty": "There are no backup sources to show.",
-      "manualLocal": "Local manual copy",
-      "noManual": "No manual copy recorded",
-      "noDrill": "No restore drill result available",
-      "drillVerified": "Drill passed",
-      "drillFailed": "Drill failed",
-      "drillCapture": "Tested snapshot taken at",
-      "drillDuration": "Duration in seconds {seconds}",
-      "unknownDuration": "Drill duration unknown",
-      "state": {
-        "unknown": "Status unknown",
-        "uncovered": "Coverage incomplete"
-      },
-      "outcome": {
-        "captured": "Capture complete",
-        "failed": "Capture failed",
-        "held": "Capture held",
-        "unknown": "Capture outcome unknown"
-      },
-      "storage": {
-        "offsite": "Off-site storage",
-        "local": "Local storage"
-      },
-      "daily": {
-        "ok": "Daily backup complete",
-        "owed": "Daily backup due",
-        "failed": "Daily backup failed",
-        "unknown": "Daily backup status unknown"
-      },
-      "prune": {
-        "failed": "Cleanup failed",
-        "unknown": "Cleanup status unknown"
-      },
-      "rpo": {
-        "breached": "Backup gap exceeded one hour",
-        "within": "Backup gap within one hour",
-        "unknown": "Backup gap measurement unavailable"
       }
     },
     "backups": {
@@ -697,291 +580,7 @@
       }
     },
     "audit": {
-      "title": "Audit log",
-      "empty": "No audit entries found.",
       "actor": "Actor",
-      "subject": "Subject",
-      "action": "Action",
-      "actions": {
-        "account": {
-          "dev_owner": "Developer owner account created",
-          "disabled": "Account disabled",
-          "enabled": "Account enabled",
-          "enrolled": "Account enrollment completed",
-          "invited": "Account invited",
-          "reset_completed": "Reset completed",
-          "reset_issued": "Reset link issued",
-          "roles_set": "Account roles changed"
-        },
-        "ai": {
-          "platform_provider": {
-            "models_listed": "AI provider models listed",
-            "redelivered": "AI provider file delivered again",
-            "saved": "AI provider settings saved",
-            "tested": "AI provider tested"
-          }
-        },
-        "ai_billing": {
-          "settings_updated": "AI billing settings updated"
-        },
-        "ai_topup": {
-          "refunded": "AI top-up refunded"
-        },
-        "auth": {
-          "failed": "Failed sign-in attempt",
-          "locked": "Temporarily locked after failed attempts",
-          "passkey_registered": "Passkey registered",
-          "signed_in": "Signed in",
-          "signed_out": "Signed out",
-          "step_up": "Extra identity check"
-        },
-        "auto_renew": {
-          "disabled": "Automatic renewal stopped",
-          "enabled": "Automatic renewal turned on",
-          "not_enabled": "Card saved, automatic renewal left off"
-        },
-        "billing": {
-          "settings_updated": "Billing settings updated"
-        },
-        "bundle": {
-          "created": "Add-on created",
-          "deleted": "Add-on draft deleted",
-          "edit": "Add-on edited",
-          "publish": "Add-on published",
-          "restore": "Add-on restored",
-          "revision_created": "New add-on revision created",
-          "validate": "Add-on validated",
-          "withdraw": "Add-on withdrawn"
-        },
-        "catalog": {
-          "imported": "Applications release imported",
-          "publish": "Applications release published",
-          "sync_failed": "Applications release sync failed",
-          "validate": "Applications release validated"
-        },
-        "catalog_release": {
-          "created": "Add-on release created",
-          "entitlement_incompatible": "Subscription entitlement could not follow the release"
-        },
-        "customer": {
-          "admin_login_changed": "Customer registered e-mail changed"
-        },
-        "customer_terms": {
-          "created": "Customer terms saved"
-        },
-        "free_base_lock": {
-          "failed": "Lock after cancellation failed"
-        },
-        "invitation": {
-          "reissued": "Invitation link reissued"
-        },
-        "invoice": {
-          "credit_pending": "Invoice credit pending",
-          "credit_refunded": "Credit note refund recorded",
-          "refund_requested": "Invoice refund requested",
-          "voided": "Unpaid invoice voided",
-          "replaced": "Replacement invoice issued"
-        },
-        "invoices": {
-          "exported": "Invoice list exported to CSV"
-        },
-        "order": {
-          "accepted": "Order accepted",
-          "cancelled": "Order cancelled"
-        },
-        "payment": {
-          "bank_transfer_duplicate": "Duplicate bank transfer for a paid invoice",
-          "bank_transfer_received": "Bank transfer recorded",
-          "card_not_saved": "Card not saved",
-          "direct_payment_missing": "No payment at the provider, attempt closed",
-          "duplicate_charge": "Duplicate charge for a paid order",
-          "duplicate_refunded": "Duplicate payment refunded at the provider",
-          "form_attempt_closed": "Card form attempt closed",
-          "form_attempt_needs_review": "Card form attempt needs review",
-          "form_declined": "Card form payment declined",
-          "form_hint_rejected": "Card form payment hint rejected",
-          "form_payment_refunded": "Card form payment refunded in full",
-          "form_payment_rejected": "Card form payment notice rejected",
-          "form_payment_searched": "Card form payment searched at the provider",
-          "form_rejection_suppressed": "Repeated card form rejection suppressed",
-          "form_search_rejected": "Card form search result rejected",
-          "form_settled": "Card form payment settled",
-          "intervention": "Payment needs intervention",
-          "refund_duplicate_closed": "Stuck refund closed as already recorded",
-          "refund_hold_released": "Stuck refund released",
-          "refund_rechecked": "Refund payment checked again at the provider",
-          "refund_rejected": "Provider rejected a refund",
-          "saved_card_charge_refused": "Provider refused the saved card charge request",
-          "saved_card_declined": "Provider declined the saved card",
-          "saved_card_needs_customer_action": "Saved card needs the customer to act",
-          "saved_card_unusable": "Saved card cannot be charged",
-          "token_orphan_deleted": "Unrequested card token deleted",
-          "webhook_verification": "Payment webhook registration code received"
-        },
-        "payment_method": {
-          "removed": "Saved card removed",
-          "saved": "Card saved from a payment"
-        },
-        "payment_token": {
-          "delete_adapter_unavailable": "Card token deletion has no matching payment adapter"
-        },
-        "plan": {
-          "created": "Plan created",
-          "deleted": "Plan draft deleted",
-          "edit": "Plan edited",
-          "publish": "Plan published",
-          "restore": "Plan restored",
-          "revision_created": "New plan revision created",
-          "validate": "Plan validated",
-          "withdraw": "Plan withdrawn from sale",
-          "withdrawn_by_publish": "Plan withdrawn by a newer revision"
-        },
-        "platform_actor": {
-          "granted": "Platform center access granted",
-          "revoked": "Platform center access revoked"
-        },
-        "registry": {
-          "recovery_requested": "Workspace registry recovery requested"
-        },
-        "restore": {
-          "approved": "Restore approved"
-        },
-        "shared_backup": {
-          "verified": "Backup snapshot verified"
-        },
-        "shared_job": {
-          "abandon_refused": "Abandoning a shared operation refused",
-          "abandon_requested": "Shared operation abandon requested",
-          "abandoned": "Shared operation abandoned",
-          "enrollment_authority_invalid": "Shared operation enrollment authority invalid",
-          "lease_expired": "Shared operation execution lease expired",
-          "queued": "Shared operation queued",
-          "recovery_completed": "Shared operation recovery completed",
-          "recovery_observed": "Stuck shared operation effect observed",
-          "recovery_requested": "Shared operation recovery requested",
-          "replayed": "Existing shared operation request replayed"
-        },
-        "shared_odoo_backup": {
-          "verified": "Shared backup verified"
-        },
-        "shared_odoo_restore": {
-          "approved": "Shared restore approved",
-          "publication_requested": "Restored workspace route publication requested",
-          "route_published": "Restored workspace route published"
-        },
-        "shared_onboarding": {
-          "reserved": "Shared customer workspace reserved"
-        },
-        "shared_restore": {
-          "completed": "Shared restore completed"
-        },
-        "subscription": {
-          "cancel_requested": "Renewal cancellation requested",
-          "cancel_withdrawn": "Renewal cancellation withdrawn",
-          "cancellation_effective": "Subscription cancellation took effect",
-          "refund_lock_armed": "Lock armed after the first payment refund",
-          "resumed": "Subscription resumed",
-          "suspended": "Subscription suspended"
-        },
-        "tenant": {
-          "operations": {
-            "disabled": "Installation operations disabled",
-            "enabled": "Installation operations enabled"
-          },
-          "registered": "Installation registered"
-        },
-        "tenant_deletion": {
-          "armed": "Workspace deletion armed at the execution gate",
-          "card_not_deleted": "Saved card not deleted during workspace deletion",
-          "code_invalidated": "Workspace deletion code invalidated",
-          "code_sent": "Workspace deletion code sent",
-          "committed": "Workspace deletion committed",
-          "confirmed": "Workspace deletion confirmed",
-          "deleted": "Workspace deleted",
-          "deleting": "Workspace deletion started",
-          "disarmed": "Workspace deletion disarmed at the execution gate",
-          "due": "Workspace deletion due",
-          "hold_extended": "Deletion hold extended",
-          "hold_rearmed": "Deletion hold re-armed",
-          "hold_rearmed_after_restore": "Deletion hold re-armed after a restore",
-          "marker_stamped": "Workspace database marked for deletion",
-          "plan_refrozen": "Deletion plan frozen again",
-          "requested": "Workspace deletion requested",
-          "returned_to_hold_after_restore": "Deletion returned to hold after a restore",
-          "stuck": "Workspace deletion stuck",
-          "withdrawn": "Workspace deletion withdrawn"
-        },
-        "tenant_storage": {
-          "requested": "Workspace file storage key rotation or retry requested"
-        },
-        "trial": {
-          "conversion_reverted": "Trial restored after the conversion payment was refunded",
-          "converted": "Trial converted to a paid subscription after payment",
-          "ended": "Trial ended by the vendor",
-          "expiry_push_failed": "Warning: the host did not receive the new trial deadline",
-          "extended": "Trial extended",
-          "lapsed": "Unpaid trial lapsed to the free base",
-          "policy_bootstrap_queued": "Trial end policy queued",
-          "reopened": "Trial reopened",
-          "started": "Trial started"
-        },
-        "workspace": {
-          "lookup": {
-            "mailed": "Workspace address mailed to the manager"
-          }
-        },
-        "lead": {
-          "updated": "Lead status or assignee changed"
-        },
-        "receipt": {
-          "uploaded": "Payment receipt attached"
-        },
-        "transfer": {
-          "recorded": "Bank transfer recorded by sales",
-          "approved": "Recorded transfer approved by finance",
-          "rejected": "Recorded transfer rejected by finance"
-        }
-      },
-      "when": "When",
-      "search": "Search the audit log",
-      "noResults": "No audit entries match the filters. Clear the filters or change the search.",
-      "category": "Action type",
-      "allCategories": "All types",
-      "actorFilter": "Actor",
-      "actorPlaceholder": "Actor name",
-      "from": "From date",
-      "to": "To date",
-      "customerFilter": "Customer log: {name}",
-      "customerFilterUnknown": "One customer’s log",
-      "categories": {
-        "auth": "Sign-in and authentication",
-        "account": "Team accounts",
-        "tenant": "Customer workspaces",
-        "operation": "Operations",
-        "catalog": "Applications releases",
-        "catalog_release": "Add-on releases",
-        "plan": "Plans",
-        "bundle": "Add-ons",
-        "order": "Orders",
-        "invoice": "Invoices",
-        "payment": "Payments",
-        "customer_terms": "Customer terms"
-      },
-      "kinds": {
-        "account": "Account",
-        "customer": "Customer",
-        "tenant": "Workspace",
-        "order": "Order",
-        "subscription": "Subscription",
-        "invoice": "Invoice",
-        "adjustment": "Invoice adjustment",
-        "shared_job": "Shared operation",
-        "plan": "Plan",
-        "bundle": "Add-on",
-        "catalog": "Applications release",
-        "other": "Record",
-        "lead": "Lead"
-      },
       "actors": {
         "operator": "System operator",
         "anonymous": "Unauthenticated visitor",
@@ -1508,7 +1107,6 @@
       "branchesFree": "Free used / allowed",
       "branchesPaid": "Paid",
       "branchesLimit": "Limit",
-      "openAudit": "Open audit log",
       "technical": "Technical details",
       "techSubscription": "Subscription id",
       "techRevision": "Subscription revision",
@@ -1520,7 +1118,6 @@
         "usage": "Usage",
         "invoices": "Invoices",
         "terms": "Terms history",
-        "audit": "Audit",
         "workspace": "Workspace"
       },
       "filter": {
@@ -1975,7 +1572,6 @@
       "history": {
         "title": "Subscription stages",
         "hint": "Newest first, as recorded by the control plane.",
-        "whoHint": "Who made each change, and why, is in the audit log.",
         "empty": "No stages recorded yet.",
         "applied": "Applied subscription (revision {revision})",
         "target": "Requested change not applied (revision {revision})",

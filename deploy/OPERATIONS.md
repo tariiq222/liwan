@@ -836,8 +836,8 @@ configuration or credentials into the API. Configure the report path and reload 
 During an upgrade replace both control service units and reload systemd when switching the release checkout. The former
 shell command is gone. A rollback to earlier code also requires the corresponding earlier units.
 
-The vendor console's `/backup-status` route uses `GET /v1/backup-status`. Staff with `vendor.read` see workspaces.
-Control database evidence additionally requires `vendor.operations.run`. A summary can show an offsite capture, a local
+The platform center page `/platform-center/backups` shows this evidence through `POST /v1/platform/backups` (capability
+`backups.read`), for workspaces and for the control database. A summary can show an offsite capture, a local
 store, a local manual job, or a historical restore check. These have different meanings. Unknown, stale (over 90 minutes),
 foreign or incomplete evidence is never a new proof. Compare the tested snapshot timestamp with the latest capture.
 The report does not authorize any operation. Missing report configuration leaves scheduling and recovery independent

@@ -25,12 +25,10 @@ FROM tooling AS vendor-build
 COPY vendor/web-layer/package.json vendor/web-layer/
 RUN npm ci
 COPY . .
-# LIWAN_VENDOR_LAYER=1 tells the web build to extend the app with the vendor web layer (the contract with the web build of
-# the vendor layer); the customer build above never sets it.
-ENV LIWAN_VENDOR_LAYER=1
 ARG LIWAN_TENANCY_MODE=dedicated
 ENV LIWAN_TENANCY_MODE=${LIWAN_TENANCY_MODE}
-RUN NODE_OPTIONS=--max-old-space-size=4096 npm -w apps/web run build
+# `--extends` adds the vendor web layer to this build only; the customer build above names no layer and has no vendor folder.
+RUN NODE_OPTIONS=--max-old-space-size=4096 npm -w apps/web run build -- --extends ../../vendor/web-layer
 
 FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS runtime
 # Take the Alpine security fixes published since the base image was built. The image bundled npm (with its own

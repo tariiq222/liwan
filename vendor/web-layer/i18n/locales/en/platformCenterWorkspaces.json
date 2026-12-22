@@ -1,0 +1,153 @@
+{
+  "platformCenterWorkspaces": {
+    "record": "Workspace",
+    "search": "Search by workspace name",
+    "allModes": "All modes",
+    "empty": "No workspaces",
+    "none": "None",
+    "mode": {
+      "saas": "SaaS",
+      "non_saas": "Non-SaaS"
+    },
+    "hosting": {
+      "shared_managed": "Shared managed hosting",
+      "dedicated_managed": "Dedicated managed hosting",
+      "customer_hosted": "Customer-hosted"
+    },
+    "status": {
+      "registered": "Registered",
+      "provisioning": "Provisioning",
+      "active": "Active",
+      "needs_intervention": "Needs attention",
+      "deleting": "Deleting",
+      "deleted": "Deleted"
+    },
+    "columns": {
+      "name": "Workspace",
+      "status": "Status",
+      "mode": "Commercial mode",
+      "hosting": "Hosting model",
+      "catalog": "Applications release and tier",
+      "healthChecked": "Last health check"
+    },
+    "demos": {
+      "title": "Demo workspaces",
+      "notBuilt": "The demo engine is not built yet.",
+      "created": "Created {time}",
+      "expires": "Expires {time}",
+      "extended": "Extensions: {count}",
+      "lead": "Lead number {id}",
+      "state": {
+        "provisioning": "Provisioning",
+        "active": "Active",
+        "dropping": "Being removed",
+        "dropped": "Removed",
+        "failed": "Failed"
+      }
+    },
+    "properties": {
+      "title": "Technical facts",
+      "id": "Identifier",
+      "inventoryTarget": "Installation environment",
+      "catalogVersion": "Applications release",
+      "catalogTier": "Tier",
+      "policyRevision": "Configuration revision",
+      "operations": "Operations",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "createdAt": "Created",
+      "customerId": "Customer identifier"
+    },
+    "provisioning": {
+      "title": "Workspace provisioning",
+      "stage": "Stage",
+      "errorCode": "Error code",
+      "job": "Provisioning operation",
+      "stages": {
+        "reserved": "Workspace reserved",
+        "queued": "Waiting for setup",
+        "verifying": "Verifying the workspace",
+        "activating": "Activating access",
+        "active": "Workspace ready",
+        "needs_intervention": "Needs attention",
+        "pending": "Setup is in progress"
+      }
+    },
+    "policy": {
+      "title": "Configuration",
+      "hint": "Desired and observed configuration reported by the service.",
+      "none": "No configuration is recorded.",
+      "desired": "Desired",
+      "observed": "Observed",
+      "differs": "Differs",
+      "on": "On",
+      "off": "Off",
+      "unlimited": "Unlimited",
+      "notSet": "Not set"
+    },
+    "operations": {
+      "title": "Recent operations",
+      "all": "All operations",
+      "available": "Allowed by the workspace state",
+      "availableNone": "Nothing",
+      "separator": ", ",
+      "empty": "No operations yet."
+    },
+    "backups": {
+      "title": "Backups",
+      "hint": "Verified backups of this workspace and the restores started from them. Read only.",
+      "empty": "There are no verified backups yet.",
+      "truncated": "The list is shortened: not every older backup or restore is shown.",
+      "startedBy": "Started by {name}",
+      "approvalOpen": "A restore approval is open until {time}.",
+      "approvedBy": "Approved by {name}.",
+      "restore": "Restored copy, {time}",
+      "viewBlocking": "View the blocking operation",
+      "restoreState": {
+        "queued": "Queued",
+        "running": "Running",
+        "verified": "Execution verified",
+        "needs_intervention": "Needs attention",
+        "failed": "Failed"
+      },
+      "refusal": {
+        "operations_unavailable": "Operations are disabled for this workspace, so a backup cannot be started.",
+        "job_in_progress": "An operation is running or needs attention for this workspace, so a backup cannot be started now."
+      }
+    },
+    "withdraw": {
+      "title": "Workspace deletion request",
+      "hint": "Withdraws a deletion request the customer made, on their behalf. A deletion is never requested or confirmed from here.",
+      "action": "Withdraw deletion request",
+      "confirmTitle": "Withdraw the deletion request on the customer's behalf?",
+      "confirmHint": "The workspace is not deleted, and access is restored if it was stopped. A cancelled renewal is not resumed: the customer resumes it from the subscription page. The customer receives an email and so do you.",
+      "reason": "Reason",
+      "reasonHelp": "3 to 1000 characters",
+      "noRequest": "This workspace has no deletion request.",
+      "state": "Latest deletion request: {state}",
+      "requestedAt": "Requested {time}",
+      "withdrawnAt": "Withdrawn {time}",
+      "reinstating": "Access to the workspace is being restored.",
+      "states": {
+        "requested": "Waiting for the customer to confirm",
+        "confirmed": "Confirmed",
+        "due": "In the final hold",
+        "deleting": "Being deleted",
+        "deleted": "Workspace deleted",
+        "withdrawn": "Withdrawn"
+      },
+      "withdrawnBy": {
+        "customer": "Withdrawn by the customer.",
+        "vendor": "Withdrawn by the Liwan team."
+      },
+      "renewal": {
+        "cancelled": "The paid renewal was cancelled at the period end. No refund is made.",
+        "already_cancelled": "The paid renewal was already cancelled.",
+        "not_cancellable": "The paid renewal could not be cancelled automatically. Stop it by hand if the customer pays."
+      },
+      "errors": {
+        "deletion_in_progress": "The deletion has passed its point of no return: the request can no longer be withdrawn."
+      }
+    }
+  }
+}

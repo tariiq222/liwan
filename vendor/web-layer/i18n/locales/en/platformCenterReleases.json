@@ -1,0 +1,44 @@
+{
+  "platformCenterReleases": {
+    "hosts": {
+      "title": "Host releases",
+      "hint": "What each host reports about the release it runs.",
+      "states": {
+        "fresh": "Fresh",
+        "stale": "Stale",
+        "unreadable": "Unreadable"
+      },
+      "observedAt": "Reported at",
+      "unreadableHint": "The report of this host could not be read.",
+      "staleHint": "This report is older than {minutes} minutes and may not describe the current state.",
+      "truncated": "There are more reports than shown.",
+      "pool": "Pool {id}",
+      "served": "Serving",
+      "run": "Upgrade in progress",
+      "halted": "Halted",
+      "grace": "Rollback window",
+      "graceExpires": "ends",
+      "none": "None",
+      "notes": {
+        "host_reports_not_configured": "Host reports are not configured yet.",
+        "no_host_reports": "No host has reported yet."
+      }
+    },
+    "catalog": {
+      "title": "Applications releases",
+      "version": "Version",
+      "status": "Status",
+      "statuses": {
+        "draft": "Draft",
+        "validated": "Validated",
+        "published": "Published"
+      },
+      "sellableApps": "Applications for sale",
+      "baseModules": "Base modules",
+      "published": "Published",
+      "imported": "Imported",
+      "none": "None",
+      "empty": "No versions."
+    }
+  }
+}

@@ -1,4 +1,5 @@
-import { activeManifests, appManifests, bellSources, manifestForPath, settingsPartForPath } from './manifests'
+import { activeManifests, allManifests, bellSources, manifestForPath, onAppManifestRegistered, settingsPartForPath } from './manifests'
+import type { AppManifest } from './types'
 
 const NOTIFICATION_ACCESS = 'liwan.notifications'
 
@@ -17,12 +18,16 @@ export type TenantIdentity = {
   }
 } | null | undefined
 
-/** Rail module id to its application feature, from the manifests; foundation modules carry no feature. */
+const railFeatures = (manifest: AppManifest) => manifest.rail.map(entry => [entry.id, manifest.feature] as const)
+
+/** Rail module id to its application feature, from the manifests (registered ones included); foundation modules carry no feature. */
 export const MODULE_FEATURES: Record<string, string | null | undefined> = {
-  ...Object.fromEntries(appManifests.flatMap(manifest => manifest.rail.map(entry => [entry.id, manifest.feature]))),
+  ...Object.fromEntries(allManifests().flatMap(railFeatures)),
   home: null,
   settings: null,
 }
+// A manifest registered later (a layer's plugin) adds its rail modules to the same object.
+onAppManifestRegistered(manifest => Object.assign(MODULE_FEATURES, Object.fromEntries(railFeatures(manifest))))
 
 /**
  * A capability's application feature is `<first segment>.enabled` (pmo, meetings, hr and any

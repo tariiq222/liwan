@@ -3,8 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "./nuxt.config.ts",
   "scripts": {
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "lint": "tsc --noEmit -p tsconfig.json"
   },
-  "devDependencies": { "vitest": "4.1.12" }
+  "dependencies": {
+    "@liwan/commercial-contracts": "0.1.0",
+    "h3": "^1.15.11",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "typescript": "^5.9.3",
+    "vitest": "4.1.12"
+  },
+  "peerDependencies": {
+    "@nuxtjs/i18n": "^10.8.0",
+    "vue": "^3.5.47"
+  }
 }

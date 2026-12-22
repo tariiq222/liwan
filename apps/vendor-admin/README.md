@@ -1,6 +1,6 @@
 # LiwanOS vendor admin (`apps/vendor-admin`)
 
-The staff console of the LiwanOS vendor: customers (every client, with its subscription and workspace), plans, add-ons, catalog, invoices, operations, audit and
+The staff console of the LiwanOS vendor: customers (every client, with its subscription and workspace), plans, add-ons, catalog, invoices, operations and
 the team that may use them. It is a separate Nuxt 4 application from the customer app (`apps/web`) and is served on its own
 `admin` host. Arabic is the default locale and the UI is RTL-first. Design rules: [DESIGN.md](../../DESIGN.md).
 
@@ -9,8 +9,8 @@ the team that may use them. It is a separate Nuxt 4 application from the custome
 - It renders with the shared layers `@liwan/ui` and `@liwan/commercial-ui` and takes types and request signing from
   `@liwan/commercial-contracts`. It never imports `apps/web`, `odoo-addons`, `@liwan/contracts` or the control plane code,
   and never calls an Odoo route (rule `VA1` in `tools/arch_policy.py`). `apps/web` never imports this app.
-- There is no `/vendor` page prefix: pages are `/overview`, `/customers` (`/customers/new`, `/customers/{id}?tab=` and, for a workspace that has no commercial record, `/tenants/{id}`), `/operations`, `/catalog` (the applications of the current published version, with read-only imported releases at `/catalog/releases`), `/addons`, `/plans`,
-  `/invoices`, `/audit`, `/team`, `/login` and `/enroll`. The API prefix `/api/vendor/v1/**` names the upstream
+- There is no `/vendor` page prefix: pages are `/customers` (also the home route; `/customers/new`, `/customers/{id}?tab=`), `/operations` (a workspace that has no commercial record opens as `/operations?tenant_id=`), `/catalog` (the applications of the current published version), `/addons`, `/plans`,
+  `/invoices`, `/team`, `/login` and `/enroll`. The API prefix `/api/vendor/v1/**` names the upstream
   control plane surface, not a page.
 
 ## How the BFF relates to the control plane
@@ -140,5 +140,5 @@ describes the bring-up and its scratch boundaries).
    on the row that sends only the job call, and a new action once the hour has passed.
 7. Publish the restored copy from the operation page and open `r<approval>.restore.<suffix>`; confirm that A's live data
    is unchanged and that B was not touched.
-8. Check the audit feed: `shared_job.queued`, `shared_odoo_restore.approved` and the publication event, each with the
+8. Check the control plane's audit events: `shared_job.queued`, `shared_odoo_restore.approved` and the publication event, each with the
    operator's name and reason.

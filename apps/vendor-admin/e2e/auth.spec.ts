@@ -29,14 +29,14 @@ test.describe('protection of pages', () => {
     await expect(page).toHaveURL(/\/login\?next=/)
     expect(new URL(page.url()).searchParams.get('next')).toBe('/customers?q=a')
     await page.goto('/')
-    // The home route redirects to the overview, which asks for the sign-in and returns there.
-    await expect(page).toHaveURL(/\/login\?next=\/overview$/)
+    // The home route redirects to the customers list, which asks for the sign-in and returns there.
+    await expect(page).toHaveURL(/\/login\?next=\/customers$/)
   })
 
   test('an unsafe next is ignored after sign-in', async ({ page }) => {
     await openFallback(page, '/login?next=//evil.example/x')
     await submitFallback(page, OWNER_EMAIL, ADMIN_PASSWORD)
-    await expect(page).toHaveURL(/localhost:\d+\/overview$/)
+    await expect(page).toHaveURL(/localhost:\d+\/customers$/)
   })
 
   test('sign-in returns to the page that was asked for', async ({ page }) => {
@@ -67,15 +67,15 @@ test.describe('enrollment and passkey sign-in', () => {
     for (const code of codes) expect(stored).not.toContain(code)
     await expect(page.getByRole('button', { name: 'متابعة إلى لوحة الإدارة' })).toBeDisabled()
     await leaveRecoveryCodes(page)
-    await expect(page).toHaveURL(/\/overview$/)
-    await expect(page.getByRole('heading', { level: 1, name: 'اليوم' })).toBeVisible()
+    await expect(page).toHaveURL(/\/customers$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'العملاء' })).toBeVisible()
     // The router's own history entries never held the token: not this one, nor the one behind it.
     expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain(token)
     await page.goBack()
     expect(page.url()).not.toContain(token)
     expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain(token)
     await page.goForward()
-    await expect(page.getByRole('heading', { level: 1, name: 'اليوم' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'العملاء' })).toBeVisible()
 
     // The invitation is single use.
     await page.goto(`/enroll#${token}`)
@@ -85,11 +85,11 @@ test.describe('enrollment and passkey sign-in', () => {
     expect(await signOutRequest(page)).toBe(204)
     expect((await context.cookies()).filter(cookie => cookie.name === 'liwan_admin')).toEqual([])
     await page.goto('/')
-    // The home route redirects to the overview, which asks for the sign-in and returns there.
-    await expect(page).toHaveURL(/\/login\?next=\/overview$/)
+    // The home route redirects to the customers list, which asks for the sign-in and returns there.
+    await expect(page).toHaveURL(/\/login\?next=\/customers$/)
     await page.getByRole('button', { name: 'الدخول بمفتاح المرور' }).click()
-    await expect(page).toHaveURL(/localhost:\d+\/overview$/)
-    await expect(page.getByRole('heading', { level: 1, name: 'اليوم' })).toBeVisible()
+    await expect(page).toHaveURL(/localhost:\d+\/customers$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'العملاء' })).toBeVisible()
     const cookie = (await context.cookies()).find(item => item.name === 'liwan_admin')
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Strict', path: '/' })
     expect(await page.evaluate(() => document.cookie)).not.toContain('liwan_admin')
@@ -120,7 +120,7 @@ test.describe('fallback sign-in', () => {
   test('signs in with password and authenticator code', async ({ page, context }) => {
     await openFallback(page)
     await submitFallback(page, OWNER_EMAIL, ADMIN_PASSWORD)
-    await expect(page).toHaveURL(/localhost:\d+\/overview$/)
+    await expect(page).toHaveURL(/localhost:\d+\/customers$/)
     expect((await context.cookies()).some(cookie => cookie.name === 'liwan_admin')).toBe(true)
     // Every request the BFF made was signed and accepted; none was rejected.
     const stats = await mockStats()
@@ -158,7 +158,7 @@ test.describe('fallback sign-in', () => {
     await page.locator('#password').fill(ADMIN_PASSWORD)
     await page.locator('#recovery-code').fill('abcd-efgh-jkmn')
     await page.getByRole('button', { name: 'دخول', exact: true }).click()
-    await expect(page).toHaveURL(/localhost:\d+\/overview$/)
+    await expect(page).toHaveURL(/localhost:\d+\/customers$/)
     await signOutRequest(page)
     await page.goto('/login')
     await page.getByRole('button', { name: 'استخدم رمز استرداد' }).click()

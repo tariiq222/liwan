@@ -1,0 +1,61 @@
+{
+  "platformCenter": {
+    "title": "Platform center",
+    "subtitle": "Read the workspaces, operations, backups, service health, releases and the platform log",
+    "nav": {
+      "health": "Service health",
+      "workspaces": "Workspaces",
+      "operations": "Operations",
+      "backups": "Backups",
+      "releases": "Releases",
+      "audit": "Platform log"
+    },
+    "common": {
+      "loading": "Loading",
+      "retry": "Try again",
+      "empty": "Nothing to show",
+      "back": "Back",
+      "page": "Page {page}",
+      "total": "Total {total}",
+      "previous": "Previous",
+      "next": "Next",
+      "readOnly": "Read only"
+    },
+    "errors": {
+      "unauthorized": "The session ended. Sign in again.",
+      "forbidden": "You do not have access to this page.",
+      "not_found": "Not found.",
+      "invalid": "The request is not valid.",
+      "rate_limited": "Too many attempts. Try again shortly.",
+      "service_unavailable": "The platform service is temporarily unavailable.",
+      "generic": "The request could not be completed."
+    },
+    "capabilities": {
+      "workspaces": {
+        "read": "Read workspaces and operations",
+        "suspend": "Suspend a workspace",
+        "deletion": {
+          "withdraw": "Withdraw a workspace deletion request"
+        }
+      },
+      "operations": {
+        "manage": "Manage operations"
+      },
+      "releases": {
+        "read": "Read releases"
+      },
+      "backups": {
+        "read": "Read backups"
+      },
+      "health": {
+        "read": "Read service health"
+      },
+      "ai_provider": {
+        "manage": "Manage the AI provider"
+      },
+      "audit": {
+        "read": "Read the platform log"
+      }
+    }
+  }
+}

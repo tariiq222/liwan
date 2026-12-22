@@ -62,13 +62,12 @@ async function page(name: string, data: unknown, source?: string, query: Record<
 }
 const operation = { id: 'job-id', tenant_id: 'tenant-id', type: 'provision', source: 'shared', status: 'verified', stage: 'verified', reason: 'shared_execution_verified', request_id: 'request-id', result: null, created_at: '2026-10-01T00:00:00Z', updated_at: null, last_event_at: null, events: [] }
 
-it('lets the operation page return to Today and to the operations list', () => {
-  expect(readFileSync(resolve(import.meta.dirname, '../operations/[id].vue'), 'utf8')).toContain("safeReturnTo(route.query.returnTo, '/operations', ['/operations', '/overview'])")
-  expect(safeReturnTo('/overview', '/operations', ['/operations', '/overview'])).toBe('/overview')
+it('lets the operation page return only to the operations list', () => {
+  expect(readFileSync(resolve(import.meta.dirname, '../operations/[id].vue'), 'utf8')).toContain("safeReturnTo(route.query.returnTo, '/operations', ['/operations'])")
+  expect(safeReturnTo('/overview', '/operations', ['/operations'])).toBe('/operations')
 })
 
-it('opts overview and list into the combined feed and carries source through links', async () => {
-  expect(readFileSync(resolve(import.meta.dirname, '../overview.vue'), 'utf8')).toContain("request<VendorOverview>('overview', { query: { source: 'all' } })")
+it('opts the list into the combined feed and carries source through links', async () => {
   const list = await page('operations/index.vue', { items: [operation], total: 1 })
   expect(list.request).toHaveBeenCalledWith('operations', expect.objectContaining({ query: expect.objectContaining({ source: 'all' }) }))
   expect(list.keys[0]).toContain(':all:')
@@ -195,11 +194,11 @@ it('keeps client search, state and page in the URL and queries the unified list'
   expect(invalid.state.state.value).toBe('all')
   expect(invalid.request).toHaveBeenCalledWith('commercial/clients', { query: { q: undefined, state: undefined, page: undefined } })
 })
-it('opens a client on its customer page, or on its workspace page when it has no commercial record', async () => {
+it('opens a client on its customer page, or on the operations of its workspace when it has no commercial record', async () => {
   const list = await page('customers/index.vue', { items: [], total: 0 })
   expect(list.state.to({ customer_id: 'cust 1', tenant_id: null })).toEqual({ path: '/customers/cust%201', query: { returnTo: '/operations?source=all' } })
   expect(list.state.to({ customer_id: 'cust-1', tenant_id: 'tenant-1' }).path).toBe('/customers/cust-1')
-  expect(list.state.to({ customer_id: null, tenant_id: 'tenant-1' }).path).toBe('/tenants/tenant-1')
+  expect(list.state.to({ customer_id: null, tenant_id: 'tenant-1' })).toEqual({ path: '/operations', query: { tenant_id: 'tenant-1' } })
   expect(list.state.rowKey({ customer_id: null, tenant_id: 'tenant-1' })).toBe('tenant-1')
 })
 it('offers the create action to tenant managers only', async () => {
@@ -207,12 +206,12 @@ it('offers the create action to tenant managers only', async () => {
   expect(list.captured.find(node => node.name === 'SharedListPage')?.props['create-to']).toEqual({ path: '/customers/new', query: { returnTo: '/operations?source=all' } })
 })
 
-it('links an operation to its customer, else to the workspace page, and shows the workspace name', async () => {
+it('links an operation to its customer, else to the operations of its workspace, and shows the workspace name', async () => {
   const owned = { ...operation, tenant_name: 'Acme Workspace', customer_id: 'cust-1' }
   const list = await page('operations/index.vue', { items: [owned, { ...operation, id: 'job-2', tenant_name: null, customer_id: null }], total: 2 })
   expect(list.state.targetName(owned)).toBe('Acme Workspace'); expect(list.state.targetName({ ...operation, tenant_name: null })).toBe(operation.tenant_id)
   expect(operationTargetTo(owned)).toEqual({ path: '/customers/cust-1', query: { tab: 'operations' } })
-  expect(operationTargetTo({ tenant_id: 'tenant id', customer_id: null })).toEqual({ path: '/tenants/tenant%20id' })
+  expect(operationTargetTo({ tenant_id: 'tenant id', customer_id: null })).toEqual({ path: '/operations', query: { tenant_id: 'tenant id' } })
   const detail = await page('operations/[id].vue', owned, 'shared')
   expect(detail.state.targetTo.value).toEqual({ path: '/customers/cust-1', query: { tab: 'operations' } })
   expect(detail.html).toContain('Acme Workspace'); expect(detail.html).not.toContain('open="')

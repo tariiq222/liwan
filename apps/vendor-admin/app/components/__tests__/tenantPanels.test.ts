@@ -34,15 +34,12 @@ describe('workspace panels shared by the customer page and the workspace page', 
     }
     expect(workspace + properties).toContain(':to="progress.loginUrl"')
     expect(read('app/pages/customers/[id].vue').match(/useWorkspaceProvisioning\(/g)).toHaveLength(1)
-    expect(read('app/pages/tenants/[id].vue').match(/useWorkspaceProvisioning\(/g)).toHaveLength(1)
   })
   it('does not repeat the tenant markup in the pages', () => {
-    for (const page of ['app/pages/customers/[id].vue', 'app/pages/tenants/[id].vue']) {
-      const source = read(page)
-      expect(source).not.toContain('operations-grant')
-      expect(source).not.toContain('desired_policy')
-      expect(source).not.toContain('sharedTenantLoginUrl')
-    }
+    const source = read('app/pages/customers/[id].vue')
+    expect(source).not.toContain('operations-grant')
+    expect(source).not.toContain('desired_policy')
+    expect(source).not.toContain('sharedTenantLoginUrl')
   })
   it('shows a failed tenant load with one retry instead of a blank tab: the page owns it for the workspace tab, the operations panel for its own', () => {
     expect(operations).toMatch(/<SharedPageState :loading="tenantPending && !data" :error="tenantError" @retry="refresh">/)

@@ -21,6 +21,5 @@ describe('deletion request texts', () => {
     const customerPage = readFileSync(resolve(webRoot, 'app/pages/customers/[id].vue'), 'utf8')
     expect(customerPage).toContain('useWorkspaceProvisioning(tenantId, () => !isChild.value && !workspaceRetiring.value &&')
     expect(customerPage.indexOf('const workspaceRetiring')).toBeLessThan(customerPage.indexOf('const progress = useWorkspaceProvisioning'))
-    expect(readFileSync(resolve(webRoot, 'app/pages/tenants/[id].vue'), 'utf8')).toContain("data.value?.status !== 'deleted'")
   })
 })

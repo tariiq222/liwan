@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { catalogDiff, catalogDiffSummary, parseFeature, type CatalogDiff } from '../catalogDiff'
+import { catalogDiff, parseFeature, type CatalogDiff } from '../catalogDiff'
 import type { CatalogVersion, CatalogVersionTier } from '../vendorCatalogVersions'
 
 const tier = (id: string, over: Partial<CatalogVersionTier> = {}): CatalogVersionTier => ({ id, name: id, ...over })
@@ -112,24 +112,5 @@ describe('catalogDiff modules', () => {
     const diff = catalogDiff(version([], ['liwan_core', 'liwan_crm']), version([], ['liwan_core', 'liwan_pmo']))
     expect(diff.baseModulesAdded).toEqual(['liwan_crm'])
     expect(diff.baseModulesRemoved).toEqual(['liwan_pmo'])
-  })
-})
-
-describe('catalogDiffSummary', () => {
-  it('counts only the changed families, in the fixed chip order', () => {
-    const diff = catalogDiff(
-      version([tier('crm', { features: ['boolean:crm.enabled', 'limit:crm.records:100'], modules: ['liwan_crm'] }), tier('pmo', { sellable: true, modules: ['liwan_pmo'] })], ['liwan_core', 'liwan_crm']),
-      version([tier('pmo', { sellable: false, modules: ['liwan_pmo'] })], ['liwan_core']),
-    )
-    expect(catalogDiffSummary(diff)).toEqual([
-      { key: 'appsAdded', count: 1 },
-      { key: 'featuresAdded', count: 2 },
-      { key: 'sellableChanged', count: 1 },
-      { key: 'modulesChanged', count: 2 },
-    ])
-  })
-
-  it('answers an empty summary when nothing changed', () => {
-    expect(catalogDiffSummary(catalogDiff(version([tier('crm')]), version([tier('crm')])))).toEqual([])
   })
 })

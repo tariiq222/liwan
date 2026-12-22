@@ -127,28 +127,6 @@ function withTarget(operation) {
   return { ...operation, tenant_name: tenant?.name ?? null, customer_id: customer?.id ?? null }
 }
 
-/** An audit event with its actor and subject resolved; the stub knows only workspaces and customers. */
-function auditEvent(event) {
-  const tenant = fixtures.tenants.items.find(t => t.id === event.subject)
-  const customer = fixtures.customers.items.find(c => c.id === event.subject || c.tenant_id === event.subject)
-  const kind = tenant ? 'tenant' : customer ? 'customer' : 'other'
-  return { ...event, actor_name: null, subject_ref: { kind, name: tenant?.name ?? customer?.name ?? null, customer_id: customer?.id ?? null, tenant_id: tenant?.id ?? null, invoice_id: null } }
-}
-
-/** The audit filters of GET /v1/audit; `from`/`to` are inclusive Asia/Riyadh days, `action` an exact action or a family prefix. */
-function auditMatches(url) {
-  const [text, action, actor, from, to, customer] = ['q', 'action', 'actor', 'from', 'to', 'customer_id'].map(name => q(url, name))
-  return event => {
-    const resolved = auditEvent(event)
-    const day = new Date(Date.parse(event.created_at) + 3 * 3600_000).toISOString().slice(0, 10)
-    return (!text || [event.action, event.reason, event.subject, resolved.subject_ref.name ?? ''].some(value => value.includes(text)))
-      && (!action || event.action === action || event.action.startsWith(`${action}.`))
-      && (!actor || event.actor === actor)
-      && (!from || day >= from) && (!to || day <= to)
-      && (!customer || resolved.subject_ref.customer_id === customer)
-  }
-}
-
 /** The invoice list summary: issued totals per currency, scoped by customer but not by status. */
 function invoiceSummary(customerId) {
   const issued = fixtures.invoices.items.filter(i => i.status === 'issued' && (!customerId || i.customer_id === customerId))
@@ -174,26 +152,6 @@ function clientRows() {
   return rows
 }
 
-function backupStatus(includeControl) {
-  const checked_at = '2026-12-20T10:00:00.000Z'
-  const uncovered = { state: 'uncovered', reported_at: null, captured_at: null, outcome: 'unknown', daily: 'unknown', prune: 'unknown', storage: null, rpo_breached: null }
-  return {
-    checked_at, total: 1,
-    control: includeControl ? {
-      scheduled: { ...uncovered, state: 'reported', reported_at: checked_at, captured_at: '2026-12-20T09:40:00.000Z', outcome: 'captured', daily: 'ok', prune: 'ok', storage: 'offsite', rpo_breached: false },
-      drill: null,
-      watch: { checked_at: '2026-12-20T09:57:00.000Z', status: 'fresh' },
-    } : null,
-    items: [{
-      tenant_id: '00000000-0000-4000-8000-0000000000ba', tenant_name: 'مساحة النسخ التجريبية', customer_id: null,
-      scheduled: uncovered,
-      watch: { checked_at: '2026-12-20T09:58:00.000Z', status: 'uncovered' },
-      drill: { finished_at: '2026-12-19T09:00:00.000Z', captured_at: '2026-12-19T08:00:00.000Z', elapsed_seconds: 35, verified: false },
-      manual: { backup_id: '00000000-0000-4000-8000-0000000000bb', created_at: '2026-12-19T08:00:00.000Z' },
-    }],
-  }
-}
-
 /** `capabilities` narrows /v1/context to the signed-in account; without it the fixture context is served whole. */
 export function handleCommercial(req, res, url, { capabilities } = {}) {
   const path = url.pathname
@@ -203,15 +161,8 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
   const send = body => (body === undefined ? notFound(res) : json(res, 200, body))
   let m
   if (path === '/v1/context') send(capabilities ? { ...fixtures.context, capabilities: fixtures.context.capabilities.filter(name => capabilities.includes(name)) } : fixtures.context)
-  else if (path === '/v1/overview') send(fixtures.overview)
-  else if (path === '/v1/backup-status') send(backupStatus(!capabilities || capabilities.includes('vendor.operations.run')))
   else if (path === '/v1/commercial/attention') send(attention(!capabilities || capabilities.includes('vendor.billing.manage'), url.searchParams.get('customer_id')))
   else if (path === '/v1/catalog') send({ items: fixtures.catalogVersions.items, total: fixtures.catalogVersions.items.length })
-  else if (path === '/v1/audit') {
-    const events = fixtures.audit.items.filter(auditMatches(url))
-    const from = (Math.max(1, Number(q(url, 'page')) || 1) - 1) * 25
-    send({ items: events.slice(from, from + 25).map(auditEvent), total: events.length })
-  }
   else if (path === '/v1/tenants') send(page(fixtures.tenants, url, t => !q(url, 'q') || t.name.includes(q(url, 'q'))))
   else if ((m = /^\/v1\/tenants\/([^/]+)$/.exec(path))) send(byId(fixtures.tenants, m[1]))
   else if (path === '/v1/operations') {
@@ -225,7 +176,7 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
     const items = clientRows().filter(matches)
     const from = (Math.max(1, Number(q(url, 'page')) || 1) - 1) * 25
     send({ items: items.slice(from, from + 25), total: items.length })
-  } else if (path === '/v1/commercial/customers') send(page(fixtures.customers, url, c => (!q(url, 'q') || c.name.includes(q(url, 'q'))) && (!q(url, 'tenant_id') || c.tenant_id === q(url, 'tenant_id'))))
+  } else if (path === '/v1/commercial/customers') send(page(fixtures.customers, url, c => (!q(url, 'q') || c.name.includes(q(url, 'q')))))
   else if ((m = /^\/v1\/commercial\/customers\/([^/]+)$/.exec(path))) send(byId(fixtures.customers, m[1]))
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)$/.exec(path))) send(withSavedCard(fixtures.subscriptions[m[1]]))
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)\/(branches|usage)$/.exec(path))) send(fixtures.subscriptionParts[`${m[1]}:${m[2]}`])

@@ -135,7 +135,7 @@ test('a free quantity never lowers the paid cell (owner decision)', async ({ pag
 })
 test('a vendor without the billing grant never reaches the invoice list', async ({ page }) => {
  await login(page, RESTRICTED_EMAIL)
- await open(page, '/overview')
+ await open(page, '/customers')
  await navigateClient(page, '/invoices')
  await expect(page.locator('[data-slot="data-table"]')).toHaveCount(0)
  // The route gate answers 403 on the address itself; no invoice data is shown.

@@ -9,11 +9,6 @@ export const isDeletionShown = (request: TenantDeletionRequest | null | undefine
 export const isWorkspaceRetiring = (request: TenantDeletionRequest | null | undefined): boolean =>
   request?.state === 'deleting' || request?.state === 'deleted'
 
-/** The vendor may withdraw until the point of no return: while the request is open, and while a running deletion has not committed. */
-export function deletionWithdrawable(request: TenantDeletionRequest): boolean {
-  return ['requested', 'confirmed', 'due'].includes(request.state) || (request.state === 'deleting' && request.committed_at === null)
-}
-
 /** `stuck_code` is `<step>:<code>` while the deletion is stuck or deferred; the step is validated against the contract, never trusted as a locale key. */
 export function stuckParts(request: TenantDeletionRequest): { step: TenantDeletionStepName | null; code: string } | null {
   if (!request.stuck_code) return null

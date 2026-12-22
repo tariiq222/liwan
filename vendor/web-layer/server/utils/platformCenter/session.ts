@@ -1,0 +1,48 @@
+import { getHeader, type H3Event } from 'h3'
+import { z } from 'zod'
+import { platformActorIdSchema, platformCapabilitySchema, type PlatformCapability } from '@liwan/commercial-contracts/platform'
+import { tenantRequest } from '~~/server/utils/tenantRequest'
+import { tenantTransport } from '~~/server/utils/tenantTransport'
+import { fail, unavailable } from './failure'
+
+/** `/api/v1/me` carries far more; only the id is read, and it is the only identity the centre ever signs. */
+const meSchema = z.object({ id: platformActorIdSchema })
+const capabilitiesSchema = z.object({ capabilities: z.array(z.string()) })
+
+export type PlatformSession = { userId: number; capabilities: ReadonlySet<PlatformCapability> }
+
+type OdooAnswer = { status: number; body: unknown }
+
+/** One GET to the signed-in company's Odoo with the visitor's own session: through the tenant transport on a shared or release host, directly on a dedicated one. */
+async function odooGet(event: H3Event, odooUrl: string, path: string): Promise<OdooAnswer> {
+  const bound = tenantRequest(event) || process.env.LIWAN_RELEASE_ROUTES_DIR
+  try {
+    const response = bound
+      ? await tenantTransport(event, odooUrl, path)
+      : await fetch(new URL(path, odooUrl), { headers: { cookie: getHeader(event, 'cookie') ?? '', accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(5000) })
+    let body: unknown = null
+    try { body = await response.json() } catch { /* an answer without a JSON body carries only its status */ }
+    return { status: response.status, body }
+  } catch {
+    return unavailable()
+  }
+}
+
+/**
+ * Who is acting and what that person may do on the platform: the id from `/api/v1/me` and the capability names from
+ * `/api/v1/platform-center/capabilities`, both read for this request and never kept. A refused or missing capabilities
+ * answer (feature off, no grant) means no capability at all.
+ */
+export async function readPlatformSession(event: H3Event, odooUrl: string): Promise<PlatformSession> {
+  const me = await odooGet(event, odooUrl, '/api/v1/me')
+  if (me.status >= 500 || me.status === 0) return unavailable()
+  const identity = me.status === 200 ? meSchema.safeParse(me.body) : null
+  if (!identity?.success) return fail(401, 'unauthorized', 'A signed-in session is required')
+  const granted = await odooGet(event, odooUrl, '/api/v1/platform-center/capabilities')
+  if (granted.status === 401) return fail(401, 'unauthorized', 'A signed-in session is required')
+  if (granted.status === 403 || granted.status === 404) return { userId: identity.data.id, capabilities: new Set() }
+  const list = granted.status === 200 ? capabilitiesSchema.safeParse(granted.body) : null
+  if (!list?.success) return unavailable()
+  const known = list.data.capabilities.flatMap(name => { const parsed = platformCapabilitySchema.safeParse(name); return parsed.success ? [parsed.data] : [] })
+  return { userId: identity.data.id, capabilities: new Set(known) }
+}
