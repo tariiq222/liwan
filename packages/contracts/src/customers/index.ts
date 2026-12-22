@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ApiErrorSchema } from '../common/error'
+import { ImageUploadSchema } from '../common/imageUpload'
 import {
   CustomFieldDefinitionPatchItemSchema,
   CustomFieldDefinitionSchema,
@@ -23,6 +24,15 @@ export const CustomerPartyKindsSchema = z.enum(['individuals', 'companies', 'bot
  * once the customer's personal data was erased: `name` is then a stored language-neutral marker, so a screen shows its
  * own translated name instead.
  */
+/** A customer's address. `country` is named in the session's language. */
+export const CustomerAddressSchema = z.object({
+  street: z.string().nullable(),
+  street2: z.string().nullable(),
+  city: z.string().nullable(),
+  zip: z.string().nullable(),
+  country: RefSchema.nullable(),
+}).strict()
+
 export const CustomerSchema = z.object({
   id: z.number().int().positive(),
   name: z.string().min(1),
@@ -33,6 +43,14 @@ export const CustomerSchema = z.object({
   parent: RefSchema.nullable(),
   active: z.boolean(),
   company: RefSchema.nullable(),
+  // The commercial party's documents; a contact reads none of its own.
+  external_ref: z.string().nullable(),
+  legal_name: z.string().nullable(),
+  tax_number: z.string().nullable(),
+  commercial_registration: z.string().nullable(),
+  address: CustomerAddressSchema,
+  // Whether the customer has a logo; the file itself is never sent.
+  has_logo: z.boolean(),
   // The tenant's customer fields, in its order, each with this customer's value.
   properties: z.array(CustomFieldWithValueSchema),
 }).strict()
@@ -100,6 +118,17 @@ export const CustomerLinkConflictErrorSchema = ApiErrorSchema.extend({
 /** The 409 `already_linked`: the record keeps the customer it has. */
 export const CustomerAlreadyLinkedErrorSchema = ApiErrorSchema.extend({ code: z.literal('already_linked') })
 
+const AddressText = z.string().max(128).nullable().optional()
+
+/** The address keys a write sets; a key left out stays unchanged. */
+export const CustomerAddressInputSchema = z.object({
+  street: AddressText,
+  street2: AddressText,
+  city: AddressText,
+  zip: AddressText,
+  country_id: z.number().int().positive().nullable().optional(),
+}).strict()
+
 const IdentityFields = {
   phone: z.string().min(1).nullable().optional(),
   email: z.string().min(1).max(254).nullable().optional(),
@@ -107,6 +136,14 @@ const IdentityFields = {
   parent_id: z.number().int().positive().nullable().optional(),
   // Only the customer fields this write sets, keyed by the tenant definition's keys; null clears one.
   properties: CustomFieldValuesSchema.optional(),
+  // The documents of a commercial party (refused on a contact). Trimmed; an empty text or null clears one.
+  external_ref: z.string().max(64).nullable().optional(),
+  legal_name: z.string().max(256).nullable().optional(),
+  tax_number: z.string().max(32).nullable().optional(),
+  commercial_registration: z.string().max(32).nullable().optional(),
+  address: CustomerAddressInputSchema.optional(),
+  // A JPEG or PNG of at most 5 MB, base64; null removes the logo.
+  logo: ImageUploadSchema.nullable().optional(),
 }
 
 export const CustomerCreateSchema = z.object({
@@ -183,6 +220,8 @@ export const CustomerFieldRemovalDetailsSchema = z.object({
 
 export type CustomerSharing = z.infer<typeof CustomerSharingSchema>
 export type CustomerPartyKinds = z.infer<typeof CustomerPartyKindsSchema>
+export type CustomerAddress = z.infer<typeof CustomerAddressSchema>
+export type CustomerAddressInput = z.infer<typeof CustomerAddressInputSchema>
 export type Customer = z.infer<typeof CustomerSchema>
 export type CustomerList = z.infer<typeof CustomerListSchema>
 export type CustomerCandidate = z.infer<typeof CustomerCandidateSchema>

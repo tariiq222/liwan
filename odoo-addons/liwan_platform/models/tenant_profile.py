@@ -76,6 +76,18 @@ class LiwanTenantProfile(models.Model):
     suspension_reason = fields.Selection(
         [('non_payment', 'Non-payment'), ('vendor', 'Vendor')], copy=False,
     )
+    # A disposable 24-hour demo workspace: it sends nothing outward (`_liwan_external_comms_allowed`) and locks at
+    # `demo_expires_at` (naive UTC, empty in the sealed golden template, so the state stays active while it is seeded).
+    is_demo = fields.Boolean(default=False, required=True, copy=False)
+    demo_expires_at = fields.Datetime(copy=False)
+    _demo_expiry_needs_demo = models.Constraint(
+        'CHECK(is_demo OR demo_expires_at IS NULL)',
+        'only a demo workspace has a demo expiry',
+    )
+    _demo_is_saas = models.Constraint(
+        "CHECK(NOT is_demo OR commercial_mode = 'saas')",
+        'a demo workspace is a SaaS tenant',
+    )
     valid_until = fields.Date()
     # Commercial subscription expiry, written by the control plane; separate from the
     # classification cutoff `valid_until`, which stays the operator/migration record.

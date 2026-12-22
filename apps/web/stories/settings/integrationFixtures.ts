@@ -9,18 +9,23 @@ import {
   IntegrationMessageStateViewSchema,
   IntegrationConnectionListSchema,
   IntegrationConnectionSchema,
+  IntegrationKeyBindingOptionListSchema,
+  IntegrationKeyListSchema,
+  IntegrationKeySchema,
+  IntegrationKeyScopeListSchema,
   IntegrationProviderListSchema,
   IntegrationSenderListSchema,
 } from '@liwan/contracts'
 
 export const providers = IntegrationProviderListSchema.parse({
   items: [
-    { code: 'meta', auth: 'keys', secrets: ['access_token', 'app_secret'], generated_secrets: ['verify_token'], attributes: ['app_id'], uses: [{ key: 'inbox.whatsapp', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: null },
-    { code: 'tiktok', auth: 'oauth', secrets: [], generated_secrets: [], attributes: [], uses: [{ key: 'inbox.tiktok', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: true },
-    { code: 'paymob', auth: 'external', secrets: [], generated_secrets: [], attributes: [], uses: [], settings_path: '/settings/apps/payments#providers', oauth_ready: null },
-    { code: 'twilio', auth: 'keys', secrets: ['auth_token'], generated_secrets: [], attributes: [], uses: [{ key: 'twilio.messaging', owner: 'liwan_integrations_sa' }, { key: 'twilio.voice', owner: 'liwan_integrations_sa' }, { key: 'twilio.lookup', owner: 'liwan_integrations_sa' }], settings_path: null, oauth_ready: null },
+    { code: 'meta', auth: 'keys', secrets: ['access_token', 'app_secret'], generated_secrets: ['verify_token'], attributes: ['app_id'], uses: [{ key: 'inbox.whatsapp', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: null, capabilities: [], sender_kinds: {} },
+    { code: 'tiktok', auth: 'oauth', secrets: [], generated_secrets: [], attributes: [], uses: [{ key: 'inbox.tiktok', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: true, capabilities: [], sender_kinds: {} },
+    { code: 'paymob', auth: 'external', secrets: [], generated_secrets: [], attributes: [], uses: [], settings_path: '/settings/apps/payments#providers', oauth_ready: null, capabilities: [], sender_kinds: {} },
+    { code: 'twilio', auth: 'keys', secrets: ['auth_token'], generated_secrets: [], attributes: [], uses: [{ key: 'twilio.messaging', owner: 'liwan_integrations_sa' }, { key: 'twilio.voice', owner: 'liwan_integrations_sa' }, { key: 'twilio.lookup', owner: 'liwan_integrations_sa' }], settings_path: null, oauth_ready: null, capabilities: ['senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup'], sender_kinds: { sms: ['alphanumeric', 'number', 'service'], whatsapp: ['number', 'service'], voice: ['number'] } },
+    { code: 'unifonic', auth: 'keys', secrets: ['app_sid'], generated_secrets: [], attributes: [], uses: [{ key: 'unifonic.messaging', owner: 'liwan_integrations_sa' }], settings_path: null, oauth_ready: null, capabilities: ['messaging.send'], sender_kinds: { sms: ['alphanumeric'] } },
   ],
-  total: 4,
+  total: 5,
 })
 
 export const meta = IntegrationConnectionSchema.parse({
@@ -52,6 +57,12 @@ export const twilio = IntegrationConnectionSchema.parse({
   secrets: [{ name: 'auth_token', present: true }], used_by: [], webhooks: [], settings_path: null,
 })
 export const twilioProvider = providers.items[3]!
+
+export const unifonic = IntegrationConnectionSchema.parse({
+  ref: 'connection:4', id: 4, provider: 'unifonic', auth: 'keys', external_id: 'Liwan SMS', label: 'رسائل الفواتير', app_id: null,
+  state: 'connected', status_message: '', last_checked: '2030-01-15T10:30:00Z', token_expires_at: null,
+  secrets: [{ name: 'app_sid', present: true }], used_by: [], webhooks: [], settings_path: null,
+})
 
 export const senders = IntegrationSenderListSchema.parse({
   items: [
@@ -123,3 +134,33 @@ export const calls = IntegrationCallListSchema.parse({
 
 /** The state view the voice test route answers with: the call without the log-only fields. */
 export const callStateOf = (row: (typeof calls)['items'][number]) => IntegrationCallStateViewSchema.parse(Object.fromEntries(Object.keys(IntegrationCallStateViewSchema.shape).map(key => [key, row[key as keyof typeof row]])))
+
+export const secretKey = IntegrationKeySchema.parse({
+  id: 1, company_id: 1, name: 'مزامنة الاشتراكات', kind: 'secret', scopes: ['subscriptions.read', 'subscriptions.usage.write'], bound_record: null, customer_id: null,
+  rate_limit_per_minute: 60, allowed_origins: null, prefix: 'aB3dEf6hIj9k', active: true,
+  created_at: '2030-01-10T09:00:00Z', last_used_at: '2030-01-15T10:00:00Z', rotated_at: null,
+})
+
+export const publishableKey = IntegrationKeySchema.parse({
+  id: 2, company_id: 1, name: 'نموذج موقع الشركة', kind: 'publishable', scopes: ['crm.leads.create'], bound_record: { model: 'crm.lead.intake', id: 4 }, customer_id: null,
+  rate_limit_per_minute: 30, allowed_origins: ['https://www.example.com', 'https://shop.example.com'], prefix: 'Zx8yW7vU6tSr', active: true,
+  created_at: '2030-01-11T09:00:00Z', last_used_at: null, rotated_at: '2030-01-12T09:00:00Z',
+})
+
+export const switchedOffKey = IntegrationKeySchema.parse({ ...secretKey, id: 3, name: 'مفتاح قديم', scopes: ['subscriptions.read'], active: false })
+
+export const keys = IntegrationKeyListSchema.parse({ items: [secretKey, publishableKey, switchedOffKey], total: 3 })
+
+export const keyScopes = IntegrationKeyScopeListSchema.parse({
+  items: [
+    { key: 'crm.leads.create', browser_safe: true, binding_model: 'crm.lead.intake', needs_customer: false },
+    { key: 'helpdesk.tickets.create', browser_safe: false, binding_model: 'helpdesk.intake', needs_customer: true },
+    { key: 'subscriptions.read', browser_safe: false, binding_model: null, needs_customer: false },
+    { key: 'subscriptions.usage.write', browser_safe: false, binding_model: null, needs_customer: false },
+  ],
+  total: 4,
+})
+
+export const keyBindingOptions = IntegrationKeyBindingOptionListSchema.parse({ items: [{ id: 4, name: 'نموذج الموقع الرئيسي' }, { id: 5, name: 'نموذج صفحة الهبوط' }], total: 2 })
+
+export const KEY_VALUE = `liwan_sk_${'AbCdEfGh'.repeat(5)}iJk`

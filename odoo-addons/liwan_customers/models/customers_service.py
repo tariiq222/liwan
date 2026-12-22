@@ -2,12 +2,14 @@
 from markupsafe import Markup
 
 from odoo import api, models
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import email_normalize
 
 from .access_service import CUSTOMERS_READ
 from .customers_settings import PROPERTIES_FIELD
 from .res_partner import PARTY_CREATE_MARKER, PARTY_MARKER
+from odoo.addons.base.models.res_partner import ADDRESS_FIELDS
+from odoo.addons.liwan_api.serializers.image import parse_image
 from odoo.addons.liwan_api.serializers.properties import parse_values, read_items
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
@@ -20,8 +22,29 @@ NAME_MAX = 200
 EMAIL_MAX = 254
 # The identity values a caller gives for a new or an edited customer.
 IDENTITY_KEYS = frozenset({'name', 'phone', 'email', 'is_company', 'parent_id'})
-# What a caller may give a customer: the identity and the values of the tenant's customer fields, as ``{key: value}``.
-CUSTOMER_KEYS = IDENTITY_KEYS | {'properties'}
+# The texts of a commercial party's documents: ``{wire key: (res.partner field, max length)}``.
+DOCUMENT_TEXTS = {
+    'external_ref': ('ref', 64),
+    'legal_name': ('liwan_legal_name', 256),
+    'tax_number': ('vat', 32),
+    'commercial_registration': ('company_registry', 32),
+}
+LOGO_FIELD = 'logo'
+# The commercial numbers of a company that this API holds. Of ``res.partner._commercial_fields()`` only these are data of a
+# party here; the others (industry, the company-dependent properties) are not, so a move leaves them alone. The address is
+# stock's own ``ADDRESS_FIELDS`` and not ``_address_fields()``, which an installed localisation widens (l10n_sa_edi adds its
+# building and plot numbers) beyond the columns this API holds and the write marker covers.
+HELD_COMMERCIAL_FIELDS = frozenset({'vat', 'company_registry'})
+ADDRESS_KEY = 'address'
+# The texts of an address, each the res.partner field of the same name, and its country.
+ADDRESS_TEXTS = ('street', 'street2', 'city', 'zip')
+ADDRESS_TEXT_MAX = 128
+ADDRESS_COUNTRY = 'country_id'
+# The keys only a commercial party (no parent) carries, in the order a refusal names the first one given.
+DOCUMENT_KEYS = (*DOCUMENT_TEXTS, ADDRESS_KEY, LOGO_FIELD)
+# What a caller may give a customer: the identity, its documents and the values of the tenant's customer fields, as
+# ``{key: value}``.
+CUSTOMER_KEYS = IDENTITY_KEYS | {'properties'} | set(DOCUMENT_KEYS)
 ORDER = 'name, id'
 # Adoption moves a legacy phone that does not validate into the partner's internal note, where staff still read it.
 LEGACY_PHONE_NOTE = Markup('<p>Legacy phone, not a valid number: %s</p>')
@@ -31,6 +54,16 @@ def _refuse_invalid(field, message):
     """422 ``invalid`` on ``field``."""
     code = 'invalid'
     raise LiwanAccessRule(code, message, field=field, status=422)
+
+
+def _document_text(value, field, limit):
+    """``value`` trimmed, False when null or empty; 422 ``invalid`` on ``field`` when it is no text of at most
+    ``limit`` characters."""
+    if value is None:
+        return False
+    if not isinstance(value, str) or len(value.strip()) > limit or '\x00' in value:
+        _refuse_invalid(field, f'{field} must be text of at most {limit} characters, or null')
+    return value.strip() or False
 
 
 def _refuse_phone():
@@ -359,7 +392,128 @@ class LiwanCustomersService(models.AbstractModel):
             vals['parent_id'] = False if parent_id is None else self._liwan_parent(parent_id, company, customer).id
         if 'properties' in values:
             vals[PROPERTIES_FIELD] = self._liwan_property_values(values['properties'], customer)
+        vals.update(self._liwan_document_values(values, company, customer))
+        if customer and vals.get('parent_id'):
+            if not customer.parent_id:
+                self._liwan_check_becomes_contact(customer, vals)
+            elif vals['parent_id'] != customer.parent_id.id:
+                # The copies of the old company would otherwise be pushed up onto the new parent by stock.
+                vals.update(dict.fromkeys(self._liwan_synced_copy_fields(customer), False))
         return vals
+
+    @api.model
+    def _liwan_document_values(self, values, company, customer=None):
+        """The ``res.partner`` values of the documents in ``values``: reference, legal name, tax and registration
+        numbers, address and logo. Only a commercial party (no parent, after this write) carries them: a party that
+        already has a parent and keeps one refuses every document key, null included (clearing an address key on a contact
+        would reach the parent's through stock); a party given its first parent in this write may only clear them. A reference
+        another party of ``company`` (or a shared one) carries is refused before anything is written; the model's own
+        check covers the parties the caller cannot see."""
+        given = [key for key in DOCUMENT_KEYS if key in values]
+        if not given:
+            return {}
+        vals = {
+            field: _document_text(values[key], key, limit)
+            for key, (field, limit) in DOCUMENT_TEXTS.items() if key in values
+        }
+        address = self._liwan_address_values(values[ADDRESS_KEY]) if ADDRESS_KEY in values else {}
+        vals.update(address)
+        if LOGO_FIELD in values:
+            vals['image_1920'] = parse_image(values[LOGO_FIELD], LOGO_FIELD)
+        parent_id = values.get('parent_id', customer.parent_id.id if customer else None)
+        if parent_id:
+            if customer and not customer.parent_id:
+                # Becoming a contact: it may only clear them, every value given is empty.
+                refused = [
+                    key for key in given
+                    if (any(address.values()) if key == ADDRESS_KEY else vals['image_1920' if key == LOGO_FIELD else DOCUMENT_TEXTS[key][0]])
+                ]
+            else:
+                refused = given
+            if refused:
+                _refuse_invalid(refused[0], f'{refused[0]} belongs to the commercial party, not to a contact')
+        if ADDRESS_KEY in values and customer and customer.state_id and self._liwan_state_is_stale(customer, address):
+            vals['state_id'] = False
+        self.env['res.partner']._liwan_check_party_ref_free(vals.get('ref'), company, customer)
+        if 'vat' in vals or ADDRESS_COUNTRY in vals:
+            self._liwan_check_vat(vals, customer)
+        return vals
+
+    @api.model
+    def _liwan_state_is_stale(self, customer, address):
+        """Whether the ``address`` values given leave the state of ``customer`` without its country: the country changes
+        or the whole address ends up empty."""
+        country = address.get(ADDRESS_COUNTRY, customer.country_id.id)
+        if (country or False) != (customer.country_id.id or False):
+            return True
+        return not any(address.get(key, customer[key]) for key in (*ADDRESS_TEXTS, ADDRESS_COUNTRY))
+
+    @api.model
+    def _liwan_check_vat(self, vals, customer=None):
+        """422 ``invalid`` on ``tax_number`` when the stock check of the party's country (``_run_vat_checks``, which
+        base_vat fills in when installed) refuses the tax number this write leaves. The write runs the same check; it
+        runs here first so the refusal names its field."""
+        partners = self.env['res.partner']
+        if not hasattr(partners, '_run_vat_checks'):
+            return
+        vat = vals.get('vat', customer.vat if customer else False)
+        if ADDRESS_COUNTRY in vals:
+            country = self.env['res.country'].browse(vals[ADDRESS_COUNTRY])
+        else:
+            country = customer.country_id if customer else self.env['res.country']
+        try:
+            partners._run_vat_checks(country, vat)
+        except ValidationError as error:
+            _refuse_invalid('tax_number', str(error))
+
+    @api.model
+    def _liwan_synced_copy_fields(self, customer):
+        """The fields of ``customer`` that stock keeps as copies of its company's: the commercial numbers this API holds
+        and, for a contact only, the address (stock syncs the address of a child of type ``contact`` alone; the address of
+        an adopted delivery or invoice child is its own)."""
+        address = ADDRESS_FIELDS if customer.type == 'contact' else ()
+        commercial = (name for name in self.env['res.partner']._commercial_fields() if name in HELD_COMMERCIAL_FIELDS)
+        return (*address, *commercial)
+
+    @api.model
+    def _liwan_check_becomes_contact(self, customer, vals):
+        """422 ``invalid`` on ``parent_id`` when a commercial party given a parent keeps any of its company identity (the
+        reference, legal name, logo, tax number, registration, address and state) after this write."""
+        identity = ('ref', 'liwan_legal_name', 'image_1920', *ADDRESS_FIELDS, *HELD_COMMERCIAL_FIELDS)
+        stored = customer.with_context(bin_size=True)
+        if any(vals.get(field, stored[field]) for field in identity):
+            _refuse_invalid('parent_id', 'clear the company identity before making this customer a contact')
+
+    @api.model
+    def _liwan_address_values(self, address):
+        """The ``res.partner`` values of the address keys given; the others stay unchanged."""
+        if not isinstance(address, dict):
+            _refuse_invalid(ADDRESS_KEY, 'address must be an object')
+        unknown = sorted(set(address) - {*ADDRESS_TEXTS, ADDRESS_COUNTRY})
+        if unknown:
+            code = 'unknown_field'
+            raise LiwanAccessRule(
+                code, f'{unknown[0]} is not an address field', field=f'{ADDRESS_KEY}.{unknown[0]}', status=422,
+            )
+        vals = {
+            key: _document_text(address[key], f'{ADDRESS_KEY}.{key}', ADDRESS_TEXT_MAX)
+            for key in ADDRESS_TEXTS if key in address
+        }
+        if ADDRESS_COUNTRY in address:
+            vals[ADDRESS_COUNTRY] = self._liwan_country(address[ADDRESS_COUNTRY])
+        return vals
+
+    @api.model
+    def _liwan_country(self, country_id):
+        """The id of an existing country for ``country_id``, False for null; 422 on ``address.country_id`` otherwise."""
+        if country_id is None:
+            return False
+        field = f'{ADDRESS_KEY}.{ADDRESS_COUNTRY}'
+        if isinstance(country_id, bool) or not isinstance(country_id, int) or country_id <= 0:
+            _refuse_invalid(field, 'country_id must be a positive integer or null')
+        if not self.env['res.country'].search_count([('id', '=', country_id)], limit=1):
+            _refuse_invalid(field, 'the country does not exist')
+        return country_id
 
     @api.model
     def _liwan_property_values(self, given, customer=None):

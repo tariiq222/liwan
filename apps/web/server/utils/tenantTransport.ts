@@ -2,6 +2,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { createError, getHeader, type H3Event } from 'h3'
 import { createBodyAdmission, createFairQueue, createResponseAdmission, HEAVY_CREDITS, readBodyBytes, UNSCOPED_TENANT } from './bufferAdmission.mjs'
+import { INTEGRATION_API_NAMESPACE } from './integrationNamespace'
 import { BEARER_KEY, isServiceAuthorizedRequest } from './serviceAuthorization'
 import { tenantUpstreamHeaders } from './tenantRequest'
 import { uiLocaleHeaders } from './uiLocale'
@@ -281,7 +282,7 @@ function operatorUpstream(configuredUpstream: string, path: string): URL {
 /** Legacy dedicated has no binding envelope. Keep its selected headers but use
  * the existing admitted Response reader, size cap and native cancellation.
  */
-export async function legacyTenantResponse(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: Buffer; headers: Record<string, string>; heavy?: HeavyBudget }): Promise<Response> {
+export async function legacyTenantResponse(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: Buffer; headers: Record<string, string>; heavy?: HeavyBudget; integration?: boolean }): Promise<Response> {
   if ((process.env.LIWAN_TENANCY_MODE ?? 'dedicated') !== 'dedicated' || process.env.LIWAN_RELEASE_ROUTES_DIR) throw failure()
   const base = operatorUpstream(configuredUpstream, path)
   if (options.body && Buffer.byteLength(options.body) > MAX_REQUEST) throw payloadTooLarge()
@@ -292,7 +293,8 @@ export async function legacyTenantResponse(event: H3Event, configuredUpstream: s
       const nominated = (value: string | null | undefined) => (value ?? '').toLowerCase().split(',').map(name => name.trim()).filter(Boolean)
       // The browser's own credentials header never reaches Odoo on this path: h3's proxy headers keep it, and the one request
       // allowed to carry a key (the AI usage report) is built by the server and never goes through here.
-      for (const name of ['host', 'content-length', 'authorization', ...hop, ...nominated(getHeader(event, 'connection'))]) headers.delete(name)
+      // An integration-namespace request is the exception: its key travels as the bearer token, so that header stays.
+      for (const name of ['host', 'content-length', ...(carriesIntegrationKey(path, options.integration) ? [] : ['authorization']), ...hop, ...nominated(getHeader(event, 'connection'))]) headers.delete(name)
       const response = await fetch(new URL(path, base), { method: options.method, body: options.body ? new Uint8Array(options.body) : undefined, headers, signal, redirect: 'manual' })
       if (response.status >= 300 && response.status < 400 && response.status !== 304 && !isCallbackRedirect(path, response.status, response.headers.get('location'))) { await response.body?.cancel(); throw failure() }
       const forwarded = new Headers(response.headers)
@@ -306,6 +308,14 @@ export async function legacyTenantResponse(event: H3Event, configuredUpstream: s
   } catch { throw failure() }
 }
 
+/** The only request headers of a client that reach an integration route besides the usual ones: the key, the browser's origin (the
+ * key's allowlist is checked against it) and the language. Everything else a browser declares stays out. */
+const INTEGRATION_CLIENT_HEADERS = ['authorization', 'origin', 'accept-language']
+
+function carriesIntegrationKey(path: string, integration: boolean | undefined): boolean {
+  return integration === true && path.startsWith(INTEGRATION_API_NAMESPACE)
+}
+
 /** Server-only, fixed operator configuration. No request-controlled destination or redirects.
  * Bounded buffering deliberately replaces streaming: max16MiB request/32MiB response,
  * 15s total deadline (the heavy budget's deadline for an allowlisted heavy route). This supports current JSON attachments, not unbounded exports.
@@ -313,8 +323,8 @@ export async function legacyTenantResponse(event: H3Event, configuredUpstream: s
  * once begun (a claimed AI write) and keeps just the deadline and the optional `signal`.
  * `authorization` is the server-held credential of the one request allowed to carry it (the AI usage report): any other
  * method or path is refused outright, so a caller cannot widen where the key goes. A browser's own `Authorization` header
- * is never read here: only this explicit option reaches the upstream. */
-export async function tenantTransport(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: string | Buffer; headers?: Record<string, string>; authorization?: string; signal?: AbortSignal; ignoreClientClose?: boolean; heavy?: HeavyBudget } = {}): Promise<Response> {
+ * is never read here: only this explicit option reaches the upstream, and the `integration` option for the integration namespace. */
+export async function tenantTransport(event: H3Event, configuredUpstream: string, path: string, options: { method?: string; body?: string | Buffer; headers?: Record<string, string>; authorization?: string; signal?: AbortSignal; ignoreClientClose?: boolean; heavy?: HeavyBudget; integration?: boolean } = {}): Promise<Response> {
   const binding = tenantUpstreamHeaders(event)
   if (!binding.host) throw failure()
   if (options.authorization !== undefined && (!isServiceAuthorizedRequest(options.method, path) || !BEARER_KEY.test(options.authorization))) throw failure()
@@ -335,6 +345,18 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
     ...(statesContext ? ['x-liwan-expected-user-id', 'x-liwan-expected-company-id'] : [])]) {
     const value = options.headers?.[name] ?? getHeader(event, name)
     if (value) headers[name] = value
+  }
+  // An integration route carries its key as the bearer token and the browser's origin; the caller also passes `cookie: ''`.
+  if (carriesIntegrationKey(path, options.integration)) {
+    for (const name of INTEGRATION_CLIENT_HEADERS) {
+      const value = getHeader(event, name)
+      if (value) headers[name] = value
+    }
+    // The caller's address is what integrationUpstreamHeaders computed from the edge, never the browser's own X-Forwarded-*.
+    for (const name of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-liwan-client-ip']) {
+      const value = options.headers?.[name]
+      if (value) headers[name] = value
+    }
   }
   // Forward a caller-sanitized user-agent (e.g. from authStep so Odoo's sign-in notice names the browser)
   // on browser requests only, never on service-authorized server calls.
@@ -403,12 +425,13 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
 
 /** `public` is the separate small pool for requests that skip session admission;
  * `booking` isolates the invited requester's booking-link routes from sign-in and MFA;
+ * `integration` isolates the integration-key namespace (machine callers) from public pages and sign-in;
  * `heavy` isolates allowlisted long-running routes from ordinary session traffic;
  * `pdf` is the same for the heavy route an anonymous visitor reaches, so it can never take a staff heavy credit. */
-export type AdmissionScope = 'session' | 'public' | 'booking' | 'heavy' | 'pdf'
+export type AdmissionScope = 'session' | 'public' | 'booking' | 'integration' | 'heavy' | 'pdf'
 
 // Heavy credits are held for the whole heavy run, so a waiter waits as long as that run may take.
-const acquireBody = { session: createBodyAdmission('session'), public: createBodyAdmission('public'), booking: createBodyAdmission('booking'), heavy: createBodyAdmission('heavy', HEAVY_TIMEOUT), pdf: createBodyAdmission('pdf', HEAVY_TIMEOUT) }
+const acquireBody = { session: createBodyAdmission('session'), public: createBodyAdmission('public'), booking: createBodyAdmission('booking'), integration: createBodyAdmission('integration'), heavy: createBodyAdmission('heavy', HEAVY_TIMEOUT), pdf: createBodyAdmission('pdf', HEAVY_TIMEOUT) }
 
 /** Keep memory credit while reading, waiting for upstream admission and forwarding. */
 export async function withTenantBody<T>(event: H3Event, scope: AdmissionScope, run: () => Promise<T>): Promise<T> {
@@ -419,7 +442,7 @@ export async function withTenantBody<T>(event: H3Event, scope: AdmissionScope, r
   } catch (error) { throw createError(error as Error) } finally { releaseBody?.() }
 }
 
-const responseAdmission = { session: createResponseAdmission('session'), public: createResponseAdmission('public'), booking: createResponseAdmission('booking'), heavy: createResponseAdmission('heavy', HEAVY_TIMEOUT), pdf: createResponseAdmission('pdf', HEAVY_TIMEOUT) }
+const responseAdmission = { session: createResponseAdmission('session'), public: createResponseAdmission('public'), booking: createResponseAdmission('booking'), integration: createResponseAdmission('integration'), heavy: createResponseAdmission('heavy', HEAVY_TIMEOUT), pdf: createResponseAdmission('pdf', HEAVY_TIMEOUT) }
 
 /** Own response capacity until native work and the downstream HTTP output settle. */
 export async function withTenantResponse<T>(event: H3Event, scope: AdmissionScope, run: () => Promise<T>): Promise<T> {

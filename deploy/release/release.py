@@ -27,6 +27,9 @@ An environment with both ``LIWAN_RELEASE_REQUIRE_PROOF_URL`` and ``LIWAN_RELEASE
 only with the staging proof that another environment served it (``deploy/release/proof.py``): the proof is fetched before
 the document image is pulled and checked before the run records its first phase, and nothing skips it. An environment
 with ``LIWAN_RELEASE_PROOF_KEY_FILE`` signs the release it serves, at the commit step, into ``LIWAN_RELEASE_PROOF_DIR``.
+A pool on the customer image set (the default) also applies a candidate only with the upstream proof the Liwan host signed
+(``LIWAN_RELEASE_UPSTREAM_PROOF_URL`` and ``LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY``); the Liwan host is the pool on the
+vendor image set (``LIWAN_RELEASE_POOL_IMAGE_SETS``), which waits for nobody and must sign.
 
 The environment name selects the root-only config ``/etc/liwan-release/<name>.env`` (mode 0600). Every phase is written
 to ``run.json`` before it acts, so a killed run resumes from real state: forward up to ``snapshotted``, rollback from
@@ -73,6 +76,7 @@ from deploy.backup.control_drill_report import control_exercise  # noqa: E402
 from deploy.backup.dump import valid_database_oid  # noqa: E402
 from deploy.backup.errors import BackupError, ObjectStorageUnsupportedError  # noqa: E402
 from deploy import s3_client  # noqa: E402
+from deploy.image_pins import VENDOR_SUFFIX  # noqa: E402 - the rule that names a vendor build; the module runs nothing on import
 from deploy.backup.manifest import CONTROL_PLANE_SOURCE, KIND_HOURLY  # noqa: E402
 from deploy.backup.recover import PinnedArtifact, strict_json  # noqa: E402
 from deploy.backup.reports import REPORT_DIR_ENV  # noqa: E402
@@ -152,6 +156,8 @@ UPGRADE_ALL_MODULES = 'base'  # Odoo's own "every installed module" (-u base): s
 # Its run record says so, and its first call ends in the phase where the operator restores the control plane and every tenant.
 REBUILD_MODE = 'rebuild'
 RESTORING_PHASE = 'restoring'
+# The phases ``resume`` checks the image set in: every one before the upgrade (a rebuild's wait is checked by ``rebuild`` itself).
+IMAGE_SET_CHECKED_PHASES = ('verified', 'quiescing', 'captured', 'stopping', 'snapshotted')
 # What the operator's restores leave under ``runs/<commit>/restore/`` of the pool state: one record per tenant named
 # ``<tenantId>.json`` by ``deploy/backup/tenant_restore.py`` and the control plane's own by ``restore_control_plane.py``.
 CONTROL_RESTORE_RECORD = 'control/control-plane-restore.json'
@@ -226,11 +232,29 @@ CONTROL_DB_PORT = ('LIWAN_CONTROL_DB_HOST_PORT', '15432')
 # `highest` (staging) may sign without verifying and says so in the log.
 PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_REQUIRE_PROOF_URL', 'LIWAN_RELEASE_PROOF_PUBLIC_KEY'
 PROOF_KEY_FILE_KEY, PROOF_DIR_KEY = 'LIWAN_RELEASE_PROOF_KEY_FILE', 'LIWAN_RELEASE_PROOF_DIR'
+# The upstream proof: the Liwan host (the pool on the vendor image set) takes every release before any customer pool and signs
+# it like any signing environment; a pool on the customer image set verifies that signature in the same way, and without the
+# pair it is refused rather than released ungated. Both proofs apply when both pairs are configured.
+UPSTREAM_PROOF_URL_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_URL'
+UPSTREAM_PROOF_PUBLIC_KEY_KEY = 'LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY'
 # After a commit the pre-upgrade snapshots stay for this many hours, so a release that proves bad after customers wrote to it can
 # still be undone by `emergency-restore`; 0 drops them at the commit.
 GRACE_HOURS_KEY = 'LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS'
 DEFAULT_GRACE_HOURS = 24
 MAX_GRACE_HOURS = 720  # thirty days
+
+
+@dataclass(frozen=True)
+class ProofGate:
+    """One proof a candidate must carry before the document image is pulled: the config pair that names where it is
+    fetched and who signed it, and the scope its refusal reasons use (``<scope>_proof_missing``, ``<scope>_proof_invalid``)."""
+    scope: str
+    url_key: str
+    public_key_key: str
+
+
+STAGING_GATE = ProofGate(proof.STAGING_SCOPE, PROOF_URL_KEY, PROOF_PUBLIC_KEY_KEY)
+UPSTREAM_GATE = ProofGate('upstream', UPSTREAM_PROOF_URL_KEY, UPSTREAM_PROOF_PUBLIC_KEY_KEY)
 
 
 def runtime_role_failure_output(output: str) -> bool:
@@ -506,44 +530,76 @@ class Releaser:
 
     def candidate_run(self, candidate: dict, served: dict | None) -> dict:
         """The run record of a candidate that passed every check before anything is prepared: fetched, on main, its staging
-        proof verified before the document image is pulled, and the document itself."""
+        and upstream proofs verified before the document image is pulled, and the document itself. The record names the
+        image set the candidate was verified for, and ``prepare`` pulls that set, so a config changed after the checks
+        cannot pull images the checks did not cover."""
         self.source.fetch(candidate['commit'])
         self.source.refuse_older(candidate, served)
         self.source.require_on_main(candidate)
-        fetched = self.fetch_proof(candidate)  # before the document image is pulled
+        image_set = self.plan.image_set(self.pool.id)
+        gates = [(STAGING_GATE, self.proof_config()), (UPSTREAM_GATE, self.upstream_proof_config(image_set))]
+        fetched = [(gate, self.fetch_proof(candidate, gate, pair)) for gate, pair in gates]  # before the document image is pulled
         document = self.source.document(candidate, self.platform.removeprefix('linux/'))
         digest = proof.document_digest(self.source.document_bytes)
-        self.require_proof(candidate, digest, fetched)
-        return {**candidate, 'document': document, 'releaseDocumentDigest': digest, 'previous': served,
-                'previousReleaseEnv': self.current_release_env(), 'startedAt': now()}
+        for gate, raw in fetched:
+            self.require_proof(candidate, digest, gate, raw)
+        return {**candidate, 'document': document, 'releaseDocumentDigest': digest, 'imageSet': image_set,
+                'previous': served, 'previousReleaseEnv': self.current_release_env(), 'startedAt': now()}
 
-    # --- the staging proof ------------------------------------------------------------------------------
+    # --- the proofs ---------------------------------------------------------------------------------------
+    def proof_pair(self, gate: ProofGate) -> tuple[str, str] | None:
+        """The proof URL and pinned public key a gate names, validated, or None when neither key is set."""
+        url, public_key = self.config.get(gate.url_key, ''), self.config.get(gate.public_key_key, '')
+        if not url and not public_key:
+            return None
+        if not url or not public_key:
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{gate.url_key} and {gate.public_key_key} are set together or not at all')
+        parsed = urlsplit(url)
+        if parsed.scheme != 'https' or not parsed.hostname:
+            raise ReleaseError('invalid_config', EXIT_REFUSED, f'{gate.url_key} must be an HTTPS URL')
+        key_file = self.config.get(PROOF_KEY_FILE_KEY, '').strip()
+        if key_file:
+            self.refuse_own_public_key(key_file, public_key, gate)
+        return url, public_key
+
     def proof_config(self) -> tuple[str, str] | None:
-        """The proof URL and pinned public key of an environment that verifies one. An `explicit` environment (the
+        """The staging proof URL and pinned public key of an environment that verifies one. An `explicit` environment (the
         production policy) always verifies: without the pair it would release with the gate silently off, so that is a
         config error refused before the document is pulled. A `highest` one may sign without verifying, and says so."""
-        url, public_key = self.config.get(PROOF_URL_KEY, ''), self.config.get(PROOF_PUBLIC_KEY_KEY, '')
-        policy = self.shared_env().get(TAG_POLICY_KEY)
-        if not url and not public_key:
+        pair = self.proof_pair(STAGING_GATE)
+        if pair is None:
+            policy = self.shared_env().get(TAG_POLICY_KEY)
             if policy == 'explicit':
                 raise ReleaseError('invalid_config', EXIT_REFUSED,
                                    f'set {PROOF_URL_KEY} and {PROOF_PUBLIC_KEY_KEY}: an environment with '
                                    f'{TAG_POLICY_KEY}=explicit releases only with the proof its source served')
             self.log(f'{PROOF_URL_KEY} and {PROOF_PUBLIC_KEY_KEY} are unset: this {TAG_POLICY_KEY}={policy} environment '
                      'releases without requiring a proof from the environment that served the commit')
-            return None
-        if not url or not public_key:
-            raise ReleaseError('invalid_config', EXIT_REFUSED,
-                               f'{PROOF_URL_KEY} and {PROOF_PUBLIC_KEY_KEY} are set together or not at all')
-        parsed = urlsplit(url)
-        if parsed.scheme != 'https' or not parsed.hostname:
-            raise ReleaseError('invalid_config', EXIT_REFUSED, f'{PROOF_URL_KEY} must be an HTTPS URL')
-        key_file = self.config.get(PROOF_KEY_FILE_KEY, '').strip()
-        if key_file:
-            self.refuse_own_public_key(key_file, public_key)
-        return url, public_key
+        return pair
 
-    def refuse_own_public_key(self, key_file: str, public_key: str) -> None:
+    def upstream_proof_config(self, image_set: str) -> tuple[str, str] | None:
+        """The upstream proof pair of a pool that must verify one, or None for the Liwan host. A pool on the customer image set
+        is refused without the pair, so no customer pool takes a commit the Liwan host has not served. The pool on the vendor
+        image set is that host: it never waits for its own proof, and it must be able to sign the release it serves."""
+        pair = self.proof_pair(UPSTREAM_GATE)
+        if image_set == pools.CUSTOMER_SET:
+            if pair is None:
+                raise ReleaseError('upstream_proof_not_configured', EXIT_REFUSED,
+                                   f'set {UPSTREAM_PROOF_URL_KEY} and {UPSTREAM_PROOF_PUBLIC_KEY_KEY}: a pool on the '
+                                   f'{pools.CUSTOMER_SET} image set releases only with the proof the Liwan host signed')
+            return pair
+        if pair is not None:
+            raise ReleaseError('invalid_config', EXIT_REFUSED,
+                               f'{UPSTREAM_PROOF_URL_KEY} and {UPSTREAM_PROOF_PUBLIC_KEY_KEY} are set on a pool of the '
+                               f'{pools.VENDOR_SET} image set: the Liwan host never waits for its own proof')
+        if not self.config.get(PROOF_KEY_FILE_KEY, '').strip() or not self.config.get(PROOF_DIR_KEY, '').strip():
+            raise ReleaseError('liwan_host_not_signing', EXIT_REFUSED,
+                               f'set {PROOF_KEY_FILE_KEY} and {PROOF_DIR_KEY}: a pool on the {pools.VENDOR_SET} image set '
+                               'signs every release for the customer pools')
+        return None
+
+    def refuse_own_public_key(self, key_file: str, public_key: str, gate: ProofGate) -> None:
         """Refuse a pinned key that is this environment's own signing key, whatever encoding either file uses.
 
         The literal same-file pin is caught cheaply first, before any openssl call. Everything else is compared as DER
@@ -582,16 +638,16 @@ class Releaser:
                         same = (cand_stat.st_dev, cand_stat.st_ino) == (own_stat.st_dev, own_stat.st_ino)
                 if not same:
                     if not derived:
-                        own_der = self.own_public_key_der(Path(key_file), Path(work, 'own.der'))
+                        own_der = self.own_public_key_der(Path(key_file), Path(work, 'own.der'), gate)
                         derived = True
                     pinned = proof.public_key_der(candidate, Path(work, 'pinned.der'), run=self.run_command)
                     same = pinned is not None and pinned == own_der
                 if same:
                     raise ReleaseError('invalid_config', EXIT_REFUSED,
-                                       f'{PROOF_PUBLIC_KEY_KEY} ({candidate}) is this environment\'s own signing public '
+                                       f'{gate.public_key_key} ({candidate}) is this environment\'s own signing public '
                                        f'key ({key_file}): pin the source environment\'s key instead')
 
-    def own_public_key_der(self, key_file: Path, out: Path) -> bytes:
+    def own_public_key_der(self, key_file: Path, out: Path, gate: ProofGate) -> bytes:
         """This environment's own public key as DER, derived from the private key it signs with.
 
         A key it cannot read is a refusal, not a skipped check: without the derived key no pinned key can be shown not to
@@ -601,31 +657,39 @@ class Releaser:
         if own_der is None:
             raise ReleaseError('invalid_config', EXIT_REFUSED,
                                f'{PROOF_KEY_FILE_KEY} ({key_file}) cannot be read as a private key: '
-                               f'{PROOF_PUBLIC_KEY_KEY} cannot be checked against it')
+                               f'{gate.public_key_key} cannot be checked against it')
         return own_der
 
-    def fetch_proof(self, candidate: dict) -> tuple[bytes, str] | None:
-        """The proof file of the candidate, or None when this environment verifies none. The detail names the commit,
-        never the URL: a proof that cannot be obtained is ``staging_proof_missing``."""
-        config = self.proof_config()
-        if config is None:
+    def fetch_proof(self, candidate: dict, gate: ProofGate, pair: tuple[str, str] | None) -> tuple[bytes, str] | None:
+        """The proof file of the candidate, or None when the gate has no pair. The detail names the commit, never the URL:
+        a proof that cannot be obtained is ``<scope>_proof_missing``."""
+        if pair is None:
             return None
-        url, public_key = config
+        url, public_key = pair
         try:
             return proof.https_get(f'{url}{candidate["commit"]}.json'), public_key
         except proof.ProofError as error:
-            raise proof.ProofError(error.reason, f'{candidate["commit"]}: {error.detail}') from None
+            raise proof.scoped(proof.ProofError(error.reason, f'{candidate["commit"]}: {error.detail}'), gate.scope) from None
 
-    def require_proof(self, candidate: dict, digest: str, fetched: tuple[bytes, str] | None) -> None:
+    def require_proof(self, candidate: dict, digest: str, gate: ProofGate, fetched: tuple[bytes, str] | None) -> None:
         """The fetched proof must sign exactly this tag, commit and document digest: nothing else establishes the candidate."""
         if fetched is None:
             return
         raw, public_key = fetched
-        proof.require(raw, tag=candidate['ref'].removeprefix('refs/tags/'), commit=candidate['commit'], digest=digest,
-                      public_key_files=public_key, run=self.run_command)
+        try:
+            proof.require(raw, tag=candidate['ref'].removeprefix('refs/tags/'), commit=candidate['commit'], digest=digest,
+                          public_key_files=public_key, run=self.run_command)
+        except proof.ProofError as error:
+            raise proof.scoped(error, gate.scope) from None
 
     def resume(self, run: dict) -> int:
         self.log(f'resuming {run["commit"]} at {run["phase"]}')
+        if run['phase'] in IMAGE_SET_CHECKED_PHASES:  # a changed image set ends the run, or rolls it back once the stop began
+            try:
+                self.require_verified_image_set(run)
+            except ReleaseError as error:
+                self.log(error.detail or error.reason)
+                return self.fail(run, run['phase'], error.reason, error.exit_code)
         if run['previous'] is not None and run['phase'] not in (*PRE_SNAPSHOT_PHASES, *POST_OPEN_PHASES):
             self.run_bound(run)  # services may be stopped: a record without the list is refused here, not halfway through a restart or swap
         if run['phase'] in (*ROLLBACK_PHASES, 'rolled_back'):
@@ -721,6 +785,7 @@ class Releaser:
 
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
+        self.require_verified_image_set(run)  # the proofs of the record cover one set; no other set is pulled
         self.snapshot_grace_hours()  # a malformed value is refused here, not at the cleanup after customers wrote
         self.require_secret_ring()  # a ring Odoo refuses would fail every upgrade and every rollback, after the stop
         self.require_proof_target()  # a signing environment publishes at the very last step, after customers write
@@ -744,7 +809,7 @@ class Releaser:
         if run['previous'] is not None:  # before the first image pull and the first size query, both of which assume the admin role
             # The worker still runs: a tenant being provisioned holds CONNECT before the registry binds it, so the binding rule waits for the capture.
             self.assert_runtime_role(self.pool.current.resolve(), self.bound_databases(target), RULES_AT_ANY_TIME)
-        images = self.images(target, run['document'])
+        images = self.images(target, run['document'], run['imageSet'])
         for image in self.external_images(target):  # not recorded below: no old release's prune may remove one
             self.pull(image)
         pulled = []
@@ -755,6 +820,28 @@ class Releaser:
         write_json(self.file(f'releases/{run["commit"]}.json'), {'images': pulled})
         self.drop_grace('the release being prepared replaces it')  # its snapshots would count against the disk check below
         self.check_disk(run, target)
+
+    def require_verified_image_set(self, run: dict) -> None:
+        """A run is verified for the image set its pool had when the candidate was checked. A pool whose config names another
+        set now (a vendor pool turned customer, or the reverse) is refused, so the pull never covers images the proofs of
+        the record did not. What follows depends on the phase: at ``verified`` the run just ends and the next one verifies the
+        candidate for the new set; at the rebuild's wait nothing changes and the call can be repeated; at any later phase the
+        refusal leaves a failed (or, on a first deploy at the stop, a halt) record, so the next run answers ``nothing to do`` until ``rollback`` clears it."""
+        configured = self.plan.image_set(self.pool.id)
+        recorded = run.get('imageSet')  # a record written before the set was recorded names none: verified for no set
+        if recorded != configured:
+            verified_for = f'the {recorded} image set' if recorded else 'no recorded image set'
+            if run['phase'] == 'verified':
+                after = f'the next run verifies the candidate again for the {configured} set'
+            elif run['phase'] == RESTORING_PHASE:
+                back = f'the {recorded} image set' if recorded else 'its recorded image set'
+                after = f'the rebuild keeps waiting: set the pool back to {back} and call "rebuild" again, or run "rollback" to abandon it'
+            else:
+                after = (f'the failed or halt record stays until "rollback" clears it, then the next run verifies the candidate '
+                         f'again for the {configured} set')
+            raise ReleaseError('image_set_changed', EXIT_REFUSED,
+                               f'the run of {run["commit"]} was verified for {verified_for} and this pool now runs the '
+                               f'{configured} one; {after}')
 
     def prepare_rebuild(self, run: dict) -> None:
         """The ordinary prepare, then only what the operator's restores need: the release's env, the shared compose file the
@@ -821,9 +908,13 @@ class Releaser:
             shutil.rmtree(root / 'node_modules', ignore_errors=True)
             raise ReleaseError('worker_dependencies_failed') from None
 
-    def images(self, checkout: Path, document: dict) -> list[tuple[str, str]]:
-        """(local name, registry image@digest of the host's architecture) for every published build; the document must
-        list exactly those."""
+    def images(self, checkout: Path, document: dict, image_set: str) -> list[tuple[str, str]]:
+        """(local name, registry image@digest of the host's architecture) of the image set this pool runs. The document must
+        list exactly every published build, customer and vendor alike. The customer set is the non-vendor builds; the vendor set
+        is the same list with ``liwan-odoo`` and ``liwan-web`` supplied by their vendor builds, still under the customer-facing
+        names the stack runs. A document with no vendor build gives the vendor set the customer images, so the Liwan host can
+        root the proof chain before the first vendor build exists; with any vendor build the set is exactly the two mapped
+        ones, never a partial set. A set never includes an image of the other one."""
         images = document['images']
         _, output = self.run_command(['python3', '-B', str(checkout / 'deploy/image_pins.py'), '--print-builds'])
         published = {}
@@ -833,8 +924,14 @@ class Releaser:
                 published[reference] = registry_image
         if set(published) != set(images) or any(not images[ref].startswith(published[ref] + '@') for ref in published):
             raise ReleaseError('document_images_mismatch', EXIT_REFUSED)
-        return sorted((reference, f'{published[reference]}@{document["platforms"][reference][self.platform]}')
-                      for reference in published)
+        vendor_builds = {reference for reference in published if reference.endswith(VENDOR_SUFFIX)}
+        by_name = {reference: reference for reference in published if reference not in vendor_builds}
+        if image_set == pools.VENDOR_SET and vendor_builds:  # no vendor build at all: the vendor pool runs the customer images
+            if vendor_builds != set(pools.VENDOR_IMAGES):  # a vendor build with no twin to replace, or a twin without its build
+                raise ReleaseError('document_images_mismatch', EXIT_REFUSED)
+            by_name.update({name: vendor for vendor, name in pools.VENDOR_IMAGES.items()})
+        return sorted((name, f'{published[reference]}@{document["platforms"][reference][self.platform]}')
+                      for name, reference in by_name.items())
 
     def check_disk(self, run: dict, checkout: Path) -> None:
         """Refuse before anything stops when the free space cannot hold a snapshot of every database and filestore."""
@@ -2403,6 +2500,7 @@ class Releaser:
         if unfinished['phase'] != RESTORING_PHASE:
             self.open_source(tag, credential)
             return self.resume(unfinished)
+        self.require_verified_image_set(unfinished)  # the proofs cover one set: refuse before any restore or check, nothing changed
         if automatic is not None:
             try:
                 waiting = rebuild_recovery.Recovery(self, unfinished, ROOT).restore(

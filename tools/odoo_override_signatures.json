@@ -487,6 +487,25 @@
     },
     {
       "addon": "liwan_customers",
+      "file": "odoo-addons/liwan_customers/models/res_partner.py",
+      "line": 100,
+      "class": "ResPartner",
+      "model": "res.partner",
+      "method": "_fields_sync",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_partner.py",
+          "line": 770,
+          "class": "ResPartner",
+          "decorators": [],
+          "params": "self, values",
+          "body_sha256": "93897b8c9d83bf8a"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_customers",
       "file": "odoo-addons/liwan_customers/models/res_partner_bank.py",
       "line": 24,
       "class": "ResPartnerBank",
@@ -1491,6 +1510,27 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "a7714af6a113a175"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_integrations_sa",
+      "file": "odoo-addons/liwan_integrations_sa/models/ir_http.py",
+      "line": 122,
+      "class": "LiwanIntegrationsIrHttp",
+      "model": "ir.http",
+      "method": "_authenticate",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/ir_http.py",
+          "line": 271,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls, endpoint",
+          "body_sha256": "1c9b71c9ad316cc8"
         }
       ]
     },

@@ -403,13 +403,13 @@ class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         cls.loss = cls.env['account.account'].with_company(cls.company).create({
             'code': '580900', 'name': 'Loss on asset sale', 'account_type': 'expense_other', 'company_ids': [Command.set(cls.company.ids)],
         })
 
     def asset_body(self, **overrides):
-        return {'profile_id': self.profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01', **overrides}
+        return {'profile_id': self.depreciation_profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01', **overrides}
 
     def asset_count(self):
         return self.env['account.asset'].search_count([('company_id', '=', self.company.id)])
@@ -455,7 +455,7 @@ class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
         asset_account = self.env['account.account'].with_company(branch).create({
             'code': '989901', 'name': 'Branch fixed asset', 'account_type': 'asset_fixed',
         })
-        profile = self.profile.with_company(branch).copy({
+        profile = self.depreciation_profile.with_company(branch).copy({
             'name': 'Branch disposal profile', 'company_id': branch.id, 'journal_id': journal.id, 'account_asset_id': asset_account.id,
         })
         asset = self.env['account.asset'].with_company(branch).create(self.asset_body(profile_id=profile.id, company_id=branch.id))
@@ -561,7 +561,7 @@ class TestFinanceAssetIdempotency(KeyedPost, LiwanFinanceOcaCase):
         asset_account = self.env['account.account'].with_company(branch).create({
             'code': '989911', 'name': 'Branch fixed asset', 'account_type': 'asset_fixed',
         })
-        profile = self.profile.with_company(branch).copy({
+        profile = self.depreciation_profile.with_company(branch).copy({
             'name': 'Branch corr profile', 'company_id': branch.id, 'journal_id': journal.id, 'account_asset_id': asset_account.id,
         })
         asset = self.env['account.asset'].with_company(branch).create(self.asset_body(profile_id=profile.id, company_id=branch.id))

@@ -1,6 +1,6 @@
 import { createError, getHeader, getRequestProtocol, type H3Event } from 'h3'
 import { authCookiesAreSecure } from './authCookies'
-import { isPublicApiPath, PROVIDER_HOOK_PATHS } from './publicApi'
+import { isIntegrationApiPath, isPublicApiPath, PROVIDER_HOOK_PATHS } from './publicApi'
 
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS']
 
@@ -44,6 +44,8 @@ function originNamesThisHost(event: H3Event, origin: string, httpsAnywhere: bool
 // The /api/v1 paths a write may reach without being same-origin; nothing else is exempt.
 // - the public namespace: auth='public' routes for anonymous visitors (a payer, a booking guest); Nuxt forwards them
 //   without the browser's cookies and drops any cookie Odoo sets, so there is no session for a forged request to ride.
+// - the integration-key namespace: callers send a bearer key and no cookie (other servers, and browsers on other origins
+//   with a publishable key); Nuxt forwards it without cookies, so there is no session for a forged request to ride.
 // - the inbox provider webhooks: the providers call them from their own servers and sign every POST (HMAC), which
 //   Odoo verifies; they carry no browser fetch metadata and no session.
 // Not exempt on purpose: the server-only paths (404 before this check), the AI service's service-authorized report
@@ -55,7 +57,7 @@ function originNamesThisHost(event: H3Event, origin: string, httpsAnywhere: bool
 // (`none` is a user-typed navigation, never a write); one that does not must send an Origin equal to this origin
 // (scheme and host as the tenant sees them). A write with neither is refused.
 export function assertSameOriginWrite(event: H3Event, apiPath: string, upstreamHeaders: Record<string, string>): void {
-  if (SAFE_METHODS.includes(event.method) || isPublicApiPath(apiPath) || PROVIDER_HOOK_PATHS.has(apiPath)) return
+  if (SAFE_METHODS.includes(event.method) || isPublicApiPath(apiPath) || isIntegrationApiPath(apiPath) || PROVIDER_HOOK_PATHS.has(apiPath)) return
   const site = getHeader(event, 'sec-fetch-site')
   if (site) {
     if (site === 'same-origin') return

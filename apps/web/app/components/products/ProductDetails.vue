@@ -12,6 +12,7 @@ const money = (amount: number) => formatCurrency(amount, props.product.price.cur
 
 <template>
   <SharedPropertiesPanel :title="t('products.record.details')">
+    <SharedPropertyRow :label="t('products.form.code')"><bdi v-if="product.code" dir="ltr" data-testid="product-code-value">{{ product.code }}</bdi></SharedPropertyRow>
     <SharedPropertyRow :label="t('products.columns.type')" :value="t(`products.type.${product.type}`)" />
     <SharedPropertyRow :label="t('products.form.description')" :value="product.description" />
     <SharedPropertyRow :label="t('products.record.image')" :value="t(product.has_image ? 'products.record.hasImage' : 'products.record.noImage')" data-testid="product-has-image" />

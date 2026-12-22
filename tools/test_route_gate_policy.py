@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import api_surface
 import route_gate_policy as policy
 
 FAKE = policy.ADDONS / 'liwan_hr' / 'controllers' / 'sample.py'  # rank 4 application addon
@@ -348,6 +349,43 @@ class NestedPackageTests(unittest.TestCase):
             'liwan_hr/controllers/shifts/deep.py',
             'liwan_hr/models/planning/model.py',
         ])
+
+
+class VendorLayerTests(unittest.TestCase):
+    CENTER = 'liwan_platform_center'
+
+    def center_route(self, routes):
+        return next(r for r in routes if r.addon == self.CENTER)
+
+    def test_the_vendor_route_is_read_with_its_literal_capability_keys(self):
+        route = self.center_route(policy.extract_routes())
+        self.assertEqual((route.rank, route.capability_source, route.capability_match), (7, 'decorator', 'any'))
+        self.assertEqual(len(route.capability_keys), 9)
+        self.assertTrue(all(key.startswith('platform_center.') for key in route.capability_keys))
+        self.assertEqual(route.feature_keys, ['platform_center.enabled'])
+
+    def test_the_customer_documents_leave_the_vendor_route_out(self):
+        self.assertFalse([r for r in policy.extract_routes(include_vendor=False) if r.addon == self.CENTER])
+        self.assertNotIn(self.CENTER, {op['addon'] for op in api_surface.capability_matrix()['operations'].values()})
+
+    def test_a_vendor_controller_is_scanned_and_its_import_resolves_under_the_vendor_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vendor = Path(tmp) / 'vendor' / 'odoo-addons'
+            (vendor / 'liwan_probe' / 'controllers').mkdir(parents=True)
+            (vendor / 'liwan_probe' / 'models').mkdir()
+            (vendor / 'liwan_probe' / 'models' / 'keys.py').write_text("KEYS = ('probe.read', 'probe.write')\n")
+            (vendor / 'liwan_probe' / 'controllers' / 'probe.py').write_text(
+                "from odoo.addons.liwan_probe.models.keys import KEYS\n"
+                "class C:\n"
+                "    @http.route('/api/v1/probe', type='json2', auth='user', methods=['GET'])\n"
+                "    @api_handler\n"
+                "    @requires_capability(*KEYS, match='any')\n"
+                "    def get(self): pass\n")
+            with (mock.patch.object(api_surface, 'REPO', Path(tmp)), mock.patch.object(policy, 'REPO', Path(tmp)),
+                  mock.patch.object(api_surface, 'vendor_addons', return_value=vendor)):
+                routes = policy.extract_routes(api_surface.parse_controllers((vendor,)), policy._service_trees((vendor,)))
+            probe = next(r for r in routes if r.addon == 'liwan_probe')
+        self.assertEqual(probe.capability_keys, ['probe.read', 'probe.write'])
 
 
 class TreeTests(unittest.TestCase):

@@ -1,6 +1,8 @@
 import type { H3Event } from 'h3'
 import { getProxyRequestHeaders } from 'h3'
 import { type HeavyBudget, legacyTenantResponse, MAX_PUBLIC_HOOK_BODY, MAX_PUBLIC_MFA_BODY, tenantTransport } from './tenantTransport'
+import { INTEGRATION_API_NAMESPACE } from './integrationNamespace'
+import { integrationUpstreamHeaders } from './authUpstreamHeaders'
 import { tenantUpstreamHeaders } from './tenantRequest'
 import { withUiLocale } from './uiLocale'
 
@@ -12,6 +14,9 @@ import { withUiLocale } from './uiLocale'
  */
 export const PUBLIC_API_NAMESPACE = '/api/v1/public/'
 export const PUBLIC_API_NAMESPACE_METHODS = ['GET', 'HEAD', 'POST'] as const
+/** The integration-key namespace (owner decision F, 2026-12-21): `auth='integration_key'`, bearer key, no cookie. Browsers on other
+ * origins reach it with a publishable key, so OPTIONS (the CORS preflight) is forwarded to Odoo, which answers it. */
+export const INTEGRATION_API_NAMESPACE_METHODS = ['GET', 'POST', 'PUT', 'OPTIONS'] as const
 /** The invited requester's booking-link routes: the one public surface a visitor can open on a page that retries,
  * so they take their own admission pool instead of the shared public one (sign-in must never queue behind them). */
 export const BOOKING_API_PREFIX = '/api/v1/public/appointments/'
@@ -53,7 +58,12 @@ export function publicBodyLimit(apiPath: string): number | undefined {
   const own = PUBLIC_BODY_LIMITS.get(apiPath)
   if (own !== undefined) return own
   if (apiPath.startsWith(SALES_API_PREFIX)) return MAX_PUBLIC_SALES_BODY
-  return isPublicApiPath(apiPath) ? MAX_PUBLIC_API_BODY : undefined
+  return isPublicApiPath(apiPath) || isIntegrationApiPath(apiPath) ? MAX_PUBLIC_API_BODY : undefined
+}
+
+/** Not `/api/v1/integrations/` (plural): that is the session settings API and keeps its session behaviour. */
+export function isIntegrationApiPath(apiPath: string): boolean {
+  return apiPath.startsWith(INTEGRATION_API_NAMESPACE)
 }
 
 export function isPublicApiPath(apiPath: string): boolean {
@@ -61,9 +71,9 @@ export function isPublicApiPath(apiPath: string): boolean {
 }
 
 /** The paths forwarded with no cookie either way: the public namespace, the provider webhooks (their signature is
- * the credential) and the login-page branding. None of them reads a session, so none may carry or set one. */
+ * the credential) and the login-page branding, and the integration-key namespace (its key is the credential). None of them reads a session, so none may carry or set one. */
 export function isCookielessApiPath(apiPath: string): boolean {
-  return isPublicApiPath(apiPath) || PROVIDER_HOOK_PATHS.has(apiPath) || apiPath === BRANDING_PATH
+  return isPublicApiPath(apiPath) || isIntegrationApiPath(apiPath) || PROVIDER_HOOK_PATHS.has(apiPath) || apiPath === BRANDING_PATH
 }
 
 /** Whether a public path is one of the invited requester's booking-link routes, which draw on the `booking` pool. */
@@ -72,16 +82,27 @@ export function isBookingApiPath(apiPath: string): boolean {
 }
 
 /** Forward one public request to Odoo with no cookie either way. `path` is canonical and may carry a query. */
-export async function forwardPublicApi(event: H3Event, odooUrl: string, path: string, options: { method: string; body?: Buffer; heavy?: HeavyBudget }): Promise<Response> {
+export async function forwardPublicApi(event: H3Event, odooUrl: string, path: string, options: { method: string; body?: Buffer; heavy?: HeavyBudget; clientIpHeader?: string }): Promise<Response> {
+  const isIntegration = isIntegrationApiPath(path.split('?')[0] ?? path)
+  const integration = isIntegration ? { integration: true } : {}
+  // The caller's address (for the key's per-client rate limit) is the edge's overwritten value (`x-liwan-client-ip` on the
+  // bound hop, `x-forwarded-*` on the dedicated one), never a client-supplied one.
+  const identity = isIntegration ? integrationUpstreamHeaders(event, options.clientIpHeader) : {}
   const response = Object.keys(tenantUpstreamHeaders(event)).length
-    ? await tenantTransport(event, odooUrl, path, { method: options.method, body: options.body, headers: { cookie: '' }, heavy: options.heavy })
-    : await legacyTenantResponse(event, odooUrl, path, { method: options.method, body: options.body, headers: withUiLocale(event, withoutCookie(getProxyRequestHeaders(event, { host: false }))), heavy: options.heavy })
+    ? await tenantTransport(event, odooUrl, path, { method: options.method, body: options.body, headers: { cookie: '', ...identity }, heavy: options.heavy, ...integration })
+    : await legacyTenantResponse(event, odooUrl, path, { method: options.method, body: options.body, headers: { ...withUiLocale(event, withoutCookie(getProxyRequestHeaders(event, { host: false }), isIntegration)), ...identity }, heavy: options.heavy, ...integration })
   response.headers.delete('set-cookie')
   return response
 }
 
-function withoutCookie(headers: Record<string, string | undefined>): Record<string, string> {
+/** The headers a client could use to name another address or host; an integration request carries the edge's own instead. */
+const CLIENT_ADDRESS_HEADERS = /^(?:x-forwarded-.+|forwarded|x-real-ip|true-client-ip|cf-connecting-ip|x-liwan-client-.+)$/
+
+function withoutCookie(headers: Record<string, string | undefined>, withoutClientAddress = false): Record<string, string> {
   const kept: Record<string, string> = {}
-  for (const [name, value] of Object.entries(headers)) if (value !== undefined && name.toLowerCase() !== 'cookie') kept[name] = value
+  for (const [name, value] of Object.entries(headers)) {
+    const lower = name.toLowerCase()
+    if (value !== undefined && lower !== 'cookie' && !(withoutClientAddress && CLIENT_ADDRESS_HEADERS.test(lower))) kept[name] = value
+  }
   return kept
 }

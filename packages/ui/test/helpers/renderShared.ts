@@ -73,6 +73,20 @@ export const DEFAULT_STUBS: Record<string, Vue.Component> = {
   NuxtLink: passthrough('a'),
 }
 
+/** Stand-in for SharedPageState matching its loading, error, empty, and default-slot branch order. */
+export const pageStateStub: Vue.Component = Vue.defineComponent({
+  inheritAttrs: false,
+  props: ['loading', 'error', 'empty'],
+  setup(props, { attrs, slots }) {
+    return () => {
+      if (props.loading) return Vue.h('div', { ...attrs, 'data-testid': 'page-state-loading' })
+      if (props.error) return Vue.h('div', { ...attrs, 'data-testid': 'page-state-error', error: props.error })
+      if (props.empty) return Vue.h('div', { ...attrs, 'data-testid': 'page-state-empty' })
+      return Vue.h('div', attrs, slots.default?.())
+    }
+  },
+})
+
 /** Compile output depends only on the file bytes, so one compile per file per process is enough. */
 const compiledByFile = new Map<string, { stamp: string, code: string }>()
 

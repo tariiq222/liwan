@@ -617,3 +617,60 @@ test('dedicated edge refuses a plain request to /websocket that only names the U
   await new Promise(resolve => setTimeout(resolve, 50))
   assert.deepEqual(readdirSync(join(f.root, 'leases', 'tenant_a')).filter(name => name.endsWith('.json')), [])
 })
+
+// The integration namespace on the dedicated edge (as on the shared one, deploy/shared/guard.test.mjs): a well-formed target keeps a bearer
+// key and no cookie, the Odoo hop gets the visitor address, and a lookalike of the prefix is refused before a lease is taken.
+test('the integration namespace keeps a bearer key and no cookie on both hops, and the Odoo hop gets the visitor address', async t => {
+  const f = await fixture(t)
+  const key = 'Bearer lwk_0123456789abcdefABCDEF-._~+/='
+  const edge = { 'x-liwan-client-ip': '198.51.100.9', 'x-liwan-client-host': binding.host, 'x-liwan-client-proto': 'https' }
+  const cookie = '__Host-session_id=existing-raw-cookie; __Host-liwan_device=synthetic-device-token-0123456789'
+  const browser = await call(f.url, '/api/v1/integration/crm/leads?x=%2F', { ...edge, authorization: key, cookie, origin: 'https://site.example' })
+  assert.equal(browser.body, 'web')
+  let seen = f.observed.at(-1)
+  assert.equal(seen.headers.authorization, key); assert.equal(seen.headers.cookie, undefined); assert.equal(seen.headers.origin, 'https://site.example')
+  assert.equal(seen.headers['x-liwan-client-ip'], '198.51.100.9')
+  const odoo = await call(f.url, '/api/v1/integration/crm/leads', { ...internal, ...edge, authorization: key, cookie: 'session_id=stale' })
+  assert.equal(odoo.body, 'odoo')
+  seen = f.observed.at(-1)
+  assert.equal(seen.headers.authorization, key); assert.equal(seen.headers.cookie, undefined)
+  assert.equal(seen.headers['x-liwan-client-ip'], '198.51.100.9')
+  assert.equal(seen.headers['x-liwan-proxy-token'], undefined)
+  // Another API path on the Odoo hop gets no visitor address.
+  await call(f.url, '/api/v1/me', { ...internal, ...edge })
+  assert.equal(f.observed.at(-1).headers['x-liwan-client-ip'], undefined)
+  // A malformed key or a repeated header is dropped, never forwarded.
+  for (const authorization of ['Bearer short', 'Basic lwk_0123456789abcdef', `${key}, ${key}`]) {
+    await call(f.url, '/api/v1/integration/crm/leads', { ...internal, authorization })
+    assert.equal(f.observed.at(-1).headers.authorization, undefined, authorization)
+  }
+  const count = f.observed.length
+  for (const target of ['/api/v1/integration/%2e%2e/x', '/api/v1/integration/x%00', '/api/v1/integration%2Fx', '/api/v1/%69ntegration/x', '/API/V1/INTEGRATION/x', '/api/v1/Integration/x', '/api/v1/integration/', '/api/v1/integration//x', '/api/v1/integration/.']) {
+    assert.equal((await call(f.url, target, { ...internal, authorization: key })).status, 403, target)
+  }
+  assert.equal(f.observed.length, count)
+})
+
+test('a bearer credential is stripped on every dedicated route but the integration namespace and the AI usage report', async t => {
+  const f = await fixture(t)
+  const key = 'Bearer lwk_0123456789abcdefABCDEF-._~+/='
+  const recorder = `Bearer ${'a1'.repeat(20)}`
+  for (const path of ['/api/v1/me', '/api/v1/integrations/x', '/api/v1/integration', '/dashboard', '/web/image/hr.employee/3/avatar_128']) {
+    for (const headers of [{}, internal]) {
+      await call(f.url, path, { ...headers, authorization: key })
+      assert.equal(f.observed.at(-1).headers.authorization, undefined, path)
+    }
+  }
+  // The AI usage report keeps its derived bearer on the trusted hop to Odoo, exactly as on the shared edge, and nowhere else.
+  const json = { 'content-type': 'application/json' }
+  const report = await call(f.url, '/api/v1/ai/usage/service', { ...internal, ...json, authorization: recorder }, '{}')
+  assert.equal(report.body, 'odoo')
+  assert.equal(f.observed.at(-1).headers.authorization, recorder)
+  for (const [headers, path, authorization] of [[{}, '/api/v1/ai/usage/service', recorder], [internal, '/api/v1/ai/usage/service?x=1', recorder], [internal, '/api/v1/ai/usage/service', 'Bearer x'], [internal, '/api/v1/ai/usage/service', key]]) {
+    await call(f.url, path, { ...headers, ...json, authorization }, '{}')
+    assert.equal(f.observed.at(-1).headers.authorization, undefined, `${path} ${authorization}`)
+  }
+  // The namespace keeps its own key (asserted in full by the test above).
+  await call(f.url, '/api/v1/integration/crm/leads', { ...internal, authorization: key })
+  assert.equal(f.observed.at(-1).headers.authorization, key)
+})

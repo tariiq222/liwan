@@ -152,6 +152,14 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(proof.document_digest(b''), hashlib.sha256(b'').hexdigest())
 
 
+    def test_a_refusal_is_renamed_for_another_gate_and_keeps_its_detail(self):
+        for original, scoped in ((proof.PROOF_MISSING, 'upstream_proof_missing'), (proof.PROOF_INVALID, 'upstream_proof_invalid')):
+            with self.subTest(original=original):
+                error = proof.scoped(proof.ProofError(original, 'the detail'), 'upstream')
+                self.assertEqual((error.reason, error.detail, error.exit_code), (scoped, 'the detail', proof.EXIT_REFUSED))
+        self.assertEqual(proof.scoped(proof.ProofError(proof.PROOF_INVALID), 'staging').reason, proof.PROOF_INVALID)
+
+
 class SignTest(ProofCase):
     def test_sign_returns_the_proof_file_and_signs_the_canonical_payload(self):
         runner = FakeOpenSSL()

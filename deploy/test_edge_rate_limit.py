@@ -26,7 +26,7 @@ DOCKERFILE = ROOT / 'deploy' / 'proxy' / 'Dockerfile'
 STACK_COMPOSE = ROOT / 'deploy' / 'stack' / 'compose.yml'
 LOCAL_ENV = ROOT / 'deploy' / 'environments' / 'local.env.example'
 
-ZONES = ('liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image',
+ZONES = ('liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_integration', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image',
          'liwan_odoo', 'liwan_public_site', 'liwan_websocket', 'liwan_web', 'liwan_tiktok')
 SHARED_CADDYFILE = ROOT / 'deploy' / 'stack' / 'Caddyfile'
 RESERVED_PROXY = '192.0.2.1/32'  # TEST-NET-1: the default trusted list trusts no real peer
@@ -56,6 +56,10 @@ SHARED_ZONE_CASES = (
     ('/api/commercial/payment-callback', {'liwan_web'}),
     ('/web/image/res.company/1/logo', {'liwan_odoo_image'}),
     ('/api/v1/me', {'liwan_api'}),
+    ('/api/v1/integration/crm/leads', {'liwan_integration'}),
+    ('/api/v1/integration/crm/leads?x=1', {'liwan_integration'}),
+    ('/api/v1/integrations/x', {'liwan_api'}),
+    ('/api/v1/integration', {'liwan_api'}),
     ('/api/v1/inbox/hooks/whatsapp', {'liwan_provider_hook'}),
     ('/api/v1/inbox/hooks/tiktok', {'liwan_provider_hook'}),
     ('/api/v1/public/account/password/forgot', {'liwan_account'}),
@@ -561,7 +565,14 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         self.assertEqual(zones['liwan_api']['max_events'], 300)
         self.assertEqual(zones['liwan_api']['match'][0]['path'], ['/api/v1/*'])
         self.assertEqual(zones['liwan_api']['match'][0]['not'][0]['path'], ['/api/v1/auth/*', '/api/v1/public/account/*',
-                                                                          '/api/v1/public/appointments/*', '/api/v1/inbox/hooks/*'])
+                                                                          '/api/v1/public/appointments/*', '/api/v1/inbox/hooks/*',
+                                                                          '/api/v1/integration/*'])
+
+        # The integration API has its own coarse budget above the largest per-key limit (600 a minute), kept out of the staff's 300.
+        integration = zones['liwan_integration']
+        self.assertEqual(integration['max_events'], 600)
+        self.assertEqual(integration['window'], 60000000000)
+        self.assertEqual(integration['match'], [{'path': ['/api/v1/integration/*']}])
 
         # A9-F12: a provider webhook has its own budget, kept out of the UI's 300 a minute.
         hook = zones['liwan_provider_hook']
@@ -876,6 +887,9 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         hook = text.split('zone liwan_provider_hook {', 1)[1].split('zone liwan_api {', 1)[0]
         self.assertIn('events 20', auth)
         self.assertIn('events 300', api)
+        integration = text.split('zone liwan_integration {', 1)[1].split('zone liwan_api {', 1)[0]
+        self.assertIn('events 600', integration)
+        self.assertIn('path /api/v1/integration/*', integration)
         self.assertIn('not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/inbox/hooks/*', api)
         # The provider webhook budget is the larger one and holds the hook paths alone.
         self.assertIn('events 1200', hook)
@@ -899,7 +913,8 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
     ADDRESSED = ('/api/invitations/check', '/api/invitations/accept', '/api/invitations/find-workspace',
                  '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x',
                  '/api/commercial/v1/deletion/request',
-                 '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw')
+                 '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw',
+                 '/api/v1/integration/crm/leads', '/api/v1/integration/crm/leads?x=1')
 
     def _probe(self, cases: list[tuple[dict[str, str], str]], *, host: str = HOST,
                env: dict[str, str] | None = None) -> list[tuple[int, dict[str, str]]]:
@@ -913,6 +928,15 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
         cases = [(headers, path) for headers in self.FORGED for path in paths]
         self.assertEqual([status for status, _ in self._probe(cases)], [403] * len(cases))
         self.assertEqual([status for status, _ in self._probe([({}, path) for path in paths])], [200] * len(paths))
+
+    def test_a_connection_header_nominating_a_routing_header_is_answered_403(self) -> None:
+        """Behavioral: `Connection: X-Liwan-*` would make the proxy drop the address the edge sets, so it is refused; ordinary values are served."""
+        paths = ('/', '/api/v1/integration/crm/leads', '/api/invitations/check')
+        nominated = ('keep-alive, X-Liwan-Client-Ip', 'x-liwan-client-ip', 'close,  X-LIWAN-Proxy-Token')
+        ordinary = ('keep-alive', 'close', 'keep-alive, TE')
+        cases = [({'Connection': value}, path) for value in (*nominated, *ordinary) for path in paths]
+        statuses = [status for status, _ in self._probe(cases)]
+        self.assertEqual(statuses, [403 if value in nominated else 200 for value in (*nominated, *ordinary) for _ in paths])
 
     def test_a_client_forwarding_header_is_served_and_never_reaches_the_hop(self) -> None:
         """Behavioral (owner decision 2026-12-08): X-Forwarded-* and Forwarded from an untrusted peer are removed, not refused."""
@@ -961,7 +985,7 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
     def test_the_client_address_reaches_the_invitation_check_and_the_payment_return(self) -> None:
         """Behavioral: the edge writes the socket peer on the addressed routes and on no other."""
         # The probes are GETs: the contact form's address belongs to its POST alone (asserted below).
-        others = ('/', '/api/v1/me', '/api/invitations/checks', '/api/commercial/payment-callbacks', '/api/commercial/v1/subscription',
+        others = ('/', '/api/v1/me', '/api/v1/integrations/x', '/api/v1/integration', '/api/invitations/checks', '/api/commercial/payment-callbacks', '/api/commercial/v1/subscription',
                   '/api/commercial/public/contact')
         results = self._probe([({}, path) for path in (*self.ADDRESSED, *others)])
         self.assertEqual([status for status, _ in results], [200] * len(results))

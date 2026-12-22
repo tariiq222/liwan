@@ -11,6 +11,7 @@ permission.
 ``staging_proof_missing`` means no proof could be obtained (unreachable, 404, redirect, TLS, timeout).
 ``staging_proof_invalid`` means a proof arrived but does not establish the candidate (contract, keys, signature,
 tag, commit, digest). A verifier that cannot run is ``staging_proof_invalid`` with the reason in the detail.
+A second gate (the upstream proof of the Liwan host) runs the same code under its own reason names (``scoped``).
 """
 from __future__ import annotations
 
@@ -33,7 +34,8 @@ from urllib.parse import urlsplit
 from deploy.release.common import EXIT_REFUSED, CommandFailed, ReleaseError
 
 CONTRACT = 1
-PROOF_MISSING, PROOF_INVALID = 'staging_proof_missing', 'staging_proof_invalid'
+STAGING_SCOPE = 'staging'
+PROOF_MISSING, PROOF_INVALID = f'{STAGING_SCOPE}_proof_missing', f'{STAGING_SCOPE}_proof_invalid'
 PAYLOAD_FIELDS = ('tag', 'commit', 'releaseDocumentDigest', 'environment', 'at')
 PROOF_PATH = re.compile(r'/_liwan/release-proof/([0-9a-f]{40})\.json')
 DEFAULT_TIMEOUT_SECONDS, MAX_PROOF_BYTES = 10, 8192
@@ -45,6 +47,11 @@ class ProofError(ReleaseError):
 
     def __init__(self, reason: str, detail: str = ''):
         super().__init__(reason, EXIT_REFUSED, detail)
+
+
+def scoped(error: ProofError, scope: str) -> ProofError:
+    """The same refusal under another gate's name: the upstream gate reports ``upstream_proof_missing``, not ``staging_proof_missing``."""
+    return ProofError(f'{scope}{error.reason.removeprefix(STAGING_SCOPE)}', error.detail)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

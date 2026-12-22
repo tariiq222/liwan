@@ -12,7 +12,7 @@ class TestFinanceInvoiceAssets(LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         cls.other_profile = cls.asset_profile(cls.other_company)
         cls.asset_account = cls.account('106002')
         cls.no_assets = cls.user_with('bill_no_assets', ['finance.invoices.read', 'finance.invoices.manage', 'finance.invoices.post'])
@@ -21,22 +21,22 @@ class TestFinanceInvoiceAssets(LiwanFinanceOcaCase):
     def capital_bill(self, **line):
         return self.bill_body(lines=[{
             'name': 'Meeting table', 'quantity': 1, 'price_unit': 12000, 'account_id': self.asset_account.id,
-            'asset_profile_id': self.profile.id, **line,
+            'asset_profile_id': self.depreciation_profile.id, **line,
         }])
 
     def test_posting_the_bill_creates_the_asset_and_the_line_shows_it(self):
         draft = self.create_invoice(self.capital_bill())
-        self.assertEqual(draft['lines'][0]['asset_profile'], {'id': self.profile.id, 'name': self.profile.name})
+        self.assertEqual(draft['lines'][0]['asset_profile'], {'id': self.depreciation_profile.id, 'name': self.depreciation_profile.name})
         self.assertIsNone(draft['lines'][0]['asset'])
         posted = self.post_invoice(draft['id'])
         asset_ref = posted['lines'][0]['asset']
         self.assertIsNotNone(asset_ref)
         asset = self.api('GET', f'{ASSETS}/{asset_ref["id"]}').json()
-        self.assertEqual((asset['profile']['id'], asset['purchase_value'], asset['state']), (self.profile.id, 12000, 'draft'))
+        self.assertEqual((asset['profile']['id'], asset['purchase_value'], asset['state']), (self.depreciation_profile.id, 12000, 'draft'))
 
     def test_a_sale_invoice_line_cannot_carry_a_profile(self):
         result = self.api('POST', INVOICES, json=self.invoice_body(lines=[{
-            'name': 'x', 'price_unit': 10, 'asset_profile_id': self.profile.id,
+            'name': 'x', 'price_unit': 10, 'asset_profile_id': self.depreciation_profile.id,
         }]))
         self.assertRefused(result, 422, 'invalid')
         self.assertEqual(result.json()['field'], 'lines[0].asset_profile_id')

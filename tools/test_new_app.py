@@ -57,7 +57,7 @@ def seed(root):
         if source.is_file():
             (root / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(source, root / relative)
-    for relative in ('deploy/catalog', 'odoo-addons', 'apps/web/app/pages', 'apps/web/app/components', 'apps/web/app/modules', 'apps/web/app/composables', 'apps/web/app/utils'):
+    for relative in ('deploy/catalog', 'odoo-addons', 'vendor/odoo-addons', 'apps/web/app/pages', 'apps/web/app/components', 'apps/web/app/modules', 'apps/web/app/composables', 'apps/web/app/utils'):
         shutil.copytree(REPO / relative, root / relative, ignore=skip, dirs_exist_ok=True)
 
 
