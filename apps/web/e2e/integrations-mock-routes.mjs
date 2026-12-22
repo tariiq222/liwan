@@ -65,7 +65,7 @@ const notFound = () => refusal(404, 'not_found', 'not found')
 const findConnection = id => state.connections.find(connection => connection.id === id)
 
 function dumpProvider(provider) {
-  return { code: provider.code, auth: provider.auth, secrets: provider.secrets, generated_secrets: provider.generated_secrets, attributes: provider.attributes, uses: provider.uses, settings_path: provider.settings_path, oauth_ready: provider.auth === 'oauth' ? provider.oauth_ready : null }
+  return { code: provider.code, auth: provider.auth, secrets: provider.secrets, generated_secrets: provider.generated_secrets, attributes: provider.attributes, uses: provider.uses, settings_path: provider.settings_path, oauth_ready: provider.auth === 'oauth' ? provider.oauth_ready : null, capabilities: [], sender_kinds: {} }
 }
 
 function dumpConnection(connection, origin) {

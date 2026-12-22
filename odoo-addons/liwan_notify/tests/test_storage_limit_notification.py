@@ -19,9 +19,9 @@ class TestStorageLimitNotification(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
-        cls.profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
-        cls.company = cls.profile.root_company_id
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
+        cls.company = cls.tenant_profile.root_company_id
         cls.access = cls.env['liwan.access.service']
         cls.admin = new_test_user(
             cls.env, login='storage_admin@example.com', name='Storage admin', groups='liwan_core.group_employee',
@@ -53,13 +53,13 @@ class TestStorageLimitNotification(TransactionCase):
         self.service._liwan_profile()._liwan_set_storage_used(value)
 
     def _set_limit(self, limit_mb):
-        self.profile.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**self.profile.features, 'storage.limit_mb': limit_mb},
+        self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**self.tenant_profile.features, 'storage.limit_mb': limit_mb},
         })
 
     def _claim(self, percent, from_percent=None, user=None):
         """Claim so that usage goes from ``from_percent`` (one byte short of ``percent`` by default) to ``percent``."""
-        limit_bytes = self.profile.features['storage.limit_mb'] * 1048576
+        limit_bytes = self.tenant_profile.features['storage.limit_mb'] * 1048576
         target = limit_bytes * percent // 100
         self.used = limit_bytes * from_percent // 100 if from_percent is not None else target - 1
         return self.service.with_user(user or self.employee)._liwan_claim_storage(target - self.used)
@@ -69,9 +69,9 @@ class TestStorageLimitNotification(TransactionCase):
         source = 'control_plane' if mode == 'saas' else 'local_policy'
         self.env.cr.execute(
             'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, valid_until=NULL WHERE id=%s',
-            [mode, source, self.profile.id],
+            [mode, source, self.tenant_profile.id],
         )
-        self.profile.invalidate_recordset()
+        self.tenant_profile.invalidate_recordset()
 
     def _bell(self, user):
         items = self.env['liwan.notify.service'].with_user(user)._liwan_list(50)['items']
@@ -287,7 +287,7 @@ class TestStorageLimitNotification(TransactionCase):
         self.assertNotIn(self.employee, self.env['liwan.notify.storage.limit']._liwan_administrators())
 
     def test_a_row_sent_to_a_non_administrator_is_not_visible(self):
-        profile = self.profile
+        profile = self.tenant_profile
         self.env['liwan.notify.service']._liwan_deliver(
             'liwan.tenant.profile', profile.id, KIND, self.employee.partner_id, 'forged', key=f'{KIND}:forged',
         )

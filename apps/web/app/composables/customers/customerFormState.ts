@@ -1,6 +1,6 @@
 import { ref, shallowRef, watch } from 'vue'
 import type { Customer, CustomFieldValues, CustomFieldWithValue } from '@liwan/contracts'
-import { customerFormField } from './customerErrors'
+import { customerFormField, CUSTOMER_IDENTITY_FIELDS } from './customerErrors'
 
 /**
  * Whether a new `customer` prop replaces what the user typed. A refetch (window focus) hands the form a new object for
@@ -15,12 +15,13 @@ export function shouldResetCustomerDraft(previous: Customer | null | undefined, 
  * Whether the form's top alert shows a refusal. A refusal that belongs to a field is shown at that field, but only
  * when that field is on the form; otherwise the top alert shows it, so the user always sees it.
  */
-export function topAlertVisible(error: unknown, rendered: { kind: boolean; parent: boolean }, hasPropertyError: boolean): boolean {
+export function topAlertVisible(error: unknown, rendered: { kind: boolean; parent: boolean; identity: boolean }, hasPropertyError: boolean): boolean {
   if (!error || hasPropertyError) return false
   const field = customerFormField(error)
   if (field === 'phone') return false
   if (field === 'is_company') return !rendered.kind
   if (field === 'parent_id') return !rendered.parent
+  if (field && CUSTOMER_IDENTITY_FIELDS.some(known => known === field)) return !rendered.identity
   return true
 }
 

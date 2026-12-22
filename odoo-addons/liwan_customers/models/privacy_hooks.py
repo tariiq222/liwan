@@ -2,7 +2,7 @@
 from odoo import api, models
 
 from .customers_settings import PROPERTIES_FIELD
-from .res_partner import PRIVACY_MARKER, PRIVACY_WRITE_FIELDS
+from .res_partner import PRIVACY_MARKER, PRIVACY_WRITE_FIELDS, SKIP_UPSTREAM_SYNC
 from odoo.addons.liwan_api.serializers.csv_export import (
     property_cells,
     property_headers,
@@ -137,7 +137,7 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
         customers = [
             [
                 party.id, party.name, party.phone or None, party.email or None, party.is_company,
-                party.parent_id.id or None, party.active, party.street, party.street2, party.city, party.zip,
+                party.parent_id.id or None, party.active, party.ref or None, party.liwan_legal_name or None, party.street, party.street2, party.city, party.zip,
                 party.state_id.name, party.country_id.name, party.vat, party.company_registry, party.website,
                 party.function, (party.comment and party.comment.striptags()) or None, party.create_date,
                 party.liwan_non_resident,
@@ -155,7 +155,8 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
             {
                 'key': 'customer', 'title': 'Customer',
                 'header': [
-                    'id', 'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'street', 'street2', 'city',
+                    'id', 'name', 'phone', 'email', 'is_company', 'parent_id', 'active', 'ref', 'legal_name', 'street',
+                    'street2', 'city',
                     'zip', 'state', 'country', 'vat', 'company_registry', 'website', 'function', 'notes', 'created',
                     'non_resident',
                     *property_headers(definition),
@@ -211,5 +212,5 @@ class LiwanCustomersPrivacyHooks(models.AbstractModel):
                 PROPERTIES_FIELD: False, **residence,
             })
             with marked(self.env, {PRIVACY_MARKER: party.ids}):
-                party.with_context(tracking_disable=True).write({name: False for name in sorted(PRIVACY_WRITE_FIELDS) if name in party._fields})
+                party.with_context(tracking_disable=True, **{SKIP_UPSTREAM_SYNC: True}).write({name: False for name in sorted(PRIVACY_WRITE_FIELDS) if name in party._fields})
         return {'customer': len(partners), 'bank_accounts': len(banks), 'attachments': attachment_count, 'tags': tag_count}

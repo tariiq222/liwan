@@ -163,21 +163,15 @@ class TestDemoSeedDataQuality(unittest.TestCase):
 
 
 class TestDemoSeedHelpers(unittest.TestCase):
-    def test_build_profile_policy_vals_phase1_and_phase2_compatibility(self):
-        base_fields = {'status', 'features', 'policy_revision', 'commercial_mode', 'entitlement_source'}
-        phase1 = seed_demo.build_profile_policy_vals(base_fields, {'ai.enabled': True})
-        self.assertNotIn('is_demo', phase1)
-        self.assertNotIn('demo_expires_at', phase1)
-        self.assertNotIn('commercial_mode', phase1)
-        self.assertNotIn('entitlement_source', phase1)
-        self.assertEqual(phase1['policy_revision'], 1)
-        self.assertEqual(phase1['retained_read_features'], ['ai.enabled'])
-
-        phase2_fields = base_fields | {'is_demo', 'demo_expires_at'}
-        phase2 = seed_demo.build_profile_policy_vals(phase2_fields, {'ai.enabled': True}, current_revision=3)
-        self.assertIs(phase2['is_demo'], True)
-        self.assertIs(phase2['demo_expires_at'], False)
-        self.assertEqual(phase2['policy_revision'], 3)
+    def test_build_profile_policy_vals_marks_the_workspace_a_demo_without_expiry(self):
+        vals = seed_demo.build_profile_policy_vals({'ai.enabled': True}, current_revision=3)
+        self.assertIs(vals['is_demo'], True)
+        self.assertIs(vals['demo_expires_at'], False)
+        self.assertNotIn('commercial_mode', vals)
+        self.assertNotIn('entitlement_source', vals)
+        self.assertEqual(vals['policy_revision'], 3)
+        self.assertEqual(vals['retained_read_features'], ['ai.enabled'])
+        self.assertEqual(seed_demo.build_profile_policy_vals({}, current_revision=0)['policy_revision'], 1)
 
     def test_validate_target_database_accepts_only_the_demo_template_build(self):
         build = 'liwan_demo_template_abcdef0123456789_0123456789abcdef_build'

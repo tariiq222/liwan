@@ -18,7 +18,30 @@ const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
 // workspace-deletion steps (the web server signs the address for the control plane), and the payment return (the web server keys its own budget on it).
 const paymentCallbackApi = '/api/commercial/payment-callback'
 const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
-const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0])
+// The integration namespace (singular; `/api/v1/integrations/` is the session settings API). Its callers are servers and browsers on
+// other origins holding a publishable key: they send `Authorization: Bearer <key>` and no cookie, and the edge sets the visitor address.
+const INTEGRATION_PREFIX = '/api/v1/integration/'
+const integrationBearer = /^Bearer [A-Za-z0-9._~+/=-]{16,512}$/
+/** Whether the RAW request target (never a normalised one) is a well-formed integration API route: the exact, case-sensitive prefix
+ * and at least one more character, no `%`, `//` or `.`/`..` segment in the path, and no backslash, `#`, control or non-ASCII
+ * character anywhere. Only such a request keeps its bearer key; the query string may carry `%`. */
+export function isIntegrationApiRequest(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith(INTEGRATION_PREFIX) || /[\\#]|[^\x21-\x7e]/.test(rawUrl)) return false
+  const path = rawUrl.split('?')[0]
+  return path.length > INTEGRATION_PREFIX.length && !/%|\/\//.test(path) && !path.split('/').some(segment => segment === '.' || segment === '..')
+}
+/** Whether a target names the integration namespace once case, percent-encoding, backslashes, repeated slashes and dot segments are
+ * resolved. Such a target that is not strictly well-formed is refused, never forwarded with a key. */
+export function resemblesIntegrationApi(rawUrl) {
+  let normalised = ''
+  try { normalised = new URL(rawUrl, 'http://boundary.invalid').pathname } catch { /* the raw form is still checked below */ }
+  return [rawUrl.split(/[?#]/)[0], normalised].some(path => path.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\/g, '/').replace(/\/{2,}/g, '/').toLowerCase().startsWith(INTEGRATION_PREFIX))
+}
+/** One `Authorization` header (a repeated one is dropped, as its joined value never matches) of the bearer shape an integration key has. */
+export const isIntegrationBearer = req => typeof req.headers.authorization === 'string' && integrationBearer.test(req.headers.authorization) &&
+  (req.rawHeaders ?? []).filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === 'authorization').length <= 1
+const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0]) || isIntegrationApiRequest(url)
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
 /** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
 export const ODOO_SESSION_ROUTES = ['/web/session/authenticate', '/web/session/destroy']
@@ -228,6 +251,10 @@ export function requestPlan(req, registry, token, codec) {
   }
   if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
   if (!req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n]/.test(req.url)) throw Error('invalid_path')
+  const integration = isIntegrationApiRequest(req.url)
+  if (!integration && resemblesIntegrationApi(req.url)) throw Error('invalid_path')
+  // The edge always sets the visitor address on this namespace; a request without one lost it to a Connection-header nomination, so it is refused. The trusted hop's is optional.
+  if (integration && !internal && !isIP(req.headers[CLIENT_ADDRESS_HEADER])) throw Error('forbidden_header')
   const url = new URL(req.url, 'http://boundary.invalid')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
   if (url.pathname === '/websocket') {
@@ -243,10 +270,13 @@ export function requestPlan(req, registry, token, codec) {
   // Only the trusted hop (the proxy token) on the exact target can pass it; a browser's header on any path was removed above.
   const serviceBearer = req.headers.authorization
   if (internal && odoo && isServiceAuthorizedRequest(req.method, req.url) && typeof serviceBearer === 'string' && BEARER_KEY.test(serviceBearer)) headers.authorization = serviceBearer
+  // An integration key is the one credential a browser's request may carry through both hops: one single-valued header of a plain bearer shape.
+  if (integration && isIntegrationBearer(req)) headers.authorization = req.headers.authorization
   if (internal && uiLocale(req.headers[UI_LOCALE_HEADER])) headers[UI_LOCALE_HEADER] = req.headers[UI_LOCALE_HEADER]
   // Validated above; Odoo gets them only on the trusted API hop, the Nuxt hop gets them from the browser.
   if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
-  const cookies = hopCookies(headers.cookie, internal)
+  // The namespace never takes a cookie: a stale session cookie on it neither throws nor reaches a hop.
+  const cookies = integration ? [] : hopCookies(headers.cookie, internal)
   const sessions = cookies.filter(v => v.startsWith(sessionCookieName))
   let rawSid = null
   let clearSession = false
@@ -287,8 +317,9 @@ export function requestPlan(req, registry, token, codec) {
       !(clearSession && value.startsWith(sessionCookieName)) && (device || !value.startsWith(deviceCookieName))).join('; ')
     if (!headers.cookie) delete headers.cookie
   }
+  if (integration) delete headers.cookie
   headers.host = odoo ? tenant.database : host
-  if (!odoo && clientAddressRoute(req.url) && isIP(req.headers[CLIENT_ADDRESS_HEADER])) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
+  if ((!odoo || integration) && clientAddressRoute(req.url) && isIP(req.headers[CLIENT_ADDRESS_HEADER])) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
   if (!odoo) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)

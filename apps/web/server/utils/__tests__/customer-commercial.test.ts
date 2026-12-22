@@ -114,7 +114,7 @@ describe('customer commercial BFF', () => {
     ['POST', 'invoices/inv1/bank-transfer-claim', '{}'],
   ] as const)('forwards %s %s for the manager of a tenant suspended for an unpaid invoice', async (method, rest, body) => {
     const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
-    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, state: 'payment_suspended', valid_until: null, read_only: true, readable_features: [], writable_features: [] } })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: false, demo_expires_at: null, state: 'payment_suspended', valid_until: null, read_only: true, readable_features: [], writable_features: [] } })
     await forwardCustomerRequest({} as never)
     expect(raw).toHaveBeenCalledOnce()
   })

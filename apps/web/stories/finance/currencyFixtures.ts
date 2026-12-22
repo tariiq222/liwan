@@ -25,7 +25,7 @@ export const currencyMe = MeSchema.parse({
   access_policy_version: 1, company: COMPANY, companies: [COMPANY], home_company_id: COMPANY.id, is_root_company: true,
   capabilities: CAPABILITIES, home_capabilities: CAPABILITIES, modules: ['liwan_finance'],
   platform: {
-    schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false,
+    schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false,
     readable_features: ['finance.enabled'], writable_features: ['finance.enabled'],
   },
 })

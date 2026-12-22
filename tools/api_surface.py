@@ -4,7 +4,9 @@
 The route half is extracted statically with the ast module from every controller module
 under an addon's ``controllers`` package — ``odoo-addons/*/controllers/**/*.py``, so a
 nested area package such as ``controllers/shifts/hr_shifts.py`` counts exactly like a flat
-module — no Odoo runtime, always true to the code.
+module — no Odoo runtime, always true to the code. The vendor layer's addons
+(``vendor/odoo-addons``) are read by tools/route_gate_policy.py only: a vendor route is
+never part of the customer API documents.
 The schema half is harvested from ``packages/contracts`` by
 ``tools/contracts_jsonschema.mjs`` (Zod v4 native JSON Schema, via Node).
 
@@ -34,6 +36,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import arch_policy
+
 REPO = Path(__file__).resolve().parent.parent
 ADDONS = REPO / "odoo-addons"
 TOOLS = REPO / "tools"
@@ -62,6 +66,11 @@ NAMESPACE_HINTS = (
     ("/api/v1/branding", "common"),
     ("/api/v1/payments/", "payments"),
 )
+
+
+def vendor_addons() -> Path:
+    """The folder of the vendor layer's addons (the `vendor` block of tools/arch_layers.json)."""
+    return arch_policy.vendor_addons_root(REPO, arch_policy.registered_vendor())
 
 
 def decorator_name(dec: ast.expr) -> str:
@@ -115,7 +124,8 @@ def _imported_module(path: Path, node: ast.ImportFrom) -> Path | None:
     """The file an ``ImportFrom`` names, for the two forms controllers use.
 
     Absolute ``from odoo.addons.<addon>.<...> import NAME`` resolves under
-    ``odoo-addons``; a relative ``from .x import NAME`` resolves beside the module.
+    ``odoo-addons`` or the vendor layer's addons; a relative ``from .x import NAME`` resolves
+    beside the module.
     """
     module = node.module or ''
     if node.level:
@@ -123,13 +133,15 @@ def _imported_module(path: Path, node: ast.ImportFrom) -> Path | None:
         for _ in range(node.level - 1):
             base = base.parent
         candidate = base / module.replace('.', '/') if module else base
+        candidates = [candidate]
     elif module.startswith('odoo.addons.'):
-        candidate = ADDONS / module[len('odoo.addons.'):].replace('.', '/')
+        candidates = [root / module[len('odoo.addons.'):].replace('.', '/') for root in (ADDONS, vendor_addons())]
     else:
         return None
-    for option in (candidate.with_suffix('.py'), candidate / '__init__.py'):
-        if option.is_file():
-            return option
+    for candidate in candidates:
+        for option in (candidate.with_suffix('.py'), candidate / '__init__.py'):
+            if option.is_file():
+                return option
     return None
 
 
@@ -237,19 +249,20 @@ def api_version() -> str:
 
 
 def addon_name(path: Path) -> str:
-    """The addon owning a module: the first path segment under ``odoo-addons``.
+    """The addon owning a module: the first path segment under ``odoo-addons`` or the vendor addons folder.
 
     A controller module lives at any depth below its addon (a nested area package such as
     ``controllers/shifts/``), so the addon is read from the path root, never from the
     module's own parent directories.
     """
-    return path.relative_to(ADDONS).parts[0]
+    root = ADDONS if path.is_relative_to(ADDONS) else vendor_addons()
+    return path.relative_to(root).parts[0]
 
 
-def parse_controllers() -> dict[Path, ast.Module]:
-    """The parsed controller modules of ``odoo-addons/*/controllers`` at any depth, in a
-    stable path order. ``__init__.py`` only imports its package's modules and is skipped."""
-    paths = sorted({py for py in ADDONS.glob("*/controllers/**/*.py") if py.name != "__init__.py"})
+def parse_controllers(roots: tuple[Path, ...] | None = None) -> dict[Path, ast.Module]:
+    """The parsed controller modules of ``<root>/*/controllers`` at any depth (``odoo-addons`` unless ROOTS
+    says otherwise), in a stable path order. ``__init__.py`` only imports its package's modules and is skipped."""
+    paths = sorted({py for root in (roots or (ADDONS,)) for py in root.glob("*/controllers/**/*.py") if py.name != "__init__.py"})
     return {py: ast.parse(py.read_text()) for py in paths}
 
 
@@ -698,7 +711,7 @@ def capability_matrix(routes: list | None = None, allow: dict | None = None) -> 
     """
     import route_gate_policy  # imported here: the policy module imports this one for the extraction
 
-    routes = routes if routes is not None else route_gate_policy.extract_routes()
+    routes = routes if routes is not None else route_gate_policy.extract_routes(include_vendor=False)
     allow = allow if allow is not None else route_gate_policy.load_allowlist()
     operations = {}
     for route in routes:

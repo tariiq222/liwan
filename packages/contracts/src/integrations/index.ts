@@ -10,6 +10,20 @@ export const IntegrationUseSchema = z.object({
   owner: z.string().min(1),
 }).strict()
 
+export const IntegrationSenderChannelSchema = z.enum(['sms', 'whatsapp', 'voice'])
+/** `alphanumeric`: an SMS sender ID of up to 11 characters. `number`: an E.164 number of the account. `service`: a messaging service (`MG` + 32 hex). */
+export const IntegrationSenderKindSchema = z.enum(['alphanumeric', 'number', 'service'])
+/** Provider capabilities declared in the registry (`CAPABILITY_FUNCTIONS` in `models/registry.py`). */
+export const IntegrationProviderCapabilitySchema = z.enum([
+  'messaging.send',
+  'messaging.templates',
+  'messaging.status',
+  'senders.list',
+  'voice.call',
+  'voice.status',
+  'lookup',
+])
+
 /** A provider the company can connect. Codes come from the server registry, so they are not an enum here. */
 export const IntegrationProviderSchema = z.object({
   code: z.string().min(1),
@@ -25,6 +39,10 @@ export const IntegrationProviderSchema = z.object({
   settings_path: z.string().startsWith('/').nullable(),
   /** `oauth` only: whether this system holds the provider's app credentials, so authorizing can start. `null` for other auth types. */
   oauth_ready: z.boolean().nullable(),
+  /** Declared capabilities of the provider, in declaration order. */
+  capabilities: z.array(IntegrationProviderCapabilitySchema),
+  /** Per channel, the kinds of sender an account of this provider sends from. A provider that holds no sender has none. */
+  sender_kinds: z.partialRecord(IntegrationSenderChannelSchema, z.array(IntegrationSenderKindSchema).min(1)),
 }).strict()
 
 export const IntegrationProviderListSchema = z.object({
@@ -124,10 +142,6 @@ export const IntegrationErrorCodeSchema = z.enum([
 export const IntegrationMessagingErrorCodeSchema = z.enum([
   'invalid_phone', 'no_default_sender', 'sender_unavailable', 'connection_disabled', 'daily_limit_reached', 'body_too_long', 'tenant_read_only',
 ])
-
-export const IntegrationSenderChannelSchema = z.enum(['sms', 'whatsapp', 'voice'])
-/** `alphanumeric`: an SMS sender ID of up to 11 characters. `number`: an E.164 number of the account. `service`: a messaging service (`MG` + 32 hex). */
-export const IntegrationSenderKindSchema = z.enum(['alphanumeric', 'number', 'service'])
 
 /** One sender of the company on one of its connections. DELETE archives it (`active: false`). */
 export const IntegrationSenderSchema = z.object({
@@ -368,6 +382,7 @@ export const IntegrationLookupResultSchema = z.object({
 export type IntegrationAuth = z.infer<typeof IntegrationAuthSchema>
 export type IntegrationState = z.infer<typeof IntegrationStateSchema>
 export type IntegrationUse = z.infer<typeof IntegrationUseSchema>
+export type IntegrationProviderCapability = z.infer<typeof IntegrationProviderCapabilitySchema>
 export type IntegrationProvider = z.infer<typeof IntegrationProviderSchema>
 export type IntegrationProviderList = z.infer<typeof IntegrationProviderListSchema>
 export type IntegrationSecret = z.infer<typeof IntegrationSecretSchema>

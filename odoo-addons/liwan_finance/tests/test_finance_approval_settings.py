@@ -19,7 +19,7 @@ class TestFinanceApprovalSettings(LiwanFinanceWriteCase):
         self.assertEqual(answer.status_code, 200, answer.text)
         return answer.json()
 
-    def patch(self, status=200, **data):
+    def patch_settings(self, status=200, **data):
         answer = self.api('PATCH', SETTINGS, json={'revision': self.read()['revision'], **data})
         self.assertEqual(answer.status_code, status, answer.text)
         return answer.json()
@@ -35,29 +35,29 @@ class TestFinanceApprovalSettings(LiwanFinanceWriteCase):
             if key == 'customer_invoice':
                 values['invoice_date_on_post'] = 'keep'
             self.assertEqual(row, values)
-        self.assertEqual(self.patch(approved_invoice_max_age_days=None), data)
-        changed = self.patch(approved_invoice_max_age_days=0)
+        self.assertEqual(self.patch_settings(approved_invoice_max_age_days=None), data)
+        changed = self.patch_settings(approved_invoice_max_age_days=0)
         self.assertEqual(changed['approved_invoice_max_age_days'], 0)
         self.assertEqual(changed['revision'], data['revision'] + 1)
-        self.patch(409, effective_source_revision=data['effective_source_revision'], approved_invoice_max_age_days=None)
-        self.assertEqual(self.patch(modules={'approvals': True})['approved_invoice_max_age_days'], 0)
-        self.assertIsNone(self.patch(approved_invoice_max_age_days=None)['approved_invoice_max_age_days'])
+        self.patch_settings(409, effective_source_revision=data['effective_source_revision'], approved_invoice_max_age_days=None)
+        self.assertEqual(self.patch_settings(modules={'approvals': True})['approved_invoice_max_age_days'], 0)
+        self.assertIsNone(self.patch_settings(approved_invoice_max_age_days=None)['approved_invoice_max_age_days'])
 
     def test_atomic_payment_conflict_and_audit(self):
         data = self.read()
         change = dict(modules={'approvals': True}, policy={'payment': {'segregation': 'creator_cannot_post'}})
-        self.assertEqual(self.patch(422, **change)['field'], 'payment_posting_mode')
+        self.assertEqual(self.patch_settings(422, **change)['field'], 'payment_posting_mode')
         self.assertEqual(self.read(), data)
-        result = self.patch(payment_posting_mode='draft_then_post', **change)
+        result = self.patch_settings(payment_posting_mode='draft_then_post', **change)
         self.assertEqual(result['revision'], data['revision'] + 1)
-        self.assertEqual(result, self.patch(**change))
+        self.assertEqual(result, self.patch_settings(**change))
         event = self.env['liwan.finance.audit.event'].search([
             ('company_id', '=', self.company.id), ('action', '=', 'finance_settings_changed'),
         ], order='id desc', limit=1)
         self.assertIn('off>creator_cannot_post', event.outcome)
-        self.assertEqual(self.patch(modules={'approvals': False})['payment_posting_mode'], 'draft_then_post')
-        self.patch(payment_posting_mode='immediate')
-        self.patch(422, modules={'approvals': True})
+        self.assertEqual(self.patch_settings(modules={'approvals': False})['payment_posting_mode'], 'draft_then_post')
+        self.patch_settings(payment_posting_mode='immediate')
+        self.patch_settings(422, modules={'approvals': True})
 
     def test_invalid_patch_is_atomic(self):
         baseline = self.read()
@@ -65,19 +65,19 @@ class TestFinanceApprovalSettings(LiwanFinanceWriteCase):
                            ('process_id', False), ('threshold', True), ('threshold', -1), ('threshold', '1'),
                            ('threshold', 1.111), ('invoice_date_on_post', 'keep'), ('company_id', self.company.id)]:
             with self.subTest(key=key, value=value):
-                self.patch(422, modules={'approvals': True}, policy={'entry': {key: value}})
+                self.patch_settings(422, modules={'approvals': True}, policy={'entry': {key: value}})
                 self.assertEqual(self.read(), baseline)
         for value in (True, -1, '0', 1.5):
-            self.patch(422, approved_invoice_max_age_days=value)
-        self.patch(422, policy={'not_installed': {'threshold': 1}})
-        self.patch(422, branch_policy='other')
-        self.patch(422, payment_posting_mode='later')
+            self.patch_settings(422, approved_invoice_max_age_days=value)
+        self.patch_settings(422, policy={'not_installed': {'threshold': 1}})
+        self.patch_settings(422, branch_policy='other')
+        self.patch_settings(422, payment_posting_mode='later')
 
     def test_provisioning_and_inheritance_are_live(self):
         branch = self.env['res.company'].create({'name': 'Approvals branch', 'parent_id': self.company.id})
         child = self.env['res.company'].create({'name': 'Approvals leaf', 'parent_id': branch.id})
         settings = self.env['liwan.finance.settings']
-        self.patch(policy={'vendor_bill': {'segregation': 'creator_cannot_post'}}, payment_posting_mode='draft_then_post')
+        self.patch_settings(policy={'vendor_bill': {'segregation': 'creator_cannot_post'}}, payment_posting_mode='draft_then_post')
         self.assertEqual(settings._liwan_effective(child).company_id, self.company)
         self.assertEqual(settings._liwan_choice('payment_posting_mode', child), 'draft_then_post')
         self.assertFalse(settings._liwan_module_enabled('approvals', child))

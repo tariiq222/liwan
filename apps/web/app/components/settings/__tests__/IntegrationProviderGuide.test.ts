@@ -16,6 +16,7 @@ const Badge = Vue.defineComponent({ props: ['label'], setup: p => () => Vue.h('b
 const secrets = (all: string[], names: string[]) => all.map(name => ({ name, present: names.includes(name) }))
 const meta = (state: string, present: string[]) => ({ state, secrets: secrets(['access_token', 'app_secret', 'verify_token'], present) })
 const twilio = (state: string, present: string[]) => ({ state, secrets: secrets(['auth_token'], present) })
+const unifonic = (state: string, present: string[]) => ({ state, secrets: secrets(['app_sid'], present) })
 const render = (props: Record<string, unknown>) => renderShared(component, props, {}, {
   hydrated: true, messages, stubs: { SharedRecordSection: box, SharedStatusBadge: Badge }, globals: { computed: Vue.computed }, modules: { '@/utils/integrationGuide': { guideSteps } },
 })
@@ -63,5 +64,30 @@ describe('IntegrationProviderGuide for Twilio', () => {
     expect(done.match(/integration-guide-state-/g)).toHaveLength(1)
     expect(await render({ code: 'twilio', connection: twilio('error', ['auth_token']) })).toContain(messages['integrations.guide.twilio.result.credentialsProblem']!)
     expect(await render({ code: 'twilio', connection: twilio('pending', []) })).toContain(messages['integrations.guide.twilio.result.credentialsTodo']!)
+  })
+})
+
+describe('IntegrationProviderGuide for Unifonic', () => {
+  it('teaches the four facts without states before the account is saved', async () => {
+    const html = await render({ code: 'unifonic' })
+    for (const key of ['credentials', 'senderName', 'receipts', 'charges']) {
+      expect(html).toContain(`integration-guide-step-${key}`)
+      expect(html).toContain(messages[`integrations.guide.unifonic.steps.${key}.title`]!)
+    }
+    expect(html).not.toContain('integration-guide-state-')
+  })
+
+  it('maps the stored AppSid to the credentials step only', async () => {
+    const done = await render({ code: 'unifonic', connection: unifonic('connected', ['app_sid']) })
+    expect(done).toContain(messages['integrations.guide.unifonic.result.credentialsDone']!)
+    expect(done.match(/integration-guide-state-/g)).toHaveLength(1)
+    expect(await render({ code: 'unifonic', connection: unifonic('error', ['app_sid']) })).toContain(messages['integrations.guide.unifonic.result.credentialsProblem']!)
+    expect(await render({ code: 'unifonic', connection: unifonic('pending', ['app_sid']) })).toContain(messages['integrations.guide.unifonic.result.credentialsPending']!)
+    expect(await render({ code: 'unifonic', connection: unifonic('pending', []) })).toContain(messages['integrations.guide.unifonic.result.credentialsTodo']!)
+  })
+
+  it('reads no other key as the AppSid', async () => {
+    const html = await render({ code: 'unifonic', connection: twilio('connected', ['auth_token']) })
+    expect(html).toContain(messages['integrations.guide.unifonic.result.credentialsTodo']!)
   })
 })

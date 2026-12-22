@@ -2,7 +2,7 @@
 name: liwan-audit-orchestrator
 description: Coordinates one LiwanOS engineering audit — scopes the request, picks the audit profile and the specialist reviewers that answer it, splits independent work across parallel subagents without colliding on databases or ports, verifies each returned claim against recorded evidence, removes duplicates, links each finding to its root cause, and produces one unified report. Use when an audit spans more than one area, when several reviewers must work in parallel, or when separate findings must be merged into a single prioritized verdict.
 tools: Read, Grep, Glob, Bash, Task
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 ---
 

@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { CustomerListSchema, SETUP_STEP_KEYS, SetupProgressSchema, type SetupOutcome, type SetupProgressChange, type SetupStepKey } from '@liwan/contracts'
-import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, pageStateStub, renderShared } from '@liwan/ui/test/helpers/renderShared'
 import * as setupSteps from '../../../composables/setup/setupSteps'
 import * as subscriptionUtils from '../../../utils/subscription'
 import * as partyKindUtils from '../../../composables/customers/customerPartyKind'
@@ -103,11 +103,6 @@ const USelect = Vue.defineComponent({
 const UFormField = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })
 const UAvatar = Vue.defineComponent({ setup: () => () => Vue.h('span') })
 const SharedFileField = Vue.defineComponent({ setup: () => () => Vue.h('input', { type: 'file' }) })
-const SharedPageState = Vue.defineComponent({
-  props: { loading: { type: Boolean, default: false }, error: { type: [Object, Boolean, String], default: null } },
-  emits: ['retry'],
-  setup: (props, { slots }) => () => (props.error ? Vue.h('div', { 'data-testid': 'page-state-error' }) : slots.default?.()),
-})
 const SharedProgress = Vue.defineComponent({ props: { value: { type: Number, default: 0 } }, setup: props => () => Vue.h('i', { 'data-progress': props.value }) })
 const SharedStatusBadge = Vue.defineComponent({ props: { label: { type: String, default: '' }, tone: { type: String, default: '' } }, setup: props => () => Vue.h('span', { 'data-badge': props.tone }, props.label) })
 const SharedSubCard = Vue.defineComponent({ setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
@@ -332,7 +327,7 @@ describe('SetupCompanyStep error and permission resilience', () => {
     for (const opts of [{ canRead: false, error: null }, { canRead: true, error: new Error('503') }]) {
       const html = await renderShared(companyFile, {}, {}, {
         messages: companyMessages,
-        stubs: { ...DEFAULT_STUBS, UButton, UInput, UFormField, UAvatar, SharedFileField, SharedPageState },
+        stubs: { ...DEFAULT_STUBS, UButton, UInput, UFormField, UAvatar, SharedFileField, SharedPageState: pageStateStub },
         globals: {
           useAccess: () => ({ can: (c: string) => (opts.canRead && c === 'settings.company.read') }),
           useHydrated: () => Vue.ref(true),
@@ -801,7 +796,7 @@ describe('SetupContactsStep party_kinds & reactive access gating', () => {
     let capturedQueryKey: readonly unknown[] | undefined
     const comp = loadShared(contactsFile, {
       messages: contactsMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInput, UFormField, SharedSegmentedControl, SharedStatusBadge, SharedSubCard, SharedPageState },
+      stubs: { ...DEFAULT_STUBS, UButton, UInput, UFormField, SharedSegmentedControl, SharedStatusBadge, SharedSubCard, SharedPageState: pageStateStub },
       globals: {
         useApi: () => ({ $api: vi.fn() }),
         useAccess: () => ({ can: () => true }),
@@ -827,7 +822,7 @@ describe('SetupContactsStep party_kinds & reactive access gating', () => {
     })
 
     const mounted = mountInteractive(comp, { access: { kind: 'open', to: '/customers' }, isSaas: true }, {
-      ...DEFAULT_STUBS, UButton, UInput, UFormField, SharedSegmentedControl, SharedStatusBadge, SharedSubCard, SharedPageState,
+      ...DEFAULT_STUBS, UButton, UInput, UFormField, SharedSegmentedControl, SharedStatusBadge, SharedSubCard, SharedPageState: pageStateStub,
     })
     await Vue.nextTick()
     try {
@@ -851,7 +846,7 @@ describe('SetupContactsStep party_kinds & reactive access gating', () => {
     let settingsEnabled: Vue.ComputedRef<boolean> | undefined
     await renderShared(contactsFile, { access: { kind: 'feature' }, isSaas: true }, {}, {
       messages: contactsMessages,
-      stubs: { ...DEFAULT_STUBS, UButton, UInput, UFormField, SharedSegmentedControl, SharedStatusBadge, SharedSubCard, SharedPageState },
+      stubs: { ...DEFAULT_STUBS, UButton, UInput, UFormField, SharedSegmentedControl, SharedStatusBadge, SharedSubCard, SharedPageState: pageStateStub },
       globals: {
         useApi: () => ({ $api: vi.fn() }),
         useAccess: () => ({ can: () => true }),

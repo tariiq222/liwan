@@ -15,16 +15,16 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         cls.other_profile = cls.asset_profile(cls.other_company)
 
     def create(self, **overrides):
-        body = {'profile_id': self.profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01', **overrides}
+        body = {'profile_id': self.depreciation_profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01', **overrides}
         result = self.api('POST', ASSETS, json=body)
         self.assertEqual(result.status_code, 201, result.text)
         return result.json()
 
-    def patch(self, asset, **body):
+    def patch_asset(self, asset, **body):
         return self.api('PATCH', f'{ASSETS}/{asset["id"]}', json=body)
 
     def acquisition_line(self, asset):
@@ -39,7 +39,7 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
 
     def test_editing_a_draft_moves_the_acquisition_line_and_the_board_follows(self):
         asset = self.create()
-        result = self.patch(asset, purchase_value=9000, salvage_value=1000, date_start='2025-03-01', name='Boardroom table', code='BR-1', note='Moved')
+        result = self.patch_asset(asset, purchase_value=9000, salvage_value=1000, date_start='2025-03-01', name='Boardroom table', code='BR-1', note='Moved')
         self.assertEqual(result.status_code, 200, result.text)
         edited = result.json()
         self.assertEqual(
@@ -55,9 +55,9 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
 
     def test_a_partner_is_set_and_cleared_and_a_foreign_one_refused(self):
         asset = self.create(partner_id=self.vendor.id)
-        self.assertEqual(self.patch(asset, partner_id=None).json()['partner'], None)
-        self.assertEqual(self.patch(asset, partner_id=self.vendor.id).json()['partner']['id'], self.vendor.id)
-        self.assertRefused(self.patch(asset, partner_id=self.foreign_partner.id), 422, 'invalid', 'partner_id')
+        self.assertEqual(self.patch_asset(asset, partner_id=None).json()['partner'], None)
+        self.assertEqual(self.patch_asset(asset, partner_id=self.vendor.id).json()['partner']['id'], self.vendor.id)
+        self.assertRefused(self.patch_asset(asset, partner_id=self.foreign_partner.id), 422, 'invalid', 'partner_id')
 
     def test_the_profile_can_change_while_the_asset_is_a_draft(self):
         asset = self.create()
@@ -67,14 +67,14 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
             'account_expense_depreciation_id': self.account('400064').id, 'journal_id': self._journal(self.company, 'general').id,
             'method': 'linear', 'method_time': 'year', 'method_number': 3, 'method_period': 'year',
         })
-        edited = self.patch(asset, profile_id=other.id).json()
+        edited = self.patch_asset(asset, profile_id=other.id).json()
         self.assertEqual((edited['profile']['id'], edited['method_number']), (other.id, 3))
-        self.assertRefused(self.patch(asset, profile_id=self.other_profile.id), 422, 'invalid', 'profile_id')
+        self.assertRefused(self.patch_asset(asset, profile_id=self.other_profile.id), 422, 'invalid', 'profile_id')
 
     def test_only_a_draft_can_be_edited_or_deleted(self):
         asset = self.create()
         self.api('POST', f'{ASSETS}/{asset["id"]}/validate', json={})
-        self.assertRefused(self.patch(asset, name='Late'), 422, 'not_draft')
+        self.assertRefused(self.patch_asset(asset, name='Late'), 422, 'not_draft')
         self.assertRefused(self.api('DELETE', f'{ASSETS}/{asset["id"]}'), 422, 'not_draft')
         self.assertEqual(self.api('GET', f'{ASSETS}/{asset["id"]}').json()['name'], 'Meeting table')
 
@@ -92,20 +92,20 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
             ({'profile_id': 0}, 'profile_id'),
         ):
             with self.subTest(body=body):
-                self.assertRefused(self.patch(asset, **body), 422, 'invalid', field)
+                self.assertRefused(self.patch_asset(asset, **body), 422, 'invalid', field)
         self.assertEqual(self.api('GET', f'{ASSETS}/{asset["id"]}').json()['purchase_value'], 12000)
 
     def test_a_start_date_in_a_locked_period_is_refused(self):
         asset = self.create()
         self.env['liwan.finance.settings']._liwan_ensure(self.company).write({'locked_depreciation': 'refuse'})
         self.company.fiscalyear_lock_date = '2024-12-31'
-        self.assertRefused(self.patch(asset, date_start='2024-06-01'), 422, 'period_locked', 'date_start')
-        self.assertEqual(self.patch(asset, name='Renamed').status_code, 200)
-        self.assertEqual(self.patch(asset, date_start='2025-02-01').status_code, 200)
+        self.assertRefused(self.patch_asset(asset, date_start='2024-06-01'), 422, 'period_locked', 'date_start')
+        self.assertEqual(self.patch_asset(asset, name='Renamed').status_code, 200)
+        self.assertEqual(self.patch_asset(asset, date_start='2025-02-01').status_code, 200)
 
     def test_an_edit_writes_one_audit_event_with_field_names(self):
         asset = self.create()
-        self.patch(asset, purchase_value=11000, name='Renamed')
+        self.patch_asset(asset, purchase_value=11000, name='Renamed')
         events = self.events('asset_changed', asset)
         self.assertEqual(len(events), 1)
         self.assertEqual((events.fields_written, events.outcome), ('name, purchase_value', 'draft'))
@@ -147,7 +147,7 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
         asset = self.create()
         self.user_with('assets_reader', ['finance.assets.read'])
         self.authenticate('assets_reader', PASSWORD)
-        self.assertRefused(self.patch(asset, name='X'), 403, 'forbidden')
+        self.assertRefused(self.patch_asset(asset, name='X'), 403, 'forbidden')
         self.assertRefused(self.api('DELETE', f'{ASSETS}/{asset["id"]}'), 403, 'forbidden')
 
     def test_draft_analytic_distribution_and_bill_linked_cost_profile_guard(self):
@@ -157,7 +157,7 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
         })
         asset = self.create(analytic_distribution={str(center.id): 100})
         self.assertEqual(asset['analytic_distribution'][0]['account']['id'], center.id)
-        cleared = self.patch(asset, analytic_distribution={})
+        cleared = self.patch_asset(asset, analytic_distribution={})
         self.assertEqual(cleared.status_code, 200, cleared.text)
         self.assertEqual(cleared.json()['analytic_distribution'], [])
 
@@ -173,7 +173,7 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
             'invoice_date': '2026-01-15', 'invoice_date_due': '2026-01-15',
             'lines': [{
                 'name': 'Bill desk', 'account_id': self.account('106002').id,
-                'quantity': 1, 'price_unit': 8000, 'asset_profile_id': self.profile.id,
+                'quantity': 1, 'price_unit': 8000, 'asset_profile_id': self.depreciation_profile.id,
             }],
         })
         self.assertEqual(bill.status_code, 201, bill.text)
@@ -181,6 +181,6 @@ class TestFinanceAssetDraftEdit(LiwanFinanceOcaCase):
         self.assertEqual(posted.status_code, 200, posted.text)
         bill_asset = self.api('GET', f'{ASSETS}/{posted.json()["lines"][0]["asset"]["id"]}').json()
         self.assertTrue(bill_asset['bill_linked'])
-        self.assertRefused(self.patch(bill_asset, purchase_value=9000), 422, 'asset_linked_to_bill', 'purchase_value')
-        self.assertRefused(self.patch(bill_asset, profile_id=other.id), 422, 'asset_linked_to_bill', 'profile_id')
-        self.assertEqual(self.patch(bill_asset, name='Bill desk updated').status_code, 200)
+        self.assertRefused(self.patch_asset(bill_asset, purchase_value=9000), 422, 'asset_linked_to_bill', 'purchase_value')
+        self.assertRefused(self.patch_asset(bill_asset, profile_id=other.id), 422, 'asset_linked_to_bill', 'profile_id')
+        self.assertEqual(self.patch_asset(bill_asset, name='Bill desk updated').status_code, 200)

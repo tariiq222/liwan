@@ -8,7 +8,7 @@ import { storyContext } from '../support/context'
 const me = (capabilities: string[]) => MeSchema.parse({
   id: 7, name: 'سارة القحطاني', login: 'sara', email: 'sara@example.com', lang: 'ar_001', tz: 'Asia/Riyadh', role: 'admin', roles: [],
   access_policy_version: 1, company: { id: 1, name: 'شركة المثال' }, companies: [{ id: 1, name: 'شركة المثال' }], home_company_id: 1, is_root_company: true, capabilities, home_capabilities: capabilities, modules: ['liwan_finance'],
-  platform: { schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false, readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+  platform: { schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false, readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
 })
 const as = (capabilities: string[]) => ({ msw: { handlers: { me: [http.get('/api/v1/me', () => HttpResponse.json(me(capabilities)))] } } })
 

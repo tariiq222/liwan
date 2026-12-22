@@ -32,6 +32,13 @@ const emailParts = computed(() => {
   return at < 0 ? { local: email, domain: '' } : { local: email.slice(0, at), domain: email.slice(at) }
 })
 
+// A contact (a customer with a parent) has no identity of its own; a commercial party shows it.
+const addressLines = computed(() => {
+  const address = customer.value?.address
+  if (!address) return []
+  return [address.street, address.street2, [address.city, address.zip].filter(Boolean).join(' '), address.country?.name].filter((line): line is string => !!line)
+})
+
 const confirmArchive = ref(false)
 const { mutateAsync: archive, isPending: archiving } = useArchiveCustomer()
 const { mutateAsync: restore, isPending: restoring } = useRestoreCustomer()
@@ -105,6 +112,18 @@ const menuActions = computed<RowAction[]>(() => {
         <SharedPropertyRow v-else :label="t('customers.form.email')" />
         <SharedPropertyRow :label="t('customers.record.parent')" :value="customer.parent?.name" />
         <SharedPropertyRow :label="t('customers.record.scope')" :value="customer.company?.name ?? t('customers.sharedByAllBranches')" />
+        <template v-if="!customer.parent">
+          <SharedPropertyRow :label="t('customers.form.legalName')" :value="customer.legal_name" data-testid="customer-legal-name-value" />
+          <SharedPropertyRow :label="t('customers.form.externalRef')"><bdi v-if="customer.external_ref" dir="ltr" data-testid="customer-external-ref-value">{{ customer.external_ref }}</bdi></SharedPropertyRow>
+          <SharedPropertyRow :label="t('customers.form.taxNumber')"><bdi v-if="customer.tax_number" dir="ltr" class="tabular-nums" data-testid="customer-tax-number-value">{{ customer.tax_number }}</bdi></SharedPropertyRow>
+          <SharedPropertyRow :label="t('customers.form.commercialRegistration')"><bdi v-if="customer.commercial_registration" dir="ltr" class="tabular-nums" data-testid="customer-commercial-registration-value">{{ customer.commercial_registration }}</bdi></SharedPropertyRow>
+          <SharedPropertyRow :label="t('customers.record.address')">
+            <ul v-if="addressLines.length" class="flex flex-col gap-0.5" data-testid="customer-address-value">
+              <li v-for="line in addressLines" :key="line">{{ line }}</li>
+            </ul>
+          </SharedPropertyRow>
+          <SharedPropertyRow :label="t('customers.record.logo')" :value="t(customer.has_logo ? 'customers.record.hasLogo' : 'customers.record.noLogo')" data-testid="customer-has-logo" />
+        </template>
         <SharedCustomFieldRows v-if="customer.properties.length" :fields="customer.properties" :editable="false" />
       </SharedPropertiesPanel>
     </template>

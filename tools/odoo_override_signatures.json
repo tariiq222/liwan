@@ -487,6 +487,25 @@
     },
     {
       "addon": "liwan_customers",
+      "file": "odoo-addons/liwan_customers/models/res_partner.py",
+      "line": 100,
+      "class": "ResPartner",
+      "model": "res.partner",
+      "method": "_fields_sync",
+      "stock": [
+        {
+          "module": "base",
+          "file": "odoo/addons/base/models/res_partner.py",
+          "line": 770,
+          "class": "ResPartner",
+          "decorators": [],
+          "params": "self, values",
+          "body_sha256": "93897b8c9d83bf8a"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_customers",
       "file": "odoo-addons/liwan_customers/models/res_partner_bank.py",
       "line": 24,
       "class": "ResPartnerBank",
