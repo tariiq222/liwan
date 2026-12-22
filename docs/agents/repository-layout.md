@@ -139,6 +139,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
   does not depend on the meeting engine.
 - `odoo-addons/liwan_ai_notify` (bridge, rank 5, `auto_install` on `liwan_ai` and `liwan_notify`) tells the AI
   settings managers in the bell when AI usage reaches 80% of a limit.
+- `odoo-addons/liwan_integrations_notify` (bridge, rank 5, `auto_install` on `liwan_integrations_sa` and `liwan_notify`) tells the
+  integrations managers in the bell when an outbound event endpoint is disabled after repeated failures.
 - `odoo-addons/liwan_hr` owns the HR directory, departments, HR-specific
   serializers/controllers, `/api/v1/hr/*` (employee ids are
   `hr.employee` ids), and the `hr.*` capabilities, their groups and the

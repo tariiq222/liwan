@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 {
     'name': 'liwan Integrations',
-    'summary': 'liwan platform: provider connections, their encrypted secrets, uses, senders and signed callbacks, integration keys — /api/v1/integrations and /api/v1/integration',
-    'version': '19.0.1.4.0',
+    'summary': 'liwan platform: provider connections, their encrypted secrets, uses, senders and signed callbacks, integration keys, signed outbound events — /api/v1/integrations and /api/v1/integration',
+    'version': '19.0.1.5.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
