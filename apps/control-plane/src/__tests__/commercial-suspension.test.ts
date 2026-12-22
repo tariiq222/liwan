@@ -14,7 +14,7 @@ suite('subscription suspension reaches the tenant', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
   const reason = 'Vendor decision'
   beforeAll(async () => { await setup(pool) })
-  beforeEach(async () => { await pool.query('TRUNCATE customers CASCADE') })
+  beforeEach(async () => { await pool.query('TRUNCATE customers, entitlement_state CASCADE') })
   afterAll(async () => { await pool.end() })
 
   async function subscription(state: string, { tenant = true, binding = true }: { tenant?: boolean; binding?: boolean } = {}) {
@@ -28,7 +28,9 @@ suite('subscription suspension reaches the tenant', () => {
     await pool.query('INSERT INTO subscriptions(id,customer_id,tenant_id,state) VALUES($1,$2,$3,$4)', [id, customer, tenant ? tenantId : null, state])
     return { id, customer, tenantId }
   }
-  const row = async (id: string) => (await pool.query('SELECT state,manual_suspension,tenant_status_pushed,tenant_suspension_reason_pushed,tenant_status_failures,tenant_status_next_at,grace_ends_at,revision FROM subscriptions WHERE id=$1', [id])).rows[0]
+  const row = async (id: string) => (await pool.query(`SELECT s.state,s.manual_suspension,st.status_pushed AS tenant_status_pushed,st.suspension_reason_pushed AS tenant_suspension_reason_pushed,
+    st.status_failures AS tenant_status_failures,st.status_next_at AS tenant_status_next_at,s.grace_ends_at,s.revision
+    FROM subscriptions s LEFT JOIN entitlement_state st ON st.control_tenant_id=s.tenant_id WHERE s.id=$1`, [id])).rows[0]
   const call = (path: string, body: unknown, over: Record<string, unknown> = {}) => {
     const pathname = `/v1/commercial${path}`
     return routesB(pool, { method: 'POST', pathname, raw: JSON.stringify(body), issuer: 'test', actor: 7, capabilities: ['vendor.subscriptions.manage'], stepUpFresh: true, ...over } as never, new URL(pathname, 'http://localhost'))
@@ -38,12 +40,12 @@ suite('subscription suspension reaches the tenant', () => {
     const s = await subscription('active')
     await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
     const alerts = async () => (await attention(pool, true)).items.filter(item => item.kind === 'suspension_undelivered' && item.customer_id === s.customer)
-    await pool.query('UPDATE subscriptions SET tenant_status_failures=4 WHERE id=$1', [s.id])
+    await pool.query('UPDATE entitlement_state SET status_failures=4 WHERE control_tenant_id=$1', [s.tenantId])
     expect(await alerts()).toHaveLength(0)
     const runner = async () => { throw Error('temporary failure') }
     expect(await syncTenantStatus(pool, { runner })).toMatchObject({ failed: [s.id] })
     expect(await alerts()).toMatchObject([{ detail: '5' }])
-    await pool.query('UPDATE subscriptions SET tenant_status_next_at=NULL WHERE id=$1', [s.id])
+    await pool.query('UPDATE entitlement_state SET status_next_at=NULL WHERE control_tenant_id=$1', [s.tenantId])
     expect(await syncTenantStatus(pool, { runner: async () => {} })).toMatchObject({ pushed: [s.id] })
     expect(await alerts()).toHaveLength(0)
   })
@@ -54,9 +56,9 @@ suite('subscription suspension reaches the tenant', () => {
     const alerts = async () => (await attention(pool, true)).items.filter(item => item.kind === 'suspension_undelivered' && item.customer_id === s.customer)
     expect(await alerts()).toHaveLength(0)
     // The clock is trigger-maintained; in the fixture only, inject an old request without moving commercial revision.
-    await pool.query('ALTER TABLE subscriptions DISABLE TRIGGER a_track_suspension_delivery')
-    try { await pool.query("UPDATE subscriptions SET tenant_status_pending_since=now()-interval '2 hours' WHERE id=$1", [s.id]) }
-    finally { await pool.query('ALTER TABLE subscriptions ENABLE TRIGGER a_track_suspension_delivery') }
+    await pool.query('ALTER TABLE entitlement_state DISABLE TRIGGER b_track_status_delivery')
+    try { await pool.query("UPDATE entitlement_state SET status_pending_since=now()-interval '2 hours' WHERE control_tenant_id=$1", [s.tenantId]) }
+    finally { await pool.query('ALTER TABLE entitlement_state ENABLE TRIGGER b_track_status_delivery') }
     expect(await alerts()).toMatchObject([{ detail: '0' }])
     await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
     expect(await alerts()).toHaveLength(0)
@@ -70,7 +72,7 @@ suite('subscription suspension reaches the tenant', () => {
     expect(await row(s.id)).toMatchObject({ state: 'active', tenant_status_pushed: 'suspended' })
     const alerts = async () => (await attention(pool, true)).items.filter(item => item.customer_id === s.customer).map(item => item.kind)
     expect(await alerts()).toEqual([])
-    await pool.query('UPDATE subscriptions SET tenant_status_failures=5 WHERE id=$1', [s.id])
+    await pool.query('UPDATE entitlement_state SET status_failures=5 WHERE control_tenant_id=$1', [s.tenantId])
     expect(await alerts()).toEqual(['resume_undelivered'])
     expect(await syncTenantStatus(pool, { runner: async () => {} })).toMatchObject({ pushed: [s.id] })
     expect(await alerts()).toEqual([])
@@ -123,14 +125,16 @@ suite('subscription suspension reaches the tenant', () => {
       await pool.query('INSERT INTO subscription_revisions(id,subscription_id,revision,snapshot,quote_id) VALUES($1,$2,1,$3,$4)', [revision, s.id, { entitlement }, randomUUID()])
       await pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
         VALUES($1,$2,$3,'new',$4,$5,'not_required','applied',$6,'fixture',0,'SAR',2)`, [order, s.customer, s.id, randomUUID(), revision, randomUUID()])
-      await pool.query("UPDATE subscriptions SET applied_revision_id=$2,trial_ends_at=now() - interval '30 days',commercial_expiry_revision=3,revision=revision+1 WHERE id=$1", [s.id, revision])
+      await pool.query("UPDATE subscriptions SET applied_revision_id=$2,trial_ends_at=now() - interval '30 days',revision=revision+1 WHERE id=$1", [s.id, revision])
+      // The applied order is already the tenant's applied release (billing_apply_release).
+      await pool.query('UPDATE entitlement_state SET coverage_revision=3 WHERE control_tenant_id=$1', [s.tenantId])
       await pool.query(`INSERT INTO invoices(id,customer_id,subscription_id,kind,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end,due_at,status)
         VALUES($1,$2,$3,'renewal','SAR',2,100,15,115,'2026-10-01','2026-11-01',now() - interval '10 days','issued')`, [randomUUID(), s.customer, s.id])
       await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
       await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
       const after = await row(s.id)
       expect(after.state).toBe('past_due')
-      expect((await pool.query('SELECT commercial_expiry_revision FROM subscriptions WHERE id=$1', [s.id])).rows[0].commercial_expiry_revision).toBe(4)
+      expect((await pool.query('SELECT coverage_revision AS commercial_expiry_revision FROM entitlement_state WHERE control_tenant_id=$1', [s.tenantId])).rows[0].commercial_expiry_revision).toBe(4)
       const job = (await pool.query("SELECT payload FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'operation'='reconfigure'", [s.tenantId])).rows[0].payload
       const graceDate = new Date(after.grace_ends_at)
       graceDate.setUTCDate(graceDate.getUTCDate())
@@ -249,7 +253,7 @@ suite('subscription suspension reaches the tenant', () => {
       expect(await row(s.id)).toMatchObject({ tenant_status_pushed: 'active', tenant_status_failures: 1 })
       // Backed off: the next run leaves it alone until its time comes.
       expect(await syncTenantStatus(pool, { runner: async () => ({}) })).toEqual({ pushed: [], failed: [] })
-      await pool.query('UPDATE subscriptions SET tenant_status_next_at=now() - interval \'1 second\' WHERE id=$1', [s.id])
+      await pool.query('UPDATE entitlement_state SET status_next_at=now() - interval \'1 second\' WHERE control_tenant_id=$1', [s.tenantId])
       expect(await syncTenantStatus(pool, { runner: async () => ({}) })).toEqual({ pushed: [s.id], failed: [] })
       expect(await row(s.id)).toMatchObject({ tenant_status_failures: 0, tenant_status_next_at: null })
     })
@@ -263,7 +267,7 @@ suite('subscription suspension reaches the tenant', () => {
     it('does not move the revision a quote was priced against, and asserts an unknown status again', async () => {
       const s = await subscription('active')
       const before = (await row(s.id)).revision
-      await pool.query('UPDATE subscriptions SET tenant_status_pushed=NULL WHERE id=$1', [s.id])
+      await pool.query('UPDATE entitlement_state SET status_pushed=NULL WHERE control_tenant_id=$1', [s.tenantId])
       const runner = vi.fn(async () => ({}))
       expect(await syncTenantStatus(pool, { runner })).toEqual({ pushed: [s.id], failed: [] })
       expect(runner).toHaveBeenCalledWith({ tenant_id: s.tenantId, status: 'active', suspension_reason: null })
@@ -297,7 +301,7 @@ suite('subscription suspension reaches the tenant', () => {
       const urgent = await subscription('active')
       await suspendSubscription(pool, { subscription_id: urgent.id, reason, actor: '7' })
       // Never attempted rows sort first by default: the vendor suspension still wins while its own retry is due.
-      await pool.query("UPDATE subscriptions SET tenant_status_next_at=now()-interval '1 second' WHERE id=$1", [urgent.id])
+      await pool.query("UPDATE entitlement_state SET status_next_at=now()-interval '1 second' WHERE control_tenant_id=$1", [urgent.tenantId])
       expect(await syncTenantStatus(pool, { runner: async () => ({}), limit: 1 })).toEqual({ pushed: [urgent.id], failed: [] })
     })
     describe('beside shared jobs', () => {
@@ -319,10 +323,10 @@ suite('subscription suspension reaches the tenant', () => {
 
       it('pushes a vendor suspension while another tenant is being reconfigured, and retries a failed push', async () => {
         const target = await suspended(), other = await subscription('active')
-        await pool.query("UPDATE subscriptions SET tenant_status_pushed='active' WHERE id=$1", [other.id])
+        await pool.query("UPDATE entitlement_state SET status_pushed='active' WHERE control_tenant_id=$1", [other.tenantId])
         await running(other.tenantId, 'reconfigure')
         expect(await sync(async () => { throw Error('script_failed') })).toEqual({ pushed: [], failed: [target.id] })
-        await pool.query('UPDATE subscriptions SET tenant_status_next_at=NULL WHERE id=$1', [target.id])
+        await pool.query('UPDATE entitlement_state SET status_next_at=NULL WHERE control_tenant_id=$1', [target.tenantId])
         expect(await sync(async () => ({}))).toEqual({ pushed: [target.id], failed: [] })
       })
       it('holds back only the tenant being reconfigured', async () => {
@@ -338,7 +342,7 @@ suite('subscription suspension reaches the tenant', () => {
       })
       it.each(['provision', 'backup', 'restore'])('waits for a running %s of any tenant, then pushes', async operation => {
         const target = await suspended(), other = await subscription('active')
-        await pool.query("UPDATE subscriptions SET tenant_status_pushed='active' WHERE id=$1", [other.id])
+        await pool.query("UPDATE entitlement_state SET status_pushed='active' WHERE control_tenant_id=$1", [other.tenantId])
         const job = await running(other.tenantId, operation)
         const runner = vi.fn(async () => ({}))
         expect(await sync(runner)).toEqual({ pushed: [], failed: [] })
@@ -374,7 +378,7 @@ suite('subscription suspension reaches the tenant', () => {
       const s = await subscription('suspended')
       const failing = vi.fn(async () => { throw new Error('script_failed') })
       expect(await syncTenantStatus(pool, { runner: failing })).toEqual({ pushed: [], failed: [s.id] })
-      await pool.query('UPDATE subscriptions SET tenant_status_next_at=NULL WHERE id=$1', [s.id])
+      await pool.query('UPDATE entitlement_state SET status_next_at=NULL WHERE control_tenant_id=$1', [s.tenantId])
       // Resumed between selection and the push: the effect gets the current state, not the selected one.
       const runner = vi.fn(async (_input: { status: string }) => ({}))
       const racing = syncTenantStatus(pool, { runner, busy: async () => { await resumeSubscription(pool, { subscription_id: s.id, reason, actor: '7' }); return false } })

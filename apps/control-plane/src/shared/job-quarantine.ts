@@ -24,7 +24,7 @@ const WORKER_CODES = [
   'restore_approval_unavailable', 'restore_readback_mismatch', 'restore_target_not_empty', 'restore_target_reserved', 'runtime_writer_contended',
   'shared_adapter_unavailable', 'shared_artifact_invalid', 'shared_artifact_mismatch', 'shared_claim_missing', 'shared_effect_authority_changed', 'shared_effect_unverified',
   'shared_job_forbidden', 'shared_job_identity_corrupt', 'shared_job_unavailable', 'shared_lease_lost', 'shared_onboarding_missing', 'shared_protocol_invalid',
-  'shared_restore_approval_unavailable', 'shared_sequence_invalid', 'shared_worker_stopping', 'stale_fence', 'tenant_binding_mismatch', 'tenant_operations_unavailable', 'tenant_unavailable',
+  'shared_restore_approval_unavailable', 'shared_sequence_invalid', 'shared_worker_stopping', 'stale_fence', 'tenant_binding_mismatch', 'tenant_ended', 'tenant_operations_unavailable', 'tenant_unavailable',
 ]
 export const QUARANTINE_CODES: ReadonlySet<string> = new Set([...PROVISION_ERROR_CODES, ...SUBSCRIPTION_EFFECT_CODES, ...GATE_CODES, ...WORKER_CODES])
 

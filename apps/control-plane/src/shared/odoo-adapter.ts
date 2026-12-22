@@ -18,6 +18,7 @@ import { publishRegistryMutation, recoverRegistry } from './registry-store.js'
 import { lstat } from 'node:fs/promises'
 import { createAdminPasswordRunner } from './admin-password-runner.js'
 import { createTenantStatusRunner } from './tenant-status-runner.js'
+import { forgetPushedStatus } from '../entitlements/lifecycle.js'
 import { openEffectChannel } from './effect-channel.js'
 import { resolveOdooBackupAuthority,recordOdooBackup,resolveCommercialOdooRestore,findVerifiedRestoreCommercialEffect } from './odoo-backup.js'
 
@@ -331,8 +332,8 @@ async function reconcileCandidate(pool:Pool,config:Config,adapter:SharedFencedAd
     if(!verified.rowCount)throw new OnboardingIntegrityError('shared_verification_lost')
     const activated=await client.query("UPDATE shared_onboardings SET stage='active',error_code=NULL WHERE request_id=$1 AND stage='activating' AND job_id=$2 AND job_digest=$3 RETURNING request_id",[row.request_id,row.job_id,row.job_digest])
     if(activated.rowCount!==1)throw new OnboardingIntegrityError('shared_activation_state_changed')
-    // A provisioned database starts active: the worker asserts the subscription's status again.
-    await client.query('UPDATE subscriptions SET tenant_status_pushed=NULL,tenant_status_failures=0,tenant_status_next_at=NULL WHERE tenant_id=$1',[row.control_tenant_id])
+    // A provisioned database starts active: the worker asserts the tenant's status again.
+    await forgetPushedStatus(client,row.control_tenant_id)
     await client.query("UPDATE tenants SET status='active',policy_revision=1,desired_policy=$2,observed_policy=$2,health_checked_at=clock_timestamp() WHERE id=$1",[row.control_tenant_id,job.operation==='provision'?job.policy.features:null])
   })
 }

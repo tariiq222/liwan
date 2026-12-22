@@ -1,7 +1,7 @@
 import type { Pool } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS, tenantDeletionRequestSchema, tenantDeletionRunSchema, tenantDeletionSchema, type TenantDeletion, type TenantDeletionRequest, type TenantDeletionRun } from '@liwan/commercial-contracts'
 import { CommercialHttpError } from './lifecycle.js'
-import { deletionPrechecks, type DeletionPlan } from './tenant-deletion-plan.js'
+import type { DeletionPlan } from './tenant-deletion-plan.js'
 
 const iso = (value: Date | string | null): string | null => value === null ? null : value instanceof Date ? value.toISOString() : value
 /** The states of a request that has not ended: asked, confirmed, due or deleting. A customer has at most one. */
@@ -76,6 +76,8 @@ export async function tenantDeletionRunOf(pool: Pool, customerId: string, mode: 
   if (!row) return null
   const tenantId = (await pool.query('SELECT tenant_id FROM customers WHERE id=$1', [customerId])).rows[0]?.tenant_id ?? null
   const plan = row.plan as DeletionPlan | null
+  // Loaded on use: the pre-checks reach the commercial source's holds, whose modules import this one.
+  const { deletionPrechecks } = await import('./tenant-deletion-plan.js')
   const prechecks = row.due_marked_at ? await deletionPrechecks(pool, row, tenantId) : { checks: [], blocked_by: null }
   const restoreHoldUntil = (await pool.query("SELECT restored_at + make_interval(hours => $1) AS until FROM control_plane_state WHERE restored_at + make_interval(hours => $1) > now()", [TENANT_DELETION_HOLD_HOURS])).rows[0]?.until ?? null
   const steps = (await pool.query('SELECT * FROM tenant_deletion_steps WHERE request_id=$1 ORDER BY started_at NULLS LAST,step', [row.id])).rows
