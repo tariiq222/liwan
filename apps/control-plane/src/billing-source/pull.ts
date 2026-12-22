@@ -98,14 +98,14 @@ async function applyItem(pool: Pool, deps: PassDeps, snapshot: SubscriptionSnaps
 /**
  * Where the walk starts: the overlap before the cursor, or earlier when a stuck row needs it. A row an event stored with an
  * `updated_at` older than the cursor minus the overlap is never returned by the cursor walk, so a restrictive change on it would
- * wait for a confirmation that cannot come. Such rows (waiting for the pull, not seen at their revision, held for more than two
- * pull intervals and less than seven days) pull the start back to the oldest of them minus the overlap.
+ * wait for a confirmation that cannot come. Such rows (suspended or ended, not seen at their revision, stored more than two
+ * pull intervals and less than seven days ago, whatever their hold) pull the start back to the oldest of them minus the overlap.
  */
 async function walkStart(pool: Pool, deps: PassDeps, cursor: string | null): Promise<string> {
   if (!cursor) return EPOCH
   const stuck = (await pool.query(`SELECT min((snapshot->>'updated_at')::timestamptz) AS oldest FROM billing_source_subscriptions
-    WHERE hold='awaiting_pull' AND pull_seen_revision IS DISTINCT FROM revision
-      AND held_since < clock_timestamp() - $1 * interval '1 millisecond' AND held_since > clock_timestamp() - $2 * interval '1 millisecond'`,
+    WHERE status IN ('suspended','ended') AND pull_seen_revision IS DISTINCT FROM revision
+      AND stored_at < clock_timestamp() - $1 * interval '1 millisecond' AND stored_at > clock_timestamp() - $2 * interval '1 millisecond'`,
   [STUCK_AFTER_INTERVALS * deps.pullIntervalMs, STUCK_MAX_AGE_MS])).rows[0].oldest as Date | null
   return new Date(Math.min(Date.parse(cursor), stuck?.getTime() ?? Infinity) - OVERLAP_MS).toISOString()
 }

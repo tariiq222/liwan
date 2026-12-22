@@ -1,6 +1,6 @@
 # Billing-source adapter (part C2)
 
-Status: design, 2026-12-22, revised after an independent review; no code yet.
+Status: design, 2026-12-22, revised after an independent review; implemented on branch `cp-billing-source` and inert while `config.billingSource` is unset.
 Plan: `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md` (row C2).
 Contract: `docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md` (sections 4, 6, 7, 10).
 This folder is the second writer of the entitlement seam (`src/entitlements/**`). The first writer is today's billing
@@ -77,7 +77,7 @@ The plan row says C2 owns `src/billing-source/**`, `src/config.ts` keys and one 
 | `delivery-recovery.ts` | `recoverDeliveries`: the retry schedule of this source's failed delivery jobs |
 | `handover.ts` | `handOver` (to `billing_source`), `bindSubscription` (for C6); `parkBillingSubscription` and the settled check live in `commercial/billing-handover.ts` |
 
-## 3. Migration (one file; the orchestrator allocates the number, 099 today)
+## 3. Migration (one file; schema_100; 099 belongs to the platform API part)
 
 ```sql
 -- Three sources feed a tenant; a release may come from any of them (C4 writes 'manual' releases with its own sink).
@@ -197,7 +197,7 @@ CREATE TABLE billing_source_subscriptions (
   hold text CHECK (hold IN ('unbound','other_source','unmapped_code','compile_refused','awaiting_pull','awaiting_status_push',
                             'delivery_in_flight','delivery_failed','tenant_unavailable')),
   held_since timestamptz, evaluated_at timestamptz,
-  -- Releases authored in a row for one snapshot revision and mapping (`delivery_attempts_key`, 'revision:fingerprint'), none applied: the retry cap.
+  -- Releases authored in a row for one snapshot revision and mapping (`delivery_attempts_key`, 'revision:fingerprint:digest'), none applied: the retry cap.
   delivery_attempts integer NOT NULL DEFAULT 0 CHECK (delivery_attempts >= 0), delivery_attempts_key text,
   CHECK ((control_tenant_id IS NULL) = (bound_at IS NULL)), CHECK ((hold IS NULL) = (held_since IS NULL))
 );
@@ -564,7 +564,7 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Older revision ignored | `subscription.updated` (2) then `subscription.created` (1): revision 2 stays, one release |
 | Dropped event repaired by the pull | skip an update, run a pass against a stub instance that returns it: the seam matches |
 | Pull racing an event | the same revision from both at once: one stored, no deadlock, one release |
-| No suspension before the pull succeeded | a `suspended` snapshot with `covered_until` yesterday: status stays `active` with `hold='awaiting_pull'` while the watermark is null, not later than `stored_at`, or the pull fails; `suspended/non_payment` after a successful later pass; a future `covered_until` adds no wait |
+| No suspension before the pull succeeded | a `suspended` snapshot with `covered_until` yesterday: status stays `active` with `hold='awaiting_pull'` until a pull returns that subscription at the stored revision or later (`pull_seen_revision >= revision`); an empty or failed pass, or one that did not return the row, confirms nothing; `suspended/non_payment` after that per-row confirmation; a future `covered_until` adds no wait |
 | Unreadable pull item | a page with one item carrying an unknown key: cursor and watermark unchanged, issue `pull_item_invalid`, the readable items of the page are still applied (and confirm their rows), the unreadable one is never stored and confirms nothing; an apply error is isolated per item and fails the pass at its end |
 | Per-row confirmation | an empty successful pass does not confirm a suspension; a pass that returned the row at its revision does; a same-revision body that differs only in `updated_at` confirms with no issue, a different status confirms nothing and opens `revision_conflict`, another differing field with the same status and coverage opens the issue and confirms |
 | Stuck row | a row stored by an event with an `updated_at` older than the cursor minus the overlap, held for more than two pull intervals, is returned by the next pass (the walk starts at its `updated_at` minus the overlap) and confirmed; a row held less than two intervals or more than seven days does not move the start |

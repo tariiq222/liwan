@@ -15,7 +15,7 @@ import { reportDelivery, type WritebackReason } from './writeback.js'
 const SOURCE = 'billing_source'
 /** Waits before a failed delivery of the same release is authored again, by the count of unapplied releases; the last repeats hourly. */
 const RETRY_WAIT_MINUTES = [5, 15, 60]
-/** Releases authored in a row for the same snapshot revision and mapping, none applied, before the source stops authoring more. */
+/** Releases authored in a row for the same snapshot revision, mapping and compiled digest (`revision:fingerprint:digest`), none applied, before the source stops authoring more. */
 export const MAX_DELIVERY_ATTEMPTS = 5
 /** Past the cap, one more release is authored this long after the newest one, so a refusal never becomes "never retried". */
 export const CAPPED_RETRY_INTERVAL_MS = 24 * 3_600_000

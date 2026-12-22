@@ -13,7 +13,8 @@ const USAGE = [{ product_code: 'USERS-EXTRA', used: 4, limit: 5 }]
 suite('billing source write-back', () => {
   const pool = new Pool({ connectionString: url })
   const row = async (id: number, kind = 'delivery') => (await pool.query(`SELECT body, reported_at, acknowledged_at, attempts, last_error, next_attempt_at, next_attempt_at > clock_timestamp() AS waiting,
-    to_char(reported_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS sent_at FROM billing_source_writebacks WHERE subscription_id=$1 AND kind=$2`, [id, kind])).rows[0]
+    to_char(reported_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS sent_at,
+    to_char(reported_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact_at FROM billing_source_writebacks WHERE subscription_id=$1 AND kind=$2`, [id, kind])).rows[0]
   const forceDue = (id: number, kind = 'delivery') => pool.query("UPDATE billing_source_writebacks SET next_attempt_at=clock_timestamp() - interval '1 second' WHERE subscription_id=$1 AND kind=$2", [id, kind])
 
   beforeAll(async () => { await migrate(pool) })
@@ -30,7 +31,8 @@ suite('billing source write-back', () => {
     await reportDelivery(pool, { subscriptionId: '41', state: 'pending', reason: 'unmapped_product_code' })
     const changed = await row(41)
     expect(changed.body).toEqual({ state: 'pending', reason: 'unmapped_product_code' })
-    expect(changed.reported_at.getTime()).toBeGreaterThan(first.reported_at.getTime())
+    // Compare at the microsecond: two stamps can share a millisecond.
+    expect(changed.exact_at > first.exact_at).toBe(true)
   })
 
   it('never takes a delivered state back, and sends the workspace address with it', async () => {
@@ -49,7 +51,7 @@ suite('billing source write-back', () => {
     expect((await row(41, 'usage')).reported_at).toEqual(first.reported_at)
     await reportUsage(pool, { subscriptionId: '41', lines: USAGE }, 0)
     const aged = await row(41, 'usage')
-    expect(aged.reported_at.getTime()).toBeGreaterThan(first.reported_at.getTime())
+    expect(aged.exact_at > first.exact_at).toBe(true)
     await reportUsage(pool, { subscriptionId: '41', lines: [{ product_code: 'USERS-EXTRA', used: 5, limit: 5 }] })
     expect((await row(41, 'usage')).body).toEqual({ lines: [{ product_code: 'USERS-EXTRA', used: 5, limit: 5 }] })
   })
@@ -78,7 +80,7 @@ suite('billing source write-back', () => {
     client.putUsage.mockResolvedValue(false)
     await sendDueWritebacks(pool, { client })
     const delivery = await row(41)
-    expect(delivery.reported_at.getTime()).toBeGreaterThan(before.reported_at.getTime())
+    expect(delivery.exact_at > before.exact_at).toBe(true)
     expect(delivery).toMatchObject({ acknowledged_at: null, attempts: 1, last_error: null, waiting: true })
     const usage = await row(41, 'usage')
     expect(usage.acknowledged_at).toEqual(usage.reported_at)
