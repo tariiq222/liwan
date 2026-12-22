@@ -2,7 +2,7 @@ import type { H3Event } from 'h3'
 import { getProxyRequestHeaders } from 'h3'
 import { type HeavyBudget, legacyTenantResponse, MAX_PUBLIC_HOOK_BODY, MAX_PUBLIC_MFA_BODY, tenantTransport } from './tenantTransport'
 import { INTEGRATION_API_NAMESPACE } from './integrationNamespace'
-import { authUpstreamHeaders } from './authUpstreamHeaders'
+import { integrationUpstreamHeaders } from './authUpstreamHeaders'
 import { tenantUpstreamHeaders } from './tenantRequest'
 import { withUiLocale } from './uiLocale'
 
@@ -85,8 +85,9 @@ export function isBookingApiPath(apiPath: string): boolean {
 export async function forwardPublicApi(event: H3Event, odooUrl: string, path: string, options: { method: string; body?: Buffer; heavy?: HeavyBudget; clientIpHeader?: string }): Promise<Response> {
   const isIntegration = isIntegrationApiPath(path.split('?')[0] ?? path)
   const integration = isIntegration ? { integration: true } : {}
-  // The caller's address (for the key's per-client rate limit) is the edge's overwritten value, never a client-supplied one.
-  const identity = isIntegration ? authUpstreamHeaders(event, options.clientIpHeader) : {}
+  // The caller's address (for the key's per-client rate limit) is the edge's overwritten value (`x-liwan-client-ip` on the
+  // bound hop, `x-forwarded-*` on the dedicated one), never a client-supplied one.
+  const identity = isIntegration ? integrationUpstreamHeaders(event, options.clientIpHeader) : {}
   const response = Object.keys(tenantUpstreamHeaders(event)).length
     ? await tenantTransport(event, odooUrl, path, { method: options.method, body: options.body, headers: { cookie: '', ...identity }, heavy: options.heavy, ...integration })
     : await legacyTenantResponse(event, odooUrl, path, { method: options.method, body: options.body, headers: { ...withUiLocale(event, withoutCookie(getProxyRequestHeaders(event, { host: false }), isIntegration)), ...identity }, heavy: options.heavy, ...integration })
