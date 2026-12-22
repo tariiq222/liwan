@@ -377,6 +377,10 @@ Unmerged branches and local lanes are not tracked here; check live state with
   posting, through stock's `account.move.action_post`) and its two settings `invoice_down_payment` and `invoice_actor` on
   `liwan.sales.settings`. It defines no model and elevates nothing: the invoice and the order's invoicing facts belong to the
   Sales plan, which holds the one documented `sudo()`.
+- `odoo-addons/liwan_subscriptions_finance` (bridge, rank 5, `auto_install` on `liwan_subscriptions` and `liwan_finance`) owns
+  the hourly run that makes and posts the customer invoice of what Subscriptions says is due, the `liwan_subscription_id` of
+  an invoice, and the reports of a posted, paid, voided or refunded invoice back to Subscriptions. It adds no route and no
+  model; see its `README.md`.
 - `odoo-addons/liwan_inventory_finance` (bridge, rank 5, `auto_install` on `liwan_inventory` and `liwan_finance`, depends on stock
   `stock_account`) owns the two inventory settings `valuation` (`periodic | real_time`) and `cost_method`
   (`standard | average | fifo`), stored on the root company's stock fields (`inventory_valuation`, `cost_method`), declared

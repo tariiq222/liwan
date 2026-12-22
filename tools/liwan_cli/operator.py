@@ -63,7 +63,7 @@ CREATE_MODULES = (
     'liwan_sales_finance', 'liwan_helpdesk', 'liwan_helpdesk_crm', 'liwan_helpdesk_documents',
     'liwan_helpdesk_inbox', 'liwan_helpdesk_sales', 'liwan_helpdesk_tasks', 'liwan_telephony',
     'liwan_inventory', 'liwan_api_stock', 'liwan_inventory_finance', 'liwan_inventory_sales',
-    'liwan_subscriptions',
+    'liwan_subscriptions', 'liwan_subscriptions_finance',
 )
 CATALOG_PATH = Path(__file__).resolve().parents[2] / 'deploy' / 'catalog' / 'solutions' / 'platform_v5.json'
 PROFILE_SQL = (
