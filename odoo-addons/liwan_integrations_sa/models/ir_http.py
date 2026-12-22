@@ -16,6 +16,7 @@ is charged once.
 """
 import hmac
 import logging
+import os
 import re
 from dataclasses import dataclass
 
@@ -27,6 +28,7 @@ from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from .constants import FEATURE, INTEGRATION_AUTH, INTEGRATION_USER
 from .errors import IntegrationRefused
 from .integration_key import binding_probe, hash_value
+from .integration_key_usage import client_bucket
 from odoo.addons.liwan_api.controllers.common import WORKING_COMPANY_KEY
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
@@ -46,6 +48,12 @@ BEARER = re.compile(r'^bearer (.+)$', re.IGNORECASE | re.DOTALL)
 USE_SLOT = 'liwan_integration_use'
 CHARGE_SLOT = 'liwan_integration_charge'
 READ_METHODS = frozenset({'GET', 'HEAD'})
+# The visitor's address as the edge set it and the shared stack's guard relays it on the hop to Odoo.
+CLIENT_ADDRESS_HEADER = 'X-Liwan-Client-Ip'
+# The shared stack's Odoo container sets this variable to ``shared`` (``liwan_shared_dbselect`` reads it the same way; this
+# addon does not depend on that one, so it reads the variable itself).
+TENANCY_MODE_ENV = 'LIWAN_TENANCY_MODE'
+SHARED_TENANCY = 'shared'
 NOT_FOUND_MESSAGE = 'Record does not exist'
 # Failures Odoo's request retry replays: never turned into a refusal.
 REPLAYED = (*PG_CONCURRENCY_EXCEPTIONS_TO_RETRY, ConcurrencyError)
@@ -86,15 +94,31 @@ def bearer_token(header):
     return match.group(1) if match else ''
 
 
-def client_address():
-    """The client address the platform trusts: the one Odoo's proxy handling leaves in ``REMOTE_ADDR``.
+def through_guard():
+    """Whether this Odoo runs on the shared stack, where every request comes through the platform's guard.
 
-    Same source as the sign-in throttle (``liwan.login.throttle._liwan_origin``): with ``proxy_mode`` Odoo's
-    ProxyFix replaces it with the ``X-Forwarded-For`` the Nuxt hop sets from the edge's overwritten client field.
-    Where no hop carries the client address, every client shares the hop's address and so one bucket: on the shared
-    stack the edge must carry it (a deploy item, tracked apart from this addon).
+    The deployment decides it, never the request: a direct caller can send any ``Host`` or header it likes, so nothing
+    in the request can say a guard was passed. Where it is not ``shared`` the header is never read.
     """
-    return request.httprequest.environ.get('REMOTE_ADDR') or ''
+    return os.environ.get(TENANCY_MODE_ENV) == SHARED_TENANCY
+
+
+def client_address():
+    """The client address of this request, or the empty string when it has none.
+
+    On the shared stack it is the ``X-Liwan-Client-Ip`` header: the edge (Caddy) sets it from the socket peer, and the
+    guard relays a valid IP it receives from its trusted peer. Only a plain address counts; a missing or malformed one
+    leaves no client (the caller refuses a publishable key then, as one shared bucket would let anyone use up every
+    other client's limit). On every other deployment (dedicated, development) it is ``REMOTE_ADDR``, with Odoo's
+    ``proxy_mode`` set by the operator so that the proxy's ``X-Forwarded-For`` applies, and the header is ignored
+    whatever the request claims. That address is also the platform's own for the sign-in throttle
+    (``liwan.login.throttle._liwan_origin``).
+    """
+    httprequest = request.httprequest
+    if not through_guard():
+        return httprequest.environ.get('REMOTE_ADDR') or ''
+    address = httprequest.headers.get(CLIENT_ADDRESS_HEADER) or ''
+    return address if client_bucket(address) else ''
 
 
 def once_per_request(slot, key_id, count):
@@ -214,13 +238,19 @@ class LiwanIntegrationsIrHttp(models.AbstractModel):
         holds_scope = scope in (key.scopes or [])
         is_open = cls._liwan_integration_open(definition, write=httprequest.method not in READ_METHODS)
         bound = cls._liwan_integration_bound(key)
-        if not (key and key.active and holds_scope and (origin_allowed or not publishable) and is_open and bound):
+        # Read on every path, as the other inputs are. Through the guard a publishable key's client must be known.
+        client = client_address()
+        client_known = bool(client) or not through_guard()
+        if not (
+            key and key.active and holds_scope and (origin_allowed or not publishable) and is_open and bound
+            and (client_known or not publishable)
+        ):
             log_outcome(key.id, REFUSED)
             return REFUSAL
         # The counters commit at once, so a replay of this request (Odoo's retry runs this method again) must not
         # write them again: it reuses the first result.
         wait, client_requests = once_per_request(USE_SLOT, key.id, lambda: key._liwan_record_use(
-            fields.Datetime.now(), charge=not publishable, client_ip=client_address() if publishable else None,
+            fields.Datetime.now(), charge=not publishable, client_ip=client if publishable else None,
         ))
         if wait:
             log_outcome(key.id, RATE_LIMITED)
