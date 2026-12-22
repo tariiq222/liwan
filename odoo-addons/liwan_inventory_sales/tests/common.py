@@ -81,7 +81,7 @@ class InventorySalesCase(QuotationCase):
         self.assertEqual(response.status_code, expect, response.text)
         return response.json()
 
-    def patch(self, user, expect=200, revision=None, **payload):
+    def patch_settings(self, user, expect=200, revision=None, **payload):
         """PATCH the settings with ``payload`` at ``revision`` (default: the current one); the body is checked against ``expect``."""
         revision = revision or self.settings().revision
         response = self.api_as(user, 'PATCH', SETTINGS, {'revision': revision, **payload})

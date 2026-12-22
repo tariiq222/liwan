@@ -24,7 +24,7 @@ const me = MeSchema.parse({
   modules: ['liwan_finance'],
   platform: {
     schema_version: 1,
-    policy_revision: 1,
+    policy_revision: 1, is_demo: false, demo_expires_at: null,
     state: 'active',
     valid_until: null,
     read_only: false,

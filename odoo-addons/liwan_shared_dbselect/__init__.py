@@ -16,7 +16,8 @@ whose schema is behind the running code. Odoo's cron worker dies on the first da
 reads ``ir_module_module`` of each database with one read-only SELECT (owner-approved R9 exception, 2026-12-14): a
 database passes only when no module is pending (``to install``, ``to upgrade``, ``to remove``) and every installed module's
 ``latest_version`` equals the manifest version of the running code. Any failure to decide excludes that database for the
-cycle. Outside shared mode, nothing changes.
+cycle. A database named ``liwan_demo_*`` (a disposable demo workspace) is skipped before that gate. Outside shared mode,
+nothing changes.
 """
 import logging
 import os
@@ -38,6 +39,10 @@ CONNECTABLE_DATABASES_SQL = (
 
 # The one query the schema gate runs: read-only, on the module registry of the database being judged.
 MODULE_STATES_SQL = "SELECT name, state, latest_version FROM ir_module_module WHERE state = 'installed' OR state ~ '^to ' ORDER BY name"
+
+# Disposable demo workspaces (`liwan_demo_<12hex>`, the golden template included) never run cron: it would only wake a
+# database that sends nothing outward and is deleted within a day. They stay on the HTTP list so a demo host serves.
+DEMO_DATABASE_PREFIX = 'liwan_demo_'
 
 # Database name -> reason category of the databases the last cron cycle excluded; a log line is written only when it changes.
 _last_excluded = {}
@@ -89,8 +94,8 @@ def database_schema_problem(database):
 
 
 def list_cron_dbs(force=False):
-    """The HTTP list without the databases that fail the schema gate; used only by ``cron_database_list``."""
-    databases = list_connectable_dbs(force)
+    """The HTTP list without the demo databases and those that fail the schema gate; used only by ``cron_database_list``."""
+    databases = [name for name in list_connectable_dbs(force) if not name.startswith(DEMO_DATABASE_PREFIX)]
     excluded = {name: reason for name in databases if (reason := database_schema_problem(name))}
     if excluded != _last_excluded:
         if excluded:

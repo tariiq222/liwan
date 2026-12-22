@@ -8,6 +8,10 @@ describe('productFormField', () => {
     expect(productFormField(new ApiError(422, 'invalid', 'bad', 'taxes'))).toBe('taxes')
   })
 
+  it('names the code field of a refused or duplicate code', () => {
+    expect(productFormField(new ApiError(422, 'invalid', 'this product code is already used by another product', 'code'))).toBe('code')
+  })
+
   it('is null for a field the form has not, a field-less 422 and any other status', () => {
     expect(productFormField(new ApiError(422, 'invalid', 'bad', 'colour'))).toBeNull()
     expect(productFormField(new ApiError(422, 'invalid', 'bad'))).toBeNull()

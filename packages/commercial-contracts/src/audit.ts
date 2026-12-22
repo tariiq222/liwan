@@ -26,6 +26,7 @@ export const AUDIT_ACTIONS = [
   'payment.saved_card_charge_refused', 'payment.saved_card_declined', 'payment.saved_card_needs_customer_action', 'payment.saved_card_unusable', 'payment.token_orphan_deleted', 'payment.webhook_verification',
   'payment_method.removed', 'payment_method.saved', 'payment_token.delete_adapter_unavailable',
   'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
+  'platform_actor.granted', 'platform_actor.revoked',
   'receipt.uploaded', 'registry.recovery_requested', 'restore.approved',
   'shared_backup.verified', 'shared_job.abandon_refused', 'shared_job.abandon_requested', 'shared_job.abandoned', 'shared_job.enrollment_authority_invalid', 'shared_job.lease_expired',
   'shared_job.queued', 'shared_job.recovery_completed', 'shared_job.recovery_observed', 'shared_job.recovery_requested', 'shared_job.replayed',

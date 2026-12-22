@@ -128,7 +128,7 @@ class CompanyTaxCase(LiwanApiCase):
         self.sign_in(login)
         return self.api('GET', TAX_ROUTE)
 
-    def patch(self, payload, login='ct_establishment_admin'):
+    def patch_tax_route(self, payload, login='ct_establishment_admin'):
         self.sign_in(login)
         return self.api('PATCH', TAX_ROUTE, json=payload)
 

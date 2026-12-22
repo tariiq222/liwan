@@ -59,6 +59,8 @@ async function annualRemaining(page: Page) {
 }
 
 test('approved leave cancellation requires a manager decision, refusal permits resubmission, and balance changes once', async ({ page }) => {
+  // One journey across eleven sign-ins and the pages of two roles: it needs more than the default 30s test budget.
+  test.slow()
   await signIn(page, 'hr_manager')
   const policy = await (await page.request.get('/api/v1/hr/leave/settings')).json()
   if (policy.cancellation_policy !== 'manager_approval') expect((await page.request.patch('/api/v1/hr/leave/settings', { data: { cancellation_policy: 'manager_approval', revision: policy.revision } })).status()).toBe(200)

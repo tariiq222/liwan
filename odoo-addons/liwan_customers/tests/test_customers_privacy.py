@@ -55,6 +55,7 @@ class TestCustomersPrivacy(CustomersCase):
             'street': '1 King Fahd Rd', 'street2': 'Floor 2', 'city': 'Riyadh', 'zip': '12211',
             'company_registry': '1010101010', 'website': 'https://acme.example.test', 'function': 'Owner',
             'comment': '<p>Legacy phone 0500000000</p>', 'image_1920': PNG, 'country_id': self.env.ref('base.sa').id,
+            'ref': 'ACME-1', 'liwan_legal_name': 'Acme Trading LLC', 'vat': '300000000000003',
         })
         bank = self.env['res.partner.bank'].create({'acc_number': IBAN, 'partner_id': parent['id'], 'acc_holder_name': 'Acme Trading'})
         return parent['id'], child['id'], bank, key
@@ -232,7 +233,8 @@ class TestCustomersPrivacy(CustomersCase):
             with self.subTest(partner=partner_id):
                 self.assertEqual(partner.name, privacy_hooks.ERASED_NAME % partner_id)
                 for field in ('phone', 'phone_sanitized', 'email', 'street', 'street2', 'city', 'zip', 'company_registry',
-                              'website', 'function', 'comment', 'image_1920', 'vat', 'country_id'):
+                              'website', 'function', 'comment', 'image_1920', 'vat', 'country_id', 'ref',
+                              'liwan_legal_name'):
                     self.assertFalse(partner[field], field)
                 self.assertFalse(partner.active)
                 self.assertTrue(partner.liwan_party)
@@ -246,6 +248,25 @@ class TestCustomersPrivacy(CustomersCase):
         self.assertNotIn('gold', json.dumps(listing))
         self.assertIs(listing['erased'], True)
         self.assertIs(self.api('GET', f'{CUSTOMERS}/{child_id}').json()['erased'], True)
+
+    def test_erasing_one_contact_clears_its_synced_copies_and_leaves_the_company_unchanged(self):
+        customer_id, child_id, _bank, _key = self.make_customer()
+        parent = self.env['res.partner'].browse(customer_id)
+        child = self.env['res.partner'].browse(child_id)
+        # Stock copied the company's address and tax number down to the contact; the company keeps its own.
+        self.assertEqual((child.street, child.vat), ('1 King Fahd Rd', '300000000000003'))
+        before = {name: parent[name] for name in ('street', 'street2', 'city', 'zip', 'country_id', 'vat', 'company_registry', 'name')}
+        response = self.erased(child_id, name='Layla Contact')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env.invalidate_all()
+        child = child.with_context(active_test=False)
+        self.assertEqual(child.name, privacy_hooks.ERASED_NAME % child_id)
+        for field in ('street', 'street2', 'city', 'zip', 'state_id', 'country_id', 'vat', 'company_registry'):
+            self.assertFalse(child[field], field)
+        self.assertEqual(child.parent_id, parent)
+        for name, value in before.items():
+            self.assertEqual(parent[name], value, name)
+        self.assertTrue(parent.active)
 
     def test_the_log_row_holds_ids_counts_and_the_reason_and_no_personal_data(self):
         customer_id, _child, _bank, _key = self.make_customer()

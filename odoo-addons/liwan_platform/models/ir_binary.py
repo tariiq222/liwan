@@ -14,17 +14,17 @@ class LiwanPlatformIrBinary(models.AbstractModel):
         )
         service = self.env['liwan.entitlement.service']
         user = self.env.user
+        state = service._liwan_effective_state()
+        refusal = 'demo_expired' if state == 'demo_expired' else 'tenant_suspended'
         if service._liwan_session_forbidden(user):
-            msg = 'tenant_suspended'
-            raise AccessError(msg)
+            raise AccessError(refusal)
         if (
             access_token
-            and service._liwan_effective_state() in ('suspended', 'payment_suspended')
-            and not service._liwan_support_login_allowed(user)
+            and state in ('suspended', 'demo_expired', 'payment_suspended')
+            and (state == 'demo_expired' or not service._liwan_support_login_allowed(user))
             and not self._liwan_public_branding_record(record)
         ):
-            msg = 'tenant_suspended'
-            raise AccessError(msg)
+            raise AccessError(refusal)
         if record._name == 'ir.attachment':
             record._liwan_assert_no_url_bytes()
         return record
