@@ -48,6 +48,7 @@ ENV_VAR = 'LIWAN_CONTRACT_FIXTURES'
 RECORDER = REPO / 'odoo-addons' / 'liwan_api' / 'tests' / 'common.py'
 SHARD_COUNT = 4  # shards of the CI run; the workflow matrix must list exactly 1..SHARD_COUNT
 MARKER = 'shard.txt'  # not a dotfile: actions/upload-artifact skips hidden files
+EVENTS_DIR = 'events'  # hand-written event fixtures (fixtures/events/README.md), never recorded, listed or deleted here
 
 
 class RecordingError(Exception):
@@ -154,7 +155,9 @@ def record(directory, base):
 
 
 def fixture_files(directory):
-    return sorted(path.relative_to(directory).as_posix() for path in directory.rglob('*.json') if path.name != 'manifest.json')
+    """The recorded fixture files under ``directory``; the hand-written ``events/`` tree is not one of them."""
+    names = (path.relative_to(directory).as_posix() for path in directory.rglob('*.json') if path.name != 'manifest.json')
+    return sorted(name for name in names if name.split('/', 1)[0] != EVENTS_DIR)
 
 
 def signature(value):

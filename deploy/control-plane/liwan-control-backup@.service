@@ -1,5 +1,5 @@
-# systemd template unit that backs up the control plane database once per start (backup-control-plane.sh): the instance name is the
-# kind, "hourly" or "daily". The script captures, then prunes with the retention rule, and a failure raises backup_failed through
+# systemd template unit that backs up the control plane database once per start (deploy.backup.schedule): the instance name is the
+# kind, "hourly" or "daily". The scheduler captures, then prunes with the retention rule, and a failure raises backup_failed through
 # deploy/alerts.py and exits 1. liwan-control-backup.timer starts the hourly instance every 30 minutes and
 # liwan-control-backup-daily.timer the daily one at 02:15 UTC. There is no point-in-time recovery: see
 # docs/operations/control-plane-backup-restore.md for the one hour RPO.
@@ -22,7 +22,10 @@ Documentation=file:///opt/liwan/current/docs/operations/control-plane-backup-res
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/liwan/control-backup.env
-ExecStart=/opt/liwan/current/deploy/control-plane/backup-control-plane.sh %i
+WorkingDirectory=/opt/liwan/current
+ExecStart=/usr/bin/python3 -B -m deploy.backup.schedule control %i
+# Optional scheduled evidence mounted read-only by the production control API.
+ReadWritePaths=-/srv/liwan/control/config/backup-reports
 StateDirectory=liwan-control-backup
 # The directory of the per-database lock and hold files (deploy/backup/lock.py: DEFAULT_LOCK_DIR = /run/<this name>). A release reads
 # the same path, so a capture that meets a release hold exits 75 and skips. ProtectSystem=strict leaves /run read-only, so the unit

@@ -56,6 +56,7 @@ const EVENTS = {
   deletion_stuck: { title: 'تعثّر حذف مساحة عميل', plural: 'حذف مساحات متعثر', need: 'yes', collapsible: false, todo: 'افتح صفحة العميل وراجع الخطوة التي تعثرت وسببها. لا يُنفَّذ شيء غير قابل للتراجع قبل أن تنجح الخطوات السابقة.' },
   webhook_verification: { title: 'مزود الدفع أرسل رمز تسجيل الـwebhook', plural: 'رموز تسجيل webhook', need: 'yes', collapsible: false, todo: 'أدخل الرمز في لوحة مزود الدفع خلال 30 دقيقة. بعد خمس محاولات خاطئة يُقفل التسجيل.' },
   form_rejection_suppressed: { title: 'سجل رفض دفعات البطاقة توقف لطلب واحد', plural: 'طلبات توقف سجل رفض دفعاتها', need: 'yes', collapsible: false, todo: 'تجاوز طلب واحد حدّ السجل في الساعة فلم تُكتب بقية الرفضات له. افتح صفحة العميل وراجع دفعاته عند مزود الدفع، فقد يكون أحدهم يرسل دفعات بالمفتاح العام.' },
+  liwan_event_rejected: { title: 'حدث من ليوان رُفض ولم يُطبَّق', plural: 'أحداث من ليوان رُفضت', need: 'yes', collapsible: true, todo: 'راجع سبب الرفض المذكور وأصلح سببه في ليوان أو هنا. بعدها يعالج النظام الحدث من جديد عند إعادة إرساله من ليوان.' },
   attention: { title: 'يحتاج انتباهك', plural: 'بنود تحتاج انتباهك', need: 'yes', collapsible: true, todo: 'افتح قائمة الانتباه في لوحة التحكم.' },
 } as const satisfies Record<string, { title: string; plural: string; need: Need; collapsible: boolean; todo: string }>
 export type AlertEvent = keyof typeof EVENTS
@@ -224,6 +225,12 @@ async function factCandidates(pool: Pool, since: Date, now: Date): Promise<Candi
     WHERE a.action='${REJECTION_SUPPRESSED_ACTION}' AND a.created_at >= $1`, [since])).rows)
     out.push({ key: `audit:${row.id}`, event: 'form_rejection_suppressed', customerId: null, name: 'payment provider', noCustomer: true,
       lines: [`الطلب: ${cleanAlertText(row.subject, 40)}`, `آخر سبب لم يُكتب: ${cleanAlertText(row.last_reason, 40)}`] })
+
+  // A signed event from the Liwan instance that the receiver refused (src/events): its id, type and reason only, never its body.
+  for (const row of (await pool.query(`SELECT id::text AS id,type,reason,(extract(epoch FROM updated_at)*1000)::bigint AS at FROM received_events
+    WHERE status='rejected' AND updated_at >= $1`, [since])).rows)
+    out.push({ key: `liwan-event:${row.id}:${row.at}`, event: 'liwan_event_rejected', customerId: null, name: 'Liwan', noCustomer: true,
+      lines: [`معرّف الحدث: ${row.id}`, `النوع: ${cleanAlertText(row.type, 80)}`, `سبب الرفض: ${cleanAlertText(row.reason, 40)}`] })
 
   const notes = `SELECT n.id,n.amount_minor AS total_minor,n.currency,n.exponent,c.id AS customer_id,c.name FROM invoice_adjustments n JOIN customers c ON c.id=n.customer_id
     WHERE n.origin='vendor' AND n.cause='vendor_refund'`

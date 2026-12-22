@@ -36,8 +36,10 @@ export function interactiveTypes(kind: InboxChannelKind): readonly InteractiveTy
   return kind === 'tiktok' ? ['buttons'] : INTERACTIVE_TYPES
 }
 
-export function interactiveLimits(kind: InboxChannelKind): InteractiveLimitValues {
-  return kind === 'tiktok' ? { ...INTERACTIVE_LIMITS, ...TIKTOK_INTERACTIVE_LIMITS } : INTERACTIVE_LIMITS
+export function interactiveLimits(kind: InboxChannelKind, twilio = false, type?: InteractiveType): InteractiveLimitValues {
+  if (kind === 'tiktok') return { ...INTERACTIVE_LIMITS, ...TIKTOK_INTERACTIVE_LIMITS }
+  if (twilio) return { ...INTERACTIVE_LIMITS, body: type === 'cta_url' ? 640 : 1024, header: 0, footer: 0, sections: 1 }
+  return INTERACTIVE_LIMITS
 }
 
 export interface InteractiveRowDraft { title: string; description: string }
@@ -68,25 +70,29 @@ const orNull = (value: string) => value.trim() || null
  * The wire message, or null while the draft breaks a limit. Button and row ids are generated from their position, so a
  * customer's choice can be matched back to it. Several sections need a title each (WhatsApp rejects an untitled one).
  */
-export function buildInteractive(draft: InteractiveDraft, kind: InboxChannelKind = 'whatsapp'): InboxInteractive | null {
+export function buildInteractive(draft: InteractiveDraft, kind: InboxChannelKind = 'whatsapp', twilio = false): InboxInteractive | null {
   if (kind === 'tiktok') return buildTikTokCard(draft)
-  const common = { body: draft.body.trim(), header: orNull(draft.header), footer: orNull(draft.footer) }
+  const common = { body: draft.body.trim(), header: twilio ? null : orNull(draft.header), footer: twilio ? null : orNull(draft.footer) }
+  if (twilio && common.body.length > interactiveLimits(kind, twilio, draft.type).body) return null
   let candidate: unknown
   if (draft.type === 'buttons') {
     candidate = { type: 'buttons', ...common, buttons: draft.buttons.map((title, index) => ({ id: `btn_${index + 1}`, title: title.trim() })) }
   } else if (draft.type === 'list') {
+    if (twilio && draft.sections.length !== 1) return null
     if (draft.sections.length > 1 && draft.sections.some(section => !section.title.trim())) return null
     let row = 0
     candidate = {
       type: 'list', ...common, button: draft.listButton.trim(),
       sections: draft.sections.map(section => ({
-        title: orNull(section.title),
+        title: twilio ? null : orNull(section.title),
         rows: section.rows.map(item => ({ id: `row_${++row}`, title: item.title.trim(), description: orNull(item.description) })),
       })),
     }
   } else if (draft.type === 'flow') {
+    if (twilio && !['Open form', 'فتح النموذج'].includes(draft.flowCta.trim())) return null
     candidate = { type: 'flow', ...common, flow_id: draft.flowId, cta: draft.flowCta.trim() }
   } else {
+    if (twilio && !['Open link', 'فتح الرابط'].includes(draft.displayText.trim())) return null
     candidate = { type: 'cta_url', ...common, display_text: draft.displayText.trim(), url: draft.url.trim() }
   }
   const parsed = InboxInteractiveSchema.safeParse(candidate)

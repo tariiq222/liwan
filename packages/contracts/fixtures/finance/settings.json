@@ -53,6 +53,12 @@
     }
   },
   "payment_posting_mode": "immediate",
+  "payment_reminder_offsets": [
+    -3,
+    0,
+    7
+  ],
+  "payment_reminders_enabled": false,
   "pending_approval_count": 0,
   "policy": {
     "customer_invoice": {

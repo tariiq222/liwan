@@ -115,7 +115,11 @@ class LiwanInboxTenantExport(models.AbstractModel):
                 self.env, APP, 'inbox_settings', 'Settings', 'liwan.inbox.settings', fields=self._liwan_inbox_settings_export_fields(),
             ),
             *(
-                model_dataset(self.env, APP, key, title, model, attachments=files)
+                model_dataset(
+                    self.env, APP, key, title, model, attachments=files,
+                    # This local ownership grant controls deletion at Twilio.
+                    exclude=('twilio_created_here',) if key == 'inbox_templates' else (),
+                )
                 for key, title, model, files in DATASETS
             ),
         ]

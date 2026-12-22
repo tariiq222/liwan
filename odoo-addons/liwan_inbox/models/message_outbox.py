@@ -9,8 +9,15 @@ from odoo.exceptions import UserError
 
 from .abstract_interactive import COMMERCE_TYPES
 from .batch import attempt, process_each
-from .constants import BACKOFF_MINUTES, MAX_ATTEMPTS, OUTBOX_BATCH, TYPING_MAX_AGE
-from odoo.addons.liwan_inbox.adapters import errors, tiktok, whatsapp
+from .constants import (
+    BACKOFF_MINUTES,
+    HOOK_PATHS,
+    MAX_ATTEMPTS,
+    OUTBOX_BATCH,
+    TYPING_MAX_AGE,
+)
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_inbox.adapters import errors, tiktok, twilio, whatsapp
 
 _logger = logging.getLogger(__name__)
 # A media send can spend an upload timeout and a read timeout before it finishes; a younger marker may still be in
@@ -85,12 +92,15 @@ class LiwanInboxMessageOutbox(models.Model):
                 or conversation._liwan_replied_since(conversation.typing_requested_at)):
             return
         channel = conversation.channel_id
+        if channel.kind == 'whatsapp' and not channel._liwan_route().send:
+            return
         try:
-            credentials = channel._liwan_credentials()
-            if channel.kind == 'tiktok':
-                tiktok.send_action(credentials, conversation.provider_conversation_id, 'TYPING')
+            if channel._liwan_is_twilio():
+                twilio.send_typing(channel._liwan_twilio_access(), inbound.provider_message_id)
+            elif channel.kind == 'tiktok':
+                tiktok.send_action(channel._liwan_credentials(), conversation.provider_conversation_id, 'TYPING')
             else:
-                whatsapp.mark_read(credentials, inbound.provider_message_id, typing=True)
+                whatsapp.mark_read(channel._liwan_credentials(), inbound.provider_message_id, typing=True)
         except (errors.ProviderError, UserError) as error:
             _logger.warning('typing indicator of conversation %s failed: %s', conversation.id, type(error).__name__)
         else:
@@ -172,14 +182,12 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_send(self, answered=None):
         self.ensure_one()
-        conversation = self.conversation_id
-        if conversation.channel_id.state == 'disabled':
-            self._liwan_record_failure(self.env._('The channel is disabled.'), retryable=False)
-            return
         try:
             sent = self._liwan_provider_send()
         except errors.ProviderError as error:
             self._liwan_record_failure(str(error), error.retryable, error.code, unconfirmed=error.unconfirmed)
+        except LiwanAccessRule as error:
+            self._liwan_record_failure(error.message, retryable=False)
         except UserError as error:
             self._liwan_record_failure(str(error), retryable=False)
         else:
@@ -197,9 +205,13 @@ class LiwanInboxMessageOutbox(models.Model):
     def _liwan_provider_send(self):
         """Send this message and return the whatsapp.SendResult (provider message id, held for a quality check)."""
         conversation = self.conversation_id
-        if conversation.channel_id.kind == 'tiktok':
+        channel = conversation.channel_id
+        self._liwan_require_sending_channel(channel)
+        if channel.kind == 'tiktok':
             return self._liwan_tiktok_provider_send(conversation)
-        credentials = conversation.channel_id._liwan_credentials()
+        if channel._liwan_is_twilio():
+            return self._liwan_twilio_provider_send(conversation)
+        credentials = channel._liwan_credentials()
         to = conversation.identity_id.address
         context_id = self.reply_to_id.provider_message_id or None
         if self.template_name:
@@ -223,6 +235,51 @@ class LiwanInboxMessageOutbox(models.Model):
         else:
             provider_id = whatsapp.send_text(credentials, to, self.body, context_id)
         return whatsapp.SendResult(provider_id, held=False)
+
+    def _liwan_twilio_provider_send(self, conversation):
+        channel = conversation.channel_id
+        options = self._liwan_twilio_send_options()
+        return twilio.send(
+            channel._liwan_twilio_access(), channel.phone_number_id,
+            '+' + conversation.identity_id.address.removeprefix('+'),
+            twilio.callback_url(channel.get_base_url(), HOOK_PATHS['whatsapp']), **options,
+        )
+
+    def _liwan_twilio_send_options(self):
+        if self.reply_to_id:
+            raise UserError(self.env._('Twilio does not support quoting a message in this inbox.'))
+        if self.template_name or self.kind == 'template':
+            template = self.template_id
+            if template.channel_id != self.conversation_id.channel_id or template.status != 'approved' or not template.supported:
+                raise UserError(self.env._('The template is not an approved, supported template of this conversation channel.'))
+            self._liwan_require_twilio_template(
+                template, {'header': self.template_header != 'none'}, self.template_button_ids.filtered('value'),
+            )
+            return {
+                'content_sid': template.provider_template_id,
+                'variables': {str(index): str(value) for index, value in enumerate(self.template_params or (), 1)},
+            }
+        if self.kind == 'location':
+            coordinates = f'{self.latitude},{self.longitude}'
+            label = (self.location_address or '').replace('|', ' ')
+            return {'body': self.location_name or label or coordinates,
+                    'persistent_action': f'geo:{coordinates}|{label}' if label else f'geo:{coordinates}'}
+        if self.kind in whatsapp.MEDIA_KINDS:
+            caption = self._liwan_caption()
+            if caption and self.kind != 'image':
+                raise UserError(self.env._('Twilio only supports captions on images.'))
+            url = self._liwan_twilio_media_url()
+            if not url:
+                raise UserError(self.env._('A temporary media URL is required to send this file through Twilio.'))
+            return {'body': caption or None, 'media_url': url}
+        if self.kind == 'interactive' or self.kind in COMMERCE_TYPES:
+            sid, variables = self._liwan_twilio_content()
+            if not sid:
+                raise UserError(self.env._('A Twilio Content template is required to send this message.'))
+            return {'content_sid': sid, 'variables': variables}
+        if self.kind != 'text' or not self.body or len(self.body) > twilio.TEXT_MAX:
+            raise UserError(self.env._('This message type cannot be sent through Twilio.'))
+        return {'body': self.body}
 
     def _liwan_tiktok_provider_send(self, conversation):
         """A text, an image or a button card to the conversation's TikTok id (the card title is its body)."""
@@ -301,8 +358,12 @@ class LiwanInboxMessageOutbox(models.Model):
 
     def _liwan_send_reaction(self):
         self.ensure_one()
+        channel = self.conversation_id.channel_id
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
+            self._liwan_reaction_failed(retryable=False)
+            return
         try:
-            credentials = self.conversation_id.channel_id._liwan_credentials()
+            credentials = channel._liwan_credentials()
             whatsapp.send_reaction(
                 credentials, self.conversation_id.identity_id.address, self.provider_message_id, self.agent_reaction or '',
             )
@@ -323,9 +384,13 @@ class LiwanInboxMessageOutbox(models.Model):
     def _liwan_send_read_receipt(self):
         self.ensure_one()
         conversation = self.conversation_id
+        channel = conversation.channel_id
+        if channel.kind == 'whatsapp' and (channel._liwan_is_twilio() or not channel._liwan_route().send):
+            self._liwan_receipt_failed(retryable=False)
+            return
         try:
-            credentials = conversation.channel_id._liwan_credentials()
-            if conversation.channel_id.kind == 'tiktok':
+            credentials = channel._liwan_credentials()
+            if channel.kind == 'tiktok':
                 tiktok.send_action(credentials, conversation.provider_conversation_id, 'MARK_READ')
             else:
                 whatsapp.mark_read(credentials, self.provider_message_id)

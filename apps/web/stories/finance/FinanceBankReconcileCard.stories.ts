@@ -10,6 +10,8 @@ const defaultRow = { segregation: 'off' as const, approval: 'off' as const, thre
 const settings = FinanceSettingsSchema.parse({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   credit_open_cheques: 'count',
   vendor_withholding: 'suggest',
   statement_locked_lines: 'refuse_file',
@@ -43,7 +45,7 @@ const settings = FinanceSettingsSchema.parse({
 
 const meta = {
   title: 'Finance/FinanceBankReconcileCard', component: FinanceBankReconcileCard,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:147', 'نطاق المطابقة التلقائية لكشف الحساب البنكي (المؤكدة فقط أو مع اقتراح القواعد للمراجعة)، في تبويب الأقسام بإعدادات المالية.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:148', 'نطاق المطابقة التلقائية لكشف الحساب البنكي (المؤكدة فقط أو مع اقتراح القواعد للمراجعة)، في تبويب الأقسام بإعدادات المالية.') },
   render: args => ({
     components: { FinanceBankReconcileCard },
     setup() {

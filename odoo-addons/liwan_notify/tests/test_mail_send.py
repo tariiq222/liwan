@@ -21,6 +21,7 @@ from odoo.addons.liwan_notify.models.mail_mail import (
     RETENTION,
     RETRY_DELAYS,
 )
+from odoo.addons.liwan_notify.models.mail_send import deliverable_email
 
 SENDER = 'no-reply@liwanos.example'
 NOON = datetime(2026, 11, 16, 12, 30, 15)
@@ -493,3 +494,34 @@ class TestMailSend(TransactionCase):
         self._fail(out_of_range, 'mail_smtp', 0)
         self.env['mail.mail']._liwan_retry_failed()
         self.assertEqual((sent.state, cancelled.state, stock.state, out_of_range.state), ('sent', 'cancel', 'exception', 'exception'))
+
+    def test_cancel_queued_cancels_only_the_rows_of_the_kind_and_records_that_may_still_leave(self):
+        other = self.env['res.partner'].create({'name': 'Other source'})
+        waiting, held, retrying, final, sent = (self._send() for _index in range(5))
+        held.write({'state': 'exception', 'failure_type': 'unknown', 'failure_reason': HOLD_REASONS[0]})
+        self._fail(retrying, 'mail_smtp', 1)
+        self._fail(final, 'mail_email_invalid', 1)
+        sent.write({'state': 'sent'})
+        other_kind = self.send_service._liwan_send(
+            'res.partner', self.partner.id, 'other.kind', ['a@example.com'], 'S', '<p>B</p>',
+        ).sudo()
+        other_record = self.send_service._liwan_send(
+            'res.partner', other.id, 'test.kind', ['a@example.com'], 'S', '<p>B</p>',
+        ).sudo()
+        user = new_test_user(self.env, login='mail_cancel_user', name='Plain', groups='base.group_user')
+        self.send_service.with_user(user)._liwan_cancel_queued('res.partner', [self.partner.id], 'test.kind')
+        self.assertEqual(
+            [mail.state for mail in (waiting, held, retrying, final, sent, other_kind, other_record)],
+            ['cancel', 'cancel', 'cancel', 'exception', 'sent', 'outgoing', 'outgoing'],
+        )
+
+    def test_cancel_queued_without_records_changes_nothing(self):
+        mail = self._send()
+        self.send_service._liwan_cancel_queued('res.partner', [], 'test.kind')
+        self.assertEqual(mail.state, 'outgoing')
+
+    def test_deliverable_email_takes_exactly_one_address_with_a_local_part_and_a_domain(self):
+        for text in ('ali@example.com', 'Ali <ali@example.com>', ' ali@example.com '):
+            self.assertTrue(deliverable_email(text), text)
+        for text in (None, False, '', 'ali@', '@example.com', 'ali', 'a@b@c', 'a@example.com, b@example.com'):
+            self.assertFalse(deliverable_email(text), text)

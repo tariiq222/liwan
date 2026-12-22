@@ -3,7 +3,6 @@ from datetime import timedelta
 
 from odoo import api, fields, models
 from odoo.tools import (
-    email_normalize,
     html2plaintext,
     plaintext2html,
 )
@@ -20,6 +19,7 @@ from .sales_settings import (
     payments_open,
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_notify.models.mail_send import deliverable_email
 from odoo.addons.liwan_products.models.products_service import (
     QUANTITY_BOUNDS,
     valid_quantity,
@@ -42,14 +42,6 @@ EXPIRY_REFUSED = ('send', 'confirm')
 def _invalid(field, message):
     code = 'invalid'
     raise LiwanAccessRule(code, message, field=field, status=422)
-
-
-def _deliverable_email(text):
-    """Whether ``text`` holds exactly one address the mail queue can send to. The queue itself splits the field with
-    ``email_split`` (``getaddresses``), so ``email_normalize`` (strict: one address, none otherwise) decides; what it
-    still lets through, such as ``a@b@c`` read as ``@c``, needs a local part and a domain."""
-    local, _, domain = (email_normalize(text) or '').partition('@')
-    return bool(local and domain and '@' not in domain)
 
 
 def _invalid_code(code, message):
@@ -253,7 +245,7 @@ class LiwanSalesService(models.AbstractModel):
         answer and signature; 409 ``quotation_answered`` first when the tenant refuses to resend an answered one), makes the access token and queues the e-mail with the PDF and the link of the public page.
         """
         order = self._liwan_writable(order_id, 'send')
-        if not _deliverable_email(order.partner_id.email):
+        if not deliverable_email(order.partner_id.email):
             _invalid_code('customer_email_missing', 'the customer has no usable e-mail address')
         self._liwan_require_product_line(order)
         sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()

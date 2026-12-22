@@ -91,3 +91,6 @@ access_finance_bank_proposal_read,finance bank read: liwan.finance.bank.proposal
 access_finance_bank_proposal_manage,finance bank manage: liwan.finance.bank.proposal,model_liwan_finance_bank_proposal,group_cap_finance_bank_manage,1,1,1,1
 access_finance_bank_proposal_setup_manage,finance setup manage: liwan.finance.bank.proposal,model_liwan_finance_bank_proposal,group_cap_finance_setup_manage,1,0,0,1
 access_finance_reconcile_model_setup_manage,finance setup manage: account.reconcile.model,account.model_account_reconcile_model,group_cap_finance_setup_manage,1,1,0,0
+access_finance_payment_reminder_step_read,finance setup read: liwan.finance.payment.reminder.step,model_liwan_finance_payment_reminder_step,group_cap_finance_setup_read,1,0,0,0
+access_finance_payment_reminder_step_manage,finance setup manage: liwan.finance.payment.reminder.step,model_liwan_finance_payment_reminder_step,group_cap_finance_setup_manage,1,1,1,1
+access_finance_payment_reminder_read,finance setup read: liwan.finance.payment.reminder,model_liwan_finance_payment_reminder,group_cap_finance_setup_read,1,0,0,0

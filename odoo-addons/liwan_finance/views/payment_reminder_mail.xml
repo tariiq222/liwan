@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The body of a customer payment reminder (models/payment_reminder.py), Arabic then English. Every value is
+         escaped by t-out / t-att; no client HTML reaches it. -->
+    <template id="payment_reminder_mail">
+        <div dir="rtl">
+            <p>تذكير من <t t-out="company_name"/> بسداد الفاتورة <t t-out="number"/>.</p>
+            <p>المبلغ المستحق: <t t-out="amount"/></p>
+            <p>تاريخ الاستحقاق: <t t-out="due_date"/></p>
+            <p t-if="days_late &gt; 0">الفاتورة متأخرة عن تاريخ استحقاقها. أيام التأخير: <t t-out="days_late"/></p>
+            <p t-elif="days_late &lt; 0">الأيام المتبقية على تاريخ الاستحقاق: <t t-out="-days_late"/></p>
+            <p t-else="">تستحق الفاتورة اليوم.</p>
+            <p t-if="link"><a t-att-href="link" style="display: inline-block; padding: 10px 20px; background-color: #14102a; color: #ffffff; text-decoration: none; border-radius: 6px;">ادفع الآن</a></p>
+            <p t-if="link">أو افتح هذا الرابط: <a t-att-href="link"><t t-out="link"/></a></p>
+        </div>
+        <hr/>
+        <div dir="ltr">
+            <p>A reminder from <t t-out="company_name"/> to pay invoice <t t-out="number"/>.</p>
+            <p>Amount due: <t t-out="amount"/></p>
+            <p>Due date: <t t-out="due_date"/></p>
+            <p t-if="days_late &gt; 0">Overdue by <t t-out="days_late"/> <t t-if="days_late == 1">day</t><t t-else="">days</t>.</p>
+            <p t-elif="days_late &lt; 0">Due in <t t-out="-days_late"/> <t t-if="days_late == -1">day</t><t t-else="">days</t>.</p>
+            <p t-else="">Due today.</p>
+            <p t-if="link"><a t-att-href="link" style="display: inline-block; padding: 10px 20px; background-color: #14102a; color: #ffffff; text-decoration: none; border-radius: 6px;">Pay now</a></p>
+            <p t-if="link">Or open this link: <a t-att-href="link"><t t-out="link"/></a></p>
+        </div>
+    </template>
+</odoo>

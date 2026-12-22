@@ -1546,8 +1546,8 @@ def check_tenant_backup_unit(ctx: Context) -> Status:
 
 
 def control_backup_state_problem(ctx: Context) -> str:
-    """The "daily owed" marker must survive a run: its directory (the setting, else the work root plus ``.state``, as
-    ``backup-control-plane.sh`` reads them) lies inside the unit's StateDirectory, the only place the sandboxed unit may write."""
+    """The daily schedule state must survive a run: its directory (the setting, else the work root plus ``.state``, as
+    ``python3 -B -m deploy.backup.schedule control`` reads them) lies inside the unit's StateDirectory, the private location for control-plane schedule state."""
     if inspect(ctx.host, CONTROL_BACKUP_ENV_FILE, REGULAR_FILE) is None:
         return f'{CONTROL_BACKUP_ENV_FILE} does not exist'
     values = ctx.host.read_env(CONTROL_BACKUP_ENV_FILE)

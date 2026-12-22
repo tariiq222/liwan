@@ -6,9 +6,9 @@ from markupsafe import Markup
 from odoo import api, models
 from odoo.exceptions import UserError
 
-from .sales_service import _deliverable_email
 from .sales_settings import payments_open
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_notify.models.mail_send import deliverable_email
 
 REPORT = 'sale.action_report_saleorder'
 # wkhtmltopdf states in which the PDF cannot be produced (the others are quality warnings).
@@ -130,7 +130,7 @@ class LiwanSalesDocument(models.AbstractModel):
             en_notes=self._liwan_note_markup(notes, 'en'),
         )
         send = self.env['liwan.mail.send']
-        if not _deliverable_email(order.partner_id.email) or not send._liwan_sender_or_refusal()[0]:
+        if not deliverable_email(order.partner_id.email) or not send._liwan_sender_or_refusal()[0]:
             return send.env['mail.mail']
         return send._liwan_send(
             order._name, order.id, kind, [order.partner_id.email], subject, body,

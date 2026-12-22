@@ -15,6 +15,7 @@ const id = computed(() => {
   return Number.isSafeInteger(value) && value > 0 ? value : null
 })
 const channel = useInboxChannelRef(id)
+const requiresMeta = computed(() => channel.data.value?.provider === 'twilio' && !channel.data.value.has_meta)
 const { mutate: sync, isPending: syncing } = useSyncInboxFlows(() => id.value ?? 0)
 const readable = computed(() => can('inbox.channels.manage') || can('inbox.flows.manage'))
 const manage = computed(() => can('inbox.flows.manage'))
@@ -33,10 +34,11 @@ function runSync() {
     :error="id === null ? { status: 404 } : channel.error.value"
     @retry="hydrated && channel.refetch()"
   >
-    <template v-if="id && readable && manage" #actions>
+    <template v-if="id && channel.data.value && !requiresMeta && readable && manage" #actions>
       <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="!hydrated || syncing" :label="t('inbox.flows.sync')" data-testid="inbox-flows-sync" @click="runSync" />
     </template>
-    <InboxFlowList v-if="id && readable" :channel-id="id" />
-    <SharedForbiddenState v-else-if="id" />
+    <UAlert v-if="requiresMeta" color="info" variant="subtle" icon="i-lucide-info" :title="t('inbox.settings.channels.twilio.metaRequired')" />
+    <InboxFlowList v-else-if="id && readable && channel.data.value" :channel-id="id" />
+    <SharedForbiddenState v-else-if="id && !readable" />
   </SharedRecordPage>
 </template>

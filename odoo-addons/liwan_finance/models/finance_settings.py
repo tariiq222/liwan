@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import api, fields, models
+from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError
 
 from .approval_control import lock, lock_documents
@@ -8,6 +8,14 @@ from .credit_limit import (
     CREDIT_OPEN_CHEQUES,
     credit_limit_mode_for,
     default_credit_limit,
+)
+from .payment_reminder import (
+    DEFAULT_OFFSETS,
+    ENABLED_KEY,
+    OFFSETS_KEY,
+    reminder_changes,
+    replace_steps,
+    stored_offsets,
 )
 from .posting_policy import invalid, validate_patch
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -139,6 +147,9 @@ class LiwanFinanceSettings(models.Model):
     credit_limit_block = fields.Boolean(default=False, copy=False)
     credit_limit_mode = fields.Selection(CREDIT_LIMIT_MODES, compute='_compute_credit_limit_settings', store=False)
     account_default_credit_limit = fields.Float(compute='_compute_credit_limit_settings', store=False)
+    # Payment reminders (models/payment_reminder.py): the switch and the reminder days relative to the due date.
+    payment_reminders_enabled = fields.Boolean(default=False)
+    payment_reminder_step_ids = fields.One2many('liwan.finance.payment.reminder.step', 'settings_id')
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'one finance settings record per company')
     _revision_positive = models.Constraint('CHECK(revision > 0)', 'the revision is a positive number')
@@ -248,6 +259,9 @@ class LiwanFinanceSettings(models.Model):
             values['module_approvals'] = False
             if source and company.currency_id != source.company_id.currency_id:
                 values['branch_policy'] = 'own'
+        values[ENABLED_KEY] = bool(source and source[ENABLED_KEY])
+        offsets = stored_offsets(source) if source else DEFAULT_OFFSETS
+        values['payment_reminder_step_ids'] = [Command.create({'offset_days': offset}) for offset in offsets]
         return super().create([{'company_id': company.id, **values}])
 
     @staticmethod
@@ -458,7 +472,7 @@ class LiwanFinanceSettings(models.Model):
             refusals['cheques_postdated'] = ('postdated_cheques_open', 'settle open postdated cheques before switching postdating off')
         return refusals
 
-    def _liwan_apply(self, revision, modules=None, choices=None, policy=None, effective_source_revision=None, confirm_own=False, credit_limit=None):
+    def _liwan_apply(self, revision, modules=None, choices=None, policy=None, effective_source_revision=None, confirm_own=False, credit_limit=None, reminders=None):
         self.ensure_one()
         if self.company_id != self.env.company or not self._liwan_can_manage():
             code = 'forbidden'
@@ -466,9 +480,10 @@ class LiwanFinanceSettings(models.Model):
         with self.env.cr.savepoint():
             return self._liwan_apply_locked(
                 revision, modules or {}, choices or {}, policy, effective_source_revision, confirm_own, credit_limit or {},
+                reminders or {},
             )
 
-    def _liwan_apply_locked(self, revision, modules, choices, policy, effective_source_revision, confirm_own, credit_limit=None):
+    def _liwan_apply_locked(self, revision, modules, choices, policy, effective_source_revision, confirm_own, credit_limit=None, reminders=None):
         """Write the switches ``modules`` (``{key: bool}``) and/or the choice values ``choices`` (``{key: str}``) read at
         ``revision``; the record after the write is ``self``.
 
@@ -538,11 +553,17 @@ class LiwanFinanceSettings(models.Model):
             if local.company_id.currency_id.compare_amounts(after_default, before_default) != 0:
                 changes['account_default_credit_limit'] = (before_default, after_default)
                 ce_default = after_default
+        reminders_changed = reminder_changes(local, reminders or {})
+        changes.update(reminders_changed)
+        if ENABLED_KEY in reminders_changed:
+            written[ENABLED_KEY] = reminders_changed[ENABLED_KEY][1]
         if policy:
             local.policy_ids._liwan_update_policy(policy, changes)
         if not changes:
             return self
         super().write({**written, **choices_changed, 'revision': revision + 1})
+        if OFFSETS_KEY in reminders_changed:
+            replace_steps(local, reminders_changed[OFFSETS_KEY][1])
         if changed.get('recurring') is False:
             # The checked, locked local policy row provides access even to a setup-only manager.
             drafts = local.env['account.move'].search(local._liwan_periodic_domain(), order='id')

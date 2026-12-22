@@ -11,6 +11,11 @@ from odoo.addons.liwan_inbox.serializers.refs import dump_ref
 MEDIA_KINDS = frozenset({'image', 'video', 'audio', 'document', 'sticker'})
 
 
+def dump_channel_provider(channel):
+    """Extra channel details for Twilio work and conversation references."""
+    return {'provider': 'twilio', 'has_meta': channel._liwan_has_meta()} if channel._liwan_is_twilio() else {}
+
+
 def dump_contact(contact):
     return {
         'id': contact.id, 'name': contact.name, 'phone': contact.phone or None, 'email': contact.email or None,
@@ -32,7 +37,7 @@ def dump_conversation(conversation):
         'contact': dump_contact(conversation.contact_id),
         'channel': {
             'id': conversation.channel_id.id, 'name': conversation.channel_id.name,
-            'kind': conversation.channel_id.kind,
+            'kind': conversation.channel_id.kind, **dump_channel_provider(conversation.channel_id),
         },
         'department': dump_ref(conversation.department_id),
         'assignee': dump_ref(conversation.assignee_id),

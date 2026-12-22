@@ -16,11 +16,15 @@ export type Config = {
   internalEffect?: { key: string; url?: string; ca?: Buffer; host?: string; port?: number; tls?: { key: Buffer; cert: Buffer } }
   /** The owner address that is told about each "contact us" request from the marketing site; unset turns the public contact route off. */
   contactNotifyEmail?: string
+  /** The Liwan instance whose signed events POST /v1/liwan/events accepts (src/events); unset turns the route off (404). */
+  liwanEvents?: { secret: string; sourceUrl: string }
   installationId: string
   key: string
   inventoryPath: string
   managedInventoryPath?: string
   tenantRegistryPath?: string
+  /** Operator-owned read-only mount of projected backup evidence. */
+  backupReportDir?: string
   /** Where the platform AI provider file for the shared AI service is written (spec 2026-11-04 §6.13); unset: the choice is stored but not delivered. */
   aiPlatformProviderPath?: string
   stateDir: string
@@ -54,23 +58,25 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const admin = adminConfig(process.env)
   const tokenRing = paymentTokenKeyring(process.env)
   const contactNotifyEmail = contactNotifyEmailConfig(process.env)
+  const liwanEvents = liwanEventsConfig(process.env)
   const inventoryPath = required('LIWAN_CLI_INVENTORY')
   const managedInventoryPath = process.env.LIWAN_MANAGED_INVENTORY
   const sharedRuntimeConfigPath = process.env.LIWAN_SHARED_RUNTIME_CONFIG
   const tenantRegistryPath = process.env.LIWAN_TENANT_REGISTRY_PATH
+  const backupReportDir = process.env.LIWAN_BACKUP_REPORT_DIR
   const aiPlatformProviderPath = process.env.LIWAN_AI_PLATFORM_PROVIDER_PATH
   const effectSocket = process.env.LIWAN_EFFECT_SOCKET
   const effectNetworkSocket = process.env.LIWAN_EFFECT_NETWORK_SOCKET
   const stateDir = required('LIWAN_CLI_STATE_DIR')
   const repositoryRoot = required('LIWAN_REPOSITORY_ROOT')
-  for (const path of [inventoryPath, managedInventoryPath, tenantRegistryPath, aiPlatformProviderPath, sharedRuntimeConfigPath, effectSocket, effectNetworkSocket, stateDir, repositoryRoot]) if (path && !isAbsolute(path)) throw new Error('operator paths must be absolute')
+  for (const path of [inventoryPath, managedInventoryPath, tenantRegistryPath, backupReportDir, aiPlatformProviderPath, sharedRuntimeConfigPath, effectSocket, effectNetworkSocket, stateDir, repositoryRoot]) if (path && !isAbsolute(path)) throw new Error('operator paths must be absolute')
   const host = process.env.CONTROL_HOST ?? '127.0.0.1'
   const port = Number(process.env.CONTROL_PORT ?? '4179')
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('invalid CONTROL_PORT')
   const tlsKey = process.env.CONTROL_TLS_KEY
   const tlsCert = process.env.CONTROL_TLS_CERT
   if (!isLoopbackHost(host) && (!tlsKey || !tlsCert)) throw new Error('HTTPS is required outside loopback')
-  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
+  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), ...(liwanEvents ? { liwanEvents } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(backupReportDir ? { backupReportDir } : {}), ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
     tls: tlsKey && tlsCert ? { key: readFileSync(tlsKey), cert: readFileSync(tlsCert) } : undefined }
 }
 
@@ -80,6 +86,30 @@ export function contactNotifyEmailConfig(env: Record<string, string | undefined>
   if (!value) return undefined
   if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value)) throw new Error('CONTACT_NOTIFY_EMAIL must be a single email address')
   return value
+}
+
+/** The endpoint secret the Liwan instance showed when the endpoint was created, and the instance's base URL. Both or neither:
+ * one alone is a half-configured link. Errors name the key, never its value. */
+export function liwanEventsConfig(env: Record<string, string | undefined>): Config['liwanEvents'] {
+  const secret = env.LIWAN_EVENTS_SECRET
+  const sourceUrl = env.LIWAN_SOURCE_URL
+  if (!secret && !sourceUrl) return undefined
+  if (!secret) throw new Error('LIWAN_EVENTS_SECRET is required when LIWAN_SOURCE_URL is set')
+  if (!sourceUrl) throw new Error('LIWAN_SOURCE_URL is required when LIWAN_EVENTS_SECRET is set')
+  if (!/^whsec_[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error('LIWAN_EVENTS_SECRET must be the endpoint secret the Liwan instance showed: whsec_ followed by 43 URL-safe characters')
+  const serviceKeys = [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]
+  if (serviceKeys.includes(secret)) throw new Error('LIWAN_EVENTS_SECRET must be distinct from every service key')
+  return { secret, sourceUrl: liwanSourceUrl(sourceUrl) }
+}
+
+/** An https base URL (http only on this machine) without credentials, query or fragment, kept without a trailing slash. */
+function liwanSourceUrl(value: string): string {
+  const invalid = () => new Error('LIWAN_SOURCE_URL must be an https URL (http only on a loopback host) without credentials, query or fragment')
+  let url: URL
+  try { url = new URL(value) } catch { throw invalid() }
+  const loopbackHttp = url.protocol === 'http:' && isLoopbackHost(url.hostname)
+  if ((url.protocol !== 'https:' && !loopbackHttp) || url.username || url.password || /[?#]/.test(value)) throw invalid()
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
 }
 
 /** Vendor admin sign-in is off without ADMIN_SECRET_KEYS. Every secret of its ring must be its own key, never a service key. */

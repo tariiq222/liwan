@@ -170,7 +170,10 @@ class LiwanInboxConversation(models.Model):
         throttled = self.typing_requested_at and now - self.typing_requested_at < TYPING_THROTTLE
         if not self._liwan_latest_inbound() or not window_open or throttled:
             return
-        if self.state == 'closed' or self.channel_id.state == 'disabled':
+        channel = self.channel_id
+        if self.state == 'closed' or channel.state == 'disabled' or (
+            channel.kind == 'whatsapp' and not channel._liwan_route().send
+        ):
             return
         self.write({'typing_requested_at': now, 'typing_pending': True})
         self.env['liwan.inbox.message']._liwan_wake_outbox()

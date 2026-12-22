@@ -947,6 +947,53 @@
     },
     {
       "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
+      "line": 275,
+      "class": "AccountMove",
+      "model": "account.move",
+      "method": "_invoice_paid_hook",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move.py",
+          "line": 7365,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "4f53cda18c2baa0c"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 135,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "2208e68002f1b5d5"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
+      "file": "odoo-addons/liwan_finance/models/payment_reminder.py",
+      "line": 291,
+      "class": "AccountMoveLine",
+      "model": "account.move.line",
+      "method": "_reconcile_post_hook",
+      "stock": [
+        {
+          "module": "account",
+          "file": "addons/account/models/account_move_line.py",
+          "line": 2786,
+          "class": "AccountMoveLine",
+          "decorators": [],
+          "params": "self, data",
+          "body_sha256": "a2dbe3121eed0bd0"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_finance",
       "file": "odoo-addons/liwan_finance/models/payment_transaction.py",
       "line": 76,
       "class": "PaymentTransaction",
@@ -1815,7 +1862,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 163,
+      "line": 184,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_toggle_post_processing_cron",
@@ -1836,7 +1883,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 195,
+      "line": 217,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_send_api_request",
@@ -1855,7 +1902,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 212,
+      "line": 234,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_log_request",
@@ -1874,7 +1921,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 219,
+      "line": 241,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_parse_response_error",
@@ -1902,7 +1949,195 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_provider.py",
-      "line": 230,
+      "line": 252,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_log_response",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 879,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, response, *, reference ~ None",
+          "body_sha256": "5bcaa80fff3b8064"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 60,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_get_supported_currencies",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 211,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "e370b019f3e61654"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 66,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_get_default_payment_method_codes",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 451,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "b93c918b141733db"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_provider.py",
+          "line": 82,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "1a0bcc7bf8a60e76"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 72,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_build_request_url",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 816,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, endpoint, **kwargs",
+          "body_sha256": "e53fbd170ecedaca"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_provider.py",
+          "line": 208,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, endpoint, **kwargs",
+          "body_sha256": "4a73726e9483faac"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 77,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_build_request_headers",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 828,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, method, endpoint, payload, **kwargs",
+          "body_sha256": "80a6359fc456cccb"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_provider.py",
+          "line": 227,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, *args, is_refresh_token_request ~ False, is_client_request ~ False, **kwargs",
+          "body_sha256": "5500c855be055c46"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 82,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_build_request_auth",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 842,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, **kwargs",
+          "body_sha256": "8decca45b119da17"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 88,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_parse_response_error",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 925,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, response",
+          "body_sha256": "b6604f24e045987b"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_provider.py",
+          "line": 260,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, response",
+          "body_sha256": "65edf5ebe2eb42d6"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 94,
+      "class": "PaymentProvider",
+      "model": "payment.provider",
+      "method": "_log_request",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_provider.py",
+          "line": 853,
+          "class": "PaymentProvider",
+          "decorators": [],
+          "params": "self, method, url, payload, *, reference ~ None",
+          "body_sha256": "39bd052d67d73f9f"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_provider_moyasar.py",
+      "line": 101,
       "class": "PaymentProvider",
       "model": "payment.provider",
       "method": "_log_response",
@@ -1921,7 +2156,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 79,
+      "line": 81,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_process",
@@ -1940,7 +2175,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 111,
+      "line": 113,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_apply_updates",
@@ -1968,7 +2203,7 @@
     {
       "addon": "liwan_payments",
       "file": "odoo-addons/liwan_payments/models/payment_transaction.py",
-      "line": 151,
+      "line": 153,
       "class": "PaymentTransaction",
       "model": "payment.transaction",
       "method": "_set_error",
@@ -1981,6 +2216,90 @@
           "decorators": [],
           "params": "self, state_message, extra_allowed_states ~ ()",
           "body_sha256": "f30acba8ca803393"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
+      "line": 45,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_get_specific_rendering_values",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_transaction.py",
+          "line": 534,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, processing_values",
+          "body_sha256": "d86ff9e8fc9b9985"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_transaction.py",
+          "line": 42,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, processing_values",
+          "body_sha256": "0aedaffdebc23d94"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
+      "line": 126,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_extract_amount_data",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_transaction.py",
+          "line": 845,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, payment_data",
+          "body_sha256": "80a6359fc456cccb"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_transaction.py",
+          "line": 125,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, payment_data",
+          "body_sha256": "fe9a5b203e0defe4"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_payments",
+      "file": "odoo-addons/liwan_payments/models/payment_transaction_moyasar.py",
+      "line": 134,
+      "class": "PaymentTransaction",
+      "model": "payment.transaction",
+      "method": "_apply_updates",
+      "stock": [
+        {
+          "module": "payment",
+          "file": "addons/payment/models/payment_transaction.py",
+          "line": 858,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, payment_data",
+          "body_sha256": "59c998881ab8db05"
+        },
+        {
+          "module": "payment_paymob",
+          "file": "addons/payment_paymob/models/payment_transaction.py",
+          "line": 138,
+          "class": "PaymentTransaction",
+          "decorators": [],
+          "params": "self, payment_data",
+          "body_sha256": "de75603a19c440c4"
         }
       ]
     },

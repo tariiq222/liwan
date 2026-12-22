@@ -22,6 +22,8 @@ KEYS = (
     'finance_payment_withholding',
     'finance_partners',
     'finance_settings',
+    'finance_payment_reminder_steps',
+    'finance_payment_reminders',
     'finance_currency_rates',
     'finance_fx_revaluations',
     'finance_fx_revaluation_lines',
@@ -152,8 +154,10 @@ class TestFinanceTenantExport(TransactionCase):
             'finance_settings': (
                 'id', 'company_id', 'revision', 'module_assets', 'module_multi_currency',
                 'module_recurring', 'recurring_on_lock', 'cheques_postdated', 'fx_reversal', 'fx_revaluation_method',
-                'auto_match_scope',
+                'auto_match_scope', 'payment_reminders_enabled',
             ),
+            'finance_payment_reminder_steps': ('id', 'company_id', 'settings_id', 'offset_days'),
+            'finance_payment_reminders': ('id', 'company_id', 'move_id', 'offset_days', 'due_date', 'mail_id', 'create_date'),
             'finance_currency_rates': ('id', 'currency_id', 'company_id', 'rate'),
             'finance_fx_revaluations': ('id', 'date', 'method', 'reversal', 'company_id'),
             'finance_fx_revaluation_lines': ('id', 'run_id', 'currency_id', 'company_id', 'adjustment'),
@@ -189,6 +193,9 @@ class TestFinanceTenantExport(TransactionCase):
             column(datasets['finance_zakat_adjustments'], rows_of(datasets['finance_zakat_adjustments']), 'id'),
         )
         self.assertTrue(datasets['finance_partners']['filter']['scope'])
+        steps = self.env['liwan.finance.settings'].search([('company_id', '=', branch.id)]).payment_reminder_step_ids
+        step_ids = set(column(datasets['finance_payment_reminder_steps'], rows_of(datasets['finance_payment_reminder_steps']), 'id'))
+        self.assertTrue(steps and set(steps.ids) <= step_ids)
 
         # T1 fields travel with their datasets: position, mapping relations, party override and line nature.
         position_header = datasets['finance_fiscal_positions']['header']

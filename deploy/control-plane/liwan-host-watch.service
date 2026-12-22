@@ -1,7 +1,7 @@
 # systemd unit that watches the OTHER host from outside, once per start (python3 -B -m deploy.host_checks watch): the watched host's
 # public health addresses must answer over HTTPS with a valid certificate, and its newest tenant and control plane backups in the bucket
-# must be fresh (the same age check as the backup run). Bucket and HTTPS probes only: it opens no database and reads no registry of the
-# watched host, and it alerts through the channels of this host. The two Oracle VMs watch each other (owner decision D1): install it on
+# must be fresh (the same age check as the backup run). An optional local copy of the watched registry supplies tenant scope.
+# It opens no database and alerts through the channels of this host. The two Oracle VMs watch each other (owner decision D1): install it on
 # staging to watch production and on production to watch staging. If both hosts are down at once (a Jeddah-wide outage) nobody watches.
 # The unit fails (non-zero exit, a line in the journal) when an alert was not delivered, a probe could not run, or no channel is configured.
 # liwan-host-watch.timer starts it every five minutes.
@@ -16,7 +16,8 @@
 #   * /etc/liwan/host-watch.env, operator-owned, mode 0600, plain KEY=value lines (see the example file): the watched host's name, its
 #     health addresses and its backup sources, the bucket and its read key, and this host's LIWAN_ALERT_* channels. Values never go in
 #     this unit file.
-#   * `python3` and `openssl` (the backup package) on the host. No `node`, `psql` or database access is needed.
+#   * `python3` and `openssl` (the backup package) on the host. The optional registry copy uses `node`.
+#   * If publishing watch evidence, precreate its directory within StateDirectory or make the chosen directory writable in a drop-in.
 [Unit]
 Description=Liwan watcher of the other host (HTTPS probes and backup freshness)
 Documentation=file:///opt/liwan/current/deploy/OPERATIONS.md

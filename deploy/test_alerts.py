@@ -643,11 +643,11 @@ class TestSelfMeasuringChecks(unittest.TestCase):
     def test_a_stuck_cron_alerts(self):
         self.assert_alerts(CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': '1'}), True)
 
-    def test_unresolved_paymob_checkouts_alert_and_are_counted(self):
+    def test_unresolved_gateway_checkouts_alert_and_are_counted(self):
         code, stdout, _, _ = self.run_check(CHECK_COMMANDS[5], fake_probes(answers={'payment_provider': '3'}))
         payload = json.loads(stdout)
         self.assertEqual((code, payload['event']), (alerts.EXIT_OK, 'checkout_unresolved'))
-        self.assertIn('paymob_checkout: 3', payload['body'])
+        self.assertIn('gateway_checkout: 3', payload['body'])
         self.assertIn(f'{alerts.DEFAULT_CHECKOUT_UNRESOLVED_SECONDS} ثانية', payload['body'])
 
     def test_a_database_without_payment_transactions_has_no_checkout_to_report(self):
@@ -656,7 +656,7 @@ class TestSelfMeasuringChecks(unittest.TestCase):
 
     def test_the_checkout_query_matches_what_the_reconciliation_still_asks(self):
         sql = alerts.SQL_UNRESOLVED_CHECKOUTS
-        for part in ("provider.code = 'paymob'", "tx.operation = 'online_redirect'",
+        for part in ("provider.code IN ('paymob', 'moyasar')", "tx.operation = 'online_redirect'",
                      'tx.source_transaction_id IS NULL', 'tx.provider_reference IS NOT NULL',
                      "tx.state IN ('draft', 'pending', 'error')", 'tx.create_date <'):
             with self.subTest(part=part):

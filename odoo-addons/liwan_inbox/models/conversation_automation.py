@@ -9,7 +9,7 @@ from odoo.exceptions import ValidationError
 
 from .access_service import REPLY
 from .batch import process_each
-from .constants import AUTOMATION_FEATURE, CSAT_OPTIONS, FIRST_RESPONSE_CRON_BATCH
+from .constants import AUTOMATION_FEATURE, FIRST_RESPONSE_CRON_BATCH
 from .notification_types import FIRST_RESPONSE_KIND, KIND
 
 _logger = logging.getLogger(__name__)
@@ -96,16 +96,9 @@ class LiwanInboxConversationAutomation(models.Model):
         channel = self.channel_id
         if not channel.csat_enabled or not self.env['liwan.entitlement.service']._liwan_feature_write(AUTOMATION_FEATURE):
             return
-        values = {
-            'kind': 'interactive', 'interactive_type': 'buttons', 'body': channel.csat_question,
-            'option_ids': [
-                (0, 0, {'sequence': index, 'option_id': option_id, 'title': channel[label_field]})
-                for index, (option_id, label_field, _score) in enumerate(CSAT_OPTIONS)
-            ],
-        }
         try:
             with self.env.cr.savepoint():
-                self.env['liwan.inbox.message']._liwan_queue_automated(self, values)
+                self.env['liwan.inbox.message']._liwan_queue_automated(self, channel._liwan_csat_values())
         except ValidationError:
             return  # the window closed, the channel is disabled or the monthly message limit is reached: no survey
         self.write({'csat_score': False, 'csat_at': False})

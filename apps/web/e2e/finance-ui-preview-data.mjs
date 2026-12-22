@@ -110,6 +110,8 @@ const DEFAULT_POLICY_ROW = { segregation: 'off', approval: 'off', threshold: 0, 
 const financeSettings = {
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: true, cheques: true, approvals: true },
   cheques_postdated: 'on',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',

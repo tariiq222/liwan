@@ -1,0 +1,250 @@
+msgid ""
+msgstr ""
+"Language: ar\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "The Twilio number must be in E.164 format."
+msgstr "يجب إدخال رقم Twilio بالصيغة الدولية E.164."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "The channel needs a supported provider connection of its own company."
+msgstr "تحتاج القناة إلى حساب مزوّد مدعوم تابع لشركتها."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "A Twilio channel needs a Meta management connection and number id of its own company."
+msgstr "تحتاج قناة Twilio إلى حساب إدارة Meta ومعرّف رقم تابعين لشركتها."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "The delivery destination of a Twilio channel cannot be changed."
+msgstr "يتعذّر تغيير وجهة التسليم لقناة Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "Connect the Twilio account before using this WhatsApp sender."
+msgstr "اربط حساب Twilio قبل استخدام مرسل واتساب هذا."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "The Twilio connection has no auth token."
+msgstr "حساب Twilio لا يحتوي على رمز المصادقة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "This action needs a verified Meta management connection for the WhatsApp number."
+msgstr "يتطلب هذا الإجراء ربط حساب إدارة Meta موثّق برقم واتساب."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "This WhatsApp number is not a sender on the Twilio account."
+msgstr "رقم واتساب هذا غير مسجّل كمرسل في حساب Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel.py:0
+msgid "The Meta account and phone number must match the Twilio sender."
+msgstr "يجب أن يتطابق حساب Meta ورقم الهاتف مع مرسل Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/channel_health.py:0
+msgid "The Twilio WhatsApp sender is offline."
+msgstr "مرسل واتساب في Twilio غير متصل."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/controllers/channel_health.py:0
+msgid "This operation is available for numbers delivered directly through Meta."
+msgstr "هذه العملية متاحة للأرقام التي تُرسل عبر Meta مباشرةً."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "Twilio supports one to three reply buttons, with up to 20 characters per title."
+msgstr "يدعم Twilio من زر رد واحد إلى ثلاثة أزرار، بحد أقصى 20 حرفًا لكل تسمية."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "Twilio lists support up to ten rows in a single untitled section."
+msgstr "تدعم قوائم Twilio حتى عشرة خيارات في قسم واحد بلا عنوان."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "Choose a standard Twilio link button label."
+msgstr "اختر تسمية قياسية لزر الرابط في Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "The Twilio link button needs an HTTPS URL without credentials."
+msgstr "يتطلب زر الرابط في Twilio رابط HTTPS خاليًا من بيانات الدخول."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "Choose a standard Twilio form button label."
+msgstr "اختر تسمية قياسية لزر النموذج في Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "This interactive message type is unavailable through Twilio."
+msgstr "هذا النوع من الرسائل التفاعلية غير متاح عبر Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "Twilio does not support a separate header or footer on this interactive message."
+msgstr "هذا النوع من رسائل Twilio التفاعلية لا يدعم رأسًا أو تذييلًا منفصلًا."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/adapters/twilio_content.py:0
+msgid "A Twilio link message can have at most 640 characters."
+msgstr "الحد الأقصى لنص رسالة الرابط في Twilio هو 640 حرفًا."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/twilio_content.py:0
+msgid "Link the WhatsApp number to Meta to send forms through Twilio."
+msgstr "اربط رقم واتساب بـ Meta لإرسال النماذج عبر Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/twilio_content.py:0
+msgid "The Twilio form needs a published Meta form with a known first screen."
+msgstr "يتطلب إرسال النموذج عبر Twilio نموذج Meta منشورًا وشاشة أولى معروفة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/twilio_content.py:0
+msgid "Link the WhatsApp number to its Meta catalog to send products through Twilio."
+msgstr "اربط رقم واتساب بكتالوج Meta الخاص به لإرسال المنتجات عبر Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/twilio_content.py:0
+msgid "Choose a thumbnail product to send the full catalog through Twilio."
+msgstr "اختر منتجًا تظهر صورته عند إرسال الكتالوج الكامل عبر Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/twilio_content.py:0
+msgid "The Twilio form needs a submission token."
+msgstr "يتطلب نموذج Twilio رمزًا مخصصًا لاستلام الإجابة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/flow.py:0
+msgid "The Meta account of an existing form cannot be changed."
+msgstr "يتعذّر تغيير حساب Meta لنموذج موجود."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/flow.py:0
+msgid "Reconnect the original Meta account to manage this form."
+msgstr "أعد ربط حساب Meta الأصلي لإدارة هذا النموذج."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+#: code:addons/liwan_inbox/models/message_outbox.py:0
+msgid "Twilio does not support quoting a message in this inbox."
+msgstr "اقتباس الرسائل عبر Twilio غير مدعوم في صندوق الوارد هذا."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+#: code:addons/liwan_inbox/models/message_outbox.py:0
+msgid "Twilio only supports captions on images."
+msgstr "يدعم Twilio إرفاق وصف نصي بالصور فقط."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+#: code:addons/liwan_inbox/models/message_outbox.py:0
+msgid "This message type cannot be sent through Twilio."
+msgstr "يتعذّر إرسال هذا النوع من الرسائل عبر Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+#, python-format
+msgid "Twilio allows up to %(count)s characters."
+msgstr "يسمح Twilio بحد أقصى قدره %(count)s حرفًا."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+msgid "An approved Twilio Content SID is required."
+msgstr "يلزم معرّف قالب محتوى معتمد من Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+msgid "Twilio template variables must be supplied as positional values."
+msgstr "يجب إدخال قيم متغيرات قالب Twilio حسب ترتيبها في القالب."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+msgid "Twilio does not support sending reactions."
+msgstr "إرسال التفاعلات عبر Twilio غير مدعوم."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+msgid "A Twilio send is still being recorded."
+msgstr "جارٍ تسجيل عملية إرسال عبر Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message_outbox.py:0
+msgid "A temporary media URL is required to send this file through Twilio."
+msgstr "يلزم رابط مؤقت لإرسال هذا الملف عبر Twilio."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message_outbox.py:0
+msgid "A Twilio Content template is required to send this message."
+msgstr "يلزم قالب محتوى من Twilio لإرسال هذه الرسالة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/campaign.py:0
+msgid "A Twilio campaign needs a supported text template from its Twilio account."
+msgstr "تحتاج حملة تويليو إلى قالب نصي مدعوم من حساب تويليو المرتبط بالقناة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/template.py:0
+msgid "Twilio templates cannot be edited here after creation."
+msgstr "يتعذّر تعديل قوالب تويليو من هنا بعد إنشائها."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/template.py:0
+msgid "Twilio templates for this account are being updated. Try again shortly."
+msgstr "يجري تحديث قوالب تويليو لهذا الحساب. حاول مرة أخرى بعد قليل."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/template.py:0
+msgid "This Twilio template name is reserved for session messages."
+msgstr "اسم قالب تويليو هذا مخصّص لرسائل جلسات المحادثة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/template.py:0
+msgid "Twilio templates need two-letter languages and plain text with numbered variables."
+msgstr "تحتاج قوالب تويليو إلى رمز لغة من حرفين ونص عادي بمتغيرات مرقّمة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/template.py:0
+msgid "Twilio created the template. Check its WhatsApp approval in Twilio, then synchronise."
+msgstr "أنشأ تويليو القالب. تحقّق من حالة اعتماده لواتساب في تويليو ثم زامن القوالب."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/template.py:0
+msgid "Only a Twilio template created here and used by this channel alone can be deleted here."
+msgstr "يمكنك حذف قالب تويليو من هنا إذا أُنشئ في ليوان وكانت هذه القناة وحدها تستخدمه."
+
+
+#. module: liwan_inbox
+#: model:ir.model.constraint,message:liwan_inbox.constraint_liwan_inbox_channel_confirmed_number_unique
+msgid "This WhatsApp number already has an active channel. Disable that channel before connecting this one."
+msgstr "لهذا الرقم قناة واتساب نشطة. عطّل القناة الحالية قبل ربط هذه القناة."
+
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/automation.py:0
+#, python-format
+msgid "Twilio did not queue the automatic reply: %s"
+msgstr "تعذّرت جدولة الرد الآلي عبر Twilio. السبب: %s"
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/models/message.py:0
+#: code:addons/liwan_inbox/models/message_outbox.py:0
+#: code:addons/liwan_inbox/models/campaign_dispatch.py:0
+msgid "The channel is not connected."
+msgstr "القناة غير متصلة."
+
+#. module: liwan_inbox
+#: code:addons/liwan_inbox/controllers/conversation_files.py:0
+#: code:addons/liwan_inbox/models/message.py:0
+#: code:addons/liwan_inbox/models/twilio_media.py:0
+msgid "This file type cannot be sent through Twilio."
+msgstr "يتعذّر إرسال هذا النوع من الملفات عبر Twilio."

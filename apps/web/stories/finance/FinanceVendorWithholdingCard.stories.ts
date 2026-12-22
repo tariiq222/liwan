@@ -10,6 +10,8 @@ const defaultRow = { segregation: 'off' as const, approval: 'off' as const, thre
 const settings = FinanceSettingsSchema.parse({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   credit_open_cheques: 'count',
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
@@ -47,7 +49,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:104', 'بطاقة الاستقطاع من الموردين في قسم الإعداد بإعدادات المالية: الأوضاع الثلاثة (إيقاف/اقتراح/إلزام) وأثر كل منها على الفواتير غير المدفوعة ونطاق الشركة ورابط ضرائب الاستقطاع المؤرشفة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:105', 'بطاقة الاستقطاع من الموردين في قسم الإعداد بإعدادات المالية: الأوضاع الثلاثة (إيقاف/اقتراح/إلزام) وأثر كل منها على الفواتير غير المدفوعة ونطاق الشركة ورابط ضرائب الاستقطاع المؤرشفة.'),
   },
   render: args => ({
     components: { FinanceVendorWithholdingCard },

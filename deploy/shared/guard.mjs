@@ -441,7 +441,8 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
         releaseBody = await (p.internal ? acquireInternalBody : acquireExternalBody)(req, res)
         body = await readBodyBytes(req, res, publicBodyLimit ?? 16 * 1024 * 1024)
         // Provider callbacks (Twilio) post signed form bodies: inspect the keys, forward the raw bytes.
-        const formHook = req.method === 'POST' && integrationHookPath.test(p.path.split('?')[0]) &&
+        const hookPath = p.path.split('?')[0]
+        const formHook = req.method === 'POST' && (integrationHookPath.test(hookPath) || hookPath === '/api/v1/inbox/hooks/whatsapp') &&
           String(req.headers['content-type']).split(';')[0].trim().toLowerCase() === 'application/x-www-form-urlencoded'
         if (body.length && formHook) {
           for (const key of new URLSearchParams(body.toString()).keys()) if (selectors.test(key) || /[$.]/.test(key)) throw Error()
