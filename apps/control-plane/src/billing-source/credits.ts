@@ -87,7 +87,7 @@ export async function recordPaidInvoice(client: PoolClient, invoice: InvoicePaid
  */
 export async function resolveHeldCredits(client: PoolClient, customerRef: string, ctx: BillingSourceContext): Promise<void> {
   const candidates = await lockCandidates(client, customerRef)
-  const open = (await client.query(`SELECT invoice_id,line_no,product_code,quantity::text AS quantity FROM billing_source_pack_credits
+  const open = (await client.query(`SELECT invoice_id,line_no,product_code,quantity::text AS quantity,state,cause,kind FROM billing_source_pack_credits
     WHERE customer_ref=$1 AND state IN ('unmapped','held','refused') ORDER BY invoice_id,line_no FOR UPDATE`, [customerRef])).rows
   const storageSubscriptions = new Set<string>()
   const aiCustomers = new Set<string>()
@@ -105,6 +105,8 @@ export async function resolveHeldCredits(client: PoolClient, customerRef: string
     if (settled.state === 'refused') await openIssue(client, { kind: 'credit_refused', subject, detail: { cause: settled.cause, product_code: row.product_code } })
     else await resolveIssue(client, 'credit_refused', subject)
     const credited = settled.state === 'credited'
+    // A row that stays in the state, cause and kind it has is not written again: every pass would otherwise rewrite each held row.
+    if (!credited && row.state === settled.state && row.cause === settled.cause && row.kind === pack.kind) continue
     await client.query(`UPDATE billing_source_pack_credits SET state=$3,cause=$4,kind=$5,amount=$6,control_tenant_id=$7,credited_at=CASE WHEN $3='credited' THEN now() END
       WHERE invoice_id=$1 AND line_no=$2`, [row.invoice_id, row.line_no, settled.state, credited ? null : settled.cause, pack.kind,
       credited ? settled.amount.toString() : null, credited ? settled.tenantId : null])

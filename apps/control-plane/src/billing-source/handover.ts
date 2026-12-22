@@ -36,12 +36,11 @@ export async function parkBillingSubscription(client: PoolClient, tenantId: stri
 /**
  * Only the zero-total switch of the first customers is taken from billing, never a tenant with money in the old engine:
  * an active subscription with nothing pending, no order that is paid or unapplied, a customer row that names the tenant,
- * no open deletion request and a seam that is active. Takes the locks in this writer's order: customer, subscription, orders.
+ * no open deletion request and a seam that is active. The customer row is locked by the caller; this takes the rest of
+ * this writer's order: subscription, orders.
  */
-async function assertBillingMayHandOver(client: PoolClient, tenantId: string): Promise<void> {
-  const customerId = await customerOfTenant(client, tenantId)
+async function assertBillingMayHandOver(client: PoolClient, tenantId: string, customerId: string | undefined): Promise<void> {
   if (!customerId) return refuse('customer_missing')
-  await client.query('SELECT 1 FROM customers WHERE id=$1 FOR SHARE', [customerId])
   const subscription = (await client.query('SELECT * FROM subscriptions WHERE tenant_id=$1 FOR SHARE', [tenantId])).rows[0]
   if (!subscription || subscription.customer_id !== customerId) return refuse('subscription_missing')
   const clean = subscription.state === 'active' && !subscription.manual_suspension && !subscription.cancel_requested_at
@@ -74,10 +73,13 @@ export async function handOver(pool: Pool, input: { tenantId: string; subscripti
     if (!snapshot) return refuse('snapshot_missing')
     if (snapshot.control_tenant_id !== null && snapshot.control_tenant_id !== tenantId) return refuse('subscription_bound')
     if (snapshot.status === 'ended') return refuse('subscription_ended')
+    // The customer row comes before the seam's release and state rows (the order of README section 7); the pack credits take it too, later in this transaction.
+    const customerId = await customerOfTenant(client, tenantId)
+    if (customerId) await client.query('SELECT 1 FROM customers WHERE id=$1 FOR UPDATE', [customerId])
     const source = await sourceOf(client, tenantId)
     if (!source) return refuse('tenant_unknown')
     if (source === 'billing') {
-      await assertBillingMayHandOver(client, tenantId)
+      await assertBillingMayHandOver(client, tenantId, customerId)
       await parkBillingSubscription(client, tenantId)
     }
     if (source !== 'billing_source') await switchSource(client, { tenantId, to: 'billing_source', actor, reason })

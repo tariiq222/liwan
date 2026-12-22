@@ -7,7 +7,7 @@ import { syncDelayedIssues } from '../delayed-issues.js'
 import { runPullPass } from '../pull.js'
 import { reportDelivery, sendDueWritebacks } from '../writeback.js'
 import { seedSubscription } from './source-support.js'
-import { clockAt, MAPPING } from './support.js'
+import { clockAt, MAPPING, PULL_INTERVAL_MS } from './support.js'
 
 const suite = url ? describe : describe.skip
 const KEY = `liwan_sk_${'Q'.repeat(43)}`
@@ -40,7 +40,7 @@ suite('the integration key never leaves the client', () => {
     const client = createSourceClient({ sourceUrl: 'https://liwan.example.com', key: KEY, fetch: hostile(kind) })
     await seedSubscription(pool, { id: 41 })
     await reportDelivery(pool, { subscriptionId: '41', state: 'pending', reason: 'awaiting_workspace' })
-    expect(await runPullPass(pool, { client, ctx, log })).toMatchObject({ state: 'failed' })
+    expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS, log })).toMatchObject({ state: 'failed' })
     expect(await sendDueWritebacks(pool, { client, log: message => log(message) })).toEqual({ acknowledged: 0, failed: 1 })
     // Everything the delayed issues would report, as if the alert delay had passed.
     await pool.query("UPDATE billing_source_writebacks SET reported_at=reported_at - interval '1 day'")

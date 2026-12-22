@@ -33,15 +33,24 @@ async function confirmSeen(client: PoolClient, snapshot: SubscriptionSnapshot, c
   if (advanced.rowCount) await evaluateSubscription(client, String(snapshot.id), ctx)
 }
 
+/** The body of a snapshot without `updated_at`: Odoo's `write_date` moves at the same revision (a usage or delivery write), so it is no part of a revision's identity. */
+const withoutUpdatedAt = ({ updated_at: _updatedAt, ...body }: SubscriptionSnapshot) => body
+
+/** What a restrictive change rests on: a pull that returns the same status and coverage confirms it, whatever else moved. */
+const sameStanding = (a: SubscriptionSnapshot, b: SubscriptionSnapshot) => a.status === b.status && a.covered_until === b.covered_until
+
 /**
- * A snapshot of the same revision is a replay unless its body differs, which means two bodies for one revision: the stored one
- * stays and the team is told. A lower revision from the pull means the source went backwards (a restore of Liwan).
+ * A snapshot of the same revision is a replay unless its body differs beyond `updated_at`, which means two bodies for one
+ * revision: the stored one stays and the team is told. A pull that returns the stored status and coverage still confirms the
+ * stored revision then, so a field the source adds later raises an issue but cannot freeze a suspension. A lower revision from
+ * the pull means the source went backwards (a restore of Liwan).
  */
 async function refuseOlder(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull', ctx: BillingSourceContext): Promise<'unchanged' | 'older'> {
   const subject = `subscription:${snapshot.id}`
   if (snapshot.revision === stored.revision) {
-    if (!isDeepStrictEqual(stored.snapshot, snapshot)) await openIssue(client, { kind: 'revision_conflict', subject, detail: { revision: snapshot.revision } })
-    else if (origin === 'pull') await confirmSeen(client, snapshot, ctx)
+    const sameBody = isDeepStrictEqual(withoutUpdatedAt(stored.snapshot), withoutUpdatedAt(snapshot))
+    if (!sameBody) await openIssue(client, { kind: 'revision_conflict', subject, detail: { revision: snapshot.revision } })
+    if (origin === 'pull' && (sameBody || sameStanding(stored.snapshot, snapshot))) await confirmSeen(client, snapshot, ctx)
     return 'unchanged'
   }
   if (origin === 'pull') await openIssue(client, { kind: 'revision_regressed', subject, detail: { stored: stored.revision, pulled: snapshot.revision } })

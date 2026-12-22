@@ -16,6 +16,10 @@ export const PULL_PAGE_SIZE = 200
 /** Odoo's `write_date` is the start of its transaction: a late commit can land below a cursor already passed. The overlap catches it. */
 const OVERLAP_MS = 10 * 60_000
 const EPOCH = '1970-01-01T00:00:00.000Z'
+/** A row an event stored and no pull returned for this many pull intervals is stuck: the walk also reaches back to its `updated_at`. */
+const STUCK_AFTER_INTERVALS = 2
+/** A row held longer than this is not searched for any more: a snapshot the source no longer returns would drag every pass back to it. */
+const STUCK_MAX_AGE_MS = 7 * 86_400_000
 
 export type PullResult =
   | { state: 'locked' }
@@ -34,7 +38,7 @@ class PassFailed extends Error {
 }
 
 type PassStart = { cursor_updated_at: string | null; started_at: Date }
-type PassDeps = { client: SourceClient; ctx: BillingSourceContext; signal?: AbortSignal; log?: (message: string, error?: unknown) => void }
+type PassDeps = { client: SourceClient; ctx: BillingSourceContext; pullIntervalMs: number; signal?: AbortSignal; log?: (message: string, error?: unknown) => void }
 type Totals = { items: number; stored: number; invalid: number; failed: number; lastUpdatedAt: string | undefined }
 
 export async function runPullPass(pool: Pool, deps: PassDeps): Promise<PullResult> {
@@ -70,11 +74,15 @@ async function pass(pool: Pool, deps: PassDeps): Promise<PullResult> {
   await transaction(pool, async client => {
     // No other pass runs while this one holds the lock, so last_attempt_at is still this pass's start, to the microsecond.
     await client.query(`UPDATE billing_source_pull_state SET cursor_updated_at=COALESCE($1,cursor_updated_at), last_success_started_at=last_attempt_at,
-      last_success_at=clock_timestamp(), consecutive_failures=0, last_error=NULL`, [totals.lastUpdatedAt ?? null])
+      last_success_at=clock_timestamp(), consecutive_failures=0, last_error=NULL`, [forwardOnly(started.cursor_updated_at, totals.lastUpdatedAt)])
     await resolveIssue(client, 'pull_item_invalid', 'pull')
   })
   return { state: 'ok', items: totals.items, stored: totals.stored }
 }
+
+/** A walk that started before the cursor (for a stuck row) can end before it; the cursor never goes back. */
+const forwardOnly = (cursor: string | null, last: string | undefined): string | null =>
+  last !== undefined && (!cursor || Date.parse(last) >= Date.parse(cursor)) ? last : null
 
 /** One item in its own transaction. A failure is counted and logged by its error class only (never its message, which may quote the payload). */
 async function applyItem(pool: Pool, deps: PassDeps, snapshot: SubscriptionSnapshot, totals: Totals): Promise<'stored' | 'unchanged' | 'older' | 'failed'> {
@@ -87,9 +95,24 @@ async function applyItem(pool: Pool, deps: PassDeps, snapshot: SubscriptionSnaps
   }
 }
 
+/**
+ * Where the walk starts: the overlap before the cursor, or earlier when a stuck row needs it. A row an event stored with an
+ * `updated_at` older than the cursor minus the overlap is never returned by the cursor walk, so a restrictive change on it would
+ * wait for a confirmation that cannot come. Such rows (waiting for the pull, not seen at their revision, held for more than two
+ * pull intervals and less than seven days) pull the start back to the oldest of them minus the overlap.
+ */
+async function walkStart(pool: Pool, deps: PassDeps, cursor: string | null): Promise<string> {
+  if (!cursor) return EPOCH
+  const stuck = (await pool.query(`SELECT min((snapshot->>'updated_at')::timestamptz) AS oldest FROM billing_source_subscriptions
+    WHERE hold='awaiting_pull' AND pull_seen_revision IS DISTINCT FROM revision
+      AND held_since < clock_timestamp() - $1 * interval '1 millisecond' AND held_since > clock_timestamp() - $2 * interval '1 millisecond'`,
+  [STUCK_AFTER_INTERVALS * deps.pullIntervalMs, STUCK_MAX_AGE_MS])).rows[0].oldest as Date | null
+  return new Date(Math.min(Date.parse(cursor), stuck?.getTime() ?? Infinity) - OVERLAP_MS).toISOString()
+}
+
 /** Walks the keyset pages from the cursor, applying each item in its own transaction. An item that fails the schema is counted and the walk goes on. */
 async function pages(pool: Pool, deps: PassDeps, started: PassStart, totals: Totals): Promise<void> {
-  let updatedSince = started.cursor_updated_at ? new Date(Date.parse(started.cursor_updated_at) - OVERLAP_MS).toISOString() : EPOCH
+  let updatedSince = await walkStart(pool, deps, started.cursor_updated_at)
   let afterId = 0
   for (;;) {
     if (deps.signal?.aborted) throw new PassFailed('stopped')

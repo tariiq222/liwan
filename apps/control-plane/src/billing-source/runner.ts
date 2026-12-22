@@ -66,7 +66,7 @@ export function createBillingSourceRunner(options: { pool: Pool; config: Config;
   const ctx: BillingSourceContext = { mapping: settings.mapping, now: () => new Date() }
   const jobs: ScheduledJob[] = [
     { name: 'pull', periodMs: settings.pullIntervalMs, run: async () => {
-      const result = await runPullPass(pool, { client, ctx, signal, log })
+      const result = await runPullPass(pool, { client, ctx, pullIntervalMs: settings.pullIntervalMs, signal, log })
       return result.state === 'failed' ? { nextInMs: pullBackoffMs(settings.pullIntervalMs, result.consecutiveFailures) } : undefined
     } },
     { name: 'evaluate-pass', periodMs: EVALUATE_EVERY_MS, run: async () => { await runEvaluatePass(pool, { ctx, signal, log }) } },

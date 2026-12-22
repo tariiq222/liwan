@@ -103,6 +103,48 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     expect((await pool.query('SELECT snapshot->>\'cycle\' AS cycle FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].cycle).toBe('yearly')
   })
 
+  describe('a second body of one revision', () => {
+    const seen = async (id: number) => (await pool.query('SELECT pull_seen_revision AS seen FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].seen
+    /** An active subscription whose suspension (revision 2) an event stored: it waits for a pull. */
+    async function suspendedByEvent() {
+      const subscription = await active()
+      await apply(snapshotOf({ id: subscription.id, revision: 2, status: 'suspended', updated_at: '2026-12-22T08:00:00Z' }))
+      expect(await row(subscription.id)).toMatchObject({ hold: 'awaiting_pull' })
+      return subscription
+    }
+
+    it('confirms the stored revision when only updated_at moved: no conflict, the suspension applies', async () => {
+      const { id, tenantId } = await suspendedByEvent()
+      expect(await apply(snapshotOf({ id, revision: 2, status: 'suspended', updated_at: '2026-12-22T09:30:00Z' }), 'pull')).toBe('unchanged')
+      expect(await seen(id)).toBe(2)
+      expect(await state(tenantId)).toMatchObject({ status: 'suspended', suspension_reason: 'non_payment' })
+      expect(await openIssues('revision_conflict')).not.toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    })
+
+    it('opens a conflict and confirms nothing when the status differs at the same revision', async () => {
+      const { id, tenantId } = await suspendedByEvent()
+      expect(await apply(snapshotOf({ id, revision: 2, status: 'active', updated_at: '2026-12-22T09:30:00Z' }), 'pull')).toBe('unchanged')
+      expect(await seen(id)).toBeNull()
+      expect(await state(tenantId)).toMatchObject({ status: 'active' })
+      expect(await openIssues('revision_conflict')).toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    })
+
+    it('opens a conflict but still confirms when another field differs and the status and coverage are the same', async () => {
+      const { id, tenantId } = await suspendedByEvent()
+      expect(await apply(snapshotOf({ id, revision: 2, status: 'suspended', cycle: 'monthly', updated_at: '2026-12-22T09:30:00Z' }), 'pull')).toBe('unchanged')
+      expect(await seen(id)).toBe(2)
+      expect(await state(tenantId)).toMatchObject({ status: 'suspended', suspension_reason: 'non_payment' })
+      expect(await openIssues('revision_conflict')).toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    })
+
+    it('does not confirm when the coverage differs', async () => {
+      const { id, tenantId } = await suspendedByEvent()
+      await apply(snapshotOf({ id, revision: 2, status: 'suspended', covered_until: '2027-01-31', updated_at: '2026-12-22T09:30:00Z' }), 'pull')
+      expect(await seen(id)).toBeNull()
+      expect(await state(tenantId)).toMatchObject({ status: 'active' })
+    })
+  })
+
   it('ignores an older revision whatever the arrival order', async () => {
     const id = nextId()
     const tenantId = await seedTenant(pool)
@@ -320,7 +362,18 @@ suite('billing source: snapshots, lifecycle and releases', () => {
     /** The tenant refused the release before any write: its job is closed, as recovery does, and the next evaluation may author again. */
     const refuse = (tenantId: string) => pool.query("UPDATE shared_jobs SET state='failed' WHERE control_tenant_id=$1 AND state IN ('queued','running','needs_intervention')", [tenantId])
     const attempts = async (id: number) => (await pool.query('SELECT delivery_attempts AS n FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].n
-    const afterWaits = () => { clock = new Date(Date.now() + 100 * 3_600_000) }
+    /** Past the 5, 15 and 60 minute waits, and before the day after which a capped retry is due. */
+    const afterWaits = () => { clock = new Date(Date.now() + 2 * 3_600_000) }
+    /** A day and an hour after the newest release was authored (a release is immutable, so the clock moves, not its age). */
+    const afterADay = () => { clock = new Date(Date.now() + 25 * 3_600_000) }
+    const failTheTenantFiveTimes = async (id: number, tenantId: string) => {
+      for (let attempt = 1; attempt < MAX_DELIVERY_ATTEMPTS; attempt++) {
+        await refuse(tenantId)
+        await evaluate(id)
+      }
+      await refuse(tenantId)
+      await evaluate(id)
+    }
 
     it('stops authoring after five refused releases of one revision and starts again when the revision or the mapping changes', async () => {
       const { id, tenantId } = await active()
@@ -355,6 +408,41 @@ suite('billing source: snapshots, lifecycle and releases', () => {
         expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + MAX_DELIVERY_ATTEMPTS + 1)
         expect(await attempts(id)).toBe(1)
       } finally { mapping = MAPPING }
+    })
+
+    it('authors one more release a day after the cap, never more often', async () => {
+      const { id, tenantId } = await active()
+      afterWaits()
+      await failTheTenantFiveTimes(id, tenantId)
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS)
+      expect(await row(id)).toMatchObject({ hold: 'delivery_failed' })
+      afterADay()
+      await refuse(tenantId)
+      await evaluate(id)
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 1)
+      expect(await attempts(id)).toBe(MAX_DELIVERY_ATTEMPTS + 1)
+      afterWaits()
+      await refuse(tenantId)
+      await evaluate(id)
+      await evaluate(id)
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 1)
+      expect(await row(id)).toMatchObject({ hold: 'delivery_failed' })
+      afterADay()
+      await evaluate(id)
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 2)
+    })
+
+    it('starts the count again when the compiled entitlement changes at the same revision and mapping', async () => {
+      const { id, tenantId } = await active()
+      afterWaits()
+      await failTheTenantFiveTimes(id, tenantId)
+      expect(await attempts(id)).toBe(MAX_DELIVERY_ATTEMPTS)
+      await pool.query(`INSERT INTO billing_source_pack_credits(invoice_id,line_no,product_code,quantity,state,kind,amount,control_tenant_id,credited_at)
+        VALUES($1,0,'STORAGE-PACK-10GB',1,'credited','storage',10240,$2,now())`, [nextId(), tenantId])
+      await refuse(tenantId)
+      await evaluate(id)
+      expect(await releases(tenantId)).toHaveLength(MAX_DELIVERY_ATTEMPTS + 1)
+      expect(await attempts(id)).toBe(1)
     })
   })
 })

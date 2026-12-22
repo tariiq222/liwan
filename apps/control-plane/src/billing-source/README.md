@@ -366,7 +366,7 @@ or `active`, or `suspended` with a live manual activation; otherwise `suspended`
 | Call | Behaviour |
 | --- | --- |
 | `lock` | `SELECT 1 FROM billing_source_subscriptions WHERE control_tenant_id=$1 FOR SHARE`: the source's row before the seam's rows |
-| `verifyTarget` | the job must target the newest authorized release of this source, or (a restore) the applied revision; else `stale_target`; no row: `order_not_released` |
+| `verifyTarget` | the job must target the newest authorized release of this source (its release id and revision); else `stale_target`; a tenant no subscription is bound to: `order_not_released`. A restore job is refused earlier (section 11, `reconcileAfterRestore`) |
 | `applied` | own transaction: the subscription row `FOR UPDATE` first, then `markApplied` (release, state), then `reportDelivery('delivered', workspaceUrl = https://<binding host>)`, resolve `delivery_failed`, clear the hold |
 | `started`, `failed`, `retryQueued`, `retryAbandoned` | nothing to record: the job row and its journal are the record, and `recoverDeliveries` reads them (the engine calls the two retry hooks for `trial-end` jobs only) |
 | `verifyPredecessors` | not implemented: this source issues none |
@@ -380,9 +380,12 @@ release is an authorized unapplied release of this source (`FOR UPDATE SKIP LOCK
 - Otherwise the same job is queued again (same `operation_id`: the tenant effect observes first and returns the
   existing receipt). The schedule uses `shared_jobs.recovery_attempts` and `recovery_at` (`schema_044`), as
   `commercial-recovery.ts` does for `trial-end` jobs: 5, 15, 60 minutes.
-- The cap: after `MAX_DELIVERY_ATTEMPTS` (5) releases authored in a row for the same snapshot revision and mapping
-  fingerprint (`delivery_attempts`, `delivery_attempts_key`), none applied, step 6 authors no more: `hold='delivery_failed'`
-  and issue `delivery_failed` stay until the revision or the mapping changes, which restarts the count (as does an applied release).
+- The cap: after `MAX_DELIVERY_ATTEMPTS` (5) releases authored in a row for the same snapshot revision, mapping
+  fingerprint and compiled release digest (`delivery_attempts`, `delivery_attempts_key` = `revision:fingerprint:digest`), none
+  applied, step 6 authors no more: `hold='delivery_failed'` and issue `delivery_failed` stay until the revision, the mapping or
+  the compiled entitlement changes (a catalog release, a credited storage pack), which restarts the count (as does an applied
+  release). The cap is never permanent: once the newest release of this source is `CAPPED_RETRY_INTERVAL_MS` (24 hours) old,
+  one more is authored, and the next waits another 24 hours (no column: the age of the newest release is the clock).
 - After the third retry the job stays in `needs_intervention` for the operator (it may have written, so the tenant's
   revision is unknown): issue `delivery_failed` with the sanitized code. Only then, and only when the tenant has no
   applied release at all (`entitlement_state.applied_release_id IS NULL`), `reportDelivery('failed')` (A5).
@@ -422,14 +425,14 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
   rows (`closeRefusedJobs`, the queued jobs of a revoked release, `recoverDeliveries`) selects them
   `FOR UPDATE SKIP LOCKED`, and a skipped job is refused by the engine and closed on the next pass.
 - `recordPaidInvoice` reads the candidate subscriptions of the `customer_ref` unlocked, locks them `FOR UPDATE` in id
-  order, reads again, and only then touches ledger rows. `handOver` takes the subscription row first too.
+  order, reads again, and only then touches ledger rows. `handOver` takes the subscription row first too, then the `customers` row `FOR UPDATE` (before the seam's release and state rows, as `creditAi` does later in its transaction; the billing checks then read the subscription and orders `FOR SHARE`).
 - Pull-state, write-back and issue rows are leaves: nothing else is requested while one is held.
 
 | Case | Rule |
 | --- | --- |
 | Out-of-order events | `revision` decides, never arrival order, `sequence` or the event type. A lower revision from an event is a no-op answered handled |
 | Replayed event | same envelope id: the receiver answers `duplicate`. A new envelope with a stored revision: no-op |
-| Revision tie | equal revision is a no-op. Equal revision with a different body opens `revision_conflict`; the stored one stays |
+| Revision tie | equal revision is a no-op, and `updated_at` is no part of the comparison (Odoo's `write_date` moves at the same revision with a usage or delivery write). A body that differs in any other field opens `revision_conflict`; the stored one stays. A pull that returns the same `status` and `covered_until` still confirms the stored revision, so a future volatile field alerts but cannot freeze a suspension; a different status or coverage confirms nothing |
 | Pulled revision lower than stored | the source went backwards (a restore of Liwan): issue `revision_regressed`, the stored snapshot stays, the pass still counts as successful |
 | Pull racing an event | both call `applySnapshot`; the row lock serialises them and the second sees an older or equal revision |
 | Write-back failing | the row stays due, backoff 1, 2, 4 up to 60 minutes, `last_error` a fixed class, issue `writeback_failing` after the alert delay. Delivery to the tenant never waits for it |
@@ -450,12 +453,21 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
   the first pass), `after_id=0`, `limit=200`, keyset paging until a short page. Each item is parsed with
   `subscriptionSnapshotSchema` and applied in its own transaction (`origin='pull'`).
 - A pass is successful only when every item of every page parsed and was applied or was a no-op. An item that fails
-  the schema is counted, the paging goes on so the other subscriptions still get their permissive changes, and the
-  pass ends unsuccessful with issue `pull_item_invalid`. Any other error while applying an item, a transport failure, a
-  non-2xx or an unparsable page aborts the pass at once. An item whose apply fails is isolated: it is counted
-  (`totals.failed`), only its error class is logged, the walk goes on, and the pass ends `apply_failed` at the end. An unsuccessful pass moves neither `cursor_updated_at` nor
-  `last_success_started_at`, so no restrictive change is confirmed past an item this code could not read. `404` is the
-  instance's refusal (key, scope, feature): class `http_404`.
+  the schema is counted, the paging goes on so the other items are still applied (their permissive changes at once, their
+  confirmations as below), and the pass ends unsuccessful with issue `pull_item_invalid`. An item whose apply fails is
+  isolated the same way: it is counted (`totals.failed`), only its error class is logged, the walk goes on, and the pass
+  ends `apply_failed` at the end. A transport failure, a non-2xx, an unparsable page or a last row whose position cannot be
+  read aborts the pass at once. An unsuccessful pass moves neither `cursor_updated_at` nor `last_success_started_at`, so
+  the global watermark (which only the manual-activation lapse reads) does not advance past an item this code could not
+  read. A restrictive change is confirmed per row (section 5): a row the pass returned and applied at its revision is
+  confirmed in its own transaction even when the pass fails later, and a row it did not return, or could not read, is not.
+  `404` is the instance's refusal (key, scope, feature): class `http_404`.
+- Start of the walk. `updated_since` is the cursor minus the overlap, or earlier: a row an event stored whose
+  `updated_at` is older than that is never returned by the cursor walk and would wait for its confirmation forever. Rows
+  with `hold='awaiting_pull'`, `pull_seen_revision` below the revision, held for more than two pull intervals and less
+  than seven days (`STUCK_AFTER_INTERVALS`, `STUCK_MAX_AGE_MS`) pull the start back to their oldest stored `updated_at`
+  minus the overlap (no schema change). The cursor itself never moves back: it takes the last row only when that row is not
+  older than the cursor.
 - Write-back. `reportDelivery` and `reportUsage` upsert when the body differs (usage also when the last report is older
   than the usage interval), with `reported_at` from the database clock. `sendDueWritebacks` sends
   `PUT .../subscriptions/{id}/delivery|usage` for subscriptions whose tenant's source is `billing_source` (or that are
@@ -475,7 +487,7 @@ rows; `customers` row; billing's `subscriptions` and `orders` rows (`handOver` o
 row `ON CONFLICT (invoice_id, line_no) DO NOTHING`; other kinds and null codes are skipped. Then
 `resolveHeldCredits(customer_ref)`, which also runs in `handOver` (after the tenant is bound) and in every periodic
 evaluate pass for each customer with an open `unmapped` or `held` row: an `unmapped` row is read against the mapping again (now a pack: go on; now another
-kind: deleted). The tenant is the one bound, non-ended subscription of that `customer_ref` whose tenant's source is
+kind: deleted). A row that stays in the state, cause and kind it has is not written again, so a pass over held rows is reads only. The tenant is the one bound, non-ended subscription of that `customer_ref` whose tenant's source is
 `billing_source` (none: `held/customer_unknown` or `held/other_source`; several: `held/customer_ambiguous`). A quantity
 that is not a whole number is `refused/quantity_invalid`. Storage: set `credited`, then `evaluateSubscription` (a new
 `storage.limit_mb` is a new release). A second event for the same invoice changes nothing: the primary key is the
@@ -553,15 +565,16 @@ Live tests use `CONTROL_TEST_DATABASE_URL` like `events/__tests__/receiver.live.
 | Dropped event repaired by the pull | skip an update, run a pass against a stub instance that returns it: the seam matches |
 | Pull racing an event | the same revision from both at once: one stored, no deadlock, one release |
 | No suspension before the pull succeeded | a `suspended` snapshot with `covered_until` yesterday: status stays `active` with `hold='awaiting_pull'` while the watermark is null, not later than `stored_at`, or the pull fails; `suspended/non_payment` after a successful later pass; a future `covered_until` adds no wait |
-| Unreadable pull item | a page with one item carrying an unknown key: cursor and watermark unchanged, issue `pull_item_invalid`, the suspension above stays held; an apply error is isolated per item and fails the pass at its end |
-| Per-row confirmation | an empty successful pass does not confirm a suspension; a pass that returned the row at its revision does |
+| Unreadable pull item | a page with one item carrying an unknown key: cursor and watermark unchanged, issue `pull_item_invalid`, the readable items of the page are still applied (and confirm their rows), the unreadable one is never stored and confirms nothing; an apply error is isolated per item and fails the pass at its end |
+| Per-row confirmation | an empty successful pass does not confirm a suspension; a pass that returned the row at its revision does; a same-revision body that differs only in `updated_at` confirms with no issue, a different status confirms nothing and opens `revision_conflict`, another differing field with the same status and coverage opens the issue and confirms |
+| Stuck row | a row stored by an event with an `updated_at` older than the cursor minus the overlap, held for more than two pull intervals, is returned by the next pass (the walk starts at its `updated_at` minus the overlap) and confirmed; a row held less than two intervals or more than seven days does not move the start |
 | Ended is terminal | the two-step end through `awaiting_status_push`, `ended_at` set; a later `active` snapshot is rejected `subscription_ended` |
 | One paid pack credits once | the invoice fixture under two envelope ids, then `resolveHeldCredits` again: one `credited` row, `grantedUnits` rises once, one AI push that is delivered, not superseded |
 | Paid event before its subscription | `held/customer_unknown`, credited after binding |
 | Unmapped code | a line outside the mapping: no release, a hold and one issue; after the mapping names it: a release, the issue resolved |
 | One source per tenant | for each of the three sources: a release insert, an authorization or a status write by another writer raises `entitlement_source_refused`; a switch to `billing`, without the writer `switch`, or of an `ended` tenant is refused; `switchSource` writes its row; `handOver` refuses a tenant with a paid order or a manual suspension |
 | Skips other sources | after a switch to `manual`: events are stored with `hold='other_source'`, no seam write, no write-back sent, no retry of its jobs |
-| Delivery retry | a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |
+| Delivery retry | after five refused releases the source authors no more until the revision, the mapping or the compiled entitlement changes, except one release a day (24 hours after the newest); a failing delivery is queued again at 5, 15, 60 minutes; `failed` is written back only after the third and only without an applied release; a pre-write refusal ends `failed` and a fresh revision follows; a job that ended `failed` is never replayed |
 | Restore refused | `reconcileAfterRestore` of a handed-over tenant answers not ready; a restore job naming a release of another source is refused |
 | Write-back | `applied` queues `delivered` with the workspace URL; `{ applied: false }` re-stamps a delivery row; a failing instance leaves the row due with a class; the reconfigure job verifies with the instance down |
 | Manual activation | overrides `suspended`; the row has actor and reason; it lapses at `valid_until` through the gate |

@@ -17,6 +17,8 @@ const SOURCE = 'billing_source'
 const RETRY_WAIT_MINUTES = [5, 15, 60]
 /** Releases authored in a row for the same snapshot revision and mapping, none applied, before the source stops authoring more. */
 export const MAX_DELIVERY_ATTEMPTS = 5
+/** Past the cap, one more release is authored this long after the newest one, so a refusal never becomes "never retried". */
+export const CAPPED_RETRY_INTERVAL_MS = 24 * 3_600_000
 
 /** Why a subscription is not (fully) evaluated; null means it is in step with its source. The same list is the CHECK of `hold`. */
 export type Hold = 'unbound' | 'other_source' | 'unmapped_code' | 'compile_refused' | 'awaiting_pull' | 'awaiting_status_push'
@@ -142,15 +144,23 @@ async function retryWaitOver(client: Queryable, row: SubscriptionRow, tenantId: 
   return ctx.now().getTime() >= failed.created_at.getTime() + waitMinutes * 60_000
 }
 
-const attemptKey = (row: SubscriptionRow, ctx: BillingSourceContext) => `${row.revision}:${mappingFingerprint(ctx.mapping)}`
+const attemptKey = (row: SubscriptionRow, entitlement: ReleaseEntitlement, ctx: BillingSourceContext) =>
+  `${row.revision}:${mappingFingerprint(ctx.mapping)}:${entitlement.digest}`
 
-/** The attempts spent on this snapshot revision under this mapping: a new revision or a new mapping starts again from none. */
-const attemptsSpent = (row: SubscriptionRow, ctx: BillingSourceContext) => row.delivery_attempts_key === attemptKey(row, ctx) ? row.delivery_attempts : 0
+/** The attempts spent on this snapshot revision, mapping and compiled entitlement: a change of any of them starts again from none. */
+const attemptsSpent = (row: SubscriptionRow, entitlement: ReleaseEntitlement, ctx: BillingSourceContext) =>
+  row.delivery_attempts_key === attemptKey(row, entitlement, ctx) ? row.delivery_attempts : 0
 
-/** Counts the release about to be authored; the count starts again when the revision or the mapping is another one. */
-async function countAttempt(client: Queryable, row: SubscriptionRow, ctx: BillingSourceContext): Promise<void> {
+/** Counts the release about to be authored; the count starts again when the revision, the mapping or the compiled entitlement is another one. */
+async function countAttempt(client: Queryable, row: SubscriptionRow, entitlement: ReleaseEntitlement, ctx: BillingSourceContext): Promise<void> {
   await client.query(`UPDATE billing_source_subscriptions SET delivery_attempts=$3,delivery_attempts_key=$2 WHERE subscription_id=$1`,
-    [row.subscription_id, attemptKey(row, ctx), attemptsSpent(row, ctx) + 1])
+    [row.subscription_id, attemptKey(row, entitlement, ctx), attemptsSpent(row, entitlement, ctx) + 1])
+}
+
+/** After the cap: true once the newest release of this source is a day old, so the same refusal is tried once more per day. */
+async function cappedRetryDue(client: Queryable, tenantId: string, ctx: BillingSourceContext): Promise<boolean> {
+  const newest = await newestRelease(client, tenantId, SOURCE)
+  return newest !== undefined && ctx.now().getTime() >= newest.created_at.getTime() + CAPPED_RETRY_INTERVAL_MS
 }
 
 async function bindingOf(client: Queryable, tenantId: string): Promise<Record<string, any> | undefined> {
@@ -173,15 +183,15 @@ async function deliver(client: PoolClient, row: SubscriptionRow, tenantId: strin
   if (job === 'needs_intervention') return 'delivery_failed'
   const blocked = await closeRefusedJobs(client, tenantId)
   if (blocked) return blocked
-  // A release the tenant keeps refusing is not authored again and again: after the cap the hold stays and the team is told.
-  if (attemptsSpent(row, ctx) >= MAX_DELIVERY_ATTEMPTS) {
+  // A release the tenant keeps refusing is not authored again and again: after the cap the hold stays, the team is told, and one retry a day goes on.
+  if (attemptsSpent(row, entitlement, ctx) >= MAX_DELIVERY_ATTEMPTS) {
     await openIssue(client, { kind: 'delivery_failed', subject: subjectOf(row), detail: { attempts: MAX_DELIVERY_ATTEMPTS } })
-    return 'delivery_failed'
+    if (!await cappedRetryDue(client, tenantId, ctx)) return 'delivery_failed'
   }
   if (sameDigest && !await retryWaitOver(client, row, tenantId, state, sameDigest, ctx)) return 'delivery_failed'
   const binding = await bindingOf(client, tenantId)
   if (!binding) return 'tenant_unavailable'
-  await countAttempt(client, row, ctx)
+  await countAttempt(client, row, entitlement, ctx)
   await authorRelease(client, { tenantId, entitlement, binding })
   return 'delivery_in_flight'
 }

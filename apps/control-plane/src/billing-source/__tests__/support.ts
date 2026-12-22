@@ -42,3 +42,5 @@ export async function seedTenant(pool: Pool, source: TenantSource = 'billing_sou
 }
 
 export const clockAt = (iso: string): BillingSourceContext['now'] => () => new Date(iso)
+
+export const PULL_INTERVAL_MS = 300_000
