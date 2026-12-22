@@ -8,11 +8,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # Pinned OCA repositories (deploy/oca-addons.json), fetched by the setup action; appended after the LiwanOS addons.
 OCA_PATH="$(python3 -B tools/oca_addons.py path --check)"
-# The vendor layer's addons (tools/arch_layers.json `vendor`) join the path once their folder exists: Odoo refuses a
-# missing addons-path entry.
+# The vendor layer's addons (tools/arch_layers.json `vendor`) join the path of the platform-center run only: a release or
+# probe database must not list an uninstalled vendor module.
 LIWAN_PATH="$PWD/odoo-addons"
 VENDOR_ADDONS="$PWD/$(python3 -B -c 'import json; print(json.load(open("tools/arch_layers.json"))["vendor"]["root"])')odoo-addons"
-if [ -d "$VENDOR_ADDONS" ]; then LIWAN_PATH="$LIWAN_PATH,$VENDOR_ADDONS"; fi
 : "${ODOO_ROOT:?}" "${ODOO_PYTHON:?}" "${ODOO_PORT:?}" "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGPASSWORD?}" "${GITHUB_RUN_ID:?}"
 SHARD=""
 case "${1:-}" in
@@ -43,24 +42,26 @@ fi
 SCRATCH_ROOT="$(mktemp -d)"
 mkdir -p "$SCRATCH_ROOT/data" "$SCRATCH_ROOT/logs"
 PROBE_DB="${SCRATCH_DB}_probe"
+CENTER_DB="${SCRATCH_DB}_center"
 cleanup() {
-  for db in "$SCRATCH_DB" "$PROBE_DB"; do dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" 2>/dev/null || true; done
+  for db in "$SCRATCH_DB" "$PROBE_DB" "$CENTER_DB"; do dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" 2>/dev/null || true; done
   rm -rf "$SCRATCH_ROOT"
 }
 trap cleanup EXIT
-# run_tests LABEL DATABASE INSTALL_MODULES TEST_TAGS: install the modules on a fresh scratch database and run the tagged tests.
+# run_tests LABEL DATABASE INSTALL_MODULES TEST_TAGS [LIWAN_ADDONS_PATH]: install the modules on a fresh scratch database and
+# run the tagged tests; the LiwanOS addons path defaults to the release one.
 # The stage passes only when Odoo exited 0 AND its log carries a green verdict with at least one test. The exit
 # code is captured (not discarded) so a crash after a green result line still fails, and a failing run reaches
 # the report below before the scratch root is removed.
 # --logfile keeps Odoo's log out of stdout, so the verdict is read from the logfile itself.
 run_tests() {
-  local label="$1" db="$2" install="$3" tags="$4" odoo_rc=0
+  local label="$1" db="$2" install="$3" tags="$4" liwan_path="${5:-$LIWAN_PATH}" odoo_rc=0
   local key="${label//[^A-Za-z0-9]/_}"
   local log="$SCRATCH_ROOT/logs/$key.log"
   dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" || true
   python3 deploy/classification.py fixture --database "$db" --mode saas --output "$SCRATCH_ROOT/$key-classification.json"
   LIWAN_COMMERCIAL_CONFIG="$SCRATCH_ROOT/$key-classification.json" "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" \
-    --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$LIWAN_PATH,$OCA_PATH" \
+    --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$liwan_path,$OCA_PATH" \
     --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$PGUSER" \
     -d "$db" --db-filter="^${db}$" \
     --data-dir="$SCRATCH_ROOT/data" --logfile="$log" \
@@ -78,4 +79,8 @@ run_tests "shard ${SHARD:-all}" "$SCRATCH_DB" "$MODULES" "$TAGS"
 # their own database; one run is enough, so only shard 1 (or the single run) executes it.
 if [ -z "$SHARD" ] || [ "${SHARD%/*}" = 1 ]; then
   run_tests "registry-probe" "$PROBE_DB" liwan_registry_probe /liwan_registry_probe
+  # liwan_platform_center is a vendor addon (vendor/odoo-addons): it never enters the release database or module list,
+  # and registers a feature, nine capabilities and a role of its own, so its tests run on a database of their own. That
+  # database installs every release module beside it, so its negative tests see the role grants of every application.
+  run_tests "platform-center" "$CENTER_DB" "$MODULES,liwan_platform_center" /liwan_platform_center "$LIWAN_PATH,$VENDOR_ADDONS"
 fi

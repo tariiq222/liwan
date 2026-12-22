@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from arch_policy import registered_vendor
+
 ROOT = Path(__file__).resolve().parents[1]
 PREVIOUS_NAMESPACE = 'nasq'  # Retired identifier is deliberately named by this regression guard.
 TEXT_SUFFIXES = {'.py', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.vue', '.css', '.scss',
@@ -41,7 +43,10 @@ class ProductNamespaceTest(unittest.TestCase):
         for addon in layers['ranks']:
             with self.subTest(addon=addon):
                 self.assertTrue(addon.startswith('liwan_') or addon == 'base_tier_validation', addon)
-                manifest = ast.literal_eval((ROOT / 'odoo-addons' / addon / '__manifest__.py').read_text())
+                folder = ROOT / 'odoo-addons' / addon
+                if not folder.is_dir():
+                    folder = ROOT / registered_vendor()['root'] / 'odoo-addons' / addon
+                manifest = ast.literal_eval((folder / '__manifest__.py').read_text())
                 self.assertFalse(any(PREVIOUS_NAMESPACE in dep for dep in manifest.get('depends', [])))
         for manifest in (ROOT / 'packages').glob('*/package.json'):
             with self.subTest(package=str(manifest.relative_to(ROOT))):
