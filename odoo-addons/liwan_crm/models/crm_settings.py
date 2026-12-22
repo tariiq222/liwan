@@ -270,6 +270,16 @@ class LiwanCrmSettings(models.Model):
         return values
 
     @api.model
+    def _liwan_chosen_start_stage(self):
+        """The start stage the current company picked, or none while it starts automatically.
+
+        Reads these two fields only: ``_liwan_effective`` also reads the distribution pool (``res.users``), which the
+        machine identity of the lead intake route does not hold.
+        """
+        row = self._liwan_current()
+        return row.start_stage_id if row.start_stage_mode == 'stage' else self.env['crm.stage']
+
+    @api.model
     def _liwan_packages(self, company=None, archived=False):
         """The products ``company`` (default: the current one) offers as packages; archived ones with ``archived``."""
         company = company or self.env.company

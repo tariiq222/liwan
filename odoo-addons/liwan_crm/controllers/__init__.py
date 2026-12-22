@@ -5,6 +5,8 @@ from . import (
     dashboard,
     export,
     imports,
+    intakes,
+    lead_intake,
     lists,
     opportunities,
     sale,

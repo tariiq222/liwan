@@ -12,7 +12,8 @@ from odoo.addons.liwan_api.tests.common import (
 )
 
 DETAIL = '/api/v1/crm/opportunities/{}'
-EXPECTED_GET_RECORD_ROUTES = 3
+INTAKE = '/api/v1/crm/intakes/{}'
+EXPECTED_GET_RECORD_ROUTES = 4
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -89,6 +90,22 @@ class TestCrmCompanyIsolation(CompanyIsolationCase):
             response = self.api('GET', path)
             self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), path)
 
+    def test_intake_detail_matrix(self):
+        """The owning company reads the lead intake; every other company answers the not-found."""
+        source = self.env.ref('liwan_crm.source_website')
+        intakes = {
+            tag: self.env['crm.lead.intake'].with_company(company).create({
+                'company_id': company.id, 'name': f'Intake {tag}', 'mode': 'server', 'source_id': source.id,
+            })
+            for tag, company in self.by_tag.items()
+        }
+        for current, company in self.by_tag.items():
+            self.env_in(company)
+            self.assertVisible(INTAKE.format(intakes[current].id))
+            for tag, intake in intakes.items():
+                if tag != current:
+                    self.assertHiddenEveryWay('GET', INTAKE.format(intake.id), self.by_tag[tag].id)
+
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_crm', EXPECTED_GET_RECORD_ROUTES)
 
@@ -96,5 +113,6 @@ class TestCrmCompanyIsolation(CompanyIsolationCase):
 cover_isolation_routes((
     '/api/v1/crm/opportunities/<int:lead_id>',
     '/api/v1/crm/opportunities/<int:lead_id>/calls',
+    '/api/v1/crm/intakes/<int:intake_id>',
     '/api/v1/crm/export',
 ), source='liwan_crm/tests/test_company_isolation.py')

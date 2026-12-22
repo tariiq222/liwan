@@ -7,6 +7,7 @@ from odoo.addons.liwan_customers.models.privacy_hooks import ACTION_ERASE, ERASE
 
 # The copy of the person a lead and a call keep next to the link to the customer.
 LEAD_PERSONAL_FIELDS = ('partner_name', 'contact_name', 'email_from', 'phone')
+INTAKE_DIGEST_FIELD = 'liwan_intake_digest'
 CALL_PERSONAL_FIELDS = ('partner_phone', 'email_from')
 LEAD_KEY = 'crm_leads'
 CALL_KEY = 'crm_calls'
@@ -93,7 +94,8 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
         leads, calls = self._liwan_crm_subject(partners)
         # No tracking: a tracked write would copy the old values into a new message. ``crm.lead.name`` is required and
         # the create paths copy the contact name into it, so it takes the placeholder of the customer erase instead.
-        cleared = {name: False for name in LEAD_PERSONAL_FIELDS}
+        # The digest of the last intake submission is a hash of text that holds the person's name, email and phone.
+        cleared = {name: False for name in (*LEAD_PERSONAL_FIELDS, INTAKE_DIGEST_FIELD)}
         for lead in leads:
             lead.with_context(tracking_disable=True).write({
                 **cleared, 'name': ERASED_NAME % lead.id, PROPERTIES_FIELD: False,

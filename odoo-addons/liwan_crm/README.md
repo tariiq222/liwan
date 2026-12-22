@@ -1,0 +1,125 @@
+# liwan_crm
+
+The CRM application: opportunities, calls, follow-up, import and export under `/api/v1/crm`, and its settings.
+This file documents the lead intake; the rest is described by the routes' own serializers and tests.
+
+## Lead intake
+
+An intake (`crm.lead.intake`, company-scoped) is one inbound channel of a company. Keys of `liwan_integrations_sa` are bound
+to it and the one route below creates leads through them. Spec: `docs/superpowers/specs/2026-12-21-integration-keys-and-events-contract.md`,
+section 12.
+
+### Settings
+
+`GET|POST /api/v1/crm/intakes` and `GET|PATCH /api/v1/crm/intakes/<id>` (no delete: disable with `active: false`), behind the
+feature `crm.enabled`; reads need `crm.settings.read`, writes `crm.settings.manage`. A list is `{items, total}` and hides
+disabled intakes unless `?active=false|all`.
+
+Writable fields:
+
+- `name`: 1 to 200 characters.
+- `mode`: `server` (secret keys, the default) or `web_form` (publishable keys); fixed at create.
+- `source_id`: an active `utm.source`, required. The lead's source is always the intake's, never the request's.
+- `team_id`, `user_id`, `tag_ids`: the team and the agent must belong to the company and the agent must be eligible for
+  opportunities. An agent set here takes every new lead; otherwise the company's distribution does (see "Who takes a new lead").
+- `dedup`: `email`, `phone` or `email_or_phone` (default).
+- `business_email_only`: refuses a free-mail address (`serializers/free_mail.py`, `data/free_mail_domains.txt`) and a
+  submission without an email.
+- `human_check`: `off` or `turnstile`. A `web_form` intake requires `turnstile` (and turning it on needs a connected
+  Turnstile account); a `server` intake (a secret key) allows only `off`: 422 `invalid` naming `human_check`, and a
+  constraint of the model.
+- `rate_limit_per_minute`: 1 to 600 (60), the intake's own limit for every kind of key.
+- `per_client_limit_per_minute`: 1 to 60 (5), for publishable keys, per client address.
+- `active`, and `revision`: the PATCH body carries the revision it was read at, and a stale one is 409 `conflict`.
+
+The serialized intake also carries `source_name`, `source_code` (`utm.source.code`, a stable code the starter sources seed,
+for example `website`), `team_name`, `user_name`, `tags`, `human_check_available` and `turnstile_site_key`.
+
+### Keys and the Turnstile connection
+
+The key scope `crm.leads.create` (browser-safe, bound to an intake) and the provider `turnstile` are registered through
+`liwan.integration.registry` (`models/integration_registry.py`). Keys are made with the routes of `liwan_integrations_sa`
+(`/api/v1/integrations/keys`). The Turnstile site key is the account id of the connection, the secret key its one secret
+(encrypted, write-only); the connection test asks Cloudflare whether the secret is accepted (`providers/turnstile.py`,
+`models/integration_connection.py`). Nothing of Turnstile is in the repository or the environment. One connected Turnstile
+connection per company is expected: when there are several, the lowest id is used.
+
+### The lead route
+
+`POST /api/v1/integration/crm/leads`, scope `crm.leads.create`, `auth='integration_key'` (`controllers/lead_intake.py`). Body:
+`name` (1 to 200), `email` (valid, at most 254), `phone` (at most 32, read in the tenant's phone country), `company` (200),
+`message` (5000), `page_url` (https, 2048), `human_check_token` (2048); at least one of `email` or `phone`; unknown fields are
+422 (the name echoed in `field` is cut to 64 characters). No text holds a NUL or another control character (422 `invalid` with the
+field); only `message` may keep line breaks and tabs. A new lead keeps the page and the message in its description. Answer `202 {status: "received"}`, and `lead_id` too for a secret key.
+
+The order is the abuse defence:
+
+1. The guard authenticates. The intake must exist, be active, belong to the key's company and match the key kind
+   (`web_form` with a publishable key, `server` with a secret one); every mismatch is the same single 404.
+2. The body is validated (422 `invalid` with `field`), and the free-mail check runs when the intake asks for it.
+3. A publishable key: the per-client limit (429 `rate_limited` with `Retry-After`). A client the key's counters can no longer tell
+   apart (more than 50 distinct clients in the minute, counted in one shared row) has no per-client count and is not refused
+   outright, or fifty spoofed clients would shut the form: it spends the intake's shared overflow budget first (kind `overflow`
+   of the bucket table, limit `rate_limit_per_minute`, charged before the human check, so the traffic that reaches Cloudflare stays
+   bounded) and gets 429 only when that budget is spent; the per-client limit of every other client is untouched. A publishable
+   key's intake is always a web form with the Turnstile check, so every publishable request passes the human check (422 `invalid`,
+   `field: "human_check"`: no token, no usable connection, Cloudflare refuses or fails in any way, or the hostname Cloudflare returns is not the host
+   of one of the key's allowed origins), then the key's own limit. Then the intake's limit for every key (own counter table
+   `liwan.crm.lead.intake.bucket`, one atomic statement per minute on its own cursor, an hourly cron deletes rows older than a day).
+   A failed check reaches no counter but the per-client one (and the overflow budget for a client the key cannot tell apart),
+   and neither storage nor dedup. Odoo replays a whole request after
+   a serialization failure, so the Cloudflare verdict and the intake's charge are kept for the request (`once_per_request`, as the
+   key counters do): a replay asks Cloudflare and counts the intake once.
+4. Dedup: an open lead (active, not won, not lost) of the company that matches by lower-cased email or E.164 phone, as the intake's
+   `dedup` says. A match fills only its empty fields and gets the submission as a plain-text note, unless the text is the one the lead
+   took last (`liwan_intake_digest`, a SHA-256), so a repeated identical submission cannot flood the lead's chatter; no new lead.
+   The merge note is written by the system and keeps the submitted name, email, phone and company text, so it falls under the declared
+   `chatter_history` limit of the privacy contract, like any other message on the lead.
+   Overlapping submissions of one email take turns through a transaction advisory lock on (company, email); a request that finds it
+   held waits for the holder. Waiting is not enough at REPEATABLE READ (the waiter's snapshot predates the holder's commit), so once
+   the lock is its own the request looks for the newest open lead with that email on a cursor of its own (a new snapshot, the same
+   identity and company, no `sudo()`); a lead that cursor sees and the request's snapshot does not raises `ConcurrencyError`, and Odoo
+   replays the request in a snapshot that sees it. A new lead is created
+   as the machine identity of the key. The answer is the same shape for both.
+5. Visitor text is data: it is stored as text, escaped when it goes into an html field or message, and the export neutralises a leading
+   `= + - @ | tab CR` in every exported text cell (`liwan_api/serializers/csv_export.py`).
+
+The route runs as the machine identity (`group_integration_key`) and uses no `sudo()`. Its rows and rules, all in this addon:
+`crm.lead` read, write and create (no unlink) with the global visibility rules narrowed to the OPEN leads of the request's
+company for this identity (`security/crm_rules.xml`), so dedup matches and merges without elevation and never reaches another
+company's lead; read on `crm.lead.intake`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
+`liwan.integration.connection` and `liwan.integration.secret` limited by a group rule to the connected Turnstile connection of the
+company and its secrets (`security/crm_settings_rules.xml`); read on `res.partner` limited by a group rule to its own partner (the
+author of a merge note), `res.company`, `crm.team`, `utm.source` and `mail.message.subtype`; read and create on `mail.message`. The
+note of a merged submission is posted as a `notification` message, because Odoo refuses an internal comment to a share user. Nothing
+else of CRM: no `res.users`, no rotation, no notification rows. A CRM settings reader also holds a read row on the connections (the
+settings page needs the Turnstile site key), as the inbox groups do; secrets stay with integrations managers.
+
+### Who takes a new lead
+
+The route never assigns. The machine identity is a share user, and the round robin (`liwan.access.service` calls `user.has_group()`
+on other users) and the assignment bell (a documented `sudo()` of `liwan_notify`) cannot run as it. A new lead is stored unassigned
+with `liwan_awaiting_distribution` set and `liwan_intake_id` pointing at its intake (`models/crm_lead_awaiting.py`); a lead made in the
+product is never flagged and keeps its own distribution. Right after the route's transaction commits it requests a run of the
+scheduled action `liwan CRM: give new intake leads their agent` through `ir.cron._trigger` (stock Odoo creates the
+`ir.cron.trigger` row elevated and signals the cron workers after the commit, so the machine identity needs no row and a rolled-back
+request wakes nobody). The action runs as `base.user_root` and also every 15 minutes as a safety net. It claims the flagged leads in
+batches of 100 with `FOR UPDATE SKIP LOCKED`, so two workers never take the same lead, commits after each batch
+(`ir.cron._commit_progress`) and asks to run again when it is out of time. A claim that meets a concurrent update ends its transaction and
+is asked again in a fresh one (3 attempts), then the run ends cleanly and a later run is requested. For each lead, in its own savepoint:
+
+- an open lead nobody holds yet goes to the intake's agent when the intake names one (the agent named at that moment) and the agent is still
+  eligible (holds `crm.leads.work` in the lead's company, in the distribution pool), else to the
+  company's distribution (round robin, on import or manual, as the company set it); the agent gets the `crm.assigned` bell;
+- a lead somebody took, closed or archived meanwhile is left as it is;
+- the flag is cleared in the same transaction, so a second run does nothing and nobody is told twice.
+
+A lead that fails keeps its flag and is retried at the next run (the current run goes on past it); one failure never blocks the others. The log names the lead id and the
+error class, never personal data. Worst-case delay: typically seconds (the wake-up), at worst 15 minutes (a lost wake-up, or no
+cron worker at that moment). A `manual` company leaves the lead in the pool, as for any lead made in the product.
+
+## Upgrade
+
+`19.0.1.12.0` adds `crm.lead.intake`, its bucket table, `utm.source.code` (the migration seeds the starter codes), the lead's
+`liwan_awaiting_distribution` (partial index on the awaiting leads), `liwan_intake_digest` and `liwan_intake_id` columns (the ORM adds them empty: no existing lead awaits), the distribution action
+and the dependency on `liwan_integrations_sa`.
