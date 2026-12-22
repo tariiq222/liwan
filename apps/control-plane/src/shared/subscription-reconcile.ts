@@ -4,7 +4,6 @@ import type { Pool } from 'pg'
 import { transaction } from '../db.js'
 import { enqueueReconfigureJob } from './job-store.js'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
-import { tenantStatusSql } from '../commercial/suspension.js'
 import { listBranches } from '../commercial/branches.js'
 import { aiValuesCurrent, deliveredEntitlement } from '../commercial/ai-ledger.js'
 
@@ -21,7 +20,8 @@ export function fakeObserveRunner(result: Awaited<ReturnType<ObserveRunner>>): O
   return async () => structuredClone(result)
 }
 export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string;runner:ObserveRunner;restore_id?:string;target?:{database:string;filestore:string;host:string}}): Promise<{ready:boolean;job_id?:string;reason?:string}> {
-  const authorityQuery=`SELECT s.id,s.revision,${tenantStatusSql('s')} AS wanted_status,s.commercial_expiry_revision,s.applied_revision_id,r.snapshot,b.* FROM subscriptions s
+  const authorityQuery=`SELECT s.id,s.revision,st.status AS wanted_status,st.coverage_revision,s.applied_revision_id,r.snapshot,b.* FROM subscriptions s
+    JOIN entitlement_state st ON st.control_tenant_id=s.tenant_id
     JOIN subscription_revisions r ON r.id=s.applied_revision_id JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id WHERE s.tenant_id=$1`
   const found=await pool.query(authorityQuery,[input.tenant_id])
   if(!found.rowCount)return {ready:false,reason:'tenant_binding_mismatch'}
@@ -33,23 +33,23 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
   }
   const observed=await input.runner({tenant_id:input.tenant_id,database:input.target?.database??before.database_name,restore_id:input.restore_id})
   return transaction(pool,async client=>{
-    const current=await client.query(authorityQuery+' FOR UPDATE OF s',[input.tenant_id])
+    const current=await client.query(authorityQuery+' FOR UPDATE OF s,st',[input.tenant_id])
     const row=current.rows[0]
-    if(!row || row.id!==before.id || row.revision!==before.revision || row.registry_revision!==before.registry_revision)
+    if(!row || row.id!==before.id || row.revision!==before.revision || row.coverage_revision!==before.coverage_revision || row.registry_revision!==before.registry_revision)
       return {ready:false,reason:'commercial_authority_changed'}
 
     // The exact source job carries the date derived by fulfillment/trial rules.
     // Earlier or restore jobs are never authorities for current lifecycle state.
     let expiry:string|null=null
     let fallback: Pick<SharedReconfigureJob['authority'], 'trial_ends_at' | 'post_trial_features' | 'post_trial_modules' | 'post_trial_digest' | 'excess_settle'> = {}
-    if(Number(row.commercial_expiry_revision)>0){
+    if(Number(row.coverage_revision)>0){
       const source=await client.query(`SELECT payload->'authority' AS authority FROM shared_jobs
         WHERE control_tenant_id=$1 AND payload->>'operation'='reconfigure'
         AND COALESCE(payload->>'restore','false')='false'
         AND payload->'authority'->>'target_revision_id'=$2
         AND payload->'authority'->>'commercial_valid_until_revision'=$3
         AND (payload->'authority') ? 'commercial_valid_until' ORDER BY created_at DESC,id DESC LIMIT 1`,
-      [input.tenant_id,row.applied_revision_id,String(row.commercial_expiry_revision)])
+      [input.tenant_id,row.applied_revision_id,String(row.coverage_revision)])
       const policy = source.rows[0]?.authority as SharedReconfigureJob['authority'] | undefined
       const date=z.iso.date().nullable().safeParse(policy?.commercial_valid_until)
       if(!date.success)return {ready:false,reason:'commercial_lifecycle_authority_unavailable'}
@@ -79,16 +79,16 @@ export async function reconcileAfterRestore(pool: Pool, input: {tenant_id:string
         AND payload->>'restoreId'=$2 AND payload->'binding'->>'database'=$3 ORDER BY created_at LIMIT 1`,[input.tenant_id,input.restore_id??null,input.target?.database??row.database_name])
       if(outstanding.rowCount)return {ready:false,job_id:outstanding.rows[0].id as string}
     }
-    const order=await client.query("SELECT id FROM orders WHERE subscription_id=$1 AND target_revision_id=$2 AND fulfillment_state='applied' ORDER BY created_at DESC LIMIT 1",[row.id,row.applied_revision_id])
-    if(!order.rowCount)return {ready:false,reason:'applied_order_missing'}
+    const release=await client.query('SELECT id FROM entitlement_releases WHERE control_tenant_id=$1 AND revision_id=$2 AND applied_at IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1',[input.tenant_id,row.applied_revision_id])
+    if(!release.rowCount)return {ready:false,reason:'applied_order_missing'}
     const branches=await listBranches(client,row.id)
     // An older backup can hold more users or storage than the current revision allows. A revision change settles that excess to
     // read-only (verify() then requires it settled) instead of refusing with downgrade_below_usage on every retry.
     const settleExcess=observed.commercial_revision_id!==row.applied_revision_id
-    const authority={...fallback,...(settleExcess?{excess_settle:true as const}:{}),order_id:order.rows[0].id,operation_id:randomUUID(),previous_revision_id:observed.commercial_revision_id,target_revision_id:row.applied_revision_id,
+    const authority={...fallback,...(settleExcess?{excess_settle:true as const}:{}),order_id:release.rows[0].id,operation_id:randomUUID(),previous_revision_id:observed.commercial_revision_id,target_revision_id:row.applied_revision_id,
       entitlement:await deliveredEntitlement(client,row.snapshot.customer_id,{modules:row.snapshot.entitlement.modules,features:row.snapshot.entitlement.features,digest:row.snapshot.entitlement.digest,compiler_version:row.snapshot.entitlement.compiler_version}),branches:{apply:branches.items.filter(b=>b.state==='active' && b.kind==='extra').map(b=>({branch_id:b.id,name:b.name})),archive:branches.items.filter(b=>b.state==='archived').map(b=>b.id)}}
     const job=await enqueueReconfigureJob(client,{schemaVersion:1,operation:'reconfigure',requestId:authority.operation_id,controlTenantId:input.tenant_id,host:input.target?.host??row.host,
-      binding:{tenantId:row.tenant_id,database:input.target?.database??row.database_name,filestore:input.target?.filestore??row.filestore,registryRevision:Number(row.registry_revision)},authority,restore:true,restoreId:input.restore_id??order.rows[0].id},{unique:aiOnly})
+      binding:{tenantId:row.tenant_id,database:input.target?.database??row.database_name,filestore:input.target?.filestore??row.filestore,registryRevision:Number(row.registry_revision)},authority,restore:true,restoreId:input.restore_id??release.rows[0].id},{unique:aiOnly})
     return {ready:false,job_id:job.id,...(['needs_intervention','verified'].includes(job.state)?{reason:'commercial_reconcile_failed'}:{})}
   })
 }

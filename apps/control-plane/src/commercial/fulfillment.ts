@@ -7,7 +7,8 @@ import { activateBranches, archiveBranches, listBranches } from './branches.js'
 import { claimOutbox, completeOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import { scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
 import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
-import { recoverableTrialPredecessors } from '../shared/commercial-recovery.js'
+import { recoverableTrialPredecessors } from './billing-release-sink.js'
+import { bumpCoverageRevision } from '../entitlements/store.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
 import type { Config } from '../config.js'
 import type { RegistryActor } from '../shared/registry-store.js'
@@ -85,7 +86,7 @@ export async function applyReceipt(pool: Pool, input: { order_id: string; receip
   try { return await transaction(pool, async client => {
     const result = await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
       s.state AS subscription_state,s.manual_suspension,r.snapshot FROM orders o JOIN subscriptions s ON s.id=o.subscription_id
-      JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF o,s`, [input.order_id])
+      JOIN subscription_revisions r ON r.id=o.target_revision_id WHERE o.id=$1 FOR UPDATE OF s,o`, [input.order_id])
     const order = result.rows[0]
     if (!order) throw new Error('order_not_found')
     if (!order.tenant_id) throw new Error('tenant_required')
@@ -257,10 +258,10 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         const pending=await client.query("SELECT id FROM commercial_outbox WHERE id=$1 AND status='pending' FOR UPDATE",[row.id])
         if(!pending.rowCount)return null
         const found=await client.query(`SELECT o.*,s.tenant_id,s.applied_revision_id,s.target_revision_id AS subscription_target,
-          s.trial_ends_at,s.state AS subscription_state,s.suspended_from,s.revision,s.commercial_expiry_revision,r.snapshot,
+          s.trial_ends_at,s.state AS subscription_state,s.suspended_from,s.revision,r.snapshot,
           (SELECT trial_ended_at FROM free_base_locks WHERE subscription_id=s.id AND state='pending' AND cause IN ('trial_end','first_invoice_unpaid')) AS trial_lock_cutoff
           FROM orders o JOIN subscriptions s ON s.id=o.subscription_id JOIN subscription_revisions r ON r.id=o.target_revision_id
-          WHERE o.id=$1 FOR UPDATE OF o,s`,[row.aggregate_id])
+          WHERE o.id=$1 FOR UPDATE OF s,o`,[row.aggregate_id])
         const order=found.rows[0]
         if(!order)throw Error('order_not_found')
         if(['failed','needs_intervention'].includes(order.fulfillment_state)){
@@ -311,8 +312,8 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
         const branches=await listBranches(client,order.subscription_id)
         // A pending branch that already has an Odoo company is a restore: its company is reactivated, not created.
         const ordered=branches.items.filter(x=>x.order_id===order.id && x.state==='pending')
-        const expiryRevision = Number(order.commercial_expiry_revision) + 1
-        await client.query('UPDATE subscriptions SET commercial_expiry_revision=$2,revision=revision+1 WHERE id=$1', [order.subscription_id, expiryRevision])
+        await client.query('UPDATE subscriptions SET revision=revision+1 WHERE id=$1', [order.subscription_id])
+        const expiryRevision = await bumpCoverageRevision(client, order.tenant_id)
         order.trial_ends_at=await startTrialAtDelivery(client,order,new Date())
         const lock = String(order.idempotency_key).startsWith('free-base-lock:')
         const deliveredCutoff = order.trial_lock_cutoff ?? order.trial_ends_at
