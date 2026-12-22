@@ -3,7 +3,7 @@ import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import * as contracts from '@liwan/contracts'
 import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
-import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import * as integrationLabels from '../../../utils/integrationLabels'
 import * as integrationMessaging from '../../../utils/integrationMessaging'
 import { providers, senders, twilio, unifonic } from '../../../../stories/settings/integrationFixtures'
@@ -14,18 +14,36 @@ const passthrough = Vue.defineComponent({
   inheritAttrs: false,
   setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, [slots.actions?.(), slots.default?.()]) },
 })
+const filterBar = Vue.defineComponent({
+  inheritAttrs: false,
+  setup(_, { attrs, slots }) { return () => Vue.h('div', { ...attrs, 'data-testid': 'filter-bar' }, slots.default?.()) },
+})
 const choice = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('div', attrs) } })
 const stubs = {
   ...DEFAULT_STUBS,
-  ...Object.fromEntries(['SharedRecordSection', 'SharedPageState', 'SharedFilterBar', 'SharedInlineConfirm', 'SharedDataTable', 'SharedStatusBadge'].map(name => [name, passthrough])),
+  ...Object.fromEntries(['SharedRecordSection', 'SharedInlineConfirm', 'SharedDataTable', 'SharedStatusBadge'].map(name => [name, passthrough])),
+  SharedPageState: pageStateStub,
+  SharedFilterBar: filterBar,
   SharedFilterChoice: choice,
 }
 
 const byTestId = (root: HostNode, testId: string) => findNode(root, candidate => candidate.props['data-testid'] === testId)
 const values = (items: unknown) => (items as { value: string }[]).map(item => item.value)
 
-async function mount(accounts: unknown[], senderRows: unknown[] = []) {
+interface MountOptions {
+  connectionsError?: unknown
+  connectionsLoaded?: boolean
+  providersError?: unknown
+  providersLoaded?: boolean
+}
+
+async function mount(accounts: unknown[], senderRows: unknown[] = [], options: MountOptions = {}) {
   const channelEnabled = new Map<string, () => boolean>()
+  const accountsData = Vue.ref<{ items: unknown[], total: number } | undefined>(
+    (options.connectionsLoaded ?? !options.connectionsError) ? { items: accounts, total: accounts.length } : undefined,
+  )
+  const providersData = (options.providersLoaded ?? !options.providersError) ? providers : undefined
+  let listFilters: Vue.ComputedRef<{ channel?: string }> | undefined
   const component = loadShared(filename, {
     messages: {},
     modules: {
@@ -34,19 +52,19 @@ async function mount(accounts: unknown[], senderRows: unknown[] = []) {
       '@/utils/integrationMessaging': integrationMessaging,
       '@/composables/useIntegrationConnections': {
         useIntegrationConnections: () => ({
-          data: Vue.ref({ items: accounts, total: accounts.length }),
-          isSuccess: Vue.ref(true),
+          data: accountsData,
+          isSuccess: Vue.ref(!options.connectionsError),
           isLoading: Vue.ref(false),
-          error: Vue.ref(null),
+          error: Vue.ref(options.connectionsError ?? null),
           refetch: async () => undefined,
         }),
       },
       '@/composables/useIntegrationProviders': {
         useIntegrationProviders: () => ({
-          data: Vue.ref(providers),
-          isSuccess: Vue.ref(true),
+          data: Vue.ref(providersData),
+          isSuccess: Vue.ref(!options.providersError),
           isLoading: Vue.ref(false),
-          error: Vue.ref(null),
+          error: Vue.ref(options.providersError ?? null),
           refetch: async () => undefined,
         }),
       },
@@ -56,6 +74,8 @@ async function mount(accounts: unknown[], senderRows: unknown[] = []) {
           const isPerChannel = Boolean(filters && typeof filters === 'object' && 'channel' in filters && typeof (filters as { channel?: unknown }).channel === 'string')
           if (isPerChannel && typeof enabled === 'function')
             channelEnabled.set((filters as { channel: string }).channel, enabled as () => boolean)
+          else if (!isPerChannel)
+            listFilters = filters as Vue.ComputedRef<{ channel?: string }>
           const items = isPerChannel ? [] : senderRows
           return {
             data: Vue.ref({ items, total: items.length }),
@@ -80,9 +100,24 @@ async function mount(accounts: unknown[], senderRows: unknown[] = []) {
   app.mount(root)
   await Vue.nextTick()
   return {
+    hasFilterBar: () => byTestId(root, 'filter-bar') !== undefined,
+    hasAddButton: () => byTestId(root, 'communication-sender-add') !== undefined,
+    hasEmptyState: () => byTestId(root, 'page-state-empty') !== undefined,
+    pageError: () => byTestId(root, 'page-state-error')?.props.error,
+    channel: () => byTestId(root, 'communication-senders-channel')?.props.modelValue,
     channelChoices: () => values(byTestId(root, 'communication-senders-channel')!.props.items),
+    listChannelFilter: () => listFilters?.value.channel,
     hasNoSenderAlert: (channel: string) => byTestId(root, `communication-no-sender-${channel}`) !== undefined,
     queriesChannel: (channel: string) => Boolean(channelEnabled.get(channel)?.()),
+    async chooseChannel(value: string) {
+      const update = byTestId(root, 'communication-senders-channel')!.props['onUpdate:modelValue'] as (next: string) => void
+      update(value)
+      await Vue.nextTick()
+    },
+    async setAccounts(next: unknown[]) {
+      accountsData.value = { items: next, total: next.length }
+      await Vue.nextTick()
+    },
   }
 }
 
@@ -129,5 +164,69 @@ describe('CommunicationSendersCard channels by account provider', () => {
     expect(card.hasNoSenderAlert('sms')).toBe(false)
     expect(card.hasNoSenderAlert('whatsapp')).toBe(false)
     expect(card.hasNoSenderAlert('voice')).toBe(false)
+  })
+
+  it('renders the filter bar when the tenant has only a disabled account and no rows', async () => {
+    const card = await mount([{ ...twilio, state: 'disabled' }])
+    expect(card.hasFilterBar()).toBe(true)
+    expect(card.channelChoices()).toEqual(['', 'sms', 'whatsapp', 'voice'])
+    expect(card.hasAddButton()).toBe(false)
+  })
+
+  it('clears the channel filter when accounts change so the selected channel is no longer offered', async () => {
+    const card = await mount([twilio, unifonic])
+    await card.chooseChannel('whatsapp')
+    expect(card.channel()).toBe('whatsapp')
+    expect(card.listChannelFilter()).toBe('whatsapp')
+    await card.setAccounts([unifonic])
+    expect(card.channelChoices()).toEqual(['', 'sms'])
+    expect(card.channel()).toBe('')
+    expect(card.listChannelFilter()).toBeUndefined()
+  })
+
+  it('shows the error state when loading providers fails without prior data', async () => {
+    const error = new Error('providers failed')
+    const card = await mount([twilio], [], { providersError: error })
+    expect(card.pageError()).toBe(error)
+    expect(card.hasFilterBar()).toBe(false)
+  })
+
+  it('shows the error state when loading connections fails without prior data', async () => {
+    const error = new Error('connections failed')
+    const card = await mount([twilio], [], { connectionsError: error })
+    expect(card.pageError()).toBe(error)
+    expect(card.hasFilterBar()).toBe(false)
+  })
+
+  it('keeps the card content when a background providers refetch fails after data loaded', async () => {
+    const error = new Error('providers refetch failed')
+    const card = await mount([twilio], [], { providersError: error, providersLoaded: true })
+    expect(card.pageError()).toBeUndefined()
+    expect(card.hasFilterBar()).toBe(true)
+    expect(card.channelChoices()).toEqual(['', 'sms', 'whatsapp', 'voice'])
+  })
+
+  it('keeps the card content when a background connections refetch fails after data loaded', async () => {
+    const error = new Error('connections refetch failed')
+    const card = await mount([twilio], [], { connectionsError: error, connectionsLoaded: true })
+    expect(card.pageError()).toBeUndefined()
+    expect(card.hasFilterBar()).toBe(true)
+    expect(card.channelChoices()).toEqual(['', 'sms', 'whatsapp', 'voice'])
+  })
+
+  it('keeps the empty state when a background connections refetch fails after empty data loaded', async () => {
+    const error = new Error('connections refetch failed')
+    const card = await mount([], [], { connectionsError: error, connectionsLoaded: true })
+    expect(card.pageError()).toBeUndefined()
+    expect(card.hasEmptyState()).toBe(true)
+    expect(card.hasFilterBar()).toBe(false)
+  })
+
+  it('keeps the empty state when a background providers refetch fails after empty data loaded', async () => {
+    const error = new Error('providers refetch failed')
+    const card = await mount([], [], { providersError: error, providersLoaded: true })
+    expect(card.pageError()).toBeUndefined()
+    expect(card.hasEmptyState()).toBe(true)
+    expect(card.hasFilterBar()).toBe(false)
   })
 })

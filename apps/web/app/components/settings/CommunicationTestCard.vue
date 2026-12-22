@@ -21,7 +21,7 @@ const idBase = useId()
 
 const senders = useIntegrationSenders({ active: true, page: 1 }, () => props.canManage)
 const providers = useIntegrationProviders(() => props.canManage)
-const loadError = computed(() => senders.error.value ?? providers.error.value)
+const loadError = computed(() => (senders.data.value === undefined ? senders.error.value : null) ?? (providers.data.value === undefined ? providers.error.value : null))
 const messagingSenders = computed(() => (senders.data.value?.items ?? []).filter(sender => sender.channel === 'sms' || sender.channel === 'whatsapp'))
 const senderItems = computed(() => messagingSenders.value
   .map(sender => ({ label: `${sender.value} · ${t(`integrations.communications.channel.${sender.channel}`)}`, value: sender.id })))

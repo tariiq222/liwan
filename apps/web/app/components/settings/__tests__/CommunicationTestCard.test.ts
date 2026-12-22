@@ -3,7 +3,7 @@ import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import { IntegrationSenderSchema, type IntegrationMessagingTest, type IntegrationSender } from '@liwan/contracts'
 import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
-import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
+import { DEFAULT_STUBS, loadShared, pageStateStub } from '@liwan/ui/test/helpers/renderShared'
 import { ApiError } from '../../../composables/useApi'
 import * as integrationLabels from '../../../utils/integrationLabels'
 import * as integrationMessaging from '../../../utils/integrationMessaging'
@@ -13,23 +13,11 @@ const filename = resolve(import.meta.dirname, '../CommunicationTestCard.vue')
 
 const passthrough = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, slots.default?.()) } })
 const form = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('form', attrs, slots.default?.()) } })
-const pageState = Vue.defineComponent({
-  inheritAttrs: false,
-  props: ['loading', 'error', 'empty'],
-  setup(props, { attrs, slots }) {
-    return () => {
-      if (props.loading) return Vue.h('div', { ...attrs, 'data-testid': 'page-state-loading' })
-      if (props.error) return Vue.h('div', { ...attrs, 'data-testid': 'page-state-error', error: props.error })
-      if (props.empty) return Vue.h('div', { ...attrs, 'data-testid': 'page-state-empty' })
-      return Vue.h('div', attrs, slots.default?.())
-    }
-  },
-})
 const control = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('div', attrs) } })
 const stubs = {
   ...DEFAULT_STUBS,
   ...Object.fromEntries(['SharedRecordSection', 'SharedForbiddenState', 'SharedUnsavedChanges', 'UFormField', 'UInput', 'UTextarea'].map(name => [name, passthrough])),
-  SharedPageState: pageState,
+  SharedPageState: pageStateStub,
   UForm: form,
   USelect: control,
   SharedSegmentedControl: control,
@@ -46,12 +34,17 @@ const unifonicSender = IntegrationSenderSchema.parse({
 
 interface MountOptions {
   providersError?: unknown
+  providersLoaded?: boolean
+  sendersError?: unknown
+  sendersLoaded?: boolean
 }
 
 async function mount(senderList: IntegrationSender[], options: MountOptions = {}) {
   const sentBodies: IntegrationMessagingTest[] = []
   let sendersRefetchCalls = 0
   let providersRefetchCalls = 0
+  const providersData = (options.providersLoaded ?? !options.providersError) ? providers : undefined
+  const sendersData = (options.sendersLoaded ?? !options.sendersError) ? { items: senderList, total: senderList.length } : undefined
   const component = loadShared(filename, {
     messages: {},
     modules: {
@@ -62,7 +55,7 @@ async function mount(senderList: IntegrationSender[], options: MountOptions = {}
       '@/utils/integrationMessaging': integrationMessaging,
       '@/composables/useIntegrationProviders': {
         useIntegrationProviders: () => ({
-          data: Vue.ref(options.providersError ? undefined : providers),
+          data: Vue.ref(providersData),
           isLoading: Vue.ref(false),
           error: Vue.ref(options.providersError ?? null),
           refetch: async () => { providersRefetchCalls += 1 },
@@ -70,9 +63,9 @@ async function mount(senderList: IntegrationSender[], options: MountOptions = {}
       },
       '@/composables/useIntegrationCommunications': {
         useIntegrationSenders: () => ({
-          data: Vue.ref({ items: senderList, total: senderList.length }),
+          data: Vue.ref(sendersData),
           isLoading: Vue.ref(false),
-          error: Vue.ref(null),
+          error: Vue.ref(options.sendersError ?? null),
           refetch: async () => { sendersRefetchCalls += 1 },
         }),
         useSendTestMessage: () => ({
@@ -186,5 +179,28 @@ describe('CommunicationTestCard template mode by provider capability', () => {
     card.retryLoad()
     expect(card.sendersRefetched()).toBe(1)
     expect(card.providersRefetched()).toBe(1)
+  })
+
+  it('shows the error state when loading senders fails without prior data', async () => {
+    const error = new ApiError(500, 'server_error', 'senders failed')
+    const card = await mount([twilioSender], { sendersError: error })
+    expect(card.pageError()).toBe(error)
+    expect(card.has('communication-test-sender')).toBe(false)
+  })
+
+  it('keeps the form when a background providers refetch fails after data loaded', async () => {
+    const error = new ApiError(500, 'server_error', 'providers refetch failed')
+    const card = await mount([twilioSender], { providersError: error, providersLoaded: true })
+    expect(card.pageError()).toBeUndefined()
+    expect(card.has('communication-test-sender')).toBe(true)
+    expect(card.has('communication-test-mode')).toBe(true)
+  })
+
+  it('keeps the form when a background senders refetch fails after data loaded', async () => {
+    const error = new ApiError(500, 'server_error', 'senders refetch failed')
+    const card = await mount([twilioSender], { sendersError: error, sendersLoaded: true })
+    expect(card.pageError()).toBeUndefined()
+    expect(card.has('communication-test-sender')).toBe(true)
+    expect(card.has('communication-test-mode')).toBe(true)
   })
 })

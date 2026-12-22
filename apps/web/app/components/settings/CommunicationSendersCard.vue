@@ -27,8 +27,8 @@ const accounts = computed<IntegrationConnection[]>(() => {
   const codes = new Set((providers.data.value?.items ?? []).filter(providerHasSenders).map(provider => provider.code))
   return (connections.data.value?.items ?? []).filter(connection => connection.id !== null && codes.has(connection.provider))
 })
-const accountsReady = computed(() => connections.isSuccess.value && providers.isSuccess.value)
-const loadError = computed(() => connections.error.value ?? providers.error.value)
+const accountsReady = computed(() => connections.data.value !== undefined && providers.data.value !== undefined)
+const loadError = computed(() => (connections.data.value === undefined ? connections.error.value : null) ?? (providers.data.value === undefined ? providers.error.value : null))
 const hasAccounts = computed(() => accounts.value.length > 0)
 const connectedAccounts = computed(() => accounts.value.filter(account => account.state === 'connected'))
 const unready = computed(() => accounts.value.filter(account => account.state !== 'connected'))
@@ -145,7 +145,7 @@ const columns = computed<TableColumn<IntegrationSender>[]>(() => [
           :description="t('integrations.communications.senders.noSenderHint')"
           :data-testid="`communication-no-sender-${channel}`"
         />
-        <SharedFilterBar v-if="connectedAccounts.length || rows.length || activeCount" :active-count="activeCount" @clear="clearFilters">
+        <SharedFilterBar :active-count="activeCount" @clear="clearFilters">
           <SharedFilterChoice v-if="filterChannels.length" v-model="channelFilter" :label="t('integrations.communications.senders.filters.channel')" :items="[{ value: '', label: t('integrations.communications.senders.filters.all') }, ...filterChannels.map(channel => ({ value: channel, label: channelLabel(channel) }))]" data-testid="communication-senders-channel" />
           <SharedFilterChoice v-if="accounts.length > 1" v-model="connectionFilter" :label="t('integrations.communications.senders.filters.account')" :items="[{ value: '', label: t('integrations.communications.senders.filters.all') }, ...accounts.map(account => ({ value: String(account.id), label: accountLabel(account.id as number) }))]" />
           <SharedFilterChoice v-model="view" :label="t('integrations.communications.senders.filters.status')" :items="[{ value: 'active', label: t('integrations.communications.senders.filters.active') }, { value: 'archived', label: t('integrations.communications.senders.filters.archived') }]" />
