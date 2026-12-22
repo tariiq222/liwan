@@ -1167,6 +1167,28 @@ It goes through DNS and the outer edge, which the release's own `probe_ingress` 
 the public path. Run it after a release has reopened: during the window it fails on the maintenance `503` or on the missing
 listener.
 
+## Host report (for the control plane's release read model)
+
+`host_report.py` is a standalone script (release.py never calls it). It turns the host's own `status` report into one file the
+control plane reads for `releases.hosts`:
+
+```sh
+python3 -B /opt/liwan/current/deploy/release/host_report.py --environment staging --host-id host-1 --out-dir /srv/liwan/control/config/backup-reports
+```
+
+It writes `host-release.<host-id>.json` (`host-id` is lowercase letters, digits and hyphens, at most 63 characters) atomically into
+`--out-dir`, mode 0644, which must exist. Use the directory `LIWAN_BACKUP_REPORT_DIR` names for the control plane: the control plane
+refuses a directory that group or others can write, and a file that does. The file holds `contract: 1`, the host id, the time observed
+(UTC), the pool order and, per pool, only the served commit and ref and its time, the unfinished run's commit, ref, phase and time, the halt
+as a code (any other reason text becomes `unknown`) and the grace record's commits and times. It never holds snapshot names, paths, tenants
+or messages. The contract is `hostReleaseFileSchema` in `packages/commercial-contracts/src/platform/read/releases.ts`.
+
+The script only reads state and writes that one file: it takes no lock, runs no release and touches no pool's state, so it may run while a
+release holds the lock. It exits 0 when the file is written, 2 for a bad host id, a missing output directory or an unusable config, and 4
+when the state cannot be read or holds a value outside the contract (nothing is written then, so the last good file ages and goes stale).
+A report older than 1800 seconds (`HOST_RELEASE_STALE_AFTER_SECONDS`), or dated more than 60 seconds ahead, is shown as stale. Nothing
+installs or schedules the script: a systemd timer that runs it at most every 5 minutes is the operator's later step.
+
 ## Halted
 
 A halt record means the service may be in maintenance (the marker stays). A rollback that halted keeps both fences closed:
