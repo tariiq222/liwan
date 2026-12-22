@@ -168,6 +168,7 @@ services:
       - guard_web
       # @if LIWAN_STACK_COMMERCIAL_EDGE
       - commercial_control
+      - feedback_egress
       # @endif
     environment:
       NUXT_ODOO_URL: http://guard:8080
@@ -208,7 +209,7 @@ services:
       # Optional error reporting (deploy/OPERATIONS.md, "Error reporting"). Empty DSN: nothing is initialised or sent.
       NUXT_SENTRY_DSN: "${NUXT_SENTRY_DSN:-}"
       NUXT_SENTRY_ENVIRONMENT: "${NUXT_SENTRY_ENVIRONMENT:-}"
-      # In-product feedback form: the vendor Helpdesk intake and the key file under /etc/liwan (deploy/environments/README.md). Empty: the form is not offered.
+      # In-product feedback form: the vendor Helpdesk intake and the key file under /etc/liwan-feedback (deploy/environments/README.md). Empty: the form is not offered.
       NUXT_FEEDBACK_INTAKE_URL: "${NUXT_FEEDBACK_INTAKE_URL:-}"
       NUXT_FEEDBACK_INTAKE_KEYS_FILE: "${NUXT_FEEDBACK_INTAKE_KEYS_FILE:-}"
       # @if LIWAN_STACK_COMMERCIAL_EDGE
@@ -220,6 +221,8 @@ services:
       NUXT_CUSTOMER_COMMERCIAL_SERVICE_KEY: ${CUSTOMER_COMMERCIAL_SERVICE_KEY:?set CUSTOMER_COMMERCIAL_SERVICE_KEY}
       NUXT_CUSTOMER_COMMERCIAL_ISSUER: ${CUSTOMER_COMMERCIAL_ISSUER:?set CUSTOMER_COMMERCIAL_ISSUER}
       NODE_EXTRA_CA_CERTS: /etc/liwan-control/control-ca.pem
+      # The one way to the feedback intake: web's networks are internal, and only this request names the proxy.
+      NUXT_FEEDBACK_INTAKE_PROXY_URL: "http://feedback-egress:3128"
       # @endif
     volumes:
       - ${LIWAN_TENANT_REGISTRY_DIR:?set LIWAN_TENANT_REGISTRY_DIR}:/etc/liwan:ro
@@ -233,6 +236,8 @@ services:
         target: /etc/liwan-control/control-ca.pem
         read_only: true
         bind: { create_host_path: false }
+      # The vendor intake keys of the feedback form, a directory of their own: no other service mounts it.
+      - ${LIWAN_FEEDBACK_KEYS_DIR:-./data/feedback-keys}:/etc/liwan-feedback:ro
       # @endif
     expose: ["3000"]
     cap_drop: [ALL]
@@ -250,6 +255,9 @@ services:
       start_period: 120s
     depends_on:
       odoo: { condition: service_healthy }
+      # @if LIWAN_STACK_COMMERCIAL_EDGE
+      feedback-egress: { condition: service_started }
+      # @endif
 
   odoo:
     image: liwan-odoo:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
@@ -583,6 +591,30 @@ services:
     # The one routed network is the edge; tenant_storage is internal and holds only the provisioner and this proxy.
     networks: [tenant_storage, edge]
 
+  # @if LIWAN_STACK_COMMERCIAL_EDGE
+  # The web tier's only route to the vendor's Helpdesk intake (the in-product feedback form): CONNECT to port 443 of that
+  # one host. An unset host denies everything.
+  feedback-egress:
+    image: liwan-ai-egress:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
+    build: { context: ./ai-egress }
+    restart: unless-stopped
+    mem_limit: ${LIWAN_EGRESS_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    logging: *liwan-logging
+    # Debian's unprivileged `proxy` user (13:13) on port 3128, no capability, nothing writable beyond a tmpfs.
+    user: proxy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/run:uid=13,gid=13,mode=0750", "/var/spool/squid:uid=13,gid=13,mode=0750", "/var/log/squid:uid=13,gid=13,mode=0750"]
+    expose: ["3128"]
+    environment:
+      AI_EGRESS_HOSTS: "${LIWAN_FEEDBACK_INTAKE_HOST:-}"
+      EGRESS_DENY_PRIVATE: "yes"
+      AI_TENANT_EGRESS_DIR: ""
+    # The one routed network is the edge; feedback_egress is internal and holds only web and this proxy.
+    networks: [feedback_egress, edge]
+  # @endif
+
   db:
     # pgvector/pgvector is the official postgres:16 image plus the `vector` extension (AI knowledge index).
     image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
@@ -855,6 +887,8 @@ networks:
   admin_edge:
     external: true
     name: ${LIWAN_ADMIN_EDGE_NETWORK:?set LIWAN_ADMIN_EDGE_NETWORK}
+  # `web` reaches the vendor's Helpdesk intake over this network, through `feedback-egress`; nothing else is on it.
+  feedback_egress: { internal: true }
   # @endif
   # @if LIWAN_STACK_DB_HOST_LINK
   # The bridge routes `db` to the internet, which the internal `database` network denied. Two layers close that:

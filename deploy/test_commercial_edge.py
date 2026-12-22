@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The commercial overlay's edge wiring: the web tier and the proxy trust the control CA, the proxy forwards exactly one
 control-plane route (the payment webhook) and serves the vendor console only to an operator allowlist, both through the
-Caddyfile that imports the shared snippets.
+Caddyfile that imports the shared snippets. The web tier reaches the vendor's feedback intake through its own proxy only.
 
 Compose rendering needs the docker CLI; the Caddy checks run in the pinned proxy image, like the other edge tests.
 """
@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from deploy import odoo_sizing
 from deploy.stack import render as stack_render
 from deploy.telephony.edge import render_edge
 from deploy.test_edge_rate_limit import ROOT, SHARED_CADDYFILE, _caddy_container, _caddy_image, _docker
@@ -130,7 +131,7 @@ class ComposeWiring(unittest.TestCase):
                         (project / source).parent.mkdir(parents=True, exist_ok=True)
                         (project / source).write_text('x\n', encoding='utf-8')
                 (project / 'private').mkdir(exist_ok=True)
-                for directory in ('registry', 'restore', 'maint', 'proof'):
+                for directory in ('registry', 'restore', 'keys', 'maint', 'proof'):
                     (project / directory).mkdir()
                 # The snippets are mounted from beside the stack, so it runs from a copy of deploy/stack with them as the test controls them.
                 deploy = project / 'deploy'
@@ -145,6 +146,7 @@ class ComposeWiring(unittest.TestCase):
                 _write_env(envfile, {'LIWAN_CONTROL_PRIVATE_DIR': str(project / 'private'),
                                      'LIWAN_TENANT_REGISTRY_DIR': str(project / 'registry'),
                                      'LIWAN_RESTORE_REGISTRY_DIR': str(project / 'restore'),
+                                     'LIWAN_FEEDBACK_KEYS_DIR': str(project / 'keys'),
                                      'LIWAN_MAINTENANCE_DIR': str(project / 'maint'),
                                      'LIWAN_RELEASE_PROOF_DIR': str(project / 'proof')}, True)
                 with stack_render.rendered_stack(envfile) as stack:
@@ -175,11 +177,12 @@ class ComposeWiring(unittest.TestCase):
         image = _caddy_image()
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            for d in ('registry', 'restore', 'private', 'maint', 'proof'):
+            for d in ('registry', 'restore', 'keys', 'private', 'maint', 'proof'):
                 (tmp / d).mkdir()
             (tmp / 'private' / 'control-ca.pem').write_text(_test_ca(), encoding='utf-8')
             extra = {'CONTROL_WEBHOOK_DOMAIN': HOOK_HOST, 'LIWAN_TENANT_REGISTRY_DIR': str(tmp / 'registry'),
                      'LIWAN_RESTORE_REGISTRY_DIR': str(tmp / 'restore'), 'LIWAN_CONTROL_PRIVATE_DIR': str(tmp / 'private'),
+                     'LIWAN_FEEDBACK_KEYS_DIR': str(tmp / 'keys'),
                      'LIWAN_MAINTENANCE_DIR': str(tmp / 'maint'), 'LIWAN_RELEASE_PROOF_DIR': str(tmp / 'proof')}
             services = render(extra)['services']
             for name in ('web', 'proxy'):
@@ -204,6 +207,28 @@ class ComposeWiring(unittest.TestCase):
         environment = render({'ADMIN_DOMAIN': ADMIN_HOST, 'LIWAN_ADMIN_ALLOW': '203.0.113.0/24'})['services']['proxy']['environment']
         self.assertEqual((environment['ADMIN_DOMAIN'], environment['LIWAN_ADMIN_ALLOW']), (ADMIN_HOST, '203.0.113.0/24'))
 
+    def test_web_reaches_the_feedback_intake_through_a_proxy_that_allows_only_that_host(self) -> None:
+        config = render({'LIWAN_FEEDBACK_INTAKE_HOST': 'intake.example.test'})
+        services, network = config['services'], config['networks']['feedback_egress']
+        self.assertTrue(network['internal'])
+        self.assertEqual({name for name, service in services.items() if 'feedback_egress' in service.get('networks', {})},
+                         {'web', 'feedback-egress'})
+        egress = services['feedback-egress']
+        self.assertEqual(set(egress['networks']), {'feedback_egress', 'edge'})
+        self.assertEqual(egress['environment'], {'AI_EGRESS_HOSTS': 'intake.example.test', 'EGRESS_DENY_PRIVATE': 'yes',
+                                                 'AI_TENANT_EGRESS_DIR': ''})
+        self.assertEqual(services['web']['environment']['NUXT_FEEDBACK_INTAKE_PROXY_URL'], 'http://feedback-egress:3128')
+        self.assertEqual(int(egress['mem_limit']), odoo_sizing.Assumptions().egress_mib * 1024 * 1024)
+        self.assertEqual(render()['services']['feedback-egress']['environment']['AI_EGRESS_HOSTS'], '')
+
+    def test_the_feedback_keys_are_mounted_read_only_into_web_alone(self) -> None:
+        services = render({'LIWAN_FEEDBACK_KEYS_DIR': '/srv/feedback-keys'})['services']
+        holders = {name: mount for name, service in services.items() for mount in service.get('volumes', [])
+                   if mount.get('source') == '/srv/feedback-keys'}
+        self.assertEqual(set(holders), {'web'})
+        self.assertEqual(holders['web']['target'], '/etc/liwan-feedback')
+        self.assertTrue(holders['web']['read_only'])
+
     def test_the_edge_and_the_web_tier_share_no_network_so_the_guard_stays_between_them(self) -> None:
         """The base files give `proxy` only `edge` and `web` only `guard_web`; the guard joins both and is the tenant boundary.
         The overlay adds a network of its own for the control API and one for the console, and none of them is the web tier's."""
@@ -211,7 +236,7 @@ class ComposeWiring(unittest.TestCase):
         services = config['services']
         self.assertEqual(set(services['proxy']['networks']) & set(services['web']['networks']), set())
         self.assertEqual(set(services['proxy']['networks']), {'edge', 'control_edge', 'admin_edge'})
-        self.assertEqual(set(services['web']['networks']), {'guard_web', 'commercial_control'})
+        self.assertEqual(set(services['web']['networks']), {'guard_web', 'commercial_control', 'feedback_egress'})
         self.assertLessEqual({'edge', 'guard_web'}, set(services['guard']['networks']))
         names = {key: config['networks'][key]['name'] for key in ('commercial_control', 'control_edge', 'admin_edge')}
         self.assertEqual(names, {'commercial_control': ENV['LIWAN_COMMERCIAL_CONTROL_NETWORK'],
@@ -228,6 +253,9 @@ class ComposeWiring(unittest.TestCase):
         self.assertNotIn('commercial_control', services['proxy']['networks'])
         self.assertNotIn(WEBHOOK_TARGET, mounts(services['proxy']))
         self.assertNotIn(ADMIN_TARGET, mounts(services['proxy']))
+        self.assertNotIn('feedback-egress', services)
+        self.assertNotIn('feedback_egress', services['web']['networks'])
+        self.assertNotIn('/etc/liwan-feedback', mounts(services['web']))
 
     def test_the_snippets_are_mounted_where_the_caddyfile_imports_them(self) -> None:
         proxy = render()['services']['proxy']

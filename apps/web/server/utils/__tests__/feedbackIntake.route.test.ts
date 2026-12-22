@@ -1,7 +1,11 @@
+import { execFileSync } from 'node:child_process'
 import http from 'node:http'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import https from 'node:https'
+import net from 'node:net'
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import tls from 'node:tls'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, createError, defineEventHandler, getHeader, setResponseHeader, setResponseStatus, toNodeListener } from 'h3'
 import { resetFeedbackKeysForTests, resetFeedbackRateForTests } from '../feedback-intake'
@@ -150,6 +154,38 @@ describe('feedback config', () => {
     }
   })
 
+  it('warns once per reason about a configured keys file it cannot use, naming neither path nor content', async () => {
+    const warnings = () => logs.filter(line => line.includes('keys file unusable'))
+    config.feedbackIntakeKeysFile = join(dir, 'missing.json')
+    await getConfig()
+    await getConfig()
+    expect(warnings()).toEqual(['[feedback] keys file unusable: ENOENT'])
+    config.feedbackIntakeKeysFile = keysFile
+    writeKeys('{ malformed')
+    await getConfig()
+    await getConfig()
+    writeKeys('[]')
+    await getConfig()
+    writeKeys({ 'tenant-a': 'two words' })
+    await getConfig()
+    expect(warnings().slice(1)).toEqual(['[feedback] keys file unusable: invalid_json', '[feedback] keys file unusable: invalid_shape'])
+    writeKeys({ 'tenant-a': KEY_A })
+    expect((await getConfig()).body).toEqual({ configured: true })
+    writeKeys('{ malformed')
+    await getConfig()
+    expect(warnings()).toHaveLength(4)
+    expect(logs.join('\n')).not.toMatch(/malformed|two words|keys\.json|missing\.json/)
+  })
+
+  it('reads again a file replaced with the same size and modification time', async () => {
+    writeKeys({ 'tenant-x': KEY_A })
+    const { atime, mtime } = statSync(keysFile)
+    expect((await getConfig()).body).toEqual({ configured: false })
+    writeKeys({ 'tenant-a': KEY_A })
+    utimesSync(keysFile, atime, mtime)
+    expect((await getConfig()).body).toEqual({ configured: true })
+  })
+
   it('reads a keys file the operator replaced', async () => {
     writeKeys({ 'tenant-b': KEY_B })
     expect((await getConfig()).body).toEqual({ configured: false })
@@ -265,9 +301,59 @@ describe('feedback send', () => {
     expect(intakeCalls).toHaveLength(0)
   })
 
-  it('answers 400 for a body that is not a JSON object and 413 past 16 KiB', async () => {
+  it('answers 400 for a body that is not a JSON object and 413 past 48 KiB', async () => {
     for (const raw of ['not json', '[1]', 'null']) expect((await post({ raw })).status).toBe(400)
-    expect((await post({ body: { ...GOOD, body: 'x'.repeat(17 * 1024) } })).status).toBe(413)
+    expect((await post({ body: { ...GOOD, body: 'x'.repeat(49 * 1024) } })).status).toBe(413)
+    expect(intakeCalls).toHaveLength(0)
+  })
+
+  it('accepts the longest texts the contract allows, in any script', async () => {
+    expect((await post({ body: { ...GOOD, body: '漢'.repeat(5000) } })).status).toBe(201)
+    expect((await post({ body: { ...GOOD, subject: '𠀀'.repeat(200), body: '𠀀'.repeat(5000), page: `/${'𠀀'.repeat(2047)}` } })).status).toBe(201)
+  })
+
+  it('sends only the path of the page, without query or fragment', async () => {
+    for (const page of ['/crm/leads?token=secret', '/crm/leads#private', `/crm/leads#a?b=${'x'.repeat(3000)}`]) {
+      expect((await post({ body: { ...GOOD, page } })).status).toBe(201)
+    }
+    expect(intakeCalls.map(call => call.body.page)).toEqual(['/crm/leads', '/crm/leads', '/crm/leads'])
+  })
+
+  const ADMIN = { ...ME, capabilities: ['access.roles.manage'], is_root_company: true }
+  it.each([
+    ['a plain employee', ME, { feedback: 201, issue: 201, app_trial: 201, subscription_change: 403, subscription_cancel: 403 }],
+    ['an administrator of a branch', { ...ADMIN, is_root_company: false }, { feedback: 201, issue: 201, app_trial: 201, subscription_change: 403, subscription_cancel: 403 }],
+    ['a read-only administrator', { ...ADMIN, read_only: true }, { feedback: 201, issue: 201, app_trial: 403, subscription_change: 403, subscription_cancel: 403 }],
+    ['an administrator of the root company', ADMIN, { feedback: 201, issue: 201, app_trial: 201, subscription_change: 201, subscription_cancel: 201 }],
+  ])('allows %s only the request types of that account', async (_who, me, expected) => {
+    sessions['sid=sara'] = { status: 200, me }
+    for (const [type, status] of Object.entries(expected)) {
+      resetFeedbackRateForTests()
+      const answer = await post({ body: { ...GOOD, type } })
+      expect([type, answer.status]).toEqual([type, status])
+      if (status === 403) expect(answer.body.data).toEqual({ code: 'forbidden' })
+    }
+    expect(intakeCalls).toHaveLength(Object.values(expected).filter(status => status === 201).length)
+  })
+
+  it.each([
+    ['an empty email and a login that is one', { email: '' }, { name: 'Sara Ahmad', email: 'sara@acme.test', login: 'sara@acme.test' }],
+    ['an unusable email', { email: 'not-an-address' }, { name: 'Sara Ahmad', email: 'sara@acme.test', login: 'sara@acme.test' }],
+    ['a name the contract refuses', { name: 'Sara\u202e' }, { name: 'sara@acme.test', email: 'sara@acme.test', login: 'sara@acme.test' }],
+    ['a blank name and a login the contract refuses', { name: ' ', login: 'sa\u0007ra' }, { name: 'sara@acme.test', email: 'sara@acme.test', login: 'sara@acme.test' }],
+  ])('sends a whole identity for %s', async (_case, change, user) => {
+    sessions['sid=sara'] = { status: 200, me: { ...ME, ...change } }
+    expect((await post()).status).toBe(201)
+    expect(intakeCalls[0]!.body.user).toEqual(user)
+  })
+
+  it('asks an account without a usable address to add one, sending nothing and counting nothing', async () => {
+    sessions['sid=sara'] = { status: 200, me: { ...ME, email: '', login: 'sara' } }
+    for (let n = 0; n < 6; n++) {
+      const { status, body } = await post()
+      expect(status).toBe(422)
+      expect(body.data).toEqual({ code: 'email_required', message: 'a valid email address is required' })
+    }
     expect(intakeCalls).toHaveLength(0)
   })
 
@@ -331,6 +417,87 @@ describe('feedback send', () => {
     await post({ headers: { cookie: 'sid=sara' }, cookie: null })
     await post({ headers: { cookie: 'sid=sara; liwan-locale=fr' }, cookie: null })
     expect(intakeCalls.map(call => call.headers['accept-language'])).toEqual(['en', 'ar', 'ar'])
+  })
+})
+
+describe('feedback send through the egress proxy', () => {
+  const HOST = 'intake.example.test'
+  let origin: https.Server
+  let proxy: http.Server
+  let tunnels: { target: string; headers: http.IncomingHttpHeaders }[]
+  let received: { headers: http.IncomingHttpHeaders; body: Record<string, unknown> }[]
+  let originReply: { status: number; headers?: Record<string, string>; body: string }
+  let proxyDenies = false
+  const sockets = new Set<net.Socket>()
+  const trusted = tls.getCACertificates('default')
+
+  beforeAll(async () => {
+    const key = join(dir, 'intake.key')
+    const cert = join(dir, 'intake.crt')
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', key, '-out', cert, '-subj', `/CN=${HOST}`, '-addext', `subjectAltName=DNS:${HOST}`], { stdio: 'ignore' })
+    // The test's own authority, trusted by this process only; the server code verifies the intake as in production.
+    tls.setDefaultCACertificates([...trusted, readFileSync(cert, 'utf8')])
+    origin = https.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (req, res) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(Buffer.from(chunk))
+      received.push({ headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString()) })
+      res.writeHead(originReply.status, originReply.headers)
+      res.end(originReply.body)
+    })
+    proxy = http.createServer()
+    proxy.on('connect', (req, client: net.Socket) => {
+      tunnels.push({ target: req.url!, headers: req.headers })
+      if (proxyDenies) return client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+      const upstream = net.connect((origin.address() as { port: number }).port, '127.0.0.1', () => {
+        client.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+        upstream.pipe(client).pipe(upstream)
+      })
+      for (const socket of [client, upstream]) sockets.add(socket.on('error', () => { client.destroy(); upstream.destroy() }))
+    })
+    await Promise.all([origin, proxy].map(server => new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))))
+  })
+  afterAll(async () => {
+    tls.setDefaultCACertificates(trusted)
+    for (const socket of sockets) socket.destroy()
+    await Promise.all([origin, proxy].map(server => new Promise<void>(resolve => server.close(() => resolve()))))
+  })
+  beforeEach(() => {
+    tunnels = []
+    received = []
+    proxyDenies = false
+    originReply = { status: 201, body: JSON.stringify(ANSWER) }
+    config.feedbackIntakeUrl = `https://${HOST}`
+    config.feedbackIntakeProxyUrl = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`
+  })
+
+  it('tunnels to the intake host on 443, and the key travels only inside TLS', async () => {
+    const { status, body } = await post()
+    expect(status).toBe(201)
+    expect(body).toEqual(ANSWER)
+    expect(tunnels.map(tunnel => tunnel.target)).toEqual([`${HOST}:443`])
+    expect(tunnels[0]!.headers.authorization).toBeUndefined()
+    expect(received[0]!.headers.authorization).toBe(`Bearer ${KEY_A}`)
+    expect(received[0]!.body.subject).toBe(GOOD.subject)
+  })
+
+  it('answers the same 502 when the proxy refuses, the intake redirects or the answer is oversized', async () => {
+    const failures: (() => void)[] = [
+      () => { proxyDenies = true },
+      () => { originReply = { status: 302, headers: { location: `https://${HOST}/elsewhere` }, body: '' } },
+      () => { originReply = { status: 201, body: JSON.stringify({ ...ANSWER, next_step: 'x'.repeat(70 * 1024) }) } },
+    ]
+    for (const arrange of failures) {
+      proxyDenies = false
+      originReply = { status: 201, body: JSON.stringify(ANSWER) }
+      arrange()
+      const { status, body } = await post()
+      expect(status).toBe(502)
+      expect(body.data).toEqual({ code: 'feedback_unavailable' })
+    }
+    // One attempt each, and the redirect was not followed.
+    expect(tunnels).toHaveLength(3)
+    expect(received).toHaveLength(2)
+    noLeak(null)
   })
 })
 

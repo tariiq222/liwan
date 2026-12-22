@@ -84,7 +84,7 @@ describe('submit', () => {
     const request = setup()
     mocks.api.mockResolvedValue(answer)
     const result = await request.submit({ type: 'issue', subject: 'Subject', body: 'Body' })
-    expect(mocks.api).toHaveBeenCalledWith('/api/feedback', { method: 'POST', body: { type: 'issue', subject: 'Subject', body: 'Body', page: '/tasks?view=board' }, schema: HelpdeskRequestAnswerSchema })
+    expect(mocks.api).toHaveBeenCalledWith('/api/feedback', { method: 'POST', body: { type: 'issue', subject: 'Subject', body: 'Body', page: '/tasks' }, schema: HelpdeskRequestAnswerSchema })
     expect(result).toEqual(answer)
     expect(request.answer.value).toEqual(answer)
     expect(request.errorKey.value).toBeNull()
@@ -97,10 +97,17 @@ describe('submit', () => {
     await setup(true, '/' + 'a'.repeat(3000)).submit({ type: 'issue', subject: 'S', body: 'B' })
     await setup().submit({ type: 'issue', subject: 'S', body: 'B', page: 'no-slash' })
     const pages = mocks.api.mock.calls.map(call => call[1].body.page)
-    expect(pages[0]).toBe('/crm/leads?stage=won')
-    expect(pages[1]).toBe('/tasks?view=board')
+    expect(pages[0]).toBe('/crm/leads')
+    expect(pages[1]).toBe('/tasks')
     expect(pages[2]).toHaveLength(2048)
     expect(pages[3]).toBe('/')
+  })
+
+  it('sends the path of the page only, without query or fragment', async () => {
+    mocks.api.mockResolvedValue(answer)
+    await setup().submit({ type: 'issue', subject: 'S', body: 'B' })
+    await setup().submit({ type: 'issue', subject: 'S', body: 'B', page: '/crm/leads#token=secret' })
+    expect(mocks.api.mock.calls.map(call => call[1].body.page)).toEqual(['/tasks', '/crm/leads'])
   })
 
   it('sends the application and an explicit page when given, and never an identity field', async () => {
@@ -130,6 +137,9 @@ describe('helpdeskRequestErrorKey', () => {
     [{ status: 429, code: 'http_error' }, 'rateLimited'],
     [{ status: 422, code: 'invalid', field: 'subject' }, 'invalid'],
     [{ status: 422, code: 'http_error' }, 'invalid'],
+    [{ status: 422, code: 'email_required' }, 'emailRequired'],
+    [{ status: 403, code: 'forbidden' }, 'forbidden'],
+    [{ status: 403, code: 'http_error' }, 'forbidden'],
     [{ status: 502, code: 'feedback_unavailable' }, 'unavailable'],
     [{ status: 404, code: 'not_found' }, 'unavailable'],
     [{ status: 401, code: 'unauthorized' }, 'unavailable'],

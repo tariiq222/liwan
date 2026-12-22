@@ -10,26 +10,30 @@ export type HelpdeskRequestInput = {
   subject: string
   body: string
   application?: string
-  /** The page the request is about; the page the user came from when left out (the current route if there is none). */
+  /** The page the request is about; the page the user came from when left out (the current route if there is none). Only
+   * its path is sent. */
   page?: string
 }
 
 export const helpdeskRequestKeys = { config: ['helpdesk-request', 'config'] as const }
 
-export type HelpdeskRequestErrorKey = 'helpdeskRequest.errors.rateLimited' | 'helpdeskRequest.errors.invalid' | 'helpdeskRequest.errors.unavailable'
+export type HelpdeskRequestErrorKey = `helpdeskRequest.errors.${'rateLimited' | 'emailRequired' | 'forbidden' | 'invalid' | 'unavailable'}`
 
 /** One text for every failure the user cannot act on (an unreachable desk, a missing route, anything unknown). */
 export function helpdeskRequestErrorKey(error: unknown): HelpdeskRequestErrorKey {
   const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown }
   if (code === 'rate_limited' || status === 429) return 'helpdeskRequest.errors.rateLimited'
+  if (code === 'email_required') return 'helpdeskRequest.errors.emailRequired'
+  if (status === 403) return 'helpdeskRequest.errors.forbidden'
   if (code === 'invalid' || status === 422) return 'helpdeskRequest.errors.invalid'
   return 'helpdeskRequest.errors.unavailable'
 }
 
 const MAX_PAGE_LENGTH = 2048
 
-/** A page path the desk accepts: starts with a single '/', at most 2048 characters, else '/'. */
-function pageOrRoot(path: string) {
+/** The path the desk accepts, without query or fragment: starts with a single '/', at most 2048 characters, else '/'. */
+function pageOrRoot(page: string) {
+  const path = page.split(/[?#]/, 1)[0]!
   return path.startsWith('/') && !path.startsWith('//') ? path.slice(0, MAX_PAGE_LENGTH) : '/'
 }
 
