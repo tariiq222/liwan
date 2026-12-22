@@ -9,6 +9,10 @@ import {
   IntegrationMessageStateViewSchema,
   IntegrationConnectionListSchema,
   IntegrationConnectionSchema,
+  IntegrationKeyBindingOptionListSchema,
+  IntegrationKeyListSchema,
+  IntegrationKeySchema,
+  IntegrationKeyScopeListSchema,
   IntegrationProviderListSchema,
   IntegrationSenderListSchema,
 } from '@liwan/contracts'
@@ -123,3 +127,33 @@ export const calls = IntegrationCallListSchema.parse({
 
 /** The state view the voice test route answers with: the call without the log-only fields. */
 export const callStateOf = (row: (typeof calls)['items'][number]) => IntegrationCallStateViewSchema.parse(Object.fromEntries(Object.keys(IntegrationCallStateViewSchema.shape).map(key => [key, row[key as keyof typeof row]])))
+
+export const secretKey = IntegrationKeySchema.parse({
+  id: 1, company_id: 1, name: 'مزامنة الاشتراكات', kind: 'secret', scopes: ['subscriptions.read', 'subscriptions.usage.write'], bound_record: null, customer_id: null,
+  rate_limit_per_minute: 60, allowed_origins: null, prefix: 'aB3dEf6hIj9k', active: true,
+  created_at: '2030-01-10T09:00:00Z', last_used_at: '2030-01-15T10:00:00Z', rotated_at: null,
+})
+
+export const publishableKey = IntegrationKeySchema.parse({
+  id: 2, company_id: 1, name: 'نموذج موقع الشركة', kind: 'publishable', scopes: ['crm.leads.create'], bound_record: { model: 'crm.lead.intake', id: 4 }, customer_id: null,
+  rate_limit_per_minute: 30, allowed_origins: ['https://www.example.com', 'https://shop.example.com'], prefix: 'Zx8yW7vU6tSr', active: true,
+  created_at: '2030-01-11T09:00:00Z', last_used_at: null, rotated_at: '2030-01-12T09:00:00Z',
+})
+
+export const switchedOffKey = IntegrationKeySchema.parse({ ...secretKey, id: 3, name: 'مفتاح قديم', scopes: ['subscriptions.read'], active: false })
+
+export const keys = IntegrationKeyListSchema.parse({ items: [secretKey, publishableKey, switchedOffKey], total: 3 })
+
+export const keyScopes = IntegrationKeyScopeListSchema.parse({
+  items: [
+    { key: 'crm.leads.create', browser_safe: true, binding_model: 'crm.lead.intake', needs_customer: false },
+    { key: 'helpdesk.tickets.create', browser_safe: false, binding_model: 'helpdesk.intake', needs_customer: true },
+    { key: 'subscriptions.read', browser_safe: false, binding_model: null, needs_customer: false },
+    { key: 'subscriptions.usage.write', browser_safe: false, binding_model: null, needs_customer: false },
+  ],
+  total: 4,
+})
+
+export const keyBindingOptions = IntegrationKeyBindingOptionListSchema.parse({ items: [{ id: 4, name: 'نموذج الموقع الرئيسي' }, { id: 5, name: 'نموذج صفحة الهبوط' }], total: 2 })
+
+export const KEY_VALUE = `liwan_sk_${'AbCdEfGh'.repeat(5)}iJk`
