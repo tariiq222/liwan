@@ -226,8 +226,10 @@ Design.
   gateway refuses is 422 `cards_not_removed`. A new secret key is refused with 422 `charges_unresolved` while an
   off-session charge of the gateway younger than 24 hours is still a draft: a lookup of that charge by another account's
   key would read 404 ("no such payment") for a payment that exists. The block is bounded: before it is decided, every open
-  charge (at most 50 a request: more is `charges_unresolved` too, and a repeat finds fewer, since every payment found is
-  settled and committed) is looked up by its key, and one still open after 24 hours, and not asked about in the last
+  charge (at most 50 lookups a request, never-asked attempts first: more is `charges_unresolved` too, and a repeat
+  progresses, since every payment found is settled and committed and every other overdue attempt looked up is stamped as
+  asked on a cursor that commits at once, so an overdue attempt beyond the batch that an earlier request already asked about,
+  more than two minutes ago, ends without a new lookup while a never-asked or freshly asked one still waits) is looked up by its key, and one still open after 24 hours, and not asked about in the last
   two minutes, is ended as `error` / `key_replaced` (never asked about or sent again). The ending runs on the request's own
   transaction, under the attempt's row lock, right before the key is written (a payment found for it is settled there
   first), so any refusal before or after the write leaves the attempt open and in the cron; a request that sends the

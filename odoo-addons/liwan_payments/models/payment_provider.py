@@ -149,7 +149,7 @@ class PaymentProvider(models.Model):
         if self.company_id != self.env.company:
             raise AccessError(self.env._("This gateway belongs to another company."))
         elevated = self.sudo()
-        if endable and elevated.env['liwan.payments.service']._liwan_charge_end_for_key_change(endable):
+        if endable and elevated.env['liwan.payments.service']._liwan_charge_end_for_key_change(endable, self):
             raise self._liwan_payments_charges_unresolved()
         elevated.write(values)
         return True

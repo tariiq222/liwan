@@ -310,7 +310,12 @@ class PaymentTransaction(models.Model):
         if not ended_reason and self.state == 'draft' and self.liwan_charge_reason == 'authentication_required':
             ended_reason = 'authentication_required'  # A void the gateway confirms only now (the cron) ends it the same way.
         if status == 'initiated':
-            if not ended and self._liwan_moyasar_demands_authentication(payment):
+            # Written only when it changes: a rewrite of the same value still moves ``write_date``, and a caller on an
+            # older snapshot (the key change) could no longer lock the row.
+            if (
+                not ended and self._liwan_moyasar_demands_authentication(payment)
+                and self.liwan_charge_reason != 'authentication_required'
+            ):
                 self.liwan_charge_reason = 'authentication_required'
             return True
         if ended and status not in (*CAPTURED, 'authorized'):
