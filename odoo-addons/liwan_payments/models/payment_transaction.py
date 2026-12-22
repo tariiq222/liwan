@@ -82,7 +82,8 @@ class PaymentTransaction(models.Model):
     liwan_given_id = fields.Char(copy=False, readonly=True)
     # Why an off-session charge ended in ``error`` (or, as a hint only, that its payment waits for 3-D Secure): a stable
     # code, never the gateway's text. ``paid_after_ended`` marks an attempt that was ended and then captured anyway:
-    # the money is due back (the refund service reads it).
+    # the money is due back (the refund part will read it). ``key_replaced`` marks an attempt still unknown after a day
+    # when the gateway's secret key was replaced: it is never asked about or sent again.
     liwan_charge_reason = fields.Selection(
         [
             ('declined', "Declined"),
@@ -90,6 +91,7 @@ class PaymentTransaction(models.Model):
             ('gateway_refused', "Refused by the gateway"),
             ('not_resent', "Not sent again"),
             ('paid_after_ended', "Paid after it ended"),
+            ('key_replaced', "Ended by a key change"),
         ],
         copy=False, readonly=True,
     )

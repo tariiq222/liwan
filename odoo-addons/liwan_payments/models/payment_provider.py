@@ -5,6 +5,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
 from odoo.addons.liwan_core.models import secret_box
+from odoo.addons.liwan_payments.const import REPLACEMENT_KEY
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
 
 _payment_provider_logger = logging.getLogger('odoo.addons.payment.models.payment_provider')
@@ -22,10 +23,11 @@ PROVIDER_LOCK_SCOPE = 'liwan.payment.provider'
 
 
 class ChargesUnresolved(UserError):
-    """The secret key cannot be replaced while an off-session charge of this gateway still waits for its answer.
+    """The secret key cannot be replaced while an off-session charge of this gateway, started within a day, waits for its answer.
 
     The gateway answers a lookup of such a charge by the account behind the key: a key of another account would read
-    "no such payment" for a payment that exists.
+    "no such payment" for a payment that exists. The wait is bounded: an older charge is ended instead
+    (``liwan.payments.service._liwan_charge_clear_for_key_change``).
     """
 
 
@@ -202,15 +204,6 @@ class PaymentProvider(models.Model):
         with self.env.registry.cursor() as cursor:
             return self.env(cr=cursor)['payment.token'].search_count([('provider_id', '=', self.id)])
 
-    def _liwan_payments_open_charge_count(self):
-        """How many off-session charges of this gateway still wait for its answer, counted on a cursor of its own."""
-        self.ensure_one()
-        self.env.flush_all()
-        with self.env.registry.cursor() as cursor:
-            return self.env(cr=cursor)['payment.transaction'].search_count([
-                ('provider_id', '=', self.id), ('operation', '=', 'offline'), ('state', '=', 'draft'),
-            ])
-
     def _liwan_payments_hold_shared(self):
         """Take this gateway's shared lock until the transaction ends; whether it was free.
 
@@ -239,6 +232,18 @@ class PaymentProvider(models.Model):
         with self.env.registry.cursor() as cursor:
             provider = self.env(cr=cursor)['payment.provider'].browse(self.id)
             return provider.state, provider._liwan_moyasar_key_fingerprint()
+
+    def _liwan_payments_vet_new_key(self, values, state):
+        """Check, before anything is removed or looked up with it, that the keys of a request suit the mode ``state`` and
+        that the gateway accepts the new secret key (when the request carries one).
+
+        :raise ValidationError: a key that is not for the target mode.
+        :raise MoyasarError: the gateway does not accept the new secret key.
+        """
+        self.ensure_one()
+        self._liwan_moyasar_check_modes(values, state)
+        if 'moyasar_secret_key' in values:
+            self._liwan_moyasar_check_key(values['moyasar_secret_key'])
 
     def _liwan_payments_release_cards(self, values, state, remove):
         """Free the saved cards of this gateway before a change that would strand them: its mode or its secret key.
@@ -271,18 +276,29 @@ class PaymentProvider(models.Model):
         if self.company_id != self.env.company:
             raise AccessError(self.env._("This gateway belongs to another company."))
         elevated = self.sudo()
-        if 'moyasar_secret_key' in values and elevated._liwan_payments_open_charge_count():
-            raise ChargesUnresolved(self.env._("A charge of this gateway still waits for its answer; replace the key later."))
-        if state == 'enabled' and 'moyasar_secret_key' not in values:
+        renewing = 'moyasar_secret_key' in values
+        vetted = False
+        if renewing:
+            service = elevated.env['liwan.payments.service']
+            attempts = service._liwan_charge_open_attempts(elevated)
+            if attempts:
+                elevated._liwan_payments_vet_new_key(values, state)
+                vetted = True
+                if service._liwan_charge_clear_for_key_change(attempts, values['moyasar_secret_key']):
+                    raise ChargesUnresolved(self.env._("A charge of this gateway still waits for its answer; replace the key later."))
+        if state == 'enabled' and not renewing:
             return 0, 0
         count = elevated._liwan_payments_card_count()
         if not count or not remove:
             return count, count
-        elevated._liwan_moyasar_check_modes(values, state)
-        if 'moyasar_secret_key' in values:
-            elevated._liwan_moyasar_check_key(values['moyasar_secret_key'])
-        # The removal precedes every write of a key: the DELETE is signed with the key now in force, so a 404 really
-        # means the gateway does not know the token, never that the account behind a replaced key does not.
+        if not vetted:
+            elevated._liwan_payments_vet_new_key(values, state)
+        if renewing:
+            # A stored key the gateway refuses (replaced or revoked there) cannot delete a card: the new one, which the
+            # gateway has just accepted, does, and only its own 204 counts (``_liwan_moyasar_delete_token``).
+            elevated = elevated.with_context(**{REPLACEMENT_KEY: values['moyasar_secret_key']})
+        # The removal precedes every write of a key: the stored key signs the DELETE, so a 404 means the gateway does not
+        # know the token, never that the account behind a replaced key does not.
         for _card in range(CARD_REMOVAL_BATCH):
             with elevated.env.registry.cursor() as cursor:
                 card = elevated.env(cr=cursor)['payment.token'].search([('provider_id', '=', self.id)], order='id', limit=1)

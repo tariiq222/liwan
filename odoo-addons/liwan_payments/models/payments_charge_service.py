@@ -20,6 +20,7 @@ from .payer_service import (
 from .payment_provider_moyasar import MoyasarError
 from .payment_transaction import INQUIRY_ORDER
 from .payment_transaction_moyasar import PAYABLE_STATES
+from odoo.addons.liwan_payments.const import COMMITTED_KEY, REPLACEMENT_KEY
 
 _logger = logging.getLogger(__name__)
 
@@ -103,6 +104,18 @@ class LiwanPaymentsChargeService(models.AbstractModel):
             if read_committed and cursor.connection.info.transaction_status == TRANSACTION_STATUS_IDLE:
                 cursor.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
             yield self.env(cr=cursor)
+
+    @api.model
+    def _liwan_charge_gateway(self, provider_id, company_id):
+        """The gateway to send a request with, signing with the secret key committed now.
+
+        The key is read on a cursor of its own: the caller's transaction may have begun before a key change and still
+        cache the replaced key, which a request must never be signed with.
+        """
+        self.env.flush_all()
+        with self.env.registry.cursor() as cursor:
+            key = self.env(cr=cursor)['payment.provider'].browse(provider_id).moyasar_secret_key
+        return self.env['payment.provider'].browse(provider_id).with_company(company_id).with_context(**{COMMITTED_KEY: key})
 
     @api.model
     def _liwan_charge_invoice(self, invoice, token=None):
@@ -229,6 +242,11 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         open_ = attempts.filtered(lambda tx: tx.state in ('done', 'authorized', 'pending'))
         if open_:
             return {'result': _result(IN_PROGRESS_STATE, 'in_progress', open_[0].id)}
+        replaced = attempts.filtered(lambda tx: tx.liwan_charge_reason == 'key_replaced')
+        if replaced:
+            # The gateway's key was replaced while this attempt was unknown: it may have been captured, and nothing
+            # asks about it any more. A person checks Moyasar before anything is charged again.
+            return {'result': _result(UNKNOWN_STATE, 'key_replaced', replaced[0].id)}
         now = fields.Datetime.now()
         if self._liwan_charge_payment_on_its_way(env, move, now):
             return {'result': _result(IN_PROGRESS_STATE, 'in_progress')}
@@ -296,7 +314,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         and is asked about; it is sent again only with the same key, when the gateway answers that it has no such
         payment.
         """
-        provider = self.env['payment.provider'].browse(plan['provider_id']).with_company(plan['company_id'])
+        provider = self._liwan_charge_gateway(plan['provider_id'], plan['company_id'])
         try:
             payment = provider._liwan_moyasar_create_payment(plan['payload'], plan['reference'])
         except MoyasarError as error:
@@ -310,7 +328,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
     @api.model
     def _liwan_charge_confirm(self, plan):
         """Ask the gateway by the key what a refused resend left behind: a payment found is settled, none ends the attempt."""
-        provider = self.env['payment.provider'].browse(plan['provider_id']).with_company(plan['company_id'])
+        provider = self._liwan_charge_gateway(plan['provider_id'], plan['company_id'])
         try:
             payment = provider._liwan_moyasar_fetch_payment(plan['payload']['given_id'])
         except MoyasarError as error:
@@ -376,7 +394,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         with self._liwan_charge_env() as env:
             tx = env['payment.transaction'].browse(transaction_id)
             provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
-        provider = self.env['payment.provider'].browse(provider_id).with_company(company_id)
+        provider = self._liwan_charge_gateway(provider_id, company_id)
         try:
             provider._liwan_moyasar_void_payment(given_id)
         except MoyasarError as error:
@@ -433,7 +451,7 @@ class LiwanPaymentsChargeService(models.AbstractModel):
                 return _result(IN_PROGRESS_STATE, 'in_progress', transaction_id)
             tx.liwan_gateway_checked_at = now
             provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
-        provider = self.env['payment.provider'].browse(provider_id).with_company(company_id)
+        provider = self._liwan_charge_gateway(provider_id, company_id)
         try:
             payment = provider._liwan_moyasar_fetch_payment(given_id)
         except MoyasarError as error:
@@ -482,6 +500,71 @@ class LiwanPaymentsChargeService(models.AbstractModel):
         if refusal or card != tx.token_id:
             return None
         return self._liwan_charge_request(tx)
+
+    @api.model
+    def _liwan_charge_open_attempts(self, provider):
+        """``[(transaction id, whether it is older than UNRESOLVED_CHARGE)]`` of the open attempts of ``provider``.
+
+        Read on a cursor of its own, so an attempt another call committed shows.
+        """
+        self.env.flush_all()
+        now = fields.Datetime.now()
+        with self._liwan_charge_env() as env:
+            attempts = env['payment.transaction'].search([
+                ('provider_id', '=', provider.id), ('operation', '=', 'offline'), ('state', '=', 'draft'),
+                ('liwan_given_id', '!=', False),
+            ], order='id')
+            return [(tx.id, tx.create_date < now - UNRESOLVED_CHARGE) for tx in attempts]
+
+    @api.model
+    def _liwan_charge_clear_for_key_change(self, attempts, replacement_key):
+        """Settle what the gateway can answer about the open ``attempts`` before its secret key is replaced.
+
+        Each attempt (``_liwan_charge_open_attempts``) is looked up by its key with the key in force and, when the
+        gateway refuses that key (401 or 403), with ``replacement_key`` (which the caller has had the gateway accept).
+        Only a definite answer, the payment itself, settles an attempt. A "no such payment" or any failure settles
+        nothing: it is never taken for "never sent" (the replacement key may belong to another account), and nothing is
+        sent again. An attempt still open after a day ends as ``key_replaced``: nothing asks about it again and the
+        invoice's charges answer ``unknown`` (``_liwan_charge_earlier``) until a person checks the gateway.
+
+        :return: how many attempts younger than a day still wait for the gateway's answer.
+        """
+        waiting = 0
+        for transaction_id, overdue in attempts:
+            if not self._liwan_charge_ask_for_key_change(transaction_id, replacement_key):
+                continue
+            if not overdue or not self._liwan_charge_end_for_key_change(transaction_id):
+                waiting += 1
+        return waiting
+
+    @api.model
+    def _liwan_charge_ask_for_key_change(self, transaction_id, replacement_key):
+        """Look an attempt up by its key and settle what is found; whether it is still open afterwards."""
+        with self._liwan_charge_env() as env:
+            tx = env['payment.transaction'].browse(transaction_id)
+            provider_id, company_id, given_id = tx.provider_id.id, tx.company_id.id, tx.liwan_given_id
+        gateway = self._liwan_charge_gateway(provider_id, company_id).with_context(**{REPLACEMENT_KEY: replacement_key})
+        try:
+            payment = gateway._liwan_moyasar_fetch_payment(given_id)
+        except MoyasarError as error:
+            _logger.info('Transaction %s stays open before a key change (HTTP %s).', transaction_id, error.status)
+        else:
+            self._liwan_charge_finish(transaction_id, payment=payment)
+        with self._liwan_charge_env() as env:
+            return env['payment.transaction'].browse(transaction_id).state == 'draft'
+
+    @api.model
+    def _liwan_charge_end_for_key_change(self, transaction_id):
+        """End an attempt left open past a day as ``key_replaced``; whether it ended (a locked one is left to wait)."""
+        with self._liwan_charge_env() as env:
+            tx = env['payment.transaction'].browse(transaction_id)
+            try:
+                tx.lock_for_update(allow_referencing=True)
+            except LockError:
+                return False
+            if tx.state == 'draft':
+                tx._liwan_charge_fail('key_replaced', env._("The gateway's key was replaced before the charge was resolved."))
+            return tx.state != 'draft'
 
     @api.model
     def _liwan_cron_resolve_card_charges(self):

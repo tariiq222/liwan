@@ -12,6 +12,11 @@ from odoo.exceptions import ValidationError
 from odoo.tools import urls
 
 from .payment_transaction import Collector
+from odoo.addons.liwan_payments.const import (
+    CANDIDATE_KEY,
+    COMMITTED_KEY,
+    REPLACEMENT_KEY,
+)
 
 _payment_provider_logger = logging.getLogger('odoo.addons.payment.models.payment_provider')
 
@@ -30,8 +35,8 @@ MOYASAR_PUBLISHABLE_PREFIX = {'test': 'pk_test_', 'enabled': 'pk_live_'}
 MOYASAR_KEY_CHECK = '/invoices'
 # The context key under which a request collects the HTTP status of the answers it gets (see ``_liwan_moyasar_call``).
 HTTP_STATUS = 'liwan_moyasar_http_status'
-# The context key under which a request authenticates with a secret key that is not stored yet (``_liwan_moyasar_check_key``).
-CANDIDATE_KEY = 'liwan_moyasar_candidate_key'
+# The HTTP statuses of a refused key.
+KEY_REFUSED = (401, 403)
 LAST_FOUR = re.compile(r'\d{4}')
 
 
@@ -42,12 +47,16 @@ def is_text(value):
 class MoyasarError(ValidationError):
     """A request to Moyasar that failed: ``status`` is the HTTP status of its refusal, ``None`` when no answer came.
 
+    ``replaced`` says the answer came to the replacement key (``REPLACEMENT_KEY``): the account behind that key may be
+    another one, so a 404 then proves nothing about the stored one.
+
     The message carries nothing of the gateway's answer, which can repeat the payer's card and details.
     """
 
-    def __init__(self, status):
+    def __init__(self, status, replaced=False):
         super().__init__("The Moyasar request failed.")
         self.status = status
+        self.replaced = replaced
 
 
 class PaymentProvider(models.Model):
@@ -115,7 +124,8 @@ class PaymentProvider(models.Model):
         """HTTP Basic with the secret key as the user and an empty password, as Moyasar authenticates."""
         if self.code != 'moyasar':
             return super()._build_request_auth(**kwargs)
-        return (self.env.context.get(CANDIDATE_KEY) or self.moyasar_secret_key, '')
+        context = self.env.context
+        return (context.get(CANDIDATE_KEY) or context.get(COMMITTED_KEY) or self.moyasar_secret_key, '')
 
     def _parse_response_error(self, response):
         """Report a Moyasar refusal by its status only: its body can repeat the payer's card and details."""
@@ -213,7 +223,9 @@ class PaymentProvider(models.Model):
 
         Stock reduces every failure to a ``ValidationError``; the HTTP status of an answer is collected by
         ``_log_response`` so a caller can tell a refusal (``status`` is the HTTP status) from no answer at all
-        (``status`` is ``None``: the gateway was not reached, or did not answer in time).
+        (``status`` is ``None``: the gateway was not reached, or did not answer in time). A request refused for its key
+        (401 or 403) is sent once more with the replacement key when the context holds one; an error of that second
+        answer carries ``replaced``.
 
         :raise MoyasarError: when the gateway refuses the request or does not answer, whatever the transport failure;
             a successful answer that is not JSON (stock's ``requests`` error) is no usable answer either.
@@ -223,7 +235,14 @@ class PaymentProvider(models.Model):
         try:
             return self.with_context(**{HTTP_STATUS: statuses})._send_api_request(method, endpoint, **kwargs)
         except ValidationError as error:
-            raise MoyasarError(statuses.items[-1] if statuses.items else None) from error
+            status = statuses.items[-1] if statuses.items else None
+            replacement = self.env.context.get(REPLACEMENT_KEY)
+            if replacement and status in KEY_REFUSED and CANDIDATE_KEY not in self.env.context:
+                try:
+                    return self.with_context(**{CANDIDATE_KEY: replacement})._liwan_moyasar_call(method, endpoint, **kwargs)
+                except MoyasarError as replaced:
+                    raise MoyasarError(replaced.status, replaced=True) from replaced
+            raise MoyasarError(status) from error
         except requests.RequestException as error:
             # A transport failure stock does not reduce (an unreadable body, a bad redirect): no usable answer.
             raise MoyasarError(None) from error
@@ -256,15 +275,18 @@ class PaymentProvider(models.Model):
         }
 
     def _liwan_moyasar_delete_token(self, token_id):
-        """Delete the token at Moyasar so it can no longer be charged; a token Moyasar does not know counts as deleted.
+        """Delete the token at Moyasar so it can no longer be charged; a token the stored key's account does not know counts as deleted.
 
-        :raise MoyasarError: when Moyasar refuses the deletion (any refusal but "not found") or cannot be reached.
+        Only a definite answer counts: 204, or "not found" from the account behind the stored key. A "not found" to the
+        replacement key is no answer about the stored account's token (the replacement may belong to another account).
+
+        :raise MoyasarError: when Moyasar refuses the deletion (any refusal but that "not found") or cannot be reached.
         """
         self.ensure_one()
         try:
             self._liwan_moyasar_call('DELETE', f'/tokens/{quote(token_id, safe="")}')
         except MoyasarError as error:
-            if error.status != 404:
+            if error.status != 404 or error.replaced:
                 raise
 
     def _liwan_moyasar_create_payment(self, payload, reference):

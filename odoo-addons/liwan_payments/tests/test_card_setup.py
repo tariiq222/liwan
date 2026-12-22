@@ -360,6 +360,17 @@ class TestCardSetup(CardSetupFixture, LiwanPayerCase):
         self.assertEqual(self.finish(state).status_code, 403)
         self.assertEqual(self.fetched, [])
 
+    def test_the_card_routes_work_the_same_in_both_commercial_modes(self):
+        for mode in ('saas', 'non_saas'):
+            with self.subTest(mode=mode):
+                self.set_commercial_mode(mode)
+                state = self.new_state()
+                self.tokens[TOKEN_ID] = gateway_token(state)
+                saved = self.finish(state)
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(set(saved.json()['card']), CARD_KEYS)
+                self.assertEqual(len(self.saved_cards()), 1, 'a replay returns the card already kept')
+
     def test_no_log_line_repeats_the_card_the_token_id_the_state_or_a_key(self):
         state = self.new_state()
         with captured_logs(PAYMENTS_LOGGER, PROVIDER_LOGGER) as lines:
@@ -398,3 +409,15 @@ class TestOrderCardSetup(CardSetupFixture, LiwanOrderCase):
         self.assertEqual(self.saved_cards().provider_ref, TOKEN_ID)
         wrong = self.api('POST', f'{url}/cards', json={**body, 'access_token': 'wrong-token'})
         self.assertEqual((wrong.status_code, wrong.json()['code']), (404, 'not_found'))
+
+    def test_a_closed_feature_refuses_both_order_routes(self):
+        order = self.online_order()
+        token = order._portal_ensure_token()
+        url = f'/api/v1/public/payments/orders/{order.id}'
+        state = self.sign()
+        set_probe_feature(self, key='payments.enabled', enabled=False)
+        begin = {'access_token': token, 'provider_id': self.moyasar.id, 'consent': True}
+        finish = {'access_token': token, 'provider_id': self.moyasar.id, 'state': state, 'token_id': TOKEN_ID}
+        self.assertEqual(self.api('POST', f'{url}/card-setups', json=begin).status_code, 403)
+        self.assertEqual(self.api('POST', f'{url}/cards', json=finish).status_code, 403)
+        self.assertEqual(self.fetched, [])

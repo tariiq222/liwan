@@ -183,7 +183,8 @@ class PaymentProviderController(http.Controller):
         once (a later failure never restores a card the gateway already deleted); 422 ``cards_remaining`` asks the
         tenant to repeat the request. Only when none remain are the new keys and mode applied, and a failure of the
         gateway check then keeps nothing of them. A new secret key is refused with 422 ``charges_unresolved`` while an
-        off-session charge of the gateway waits for the gateway's answer, and the request holds the gateway's lock from
+        off-session charge of the gateway younger than a day waits for the gateway's answer (older ones end as
+        ``key_replaced``), and the request holds the gateway's lock from
         here to its commit: while a card is being saved or charged it answers 409 ``provider_busy``.
         """
         unknown = set(payload) - UPDATE_FIELDS

@@ -290,9 +290,9 @@ class PaymentTransaction(models.Model):
         A paid payment confirms the money and a failed one ends the attempt as ``declined``. A payment that is still
         ``initiated`` is not final and nobody completes a 3-D Secure here: it changes nothing but a hint
         (``authentication_required``) when its answer carries the page of a 3-D Secure demand, which the caller then
-        voids; the page address is never kept. ``ended_reason`` is that caller's, after the void: a payment that is
-        failed, voided, refunded or expired ends the attempt with it. An attempt already ended for 3-D Secure is still
-        recorded when a capture arrives (``paid_after_ended``: the money is due back); any other answer leaves it as it
+        voids; the page address is never kept. ``ended_reason`` is that caller's, after the void (an attempt that carries the
+        hint has it too, whoever asks): a payment that is failed, voided, refunded or expired ends the attempt with it.
+        An attempt already ended for 3-D Secure is still recorded when a capture arrives (``paid_after_ended``: the money is due back); any other answer leaves it as it
         is. An answer that is not this attempt's payment, or a status it does not know, changes nothing.
 
         :return: whether the answer was this attempt's payment, in a status it acts on.
@@ -307,6 +307,8 @@ class PaymentTransaction(models.Model):
             _logger.info('Moyasar payment of transaction %s is %s; nothing changes.', self.reference, status)
             return False
         ended = self.state == 'error'
+        if not ended_reason and self.state == 'draft' and self.liwan_charge_reason == 'authentication_required':
+            ended_reason = 'authentication_required'  # A void the gateway confirms only now (the cron) ends it the same way.
         if status == 'initiated':
             if not ended and self._liwan_moyasar_demands_authentication(payment):
                 self.liwan_charge_reason = 'authentication_required'
