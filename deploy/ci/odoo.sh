@@ -76,8 +76,11 @@ run_tests() {
 run_tests "shard ${SHARD:-all}" "$SCRATCH_DB" "$MODULES" "$TAGS"
 # liwan_registry_probe is test-only: it adds a capability and a feature to the registries, so it must never share the
 # database of the release tests or the release module list (tools/catalog_check.py TEST_ONLY_MODULES). Its tests need
-# their own database; one run is enough, so only shard 1 (or the single run) executes it.
-if [ -z "$SHARD" ] || [ "${SHARD%/*}" = 1 ]; then
+# their own database; one run is enough, so only the extras shard (the one `tools/odoo_shards.py extras-shard` names: shard 2, never the liwan_finance shard, or shard 1
+# of a single-shard run) executes it, which keeps the heaviest shard (liwan_finance) free of the extra installs.
+EXTRAS_SHARD=1
+[ -z "$SHARD" ] || EXTRAS_SHARD="$(python3 -B tools/odoo_shards.py extras-shard "${SHARD#*/}")"
+if [ -z "$SHARD" ] || [ "${SHARD%/*}" = "$EXTRAS_SHARD" ]; then
   run_tests "registry-probe" "$PROBE_DB" liwan_registry_probe /liwan_registry_probe
   # liwan_platform_center is a vendor addon (vendor/odoo-addons): it never enters the release database or module list,
   # and registers a feature, nine capabilities and a role of its own, so its tests run on a database of their own. That
