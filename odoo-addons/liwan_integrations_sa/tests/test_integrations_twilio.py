@@ -94,7 +94,7 @@ class TestTwilioProvider(TwilioCase):
             (provider['auth'], provider['secrets'], provider['webhook_secrets'], provider['generated_secrets'], provider['exclusive']),
             ('keys', ('auth_token',), ('auth_token',), (), False),
         )
-        self.assertEqual(provider['capabilities'], ('senders.list', 'messaging.send', 'messaging.status', 'voice.call', 'voice.status', 'lookup'))
+        self.assertEqual(provider['capabilities'], ('senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup'))
         use = self.env['liwan.integration.registry']._liwan_use_map()['twilio.messaging']
         self.assertEqual((use['provider'], use['feature_key'], use['webhook_path']), ('twilio', 'integrations.enabled', None))
         for key in ('twilio.voice', 'twilio.lookup'):
@@ -188,6 +188,10 @@ class TestTwilioConnectApi(TwilioCase):
     def test_twilio_is_offered_and_connects_with_the_account_name(self):
         providers = {item['code']: item for item in self.api('GET', f'{BASE}/providers').json()['items']}
         self.assertEqual(providers['twilio']['secrets'], ['auth_token'])
+        self.assertEqual(
+            providers['twilio']['capabilities'],
+            ['senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup'],
+        )
         with twilio_http(answer(200, {'friendly_name': 'Acme Twilio', 'status': 'active'})):
             result = self.connect()
         self.assertEqual(result.status_code, 201, result.text)

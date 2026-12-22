@@ -2,13 +2,9 @@ import {
   IntegrationCallStateSchema,
   type IntegrationCallState,
   type IntegrationCallStateView,
-  type IntegrationProvider,
 } from '@liwan/contracts'
 
 export const CALL_STATES: readonly IntegrationCallState[] = IntegrationCallStateSchema.options
-
-/** A provider whose uses include the voice use can place calls and hold voice senders (`twilio.voice`); the capabilities themselves do not travel, so the use names the capability. */
-export const providerHasVoice = (provider: IntegrationProvider) => provider.uses.some(use => /\.voice$/.test(use.key))
 
 const CALL_TONES: Record<IntegrationCallState, 'success' | 'destructive' | 'warning' | 'neutral'> = {
   initiated: 'neutral', ringing: 'neutral', in_progress: 'neutral', completed: 'success', busy: 'warning', no_answer: 'warning', failed: 'destructive', canceled: 'neutral', unconfirmed: 'warning',
