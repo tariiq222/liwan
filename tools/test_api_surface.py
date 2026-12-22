@@ -340,6 +340,70 @@ class TestRoutePathResolution(unittest.TestCase):
         self.assertIn('lost', str(raised.exception))
 
 
+class TestIntegrationRoutes(unittest.TestCase):
+    """``integration_route`` declares a json2 route with the ``integration_key`` auth and its own ``api_handler``."""
+
+    SOURCE = (
+        "class Intake:\n"
+        "    @integration_route('/api/v1/integration/crm/leads', scope='crm.leads.create', methods=['POST'], cors=True)\n"
+        "    def create(self): pass\n"
+        "    @integration_route('/api/v1/integration/subscriptions', scope='subscriptions.read', methods=['GET'])\n"
+        "    def read(self): pass\n"
+        "    @integration_route('/api/v1/integration/crm/leads/<int:rid>/reference', scope='x', methods=['PUT'])\n"
+        "    @requires_registered_feature('liwan.crm', '_keys', operation='write')\n"
+        "    @requires_capability('crm.leads.write')\n"
+        "    def reference(self, rid): pass\n"
+    )
+
+    def routes(self):
+        path = route_gate_policy.ADDONS / 'liwan_crm' / 'controllers' / 'probe.py'
+        return {r['handler']: r for r in api_surface.extract_routes({path: ast.parse(self.SOURCE)})}
+
+    def test_the_declaration_is_a_json2_integration_key_route(self):
+        routes = self.routes()
+        self.assertEqual(
+            {name: (r['paths'], r['http_type'], r['auth'], r['readonly'], r['api_handler']) for name, r in routes.items()},
+            {
+                'create': (['/api/v1/integration/crm/leads'], 'json2', 'integration_key', False, True),
+                'read': (['/api/v1/integration/subscriptions'], 'json2', 'integration_key', False, True),
+                'reference': (['/api/v1/integration/crm/leads/<int:rid>/reference'], 'json2', 'integration_key', False, True),
+            },
+        )
+
+    def test_methods_come_from_the_declaration_and_cors_adds_options(self):
+        routes = self.routes()
+        self.assertEqual(routes['create']['methods'], ['POST', 'OPTIONS'])
+        self.assertEqual(routes['read']['methods'], ['GET'])
+        self.assertEqual(routes['reference']['methods'], ['PUT'])
+
+    def test_the_gate_analysis_sees_the_route_and_its_api_handler(self):
+        routes = {r.handler: r for r in route_gate_policy.extract_routes(
+            {route_gate_policy.ADDONS / 'liwan_crm' / 'controllers' / 'probe.py': ast.parse(self.SOURCE)}, {},
+        )}
+        self.assertEqual(set(routes), {'create', 'read', 'reference'})
+        self.assertEqual(routes['reference'].decorators[:2], ['route', 'api_handler'])
+        self.assertIsNone(route_gate_policy.order_problem(routes['reference']))
+        self.assertTrue(routes['reference'].has_capability)
+
+    def test_the_surface_documents_the_key_as_a_bearer_requirement(self):
+        route = next(iter(self.routes().values()))
+        document = api_surface.build_document([route], paged_contract_schemas())
+        operation = document['paths']['/api/v1/integration/crm/leads']['post']
+        self.assertEqual(operation['security'], [{'bearerAuth': []}])
+        self.assertIn('404', operation['description'])
+        self.assertIn('options', document['paths']['/api/v1/integration/crm/leads'])
+
+    def test_the_preflight_is_documented_as_unauthenticated_by_design(self):
+        route = next(iter(self.routes().values()))
+        document = api_surface.build_document([route], paged_contract_schemas())
+        preflight = document['paths']['/api/v1/integration/crm/leads']['options']
+        self.assertEqual(preflight['security'], [])
+        self.assertIn('unauthenticated by design', preflight['description'])
+        self.assertIn('404', preflight['description'])
+        self.assertEqual(set(preflight['responses']), {'204', '404'})
+        self.assertEqual(document['paths']['/api/v1/integration/crm/leads']['post']['security'], [{'bearerAuth': []}])
+
+
 class TestCapabilityMatrix(unittest.TestCase):
 
     def test_matrix_lists_keys_and_reasons_per_operation(self):
