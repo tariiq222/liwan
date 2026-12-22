@@ -120,7 +120,7 @@ CREATE TABLE billing_source_subscriptions (
   hold text CHECK (hold IN ('unbound','other_source','unmapped_code','compile_refused','awaiting_pull','awaiting_status_push',
                             'delivery_in_flight','delivery_failed','tenant_unavailable')),
   held_since timestamptz, evaluated_at timestamptz,
-  -- Releases authored in a row for one snapshot revision and mapping (`delivery_attempts_key`, 'revision:fingerprint'), none applied: the retry cap.
+  -- Releases authored in a row for one snapshot revision and mapping (`delivery_attempts_key`, 'revision:fingerprint:digest'), none applied: the retry cap.
   delivery_attempts integer NOT NULL DEFAULT 0 CHECK (delivery_attempts >= 0), delivery_attempts_key text,
   CHECK ((control_tenant_id IS NULL) = (bound_at IS NULL)), CHECK ((hold IS NULL) = (held_since IS NULL))
 );

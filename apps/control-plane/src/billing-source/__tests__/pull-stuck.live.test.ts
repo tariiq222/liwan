@@ -32,7 +32,7 @@ suite('billing source pull: rows an event stored below the cursor', () => {
 
   const apply = (snapshot: SubscriptionSnapshot, origin: 'event' | 'pull') => transaction(pool, client => applySnapshot(client, snapshot, origin, ctx))
   const tenantStatus = async (tenantId: string) => (await pool.query('SELECT status FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0].status
-  const heldFor = (id: number, interval: string) => pool.query(`UPDATE billing_source_subscriptions SET held_since=clock_timestamp() - $2::interval WHERE subscription_id=$1`, [id, interval])
+  const heldFor = (id: number, interval: string) => pool.query(`UPDATE billing_source_subscriptions SET held_since=clock_timestamp() - $2::interval, stored_at=clock_timestamp() - $2::interval WHERE subscription_id=$1`, [id, interval])
 
   /** An active tenant whose suspension an event stored with an old updated_at; its row waits for the pull. */
   async function waitingForPull() {
@@ -63,6 +63,16 @@ suite('billing source pull: rows an event stored below the cursor', () => {
     expect(await tenantStatus(tenantId)).toBe('suspended')
     expect((await pool.query('SELECT hold,pull_seen_revision FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0]).toEqual({ hold: null, pull_seen_revision: 2 })
     expect((await pool.query('SELECT cursor_updated_at FROM billing_source_pull_state')).rows[0].cursor_updated_at).toBe(CURSOR)
+  })
+
+  it('also reaches back to a suspended row with no hold, such as one under a live manual activation', async () => {
+    const { id, suspended } = await waitingForPull()
+    await heldFor(id, '3 hours')
+    await pool.query('UPDATE billing_source_subscriptions SET hold=NULL, held_since=NULL WHERE subscription_id=$1', [id])
+    const client = instance([suspended])
+    expect(await runPullPass(pool, { client, ctx, pullIntervalMs: PULL_INTERVAL_MS })).toMatchObject({ state: 'ok', items: 1 })
+    expect(client.pullPage.mock.calls[0]![0].updatedSince).toBe('2026-12-20T07:50:00.000Z')
+    expect((await pool.query('SELECT pull_seen_revision FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].pull_seen_revision).toBe(2)
   })
 
   it.each([['a row held for less than two pull intervals', '1 minute'], ['a row held for more than seven days', '8 days']])('keeps the cursor start for %s', async (_label, held) => {
