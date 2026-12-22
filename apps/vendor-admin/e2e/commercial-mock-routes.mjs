@@ -120,6 +120,9 @@ const stuckInvoice = () => {
 const SELLER = { legal_name_ar: 'شركة ليوان المحدودة', legal_name_en: 'Liwan Co.', commercial_registration: '1010000000', address: 'طريق العليا\nبرج 4', city: 'الرياض', country: 'السعودية', email: 'billing@liwan.example', phone: '+966110000000' }
 const invoiceDocument = id => ({ ...byId(fixtures.invoices, id), seller: SELLER, credit_notes: [] })
 
+/** A workspace no customer owns: served by id only, so it does not join the workspace or client lists. */
+const unownedWorkspace = () => ({ ...fixtures.tenants.items[0], id: 'tenant-unowned', name: 'نسخة بلا عميل', inventory_target: 'target-tenant-unowned' })
+
 /** Workspace name and owning customer, resolved for display the way the control plane does. */
 function withTarget(operation) {
   const tenant = fixtures.tenants.items.find(t => t.id === operation.tenant_id)
@@ -164,7 +167,7 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
   else if (path === '/v1/commercial/attention') send(attention(!capabilities || capabilities.includes('vendor.billing.manage'), url.searchParams.get('customer_id')))
   else if (path === '/v1/catalog') send({ items: fixtures.catalogVersions.items, total: fixtures.catalogVersions.items.length })
   else if (path === '/v1/tenants') send(page(fixtures.tenants, url, t => !q(url, 'q') || t.name.includes(q(url, 'q'))))
-  else if ((m = /^\/v1\/tenants\/([^/]+)$/.exec(path))) send(byId(fixtures.tenants, m[1]))
+  else if ((m = /^\/v1\/tenants\/([^/]+)$/.exec(path))) send(m[1] === 'tenant-unowned' ? unownedWorkspace() : byId(fixtures.tenants, m[1]))
   else if (path === '/v1/operations') {
     const feed = page(fixtures.operations, url, o => !q(url, 'tenant_id') || o.tenant_id === q(url, 'tenant_id'))
     send({ items: feed.items.map(withTarget), total: feed.total })
@@ -176,7 +179,7 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
     const items = clientRows().filter(matches)
     const from = (Math.max(1, Number(q(url, 'page')) || 1) - 1) * 25
     send({ items: items.slice(from, from + 25), total: items.length })
-  } else if (path === '/v1/commercial/customers') send(page(fixtures.customers, url, c => (!q(url, 'q') || c.name.includes(q(url, 'q')))))
+  } else if (path === '/v1/commercial/customers') send(page(fixtures.customers, url, c => (!q(url, 'q') || c.name.includes(q(url, 'q'))) && (!q(url, 'tenant_id') || c.tenant_id === q(url, 'tenant_id'))))
   else if ((m = /^\/v1\/commercial\/customers\/([^/]+)$/.exec(path))) send(byId(fixtures.customers, m[1]))
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)$/.exec(path))) send(withSavedCard(fixtures.subscriptions[m[1]]))
   else if ((m = /^\/v1\/commercial\/subscriptions\/([^/]+)\/(branches|usage)$/.exec(path))) send(fixtures.subscriptionParts[`${m[1]}:${m[2]}`])

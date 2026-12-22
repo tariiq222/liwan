@@ -17,7 +17,7 @@ import { canRecoverJob, recoveryTextKey } from '../../utils/sharedJobRecovery'
 import { refDebounced, useDebounceFn } from '@vueuse/core'
 import { formatBusinessDateTime } from '../../utils/vendorTime'
 
-type PageOptions = { pending?: boolean, client?: boolean, refresh?: () => Promise<void> }
+type PageOptions = { pending?: boolean, client?: boolean, refresh?: () => Promise<void>, customers?: () => Promise<unknown> }
 async function page(name: string, data: unknown, source?: string, query: Record<string, string> = {}, options: PageOptions = {}) {
   const filename = resolve(import.meta.dirname, '..', name)
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
@@ -25,7 +25,8 @@ async function page(name: string, data: unknown, source?: string, query: Record<
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replaceAll('import.meta.client', String(options.client ?? false)).replace('export default', 'return')
   const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
   const tenants = { items: [{ id: 'tenant-id', name: 'Acme' }], total: 1 }
-  const request = vi.fn(async (path: string, _options?: unknown) => (path === 'tenants' && name === 'operations/index.vue' ? tenants : data))
+  const customers = options.customers ?? (async () => ({ items: [], total: 0 }))
+  const request = vi.fn(async (path: string, _options?: unknown) => (path === 'commercial/customers' ? customers() : path === 'tenants' && name === 'operations/index.vue' ? tenants : data))
   const replace = vi.fn()
   const keys: string[] = []
   const unmounts: (() => void)[] = []
@@ -43,7 +44,9 @@ async function page(name: string, data: unknown, source?: string, query: Record<
     useRouter: () => ({ replace }), useHydrated: () => Vue.ref(true), useVendorApi: () => ({ request }), useVendorContext: () => ({ can: () => true }),
     useAsyncData: async (key: string | (() => string), fn: () => Promise<unknown>) => {
       keys.push(typeof key === 'function' ? key() : key)
-      return { data: Vue.ref(await fn()), pending: Vue.ref(options.pending ?? false), error: Vue.ref(null), refresh: options.refresh ?? vi.fn() }
+      let value: unknown = null; let failure: unknown = null
+      try { value = await fn() } catch (cause) { failure = cause }
+      return { data: Vue.ref(value), pending: Vue.ref(options.pending ?? false), error: Vue.ref(failure), refresh: options.refresh ?? vi.fn() }
     },
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
@@ -137,6 +140,23 @@ it('keeps navigation available when a combined-feed page is empty but has earlie
 })
 
 const lastQuery = (list: { replace: ReturnType<typeof vi.fn> }) => list.replace.mock.calls.at(-1)![0]
+
+it('carries the workspace panels only for a chosen workspace that no commercial customer owns', async () => {
+  const load = (query: Record<string, string>, customers?: () => Promise<unknown>) => page('operations/index.vue', { items: [], total: 0 }, undefined, query, { customers })
+  const panels = (list: Awaited<ReturnType<typeof load>>) => list.captured.find(node => node.name === 'VendorUnownedWorkspace')?.props['tenant-id']
+  const unowned = await load({ tenant_id: 'tenant-id' })
+  expect(unowned.request).toHaveBeenCalledWith('commercial/customers', { query: { tenant_id: 'tenant-id', limit: 1 } })
+  expect(panels(unowned)).toBe('tenant-id')
+  expect(panels(await load({ tenant_id: 'tenant-id' }, async () => ({ items: [{ id: 'cust-1', tenant_id: 'tenant-id' }], total: 1 })))).toBeUndefined()
+  // A service without the customers route (404/501) has no customer page to send the operator to.
+  expect(panels(await load({ tenant_id: 'tenant-id' }, async () => { throw { statusCode: 501 } }))).toBe('tenant-id')
+  const failed = await load({ tenant_id: 'tenant-id' }, async () => { throw { statusCode: 503 } })
+  expect(panels(failed)).toBeUndefined()
+  expect(failed.captured.find(node => node.name === 'SharedPageState')?.props.error).toEqual({ statusCode: 503 })
+  const all = await load({})
+  expect(panels(all)).toBeUndefined()
+  expect(all.request.mock.calls.some(([path]) => path === 'commercial/customers')).toBe(false)
+})
 
 it('filters the operation list by status and installation from the URL and shows installation names', async () => {
   const list = await page('operations/index.vue', { items: [operation], total: 1 }, undefined, { tenant_id: 'tenant-id', status: 'attention', page: '2' })

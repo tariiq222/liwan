@@ -418,7 +418,7 @@ async function cancelPendingOrder() {
           <SharedEmptyState v-else-if="workspaceDeleted" :title="workspaceDeletedText" data-testid="workspace-deleted" />
           <SharedPageState v-else-if="tab === 'workspace'" :loading="tenantPending && !tenant" :error="tenantError" @retry="refreshTenant">
             <div v-if="tenant" class="space-y-(--liwan-gap-section)">
-              <VendorTenantProperties :tenant="tenant" :progress="progress" hide-open />
+              <VendorTenantProperties :tenant="tenant" :progress="progress" />
               <VendorWorkspacePanel :tenant="tenant" :progress="progress" />
               <SharedRecordSection variant="panel" :title="t('vendor.customers.adminLogin.title')" :description="t('vendor.customers.adminLogin.hint')">
                 <template v-if="canChangeAdminLogin && !adminLoginOpen" #actions>

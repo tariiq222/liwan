@@ -4,6 +4,7 @@ import type { TableColumn } from '@nuxt/ui'
 import { operationStatusBadge } from '@/utils/vendorBadges'
 import type { OperationFeed } from '@liwan/commercial-contracts'
 import { OPERATION_STATUS_FILTERS, operationFilterLabelKey, operationStatusFilter, operationTargetTo } from '@/utils/vendorOperations'
+import { isNotAvailable } from '@/utils/vendorSubscriptions'
 definePageMeta({ capability: 'vendor.read' })
 const { t } = useI18n(); const route = useRoute(); const router = useRouter(); const hydrated = useHydrated(); const { request } = useVendorApi()
 const tenantId = computed(() => (typeof route.query.tenant_id === 'string' ? route.query.tenant_id : ''))
@@ -39,6 +40,19 @@ const tenantItems = computed(() => [
 ])
 const statusItems = computed(() => OPERATION_STATUS_FILTERS.map(value => ({ value, label: t(operationFilterLabelKey(value)) })))
 const filtered = computed(() => Boolean(tenantId.value) || status.value !== 'all')
+// The chosen workspace's id when no commercial customer owns it (else empty): this page then carries its panels.
+const { data: unownedId, error: ownerError, refresh: refreshOwner } = await useAsyncData(() => `vendor:tenant-unowned:${tenantId.value}`, async () => {
+  const id = tenantId.value
+  if (!id) return ''
+  try {
+    const { items } = await request<{ items: { tenant_id: string | null }[] }>('commercial/customers', { query: { tenant_id: id, limit: 1 } })
+    return items.some(customer => customer.tenant_id === id) ? '' : id
+  } catch (cause) {
+    // 404/501: the customers service has no such route, so there is no customer page to go to.
+    if (isNotAvailable(cause)) return id
+    throw cause
+  }
+})
 
 const items = computed(() => data.value?.items ?? [])
 const operationTo = (op: OperationFeed) => ({ path: `/operations/${op.id}`, query: { source: op.source, returnTo: route.fullPath } })
@@ -66,6 +80,8 @@ const columns = computed<TableColumn<(typeof items.value)[number]>[]>(() => [
       <SharedFilterChoice :label="t('vendor.common.status')" :model-value="status" :items="statusItems" :disabled="!hydrated" @update:model-value="patch({ status: $event && $event !== 'all' ? $event : undefined })" />
       <template #active><SharedFilterChip v-if="tenantId" :label="tenantName(tenantId)" @remove="patch({ tenant_id: undefined })" /><SharedFilterChip v-if="status !== 'all'" :label="t(operationFilterLabelKey(status))" @remove="patch({ status: undefined })" /></template>
     </SharedFilterBar></template>
+<SharedPageState v-if="ownerError" :error="ownerError" @retry="refreshOwner" />
+<VendorUnownedWorkspace v-else-if="unownedId" :key="unownedId" :tenant-id="unownedId" />
 <p v-if="data" class="text-sm text-muted" data-testid="operations-result-count">{{ t('vendor.pagination.total', { count: data.total }, data.total) }}</p>
 
 <SharedDataTable  :rows="items" :columns="columns" row-key="id" :row-to="operationTo" :loading="pending" :error="error" :empty-text="t(filtered ? 'vendor.operations.noResults' : 'vendor.operations.empty')" :caption="t('vendor.operations.title')" @retry="refresh" :page="page" :pages="pages" @update:page="value => patch({ page: value })">

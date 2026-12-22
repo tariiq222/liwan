@@ -22,6 +22,13 @@ test('the workspace filter is URL-backed and restarts at the first page; rows na
 test('a workspace filter opened from a link names the chosen workspace without searching', async ({ page }) => {
  await open(page,'/operations?tenant_id=tenant-2'); await expect(page.getByRole('button',{name:'نسخة العميل'})).toContainText('نسخة بيتا')
 })
+test('a workspace without a customer is operated from the list narrowed to it; an owned one is not', async ({ page }) => {
+ await open(page,'/operations?tenant_id=tenant-unowned')
+ await expect(page.locator('[data-slot="properties-panel"]').filter({ hasText: 'target-tenant-unowned' })).toBeVisible()
+ await expect(page.getByTestId('operations-danger-zone')).toBeVisible()
+ await expect(page.getByRole('button',{name:'تعطيل العمليات'})).toBeVisible()
+ await open(page,'/operations?tenant_id=tenant-1'); await expect(page.getByTestId('unowned-workspace')).toHaveCount(0)
+})
 test('on a 390px phone operations fit without losing mobile rows', async ({ page }) => {
  await page.setViewportSize({width:390,height:844})
  await open(page,'/operations'); await expect(mobileRows(page)).not.toHaveCount(0); expect(await fitsWidth(page)).toBe(true)
