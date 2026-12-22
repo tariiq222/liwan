@@ -69,6 +69,16 @@ class LiwanPaymentsCase(LiwanApiCase):
     def login_admin(self):
         self.authenticate('payments_admin', 'payments_admin_pass_123')
 
+    def set_commercial_mode(self, mode):
+        """Fixture-only conversion of the tenant between the two commercial modes (the ORM refuses it in production)."""
+        source = {'saas': 'control_plane', 'non_saas': 'local_policy'}[mode]
+        self.env.cr.execute(
+            'UPDATE liwan_tenant_profile SET commercial_mode=%s, entitlement_source=%s, valid_until=NULL WHERE id=%s',
+            [mode, source, self.env.ref('liwan_platform.tenant_profile').id],
+        )
+        self.env.invalidate_all()
+        self.env.registry.clear_cache()
+
     def set_price_mode(self, root, mode):
         """State the price mode of a whole establishment before any journal item exists (stock refuses it afterwards).
 
