@@ -412,8 +412,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `vendor/` is the vendor layer (rank 7, the top of the dependency order; root declared in the `vendor` block of
   `tools/arch_layers.json`). `vendor/odoo-addons/` holds vendor addons and `vendor/web-layer` the vendor web layer. It is
   the only place allowed to use the control-plane client, it is excluded from customer images, and nothing outside it
-  imports or extends it. The platform center addon and the web layer are added to it by later parts of the plan
+  imports or extends it. The web layer is added to it by a later part of the plan
   `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
+  - `vendor/odoo-addons/liwan_platform_center` (rank 7) owns the `platform_center.enabled` feature, the nine
+    `platform_center.*` capabilities, the `platform_center_admin` role and `/api/v1/platform-center/capabilities`. Its
+    tests run on a database of their own (`deploy/ci/odoo.sh`).
 - `deploy` holds per-customer Docker, Caddy, provisioning, and branding
   templates.
 

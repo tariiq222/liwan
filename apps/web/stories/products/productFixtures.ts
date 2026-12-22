@@ -8,12 +8,12 @@ export const vat = { id: 11, name: 'ضريبة القيمة المضافة', amo
 export const zeroRated = { id: 12, name: 'نسبة صفر', amount: 0 }
 
 const product = (id: number, fields: Pick<Product, 'name' | 'type' | 'list_price'> & Partial<Product>): Product => ({
-  id, description: null, has_image: true, company: null, active: true, taxes: [vat], ...fields,
+  id, code: null, description: null, has_image: true, company: null, active: true, taxes: [vat], ...fields,
   price: { unit_price: fields.list_price, amount_untaxed: fields.list_price, amount_tax: Math.round(fields.list_price * 15) / 100, amount_total: Math.round(fields.list_price * 115) / 100, currency },
 })
 
 export const products: Product[] = [
-  product(1, { name: 'باقة أساسية', type: 'service', list_price: 120, description: 'اشتراك شهري للفرق الصغيرة' }),
+  product(1, { name: 'باقة أساسية', code: 'PKG-BASIC', type: 'service', list_price: 120, description: 'اشتراك شهري للفرق الصغيرة' }),
   product(2, { name: 'عسل سدر', type: 'goods', list_price: 160, taxes: [vat, zeroRated] }),
   product(3, { name: 'ميزان مطبخ', type: 'goods', list_price: 75, has_image: false, company: { id: 2, name: 'فرع جدة' } }),
 ]

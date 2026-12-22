@@ -26,10 +26,13 @@ export const KNOWN_LIWAN_MODULE_IDS = ['liwan_chat', 'liwan_hr', 'liwan_meetings
 export type KnownLiwanModuleId = typeof KNOWN_LIWAN_MODULE_IDS[number]
 export type LiwanModuleId = KnownLiwanModuleId | (string & {})
 export const LiwanModuleIdSchema = z.string().regex(LIWAN_MODULE_ID_PATTERN)
-export const TenantStateSchema = z.enum(['active', 'suspended', 'payment_suspended', 'expired'])
+export const TenantStateSchema = z.enum(['active', 'suspended', 'payment_suspended', 'expired', 'demo_expired'])
 export const MePlatformSchema = z.object({
   schema_version: z.literal(1),
   policy_revision: z.number().int().nonnegative(),
+  /** True in the disposable demo workspace; `demo_expires_at` is its ISO-8601 UTC end, null outside a demo. */
+  is_demo: z.boolean(),
+  demo_expires_at: z.string().nullable(),
   state: TenantStateSchema,
   valid_until: z.string().nullable(),
   read_only: z.boolean(),

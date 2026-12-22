@@ -77,9 +77,13 @@
 	@privateToken header X-Liwan-Proxy-Token *
 	@privateRevision header X-Liwan-Tenant-Revision *
 	@forgedClientAddress header X-Liwan-Client-Ip *
+	# A `Connection` header that nominates an `X-Liwan-*` name makes the reverse proxy drop the header the edge sets on the hop
+	# (the visitor address among them), so it is refused like a forged one.
+	@nominatedRouting header_regexp Connection "(?i)(^|,)\s*x-liwan-"
 	respond @privateToken 403
 	respond @privateRevision 403
 	respond @forgedClientAddress 403
+	respond @nominatedRouting 403
 }
 
 # The edge every guarded host gets: tenant hosts and restore hosts alike, so a restored copy is throttled,
@@ -95,6 +99,9 @@
 		method POST
 	}
 	@tenantDeletion path /api/commercial/v1/deletion/request /api/commercial/v1/deletion/confirm /api/commercial/v1/deletion/withdraw
+	# The integration API (singular; `/api/v1/integrations/` is the session settings API): servers and browsers on other origins send an
+	# integration key as `Authorization: Bearer` and no cookie. The edge strips neither the key nor `Origin`; it only adds the address.
+	@integrationApi path /api/v1/integration/*
 	route {
 		import refuse_forged_routing
 		# The signed release proof of every commit this environment served (deploy/release/proof.py): static files under a
@@ -154,10 +161,22 @@
 				window 1m
 				ipv6_prefix 64
 			}
+			# The integration API: anonymous browser submissions and servers behind one address. The per-key limit lives in Odoo
+			# (5 a minute for a publishable key, up to 600 for a server key); this is the coarse outer bound, above the largest
+			# per-key limit, and a separate zone keeps that traffic out of the signed-in staff's 300 behind the same NAT.
+			zone liwan_integration {
+				match {
+					path /api/v1/integration/*
+				}
+				key {client_ip}
+				events 600
+				window 1m
+				ipv6_prefix 64
+			}
 			zone liwan_api {
 				match {
 					path /api/v1/*
-					not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/inbox/hooks/*
+					not path /api/v1/auth/* /api/v1/public/account/* /api/v1/public/appointments/* /api/v1/inbox/hooks/* /api/v1/integration/*
 				}
 				key {client_ip}
 				events 300
@@ -239,6 +258,7 @@
 		request_header @workspaceLookup X-Liwan-Client-Ip {client_ip}
 		request_header @publicContact X-Liwan-Client-Ip {client_ip}
 		request_header @tenantDeletion X-Liwan-Client-Ip {client_ip}
+		request_header @integrationApi X-Liwan-Client-Ip {client_ip}
 		reverse_proxy guard:8080 {
 			header_up -X-Forwarded-For
 			header_up -X-Forwarded-Host

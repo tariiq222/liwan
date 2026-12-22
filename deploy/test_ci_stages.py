@@ -549,6 +549,10 @@ if 'deploy.backup' in args and 'verify' in args:
         build = next(x for x in calls if x[:2] == ['docker', 'build'])
         self.assertEqual(build[build.index('-t') + 1], 'liwan-odoo:ci-123')
         self.assertIn('LIWAN_REVISION=' + 'b' * 12, build)
+        self.assertEqual(build[build.index('--target') + 1], 'customer')
+        web = next(x for x in calls if x[:2] == ['docker', 'build'] and x[x.index('-t') + 1] == 'liwan-web:ci-123')
+        self.assertEqual(web[web.index('--target') + 1], 'customer')  # the OTHER_IMAGES entry keeps its target apart from its arguments
+        self.assertIn('LIWAN_TENANCY_MODE=shared', web)
         runs = [x for x in calls if x[:2] == ['docker', 'run']]
         install = next(x for x in runs if x[x.index('--name') + 1] == 'liwan-ci-123-image')
         check = next(x for x in runs if x[x.index('--name') + 1] == 'liwan-ci-123-check')
@@ -1071,6 +1075,12 @@ class TestPublishWorkflow(unittest.TestCase):
         # The control plane and the vendor console run in the production stack, so they are published too.
         self.assertIn('image: ghcr.io/tariiq222/liwan-control-plane (docker build -f deploy/control-plane/Dockerfile .', plan.stdout)
         self.assertIn('image: ghcr.io/tariiq222/liwan-vendor-admin (docker build -f apps/vendor-admin/Dockerfile .', plan.stdout)
+        # The customer images build their own Dockerfile stage (the vendor stage is not published until the vendor builds are released).
+        for reference, dockerfile, target in (('liwan-odoo', 'deploy/odoo/Dockerfile', 'customer'),
+                                              ('liwan-web', 'apps/web/Dockerfile', 'customer')):
+            line = next(line for line in plan.stdout.splitlines() if line.startswith(f'image: ghcr.io/tariiq222/{reference} '))
+            self.assertIn(f'docker build -f {dockerfile} .', line)
+            self.assertTrue(line.endswith(f'target: {target})'), line)
         for argv in (['nope'], ['promote']):
             usage = subprocess.run(['bash', str(ROOT / 'deploy/ci/publish.sh'), *argv], capture_output=True, text=True,
                                    check=False, cwd=ROOT)
@@ -1553,6 +1563,7 @@ esac
         self.assertEqual(len(builds), 1)
         self.assertIn('--platform linux/amd64 ', builds[0])
         self.assertIn(f' -t {self.builds[0][0]}:{self.main_sha} ', builds[0])
+        self.assertIn(' --target customer ', builds[0])
 
     def test_a_machine_that_is_not_x86_64_is_refused_before_anything_is_touched(self):
         for machine in ('aarch64', 'arm64', 'riscv64', 'i686', 'armv7l', 'ppc64le', ''):
@@ -1668,6 +1679,24 @@ class TestReleaseDocument(unittest.TestCase):
             document['release'] = {**document['release'], 'images': {**document['release']['images'], key: image}}
             with self.subTest(key=key, image=image), self.assertRaises(ValueError):
                 self.module.validate_document(document, self.commit)
+
+    def test_the_vendor_images_sit_in_the_documents_top_level_only(self):
+        # Like the proxy and the egress image, the vendor images have no field in the release manifest: they are in the
+        # document's images and platforms, and the manifest's images keep to the four keys of its format.
+        vendor = ('liwan-odoo-vendor', 'liwan-web-vendor')
+        images = {**self.images(), **{reference: f'{self.registry}/{reference}@sha256:{"a" * 64}' for reference in vendor}}
+        platforms = {**self.platforms(), **{reference: {'linux/amd64': 'sha256:' + 'a' * 64} for reference in vendor}}
+        document = self.document(images, platforms)
+        self.assertEqual(self.module.validate_document(document, self.commit), document)
+        self.assertEqual(sorted(document['release']['images']), ['ai', 'guard', 'odoo', 'web'])
+        for key, reference in (('odooVendor', 'liwan-odoo-vendor'), ('webVendor', 'liwan-web-vendor')):
+            release_images = {**document['release']['images'], key: images[reference]}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.module.validate_document({**document, 'release': {**document['release'], 'images': release_images}}, self.commit)
+        for name, uncovered in (('platforms lack a vendor image', {k: v for k, v in platforms.items() if k != 'liwan-web-vendor'}),
+                                ('platforms name an image the document lacks', {**platforms, 'liwan-guard-vendor': platforms['liwan-odoo']})):
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.document(images, uncovered)
 
     def test_an_existing_document_is_read_back_as_its_platform_map(self):
         text = self.text(platforms=self.platforms('linux/amd64', 'linux/arm64'))

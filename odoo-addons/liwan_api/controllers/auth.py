@@ -22,7 +22,10 @@ from odoo.addons.liwan_api.models.res_users import (
 )
 from odoo.addons.liwan_api.serializers.user import dump_me
 from odoo.addons.liwan_core.models.login_code import CHANNELS
-from odoo.addons.liwan_platform.models.entitlement_service import LiwanTenantSuspended
+from odoo.addons.liwan_platform.models.entitlement_service import (
+    LiwanDemoExpired,
+    LiwanTenantSuspended,
+)
 
 NO_PENDING = (401, 'no_pending_login', 'No sign-in is pending a second step')
 DEVICE_COOKIE_PATH = '/'
@@ -69,6 +72,8 @@ def _assert_login_allowed(user):
         service._liwan_assert_login_allowed(user)
     except LiwanTenantSuspended:
         raise ApiError(403, 'tenant_suspended', 'this tenant is suspended') from None
+    except LiwanDemoExpired:
+        raise ApiError(403, 'demo_expired', 'this demo workspace has expired') from None
     except AccessDenied:
         raise ApiError(403, 'login_refused', 'this account may not sign in') from None
 

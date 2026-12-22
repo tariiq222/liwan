@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Static gate check for every /api/v1 route declared anywhere under an addon's
-``controllers`` package (``odoo-addons/*/controllers/**/*.py``), so a nested area package
-such as ``controllers/shifts/hr_shifts.py`` is checked like a flat module.
+``controllers`` package (``odoo-addons/*/controllers/**/*.py``, and the same folders of the vendor layer's addons),
+so a nested area package such as ``controllers/shifts/hr_shifts.py`` is checked like a flat module.
 
 Each route must have (a) ``api_handler`` (json2 routes), (b) a feature gate
 (``requires_feature`` / ``requires_registered_feature``, addons of rank 3 and above) and
@@ -170,14 +170,16 @@ class Index:
             base = path.parent
             for _ in range(node.level - 1):
                 base = base.parent
+            bases = [base]
         elif parts[:2] == ['odoo', 'addons']:
-            base, parts = ADDONS, parts[2:]
+            bases, parts = [ADDONS, api_surface.vendor_addons()], parts[2:]
         else:
             return None
-        candidate = base.joinpath(*parts)
-        for option in (candidate.with_suffix('.py'), candidate / '__init__.py'):
-            if option in self.trees:
-                return option
+        for base in bases:
+            candidate = base.joinpath(*parts)
+            for option in (candidate.with_suffix('.py'), candidate / '__init__.py'):
+                if option in self.trees:
+                    return option
         return None
 
     def is_reader(self, path: Path, name: str) -> bool:
@@ -546,16 +548,23 @@ def _refuses(node: ast.AST) -> bool:
 # --- routes -----------------------------------------------------------------------------------
 
 
-def _service_trees() -> dict[Path, ast.Module]:
+def _service_trees(roots: tuple[Path, ...] | None = None) -> dict[Path, ast.Module]:
     """Controller and model modules at any depth: the places a capability check can live."""
-    paths = {py for py in [*ADDONS.glob('*/controllers/**/*.py'), *ADDONS.glob('*/models/**/*.py')] if py.name != '__init__.py'}
+    paths = {py for root in (roots or (ADDONS,)) for py in [*root.glob('*/controllers/**/*.py'), *root.glob('*/models/**/*.py')]
+             if py.name != '__init__.py'}
     return {py: ast.parse(py.read_text(encoding='utf-8')) for py in sorted(paths)}
 
 
-def extract_routes(trees: dict[Path, ast.Module] | None = None, service_trees: dict[Path, ast.Module] | None = None) -> list[Route]:
-    """The /api/v1 routes of api_surface's extraction, each with its gates analysed."""
-    trees = trees if trees is not None else api_surface.parse_controllers()
-    gates = Gates(Index({**(service_trees if service_trees is not None else _service_trees()), **trees}))
+def extract_routes(trees: dict[Path, ast.Module] | None = None, service_trees: dict[Path, ast.Module] | None = None,
+                   include_vendor: bool = True) -> list[Route]:
+    """The /api/v1 routes of api_surface's extraction, each with its gates analysed.
+
+    Unless TREES are given, the vendor layer's addons are read too: a vendor route is gated like any other, but
+    ``include_vendor=False`` (the customer API documents) leaves it out.
+    """
+    roots = (ADDONS, api_surface.vendor_addons()) if include_vendor else (ADDONS,)
+    trees = trees if trees is not None else api_surface.parse_controllers(roots)
+    gates = Gates(Index({**(service_trees if service_trees is not None else _service_trees(roots)), **trees}))
     routes = []
     for raw in api_surface.extract_routes(trees):
         paths = [p for p in raw['paths'] if p.startswith(API_PREFIX)]
@@ -687,7 +696,7 @@ def _name_is_constant(call_sites, stack, name: str, seen=frozenset()) -> bool:
 
 def dynamic_models(trees: dict[Path, ast.Module] | None = None) -> list[str]:
     """``file:line`` of every ``request.env[<expr>]`` whose model name is not a constant."""
-    trees = trees if trees is not None else api_surface.parse_controllers()
+    trees = trees if trees is not None else api_surface.parse_controllers((ADDONS, api_surface.vendor_addons()))
     # Call sites are matched by name within one addon: helpers are private to it.
     addon_sites: dict[str, dict[str, list]] = {}
     for py, tree in trees.items():

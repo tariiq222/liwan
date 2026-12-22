@@ -660,6 +660,13 @@ class NestedPackageTests(unittest.TestCase):
         self.assertEqual(keys, ['liwan_hr/controllers/flat.py', 'liwan_hr/controllers/shifts/deep.py'])
         self.assertEqual(len(keys), len(set(keys)))
 
+    def test_the_customer_extraction_never_reads_the_vendor_layer(self):
+        routes = api_surface.extract_routes()
+        self.assertNotIn('liwan_platform_center', {r['addon'] for r in routes})
+        vendor_trees = api_surface.parse_controllers((api_surface.vendor_addons(),))
+        self.assertTrue(vendor_trees)
+        self.assertEqual({r['addon'] for r in api_surface.extract_routes(vendor_trees)}, {'liwan_platform_center'})
+
     def test_a_nested_module_reports_its_owning_addon_and_repo_path(self):
         raw = api_surface.extract_routes({self.NESTED: ast.parse(SOURCE)})
         self.assertEqual([item['handler'] for item in raw], ['static_gate', 'registered_gate', 'row_level'])

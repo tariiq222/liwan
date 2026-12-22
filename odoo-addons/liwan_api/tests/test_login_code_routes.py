@@ -41,7 +41,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
     def sent_code(self):
         return self.sent[-1][2].split()[-1]
 
-    def authenticate(self, login='api_emp', password='api_emp_pass_123'):
+    def password_step(self, login='api_emp', password='api_emp_pass_123'):
         """The password step exactly as the Nuxt login route performs it."""
         return self.url_open(
             '/web/session/authenticate',
@@ -53,13 +53,13 @@ class TestLoginCodeRoutes(LiwanApiCase):
         )
 
     def _issue(self, channel='sms'):
-        self.authenticate()
+        self.password_step()
         return self.api('POST', '/api/v1/auth/code', {'channel': channel})
 
     # -- issuing -----------------------------------------------------------------------------
 
     def test_the_password_step_alone_never_grants_a_session(self):
-        result = self.authenticate().json()['result']
+        result = self.password_step().json()['result']
         self.assertIsNone(result['uid'], 'the password step must leave the session pre-authenticated')
         self.assertEqual(self.api('GET', '/api/v1/me').status_code, 401)
 
@@ -101,7 +101,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
             groups='liwan_core.group_employee',
         )
         other.email = 'api_other@example.test'
-        self.authenticate(login='api_other', password='api_other_pass_123')
+        self.password_step(login='api_other', password='api_other_pass_123')
         res = self.api('POST', '/api/v1/auth/verify', {'code': code})
         self.assertEqual(res.status_code, 401)
         self.assertEqual(res.json()['code'], 'invalid_code')
@@ -144,7 +144,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertIn('@', res.json()['destination'])
 
     def test_the_code_channels_are_reported(self):
-        self.authenticate()
+        self.password_step()
         res = self.api('GET', '/api/v1/auth/channels')
         self.assertEqual(res.status_code, 200)
         body = res.json()
@@ -153,12 +153,12 @@ class TestLoginCodeRoutes(LiwanApiCase):
 
     def test_email_is_not_offered_without_a_sender(self):
         self.patch(type(self.env['liwan.outbound.mail']), '_liwan_sender', lambda model: None)
-        self.authenticate()
+        self.password_step()
         self.assertEqual(self.api('GET', '/api/v1/auth/channels').json()['channels'], ['sms'])
 
     def test_the_channels_of_a_signed_in_caller_describe_that_account_only(self):
         """The route answers for the pending account, or for the signed-in caller; never for a stranger."""
-        self.authenticate()
+        self.password_step()
         body = self.api('GET', '/api/v1/auth/channels').json()
         self.assertTrue(body['has_mobile'])
         self.assertTrue(body['has_email'])
@@ -171,7 +171,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
     def test_a_number_nobody_verified_is_not_a_sign_in_channel(self):
         # Saving a number is half the step: until its own code is consumed the SMS carries no sign-in.
         self.employee.write({'liwan_mobile': '+966590000099'})
-        self.authenticate()
+        self.password_step()
         self.assertFalse(self.api('GET', '/api/v1/auth/channels').json()['has_mobile'])
         refused = self.api('POST', '/api/v1/auth/code', {'channel': 'sms'})
         self.assertEqual((refused.status_code, refused.json()['code']), (503, 'channel_unavailable'))
@@ -181,7 +181,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
 
     def test_email_without_a_sender_answers_mail_unavailable_and_issues_no_code(self):
         self.patch(type(self.env['liwan.outbound.mail']), '_liwan_sender', lambda model: None)
-        self.authenticate()
+        self.password_step()
         refused = self.api('POST', '/api/v1/auth/code', {'channel': 'email'})
         self.assertEqual((refused.status_code, refused.json()['code']), (503, 'mail_unavailable'))
         self.assertFalse(self.env['liwan.login.code'].search([('user_id', '=', self.employee.id)]))
@@ -191,7 +191,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
 
     def test_sms_without_a_provider_answers_sms_unavailable_and_issues_no_code(self):
         self.patch(type(self.env['liwan.sms.gateway']), '_liwan_sms_available', lambda model: False)
-        self.authenticate()
+        self.password_step()
         refused = self.api('POST', '/api/v1/auth/code', {'channel': 'sms'})
         self.assertEqual((refused.status_code, refused.json()['code']), (503, 'sms_unavailable'))
         self.assertFalse(self.env['liwan.login.code'].search([('user_id', '=', self.employee.id)]))
@@ -240,7 +240,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.env['liwan.login.code'].search([('user_id', '=', self.employee.id)]).write({
             'cooldown_until': fields.Datetime.now() - timedelta(seconds=1),
         })
-        self.assertIsNone(self.authenticate(password='changed-password-456').json()['result']['uid'])
+        self.assertIsNone(self.password_step(password='changed-password-456').json()['result']['uid'])
         self.assertEqual(self.api('POST', '/api/v1/auth/code', {'channel': 'email'}).status_code, 200)
         self.assertEqual(self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()}).status_code, 200)
 
@@ -285,7 +285,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
         })
         self.assertTrue(res.json()['remembered'])
         sent_before = len(self.sent)
-        self.authenticate()
+        self.password_step()
         followed = self.api('POST', '/api/v1/auth/device', {})
         self.assertEqual(followed.status_code, 200, followed.text)
         self.assertEqual(followed.json()['login'], 'api_emp')
@@ -386,14 +386,14 @@ class TestLoginCodeRoutes(LiwanApiCase):
     def test_a_remembered_device_sign_in_sends_no_notice(self):
         self._issue()
         self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code(), 'remember': True, 'label': 'browser'})
-        self.authenticate()
+        self.password_step()
         notices = self._capture_notices()
         res = self.api('POST', '/api/v1/auth/device', {})
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(notices, [])
 
     def test_an_unremembered_browser_has_no_device_to_use(self):
-        self.authenticate()
+        self.password_step()
         res = self.api('POST', '/api/v1/auth/device', {})
         self.assertEqual(res.status_code, 401)
         self.assertEqual(res.json()['code'], 'invalid_device')
@@ -406,7 +406,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.env['liwan.login.device'].search([('user_id', '=', self.employee.id)]).write({
             'revoked_at': fields.Datetime.now(),
         })
-        self.authenticate()
+        self.password_step()
         res = self.api('POST', '/api/v1/auth/device', {})
         self.assertEqual(res.status_code, 401)
         self.assertEqual(res.json()['code'], 'invalid_device')
@@ -450,7 +450,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertFalse(current.revoked_at)
 
     def test_forgetting_devices_needs_a_signed_in_account(self):
-        self.authenticate()
+        self.password_step()
         res = self.api('DELETE', '/api/v1/me/devices')
         self.assertEqual(res.status_code, 401)
         self.assertEqual(self.env['liwan.login.device'].search_count([('revoked_at', '=', False)]), 0)
@@ -475,7 +475,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(self.api('GET', '/api/v1/me').status_code, 401)
 
     def test_the_daily_cap_alert_survives_its_refusal(self):
-        self.authenticate()
+        self.password_step()
         model = type(self.env['liwan.login.code'])
         with patch.object(model, '_liwan_daily_sends', return_value=DAILY_SENDS):
             res = self.api('POST', '/api/v1/auth/code', {'channel': 'sms'})
@@ -523,9 +523,9 @@ class TestLoginCodeRoutes(LiwanApiCase):
     def test_a_suspended_tenant_names_the_suspension_only_after_the_password(self):
         service = type(self.env['liwan.entitlement.service'])
         with patch.object(service, '_liwan_assert_login_allowed', side_effect=LiwanTenantSuspended()):
-            named = self.authenticate()
+            named = self.password_step()
         self.assertTrue(named.json()['error']['data']['name'].endswith('LiwanTenantSuspended'), named.text)
         # A wrong password never reaches the lifecycle gate, so the name is not revealed for it.
         with patch.object(service, '_liwan_assert_login_allowed', side_effect=LiwanTenantSuspended()):
-            unnamed = self.authenticate(password='not-the-password')
+            unnamed = self.password_step(password='not-the-password')
         self.assertFalse(unnamed.json()['error']['data']['name'].endswith('LiwanTenantSuspended'))

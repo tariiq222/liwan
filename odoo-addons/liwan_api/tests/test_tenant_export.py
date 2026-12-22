@@ -36,11 +36,11 @@ class ExportFixture:
 
     @classmethod
     def _fixture(cls):
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
-        cls.profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
-        cls.root = cls.profile.root_company_id
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile._liwan_initialize_legacy_policy(cls.env['liwan.feature.registry']._liwan_installed_module_ids())
+        cls.root = cls.tenant_profile.root_company_id
         cls.branch = cls.env['res.company'].browse(
-            cls.profile.with_context(**{OPERATOR_CONTEXT: True})._liwan_apply_branches(
+            cls.tenant_profile.with_context(**{OPERATOR_CONTEXT: True})._liwan_apply_branches(
                 'tenant-export', 'test', [{'branch_id': 'export-branch', 'name': 'Export branch'}],
             )[0]['odoo_company_id'],
         )
@@ -434,10 +434,10 @@ class TestTenantExport(ExportFixture, TransactionCase):
 
     def test_the_archive_is_no_attachment_and_never_counts_as_storage(self):
         attachments = self.env['ir.attachment'].search_count([])
-        used = self.profile.storage_used_bytes
+        used = self.tenant_profile.storage_used_bytes
         self.build()
         self.assertEqual(self.env['ir.attachment'].search_count([]), attachments)
-        self.assertEqual(self.profile.storage_used_bytes, used)
+        self.assertEqual(self.tenant_profile.storage_used_bytes, used)
 
     # ---- the content ----
 
@@ -577,7 +577,7 @@ class TestTenantExportRoutes(ExportFixture, LiwanApiCase):
         cls._fixture()
 
     def _operator(self):
-        return self.profile.with_context(**{OPERATOR_CONTEXT: True})
+        return self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True})
 
     def _walk(self):
         self.authenticate('export_admin', PASSWORD)

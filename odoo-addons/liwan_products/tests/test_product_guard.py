@@ -68,7 +68,7 @@ class TestProductGuard(TransactionCase):
             made = self.env['product.template'].with_user(self.system).create({'name': 'Through service', 'liwan_product': True})
         self.assertTrue(made.liwan_product)
         self.product.with_user(self.writer).with_context(default_name='Never', default_liwan_product=False).write(
-            {'default_code': 'SKU-2'},
+            {'barcode': 'SKU-2'},
         )
         self.assertEqual((self.product.name, self.product.liwan_product), ('Guarded', True))
 
@@ -91,8 +91,8 @@ class TestProductGuard(TransactionCase):
             templates.create({'name': 'Not a service product'})
         with self.assertRaises(AccessError):
             templates.browse(self.product.id).unlink()
-        templates.browse(self.product.id).write({'default_code': 'SKU-1'})
-        self.assertEqual(self.product.default_code, 'SKU-1')
+        templates.browse(self.product.id).write({'barcode': 'SKU-1'})
+        self.assertEqual(self.product.barcode, 'SKU-1')
 
     def test_a_plain_internal_user_writes_no_product(self):
         plain = new_test_user(self.env, login='product_plain', groups='base.group_user')

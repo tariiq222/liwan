@@ -5,8 +5,8 @@ import base64
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
+from odoo.addons.liwan_api.serializers.image import MAX_IMAGE_BYTES
 from odoo.addons.liwan_api.tests.common import set_probe_feature
-from odoo.addons.liwan_products.models.product_image import MAX_IMAGE_BYTES
 from odoo.addons.liwan_products.tests.common import (
     PRODUCTS,
     ProductsCase,

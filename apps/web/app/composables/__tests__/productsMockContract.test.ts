@@ -104,6 +104,24 @@ describe('products mock', () => {
   })
 })
 
+describe('products mock code', () => {
+  beforeEach(async () => { await call('POST', '/api/v1/__mock/reset-products') })
+
+  it('answers the code on the product and the pick list, and null for a product without one', async () => {
+    expect(ProductSchema.parse((await call('GET', '/api/v1/products/1')).body).code).toBe('PKG-BASIC')
+    expect(ProductSchema.parse((await call('GET', '/api/v1/products/202')).body).code).toBeNull()
+    expect(ProductPickListSchema.parse(pick()).items[0]).toMatchObject({ id: 1, code: 'PKG-BASIC' })
+  })
+
+  it('stores a trimmed code, clears it with null, and refuses a used or too long one on the code field', async () => {
+    expect((await call('PATCH', '/api/v1/products/202', { code: ' HNY-1 ' })).body).toMatchObject({ code: 'HNY-1' })
+    expect((await call('PATCH', '/api/v1/products/202', { code: null })).body).toMatchObject({ code: null })
+    expect((await call('PATCH', '/api/v1/products/202', { code: 'PKG-BASIC' })).body).toMatchObject({ code: 'invalid', field: 'code' })
+    expect((await call('POST', '/api/v1/products', { name: 'x', type: 'service', code: 'PKG-BASIC' })).body).toMatchObject({ field: 'code' })
+    expect((await call('PATCH', '/api/v1/products/202', { code: 'x'.repeat(65) })).body).toMatchObject({ field: 'code' })
+  })
+})
+
 describe('CRM packages mock', () => {
   it('adds a product by its id and drops it from the list again', () => {
     crmPreviewWrite('POST', '/api/v1/__mock/reset-crm', {})

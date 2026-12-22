@@ -26,14 +26,24 @@ export function customerRemovalKind(removal: CustomerFieldRemovalDetails): Custo
   return removal.fields.length ? 'both' : 'options'
 }
 
-/** The form field a create or edit refusal belongs to: the phone, the party kind (`is_company`) or the parent company; null for any other refusal. */
-export function customerFormField(error: unknown): 'phone' | 'is_company' | 'parent_id' | null {
+/** The identity inputs of a commercial party: the form shows a refusal of one of them at its input. */
+export const CUSTOMER_IDENTITY_FIELDS = [
+  'external_ref', 'legal_name', 'tax_number', 'commercial_registration', 'logo',
+  'address.street', 'address.street2', 'address.city', 'address.zip', 'address.country_id',
+] as const
+export type CustomerIdentityField = typeof CUSTOMER_IDENTITY_FIELDS[number]
+export type CustomerFormField = 'phone' | 'is_company' | 'parent_id' | CustomerIdentityField
+
+const identityField = (field: string | undefined): field is CustomerIdentityField => CUSTOMER_IDENTITY_FIELDS.some(known => known === field)
+
+/** The form field a create or edit refusal belongs to: the phone, the party kind (`is_company`), the parent company or an identity input; null for any other refusal. */
+export function customerFormField(error: unknown): CustomerFormField | null {
   const failure = error as Refusal | null
   if (failure?.status !== 422) return null
   if (failure.code === 'invalid_phone' || failure.field === 'phone') return 'phone'
   if (failure.field === 'is_company') return 'is_company'
   if (failure.field === 'parent_id') return 'parent_id'
-  return null
+  return identityField(failure.field) ? failure.field : null
 }
 
 /** A refusal of one custom field's value, keyed by the field's key; null for any other refusal. */

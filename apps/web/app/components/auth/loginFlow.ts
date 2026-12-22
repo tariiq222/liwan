@@ -17,6 +17,7 @@ export const ERROR_KEYS: Record<DoubleStepErrorCode, string> = {
   channel_unavailable: 'auth.channelUnavailable',
   invalid_channel: 'auth.channelUnavailable',
   tenant_suspended: 'auth.tenantSuspended',
+  demo_expired: 'auth.demoExpired',
   login_refused: 'auth.loginRefused',
   mail_unavailable: 'auth.codeNotSent',
   sms_unavailable: 'auth.smsCodeNotSent',

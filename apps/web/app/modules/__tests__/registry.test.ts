@@ -36,7 +36,7 @@ describe('module registry', () => {
       modules: ['liwan_pmo'],
       entitlements: { 'pmo.enabled': true },
       platform: {
-        schema_version: 1, policy_revision: 1, state: 'active',
+        schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active',
         valid_until: null, read_only: false,
         readable_features: ['pmo.enabled'], writable_features: ['pmo.enabled'],
       },

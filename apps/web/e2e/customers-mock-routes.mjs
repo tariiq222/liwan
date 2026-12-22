@@ -10,7 +10,7 @@
 //    customers hold answers 409 `custom_field_values_exist` with the counts (`fields` and `options`) until the write
 //    carries `confirm_field_removal`, which then clears the values;
 //  - `is_company=true|false` on the list is a strict filter; `parent_id` must name a company customer (422 on `parent_id`);
-//  - the settings countries (`/api/v1/customers/settings/countries`, `customers.settings.manage`) are a fixed list, and
+//  - the settings countries (`/api/v1/customers/settings/countries`, `customers.manage` or `customers.settings.manage`) are a fixed list, and
 //    `phone_country_id: null` means the main company's country (Saudi Arabia here);
 //  - the pick list (`/api/v1/customers/pick`) answers a holder of `customers.read` or `sales.quotations.manage` with the
 //    active customers' id, name, kind and the last four digits of the phone, by name and page;
@@ -68,7 +68,7 @@ const freshSettings = () => ({
 })
 const freshCustomers = () => [
   { id: 1, name: 'منى العتيبي', phone: '+966500000001', email: 'mona@example.com', is_company: false, parent: null, active: true, company: COMPANY, values: { city: 'الرياض', vip: true, tier: 'gold' } },
-  { id: 2, name: 'مؤسسة النخيل', phone: '+966500000002', email: null, is_company: true, parent: null, active: true, company: null, values: { city: 'جدة' } },
+  { id: 2, name: 'مؤسسة النخيل', phone: '+966500000002', email: null, is_company: true, parent: null, active: true, company: null, values: { city: 'جدة' }, external_ref: 'CUS-0002', legal_name: 'مؤسسة النخيل للتجارة', tax_number: '300000000000003', commercial_registration: '1010000002', has_logo: true, address: { street: 'طريق الملك فهد', street2: null, city: 'جدة', zip: '21442', country: { id: 191, name: 'المملكة العربية السعودية' } } },
   { id: 3, name: 'خالد الشهري', phone: '+966500000001', email: null, is_company: false, parent: null, active: true, company: COMPANY, values: {} },
   { id: 4, name: 'سارة الحربي', phone: null, email: 'sara@example.com', is_company: false, parent: { id: 2, name: 'مؤسسة النخيل' }, active: false, company: COMPANY, values: {} },
 ]
@@ -103,9 +103,76 @@ function emptyValue(type) {
   return type === 'tags' ? [] : type === 'boolean' ? false : null
 }
 
+const EMPTY_ADDRESS = { street: null, street2: null, city: null, zip: null, country: null }
+
 function dump(customer) {
   const { values, ...rest } = customer
-  return { ...rest, erased: isErased(customer), properties: settings.fields.map(field => ({ ...field, value: field.key in values ? values[field.key] : emptyValue(field.type) })) }
+  return {
+    external_ref: null, legal_name: null, tax_number: null, commercial_registration: null, has_logo: false,
+    ...rest, address: { ...EMPTY_ADDRESS, ...rest.address }, erased: isErased(customer), properties: settings.fields.map(field => ({ ...field, value: field.key in values ? values[field.key] : emptyValue(field.type) })) }
+}
+
+const IDENTITY_LIMITS = { external_ref: 64, legal_name: 256, tax_number: 32, commercial_registration: 32 }
+const ADDRESS_KEYS = ['street', 'street2', 'city', 'zip']
+const ADDRESS_LIMIT = 128
+const isLogo = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).every(key => ['name', 'mimetype', 'data'].includes(key))
+  && typeof value.name === 'string' && value.name.trim() !== '' && ['image/jpeg', 'image/png'].includes(value.mimetype)
+  && typeof value.data === 'string' && value.data !== ''
+
+/** Whether the identity value of a key (as the body gives it) sets something rather than clears it. */
+function givesValue(key, value) {
+  if (key === 'address') return value !== null && typeof value === 'object' && Object.values(value).some(part => part !== null && part !== '' && !(typeof part === 'string' && !part.trim()))
+  if (key === 'logo') return value !== null
+  return typeof value === 'string' ? value.trim() !== '' : value !== null
+}
+
+/**
+ * The identity keys of a write as stored, or the 422 the server answers. `parent` is the parent the customer has after the
+ * write. A contact that keeps its parent takes none of them, null included (clearing one reaches the parent's through the
+ * stock sync); a party given its first parent in this write may only clear them; a new contact takes none. A reference
+ * already used by another customer is refused on its field.
+ */
+function parseIdentity(body, current, parent) {
+  const stored = {}
+  const keys = [...Object.keys(IDENTITY_LIMITS), 'address', 'logo'].filter(key => key in body)
+  const becomesContact = parent && current.id !== null && !current.parent
+  const refused = parent ? keys.filter(key => !becomesContact || givesValue(key, body[key])) : []
+  if (refused.length) return { failure: refusal(422, 'invalid', `${refused[0]} is only for a commercial party`, { field: refused[0] }) }
+  for (const key of Object.keys(IDENTITY_LIMITS)) {
+    if (!(key in body)) continue
+    const value = body[key]
+    if (value !== null && typeof value !== 'string') return { failure: refusal(422, 'invalid', `${key} is not valid`, { field: key }) }
+    const text = value === null ? '' : value.trim()
+    if (text.length > IDENTITY_LIMITS[key]) return { failure: refusal(422, 'invalid', `${key} is too long`, { field: key }) }
+    if (key === 'external_ref' && text && customers.some(other => other.id !== current.id && other.external_ref === text)) {
+      return { failure: refusal(422, 'invalid', 'this external reference is already used by another customer', { field: key }) }
+    }
+    stored[key] = text || null
+  }
+  if ('address' in body) {
+    const address = body.address
+    if (address === null || typeof address !== 'object' || Array.isArray(address)) return { failure: refusal(422, 'invalid', 'address is not valid', { field: 'address' }) }
+    const next = { ...EMPTY_ADDRESS, ...current.address }
+    for (const [key, value] of Object.entries(address)) {
+      if (ADDRESS_KEYS.includes(key)) {
+        if (value !== null && (typeof value !== 'string' || value.length > ADDRESS_LIMIT)) return { failure: refusal(422, 'invalid', `address.${key} is not valid`, { field: `address.${key}` }) }
+        next[key] = (value ?? '').trim() || null
+      } else if (key === 'country_id') {
+        const country = value === null ? null : COUNTRIES.find(candidate => candidate.id === value)
+        if (value !== null && !country) return { failure: refusal(422, 'invalid', 'address.country_id is not valid', { field: 'address.country_id' }) }
+        next.country = country ? { id: country.id, name: country.name } : null
+      } else {
+        return { failure: refusal(422, 'unknown_field', `field address.${key} is not writable`, { field: `address.${key}` }) }
+      }
+    }
+    stored.address = next
+  }
+  if ('logo' in body) {
+    if (body.logo !== null && !isLogo(body.logo)) return { failure: refusal(422, 'invalid', 'logo is not valid', { field: 'logo' }) }
+    stored.has_logo = body.logo !== null
+  }
+  return { stored }
 }
 
 function matches(customer, url) {
@@ -126,7 +193,7 @@ function resolveParent(parentId) {
 }
 
 function create(body) {
-  const unknown = Object.keys(body).find(key => !['name', 'phone', 'email', 'is_company', 'parent_id', 'properties', 'create_new'].includes(key))
+  const unknown = Object.keys(body).find(key => !['name', 'phone', 'email', 'is_company', 'parent_id', 'properties', 'create_new', ...Object.keys(IDENTITY_LIMITS), 'address', 'logo'].includes(key))
   if (unknown) return refusal(422, 'unknown_field', `field ${unknown} is not writable`, { field: unknown })
   if (typeof body.name !== 'string' || !body.name.trim()) return refusal(422, 'invalid', 'a name is required', { field: 'name' })
   const isCompany = body.is_company === true
@@ -141,12 +208,21 @@ function create(body) {
   }
   const parent = resolveParent(body.parent_id)
   if (parent.failure) return parent.failure
+  const identity = parseIdentity(body, { id: null, parent: null, address: {} }, parent.ref)
+  if (identity.failure) return identity.failure
   const customer = {
+    ...identity.stored,
     id: nextId++, name: body.name.trim(), phone, email: body.email ?? null, is_company: isCompany, parent: parent.ref, active: true,
     company: settings.sharing === 'establishment' ? null : COMPANY, values: body.properties ?? {},
   }
   customers = [...customers, customer]
   return { status: 201, body: dump(customer) }
+}
+
+/** Whether a customer holds any company identity value: a reference, legal name, tax or registration number, address or logo. */
+function holdsIdentity(customer) {
+  const { street, street2, city, zip, country } = { ...EMPTY_ADDRESS, ...customer.address }
+  return Boolean(customer.has_logo || country || [customer.external_ref, customer.legal_name, customer.tax_number, customer.commercial_registration, street, street2, city, zip].some(Boolean))
 }
 
 function patch(customer, body) {
@@ -155,13 +231,17 @@ function patch(customer, body) {
     if (!phone) return refusal(422, 'invalid_phone', 'the phone number is not valid', { field: 'phone' })
     body = { ...body, phone }
   }
-  const { properties, parent_id: parentId, ...identity } = body
-  if (parentId !== undefined) {
-    const parent = resolveParent(parentId)
-    if (parent.failure) return parent.failure
-    customer.parent = parent.ref
+  const { properties, parent_id: parentId, logo: _logo, address: _address, ...identity } = body
+  const parent = parentId === undefined ? { ref: customer.parent } : resolveParent(parentId)
+  if (parent.failure) return parent.failure
+  const parsed = parseIdentity(body, customer, parent.ref)
+  if (parsed.failure) return parsed.failure
+  for (const key of Object.keys(IDENTITY_LIMITS)) delete identity[key]
+  if (parent.ref && !customer.parent && holdsIdentity({ ...customer, ...parsed.stored })) {
+    return refusal(422, 'invalid', 'clear the company identity before making this customer a contact', { field: 'parent_id' })
   }
-  Object.assign(customer, identity, { values: { ...customer.values, ...(properties ?? {}) } })
+  customer.parent = parent.ref
+  Object.assign(customer, identity, parsed.stored, { values: { ...customer.values, ...(properties ?? {}) } })
   return { status: 200, body: dump(customer) }
 }
 
@@ -329,7 +409,7 @@ export async function handleCustomers(req, res, path, url, { json, readBody }) {
     return true
   }
   if (path === COUNTRIES_PATH && req.method === 'GET') {
-    if (need('customers.settings.manage')) json(res, 200, { items: COUNTRIES, total: COUNTRIES.length })
+    if (caps.includes('customers.manage') || need('customers.settings.manage')) json(res, 200, { items: COUNTRIES, total: COUNTRIES.length })
     return true
   }
   if (path === EXPORT_PATH && req.method === 'GET') {

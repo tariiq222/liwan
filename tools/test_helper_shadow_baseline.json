@@ -1,0 +1,11 @@
+{
+  "odoo-addons/liwan_crm/tests/test_crm_admin_role.py": [
+    "profile"
+  ],
+  "odoo-addons/liwan_helpdesk/tests/test_helpdesk_admin_role.py": [
+    "profile"
+  ],
+  "odoo-addons/liwan_payments/tests/test_payments_settings.py": [
+    "patch"
+  ]
+}
