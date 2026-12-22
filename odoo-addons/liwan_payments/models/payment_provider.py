@@ -26,17 +26,25 @@ MANAGER_GROUP = 'liwan_payments.group_cap_payments_providers_manage'
 # the ciphertext columns below, so stock code that reads `provider.paymob_hmac_key` still gets the
 # plaintext without being copied or overridden, and a database dump holds ciphertext only.
 SECRET_PURPOSE = 'liwan_payments'
+# Paymob's stock key fields and their ciphertext columns. The 19.0.1.6.0 migration moves stock's plain columns
+# with this map, so it names the stock Paymob fields only.
 ENCRYPTED_KEY_FIELDS = {
     'paymob_secret_key': 'liwan_paymob_secret_key_enc',
     'paymob_hmac_key': 'liwan_paymob_hmac_key_enc',
     'paymob_api_key': 'liwan_paymob_api_key_enc',
 }
+# Moyasar has no stock module: its key fields are LiwanOS's own (payment_provider_moyasar.py) and never had a plain column.
+MOYASAR_ENCRYPTED_KEY_FIELDS = {
+    'moyasar_secret_key': 'liwan_moyasar_secret_key_enc',
+    'moyasar_webhook_secret': 'liwan_moyasar_webhook_secret_enc',
+}
+SEALED_KEY_FIELDS = {**ENCRYPTED_KEY_FIELDS, **MOYASAR_ENCRYPTED_KEY_FIELDS}
 
 
 class PaymentProvider(models.Model):
     _name = 'payment.provider'
     _inherit = ['payment.provider', 'liwan.sealed.mixin']
-    _liwan_sealed_fields = dict.fromkeys(ENCRYPTED_KEY_FIELDS.values(), SECRET_PURPOSE)
+    _liwan_sealed_fields = dict.fromkeys(SEALED_KEY_FIELDS.values(), SECRET_PURPOSE)
 
     liwan_paymob_secret_key_enc = fields.Char(groups='base.group_system', copy=False)
     liwan_paymob_hmac_key_enc = fields.Char(groups='base.group_system', copy=False)
@@ -77,13 +85,13 @@ class PaymentProvider(models.Model):
         self._liwan_encrypt_key('paymob_api_key')
 
     def _liwan_decrypt_key(self, field):
-        encrypted = ENCRYPTED_KEY_FIELDS[field]
+        encrypted = SEALED_KEY_FIELDS[field]
         for provider in self:
             token = provider[encrypted]
             provider[field] = secret_box.decrypt(self.env, SECRET_PURPOSE, token) if token else False
 
     def _liwan_encrypt_key(self, field):
-        encrypted = ENCRYPTED_KEY_FIELDS[field]
+        encrypted = SEALED_KEY_FIELDS[field]
         for provider in self:
             plain = provider[field]
             provider[encrypted] = secret_box.encrypt(self.env, SECRET_PURPOSE, plain) if plain else False
@@ -96,21 +104,21 @@ class PaymentProvider(models.Model):
     def _liwan_payments_credentials_present(self):
         """``{field: bool}`` for each credential field: whether the tenant has entered it.
 
-        The three secret fields are system-only, so the presence check reads them elevated: the
+        The secret fields are system-only, so the presence check reads them elevated: the
         answer is one boolean per key, never the value, and it is the only thing the API returns.
         It reads the ciphertext column of a secret, so it never decrypts.
         """
         self.ensure_one()
         elevated = self.sudo()
         return {
-            field: bool(elevated[ENCRYPTED_KEY_FIELDS.get(field, field)])
+            field: bool(elevated[SEALED_KEY_FIELDS.get(field, field)])
             for field in self._liwan_payments_definition()['credential_fields']
         }
 
     def _liwan_payments_set_credentials(self, values):
         """Store the gateway's keys after the caller's capability check.
 
-        The write is the only path into the three secret fields. It elevates because those fields
+        The write is the only path into the secret fields. It elevates because those fields
         are system-only, and it is reachable only from the providers controller, which requires
         ``payments.providers.manage`` and the current company before calling it (issue #512).
         """
@@ -160,6 +168,19 @@ class PaymentProvider(models.Model):
             raise AccessError(self.env._("This gateway belongs to another company."))
         self.sudo().write({'state': state, 'is_published': state == 'enabled'})
 
+    def write(self, vals):
+        """Bind an offered gateway to its payment journal as soon as it is switched on.
+
+        Stock computes the journal only while a gateway is on and keeps it afterwards through the payment method
+        line it creates on the first read. A gateway switched off before any payment was recorded would have no
+        journal, and a payment already on its way could never be recorded. The line is created here instead.
+        """
+        result = super().write(vals)
+        if vals.get('state') in ('test', 'enabled'):
+            for provider in self.filtered(lambda p: p._liwan_payments_definition() and p.journal_id):
+                provider._ensure_payment_method_line()
+        return result
+
     def _toggle_post_processing_cron(self):
         """Keep the payment post-processing cron on while a transaction still waits for it.
 
@@ -178,9 +199,10 @@ class PaymentProvider(models.Model):
         """Check the stored keys against the gateway and prepare the account for the current mode.
 
         The stock Paymob action names the merchant's gateway integrations after the mode (test or
-        live), so it must run again after every mode, key or country change.
+        live), so it must run again after every mode, key or country change. The Moyasar check
+        (``action_check_moyasar_keys``) answers in the same stock notification shape.
 
-        The stock code reads the gateway's keys to authenticate itself, and those fields are
+        The check reads the gateway's keys to authenticate itself, and those fields are
         system-only (issue #512), so the check runs elevated after the caller's capability is
         verified by the controller. Nothing of the keys is returned or logged.
 

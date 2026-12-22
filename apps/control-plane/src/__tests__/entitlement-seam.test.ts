@@ -9,10 +9,11 @@ import { assertReleaseAuthority } from '../entitlements/authority.js'
 import { deliveryTarget } from '../entitlements/delivery.js'
 import { bumpCoverageRevision, markApplied, releaseOf } from '../entitlements/store.js'
 import { PRE_WRITE_REFUSALS } from '../shared/commercial-recovery.js'
+import { applyReceipt } from '../commercial/fulfillment.js'
 import { forgetPushedStatus, PENDING_STATUS_SQL, recordStatusPushed } from '../entitlements/lifecycle.js'
 
 const suite = url ? describe : describe.skip
-/** The tenant status and suspension reason a subscription asked for before the seam (commercial/suspension.ts, before schema_097). */
+/** The tenant status and suspension reason a subscription asked for before the seam (commercial/suspension.ts, before schema_098). */
 const tenantStatusSql = (alias: string) => `CASE WHEN (${alias}.state='suspended' OR ${alias}.manual_suspension) THEN 'suspended' ELSE 'active' END`
 const suspensionReasonSql = (alias: string) => `CASE WHEN ${alias}.manual_suspension THEN 'vendor' WHEN ${alias}.state='suspended' THEN 'non_payment' END`
 const digest = (n: number) => String(n).padStart(64, '0')
@@ -354,14 +355,14 @@ suite('entitlement seam', () => {
        * and has not written yet when the delivery starts; the delivery must wait on the billing row before it locks any
        * seam row, or the writer's trigger and the delivery wait on each other and PostgreSQL kills one of them.
        */
-      async function interleave(billingLock: string, billingWrite: string, params: unknown[], start: (worker: PoolClient) => Promise<string>) {
+      async function interleave(billingLock: string | string[], billingWrite: string, params: unknown[], start: (worker: PoolClient) => Promise<string>) {
         const writer = await pool.connect(), worker = await pool.connect()
         try {
           await writer.query('BEGIN')
           await worker.query('BEGIN')
           await worker.query("SET LOCAL lock_timeout='15s'")
           const pid = Number((await worker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid)
-          await writer.query(billingLock, params)
+          for (const lock of [billingLock].flat()) await writer.query(lock, params)
           const delivery = start(worker)
           await waitForLock(pid)
           await writer.query(billingWrite, params)
@@ -401,6 +402,26 @@ suite('entitlement seam', () => {
         const outcome = await interleave(`SELECT 1 FROM subscriptions s JOIN orders o ON o.subscription_id=s.id WHERE o.id=$1 FOR UPDATE OF s`,
           'SELECT 1 FROM orders WHERE id=$1 FOR UPDATE', [first], authorizing({ t, release: first, target: r1, n: 11 }))
         expect(outcome).toBe('authorized')
+      })
+
+      it('does not deadlock a receipt with a settlement that locks customer, subscription and order in that order', async () => {
+        const { sub } = await appliedTenant()
+        const r2 = await revision(sub.id, 19), change = await order(sub, r2)
+        await deliver(change)
+        await setSubscription(sub.id, `target_revision_id='${r2}'`)
+        await setOrder(change, "fulfillment_state='applying'")
+        // applyReceipt (commercial/fulfillment.ts) opens its own transaction on a pooled client: lend it the worker whose lock wait the helper watches.
+        let worker!: PoolClient
+        const lent = { connect: async () => ({ query: (...args: unknown[]) => (worker.query as (...a: unknown[]) => unknown).apply(worker, args), release: () => {} }) } as never as Pool
+        const outcome = await interleave(['SELECT 1 FROM customers WHERE id=(SELECT customer_id FROM orders WHERE id=$1) FOR UPDATE', 'SELECT 1 FROM subscriptions WHERE id=(SELECT subscription_id FROM orders WHERE id=$1) FOR UPDATE'],
+          'SELECT 1 FROM orders WHERE id=$1 FOR UPDATE', [change], client => {
+            worker = client
+            return applyReceipt(lent, { order_id: change, receipt: { order_id: change, tenant_id: 'seam', database: 'seam', target_revision_id: r2, observed_entitlement_digest: digest(19),
+              observed_at: new Date().toISOString(), branch_bindings: [], modules_installed: [], root_company_id: 1 } as never }).then(result => JSON.stringify(result), (error: Error) => error.message)
+          })
+        expect(outcome).toBe(JSON.stringify({ applied: true, replay: false }))
+        expect((await pool.query('SELECT fulfillment_state FROM orders WHERE id=$1', [change])).rows[0].fulfillment_state).toBe('applied')
+        expect((await pool.query('SELECT applied_revision_id FROM subscriptions WHERE id=$1', [sub.id])).rows[0].applied_revision_id).toBe(r2)
       })
 
       async function pendingChange() {

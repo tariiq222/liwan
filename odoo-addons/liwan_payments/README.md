@@ -5,8 +5,8 @@ own account with a gateway and connects it here; LiwanOS never receives, holds o
 tenant money. Feature `payments.enabled` (catalog tier `payments`).
 
 A customer pays a posted invoice or an online order on the public pay page (`/pay/<kind>/<id>`)
-through the tenant's own live gateway; the gateway's webhook and return are relayed to the stock
-provider controller. Refunds come in a later step.
+through the tenant's own live gateway (Paymob or Moyasar); the gateway's webhook and return are relayed
+to the provider's controller. Refunds come in a later step.
 
 ## Online orders
 
@@ -40,16 +40,17 @@ once paid (invoice when paid on, and no sales journal in the company).
 
 ## Gateway keys
 
-The Paymob secret, HMAC and API keys are stored encrypted (`liwan_core.models.secret_box`, purpose
-`liwan_payments`). The `LIWAN_SECRET_KEYS` ring holds the masters; new ciphertext starts with the
+The Paymob secret, HMAC and API keys and the Moyasar secret key and webhook secret are stored encrypted
+(`liwan_core.models.secret_box`, purpose `liwan_payments`). The `LIWAN_SECRET_KEYS` ring holds the masters; new ciphertext starts with the
 `LIWAN_SECRET_KEY_ID` in use. Set the original master as `k1` before upgrading an existing database.
-Stock's fields are computed views over the ciphertext columns, so stock code reads plaintext and a
+The key fields are computed views over the ciphertext columns, so provider code reads plaintext and a
 DB dump holds none. `data/neutralize.sql` empties the ciphertext columns of a neutralized copy.
 
 ## Reconciliation
 
-A cron every 15 minutes (`_liwan_cron_reconcile_paymob`) asks Paymob about every checkout it still references: a
-Paymob checkout transaction (`operation` `online_redirect`, no parent transaction, so no refund child and no
+A cron every 15 minutes (`_liwan_cron_reconcile_checkouts`) asks each gateway the provider registry offers
+about every checkout it still references: Paymob through its order inquiry, Moyasar by fetching the hosted
+invoice (`GET /invoices/<id>`). A checkout is a transaction of such a gateway (`operation` `online_redirect`, no parent transaction, so no refund child and no
 other operation) that has a gateway reference and is `draft`, `pending` or `error`. A checkout declined to
 `error` is asked too, because a payer can be captured on a retry of the same Paymob order after the decline.
 Each run asks at most 50 checkouts, never-asked and longest-unasked first:
@@ -89,7 +90,7 @@ object with exactly `tenant_database`, `company_id`, `provider_order_id`, `trans
 A mismatch (another order, reference, amount or currency, a checkout changed under the inquiry, a document of
 another company) warns at any age. Under a day, only a failed request is logged, as an info line carrying the
 reference and the error class only. The operator procedure is in
-[deploy/OPERATIONS.md](../../deploy/OPERATIONS.md#paymob-checkout-reconciliation). No action stops the
+[deploy/OPERATIONS.md](../../deploy/OPERATIONS.md#gateway-checkout-reconciliation). No action stops the
 polling of one checkout, and clearing its reference or forcing its state must not be used to silence it.
 
 Known limits:
@@ -124,6 +125,43 @@ Evidence, all with simulated Paymob answers:
 The `company_mismatch`, `checkout_changed`, `already_posted`, `capture_not_confirmed` and `settlement_deferred`
 guards have no test of their own. Not verified: production data, the real Paymob account's answers, and the
 delivery of the warning to a named operator.
+
+Moyasar's answer counts as a capture only when the invoice has the checkout's invoice id, its transaction
+reference in `metadata.liwan_reference`, the exact amount in halalas and SAR, and a `paid` or `captured`
+payment with the same amount and currency. The cron settles nothing else: a decline, an initiated or authorized
+payment and any malformed answer change nothing, with the same warnings as Paymob. Evidence:
+`tests/test_moyasar.py` (`TestMoyasarReconciliation`), with simulated Moyasar answers. Not verified against a
+live Moyasar account.
+
+## Moyasar callbacks
+
+Odoo has no Moyasar module, so `controllers/moyasar.py` holds its two routes, reached only through the relay:
+`/payment/moyasar/webhook` (POST JSON) and `/payment/moyasar/return` (GET). In the Moyasar dashboard the tenant
+registers the webhook URL `https://<tenant host>/payment/moyasar/webhook` and its secret token, and enters the
+same token as `moyasar_webhook_secret`. Moyasar signs nothing. The webhook compares the notification's
+`secret_token` in constant time with that secret and refuses a mismatch (403), then refuses an event whose
+`live` flag is not the mode of the stored secret key (`sk_live_` or `sk_test_`), whatever the gateway's state,
+so a payment on its way is recorded after the gateway is switched off. Replacing the key with one of the other
+mode strands the open checkouts of the old mode. The invoice's `success_url` and `back_url` are the return URL
+with the transaction `reference`; no `callback_url` is sent, because Moyasar POSTs it unauthenticated
+([docs](https://docs.moyasar.com/api/invoices/01-create-invoice)). The return never reads the status Moyasar
+appends, and asks Moyasar only for an unsettled checkout, only when a payment `id` is named, and at most once
+every 30 seconds per checkout. Both then fetch the invoice from Moyasar with the tenant's secret key and settle from that answer
+only, under the same lock and replay guard as Paymob: a paid or captured payment completes the checkout, an
+authorized one leaves it pending, a failed or expired one marks the attempt failed, and a refunded or voided one
+never confirms a capture. A webhook that cannot reach Moyasar answers 503, so Moyasar sends it again.
+
+A hosted invoice expires when the document may start another checkout (15 minutes, `OPEN_CHECKOUT`), and a new
+checkout of the document first cancels at Moyasar (`PUT /invoices/<id>/cancel`) its earlier Moyasar invoices that
+have not expired (`_liwan_release_earlier_checkouts`). When Moyasar refuses a cancel, that invoice is fetched and
+settled first: a paid one is recorded and the new start answers 409 `not_payable` (returned, not raised, so the
+recording is kept); an unpaid one, or one that cannot be fetched (logged by reference and error class), lets the
+new checkout start. A refusal is logged by reference and HTTP status. A capture that reached an earlier invoice
+anyway is still recorded once and becomes due back.
+A cancelled invoice stays eligible for the reconciliation, which keeps asking about it like an unanswered Paymob
+checkout. Moyasar
+logs carry the provider id and the HTTP status only. The relay checks the webhook body's shape before the
+controller reads it (`NOTIFICATION_SHAPES` in `controllers/hooks.py`). Evidence: `tests/test_moyasar.py`.
 
 ## Refunds
 
@@ -197,10 +235,15 @@ Gateways, behind `payments.enabled` and the sensitive capability `payments.provi
 
 ## Providers
 
-`liwan.payments.provider.registry` lists the offered stock provider codes: credential
+`liwan.payments.provider.registry` lists the offered provider codes: credential
 fields, the merchant account country (a tenant choice among the countries the gateway serves,
 Saudi Arabia by default; it decides the gateway currency) and the sync action. A provider addon
-adds its own definition by inheriting it. Paymob is the first.
+adds its own definition by inheriting it. Paymob uses the stock module. Moyasar is built in this
+addon (`models/payment_*_moyasar.py`, `controllers/moyasar.py`): credentials `moyasar_secret_key`
+and `moyasar_webhook_secret`, no account country (the account is in SAR), payment methods card
+(Visa, Mastercard) and mada, and a check that the secret key matches the mode (`sk_test_` or
+`sk_live_`) followed by one authenticated read of `GET /invoices`. Every root company gets its
+Moyasar provider at install and in the 19.0.1.9.0 migration, like a stock provider module.
 
 ## Access
 

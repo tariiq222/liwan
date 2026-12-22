@@ -119,6 +119,8 @@ def check_sealed_declarations(env):
         ('payment.provider', 'liwan_paymob_secret_key_enc'),
         ('payment.provider', 'liwan_paymob_hmac_key_enc'),
         ('payment.provider', 'liwan_paymob_api_key_enc'),
+        ('payment.provider', 'liwan_moyasar_secret_key_enc'),
+        ('payment.provider', 'liwan_moyasar_webhook_secret_enc'),
     }
     declared = {
         (name, field)

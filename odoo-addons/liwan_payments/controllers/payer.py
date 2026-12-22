@@ -7,12 +7,13 @@ from odoo.tools import consteq
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
+    error_response,
     parse_positive_int,
     requires_feature,
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_payments.controllers.hooks import refusing_self
-from odoo.addons.liwan_payments.models.payer_service import CheckoutOpen
+from odoo.addons.liwan_payments.models.payer_service import CheckoutOpen, PaidMeanwhile
 from odoo.addons.liwan_payments.serializers.payer import (
     dump_payable_invoice,
     dump_payable_order,
@@ -120,6 +121,9 @@ class PayerController(http.Controller):
             redirect = payer._liwan_start(document, provider_id, method_id)
         except CheckoutOpen as error:
             raise ApiError(409, 'payment_in_progress', str(error)) from error
+        except PaidMeanwhile:
+            # Returned, not raised: the earlier payment just recorded must be kept (see ``refusal_response``).
+            return error_response(409, 'not_payable', "nothing needs to be paid now")
         except LiwanAccessRule:
             # A read-only branch takes no new payment: api_handler answers its own 403 with the Arabic message.
             raise

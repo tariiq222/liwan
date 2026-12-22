@@ -5,17 +5,17 @@ import { loadMigrations, migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
-/** The tenant status and suspension reason a subscription asked for before the seam (commercial/suspension.ts, before schema_097). */
+/** The tenant status and suspension reason a subscription asked for before the seam (commercial/suspension.ts, before schema_098). */
 const tenantStatusSql = (alias: string) => `CASE WHEN (${alias}.state='suspended' OR ${alias}.manual_suspension) THEN 'suspended' ELSE 'active' END`
 const suspensionReasonSql = (alias: string) => `CASE WHEN ${alias}.manual_suspension THEN 'vendor' WHEN ${alias}.state='suspended' THEN 'non_payment' END`
-const SEAM_VERSION = 97
+const SEAM_VERSION = 98
 const digest = (n: number) => String(n).padStart(64, '0')
 
 /**
- * schema_097 carries a database that ran schema_001..096 forward: every release and every tenant state it writes must equal
+ * schema_098 carries a database that ran schema_001..096 forward: every release and every tenant state it writes must equal
  * what the old order rule (subscription-reconfigure.ts) and the old subscription CASE (suspension.ts) said for the same rows.
  */
-suite('schema_097 backfills the entitlement seam from billing', () => {
+suite('schema_098 backfills the entitlement seam from billing', () => {
   const dbName = `liwan_control_scratch_seam${randomUUID().slice(0, 8).replace(/-/g, '')}`
   const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
   let pool: Pool

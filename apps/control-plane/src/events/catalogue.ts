@@ -1,0 +1,53 @@
+import { z } from 'zod'
+import { calendarDateSchema, utcTimestampSchema } from './envelope.js'
+
+// The `data` schemas of catalogue v1 that the control plane handles (contract sections 6 and 7), proven on the shared fixtures.
+// Every key is always present; "or null" means present with null. `crm.lead.created` is provisional and has no schema here.
+
+const text = z.string()
+const nullableText = z.string().nullable()
+const recordId = z.int().positive()
+const httpsUrl = z.string().refine(value => URL.canParse(value) && new URL(value).protocol === 'https:')
+
+const addressSchema = z.strictObject({
+  street: nullableText,
+  city: nullableText,
+  postal_code: nullableText,
+  country_code: z.string().regex(/^[A-Z]{2}$/).nullable(),
+})
+
+export const subscriptionSnapshotSchema = z.strictObject({
+  id: recordId,
+  revision: z.int().min(1),
+  external_ref: nullableText,
+  customer: z.strictObject({ id: recordId, external_ref: nullableText }),
+  company_profile: z.strictObject({
+    name: text,
+    legal_name: nullableText,
+    tax_number: nullableText,
+    commercial_registration: nullableText,
+    address: addressSchema.nullable(),
+    phone: nullableText,
+    email: nullableText,
+    logo_url: nullableText,
+  }),
+  admin: z.strictObject({ name: text, login: text }),
+  lines: z.array(z.strictObject({ product_code: text, quantity: z.int().min(1), free_until: calendarDateSchema.nullable() })),
+  cycle: z.enum(['monthly', 'quarterly', 'yearly']),
+  status: z.enum(['founding', 'active', 'suspended', 'ended']),
+  founding_ends_on: calendarDateSchema.nullable(),
+  renewal_date: calendarDateSchema.nullable(),
+  covered_until: calendarDateSchema.nullable(),
+  delivery_state: z.enum(['pending', 'delivered', 'failed']),
+  customer_portal_url: httpsUrl,
+  updated_at: utcTimestampSchema,
+})
+export type SubscriptionSnapshot = z.infer<typeof subscriptionSnapshotSchema>
+
+/** `finance.invoice.paid`: sent once for every customer invoice that becomes paid. */
+export const invoicePaidSchema = z.strictObject({
+  invoice_id: recordId,
+  customer_external_ref: nullableText,
+  lines: z.array(z.strictObject({ product_code: nullableText, quantity: z.number().positive() })),
+})
+export type InvoicePaid = z.infer<typeof invoicePaidSchema>

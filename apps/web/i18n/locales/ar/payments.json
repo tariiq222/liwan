@@ -36,7 +36,9 @@
       "paymob_public_key": "المفتاح العام (Public Key)",
       "paymob_secret_key": "المفتاح السري (Secret Key)",
       "paymob_hmac_key": "مفتاح التحقق (HMAC)",
-      "paymob_api_key": "مفتاح الواجهة (API Key)"
+      "paymob_api_key": "مفتاح الواجهة (API Key)",
+      "moyasar_secret_key": "المفتاح السري (Secret Key)",
+      "moyasar_webhook_secret": "رمز التحقق من الإشعارات (Webhook secret token)"
     },
     "sync": {
       "action": "اختبار الاتصال",

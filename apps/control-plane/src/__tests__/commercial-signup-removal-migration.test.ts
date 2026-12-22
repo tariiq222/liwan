@@ -33,7 +33,8 @@ suite('schema 096: public sign-up removal', () => {
   })
   beforeEach(async () => { await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public') })
 
-  /** The database as schema 95 left it: everything migrated, then the sign-up tables, the claim column and the handoff state put back, so 096 runs on that shape. */
+  /** The database as schema 95 left it: everything migrated, then 096 unrecorded and the sign-up tables, the claim column and the handoff state put back,
+   *  so 096 runs on that shape. Later versions stay recorded; `migrate` reapplies only the missing 096. */
   async function stateBefore096() {
     await migrate(pool)
     await pool.query('DELETE FROM schema_migrations WHERE version=96')
@@ -53,6 +54,8 @@ suite('schema 096: public sign-up removal', () => {
     pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status) VALUES($1,$2,'vendor',$3,$4::jsonb,$5)",
       [randomUUID(), VENDOR_ALERT_KIND, key, JSON.stringify({ event: 'signup', title: 'عميل جديد أكمل التسجيل', lines: ['العميل: Co'], todo: 'لا إجراء مطلوب.', link: null, ...payload }), status])
   const alertKeys = async () => (await pool.query("SELECT dedupe_key FROM commercial_outbox WHERE kind=$1 ORDER BY dedupe_key", [VENDOR_ALERT_KIND])).rows.map(r => r.dedupe_key as string)
+  /** Whether 096 is recorded: false while a refused migration rolled it back, true once it ran. Independent of the newest version. */
+  const version96Recorded = async () => Boolean((await pool.query('SELECT 1 FROM schema_migrations WHERE version=96')).rowCount)
   const tableExists = async (name: string) => (await pool.query('SELECT to_regclass($1) IS NOT NULL AS present', [name])).rows[0].present as boolean
 
   /** An earlier sign-up customer (or a vendor-created one) with a workspace, its administrator and a subscription; `activated` gives the subscription an applied revision. */
@@ -96,7 +99,7 @@ suite('schema 096: public sign-up removal', () => {
 
     await migrate(pool)
 
-    expect(await migratedVersion()).toBe(96)
+    expect(await version96Recorded()).toBe(true)
     expect(await tableExists('public_signups')).toBe(false)
     expect(await tableExists('public_signup_deliveries')).toBe(false)
     expect(await tableExists('public_signup_trials')).toBe(false)
@@ -450,8 +453,6 @@ suite('schema 096: public sign-up removal', () => {
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$1::uuid::text,'fixture',0,'SAR',2)`, [randomUUID(), f.customer, f.subscription, o.kind ?? 'new', randomUUID(), target, o.payment ?? 'not_required', o.fulfillment ?? 'queued', o.cancelled ?? false])
   }
   const columnExists = async () => (await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='shared_onboardings' AND column_name='admin_mobile'")).rowCount === 1
-  /** The newest migration up to 96: later migrations stay applied in the fixture and must not move this boundary. */
-  const migratedVersion = async () => (await pool.query('SELECT max(version)::int AS version FROM schema_migrations WHERE version<=96')).rows[0].version as number
 
   it('drops the administrator mobile column and keeps the rest of a finished onboarding (job set and subscription linked, as the real flow leaves it)', async () => {
     await stateBefore096()
@@ -484,7 +485,7 @@ suite('schema 096: public sign-up removal', () => {
 
     await expect(migrate(pool)).rejects.toThrow(new RegExp(`shared_onboarding_unfinished_with_mobile${requests.map(request => `(?=.*${request})`).join('')}`))
 
-    expect(await migratedVersion()).toBe(95)
+    expect(await version96Recorded()).toBe(false)
     expect(await columnExists()).toBe(true)
     expect(await tableExists('public_signup_trials')).toBe(true)
   })
@@ -497,11 +498,11 @@ suite('schema 096: public sign-up removal', () => {
     await unlink(f)
 
     await expect(migrate(pool)).rejects.toThrow(new RegExp(`shared_onboarding_unfinished_with_mobile.*${request}`))
-    expect(await migratedVersion()).toBe(95)
+    expect(await version96Recorded()).toBe(false)
 
     await pool.query('UPDATE subscriptions SET tenant_id=$2,revision=revision+1 WHERE id=$1', [f.subscription, f.tenant])
     await migrate(pool)
-    expect(await migratedVersion()).toBe(96)
+    expect(await version96Recorded()).toBe(true)
     expect(await columnExists()).toBe(false)
   })
 
@@ -536,7 +537,7 @@ suite('schema 096: public sign-up removal', () => {
     expect(detached.rows).toEqual([{ request_id: request }])
     await migrate(pool)
 
-    expect(await migratedVersion()).toBe(96)
+    expect(await version96Recorded()).toBe(true)
     expect(await columnExists()).toBe(false)
     expect((await pool.query('SELECT enrollment_request_id FROM customers WHERE id=$1', [f.customer])).rows).toEqual([{ enrollment_request_id: null }])
     expect(await onboardingRow(request)).toEqual([{ request_id: request, job_id: null, admin_name: null, admin_login: null }])

@@ -18,7 +18,7 @@ export type StatusToPush = { wanted: TenantStatus; reason: SuspensionReason | nu
 /**
  * True while Odoo has not confirmed the wanted status and reason (a reason change alone is a change to push). An ended
  * tenant is excluded here (ended is pushed once Odoo has a read-only ended reason; C2). Wrapped in
- * CASE so PostgreSQL matches the partial index and extended statistics of schema_097 even without a SQL LIMIT.
+ * CASE so PostgreSQL matches the partial index and extended statistics of schema_098 even without a SQL LIMIT.
  */
 export const statusUndeliveredSql = (alias: string) => `(CASE WHEN (${alias}.status<>'ended' AND (${alias}.status_pushed IS DISTINCT FROM ${alias}.status OR ${alias}.suspension_reason_pushed IS DISTINCT FROM ${alias}.suspension_reason)) THEN true ELSE false END)`
 
