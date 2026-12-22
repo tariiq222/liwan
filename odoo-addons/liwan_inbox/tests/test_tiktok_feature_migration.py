@@ -20,18 +20,18 @@ class TestTikTokFeatureMigration(TransactionCase):
         spec = importlib.util.spec_from_file_location('pre_remove_inbox_tiktok_feature', MIGRATIONS / 'pre-remove-inbox-tiktok-feature.py')
         cls.migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.migration)
-        cls.profile = cls.env['liwan.tenant.profile'].search([], limit=1)
+        cls.tenant_profile = cls.env['liwan.tenant.profile'].search([], limit=1)
 
     def seed(self, features, post_trial_features, retained_read_features):
         # The policy write guard admits trusted operators only; the migration itself runs on the raw table.
         self.env.cr.execute(
             'UPDATE liwan_tenant_profile SET features = %s, post_trial_features = %s, retained_read_features = %s WHERE id = %s',
-            [Json(features), Json(post_trial_features), Json(retained_read_features), self.profile.id],
+            [Json(features), Json(post_trial_features), Json(retained_read_features), self.tenant_profile.id],
         )
 
     def stored(self):
-        self.profile.invalidate_recordset()
-        return self.profile.features, self.profile.post_trial_features, self.profile.retained_read_features
+        self.tenant_profile.invalidate_recordset()
+        return self.tenant_profile.features, self.tenant_profile.post_trial_features, self.tenant_profile.retained_read_features
 
     def test_retired_key_leaves_every_feature_list_and_the_rest_stays(self):
         self.seed({'inbox.enabled': True, RETIRED: True}, {'inbox.enabled': True, RETIRED: False}, [RETIRED, 'inbox.enabled'])

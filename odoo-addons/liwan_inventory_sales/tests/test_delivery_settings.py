@@ -21,10 +21,10 @@ class TestDeliverySettings(InventorySalesCase):
 
     def test_the_owner_writes_both_and_the_revision_advances(self):
         revision = self.settings().revision
-        body = self.patch(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
+        body = self.patch_settings(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
         self.assertEqual((body['delivery_mode'], body['goods_invoice_policy_default'], body['revision']), ('picking', 'delivered', revision + 1))
         self.assertEqual(self.settings().delivery_mode, 'picking')
-        body = self.patch(self.owner, goods_invoice_policy_default='ordered')
+        body = self.patch_settings(self.owner, goods_invoice_policy_default='ordered')
         self.assertEqual((body['delivery_mode'], body['goods_invoice_policy_default']), ('picking', 'ordered'))
 
     def test_an_unlisted_value_is_a_422_on_its_field(self):
@@ -41,7 +41,7 @@ class TestDeliverySettings(InventorySalesCase):
         self.refused(self.stock_manager, 403, 'forbidden', None, delivery_mode='picking')
         self.assertEqual(self.settings().delivery_mode, 'none')
         # Other keys stay with the Sales manager.
-        self.assertEqual(self.patch(self.manager, validity_days=31)['validity_days'], 31)
+        self.assertEqual(self.patch_settings(self.manager, validity_days=31)['validity_days'], 31)
 
     def test_the_branch_holder_of_both_rights_only_reads_them(self):
         self.assertFalse(self.read(self.branch_owner)['can_manage'])
@@ -67,10 +67,10 @@ class TestDeliverySettings(InventorySalesCase):
         self.assertEqual(self.settings().revision, revision)
 
     def test_a_pair_in_one_write_is_judged_together(self):
-        self.patch(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
-        body = self.patch(self.owner, delivery_mode='none', goods_invoice_policy_default='ordered')
+        self.patch_settings(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
+        body = self.patch_settings(self.owner, delivery_mode='none', goods_invoice_policy_default='ordered')
         self.assertEqual((body['delivery_mode'], body['goods_invoice_policy_default']), ('none', 'ordered'))
-        body = self.patch(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
+        body = self.patch_settings(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
         self.assertEqual((body['delivery_mode'], body['goods_invoice_policy_default']), ('picking', 'delivered'))
 
     def test_without_inventory_the_keys_are_hidden_and_refused_and_the_effective_mode_is_none(self):
@@ -106,7 +106,7 @@ class TestDeliverySettings(InventorySalesCase):
         def apply(sector):
             items = self.api_as(self.owner, 'GET', PRESETS).json()['items']
             values = next(item['values'] for item in items if item['key'] == sector)
-            return self.patch(self.owner, **values)
+            return self.patch_settings(self.owner, **values)
         body = apply('trading')
         self.assertEqual((body['delivery_mode'], body['goods_invoice_policy_default']), ('picking', 'delivered'))
         body = apply('services')

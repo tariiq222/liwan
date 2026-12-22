@@ -14,7 +14,7 @@ class TestCommercialMode(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         cls.employee = new_test_user(cls.env, login='commercial_employee', groups='liwan_core.group_employee')
 
     def independent(self):
@@ -22,14 +22,14 @@ class TestCommercialMode(TransactionCase):
         self.env.cr.execute("""
             UPDATE liwan_tenant_profile SET commercial_mode='non_saas',
                 entitlement_source='local_policy', valid_until=NULL WHERE id=%s
-        """, [self.profile.id])
-        self.profile.invalidate_recordset()
-        return self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
+        """, [self.tenant_profile.id])
+        self.tenant_profile.invalidate_recordset()
+        return self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
 
     def test_classification_pair(self):
-        self.assertIn(self.profile.commercial_mode, ('saas', 'non_saas'))
-        expected = 'control_plane' if self.profile.commercial_mode == 'saas' else 'local_policy'
-        self.assertEqual(self.profile.entitlement_source, expected)
+        self.assertIn(self.tenant_profile.commercial_mode, ('saas', 'non_saas'))
+        expected = 'control_plane' if self.tenant_profile.commercial_mode == 'saas' else 'local_policy'
+        self.assertEqual(self.tenant_profile.entitlement_source, expected)
 
     def test_classification_immutable_even_for_operator(self):
         for values in (
@@ -37,14 +37,14 @@ class TestCommercialMode(TransactionCase):
             {'commercial_mode': False, 'entitlement_source': False},
         ):
             with self.subTest(values=values), self.assertRaises(AccessError):
-                self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(values)
+                self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(values)
 
     def test_forged_context_does_not_grant_source_authority(self):
         with self.assertRaises(AccessError):
-            self.profile.with_user(self.employee).with_context(**{OPERATOR_CONTEXT: True})._liwan_require_policy_source('local_policy')
+            self.tenant_profile.with_user(self.employee).with_context(**{OPERATOR_CONTEXT: True})._liwan_require_policy_source('local_policy')
 
     def test_forged_operator_context_cannot_write_policy(self):
-        record = self.profile.with_user(self.employee).with_context(**{OPERATOR_CONTEXT: True})
+        record = self.tenant_profile.with_user(self.employee).with_context(**{OPERATOR_CONTEXT: True})
         for values in (
             {'status': 'suspended'}, {'features': {}}, {'support_access_enabled': True},
             {'policy_revision': 99}, {'valid_until': False}, {'retained_read_features': []},
@@ -104,9 +104,9 @@ class TestCommercialMode(TransactionCase):
             UPDATE liwan_tenant_profile SET commercial_mode='saas',
                 entitlement_source='control_plane', valid_until='2020-01-01'
             WHERE id=%s
-        """, [self.profile.id])
-        self.profile.invalidate_recordset()
-        record = self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
+        """, [self.tenant_profile.id])
+        self.tenant_profile.invalidate_recordset()
+        record = self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
         self.assertTrue(record._liwan_require_policy_source('control_plane'))
         with self.assertRaises(AccessError):
             record._liwan_require_policy_source('local_policy')
@@ -116,9 +116,9 @@ class TestCommercialMode(TransactionCase):
 
     def test_sql_rejects_invalid_pair(self):
         with self.assertRaises(IntegrityError), self.cr.savepoint():
-            self.cr.execute("UPDATE liwan_tenant_profile SET commercial_mode='non_saas', entitlement_source='control_plane' WHERE id=%s", [self.profile.id])
+            self.cr.execute("UPDATE liwan_tenant_profile SET commercial_mode='non_saas', entitlement_source='control_plane' WHERE id=%s", [self.tenant_profile.id])
 
     def test_sql_rejects_independent_cutoff(self):
         self.independent()
         with self.assertRaises(IntegrityError), self.cr.savepoint():
-            self.cr.execute("UPDATE liwan_tenant_profile SET valid_until='2020-01-01' WHERE id=%s", [self.profile.id])
+            self.cr.execute("UPDATE liwan_tenant_profile SET valid_until='2020-01-01' WHERE id=%s", [self.tenant_profile.id])

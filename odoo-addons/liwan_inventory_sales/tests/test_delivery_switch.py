@@ -20,12 +20,12 @@ class TestDeliverySwitch(InventorySalesCase):
 
     def test_turning_deliveries_on_leaves_confirmed_orders_without_deliveries(self):
         order = self.goods_order()
-        self.patch(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
+        self.patch_settings(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
         self.assertFalse(order.picking_ids)
         self.assertEqual(self.settings()._liwan_effective_delivery_mode(), 'picking')
 
     def test_an_order_confirmed_after_the_switch_is_delivered(self):
-        self.patch(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
+        self.patch_settings(self.owner, delivery_mode='picking', goods_invoice_policy_default='delivered')
         order = self.goods_order()
         self.assertEqual(len(order.picking_ids), 1)
         self.assertEqual(order.picking_ids.move_ids.product_uom_qty, 2)

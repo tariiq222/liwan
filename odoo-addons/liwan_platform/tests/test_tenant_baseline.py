@@ -15,12 +15,12 @@ class TestTenantBaseline(HttpCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         cls.params = cls.env['ir.config_parameter'].sudo()
         new_test_user(cls.env, login=ADMIN_LOGIN, password=ADMIN_PASSWORD, groups='base.group_system')
 
     def _operator(self):
-        return self.profile.with_context(**{OPERATOR_CONTEXT: True})
+        return self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True})
 
     def _admin_login(self):
         """A system administrator signs in: stock then rewrites `web.base.url` from the request root unless frozen."""
@@ -35,7 +35,7 @@ class TestTenantBaseline(HttpCase):
         self.assertIn('result', response.json(), response.text)
 
     def test_the_root_company_is_saudi_from_install(self):
-        company = self.profile.root_company_id
+        company = self.tenant_profile.root_company_id
         self.assertEqual(company.country_id, self.env.ref('base.sa'))
         self.assertEqual(company.currency_id, self.env.ref('base.SAR'))
 
@@ -65,7 +65,7 @@ class TestTenantBaseline(HttpCase):
 
     def test_only_the_trusted_operator_sets_the_origin(self):
         before = self.params.get_param('web.base.url')
-        for profile in (self.profile, self.profile.with_user(self.env.ref('base.user_admin')).with_context(**{OPERATOR_CONTEXT: True})):
+        for profile in (self.tenant_profile, self.tenant_profile.with_user(self.env.ref('base.user_admin')).with_context(**{OPERATOR_CONTEXT: True})):
             with self.subTest(su=profile.env.su), self.assertRaises(AccessError):
                 profile._liwan_set_public_origin('acme.liwan.example')
         self.assertEqual(self.params.get_param('web.base.url'), before)

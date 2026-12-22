@@ -15,14 +15,14 @@ class TestFinanceAssetDisposal(LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         Account = cls.env['account.account'].with_company(cls.company)
         cls.gain = Account.create({'code': '420900', 'name': 'Gain on asset sale', 'account_type': 'income_other', 'company_ids': [(6, 0, cls.company.ids)]})
         cls.loss = Account.create({'code': '580900', 'name': 'Loss on asset sale', 'account_type': 'expense_other', 'company_ids': [(6, 0, cls.company.ids)]})
         cls.proceeds = cls.account('101001')
 
     def running_asset(self):
-        asset = self.api('POST', ASSETS, json={'profile_id': self.profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01'}).json()
+        asset = self.api('POST', ASSETS, json={'profile_id': self.depreciation_profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01'}).json()
         self.api('POST', f'{ASSETS}/{asset["id"]}/validate', json={})
         self.api('POST', f'{ASSETS}/compute-depreciation', json={'date': '2025-12-31'})
         return self.api('GET', f'{ASSETS}/{asset["id"]}').json()
@@ -60,7 +60,7 @@ class TestFinanceAssetDisposal(LiwanFinanceOcaCase):
         self.assertEqual((balances['106002'], balances['106007'], balances['580900']), (-12000, 4806.56, 7193.44))
 
     def test_the_profile_accounts_are_the_default(self):
-        self.profile.write({'account_plus_value_id': self.gain.id, 'account_min_value_id': self.loss.id})
+        self.depreciation_profile.write({'account_plus_value_id': self.gain.id, 'account_min_value_id': self.loss.id})
         asset = self.running_asset()
         sold = self.api('POST', f'{ASSETS}/{asset["id"]}/dispose', json={'date_remove': '2026-01-01', 'sale_value': 5000, 'sale_account_id': self.proceeds.id})
         self.assertEqual(sold.status_code, 200, sold.text)
@@ -84,7 +84,7 @@ class TestFinanceAssetDisposal(LiwanFinanceOcaCase):
         self.assertEqual(self.api('GET', f'{ASSETS}/{asset["id"]}').json()['state'], 'open')
 
     def test_a_draft_or_removed_asset_cannot_be_disposed_of(self):
-        draft = self.api('POST', ASSETS, json={'profile_id': self.profile.id, 'name': 'Draft', 'purchase_value': 100, 'date_start': '2026-01-01'}).json()
+        draft = self.api('POST', ASSETS, json={'profile_id': self.depreciation_profile.id, 'name': 'Draft', 'purchase_value': 100, 'date_start': '2026-01-01'}).json()
         self.assertRefused(self.api('POST', f'{ASSETS}/{draft["id"]}/dispose', json={'date_remove': '2026-01-01', 'min_account_id': self.loss.id}), 422, 'invalid_state')
         asset = self.running_asset()
         body = {'date_remove': '2026-01-01', 'min_account_id': self.loss.id}
