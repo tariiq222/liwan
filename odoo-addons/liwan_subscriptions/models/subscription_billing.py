@@ -327,15 +327,17 @@ class LiwanSubscriptionBilling(models.Model):
             return UNKNOWN
         with gate.opened('liwan.subscription.charge'):
             charge.write({'refunded_on': today})
-        if not subscription._liwan_has_refundable_payment():
-            # Nothing is left to refund, so neither the clock nor the mark stands.
-            subscription._liwan_write({'delivery_failed_at': False, 'refund_due_at': False})
         subscription._liwan_log('refund', 'system', detail=f'invoice {invoice_id}', charge=charge, invoice_id=invoice_id)
         latest = max(subscription.charge_ids.filtered('settlement').mapped('sequence'))
-        if subscription.status == 'ended':
-            return APPLIED
-        if charge.sequence != latest:
-            subscription._liwan_notify('refund_old_period', today, step=charge.id)
-            return APPLIED
-        subscription._liwan_transition('ended', 'system', 'refund', charge=charge)
+        if subscription.status != 'ended':
+            if charge.sequence != latest:
+                subscription._liwan_notify('refund_old_period', today, step=charge.id)
+            else:
+                subscription._liwan_transition('ended', 'system', 'refund', charge=charge)
+        if not subscription._liwan_has_refundable_payment():
+            # Nothing is left to refund, so the mark goes; a live subscription that is still failed keeps its clock.
+            values = {'refund_due_at': False}
+            if subscription.status == 'ended':
+                values['delivery_failed_at'] = False
+            subscription._liwan_write(values)
         return APPLIED

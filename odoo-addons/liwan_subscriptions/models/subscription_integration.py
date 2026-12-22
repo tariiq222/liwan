@@ -13,11 +13,12 @@ is not part of the snapshot and describes real consumption up to the teardown.
 The refund clock (owner rule: a paid deal whose setup breaks is kept 72 hours with the team alerted, then refunded):
 ``delivery_failed_at`` is set by a ``failed`` report when no clock runs, and only ``delivered`` stops it (it clears
 ``delivery_failed_at`` and ``refund_due_at``): a ``pending`` retry keeps the original start, and so does ending the
-subscription. Once 72 hours have passed the hourly timer marks ``refund_due_at`` (once) when a charge settled ``paid`` is not
-refunded; a refund report that leaves none clears both. While the feature is closed the routes refuse the reports, so the
+subscription (an ended one with nothing to refund stops after the team heard so). Once 72 hours have passed the hourly timer marks ``refund_due_at`` (once) when a charge settled ``paid`` is not
+refunded; a refund report that leaves none clears the mark, and the clock of an ended subscription. While the feature is closed the routes refuse the reports, so the
 timer moves every running clock forward to leave at least ``CLOSED_GATE_MARGIN_HOURS``. This addon owns the clock and the
 mark, not the refund: the billing bridge reads ``refund_due``.
 """
+import logging
 from datetime import timedelta, timezone
 
 from odoo import api, models
@@ -29,10 +30,12 @@ from .subscription import DELIVERY_STATES, clean_text
 # A delivery that stays failed this long, with a payment not refunded, makes the subscription owe a refund.
 DELIVERY_REFUND_HOURS = 72
 # The least time a clock still has when the closed feature opens again.
-CLOSED_GATE_MARGIN_HOURS = 2
+CLOSED_GATE_MARGIN_HOURS = 4
 TIMERS_CRON = 'liwan_subscriptions.ir_cron_liwan_subscriptions_timers'
 REASON_MAX = 500
 WORKSPACE_URL_MAX = 500
+
+_logger = logging.getLogger(__name__)
 
 
 def stamp(moment):
@@ -153,8 +156,9 @@ class LiwanSubscriptionIntegration(models.Model):
     def _liwan_settle_delivery_clock(self, now=None):
         """The clock of a failed delivery, ended subscriptions included. It tells the team of the failure (once per
         episode), and when the 72 hours are over marks ``refund_due_at`` once if a paid charge is not refunded and tells the
-        team, or, when nothing was paid, tells the team once that there is nothing to refund. Nothing without a running
-        clock. True when the mark was made."""
+        team, or, when nothing was paid, tells the team once that there is nothing to refund (and stops the clock of an
+        ended subscription, which has nothing left to wait for). Nothing without a running clock. True when the mark was
+        made."""
         self.ensure_one()
         now = now or self._liwan_now()
         started = self.delivery_failed_at
@@ -166,6 +170,8 @@ class LiwanSubscriptionIntegration(models.Model):
         if not self._liwan_has_refundable_payment():
             if self._liwan_notify_team('delivery_unpaid', *self._liwan_episode_key(started)):
                 self._liwan_log('alert', 'system', detail='delivery failed for 72 hours and nothing was paid')
+            if self.status == 'ended':
+                self._liwan_write({'delivery_failed_at': False})
             return False
         self._liwan_write({'refund_due_at': now})
         self._liwan_log('refund_due', 'timer', detail=f'delivery failed since {started}')
@@ -180,11 +186,20 @@ class LiwanSubscriptionIntegration(models.Model):
         now = now or self._liwan_now()
         held = now - timedelta(hours=DELIVERY_REFUND_HOURS - CLOSED_GATE_MARGIN_HOURS)
         for subscription in self.search([('delivery_failed_at', '<', held), ('refund_due_at', '=', False)]):
-            old, new = self._liwan_episode_key(subscription.delivery_failed_at), self._liwan_episode_key(held)
-            notices = self.env['liwan.subscription.notice'].search([
-                ('subscription_id', '=', subscription.id), ('audience', '=', 'team'),
-                ('reference_date', '=', old[0]), ('step', '=', old[1]),
-            ])
-            with gate.opened('liwan.subscription.notice', notices.ids):
-                notices.write({'reference_date': new[0], 'step': new[1]})
-            subscription._liwan_write({'delivery_failed_at': held})
+            try:
+                with self.env.cr.savepoint():
+                    subscription._liwan_move_delivery_clock(held)
+            except Exception:
+                _logger.exception('subscription %s delivery clock not held', subscription.id)
+
+    def _liwan_move_delivery_clock(self, started):
+        """Move the running clock to ``started``, the notices of its episode with it."""
+        self.ensure_one()
+        old, new = self._liwan_episode_key(self.delivery_failed_at), self._liwan_episode_key(started)
+        notices = self.env['liwan.subscription.notice'].search([
+            ('subscription_id', '=', self.id), ('audience', '=', 'team'),
+            ('reference_date', '=', old[0]), ('step', '=', old[1]),
+        ])
+        with gate.opened('liwan.subscription.notice', notices.ids):
+            notices.write({'reference_date': new[0], 'step': new[1]})
+        self._liwan_write({'delivery_failed_at': started})

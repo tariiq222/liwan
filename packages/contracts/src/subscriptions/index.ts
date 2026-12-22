@@ -81,7 +81,7 @@ export const SubscriptionUsageWriteSchema = z.object({
   reported_at: UtcTimestamp,
 }).strict()
 
-/** `applied: false` means the write was older than or equal to the stored one and was ignored. */
+/** `applied: false` means the write was older than or equal to the stored one and was ignored. A delivery write on an ended subscription is answered `applied: true` and is not stored. */
 export const SubscriptionWriteAnswerSchema = z.union([
   z.object({ applied: z.literal(true), revision: z.number().int().min(1) }).strict(),
   z.object({ applied: z.literal(false) }).strict(),

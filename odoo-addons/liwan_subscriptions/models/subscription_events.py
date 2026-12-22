@@ -10,6 +10,7 @@ became ``ended``; every other later revision is ``subscription.updated``, an end
 """
 from odoo import models
 
+from . import revision_hold
 from odoo.addons.liwan_subscriptions.serializers.snapshot import dump_snapshot
 
 
@@ -22,7 +23,10 @@ class LiwanSubscriptionEvents(models.Model):
         self.ensure_one()
 
     def _liwan_emit_revision(self, event):
-        """Emit ``event`` with the revision each of these subscriptions has just reached, in id order."""
+        """Emit ``event`` with the revision each of these subscriptions has just reached, in id order; under
+        ``revision_hold`` they are only collected for the end of the block."""
+        if revision_hold.collect(self.ids):
+            return
         self.env.flush_all()
         for subscription in self.sorted('id'):
             # The event says the same whoever caused the revision (a customer edit by a user who cannot read

@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The outbound events of a subscription: exactly one per revision, each with the snapshot of its own moment."""
+import json
 from datetime import timedelta
+from unittest.mock import patch
 
 from odoo.tests import tagged
 
@@ -130,21 +132,68 @@ class TestSubscriptionEvents(SubscriptionEventsCase):
         self.assertEqual(self.events(ended)[-1]['data']['company_profile']['name'], 'Renamed Trading')
         self.assertEqual(self.events(ended)[-1]['data'], dump_snapshot(ended))
 
-    def test_a_product_code_and_a_privacy_erase_update_an_ended_subscription(self):
+    def test_a_product_code_change_updates_an_ended_subscription(self):
         subscription = self.make()
         subscription._liwan_end('over')
         self.crm.product_variant_id.write({'default_code': 'APP-CRM-3'})
-        self.env['liwan.customers.privacy.hooks']._liwan_subject_erase(subscription.partner_id)
         events = self.events(subscription)
-        # The erase makes two revisions: the customer's own data, and the administrator.
-        self.assertEqual([item['data']['revision'] for item in events], [1, 2, 3, 4, 5])
-        self.assertEqual(
-            [item['type'] for item in events],
-            ['subscription.created', 'subscription.ended', *['subscription.updated'] * 3],
+        self.assertEqual([item['type'] for item in events][-1], 'subscription.updated')
+        self.assertEqual(events[-1]['data']['lines'][0]['product_code'], 'APP-CRM-3')
+
+    def erasable(self):
+        """Two ended subscriptions of one fully dressed customer, and every personal value they carried."""
+        party = self.dress(self.new_party('Rowad Trading'))
+        first = self.make(party=party)
+        first._liwan_end('over')
+        self.settings.write({'one_live_per_customer': False})
+        second = self.make(party=party, admin_login='huda@rowad.example.sa', admin_name='Huda Admin')
+        second._liwan_end('over')
+        originals = (
+            'Rowad Trading', '300000000000003', '1010000000', 'King Fahd Road 100', 'Riyadh', '12211', 'CUST-0318',
+            party.email, '+966500000001', 'Sara', 'sara@rowad.example.sa', 'Huda Admin', 'huda@rowad.example.sa',
         )
-        self.assertEqual(events[2]['data']['lines'][0]['product_code'], 'APP-CRM-3')
-        self.assertEqual(events[-1]['data']['admin']['name'], f'Erased {subscription.id}')
-        self.assertEqual(events[-1]['data'], dump_snapshot(subscription))
+        return party, first | second, originals
+
+    def assert_erased_events(self, subscriptions, before, originals):
+        during = self.events()[before:]
+        self.assertEqual(sorted(item['data']['id'] for item in during), subscriptions.ids)
+        for item in during:
+            body = json.dumps(item['data'], ensure_ascii=False)
+            self.assertEqual([value for value in originals if value in body], [])
+            self.assertIsNone(item['data']['company_profile']['address'])
+        for subscription in subscriptions:
+            self.assertEqual(self.events(subscription)[-1]['type'], 'subscription.updated')
+            self.assertEqual(self.events(subscription)[-1]['data'], dump_snapshot(subscription))
+
+    def test_an_erase_emits_one_event_per_subscription_and_none_carries_an_old_value(self):
+        party, subscriptions, originals = self.erasable()
+        before = len(self.events())
+        self.env['liwan.customers.privacy.hooks']._liwan_subject_erase(party)
+        self.assert_erased_events(subscriptions, before, originals)
+
+    def test_the_whole_erase_of_the_privacy_service_is_held_too(self):
+        party, subscriptions, originals = self.erasable()
+        service = self.env['liwan.customers.privacy.service']
+        preview = service._liwan_erase_preview(party.id)
+        before = len(self.events())
+        service._liwan_erase(party.id, preview['token'], party.name, 'the customer asked')
+        self.assertEqual(party.name.startswith('Rowad'), False)
+        self.assert_erased_events(subscriptions, before, originals)
+
+    def test_a_failed_erase_releases_the_hold_and_emits_nothing(self):
+        party, subscriptions, _originals = self.erasable()
+        model = type(self.env['liwan.subscription'])
+        before = len(self.events())
+
+        def fail(record, vals):
+            raise ZeroDivisionError
+
+        with patch.object(model, 'write', fail), self.assertRaises(ZeroDivisionError), self.env.cr.savepoint():
+            self.env['liwan.customers.privacy.hooks']._liwan_subject_erase(party)
+        self.env.invalidate_all()
+        self.assertEqual(self.events()[before:], [])
+        party.write({'name': 'Renamed after the failure'})
+        self.assertEqual(len(self.events()[before:]), len(subscriptions))
 
     def test_a_customer_field_the_snapshot_does_not_carry_emits_nothing(self):
         subscription = self.make()

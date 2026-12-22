@@ -184,7 +184,7 @@ class TestRefundClock(SubscriptionEventsCase):
         self.cron(HOURS + 1)
         self.assertEqual((subscription.delivery_failed_at, subscription.refund_due_at), (False, False))
 
-    def test_a_refund_that_leaves_no_paid_charge_clears_the_clock_and_the_mark(self):
+    def test_a_refund_that_ends_the_subscription_clears_the_clock_and_the_mark(self):
         for marked in (False, True):
             with self.subTest(marked=marked):
                 subscription = self.failed()
@@ -192,10 +192,36 @@ class TestRefundClock(SubscriptionEventsCase):
                     self.assertTrue(self.run_clock(subscription, HOURS))
                 charge = subscription.charge_ids.filtered(lambda row: row.settlement == 'paid')
                 self.assertEqual(subscription._liwan_report_invoice_refunded(charge.invoice_id), 'applied')
+                self.assertEqual(subscription.status, 'ended')
                 self.assertEqual(
                     (subscription.delivery_failed_at, subscription.refund_due_at, subscription.refund_due), (False, False, False),
                 )
                 self.assertFalse(self.run_clock(subscription, HOURS + 5))
+
+    def test_a_refund_on_a_live_failed_subscription_clears_the_mark_and_keeps_the_clock(self):
+        subscription = self.failed()
+        self.assertTrue(self.run_clock(subscription, HOURS))
+        charge = subscription.charge_ids.filtered(lambda row: row.settlement == 'paid')
+        self.today = subscription.paid_until + timedelta(days=1)
+        subscription._liwan_manual_settle('cheque', 'cover')
+        self.assertEqual(subscription._liwan_report_invoice_refunded(charge.invoice_id), 'applied')
+        self.assertEqual(subscription.status, 'active')
+        self.assertEqual((subscription.refund_due_at, subscription.delivery_failed_at), (False, self.MOMENT))
+
+    def test_an_ended_subscription_with_nothing_to_refund_stops_its_clock_after_the_alert(self):
+        subscription = self.failed(paid=False)
+        subscription._liwan_end('over')
+        self.cron(HOURS - 1)
+        self.assertTrue(subscription.delivery_failed_at)
+        self.cron(HOURS + 1)
+        self.cron(HOURS + 2)
+        self.assertEqual((subscription.delivery_failed_at, subscription.refund_due_at), (False, False))
+        self.assertEqual(len(self.notices(subscription, 'delivery_unpaid')), 1)
+
+    def test_a_live_subscription_with_nothing_to_refund_keeps_its_clock(self):
+        subscription = self.failed(paid=False)
+        self.cron(HOURS + 1)
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT)
 
     # ---- the closed feature ----
 
@@ -208,14 +234,32 @@ class TestRefundClock(SubscriptionEventsCase):
         original = service._liwan_feature_write
         self.patch(service, '_liwan_feature_write', lambda model, key: False if closed[0] else original(model, key))
         self.cron(500)
-        self.assertEqual(subscription.delivery_failed_at, self.MOMENT + timedelta(hours=500 - 70))
+        self.assertEqual(subscription.delivery_failed_at, self.MOMENT + timedelta(hours=500 - 68))
         self.assertFalse(subscription.refund_due)
         closed[0] = False
-        self.cron(501)
+        self.cron(503)
         self.assertFalse(subscription.refund_due)
         self.assertEqual(len(self.notices(subscription, 'delivery_failed')), 1)
-        self.cron(502)
+        self.cron(504)
         self.assertTrue(subscription.refund_due)
+
+    def test_a_clock_that_cannot_be_held_is_logged_and_the_others_still_move(self):
+        broken, other = self.failed(), self.failed()
+        model = type(self.env['liwan.subscription'])
+        original = model._liwan_move_delivery_clock
+
+        def move(record, started):
+            original(record, started)
+            if record.id == broken.id:
+                raise ZeroDivisionError
+
+        self.patch(model, '_liwan_move_delivery_clock', move)
+        self.moment = self.MOMENT + timedelta(hours=100)
+        with self.assertLogs('odoo.addons.liwan_subscriptions.models.subscription_integration', 'ERROR'):
+            self.env['liwan.subscription']._liwan_hold_delivery_clocks()
+        self.env.invalidate_all()
+        self.assertEqual(broken.delivery_failed_at, self.MOMENT)
+        self.assertEqual(other.delivery_failed_at, self.MOMENT + timedelta(hours=100 - 68))
 
     def test_a_clock_with_time_left_is_not_moved_by_a_closed_feature(self):
         subscription = self.failed()

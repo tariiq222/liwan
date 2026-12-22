@@ -400,6 +400,8 @@ every log line, error message and delivery-log `error`.
 - Both writes are idempotent; the last write wins by `reported_at`. A `reported_at` older than or equal to the stored
   one is ignored and answered `{ applied: false }`. A `reported_at` more than 300 seconds ahead of the server's clock
   is refused with 422 `invalid`, `field: "reported_at"`.
+- A delivery write on an ended subscription is answered `{ applied: true, revision }` with its current revision and is
+  not stored, whatever its `reported_at` (within the 300 seconds); nothing is reopened.
 - A delivery write that changes `delivery_state` bumps the snapshot `revision` and emits `subscription.updated`. A
   usage write bumps nothing and emits no event.
 - The pull pages by keyset, with no offset: it returns the rows with `(updated_at, id) > (updated_since, after_id)`,

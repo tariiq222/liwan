@@ -122,7 +122,11 @@ leaves no event and no sequence number). A revision rises in two places only, an
   `subscription.updated` for every other, the later revisions of an ended subscription included.
 
 A transaction that bumps twice emits two events with consecutive revisions, each carrying the state of its own moment (the event is
-built right after its bump, never at the end of the transaction); nothing is coalesced and no revision is skipped or repeated. A
+built right after its bump, never at the end of the transaction); nothing is coalesced and no revision is skipped or repeated. The
+one exception is a privacy erase: the customer is anonymised in several writes and the administrator last, so
+`revision_hold` (module-private, like `gate`) holds the events over the whole erase and emits one `subscription.updated` per
+affected subscription afterwards, with the final revision and snapshot (the revisions in between are skipped), so no event
+carries what is half erased. Events already stored before the erase keep their 30 days. A
 write that changes nothing, a price alone, a usage report, a charge, the grace or suspension dates and the log do not bump.
 The snapshot is read with one elevated read (`subscription_events.py`): a customer edit or a product edit by a user who cannot read
 subscriptions still bumps and emits, and the event reads the same whoever caused it.
@@ -178,11 +182,14 @@ mark; it does not refund (the billing bridge reads the mark).
   subscription and for every ended one whose clock runs and is not marked: when 72 hours have passed since `delivery_failed_at`
   (`>=`) and `refund_due_at` is null, with a charge settled `paid` and not refunded it sets `refund_due_at` once, writes a
   `refund_due` log row and alerts the team (`refund_due`); with none it alerts once that there is nothing to refund
-  (`delivery_unpaid`) and marks nothing (a payment that arrives later is marked at the next run).
+  (`delivery_unpaid`) and marks nothing (a payment that arrives later is marked at the next run). An ended subscription with
+  nothing to refund stops its clock after that alert.
 - `delivered` clears `delivery_failed_at` and `refund_due_at`. A failure after it starts a new clock. An invoice refund that leaves
-  no paid charge clears both too.
-- While the feature is closed the routes refuse the reports, so the timer only holds the clocks: each one older than 70 hours is
-  moved forward to 70, so at least `CLOSED_GATE_MARGIN_HOURS` (2) remain when the feature opens. The notices of the episode move
+  no paid charge clears `refund_due_at`, and `delivery_failed_at` only when the subscription is ended: a live one that is still
+  failed keeps its clock.
+- While the feature is closed the routes refuse the reports, so the timer only holds the clocks: each one older than 68 hours is
+  moved forward to 68, so at least `CLOSED_GATE_MARGIN_HOURS` (4) remain after the last hourly hold. Each row is moved in its own
+  savepoint; a failing one is logged and the rest still move. The notices of the episode move
   with its start, so nobody is told twice.
 
 ## Charges and billing
