@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from odoo.addons.liwan_payments.controllers.moyasar import RETURN_PATH, WEBHOOK_PATH
 from odoo.addons.payment_paymob.const import API_MAPPING as PAYMOB_COUNTRIES
 
 
@@ -14,7 +15,8 @@ class LiwanPaymentsProviderRegistry(models.AbstractModel):
     ``sync_method`` is the stock provider action that checks the keys against the gateway and
     prepares the account for the current mode. ``routes`` are the stock callback routes the
     gateway calls (``webhook``) and sends the payer back to (``return``); LiwanOS relays them to
-    the stock controllers unchanged.
+    the provider's controllers unchanged (Moyasar's are LiwanOS's own, ``controllers/moyasar.py``).
+    A gateway without ``account_country`` has one account currency (Moyasar: SAR).
     """
 
     _name = 'liwan.payments.provider.registry'
@@ -31,6 +33,12 @@ class LiwanPaymentsProviderRegistry(models.AbstractModel):
                 },
                 'sync_method': 'action_sync_paymob_payment_methods',
                 'routes': {'webhook': '/payment/paymob/webhook', 'return': '/payment/paymob/return'},
+            },
+            {
+                'code': 'moyasar',
+                'credential_fields': ('moyasar_secret_key', 'moyasar_webhook_secret'),
+                'sync_method': 'action_check_moyasar_keys',
+                'routes': {'webhook': WEBHOOK_PATH, 'return': RETURN_PATH},
             },
         )
 

@@ -1352,6 +1352,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('pages/finance/cheques/deposits/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<ChequeDepositList background'), ()),
     ('components/finance/cheques/ChequeForm.vue', ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField'), ()),
     ('components/finance/settings/FinanceChequesSettingsCard.vue', ('<SharedSettingsList', '<SharedSettingRow', '<USwitch', 'data-testid="finance-cheques-postdated"'), ()),
+    ('components/finance/settings/FinancePaymentRemindersCard.vue', ('<SharedSettingsCard', '<USwitch', '<UInputNumber', 'data-testid="finance-payment-reminders-enabled"'), ()),
     # --- finance budgets ---------------------------------------------------------------------------------------
     ('pages/finance/budgets/', (), LIST_PARTS),
     ('components/finance/budgets/', (), LIST_PARTS),

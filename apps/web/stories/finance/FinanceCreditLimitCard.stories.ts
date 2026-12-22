@@ -10,6 +10,8 @@ const defaultRow = { segregation: 'off' as const, approval: 'off' as const, thre
 const settings = FinanceSettingsSchema.parse({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: false, recurring: false, cheques: false, approvals: false },
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',
@@ -47,7 +49,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:161', 'بطاقة حدود الائتمان للعملاء في تبويب التحليل والائتمان والإقفال بإعدادات المالية: الوضع (إيقاف/تحذير/منع) والحد الافتراضي ونطاق الشركة والمستندات المتأثرة.'),
+    ...storyContext('apps/web/app/pages/settings/apps/finance/index.vue:163', 'بطاقة حدود الائتمان للعملاء في تبويب التحليل والائتمان والإقفال بإعدادات المالية: الوضع (إيقاف/تحذير/منع) والحد الافتراضي ونطاق الشركة والمستندات المتأثرة.'),
   },
   render: args => ({
     components: { FinanceCreditLimitCard },

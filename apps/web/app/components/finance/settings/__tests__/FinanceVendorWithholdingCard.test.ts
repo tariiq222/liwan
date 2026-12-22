@@ -20,6 +20,8 @@ const baseSettings: FinanceSettings = {
   locked_bill_date: 'first_open_period',
   recurring_on_lock: 'refuse_notify',
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   scheduled_document_count: 0,
   fx_revaluation_method: 'open_items',
   fx_reversal: 'next_day',

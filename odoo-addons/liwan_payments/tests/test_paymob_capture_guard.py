@@ -97,8 +97,8 @@ class TestPaymobCaptureGuard(LiwanOrderCase):
                 self.age(tx, RECONCILE_AFTER + timedelta(minutes=1))
                 answer = self._webhook_payload(tx, **flags)['obj']
                 self.assertEqual(tx._liwan_paymob_capture_rejection(answer), expected_reason)
-                identity = tx._liwan_paymob_identity()
-                self.assertEqual(tx._liwan_apply_paymob_inquiry(identity, answer), expected_reason)
+                identity = tx._liwan_checkout_identity()
+                self.assertEqual(tx._liwan_apply_inquiry(identity, answer), expected_reason)
                 self.assertNotEqual(tx.state, 'done')
 
     def test_inquiry_accepts_standalone_sale_and_explicit_capture(self):
@@ -112,5 +112,5 @@ class TestPaymobCaptureGuard(LiwanOrderCase):
                 answer = self._webhook_payload(tx, **flags)['obj']
                 self.assertIsNone(tx._liwan_paymob_capture_rejection(answer))
                 with patch.object(type(tx), '_liwan_post_process_now'):
-                    self.assertIsNone(tx._liwan_apply_paymob_inquiry(tx._liwan_paymob_identity(), answer))
+                    self.assertIsNone(tx._liwan_apply_inquiry(tx._liwan_checkout_identity(), answer))
                 self.assertEqual(tx.state, 'done')

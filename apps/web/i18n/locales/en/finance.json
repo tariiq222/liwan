@@ -569,6 +569,33 @@
       }
     },
     "settings": {
+      "paymentReminders": {
+        "title": "Payment reminders",
+        "hint": "Reminders go by email from the company's own domain, only for posted, unpaid customer invoices. The invoice's pay link is included only when online payment is available.",
+        "readOnly": "View only: editing payment reminders needs the finance setup management right in the current company.",
+        "enabled": {
+          "label": "Send payment reminders",
+          "hint": "Off by default. When on, an invoice gets at most one reminder per day: the latest one whose day has come. A reminder missed by more than 3 days is skipped, and nothing is sent before the invoice date."
+        },
+        "schedule": {
+          "label": "Reminder schedule",
+          "hint": "Days relative to the invoice due date: a negative number is before it, 0 is the due date and a positive number is after it. Up to 6 reminders, from -30 to 90 days.",
+          "rowAria": "Reminder {n} in days from the due date",
+          "add": "Add a reminder",
+          "remove": "Remove reminder {n}"
+        },
+        "offset": {
+          "before": "{days} days before the due date",
+          "onDue": "On the due date",
+          "after": "{days} days after the due date"
+        },
+        "errors": {
+          "required": "Enter a number of days for every reminder.",
+          "invalid": "Use whole numbers of days only.",
+          "range": "Days must be between -30 and 90.",
+          "count": "Keep between 1 and 6 different reminders."
+        }
+      },
       "creditLimits": {
         "title": "Customer credit limits",
         "hint": "Control the credit-limit check on sales-order confirmation and customer invoice posting. Per-customer limits are set on each partner's page.",

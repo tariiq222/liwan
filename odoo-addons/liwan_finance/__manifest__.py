@@ -2,7 +2,7 @@
 {
     'name': 'liwan Finance',
     'summary': 'liwan platform: the Finance application — /api/v1/finance over account and l10n_sa',
-    'version': '19.0.1.24.0',
+    'version': '19.0.1.25.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -17,6 +17,7 @@
     # liwan_products (rank 3) owns a product's definition: a customer invoice or credit note line may name one of its
     # products (plan D20), picked through the service; the line takes the price and taxes stock gives that product.
     # liwan_notify (rank 3): the bell row that warns the ZATCA managers before a production certificate expires.
+    # liwan_payments (rank 3) gives a customer invoice its pay link (/pay/invoice/<id>), which the payment reminders mail.
     # liwan_integrations_sa (rank 3) lists ZATCA as an external provider: finance registers it there and
     # derives its status from the sales journals (models/integration_registry.py).
     # The pinned OCA modules (deploy/oca-addons.json, docs/oca-addons.md) are used unmodified through
@@ -27,7 +28,7 @@
     # parser behind the bank statement import, with account_statement_import_file and _base; no wizard is used).
     'depends': [
         'liwan_approval_service',
-        'liwan_api', 'liwan_notify', 'liwan_customers', 'liwan_products', 'liwan_integrations_sa', 'analytic', 'account', 'account_payment', 'account_debit_note', 'base_vat', 'l10n_sa', 'l10n_sa_edi',
+        'liwan_api', 'liwan_notify', 'liwan_payments', 'liwan_customers', 'liwan_products', 'liwan_integrations_sa', 'analytic', 'account', 'account_payment', 'account_debit_note', 'base_vat', 'l10n_sa', 'l10n_sa_edi',
         'l10n_account_withholding_tax',
         'account_financial_report', 'partner_statement', 'account_asset_management', 'account_move_template',
         'account_reconcile_oca', 'mis_builder', 'mis_builder_budget',
@@ -47,7 +48,9 @@
         'data/finance_mis_reports.xml',
         'data/zatca_edi_schedule.xml',
         'data/zatca_expiry_cron.xml',
+        'data/payment_reminder_cron.xml',
         'views/report_invoice.xml',
+        'views/payment_reminder_mail.xml',
         'views/report_cheque.xml',
     ],
     'post_init_hook': 'post_init_hook',

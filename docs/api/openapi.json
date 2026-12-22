@@ -49245,6 +49245,17 @@
         ],
         "type": "object"
       },
+      "FinancePaymentReminderOffsetsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "items": {
+          "maximum": 90,
+          "minimum": -30,
+          "type": "integer"
+        },
+        "maxItems": 6,
+        "minItems": 1,
+        "type": "array"
+      },
       "FinancePaymentSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -53800,6 +53811,19 @@
             ],
             "type": "string"
           },
+          "payment_reminder_offsets": {
+            "items": {
+              "maximum": 90,
+              "minimum": -30,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "type": "array"
+          },
+          "payment_reminders_enabled": {
+            "type": "boolean"
+          },
           "policy": {
             "additionalProperties": false,
             "properties": {
@@ -54901,6 +54925,19 @@
             ],
             "type": "string"
           },
+          "payment_reminder_offsets": {
+            "items": {
+              "maximum": 90,
+              "minimum": -30,
+              "type": "integer"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "type": "array"
+          },
+          "payment_reminders_enabled": {
+            "type": "boolean"
+          },
           "pending_approval_count": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -55360,6 +55397,8 @@
           "credit_limit_mode",
           "credit_open_cheques",
           "account_default_credit_limit",
+          "payment_reminders_enabled",
+          "payment_reminder_offsets",
           "can_manage",
           "revision"
         ],
@@ -133220,7 +133259,8 @@
       "PaymentProviderCodeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
-          "paymob"
+          "paymob",
+          "moyasar"
         ],
         "type": "string"
       },
@@ -133272,7 +133312,8 @@
                 },
                 "code": {
                   "enum": [
-                    "paymob"
+                    "paymob",
+                    "moyasar"
                   ],
                   "type": "string"
                 },
@@ -133377,7 +133418,8 @@
           },
           "code": {
             "enum": [
-              "paymob"
+              "paymob",
+              "moyasar"
             ],
             "type": "string"
           },
@@ -133480,7 +133522,8 @@
               },
               "code": {
                 "enum": [
-                  "paymob"
+                  "paymob",
+                  "moyasar"
                 ],
                 "type": "string"
               },
@@ -225857,6 +225900,60 @@
           "handler": "supervision",
           "readonly": true,
           "route_type": "json2"
+        }
+      }
+    },
+    "/payment/moyasar/return": {
+      "get": {
+        "operationId": "liwan_payments.MoyasarController.moyasar_return_from_checkout.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "Settle the payer's checkout from the invoice as Moyasar reports it; the query only names what to fetch.",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": false,
+          "auth": "public",
+          "contract_namespace": null,
+          "controller": "MoyasarController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "moyasar_return_from_checkout",
+          "readonly": null,
+          "route_type": "http"
+        }
+      }
+    },
+    "/payment/moyasar/webhook": {
+      "post": {
+        "operationId": "liwan_payments.MoyasarController.moyasar_webhook.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          }
+        },
+        "security": [],
+        "summary": "Settle the checkout the notification names, from the invoice as Moyasar reports it.",
+        "tags": [
+          "liwan_payments"
+        ],
+        "x-liwan": {
+          "addon": "liwan_payments",
+          "api_handler": false,
+          "auth": "public",
+          "contract_namespace": null,
+          "controller": "MoyasarController",
+          "feature_keys": [],
+          "feature_operation": null,
+          "handler": "moyasar_webhook",
+          "readonly": null,
+          "route_type": "http"
         }
       }
     }
