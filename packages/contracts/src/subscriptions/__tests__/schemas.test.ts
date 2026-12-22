@@ -1,24 +1,110 @@
-import { SubscriptionsRecordListSchema, SubscriptionsRecordSchema } from '../index'
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import {
+  SubscriptionCycleChangeSchema,
+  SubscriptionDeliveryWriteSchema,
+  SubscriptionEditSchema,
+  SubscriptionPullQuerySchema,
+  SubscriptionPullResponseSchema,
+  SubscriptionSnapshotSchema,
+  SubscriptionUsageWriteSchema,
+  SubscriptionWriteAnswerSchema,
+  SubscriptionsSettingsUpdateSchema,
+} from '../index'
 
-const RECORD = { id: 1, name: 'First record' }
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '../../../fixtures/events')
+const fixture = (type: string) => JSON.parse(readFileSync(join(FIXTURES, `${type}.json`), 'utf8')).event.data
 
-describe('SubscriptionsRecordSchema', () => {
-  it('is strict: it accepts exactly id and name', () => {
-    expect(SubscriptionsRecordSchema.parse(RECORD)).toEqual(RECORD)
-    expect(Object.keys(SubscriptionsRecordSchema.shape).sort()).toEqual(['id', 'name'])
-    expect(() => SubscriptionsRecordSchema.parse({ ...RECORD, secret: 'x' })).toThrow()
+const TYPES = ['subscription.created', 'subscription.updated', 'subscription.ended']
+
+describe('SubscriptionSnapshotSchema', () => {
+  it.each(TYPES)('parses the %s fixture', (type) => {
+    expect(SubscriptionSnapshotSchema.parse(fixture(type))).toEqual(fixture(type))
   })
 
-  it('rejects a missing name and a non-positive id', () => {
-    expect(() => SubscriptionsRecordSchema.parse({ id: 1 })).toThrow()
-    expect(() => SubscriptionsRecordSchema.parse({ ...RECORD, id: 0 })).toThrow()
+  it('rejects a missing key, an extra key and a null where none is allowed', () => {
+    const data = fixture('subscription.created')
+    for (const key of Object.keys(data)) {
+      const { [key]: _removed, ...rest } = data
+      expect(SubscriptionSnapshotSchema.safeParse(rest).success, key).toBe(false)
+    }
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, extra: 1 }).success).toBe(false)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, admin: { ...data.admin, role: 'x' } }).success).toBe(false)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, customer_portal_url: null }).success).toBe(false)
+  })
+
+  it('rejects a bad status, cycle, delivery state, date, timestamp, revision and portal URL', () => {
+    const data = fixture('subscription.created')
+    for (const patch of [
+      { status: 'paused' }, { cycle: 'weekly' }, { delivery_state: 'sent' }, { founding_ends_on: '2027-3-1' },
+      { renewal_date: '2027-02-30' }, { updated_at: '2026-12-21T09:00:00+03:00' }, { revision: 0 },
+      { customer_portal_url: 'http://billing.example.com/my/statement/x' },
+    ]) expect(SubscriptionSnapshotSchema.safeParse({ ...data, ...patch }).success, JSON.stringify(patch)).toBe(false)
+  })
+
+  it('rejects a line with quantity 0, a missing free_until and a bad country code', () => {
+    const data = fixture('subscription.created')
+    const line = data.lines[0]
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, lines: [{ ...line, quantity: 0 }] }).success).toBe(false)
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, lines: [{ product_code: 'APP-CRM', quantity: 1 }] }).success).toBe(false)
+    const profile = { ...data.company_profile, address: { ...data.company_profile.address, country_code: 'SAU' } }
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, company_profile: profile }).success).toBe(false)
+  })
+
+  it('accepts a null address', () => {
+    const data = fixture('subscription.created')
+    expect(SubscriptionSnapshotSchema.safeParse({ ...data, company_profile: { ...data.company_profile, address: null } }).success).toBe(true)
   })
 })
 
-describe('SubscriptionsRecordListSchema', () => {
-  it('wraps records with a total and rejects extra keys', () => {
-    expect(SubscriptionsRecordListSchema.parse({ items: [RECORD], total: 1 })).toEqual({ items: [RECORD], total: 1 })
-    expect(() => SubscriptionsRecordListSchema.parse({ items: [RECORD], total: 1, next: 2 })).toThrow()
-    expect(() => SubscriptionsRecordListSchema.parse({ items: [RECORD], total: -1 })).toThrow()
+describe('write-back and pull', () => {
+  const at = '2026-12-21T09:00:00Z'
+
+  it('accepts a delivery write and refuses unknown keys, a long reason and a non-https workspace', () => {
+    expect(SubscriptionDeliveryWriteSchema.safeParse({ state: 'delivered', workspace_url: 'https://w.example.com', reported_at: at }).success).toBe(true)
+    expect(SubscriptionDeliveryWriteSchema.safeParse({ state: 'failed', reason: 'x'.repeat(501), reported_at: at }).success).toBe(false)
+    expect(SubscriptionDeliveryWriteSchema.safeParse({ state: 'delivered', workspace_url: 'http://w.example.com', reported_at: at }).success).toBe(false)
+    expect(SubscriptionDeliveryWriteSchema.safeParse({ state: 'delivered', reported_at: at, extra: 1 }).success).toBe(false)
+    expect(SubscriptionDeliveryWriteSchema.safeParse({ state: 'delivered' }).success).toBe(false)
+  })
+
+  it('accepts a usage write and refuses a negative figure', () => {
+    expect(SubscriptionUsageWriteSchema.safeParse({ lines: [{ product_code: 'APP-CRM', used: 3, limit: 5 }], reported_at: at }).success).toBe(true)
+    expect(SubscriptionUsageWriteSchema.safeParse({ lines: [{ product_code: 'APP-CRM', used: -1 }], reported_at: at }).success).toBe(false)
+  })
+
+  it('answers applied true with a revision or applied false alone', () => {
+    expect(SubscriptionWriteAnswerSchema.safeParse({ applied: true, revision: 2 }).success).toBe(true)
+    expect(SubscriptionWriteAnswerSchema.safeParse({ applied: false }).success).toBe(true)
+    expect(SubscriptionWriteAnswerSchema.safeParse({ applied: true }).success).toBe(false)
+    expect(SubscriptionWriteAnswerSchema.safeParse({ applied: false, revision: 2 }).success).toBe(false)
+  })
+
+  it('parses the pull query with defaults and the response envelope', () => {
+    expect(SubscriptionPullQuerySchema.parse({ updated_since: at })).toEqual({ updated_since: at, after_id: 0, limit: 100 })
+    expect(SubscriptionPullQuerySchema.parse({ updated_since: at, after_id: '7', limit: '200' })).toEqual({ updated_since: at, after_id: 7, limit: 200 })
+    expect(SubscriptionPullQuerySchema.safeParse({ updated_since: at, limit: 201 }).success).toBe(false)
+    expect(SubscriptionPullQuerySchema.safeParse({ updated_since: at, limit: 0 }).success).toBe(false)
+    const items = TYPES.map(fixture)
+    expect(SubscriptionPullResponseSchema.parse({ items, total: 3 }).items).toHaveLength(3)
+    expect(SubscriptionPullResponseSchema.safeParse({ items, total: 3, next: 1 }).success).toBe(false)
+  })
+})
+
+describe('session bodies', () => {
+  it('refuses an empty edit and an empty settings write', () => {
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix' }).success).toBe(false)
+    expect(SubscriptionEditSchema.safeParse({ reason: 'fix', external_ref: null }).success).toBe(true)
+    expect(SubscriptionsSettingsUpdateSchema.safeParse({ revision: 1 }).success).toBe(false)
+    expect(SubscriptionsSettingsUpdateSchema.safeParse({ revision: 1, grace_days: 91 }).success).toBe(false)
+    expect(SubscriptionsSettingsUpdateSchema.safeParse({ revision: 1, grace_days: 7, default_cycle: 'yearly' }).success).toBe(true)
+  })
+
+  it('needs the cycle, its prices and a reason', () => {
+    expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly', prices: [{ product_id: 1, unit_price: 10 }] }).success).toBe(true)
+    expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly' }).success).toBe(false)
   })
 })
