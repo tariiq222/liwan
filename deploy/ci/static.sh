@@ -90,8 +90,8 @@ policies() {
   python3 -B -m unittest discover -s deploy/telephony/edge -p 'test_*.py'
   # The web app type check (vue-tsc --build) over the Nuxt types that `nuxt prepare` generates.
   npm -w apps/web run postinstall
-  # vue-tsc --build over the whole web app exceeds the default Node heap on the 16 GB runner (exit 250).
-  NODE_OPTIONS=--max-old-space-size=8192 npm -w apps/web run lint
+  # The cold vue-tsc --build reached ~8.2 GB (heap out of memory, exit 250) at the old 8 GB cap on the 16 GB runner, so the cap is 12 GB, the value local lanes use.
+  NODE_OPTIONS=--max-old-space-size=12288 npm -w apps/web run lint
 }
 
 # `npm test`: the tools tests and every workspace's unit tests. Two web tests drive Chromium, so only this part installs it.
