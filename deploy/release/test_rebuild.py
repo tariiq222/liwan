@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 from deploy.backup import lock as backup_lock
-from deploy.release import proof, release, test_release
+from deploy.release import pools, proof, release, test_release
 from deploy.release.test_release import NEW, OLD, FakeRunner
 
 TAG = 'release/19.0.1.0.7'
@@ -433,6 +433,19 @@ class RebuildTest(unittest.TestCase):
         self.case.tenant_names = ['tenant_one', 'tenant_two']  # two tenants, and no LIWAN_RELEASE_CANARY_TENANT
         self.waiting((('t1', 'tenant_one'), ('t2', 'tenant_two')))
         self.refused('canary_required')
+
+    def test_a_pool_whose_image_set_changed_during_the_wait_is_refused_before_any_restore_check_and_can_go_on_once_set_back(self):
+        case = self.case
+        case.vendor_pool()  # the Liwan host: no upstream gate, it signs
+        self.waiting()
+        case.drop_config(pools.IMAGE_SETS_KEY)  # the proofs of the record cover the vendor set, the config now says customer
+        with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')) as fetch:
+            self.refused('image_set_changed')
+        fetch.assert_not_called()
+        self.assertIn('rebuild keeps waiting', case.log_stream.getvalue())
+        case.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')
+        self.assertEqual(self.rebuild(), release.EXIT_OK)
+        self.assertEqual(case.result(), f'committed {NEW}')
 
     def test_a_database_that_cannot_be_read_is_refused_not_failed(self):
         self.waiting()

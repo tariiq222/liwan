@@ -242,7 +242,7 @@ function me() {
     modules: ['liwan_finance', 'liwan_sales'],
     entitlements: { 'finance.enabled': true, 'sales.enabled': true, 'payments.enabled': false, 'users.limit': null, 'storage.limit_mb': null },
     platform: {
-      schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false,
+      schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false,
       readable_features: ['finance.enabled', 'sales.enabled'], writable_features: ['finance.enabled', 'sales.enabled'],
     },
     terminology: { ar: {}, en: {} },

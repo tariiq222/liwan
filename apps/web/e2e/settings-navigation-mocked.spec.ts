@@ -32,7 +32,7 @@ const ME = {
     'users.limit': null, 'projects.max_projects': null, 'storage.limit_mb': null,
   },
   platform: {
-    schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false,
+    schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false,
     readable_features: ['chat.enabled', 'hr.enabled', 'hr.shifts', 'meetings.enabled', 'pmo.enabled'],
     writable_features: ['chat.enabled', 'hr.enabled', 'hr.shifts', 'meetings.enabled', 'pmo.enabled'],
   },

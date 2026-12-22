@@ -3,12 +3,14 @@ from odoo import api, models
 from odoo.exceptions import AccessError
 
 from .access_service import PRODUCTS_MANAGE, PRODUCTS_PRICES_MANAGE, PRODUCTS_READ
-from .product_image import IMAGE_FIELD, parse_image
 from .product_template import PRODUCT_CREATE_MARKER, PRODUCT_MARKER
+from odoo.addons.liwan_api.serializers.image import parse_image
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_core.models.protected_write import marked
 
+IMAGE_FIELD = 'image'
 NAME_MAX = 200
+CODE_MAX = 64
 # PostgreSQL stores no NUL character in text: it would answer 500.
 NUL = '\x00'
 DESCRIPTION_MAX = 4000
@@ -24,7 +26,7 @@ MAX_OFFSET = 2**31 - 1
 WIRE_TYPES = {'goods': 'consu', 'service': 'service'}
 STOCK_TYPES = {stock: wire for wire, stock in WIRE_TYPES.items()}
 # The values of the base definition a caller may give; contributing addons add their spec names.
-BASE_KEYS = frozenset({'name', 'type', 'list_price', 'description', IMAGE_FIELD})
+BASE_KEYS = frozenset({'name', 'type', 'list_price', 'description', 'code', IMAGE_FIELD})
 PRICE_KEYS = frozenset({'list_price'})
 
 
@@ -205,8 +207,12 @@ class LiwanProductsService(models.AbstractModel):
         for spec in specs:
             vals.update(spec['blank'])
         vals.update(liwan_product=True, company_id=company.id)
+        # Stock applies a variant field given at create as a later write on the template, which only a marked write may do.
+        code = vals.pop('default_code', False)
         with marked(self.env, {PRODUCT_CREATE_MARKER: [self.env.uid]}):
             product = self.env['product.template'].create(vals)
+        if code:
+            self._liwan_write(product, {'default_code': code})
         for spec in specs:
             stored = extensions[spec['name']] if spec['name'] in extensions else spec['default'](self.env, company)
             self._liwan_write_extension(product, spec, stored)
@@ -323,8 +329,13 @@ class LiwanProductsService(models.AbstractModel):
             ):
                 _refuse_invalid('description', f'description must be text, at most {DESCRIPTION_MAX} characters')
             vals['description_sale'] = (description or '').strip() or False
+        if 'code' in values:
+            code = values['code']
+            if code is not None and (not isinstance(code, str) or len(code.strip()) > CODE_MAX or NUL in code):
+                _refuse_invalid('code', f'code must be text, at most {CODE_MAX} characters')
+            vals['default_code'] = (code or '').strip() or False
         if IMAGE_FIELD in values:
-            vals['image_1920'] = parse_image(values[IMAGE_FIELD])
+            vals['image_1920'] = parse_image(values[IMAGE_FIELD], IMAGE_FIELD)
         extensions = {
             name: spec['parse'](self.env, values[name], company) for name, spec in specs.items() if name in values
         }

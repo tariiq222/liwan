@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from arch_facts import build_facts, main, render
+from arch_facts import REPO_PATH, VENDOR_ROOT, addon_of, build_facts, main, per_addon_sites, render
+from arch_policy import LAYERS_FILE
 
 HEADER = '# Part of Odoo. See LICENSE file for full copyright and licensing details.\n'
 SUDO_FILE = 'odoo-addons/liwan_core/models/m.py'
@@ -63,6 +64,24 @@ class TestSudoFacts(FactsCase):
     def test_no_kind_block_when_no_case_carries_one(self):
         cases = {rel: {'count': case['count'], 'reason': case['reason']} for rel, case in DOCUMENTED['cases'].items()}
         self.assertNotIn('kinds', self.facts(documented={'cases': cases})['sudo'])
+
+
+class TestAddonOf(unittest.TestCase):
+    def test_a_path_of_either_addon_folder_names_its_addon(self):
+        self.assertEqual(addon_of('odoo-addons/liwan_pmo/models/m.py'), 'liwan_pmo')
+        self.assertEqual(addon_of('vendor/odoo-addons/liwan_platform_center/models/m.py'), 'liwan_platform_center')
+
+    def test_the_vendor_folder_is_read_from_the_layers_file(self):
+        self.assertEqual(VENDOR_ROOT, json.loads(LAYERS_FILE.read_text(encoding='utf-8'))['vendor']['root'].strip('/'))
+        self.assertTrue(REPO_PATH.search(f'{VENDOR_ROOT}/odoo-addons/liwan_platform_center/models/m.py'))
+
+    def test_other_paths_have_no_addon(self):
+        for rel in ('apps/web/app.vue', 'vendor/web-layer/package.json', 'vendor/odoo-addons/liwan_platform_center', 'odoo-addons/liwan_pmo'):
+            self.assertIsNone(addon_of(rel), rel)
+
+    def test_a_vendor_site_counts_under_its_addon(self):
+        sites = {'odoo-addons/liwan_pmo/models/m.py': 2, 'vendor/odoo-addons/liwan_platform_center/models/m.py': 1}
+        self.assertEqual(per_addon_sites(sites), [{'addon': 'liwan_pmo', 'sites': 2}, {'addon': 'liwan_platform_center', 'sites': 1}])
 
 
 class TestR9Facts(FactsCase):

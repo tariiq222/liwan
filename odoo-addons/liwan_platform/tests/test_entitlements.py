@@ -17,7 +17,7 @@ class TestEntitlements(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env['liwan.tenant.profile'].sudo()
+        cls.tenant_profile = cls.env['liwan.tenant.profile'].sudo()
         cls.service = cls.env['liwan.entitlement.service'].sudo()
         cls.features = cls.env['liwan.feature.registry']
         cls.record = cls.env.ref('liwan_platform.tenant_profile')
@@ -213,7 +213,7 @@ class TestEntitlements(TransactionCase):
         self.env['ir.model.data'].search([
             ('module', '=', 'liwan_platform'), ('name', '=', 'tenant_profile'),
         ]).unlink()
-        repaired = self.profile._liwan_ensure_root_company()
+        repaired = self.tenant_profile._liwan_ensure_root_company()
         self.assertEqual(repaired, self.record)
         self.assertEqual(self.env.ref('liwan_platform.tenant_profile'), self.record)
 

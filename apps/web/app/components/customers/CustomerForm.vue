@@ -4,12 +4,14 @@ import type { Customer, CustomerCandidate, CustomerSettings } from '@liwan/contr
 import { ApiError } from '@/composables/useApi'
 import { refDebounced } from '@vueuse/core'
 import { saveErrorMessage } from '@/utils/formFeedback'
-import { customerConflictCandidates, customerFormField, customerPropertyError } from '@/composables/customers/customerErrors'
+import { customerConflictCandidates, customerFormField, customerPropertyError, type CustomerIdentityField } from '@/composables/customers/customerErrors'
 import { shouldResetCustomerDraft, topAlertVisible, useCustomerFormFields, useShownCustomerFields } from '@/composables/customers/customerFormState'
 import { emptyCustomerFields, parentPickerOffered, partyKindForm } from '@/composables/customers/customerPartyKind'
-import { customerCreateBody, customerPatchBody, type CustomerDraft } from '@/composables/customers/customerPayload'
+import { customerCreateBody, customerHoldsIdentity, customerPatchBody, emptyIdentityDraft, identityDraftOf, type CustomerDraft, type CustomerIdentityDraft } from '@/composables/customers/customerPayload'
 import { useCustomerCompanies } from '@/composables/customers/useCustomerCompanies'
+import { useCustomerCountries } from '@/composables/customers/useCustomerCountries'
 import { useCreateCustomer, useUpdateCustomer } from '@/composables/customers/useCustomers'
+import ImageUploadField from '@/components/shared/form/ImageUploadField.vue'
 import CustomerConflictStep from './CustomerConflictStep.vue'
 
 // The create and edit form of a customer. The tenant's party kinds decide whether the person/company choice is offered;
@@ -36,11 +38,17 @@ const companyTerm = refDebounced(companySearch, 250)
 const companies = useCustomerCompanies(companyTerm)
 const anyCompany = useCustomerCompanies('', 1)
 const { changed: customChanged, dirty: customDirty, errors: customErrors, change: changeCustomFields } = useCustomerFormFields(() => fields.value)
+// The identity of a commercial party (no parent): the API refuses these inputs on a contact, so the form offers them only while no parent is chosen.
+const identity = ref<CustomerIdentityDraft>(emptyIdentityDraft())
+// A saved party (no parent yet) that still holds any identity value keeps the section while a parent is chosen: the API refuses to make it a contact until the same request clears them. A contact that already has a parent never offers it: the API refuses every identity key on it, cleared ones included.
+const holdsIdentity = computed(() => !props.customer?.parent && customerHoldsIdentity(props.customer))
+const identityOffered = computed(() => parentId.value === null || holdsIdentity.value)
 const nameError = ref<string>()
 watch(name, () => { nameError.value = undefined })
 
 const savedState = ref('')
-const snapshot = () => JSON.stringify([name.value, phone.value, email.value, isCompany.value, parentId.value])
+const logoState = (logo: CustomerIdentityDraft['logo']) => logo.kind === 'set' ? logo.image.data.length : logo.kind
+const snapshot = () => JSON.stringify([name.value, phone.value, email.value, isCompany.value, parentId.value, { ...identity.value, logo: logoState(identity.value.logo) }])
 const dirty = computed(() => savedState.value !== snapshot() || customDirty.value)
 // A refetch hands the form the same customer again: it must not wipe what the user typed, so the draft is replaced only
 // for another customer or while nothing was typed.
@@ -55,6 +63,7 @@ watch(() => props.customer, (customer, previous) => {
   email.value = customer?.email ?? ''
   parentId.value = customer?.parent?.id ?? null
   isCompany.value = customer ? customer.is_company : kind.value.isCompany
+  identity.value = identityDraftOf(customer)
   savedState.value = snapshot()
 }, { immediate: true })
 
@@ -74,7 +83,23 @@ const phoneError = computed(() => (customerFormField(formError.value) === 'phone
 const parentError = computed(() => (customerFormField(formError.value) === 'parent_id' ? t('customers.form.parentRefused') : undefined))
 const kindError = computed(() => (customerFormField(formError.value) === 'is_company' ? t('customers.form.partyKindNotAllowed') : undefined))
 // A refusal that belongs to a field on the form is shown at that field; any other one stays at the top of the form.
-const alertVisible = computed(() => topAlertVisible(formError.value, { kind: kind.value.canChoose, parent: parentOffered.value }, Object.keys(customErrors.value).length > 0))
+const alertVisible = computed(() => topAlertVisible(formError.value, { kind: kind.value.canChoose, parent: parentOffered.value, identity: identityOffered.value }, Object.keys(customErrors.value).length > 0))
+const refusedIdentity = computed(() => customerFormField(formError.value))
+// The refusal of one identity input, worded by the form, shown at that input.
+const identityError = (field: CustomerIdentityField) => refusedIdentity.value === field && identityOffered.value ? t(`customers.form.identityErrors.${field.replace('.', '_')}`) : undefined
+
+// The country list is read by whoever edits customers; if the server refuses it, the saved country stays shown and cannot be changed.
+const countries = useCustomerCountries(() => canManage.value && identityOffered.value)
+const NO_COUNTRY = 'none'
+const countryItems = computed(() => {
+  const saved = props.customer?.address.country
+  const all = countries.data.value?.items ?? []
+  const items = saved && !all.some(country => country.id === saved.id) ? [saved, ...all] : all
+  return [{ value: NO_COUNTRY, label: t('customers.form.noCountry') }, ...items.map(country => ({ value: String(country.id), label: country.name }))]
+})
+// A refused list (403) leaves the saved country shown and the select disabled.
+const countryOffered = computed(() => canManage.value || identity.value.countryId !== null)
+function chooseCountry(value: unknown) { identity.value.countryId = !value || value === NO_COUNTRY ? null : Number(value) }
 
 const { mutateAsync: create, isPending: creating } = useCreateCustomer()
 const { mutateAsync: update, isPending: updating } = useUpdateCustomer()
@@ -89,6 +114,7 @@ const draftOf = (): CustomerDraft => ({
   canChoosePartyKind: kind.value.canChoose,
   parentId: parentId.value,
   changedFields: customChanged.value,
+  identity: identityOffered.value ? identity.value : null,
 })
 
 function showFailure(error: unknown) {
@@ -176,6 +202,39 @@ function openExisting(id: number) {
           <URadioGroup v-model="isCompany" :items="[{ value: false, label: t('customers.kind.person') }, { value: true, label: t('customers.kind.company') }]" orientation="horizontal" :disabled="disabled" data-testid="customer-kind" />
         </UFormField>
       </div>
+    </SharedFormSection>
+    <SharedFormSection v-if="identityOffered" panel :title="t('customers.form.company')" :description="t('customers.form.companyHint')">
+      <div class="liwan-auto-grid [--liwan-auto-grid-min:20rem]">
+        <UFormField :label="t('customers.form.legalName')" name="customer-legal-name" :error="identityError('legal_name')">
+          <UInput id="customer-legal-name" v-model="identity.legalName" class="w-full" maxlength="256" :disabled="disabled" data-testid="customer-legal-name" />
+        </UFormField>
+        <UFormField :label="t('customers.form.externalRef')" name="customer-external-ref" :error="identityError('external_ref')" :help="t('customers.form.externalRefHint')">
+          <UInput id="customer-external-ref" v-model="identity.externalRef" dir="ltr" class="w-full" maxlength="64" :disabled="disabled" data-testid="customer-external-ref" />
+        </UFormField>
+        <UFormField :label="t('customers.form.taxNumber')" name="customer-tax-number" :error="identityError('tax_number')">
+          <UInput id="customer-tax-number" v-model="identity.taxNumber" dir="ltr" inputmode="numeric" class="w-full" maxlength="32" :disabled="disabled" data-testid="customer-tax-number" />
+        </UFormField>
+        <UFormField :label="t('customers.form.commercialRegistration')" name="customer-commercial-registration" :error="identityError('commercial_registration')">
+          <UInput id="customer-commercial-registration" v-model="identity.commercialRegistration" dir="ltr" inputmode="numeric" class="w-full" maxlength="32" :disabled="disabled" data-testid="customer-commercial-registration" />
+        </UFormField>
+        <UFormField :label="t('customers.form.street')" name="customer-street" :error="identityError('address.street')">
+          <UInput id="customer-street" v-model="identity.street" class="w-full" maxlength="128" :disabled="disabled" data-testid="customer-street" />
+        </UFormField>
+        <UFormField :label="t('customers.form.street2')" name="customer-street2" :error="identityError('address.street2')">
+          <UInput id="customer-street2" v-model="identity.street2" class="w-full" maxlength="128" :disabled="disabled" data-testid="customer-street2" />
+        </UFormField>
+        <UFormField :label="t('customers.form.city')" name="customer-city" :error="identityError('address.city')">
+          <UInput id="customer-city" v-model="identity.city" class="w-full" maxlength="128" :disabled="disabled" data-testid="customer-city" />
+        </UFormField>
+        <UFormField :label="t('customers.form.zip')" name="customer-zip" :error="identityError('address.zip')">
+          <UInput id="customer-zip" v-model="identity.zip" dir="ltr" class="w-full" maxlength="128" :disabled="disabled" data-testid="customer-zip" />
+        </UFormField>
+        <UFormField v-if="countryOffered" :label="t('customers.form.country')" name="customer-country" :error="identityError('address.country_id')">
+          <USelectMenu :model-value="identity.countryId === null ? NO_COUNTRY : String(identity.countryId)" value-key="value" :items="countryItems" :search-input="{ placeholder: t('customers.form.countrySearch') }" :loading="countries.isFetching.value" :aria-label="t('customers.form.country')" class="w-full" :disabled="disabled || countries.isError.value" data-testid="customer-country" @update:model-value="chooseCountry" />
+        </UFormField>
+      </div>
+      <UAlert v-if="parentId !== null" color="warning" variant="subtle" icon="i-lucide-info" :title="t('customers.form.identityBeforeParent')" data-testid="customer-identity-before-parent" />
+      <ImageUploadField v-model="identity.logo" keys="customers.form.logo" :stored="customer?.has_logo ?? false" :disabled="disabled" :error="identityError('logo')" />
     </SharedFormSection>
     <SharedFormSection v-if="fields.length" panel :title="t('customers.form.fields')" :description="t('customers.form.fieldsHint')">
       <dl class="divide-y divide-default">

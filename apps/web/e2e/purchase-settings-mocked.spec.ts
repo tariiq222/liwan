@@ -63,7 +63,7 @@ function me() {
     modules: ['liwan_purchase'],
     entitlements: { 'purchase.enabled': true, 'users.limit': null, 'storage.limit_mb': null },
     platform: {
-      schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false,
+      schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false,
       readable_features: ['purchase.enabled'], writable_features: ['purchase.enabled'],
     },
     terminology: { ar: {}, en: {} },

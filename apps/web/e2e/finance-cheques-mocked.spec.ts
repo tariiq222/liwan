@@ -170,7 +170,7 @@ function me() {
     role: 'admin', roles: [], capabilities, home_capabilities: capabilities, access_policy_version: 1, is_root_company: true,
     company: COMPANY, companies: [COMPANY], home_company_id: COMPANY.id, modules: ['liwan_finance'],
     entitlements: { 'finance.enabled': true, 'users.limit': null, 'storage.limit_mb': null },
-    platform: { schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false, readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+    platform: { schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false, readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
     terminology: { ar: {}, en: {} },
     sections: { 'finance.cheques': true, 'finance.budgets': true, 'finance.assets': true, 'finance.analytic': true },
   }

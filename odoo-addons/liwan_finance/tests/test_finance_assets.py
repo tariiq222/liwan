@@ -13,14 +13,14 @@ class TestFinanceAssets(LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         cls.other_profile = cls.asset_profile(cls.other_company)
         cls.other_asset = cls.env['account.asset'].with_company(cls.other_company).create({
             'name': 'Foreign desk', 'profile_id': cls.other_profile.id, 'purchase_value': 500, 'date_start': '2026-01-01',
         })
 
     def body(self, **overrides):
-        return {'profile_id': self.profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01', **overrides}
+        return {'profile_id': self.depreciation_profile.id, 'name': 'Meeting table', 'purchase_value': 12000, 'date_start': '2024-01-01', **overrides}
 
     def create(self, **overrides):
         result = self.api('POST', ASSETS, json=self.body(**overrides))
@@ -46,7 +46,7 @@ class TestFinanceAssets(LiwanFinanceOcaCase):
         body = result.json()
         self.assertEqual(body['total'], 1)
         profile = body['items'][0]
-        self.assertEqual(profile['id'], self.profile.id)
+        self.assertEqual(profile['id'], self.depreciation_profile.id)
         self.assertEqual(
             (profile['method'], profile['method_time'], profile['method_number'], profile['method_period']),
             ('linear', 'year', 5, 'year'),
@@ -57,7 +57,7 @@ class TestFinanceAssets(LiwanFinanceOcaCase):
     def test_a_new_asset_is_a_draft_on_the_profile_method(self):
         asset = self.create(code='FUR-1', salvage_value=2000, note='Boardroom', partner_id=self.vendor.id)
         self.assertEqual((asset['state'], asset['code'], asset['note']), ('draft', 'FUR-1', 'Boardroom'))
-        self.assertEqual(asset['profile'], {'id': self.profile.id, 'name': 'Furniture 5 years'})
+        self.assertEqual(asset['profile'], {'id': self.depreciation_profile.id, 'name': 'Furniture 5 years'})
         self.assertEqual(asset['partner']['id'], self.vendor.id)
         self.assertEqual(
             (asset['purchase_value'], asset['salvage_value'], asset['depreciation_base'], asset['value_residual']),
@@ -119,7 +119,7 @@ class TestFinanceAssets(LiwanFinanceOcaCase):
         self.assertEqual((listing['total'], {item['id'] for item in listing['items']}), (2, {draft['id'], running['id']}))
         self.assertEqual({item['state'] for item in self.api('GET', ASSETS + '?state=open').json()['items']}, {'open'})
         self.assertEqual([item['id'] for item in self.api('GET', ASSETS + '?q=ch-1').json()['items']], [draft['id']])
-        self.assertEqual(self.api('GET', ASSETS + f'?profile_id={self.profile.id}').json()['total'], 2)
+        self.assertEqual(self.api('GET', ASSETS + f'?profile_id={self.depreciation_profile.id}').json()['total'], 2)
         self.assertEqual(self.api('GET', ASSETS + f'?profile_id={self.other_profile.id}').json()['total'], 0)
         self.assertRefused(self.api('GET', ASSETS + '?state=lost'), 422, 'invalid', 'state')
 

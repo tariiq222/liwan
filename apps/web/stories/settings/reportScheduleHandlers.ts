@@ -11,7 +11,7 @@ export function reportScheduleHandlers(scenario: { items?: TelephonyReportSchedu
     return failure ? HttpResponse.json({ code: 'server_error', message: 'تعذّر تحميل التقارير المجدولة' }, { status: 500 }) : HttpResponse.json(body as Record<string, unknown>)
   }
   const features = ['telephony.enabled', 'telephony.queues']
-  const identity = MeSchema.parse({ ...me, capabilities: scenario.forbidden ? ['telephony.use'] : ['telephony.use', 'telephony.supervise'], platform: { schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false, readable_features: features, writable_features: features } })
+  const identity = MeSchema.parse({ ...me, capabilities: scenario.forbidden ? ['telephony.use'] : ['telephony.use', 'telephony.supervise'], platform: { schema_version: 1, policy_revision: 1, is_demo: false, demo_expires_at: null, state: 'active', valid_until: null, read_only: false, readable_features: features, writable_features: features } })
   return { msw: { handlers: { api: [
     http.get('/api/v1/me', () => HttpResponse.json(identity)),
     http.get('/api/v1/telephony/queues', read({ items: telephonyQueues, total: telephonyQueues.length })),

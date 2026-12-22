@@ -621,12 +621,11 @@ def resolve_demo_features(registry_map: dict[str, dict], *, installed_modules: s
     return result
 
 
-def build_profile_policy_vals(profile_fields, features: dict, *, current_revision: int = 0) -> dict:
+def build_profile_policy_vals(features: dict, *, current_revision: int = 0) -> dict:
     """Build the operator policy write payload for ``liwan.tenant.profile``.
 
-    Never includes immutable ``commercial_mode`` or ``entitlement_source``.
-    Includes ``is_demo`` and ``demo_expires_at`` only when those fields exist on the model,
-    keeping the seeder compatible both before and after Phase 2 lands.
+    Never includes immutable ``commercial_mode`` or ``entitlement_source``. It marks the workspace a demo with
+    no expiry: the sealed golden template stays active while seeded, and the clone sets its own expiry.
     """
     vals = {
         'solution': 'platform',
@@ -639,10 +638,9 @@ def build_profile_policy_vals(profile_fields, features: dict, *, current_revisio
         'retained_read_features': sorted(k for k, v in features.items() if v is True),
         'terminology': {},
         'policy_revision': max(int(current_revision or 0), 1),
+        'is_demo': True,
+        'demo_expires_at': False,
     }
-    if 'is_demo' in profile_fields:
-        vals['is_demo'] = True
-        vals['demo_expires_at'] = False
     return vals
 
 
@@ -708,7 +706,7 @@ def _step_policy(env):
     features = entitlement._liwan_close_unlisted_features(
         resolve_demo_features(registry_map, installed_modules=installed),
     )
-    vals = build_profile_policy_vals(profile._fields, features, current_revision=profile.policy_revision)
+    vals = build_profile_policy_vals(features, current_revision=profile.policy_revision)
     profile.with_context(**{OPERATOR_CONTEXT: True}).write(vals)
     return profile
 
@@ -2037,12 +2035,10 @@ def _verify_seeded_state(env, profile, admin, *, initial_base_url=None):
     assert profile.commercial_mode == 'saas', f'expected saas, got {profile.commercial_mode!r}'
     assert profile.entitlement_source == 'control_plane', f'expected control_plane, got {profile.entitlement_source!r}'
     assert entitlement._liwan_effective_state() == 'active', f'unexpected state {entitlement._liwan_effective_state()!r}'
-    if 'is_demo' in profile._fields:
-        assert profile.is_demo is True, 'profile.is_demo must be True'
-        assert not profile.demo_expires_at, 'profile.demo_expires_at must be empty in golden template'
-        if hasattr(entitlement, '_liwan_external_comms_allowed'):
-            assert entitlement._liwan_external_comms_allowed() is False, 'external comms must be blocked in demo'
-            assert entitlement._liwan_may_act_outward() is False, 'outward actions must be blocked in demo'
+    assert profile.is_demo is True, 'profile.is_demo must be True'
+    assert not profile.demo_expires_at, 'profile.demo_expires_at must be empty in golden template'
+    assert entitlement._liwan_external_comms_allowed() is False, 'external comms must be blocked in demo'
+    assert entitlement._liwan_may_act_outward() is False, 'outward actions must be blocked in demo'
 
     assert admin == env.ref('base.user_admin')
     assert admin.active and not admin.share

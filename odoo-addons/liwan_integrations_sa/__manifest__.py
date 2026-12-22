@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 {
     'name': 'liwan Integrations',
-    'summary': 'liwan platform: provider connections, their encrypted secrets, uses, senders and signed callbacks — /api/v1/integrations',
-    'version': '19.0.1.3.1',
+    'summary': 'liwan platform: provider connections, their encrypted secrets, uses, senders and signed callbacks, integration keys — /api/v1/integrations and /api/v1/integration',
+    'version': '19.0.1.4.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -17,6 +17,7 @@
         'security/ir.model.access.csv',
         'data/integrations_access_permissions.xml',
         'data/integrations_cron.xml',
+        'data/integration_key_user.xml',
     ],
     'external_dependencies': {'python': ['phonenumbers']},
     'installable': True,

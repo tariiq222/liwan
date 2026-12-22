@@ -18,14 +18,14 @@ class TestOperationsAdminRole(LiwanApiCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.service = cls.env['liwan.access.service']
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
-        cls.company = cls.profile.root_company_id
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.company = cls.tenant_profile.root_company_id
         cls.founder = new_test_user(
             cls.env, login='operations_founder', groups='liwan_core.group_employee', company_id=cls.company.id,
         )
 
     def _grant(self, roles_before):
-        return self.profile.with_context(**{OPERATOR_CONTEXT: True})._liwan_grant_opened_admin_roles(
+        return self.tenant_profile.with_context(**{OPERATOR_CONTEXT: True})._liwan_grant_opened_admin_roles(
             'operations_founder', roles_before,
         )
 

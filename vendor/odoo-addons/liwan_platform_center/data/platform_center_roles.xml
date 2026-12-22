@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="role_platform_center_admin" model="liwan.access.role">
+            <field name="key">platform_center_admin</field>
+            <field name="name_ar">مدير مركز المنصة</field><field name="name_en">Platform center administrator</field>
+            <field name="description">Platform center administrator</field>
+            <field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([ref('permission_platform_center_workspaces_read'),ref('permission_platform_center_workspaces_suspend'),ref('permission_platform_center_workspaces_deletion_withdraw'),ref('permission_platform_center_operations_manage'),ref('permission_platform_center_releases_read'),ref('permission_platform_center_backups_read'),ref('permission_platform_center_health_read'),ref('permission_platform_center_ai_provider_manage'),ref('permission_platform_center_audit_read')])]"/>
+        </record>
+    </data>
+    <!-- Built-in roles are noupdate records: these hooks link this addon's grants and
+         dependencies on install and on every upgrade. -->
+    <function model="liwan.access.service" name="_liwan_configure_permission_dependencies"/>
+    <function model="liwan.access.service" name="_liwan_repair_builtin_role_grants"/>
+</odoo>

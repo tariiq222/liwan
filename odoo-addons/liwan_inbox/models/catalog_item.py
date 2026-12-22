@@ -15,7 +15,7 @@ from .constants import (
     MIN_IMAGE_SIDE,
     RETAILER_ID,
 )
-from odoo.addons.liwan_products.models.product_image import inspect_image
+from odoo.addons.liwan_api.serializers.image import inspect_image
 
 AVAILABILITY = [('in_stock', 'In stock'), ('out_of_stock', 'Out of stock')]
 META_AVAILABILITY = {'in_stock': 'in stock', 'out_of_stock': 'out of stock'}

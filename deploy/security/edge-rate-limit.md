@@ -19,7 +19,8 @@ addresses. A request matches exactly one zone.
 | `liwan_auth` | `/api/auth/*`, `/api/v1/auth/*`, `/web/session/*` except `get_session_info`, `/web/login` and `/web/login/*` | 20 total | credential attempts across Nuxt and Odoo |
 | `liwan_provider_hook` | `/api/v1/inbox/hooks/*` (Meta and TikTok deliveries) | 1200 | a provider's burst after an outage must not be refused with 429 |
 | `liwan_account` | `/api/v1/public/account/*` (forgot password, token check, reset, accept link) | 20 | anonymous reset-mail flooding across many accounts |
-| `liwan_api` | other `/api/v1/*` except `/api/v1/public/account/*`, `/api/v1/public/appointments/*` and `/api/v1/inbox/hooks/*` | 300 | authenticated product API |
+| `liwan_integration` | `/api/v1/integration/*` (the integration API, singular; `/api/v1/integrations/` is the session settings API) | 600 | integration keys from servers and from browsers on other origins; a coarse outer bound, see below |
+| `liwan_api` | other `/api/v1/*` except `/api/v1/public/account/*`, `/api/v1/public/appointments/*`, `/api/v1/inbox/hooks/*` and `/api/v1/integration/*` | 300 | authenticated product API |
 | `liwan_public_appointments_ip` | `/api/v1/public/appointments/*` | 60 | an invited requester's token routes (no session) |
 | `liwan_odoo` | other Odoo paths except `/web/health`, including `/web/session/get_session_info` | 600 | Odoo web client, assets, reports |
 | `liwan_websocket` | `/websocket` | 120 | bus upgrades and reconnects; the guard admits only a signed-in session's `GET` upgrade |
@@ -28,6 +29,16 @@ addresses. A request matches exactly one zone.
 A delivery the TikTok relay forwards reaches Odoo through a tenant host like any other hook, so it draws from the
 `liwan_provider_hook` zone too. There is one edge for every environment: a dedicated customer is an environment with one
 pool and one tenant behind this same guarded edge.
+
+The 600 of `liwan_integration` sits above the largest per-key limit (`rate_limit_per_minute`, up to 600 a minute), so a
+server integration behind one address is never refused here before Odoo has applied its own per-key budget. The per-client
+limit that matters (5 a minute for a publishable key, one preflight and one POST per submission) is enforced in Odoo. A
+separate zone also stops a flood of anonymous browser traffic from sharing, and starving, the 300 a minute of `liwan_api`
+that signed-in staff behind the same NAT draw from. The edge neither strips nor adds `Authorization`, `Origin` or any
+CORS header on this path. The guard passes only a single well-formed bearer (a malformed or repeated `Authorization`
+header is dropped) and never a cookie, and Odoo's `Access-Control-*`, `Vary` and `Retry-After` reply headers pass through
+it. The edge also answers 403 to a `Connection` header that nominates an `X-Liwan-*` name, because the proxy would drop the
+address the edge sets, and the guard refuses a namespace request that reaches it from a browser without that address.
 
 `/web/health` is exempt so a probe cannot consume
 a customer's interactive budget. These are abuse boundaries, not billing quotas.
@@ -58,8 +69,14 @@ Odoo behind the guard keeps `proxy_mode=False` and sees the guard's address: the
 that sends an internal routing header (`X-Liwan-Client-Ip`, `x-odoo-*`). Client `X-Forwarded-*` and
 `Forwarded` are removed silently on the hop to the guard, as a trusted outer edge's own are (owner decision 2026-12-08:
 corporate TLS-inspection proxies add them, so refusing would lock those users out), and the client address reaches
-only the routes that need it (`X-Liwan-Client-Ip`, set by the edge). Nothing in Odoo keys a
-limit that tells clients apart by that address. Guessing of one account is limited in the tenant database
+only the routes that need it (`X-Liwan-Client-Ip`, set by the edge). The integration API (`/api/v1/integration/*`) is the second
+route family that receives it: the guard forwards it to Nuxt and, for this namespace only, to Odoo on the trusted hop,
+together with the bearer key (one single-valued `Authorization` header of a plain bearer shape) and never a cookie; any
+other `/api/v1/*` path still loses `Authorization` and gets no address. A request whose raw target names the namespace
+but is not exactly `/api/v1/integration/<more>` (other case, encoded or doubled slash or dot, `.` or `..` segment,
+backslash, `#`, control character) is refused with 403 and forwards nothing. Sign-in and the guard's own address
+aside, nothing in Odoo keys a limit that tells clients apart by that address; the one exception is the integration API's
+per-client limit, which reads `X-Liwan-Client-Ip`. Guessing of one account is limited in the tenant database
 (`liwan.login.throttle`, `odoo-addons/liwan_api/models/login_throttle.py`): a growing delay per account and origin (the
 remembered device, else the address Odoo sees), which a burst of parallel attempts can outrun, and a cap of 50 failed
 attempts per account per clock hour across all origins, taken before the password is checked, which closes the account

@@ -53,10 +53,10 @@ class TestAiReadOnlyTenant(AiProbe, LiwanApiCase):
             groups='liwan_core.group_employee,liwan_ai.group_cap_ai_use',
         )
         self._grant_ai_settings(self.manager)
-        self.profile = self.env.ref('liwan_platform.tenant_profile')
+        self.tenant_profile = self.env.ref('liwan_platform.tenant_profile')
 
     def _operator(self):
-        return self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
+        return self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
 
     def _suspend_for_non_payment(self):
         self._operator().write({'status': 'suspended', 'suspension_reason': 'non_payment'})
@@ -65,9 +65,9 @@ class TestAiReadOnlyTenant(AiProbe, LiwanApiCase):
         self.env.cr.execute(
             "UPDATE liwan_tenant_profile SET commercial_mode='saas', entitlement_source='control_plane', valid_until=%s"
             " WHERE id=%s",
-            [fields.Date.today() - timedelta(days=1), self.profile.id],
+            [fields.Date.today() - timedelta(days=1), self.tenant_profile.id],
         )
-        self.profile.invalidate_recordset()
+        self.tenant_profile.invalidate_recordset()
 
     def _usage_probe(self):
         return self.url_open(
@@ -162,7 +162,7 @@ class TestAiReadOnlyTenant(AiProbe, LiwanApiCase):
     def test_the_help_agent_starts_under_a_packaged_assist_limit(self):
         # A plan that caps the free agents still serves them in read-only: the quota fence of the capped counter is the
         # platform's own bookkeeping and must pass the read-only fence with the run.
-        profile = self.profile
+        profile = self.tenant_profile
         profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
             'features': {**(profile.features or {}), 'ai.assist.monthly': 5},
         })

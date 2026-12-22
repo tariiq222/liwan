@@ -59,7 +59,7 @@ class InventoryFinanceCase(LiwanInventoryCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
-    def patch(self, user, expect=200, **payload):
+    def patch_settings(self, user, expect=200, **payload):
         """PATCH the settings with the revision the user just read; returns the body."""
         payload.setdefault('revision', self.read(user)['revision'])
         response = self.api_as(user, 'PATCH', SETTINGS, payload)

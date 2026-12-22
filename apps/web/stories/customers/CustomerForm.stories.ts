@@ -8,6 +8,9 @@ import { customers, settings } from './customerFixtures'
 const manage = http.get('/api/v1/me', () => HttpResponse.json({ ...me, capabilities: ['customers.read', 'customers.manage'] }))
 const companies = http.get('/api/v1/customers', () => HttpResponse.json({ items: customers.filter(customer => customer.is_company), total: 1 }))
 const noCompanies = http.get('/api/v1/customers', () => HttpResponse.json({ items: [], total: 0 }))
+const countryList = [{ id: 191, code: 'SA', name: 'المملكة العربية السعودية' }, { id: 63, code: 'AE', name: 'الإمارات العربية المتحدة' }]
+const countries = http.get('/api/v1/customers/settings/countries', () => HttpResponse.json({ items: countryList, total: countryList.length }))
+const refuseCompany = (field: string) => ({ parameters: { msw: { handlers: { api: [manage, companies, countries, http.patch('/api/v1/customers/2', () => HttpResponse.json({ code: 'invalid', message: `${field} refused`, field }, { status: 422 }))] } } } })
 const answer = (status: number, body: object) => ({ parameters: { msw: { handlers: { api: [manage, http.post('/api/v1/customers', () => HttpResponse.json(body, { status })), companies] } } } })
 
 const meta = {
@@ -16,7 +19,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     ...storyContext('apps/web/app/pages/customers/new.vue:26', 'نموذج إنشاء العميل وتعديله: الاسم والجوال والبريد، وخيار فرد/شركة بحسب أنواع العملاء في الإعدادات، وحقول الشركة المخصصة. عند تطابق الجوال يعرض العملاء المطابقين ليفتح أحدهم أو ينشئ عميلًا جديدًا.'),
-    msw: { handlers: { api: [manage, companies] } },
+    msw: { handlers: { api: [manage, companies, countries] } },
   },
   args: { settings, backTo: '/customers' },
 } satisfies Meta<typeof CustomerForm>
@@ -40,3 +43,8 @@ export const SameNumber: Story = {
   name: 'عملاء بالرقم نفسه',
   ...answer(409, { code: 'conflict', message: 'customers share this phone', details: { candidates: [{ id: 41, name: 'منى العتيبي', phone_last4: '0001' }] } }),
 }
+export const EditCompanyIdentity: Story = { name: 'تعديل شركة: هوية الشركة والعنوان والشعار', args: { customer: customers[1] } }
+export const EditCompanyWithoutCountryList: Story = { name: 'تعديل شركة: رفض الخادم قائمة الدول (الدولة المحفوظة معطّلة)', args: { customer: customers[1] }, parameters: { msw: { handlers: { api: [manage, companies, http.get('/api/v1/customers/settings/countries', () => HttpResponse.json({ code: 'forbidden', message: 'forbidden' }, { status: 403 }))] } } } }
+export const ReferenceRefused: Story = { name: 'مرجع خارجي مستخدم', args: { customer: customers[1] }, ...refuseCompany('external_ref') }
+export const CountryRefused: Story = { name: 'دولة غير صالحة', args: { customer: customers[1] }, ...refuseCompany('address.country_id') }
+export const LogoRefused: Story = { name: 'شعار مرفوض', args: { customer: customers[1] }, ...refuseCompany('logo') }

@@ -41,6 +41,8 @@ export async function allOperationCounts(pool: Pool) {
   return result.rows[0]
 }
 
+export const OPERATION_FEED_PAGE_SIZE = 25
+
 export async function allOperations(pool: Pool, tenantId: string, page: number, statuses: string[] | null) {
   // One snapshot covers page and total, including pages beyond the final row.
   const result = await pool.query(`WITH feed AS (
@@ -51,9 +53,9 @@ export async function allOperations(pool: Pool, tenantId: string, page: number, 
     SELECT ${SHARED_FIELDS} FROM ${SHARED_FROM}
     WHERE ($1::uuid IS NULL OR j.control_tenant_id=$1::uuid) AND ($3::text[] IS NULL OR j.state=ANY($3))
   ), page AS (
-    SELECT * FROM feed ORDER BY created_at DESC,source ASC,id DESC LIMIT 25 OFFSET $2
+    SELECT * FROM feed ORDER BY created_at DESC,source ASC,id DESC LIMIT ${OPERATION_FEED_PAGE_SIZE} OFFSET $2
   ) SELECT totals.total,page.* FROM (SELECT count(*)::int AS total FROM feed) totals
-    LEFT JOIN page ON true ORDER BY page.created_at DESC,page.source ASC,page.id DESC`, [tenantId || null, (page - 1) * 25, statuses])
+    LEFT JOIN page ON true ORDER BY page.created_at DESC,page.source ASC,page.id DESC`, [tenantId || null, (page - 1) * OPERATION_FEED_PAGE_SIZE, statuses])
   const items = result.rows.filter(row => row.id !== null).map(({ total: _total, ...row }) => row)
   return { items: await withTenantLabels(pool, items), total: result.rows[0].total }
 }

@@ -212,7 +212,7 @@ class TestMeCommercial(LiwanApiCase):
             'schema_version': 1, 'mode': 'saas', 'self_service_available': False,
         })
         self.assertEqual(set(body['platform']), {
-            'schema_version', 'policy_revision', 'state', 'valid_until',
+            'schema_version', 'policy_revision', 'state', 'is_demo', 'demo_expires_at', 'valid_until',
             'read_only', 'readable_features', 'writable_features',
         })
         self.assertFalse(any(key.startswith('billing.') for key in body['capabilities']))

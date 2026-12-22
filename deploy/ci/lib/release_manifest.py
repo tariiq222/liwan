@@ -13,7 +13,7 @@ manifest format has fields a reviewer normally fills in, which CI cannot judge, 
 is conservative: mode ``infrastructure_maintenance``, every LiwanOS module listed for upgrade, and
 compatibility evidence that names this workflow run, not a human review. ``images`` carries every
 published image, including the ones the release manifest format has no field for (proxy, AI egress,
-mail relay), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
+mail relay and, once released, the vendor images ``liwan-odoo-vendor`` and ``liwan-web-vendor``), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
 the same references, the digest of the image of each architecture the document covers: ``linux/amd64`` alone for every
 document the publish workflow writes (every LiwanOS server is x86_64); the reader also accepts a document that covers
 ``linux/arm64`` or both. Every reference covers the same architectures, and a host pulls the image of its own architecture. The document has no

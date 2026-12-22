@@ -68,6 +68,8 @@
       "definition": "Product details",
       "definitionHint": "The name, type, price, tax and what your team sees when choosing the product.",
       "name": "Name",
+      "code": "Code",
+      "codeHint": "The reference your team uses for the product, unique among products.",
       "nameRequired": "Enter the product name",
       "type": "Type",
       "price": "Price",
@@ -96,6 +98,7 @@
       },
       "errors": {
         "name": "The product name is not valid",
+        "code": "This code is not valid or another product already uses it",
         "type": "The product type is not valid",
         "list_price": "The price is not valid",
         "description": "The description is not valid",

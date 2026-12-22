@@ -34,7 +34,7 @@ const round2 = value => Math.round(value * 100) / 100
 
 // id -> the product template: its name, type and the unit price as typed on it.
 const freshProducts = () => [
-  { id: 1, name: 'باقة أساسية', type: 'service', unit_price: 120, description: 'اشتراك شهري للفرق الصغيرة', has_image: true, company: null, active: true, taxes: [VAT] },
+  { id: 1, name: 'باقة أساسية', code: 'PKG-BASIC', type: 'service', unit_price: 120, description: 'اشتراك شهري للفرق الصغيرة', has_image: true, company: null, active: true, taxes: [VAT] },
   { id: 2, name: 'باقة متقدمة', type: 'service', unit_price: 280, description: null, has_image: true, company: null, active: true, taxes: [VAT] },
   { id: 3, name: 'باقة الأعمال', type: 'service', unit_price: 450, description: null, has_image: true, company: null, active: true, taxes: [VAT] },
   { id: 201, name: 'شاي أخضر', type: 'goods', unit_price: 22, description: null, has_image: true, company: null, active: true, taxes: [VAT] },
@@ -60,7 +60,7 @@ function priceOf(product, registered) {
 
 function dump(product, registered) {
   return {
-    id: product.id, name: product.name, type: product.type, description: product.description, has_image: product.has_image,
+    id: product.id, name: product.name, type: product.type, description: product.description, has_image: product.has_image, code: product.code ?? null,
     list_price: product.unit_price, price: priceOf(product, registered), company: product.company, active: product.active,
     ...(registered ? { taxes: product.taxes } : {}),
   }
@@ -68,7 +68,7 @@ function dump(product, registered) {
 
 const pickOf = product => {
   const { unit_price, amount_untaxed, amount_tax, amount_total, currency } = priceOf(product, true)
-  return { id: product.id, name: product.name, type: product.type, unit_price, amount_untaxed, amount_tax, amount_total, currency }
+  return { id: product.id, name: product.name, code: product.code ?? null, type: product.type, unit_price, amount_untaxed, amount_tax, amount_total, currency }
 }
 
 /** One page of the pick list: `q` filters by name, `limit` and `offset` page it. */
@@ -126,6 +126,10 @@ function parseValues(body, registered) {
     } else if (key === 'description') {
       if (value !== null && (typeof value !== 'string' || value.length > 4000)) return { failure: invalid('description') }
       stored.description = value
+    } else if (key === 'code') {
+      const text = value === null ? '' : value
+      if (typeof text !== 'string' || text.trim().length > 64) return { failure: invalid('code') }
+      stored.code = text.trim() || null
     } else if (key === 'image') {
       if (value !== null && !isImage(value)) return { failure: invalid('image') }
       stored.has_image = value !== null
@@ -140,12 +144,16 @@ function parseValues(body, registered) {
   return { stored }
 }
 
+const codeTaken = (code, id) => code && products.some(product => product.id !== id && product.code === code)
+const codeRefusal = () => refusal(422, 'invalid', 'this product code is already used by another product', { field: 'code' })
+
 function create(body, caps, registered) {
   if (typeof body.name !== 'string' || !('type' in body)) return invalid(typeof body.name === 'string' ? 'type' : 'name', 'name and type are required')
   const keys = Object.keys(body)
   if (!caps.includes('products.manage') || (keys.includes('list_price') && !caps.includes('products.prices.manage'))) return refusal(403, 'forbidden', 'forbidden')
   const parsed = parseValues(body, registered)
   if (parsed.failure) return parsed.failure
+  if (codeTaken(parsed.stored.code, null)) return codeRefusal()
   const product = {
     id: nextId++, description: null, has_image: false, unit_price: 0, active: true, taxes: [VAT],
     company: settings.sharing === 'establishment' ? null : ROOT_COMPANY, ...parsed.stored,
@@ -160,6 +168,7 @@ function patch(product, body, caps, cookie, registered) {
   if (denied) return denied
   const parsed = parseValues(body, registered)
   if (parsed.failure) return parsed.failure
+  if (codeTaken(parsed.stored.code, product.id)) return codeRefusal()
   Object.assign(product, parsed.stored)
   return { status: 200, body: dump(product, registered) }
 }
