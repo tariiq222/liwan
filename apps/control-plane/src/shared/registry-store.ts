@@ -2,7 +2,8 @@ import { isCommercialEnrollmentActor, requireCommercialEnrollmentAuthority } fro
 import { isTenantDeletionActor, requireTenantDeletionAuthority } from './tenant-deletion-authority.js'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
-import { lstat, readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, open, readFile } from 'node:fs/promises'
 import { withPublicationLock, beginPublication, completePublication } from './registry-publisher.js'
 import { prepareCommercialRestorePublication, revalidateCommercialRestorePublication, type CommercialRestoreRunner } from './shared-backup.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
@@ -166,6 +167,37 @@ async function fileExists(path: string) {
     throw error
   }
 }
+const publishedSnapshotSchema = registrySnapshotSchema.refine(f => f.snapshotRevision > 0 || !f.targets.length)
+
+/** Read the registry authority only between completed publications. Readers compare
+ * the returned revision with their independently observed database snapshot. */
+export async function readCompletedRegistry(path: string) {
+  try {
+    if (await fileExists(`${path}.pending`)) return null
+    const openFile = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    let snapshot: z.infer<typeof publishedSnapshotSchema>
+    try {
+      const before = await openFile.stat({ bigint: true })
+      if (!before.isFile()) return null
+      snapshot = publishedSnapshotSchema.parse(JSON.parse(await openFile.readFile('utf8')))
+      const after = await lstat(path, { bigint: true })
+      if (before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs) return null
+    } finally {
+      await openFile.close()
+    }
+    if (await fileExists(`${path}.pending`)) return null
+    const ids = new Set<string>(), hosts = new Set<string>(), resources = new Set<string>()
+    for (const target of snapshot.targets) {
+      if (ids.has(target.tenantId) || hosts.has(target.host) || resources.has(target.database)) return null
+      ids.add(target.tenantId)
+      hosts.add(target.host)
+      resources.add(target.database)
+    }
+    return snapshot
+  } catch {
+    return null
+  }
+}
 /** The published file's snapshot revision, or null when the file is missing. Anything that is not a regular file holding a valid
  * snapshot is refused, never replaced. Revision 0 without targets is the deny-all bootstrap; the readers (`validateRegistry`
  * in `apps/web/server/utils/tenantRegistry.ts`) accept no revision 0 with targets, so neither does recovery. */
@@ -174,7 +206,7 @@ async function publishedRevision(path: string) {
   try {
     // lstat, not stat: a link, FIFO or device must never be followed or read while both locks are held.
     if (!(await lstat(path)).isFile()) throw unreadable
-    const file = registrySnapshotSchema.refine(f => f.snapshotRevision > 0 || !f.targets.length).parse(JSON.parse(await readFile(path, 'utf8')))
+    const file = publishedSnapshotSchema.parse(JSON.parse(await readFile(path, 'utf8')))
     return file.snapshotRevision
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null

@@ -2,9 +2,8 @@
 import type { InboxChannelHealth, InboxQualityRating } from '@liwan/contracts'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 
-// Meta's last known view of a WhatsApp number: the account-state banner (only when something is wrong) and the metric
-// tiles (quality, messaging limit, throughput, verified name, code verification). It reads nothing and writes nothing.
-const props = defineProps<{ health: InboxChannelHealth }>()
+// The provider's last known number health. Meta supplies additional account and verification metrics.
+const props = defineProps<{ health: InboxChannelHealth; twilio?: boolean }>()
 const { t, te } = useI18n()
 
 const QUALITY_TONE: Record<InboxQualityRating, 'success' | 'warning' | 'danger' | 'neutral'> = { green: 'success', yellow: 'warning', red: 'danger', unknown: 'neutral' }
@@ -31,7 +30,7 @@ const nameHint = computed(() => {
 
 <template>
   <div class="flex min-w-0 flex-col gap-(--liwan-gap-card)" data-testid="inbox-health-card">
-    <SharedRecordSection v-if="accountBanner" variant="action" :title="t(`inbox.health.account.${accountBanner}`)" :description="bannerDescription" data-testid="inbox-health-banner" :data-state="accountBanner" />
+    <SharedRecordSection v-if="!props.twilio && accountBanner" variant="action" :title="t(`inbox.health.account.${accountBanner}`)" :description="bannerDescription" data-testid="inbox-health-banner" :data-state="accountBanner" />
     <section class="liwan-card-grid" :aria-label="t('inbox.health.tilesLabel')">
       <SharedMetricTile
         density="compact" icon="i-lucide-gauge" :label="t('inbox.health.tiles.quality')" :value="t(`inbox.health.quality.${health.quality_rating}`)"
@@ -42,19 +41,19 @@ const nameHint = computed(() => {
         :hint="t('inbox.health.tiles.limitHint')" data-testid="inbox-health-limit"
       />
       <SharedMetricTile
-        density="compact" icon="i-lucide-zap" :label="t('inbox.health.tiles.throughput')" :value="t(`inbox.health.throughput.${health.throughput_level}`)"
+        v-if="!props.twilio" density="compact" icon="i-lucide-zap" :label="t('inbox.health.tiles.throughput')" :value="t(`inbox.health.throughput.${health.throughput_level}`)"
         data-testid="inbox-health-throughput"
       />
       <SharedMetricTile
-        density="compact" icon="i-lucide-badge-check" :label="t('inbox.health.tiles.name')" :value="health.verified_name ?? t('inbox.health.tiles.noName')"
-        :hint="nameHint" :tone="NAME_TONE[health.name_status]" data-testid="inbox-health-name"
+        v-if="!props.twilio || health.verified_name" density="compact" icon="i-lucide-badge-check" :label="t('inbox.health.tiles.name')" :value="health.verified_name ?? t('inbox.health.tiles.noName')"
+        :hint="props.twilio ? undefined : nameHint" :tone="NAME_TONE[health.name_status]" data-testid="inbox-health-name"
       />
       <SharedMetricTile
-        density="compact" icon="i-lucide-shield-check" :label="t('inbox.health.tiles.code')" :value="health.code_verified ? t('inbox.health.tiles.verified') : t('inbox.health.tiles.unverified')"
+        v-if="!props.twilio" density="compact" icon="i-lucide-shield-check" :label="t('inbox.health.tiles.code')" :value="health.code_verified ? t('inbox.health.tiles.verified') : t('inbox.health.tiles.unverified')"
         :tone="health.code_verified ? 'success' : 'warning'" data-testid="inbox-health-code"
       />
       <SharedMetricTile
-        density="compact" icon="i-lucide-phone" :label="t('inbox.health.tiles.number')" :value="health.display_phone_number ? `+${health.display_phone_number}` : null"
+        v-if="!props.twilio || health.display_phone_number" density="compact" icon="i-lucide-phone" :label="t('inbox.health.tiles.number')" :value="health.display_phone_number ? `+${health.display_phone_number}` : null"
         value-dir="ltr" data-testid="inbox-health-number"
       />
     </section>

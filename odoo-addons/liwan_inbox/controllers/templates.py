@@ -89,7 +89,10 @@ class TemplateController(http.Controller):
         but does not administer the channel itself."""
         channel = get_channel(channel_id, MANAGE_TEMPLATES, MANAGE_CHANNELS, CAMPAIGNS, MANAGE_FLOWS)
         require_kind(channel, 'whatsapp')
-        return dump_ref(channel)
+        ref = dump_ref(channel)
+        if channel._liwan_is_twilio():
+            ref.update(provider='twilio', has_meta=channel._liwan_has_meta())
+        return ref
 
     @http.route('/api/v1/inbox/channels/<int:channel_id>/templates', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
@@ -152,6 +155,8 @@ class TemplateController(http.Controller):
     @requires_capability(MANAGE_TEMPLATES)
     def edit_template(self, template_id, **payload):
         template = get_template(template_id, MANAGE_TEMPLATES)
+        if template.channel_id._liwan_is_twilio():
+            reject('Twilio templates cannot be edited here after creation')
         parsed = parse_template_write(template.channel_id, payload, template)
         try:
             template._liwan_edit_remote(parsed.values)
@@ -180,7 +185,10 @@ class TemplateController(http.Controller):
     @requires_capability(MANAGE_TEMPLATES)
     def upload_sample(self, channel_id, **payload):
         """Store the sample file of a media header; it is the uploader's own until a template uses it or a day passes."""
-        require_kind(get_channel(channel_id, MANAGE_TEMPLATES), 'whatsapp')
+        channel = get_channel(channel_id, MANAGE_TEMPLATES)
+        require_kind(channel, 'whatsapp')
+        if channel._liwan_is_twilio():
+            reject('Twilio templates support text only', 'header')
         name, raw, mimetype = parse_sample_upload(payload)
         attachment = request.env['ir.attachment'].create({
             'name': name, 'raw': raw, 'mimetype': mimetype, 'type': 'binary',

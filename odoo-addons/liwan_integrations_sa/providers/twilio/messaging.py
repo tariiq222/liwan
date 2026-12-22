@@ -49,7 +49,12 @@ def send_message(external_id, credentials, message):
         if message.get('content_variables'):
             data['ContentVariables'] = json.dumps(message['content_variables'], ensure_ascii=False)
     else:
-        data['Body'] = message['body']
+        if message['body'] is not None:
+            data['Body'] = message['body']
+        if message.get('media_url'):
+            data['MediaUrl'] = message['media_url']
+        if message.get('persistent_action'):
+            data['PersistentAction'] = message['persistent_action']
     if message.get('status_callback'):
         data['StatusCallback'] = message['status_callback']
     answer = client.call('POST', client.account_url(external_id, '/Messages'), credentials, external_id, data=data)

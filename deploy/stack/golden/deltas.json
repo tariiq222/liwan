@@ -44,7 +44,7 @@
    "services.db.mem_reservation": "18253611008",
    "services.db.oom_score_adj": -900,
    "services.guard.mem_limit": "268435456",
-   "services.odoo-egress.environment.AI_EGRESS_HOSTS": "api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,api.twilio.com,lookups.twilio.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,gw-fatoora.zatca.gov.sa,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com",
+   "services.odoo-egress.environment.AI_EGRESS_HOSTS": "api.authentica.sa,graph.facebook.com,lookaside.fbsbx.com,business-api.tiktok.com,.tiktokcdn.com,.tiktokcdn-us.com,.tiktokv.com,api.twilio.com,lookups.twilio.com,messaging.twilio.com,mms.twiliocdn.com,content.twilio.com,ksa.paymob.com,uae.paymob.com,accept.paymob.com,oman.paymob.com,api.moyasar.com,gw-fatoora.zatca.gov.sa,ctrl.email.me-jeddah-1.oci.oraclecloud.com,logging.me-jeddah-1.oci.oraclecloud.com",
    "services.odoo-egress.mem_limit": "134217728",
    "services.odoo-mail.environment.ODOO_MAIL_RESERVED_DOMAINS": "REPLACE_WITH_RESERVED_MAIL_DOMAINS",
    "services.odoo-mail.environment.ODOO_MAIL_SENDER": "REPLACE_WITH_PLATFORM_MAIL_SENDER",

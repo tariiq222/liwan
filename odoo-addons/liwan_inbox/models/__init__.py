@@ -71,5 +71,7 @@ from . import (
     tiktok_shortcut,
     tiktok_sync,
     tiktok_unbind,
+    twilio_content,
+    twilio_media,
     working_hours,
 )

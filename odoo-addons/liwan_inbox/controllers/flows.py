@@ -84,6 +84,13 @@ def list_domain(channel, args):
         if sendable != 'true':
             reject('sendable must be true when given', 'sendable')
         domain += [('status', '=', 'published'), ('health', '!=', 'blocked')]
+        if channel._liwan_is_twilio():
+            if not channel._liwan_has_meta():
+                return [('id', '=', False)]
+            domain += [
+                ('meta_business_account_id', '=', channel.meta_connection_id.external_id),
+                ('provider_flow_id', '!=', False), ('screen_ids', '!=', False),
+            ]
     return domain
 
 

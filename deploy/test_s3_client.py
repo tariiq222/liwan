@@ -346,6 +346,24 @@ class TestS3StoreOverAnInjectedTransport(unittest.TestCase):
         store = s3_client.S3Store(self.credentials, transport=lambda request: replies.pop(0))
         self.assertEqual(store.list('t/'), ['t/a', 't/c'])
 
+    def test_an_ambiguous_page_is_not_a_complete_inventory(self):
+        for body in (b'<Contents><Key>t/a</Key></Contents>',
+                     b'<IsTruncated>false</IsTruncated><Contents></Contents>',
+                     b'<IsTruncated>unexpected</IsTruncated>',
+                     b'<IsTruncated>false</IsTruncated><NextContinuationToken>extra</NextContinuationToken>'):
+            with self.subTest(body=body):
+                self.reply = (200, {}, b'<ListBucketResult>' + body + b'</ListBucketResult>')
+                with self.assertRaises(s3_client.StorageError):
+                    self.store.list('t/')
+
+    def test_a_repeated_continuation_token_refuses_instead_of_returning_partial_inventory(self):
+        page = (200, {}, b'<ListBucketResult><IsTruncated>true</IsTruncated>'
+                         b'<NextContinuationToken>same</NextContinuationToken></ListBucketResult>')
+        replies = iter((page, page, (200, {}, b'<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>')))
+        store = s3_client.S3Store(self.credentials, transport=lambda request: next(replies))
+        with self.assertRaises(s3_client.StorageError):
+            store.list('t/')
+
     def test_list_refuses_an_error_answer(self):
         with self.assertRaises(s3_client.StorageError):
             s3_client.S3Store(

@@ -29,18 +29,34 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from deploy.backup.artifact import DATABASE_MEMBER, MANIFEST_NAME, OBJECTS_DIRECTORY, footprints, tar_members
+from deploy.backup import bucket
+from deploy.backup.artifact import (
+    CONTENTS_MEMBER, DATABASE_MEMBER, MANIFEST_NAME, OBJECTS_DIRECTORY, footprints, tar_members,
+)
 from deploy.backup.bucket import BUCKET_REFERENCE_SEPARATOR
 from deploy.backup.capture import RTO_SECONDS
 from deploy.backup.disk_space import STORAGE_RESERVE_BYTES, Disk, require_restore_storage, space_for
+from deploy.backup.dump import build_pg_restore_table_argv
 from deploy.backup.errors import BackupError, BackupHeldError, StorageInsufficientError, require
 from deploy.backup.lock import ReleaseHold, lock_directory
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, BackupManifest, as_utc, parse_stamp, require_tenant
-from deploy.backup.recover import fetch_artifact, latest_artifact
-from deploy.backup.verify import check_backup_integrity, load_manifest_integrity, read_back
+from deploy.backup.recover import FetchedArtifact, PinnedArtifact, fetch_artifact, pin_artifact, require_pinned, select_pinned
+from deploy.backup.tenant_storage import (
+    STORAGE_CODE, TenantStorage, require_storage_record, storage_rows_from_dump,
+)
+from deploy.backup.verify import (
+    ATTACHMENT_PAGE_SIZE,
+    attachment_references,
+    attachment_rows,
+    check_backup_integrity,
+    load_manifest_integrity,
+    read_back,
+    require_attachment_bytes,
+)
 from deploy.release.tenant_postgres import (
     ODOO_RUNTIME_ROLE,
     POSTGRES_ADMIN_ROLE,
@@ -229,8 +245,8 @@ print(json.dumps([os.stat('/var/lib/odoo').st_dev,usage.total,usage.free]))
 def check_files_script(database: str) -> str:
     """The script the ``odoo`` container runs to check every attachment file of ``database`` against its row.
 
-    Every referenced file gets SHA1, size and containment checks. The rows (``[id, store_fname, checksum, size]``)
-    arrive on stdin as JSON: one argv string is capped at 128 KiB and the list grows with the tenant. A row that
+    Every referenced file gets SHA1, size and containment checks. Rows carry an ID, name, checksum and size.
+    They arrive on stdin as JSON because one argv string is capped at 128 KiB. A row that
     names a path of another shape, such as a bucket object (``<storage code>://<key>``), is a refusal, never a skip.
     A dot on stderr for every 64 MiB or 1000 files read tells the caller the check still moves.
     """
@@ -284,8 +300,6 @@ STAGE_TIMEOUT_SECONDS = RTO_SECONDS
 # The PostgreSQL clients run inside a `db` container, so the password reaches libpq through the service environment only.
 ADMIN_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
 RUNTIME_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$ODOO_DB_PASSWORD"; exec "$@"'
-SQL_ATTACHMENT_ROWS = ("SELECT coalesce(json_agg(json_build_array(id, store_fname, checksum, coalesce(file_size, 0)) ORDER BY id), '[]'::json) "
-                       'FROM ir_attachment WHERE store_fname IS NOT NULL')
 # The only stderr words that reach a record: what a stage says on purpose, never the text around them.
 REFUSAL_WORDS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable', 'attachment_path',
                  'attachment_missing', 'attachment_bytes', 'target_exists', 'archive_limit', 'path_invalid',
@@ -359,9 +373,13 @@ class RestoreRequest:
     record_path: Path
     reason: str
     captured_at: str | None = None
+    attachment_storage: TenantStorage | None = field(default=None, repr=False)
+    artifact_ref: PinnedArtifact | None = None
 
     def __post_init__(self) -> None:
         require_tenant(self.tenant)
+        require(self.captured_at is None or self.artifact_ref is None,
+                '--captured-at and --artifact-ref are mutually exclusive')
         require(0 < len(self.reason) <= MAX_REASON_CHARACTERS and self.reason.isprintable(),
                 f'--reason must be one printable line of at most {MAX_REASON_CHARACTERS} characters')
         require(self.record_path.is_absolute() and self.record_path.parent.is_dir() and not os.path.lexists(self.record_path),
@@ -515,18 +533,19 @@ class _Stack:
         return answer
 
 
-def _select_artifact(store: ObjectStore, tenant: str, captured_at: str | None):
-    """The artifact to restore: the newest retention one, or the one captured at ``captured_at``; never a candidate."""
-    if captured_at is None:
-        ref = latest_artifact(store, tenant)
-        require(ref is not None, f'tenant {tenant!r} has no complete retention artifact to restore')
-        return ref
-    moment = parse_stamp(captured_at)
-    every = [ref for refs in footprints(store, tenant, kinds=CAPTURE_KINDS).values() for ref in refs if ref.captured_at == moment]
-    require(bool(every), f'tenant {tenant!r} has no complete artifact captured at {captured_at}')
-    chosen = every[0]
-    require(chosen.kind != KIND_CANDIDATE, 'a candidate artifact is an operator copy and is not restored under the original name')
-    return chosen
+def _restore_pin(store: ObjectStore, keyring: Keyring, request: RestoreRequest, database: str) -> PinnedArtifact:
+    if request.artifact_ref is not None:
+        request.artifact_ref.require_binding(request.tenant, database)
+        return request.artifact_ref
+    if request.captured_at is not None:  # keep the exact-stamp guard for the manual operator command
+        moment = parse_stamp(request.captured_at)
+        refs = [ref for group in footprints(store, request.tenant, kinds=CAPTURE_KINDS).values()
+                for ref in group if ref.captured_at == moment]
+        require(bool(refs), f'tenant {request.tenant!r} has no complete artifact captured at {request.captured_at}')
+        require(all(ref.kind != KIND_CANDIDATE for ref in refs), 'a candidate artifact is an operator copy; use a retention artifact reference')
+        require(len(refs) == 1, 'more than one artifact at the requested time; use --artifact-ref')
+        return pin_artifact(store, keyring, refs[0], database)
+    return select_pinned(store, keyring, source=request.tenant, scope=database)
 
 
 def _failure_of(error: BaseException) -> dict[str, str]:
@@ -586,10 +605,10 @@ def restore_original(
     ``restore_verified`` is false when a stage or the read-back failed and the run removed what it had created.
     """
     database = request.database
-    ref = _select_artifact(store, request.tenant, request.captured_at)
-    manifest = BackupManifest.from_json(store.get(ref.manifest_key), keyring)
-    require((manifest.tenant, manifest.kind, manifest.captured_at) == (request.tenant, ref.kind, ref.captured_at),
-            'the authenticated manifest does not name the tenant asked for')
+    require(request.attachment_storage is None or request.attachment_storage.database == database,
+            'original attachment storage disagrees with the registry')
+    pin = _restore_pin(store, keyring, request, database)
+    manifest = require_pinned(store, keyring, pin)
     hold = ReleaseHold(lock_directory())
     if hold.acquire([database], wait_seconds=0):
         raise BackupHeldError(database)
@@ -597,7 +616,7 @@ def restore_original(
         with _terminating_on_signal():
             return _OriginalRestore(request, database, _Stack(request.runtime, runner), store, keyring, runner, as_utc(now),
                                     clock, os.environ if environ is None else environ,
-                                    hostname or socket.gethostname()).run(ref, manifest)
+                                    hostname or socket.gethostname()).run(pin, manifest)
     finally:
         hold.release()
 
@@ -612,6 +631,9 @@ class _OriginalRestore:
         self.created = _Created()
         self.began = clock()
         self.bucket_references = 0
+        self.bucket_objects_verified = 0
+        self.bucket_binding_verified = False
+        self.bucket_writes_attempted = False
         self.classification_path = request.runtime.state_dir / 'classifications' / f'{database}.json'
 
     # -- refusals: nothing is created, written or removed before they have all passed ---------------------------------
@@ -630,7 +652,7 @@ class _OriginalRestore:
         if self.stack.serving_containers():
             raise RestoreStageError('container-check', 'odoo_appeared')
 
-    def recheck_before_create(self, manifest) -> None:
+    def recheck_before_create(self, manifest: BackupManifest) -> None:
         """Every check of the start again, now that the artifact is fetched: the hours since may have changed the host.
 
         The hold excludes releases and captures only; a provisioning effect for the same name, or a started Odoo, is not
@@ -645,7 +667,7 @@ class _OriginalRestore:
             raise RestoreStageError('pre-create-check', str(error)) from error
         self.require_room(manifest, fetched=True)
 
-    def require_room(self, manifest, *, fetched: bool) -> None:
+    def require_room(self, manifest: BackupManifest, *, fetched: bool) -> None:
         """Both disks hold the restore at its largest; asked before the fetch, and again before anything is created."""
         answer = self.stack.odoo_script('storage', DOCKER_DISK_SCRIPT)
         try:
@@ -669,10 +691,11 @@ class _OriginalRestore:
             raise BackupError(f'{path} cannot be read: {error.strerror}') from error
         require(same, f'{path} exists and is not the classification of {self.database}')
 
-    def fetch_and_check(self, ref, work: Path):
+    def fetch_and_check(self, pin: PinnedArtifact, work: Path):
         """The artifact in the private work directory, checked against the registry and against its own digests."""
         try:
-            fetched = fetch_artifact(self.store, ref, work / 'artifact', keyring=self.keyring, runner=self.runner)
+            fetched = fetch_artifact(self.store, pin.ref, work / 'artifact', keyring=self.keyring, runner=self.runner,
+                                     expected_manifest_sha256=pin.manifest_sha256)
         except OSError as error:
             raise BackupError(f'the artifact could not be fetched into the state directory: {error.strerror}') from error
         source_manifest = load_manifest_integrity(fetched.artifact_dir / MANIFEST_NAME)
@@ -703,7 +726,7 @@ class _OriginalRestore:
             except OSError as error:
                 raise BackupError(f'cannot remove the stale work directory {entry}: {error.strerror}') from error
 
-    def run(self, ref, manifest) -> dict[str, object]:
+    def run(self, pin: PinnedArtifact, manifest: BackupManifest) -> dict[str, object]:
         self.require_not_served()
         self.require_empty()
         self.require_classification_free()
@@ -714,17 +737,51 @@ class _OriginalRestore:
         except OSError as error:
             raise BackupError('cannot create the private work directory in the state directory') from error
         with work:
-            fetched, integrity = self.fetch_and_check(ref, Path(work.name))
+            work_path = Path(work.name)
+            fetched, integrity = self.fetch_and_check(pin, work_path)
+            index = bucket.parse_index((fetched.artifact_dir / CONTENTS_MEMBER).read_bytes())
+            target = self.prepare_bucket(fetched.artifact_dir, work_path, index)
             try:
                 write_new_file(self.request.record_path, self._record_bytes('started', None, False, fetched, None), 0o644)
             except OSError as error:
                 raise BackupError('cannot write the record') from error
-            return self.mutate(fetched, integrity, Path(work.name))
+            return self.mutate(fetched, integrity, work_path, index, target)
 
-    def mutate(self, fetched, integrity, work: Path) -> dict[str, object]:
+    def prepare_bucket(self, artifact_dir: Path, work: Path, index: dict[str, str]) -> bucket.TenantBucket | None:
+        external_keys = [key for key in index if bucket.is_external_key(key)]
+        storage = self.request.attachment_storage
+        restore_argv = build_pg_restore_table_argv(table='fs_storage', container=True)
+        with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
+            data = self.stack.db_script('inspect-storage', f'exec {shlex.join(restore_argv)}',
+                                       self.database, stdin=dump)
+        script = work / 'fs_storage.sql'
+        write_new_file(script, data.encode('utf-8'), 0o600)
+        try:
+            rows = storage_rows_from_dump(script)
+            if not rows:
+                require(not external_keys and storage is None,
+                        'the artifact lacks the expected original storage binding')
+                return None
+            require(storage is not None, 'the artifact has no trusted original attachment bucket binding')
+            require(len(rows) == 1 and rows[0][0] == STORAGE_CODE,
+                    'the artifact has an unexpected storage binding')
+            remote = storage.original_bucket()
+            require_storage_record(rows, storage.original, require_runtime_keys=True)
+            remote.require_empty()
+        finally:
+            script.unlink()
+        self.bucket_binding_verified = True
+        if not external_keys:
+            return None
+        target = bucket.TenantBucket(None, remote, STORAGE_CODE)
+        for key in external_keys:
+            target.remote_key(key)
+        return target
+
+    def mutate(self, fetched, integrity, work: Path, index: dict[str, str], target: bucket.TenantBucket | None) -> dict[str, object]:
         verified, failure, checks = False, None, None
         try:
-            checks = self.restore_and_verify(fetched, integrity, work)
+            checks = self.restore_and_verify(fetched, integrity, work, index, target)
             verified = bool(checks['verified'])
             if verified:
                 self.require_still_not_served()
@@ -743,7 +800,9 @@ class _OriginalRestore:
             self.rollback()
         return self.finish(fetched, verified, failure, checks)
 
-    def restore_and_verify(self, fetched, integrity, work: Path) -> dict[str, object]:
+    def restore_and_verify(
+        self, fetched, integrity, work: Path, index: dict[str, str], target: bucket.TenantBucket | None,
+    ) -> dict[str, object]:
         artifact_dir, database, stack = fetched.artifact_dir, self.database, self.stack
         self.recheck_before_create(fetched.manifest)
         try:
@@ -762,19 +821,31 @@ class _OriginalRestore:
             stack.db_script('restore-db', restore_database_script(database, DB_SERVICE), database, stdin=dump)
         with (artifact_dir / DATABASE_MEMBER).open('rb') as dump:
             stack.db_script('restore-ai', restore_ai_script(DB_SERVICE), database, stdin=dump)
-        self.unpack_files(fetched, work)
+        self.unpack_files(fetched, work, index)
         try:
-            return read_back(self.query, self.missing_attachments, integrity)
+            checks = read_back(self.query, lambda: self.check_attachments(fetched, index, target), integrity)
+            if checks['verified'] and target is not None:
+                self.require_still_not_served()
+                target.remote.require_empty()
+                self.bucket_writes_attempted = True
+                contents_sha256 = load_manifest_integrity(artifact_dir / MANIFEST_NAME)['contents_sha256']
+                self.bucket_objects_verified = bucket.populate(artifact_dir, target, str(contents_sha256),
+                                                               external_only=True)
+            return checks
         except (ValueError, TypeError, KeyError, IndexError) as error:
             # An answer that is not what the query promised (a count that is no number, rows that are no JSON).
             raise RestoreStageError('verify', f'unreadable_answer_{type(error).__name__}') from error
 
-    def unpack_files(self, fetched, work: Path) -> None:
+    def unpack_files(self, fetched: FetchedArtifact, work: Path, index: dict[str, str]) -> None:
         objects = fetched.artifact_dir / OBJECTS_DIRECTORY
-        keys = [path.relative_to(objects).as_posix() for path in sorted(objects.rglob('*')) if path.is_file()]
+        keys = [key for key in index if not bucket.is_external_key(key)]
+        count, size = fetched.manifest.contents_object_count, fetched.manifest.contents_object_bytes
+        if len(keys) != count:
+            # The already verified aggregate includes the remote objects. Only pack and budget the local subset.
+            count = len(keys)
+            size = sum((objects / key).stat().st_size for key in keys)
         archive = work / 'filestore.tar'
         pack_objects(objects, keys, archive)
-        count, size = fetched.manifest.contents_object_count, fetched.manifest.contents_object_bytes
         validate_archive(archive, count, size)
         self.created.files = True
         try:
@@ -788,14 +859,34 @@ class _OriginalRestore:
     def query(self, sql: str) -> str:
         return self.stack.psql('verify-query', ODOO_RUNTIME_ROLE, self.database, sql)
 
-    def missing_attachments(self, referenced: list[str]) -> list[str]:
-        """The attachments that could not be proven: bucket objects (no bucket is read) and files that fail the check."""
-        buckets = [name for name in referenced if BUCKET_REFERENCE_SEPARATOR in name]
-        self.bucket_references = len(buckets)
-        rows = [row for row in json.loads(self.query(SQL_ATTACHMENT_ROWS)) if BUCKET_REFERENCE_SEPARATOR not in row[1]]
-        if rows:
-            self.stack.odoo_script('check-files', check_files_script(self.database), input=json.dumps(rows, separators=(',', ':')))
-        return buckets
+    def check_attachments(
+        self, fetched: FetchedArtifact, index: dict[str, str], target: bucket.TenantBucket | None,
+    ) -> tuple[int, list[str]]:
+        """Check the pinned inventory and the local runtime bytes in bounded batches."""
+        rows = attachment_rows(self.query, fetched.manifest.attachment_count)
+        missing = []
+
+        def local_rows():
+            for name, reference in rows:
+                if BUCKET_REFERENCE_SEPARATOR in name:
+                    if not missing:
+                        missing.append(name)  # One unexpected reference suffices to fail the restore.
+                else:
+                    yield name, reference
+
+        if target is not None:
+            references = attachment_references(index, rows, target.reference_key)
+            require_attachment_bytes(fetched.artifact_dir, references)
+            self.bucket_references = sum(bucket.is_external_key(key) for key in references)
+        else:
+            references = attachment_references(index, local_rows(), bucket.filestore_reference_key)
+            self.bucket_references = len(missing)
+
+        local = ((key, ref.sha1, ref.size) for key, ref in references.items() if not bucket.is_external_key(key))
+        numbered = ((number, *row) for number, row in enumerate(local, 1))
+        while batch := list(islice(numbered, ATTACHMENT_PAGE_SIZE)):
+            self.stack.odoo_script('check-files', check_files_script(self.database), input=json.dumps(batch, separators=(',', ':')))
+        return len(references) + len(missing), missing
 
     def write_classification(self) -> None:
         """The last write of the restore: the file that lets Odoo start the tenant."""
@@ -810,6 +901,8 @@ class _OriginalRestore:
 
     def rollback(self) -> None:
         """Remove exactly what this run created; a step that cannot be undone is named in the record."""
+        if self.bucket_writes_attempted:
+            self.created.problems.append('bucket_objects')
         if self.created.database_unconfirmed and not self.created.database:
             self.created.problems.append('database_unconfirmed')
         steps = ((self.created.classification, 'classification', lambda: self.classification_path.unlink(missing_ok=True)),
@@ -845,6 +938,7 @@ class _OriginalRestore:
             'database': self.database,
             'artifact_key': fetched.ref.artifact_key,
             'artifact_captured_at': captured_at.isoformat(),
+            'artifact_kind': fetched.ref.kind,
             'source_manifest_sha256': fetched.manifest_sha256,
             'operator': self.environ.get('SUDO_USER') or self.environ.get('LOGNAME') or 'unknown',
             'reason': self.request.reason,
@@ -855,6 +949,8 @@ class _OriginalRestore:
             'data_loss_window_seconds': (self.started_at - captured_at).total_seconds(),
             'checks': (checks or {}).get('checks', {}),
             'bucket_references': self.bucket_references,
+            'bucket_objects_verified': self.bucket_objects_verified,
+            'bucket_binding_verified': self.bucket_binding_verified,
             'classification_written': self.created.classification,
             'failure': failure,
             'rollback_incomplete': self.created.problems,

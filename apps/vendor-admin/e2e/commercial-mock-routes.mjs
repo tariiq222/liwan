@@ -174,6 +174,26 @@ function clientRows() {
   return rows
 }
 
+function backupStatus(includeControl) {
+  const checked_at = '2026-12-20T10:00:00.000Z'
+  const uncovered = { state: 'uncovered', reported_at: null, captured_at: null, outcome: 'unknown', daily: 'unknown', prune: 'unknown', storage: null, rpo_breached: null }
+  return {
+    checked_at, total: 1,
+    control: includeControl ? {
+      scheduled: { ...uncovered, state: 'reported', reported_at: checked_at, captured_at: '2026-12-20T09:40:00.000Z', outcome: 'captured', daily: 'ok', prune: 'ok', storage: 'offsite', rpo_breached: false },
+      drill: null,
+      watch: { checked_at: '2026-12-20T09:57:00.000Z', status: 'fresh' },
+    } : null,
+    items: [{
+      tenant_id: '00000000-0000-4000-8000-0000000000ba', tenant_name: 'مساحة النسخ التجريبية', customer_id: null,
+      scheduled: uncovered,
+      watch: { checked_at: '2026-12-20T09:58:00.000Z', status: 'uncovered' },
+      drill: { finished_at: '2026-12-19T09:00:00.000Z', captured_at: '2026-12-19T08:00:00.000Z', elapsed_seconds: 35, verified: false },
+      manual: { backup_id: '00000000-0000-4000-8000-0000000000bb', created_at: '2026-12-19T08:00:00.000Z' },
+    }],
+  }
+}
+
 /** `capabilities` narrows /v1/context to the signed-in account; without it the fixture context is served whole. */
 export function handleCommercial(req, res, url, { capabilities } = {}) {
   const path = url.pathname
@@ -184,6 +204,7 @@ export function handleCommercial(req, res, url, { capabilities } = {}) {
   let m
   if (path === '/v1/context') send(capabilities ? { ...fixtures.context, capabilities: fixtures.context.capabilities.filter(name => capabilities.includes(name)) } : fixtures.context)
   else if (path === '/v1/overview') send(fixtures.overview)
+  else if (path === '/v1/backup-status') send(backupStatus(!capabilities || capabilities.includes('vendor.operations.run')))
   else if (path === '/v1/commercial/attention') send(attention(!capabilities || capabilities.includes('vendor.billing.manage'), url.searchParams.get('customer_id')))
   else if (path === '/v1/catalog') send({ items: fixtures.catalogVersions.items, total: fixtures.catalogVersions.items.length })
   else if (path === '/v1/audit') {

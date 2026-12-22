@@ -4,8 +4,8 @@
 ``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify``, ``drill``, ``restore-original`` and ``keys``.
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
 written or deleted), 3 not verified (the run finished but did not prove what it reports),
-5 refused because the workspace keeps files on object storage, which ``capture`` does not copy,
-75 held (a release holds the database; the capture wrote nothing and is not a failure).
+5 refused because the workspace uses an object store the operator has not configured as a trusted source,
+75 held by a release, and 76 a transient provider failure during capture.
 ``restore-original`` follows the same codes: 3 means the restore ran (or was terminated by a signal), failed and removed what
 it had created. It adds 4: the tenant is restored and verified but its record could not be written; the record is the JSON
 on stdout, and ``record_written`` is false in it.
@@ -23,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
@@ -45,17 +46,20 @@ from deploy.backup.errors import (
     BackupError, BackupHeldError, NamedRefusalError, ObjectStorageUnsupportedError, PurgeIncompleteError, TenantRetiredError, require,
 )
 from deploy.backup.keyring import keyring_from_environment
-from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
-from deploy.backup.recover import fetch_artifact, key_census, latest_artifact, newest_of_kind
+from deploy.backup.manifest import BACKUP_KINDS, CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
+from deploy.backup.recover import PinnedArtifact, fetch_artifact, key_census, latest_artifact, newest_of_kind, select_pinned
+from deploy.backup.reports import REPORT_DIR_ENV
 from deploy.backup.runs import read_runs
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
+from deploy.backup.tenant_storage import CONFIG_ENV as TENANT_STORAGE_CONFIG_ENV, tenant_storage
 from deploy.backup.tenant_restore import RestoreRequest, RestoreTerminated, load_runtime_config, restore_original
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
 from deploy.release import tenant_postgres
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from typing import TextIO
 
     from deploy.backup.store import ObjectStore
 
@@ -63,11 +67,14 @@ EXIT_OK = 0
 EXIT_REFUSED = 2
 EXIT_NOT_VERIFIED = 3
 EXIT_RECORD_UNWRITTEN = 4  # restore-original only: restored and verified, record not on disk
-EXIT_OBJECT_STORAGE = 5  # capture only: the workspace keeps files on object storage, which a capture does not copy
+EXIT_TRANSIENT = 76  # capture only: provider throttling or a confirmed timeout
+EXIT_OBJECT_STORAGE = 5  # capture only: unsupported or unconfigured attachment storage
 EXIT_HELD = 75  # EX_TEMPFAIL: try again later
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
 REGISTRY_TIMEOUT_SECONDS = 10
+
+_JSON_OUTPUT: ContextVar[TextIO | None] = ContextVar('backup_cli_json_output', default=None)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -97,6 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     retention = commands.add_parser('prune', help='delete artifacts beyond the retention windows')
     _add_source_arguments(retention)
+    retention.add_argument('--work-root', required=True, type=Path, help='where the survivor proof stages its download')
     retention.add_argument('--now', help='override the current time, ISO 8601 (tests only)')
 
     purge = commands.add_parser(
@@ -124,10 +132,17 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument('--kind', choices=CAPTURE_KINDS,
                        help='fetch the newest artifact of this kind; default: the newest retention artifact')
 
+    pin = commands.add_parser('pin', help='authenticate and print a retention artifact reference for restore')
+    _add_source_arguments(pin)
+    pin.add_argument('--kind', choices=BACKUP_KINDS)
+    pin.add_argument('--captured-at', help='choose an exact capture stamp; default: the newest retention copy')
+    pin.add_argument('--source-db', help='expected captured database; for tenant recovery before a registry is available')
+
     restore = commands.add_parser('verify', help='restore one extracted artifact into a scratch database')
     restore.add_argument('--backup-dir', required=True, type=Path,
                          help='the artifact directory: database.dump, objects.index, objects/ and manifest.json')
     restore.add_argument('--target-db', required=True)
+    restore.add_argument('--tenant', help='registry tenant whose isolated attachment bucket may be used for this target')
     restore.add_argument('--target-filestore', required=True, type=Path)
     restore.add_argument('--pg-restore', required=True)
     restore.add_argument('--psql', required=True)
@@ -156,13 +171,15 @@ def build_parser() -> argparse.ArgumentParser:
                           help='the shared-runtime.json of the stack the tenant runs in')
     original.add_argument('--record', required=True, type=Path, help='a new absolute path for the audit record')
     original.add_argument('--reason', required=True, help='why the tenant is restored, one line, kept in the record')
-    original.add_argument('--captured-at', help='restore the retention artifact captured at this stamp (YYYY-MM-DDTHHMMSSZ)')
+    selection = original.add_mutually_exclusive_group()
+    selection.add_argument('--captured-at', help='restore the retention artifact captured at this stamp (YYYY-MM-DDTHHMMSSZ)')
+    selection.add_argument('--artifact-ref', help='restore only the authenticated reference JSON from pin')
 
     key_report = commands.add_parser(
         'keys', help='count the stored artifacts per key id, to see which key files can be retired',
     )
 
-    for subparser in (take, retention, purge, freshness, fetch, original, key_report):
+    for subparser in (take, retention, purge, freshness, fetch, pin, original, key_report):
         subparser.add_argument('--store-root', type=Path, help='a filesystem store instead of a bucket')
     return parser
 
@@ -171,8 +188,10 @@ def main(
     argv: Sequence[str] | None = None,
     runner=watch.run,
     tools: RestoreTools | None = None,
+    *,
+    stdout: TextIO | None = None,
 ) -> int:
-    """Run one subcommand; ``runner`` and ``tools`` are the seams the offline tests replace."""
+    """Run one subcommand; an in-process caller can supply its own stream for the JSON result."""
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     handlers = {
         'capture': _run_capture,
@@ -181,11 +200,13 @@ def main(
         'age': _run_age,
         'status': _run_status,
         'fetch': _run_fetch,
+        'pin': _run_pin,
         'verify': _run_verify,
         'drill': _run_drill,
         'restore-original': _run_restore_original,
         'keys': _run_keys,
     }
+    output_token = _JSON_OUTPUT.set(stdout)
     try:
         return handlers[args.command](args, runner, tools)
     except PurgeIncompleteError as error:
@@ -197,6 +218,9 @@ def main(
     except BackupHeldError as error:
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return EXIT_HELD
+    except s3_client.TransientStorageError as error:
+        sys.stderr.write(f'backup_pipeline: {error}\n')
+        return EXIT_TRANSIENT if args.command == 'capture' else EXIT_REFUSED
     except NamedRefusalError as error:
         # The word is for a caller that reports it (the hourly run, the release); the line is for a reader.
         _write_json({'status': 'refused', 'reason': error.CODE})
@@ -206,6 +230,8 @@ def main(
         # s3_client's message carries no credential; this line never adds one.
         sys.stderr.write(f'backup_pipeline: {error}\n')
         return EXIT_REFUSED
+    finally:
+        _JSON_OUTPUT.reset(output_token)
 
 
 def _add_source_arguments(parser: argparse.ArgumentParser) -> None:
@@ -252,11 +278,14 @@ def _registry_source(args: argparse.Namespace) -> CaptureSource:
     if binding['retired']:
         raise TenantRetiredError(tenant)
     filestore = data_dir.resolve() / 'filestore' / str(binding['filestore'])
-    require(filestore.is_dir() and filestore.resolve() == filestore,
-            'the registered filestore must be an existing directory under the Odoo data directory without links')
+    database = str(binding['database'])
+    storage = tenant_storage(tenant, database, os.environ)
+    require(filestore.resolve() == filestore and (filestore.is_dir() or
+            (storage is not None and not os.path.lexists(filestore))),
+            'the registered filestore must be a directory under the Odoo data directory without links')
     return CaptureSource(
-        str(binding['database']), DirectoryBucket(filestore), args.pg_dump,
-        args.pg_host, args.pg_port, args.pg_user,
+        database, storage.capture_bucket(filestore) if storage else DirectoryBucket(filestore), args.pg_dump,
+        args.pg_host, args.pg_port, args.pg_user, attachment_storage=storage.source if storage else None,
     )
 
 
@@ -360,7 +389,8 @@ def _parse_now(raw: str | None) -> datetime | None:
 
 
 def _write_json(payload: Mapping[str, object]) -> None:
-    sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + '\n')
+    stdout = _JSON_OUTPUT.get()
+    (sys.stdout if stdout is None else stdout).write(json.dumps(payload, indent=2, sort_keys=True) + '\n')
 
 
 def _store(args: argparse.Namespace, *, deleting: bool = False) -> ObjectStore:
@@ -389,12 +419,16 @@ def _capture(args: argparse.Namespace, runner) -> int:
         now=_parse_now(args.now),
         runner=runner,
     )
-    _write_json({**manifest.payload(), 'status': 'captured'})
+    payload = {**manifest.payload(), 'status': 'captured'}
+    if manifest.kind in BACKUP_KINDS:
+        payload['artifact_ref'] = PinnedArtifact.from_capture(manifest, keyring, source.db_name).payload()
+    _write_json(payload)
     return EXIT_OK
 
 
 def _run_prune(args: argparse.Namespace, _runner, _tools) -> int:
-    report = prune(_store(args, deleting=True), _source_name(args), now=_parse_now(args.now))
+    report = prune(_store(args, deleting=True), _source_name(args), now=_parse_now(args.now),
+                   keyring=keyring_from_environment(os.environ), work_root=args.work_root)
     _write_json(report.as_dict())
     return EXIT_OK
 
@@ -444,6 +478,26 @@ def _run_fetch(args: argparse.Namespace, runner, _tools) -> int:
     return EXIT_OK
 
 
+def _run_pin(args: argparse.Namespace, _runner, _tools) -> int:
+    source = _source_name(args)
+    if args.control_plane:
+        scope = validate_db_name(args.source_db or os.environ.get('LIWAN_CONTROL_BACKUP_DB_NAME') or 'liwan_control')
+    else:
+        require(source != CONTROL_PLANE_SOURCE, 'the control-plane source requires --control-plane')
+        if args.source_db is None or os.environ.get(REGISTRY_ENVIRONMENT_VARIABLE):
+            binding = registry_binding(source)
+            require(not binding['retired'], 'a retired tenant cannot be pinned for restore')
+            require(args.source_db is None or args.source_db == binding['database'],
+                    '--source-db disagrees with the tenant registry')
+            scope = binding['database']
+        else:
+            scope = validate_db_name(args.source_db)
+    pin = select_pinned(_store(args), keyring_from_environment(os.environ), source=source, scope=scope,
+                        kind=args.kind, captured_at=args.captured_at)
+    _write_json(pin.payload())
+    return EXIT_OK
+
+
 def _run_keys(args: argparse.Namespace, _runner, _tools) -> int:
     """Per key id: the artifacts that name it and whether its file is in the ring."""
     keyring = keyring_from_environment(os.environ)
@@ -462,14 +516,18 @@ def _run_keys(args: argparse.Namespace, _runner, _tools) -> int:
 
 def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
     tenant = require_tenant(args.tenant)
+    require(tenant != CONTROL_PLANE_SOURCE, 'the control-plane source is not a tenant')
+    binding = registry_binding(tenant)
     record = restore_original(
         RestoreRequest(
             tenant=tenant,
-            binding=registry_binding(tenant),
+            binding=binding,
             runtime=load_runtime_config(args.runtime_config),
             record_path=args.record,
             reason=args.reason,
             captured_at=args.captured_at,
+            attachment_storage=tenant_storage(tenant, str(binding['database']), os.environ),
+            artifact_ref=PinnedArtifact.from_json(args.artifact_ref) if args.artifact_ref is not None else None,
         ),
         store=_store(args),
         keyring=keyring_from_environment(os.environ),
@@ -487,10 +545,19 @@ def _run_restore_original(args: argparse.Namespace, runner, _tools) -> int:
 
 
 def _run_verify(args: argparse.Namespace, runner, _tools) -> int:
+    binding = None
+    storage = None
+    if args.tenant:
+        tenant = require_tenant(args.tenant)
+        binding = registry_binding(tenant)
+        require(not binding['retired'], 'a retired tenant cannot be restored to scratch')
+        storage = tenant_storage(tenant, str(binding['database']), os.environ)
     result = restore_verified(
         artifact=args.backup_dir,
         target_db=args.target_db,
         target_filestore=args.target_filestore,
+        source_db=str(binding['database']) if binding is not None else None,
+        tenant_storage=storage,
         tools=RestoreTools(
             pg_restore=Path(args.pg_restore), psql=Path(args.psql), runner=runner,
         ),
@@ -500,8 +567,15 @@ def _run_verify(args: argparse.Namespace, runner, _tools) -> int:
     return EXIT_OK if result['restore_verified'] else EXIT_NOT_VERIFIED
 
 
-def _run_drill(args: argparse.Namespace, runner, tools) -> int:
-    record = run_drill(
+def _execute_drill(args: argparse.Namespace, runner, tools, binding=None) -> dict:
+    storage = None
+    if TENANT_STORAGE_CONFIG_ENV in os.environ:
+        tenant = require_tenant(args.tenant)
+        binding = registry_binding(tenant) if binding is None else binding
+        storage = tenant_storage(tenant, str(binding['database']), os.environ)
+    if binding is not None:
+        require(not binding['retired'], 'a retired tenant cannot be restored to scratch')
+    return run_drill(
         _store(args),
         args.tenant,
         scratch_root=args.scratch_root,
@@ -511,8 +585,20 @@ def _run_drill(args: argparse.Namespace, runner, tools) -> int:
         now=_parse_now(args.now),
         tools=tools or RestoreTools.from_environment(runner=runner),
         record_path=args.record,
+        source_db=str(binding['database']) if binding is not None else None,
+        tenant_storage=storage,
         pg=PostgresConnection(user=args.pg_user, host=args.pg_host, port=args.pg_port),
     )
+
+
+def _run_drill(args: argparse.Namespace, runner, tools) -> int:
+    if os.environ.get(REPORT_DIR_ENV) and args.store_root is None and args.now is None:
+        from deploy.backup.drill_report import report_drill
+
+        record = report_drill(args.tenant, lambda binding: _execute_drill(args, runner, tools, binding),
+                              registry_binding, environ=os.environ)
+    else:
+        record = _execute_drill(args, runner, tools)
     _write_json(record)
     return EXIT_OK if record['restore_verified'] else EXIT_NOT_VERIFIED
 

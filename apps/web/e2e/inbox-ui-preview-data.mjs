@@ -32,12 +32,15 @@ function refreshWaiting(conv, thread) {
 
 // The provider accounts the channels run on, as the integrations mock serves them (apps/web/e2e/integrations-mock-routes.mjs;
 // its state is private to that module, so the accounts are repeated here): 1 is the `meta` account (Meta app id 555),
-// 2 the `tiktok` account in `error`. A channel created on another id gets a synthetic account of the kind's provider.
+// 2 the TikTok account in error, 3 a connected Twilio sender account for WhatsApp.
 const ACCOUNTS = () => ({
   1: { id: 1, provider: 'meta', external_id: '1029384756', label: 'متجر الورد', app_id: '555', state: 'connected', status_message: '' },
   2: { id: 2, provider: 'tiktok', external_id: 'open-id-77', label: 'liwan.shop', app_id: null, state: 'error', status_message: 'انتهت صلاحية الربط. أعد الربط.' },
+  3: { id: 3, provider: 'twilio', external_id: 'AC' + 'a'.repeat(32), label: 'Twilio المبيعات', app_id: null, state: 'connected', status_message: '' },
 })
-const PROVIDER_OF_KIND = { whatsapp: 'meta', tiktok: 'tiktok' }
+const PROVIDERS = { whatsapp: ['meta', 'twilio'], tiktok: ['tiktok'] }
+const twilioRef = channel => channel.connection.provider === 'twilio' ? { provider: 'twilio', has_meta: !!channel.meta_connection } : {}
+const metaLink = input => ({ meta_connection: state.accounts[input.meta_connection_id] ?? null, meta_phone_number_id: input.meta_phone_number_id ?? null })
 
 function seed() {
   const departments = [
@@ -613,7 +616,7 @@ function channelRoute(method, parts, body, url) {
   if (action === 'tiktok' && parts[6] === 'shortcuts') return tiktokShortcutsRoute(method, channel, parts[7], body)
   if (action === 'tiktok' && parts[6] === 'sync') return tiktokSyncRoute(method)
   if (action === 'sending') return campaignsRoute(mockContext(), method, parts, url, body)
-  if (method === 'GET' && action === 'ref') return ok({ id: channel.id, name: channel.name })
+  if (method === 'GET' && action === 'ref') return ok({ id: channel.id, name: channel.name, ...twilioRef(channel) })
   if (action === 'flows' || (parts[5] === 'flows' && parts[6] === 'sync')) return channelFlows(channel, method, parts[6], body, url)
   if (action === 'templates') return method === 'GET' ? templateList(url) : createTemplate(channel, body)
   if (action === 'automation' && (method === 'GET' || method === 'PATCH')) return automationRoute(method, channel, body)
@@ -633,6 +636,7 @@ function channelRoute(method, parts, body, url) {
   if (method === 'POST' && id === undefined) return createChannel(body, department)
   return crud('channels', method, id, body, (input, current) => ({
     ...current,
+    ...(current.connection.provider === 'twilio' && 'meta_connection_id' in input ? metaLink(input) : {}),
     name: input.name ?? current.name, state: input.state ?? current.state,
     department: 'department_id' in input ? department(input.department_id) : current.department,
   }))
@@ -641,19 +645,22 @@ function channelRoute(method, parts, body, url) {
 // A channel runs on a connected account of its kind's provider; it holds no credential. WhatsApp names its number.
 function createChannel(input, department) {
   const kind = input.kind
-  if (!PROVIDER_OF_KIND[kind]) return fail(422, 'invalid', 'kind must be whatsapp or tiktok', 'kind')
+  if (!PROVIDERS[kind]) return fail(422, 'invalid', 'kind must be whatsapp or tiktok', 'kind')
   if (typeof input.name !== 'string' || !input.name.trim()) return fail(422, 'invalid', 'اسم القناة مطلوب', 'name')
   const account = state.accounts[input.connection_id]
   if (!Number.isInteger(input.connection_id) || input.connection_id < 1) return fail(422, 'invalid', 'اختر حسابًا مربوطًا', 'connection_id')
-  if (account && account.provider !== PROVIDER_OF_KIND[kind]) return fail(422, 'invalid', 'الحساب ليس من مزوّد هذه القناة', 'connection_id')
-  if (kind === 'whatsapp' && !/^\d{5,32}$/.test(input.phone_number_id ?? '')) return fail(422, 'invalid', 'معرّف رقم الهاتف غير صحيح', 'phone_number_id')
+  if (account && !PROVIDERS[kind].includes(account.provider)) return fail(422, 'invalid', 'الحساب ليس من مزوّد هذه القناة', 'connection_id')
+  const twilio = account?.provider === 'twilio'
+  const phonePattern = twilio ? /^\+[1-9]\d{6,14}$/ : /^\d{5,32}$/
+  if (kind === 'whatsapp' && !phonePattern.test(input.phone_number_id ?? '')) return fail(422, 'invalid', 'معرّف رقم الهاتف غير صحيح', 'phone_number_id')
   if (kind === 'tiktok' && 'phone_number_id' in input) return fail(422, 'invalid', 'قناة TikTok بلا رقم هاتف', 'phone_number_id')
   const connection = account ?? {
-    id: input.connection_id, provider: PROVIDER_OF_KIND[kind], external_id: `mock-${input.connection_id}`, label: `حساب ${input.connection_id}`,
+    id: input.connection_id, provider: PROVIDERS[kind][0], external_id: `mock-${input.connection_id}`, label: `حساب ${input.connection_id}`,
     app_id: null, state: 'connected', status_message: '',
   }
   const channel = {
-    id: state.ids.channel++, name: input.name.trim(), kind, state: 'connected', department: department(input.department_id ?? null),
+    id: state.ids.channel++, name: input.name.trim(), kind, state: twilio ? 'draft' : 'connected',
+    ...(twilio ? { ...metaLink(input), twilio_webhook_url: 'https://liwan.test/api/v1/inbox/hooks/whatsapp' } : {}), department: department(input.department_id ?? null),
     phone_number_id: kind === 'whatsapp' ? input.phone_number_id : null,
     connection: { ...connection, state: 'connected', status_message: '' },
     last_error: null, last_event_at: null, health: emptyHealth(),
@@ -666,8 +673,8 @@ function createChannel(input, department) {
 // The accounts a channel of the kind may run on: the provider's, not disabled. Readable with the channels capability alone.
 function channelAccounts(url) {
   const kind = url.searchParams.get('kind')
-  if (!PROVIDER_OF_KIND[kind]) return fail(422, 'invalid', 'kind must be whatsapp or tiktok', 'kind')
-  return ok(list(Object.values(state.accounts).filter(account => account.provider === PROVIDER_OF_KIND[kind] && account.state !== 'disabled')))
+  if (!PROVIDERS[kind]) return fail(422, 'invalid', 'kind must be whatsapp or tiktok', 'kind')
+  return ok(list(Object.values(state.accounts).filter(account => PROVIDERS[kind].includes(account.provider) && account.state !== 'disabled')))
 }
 
 /** Test hook: set or clear the Meta app id of an account (the integrations page edits it on the real server). */
@@ -1474,7 +1481,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
   if (resource === 'reports') return reportsRoute(mockContext(), method, parts, url)
   // The minimal channel reference a templates, forms or automation manager may work on (no admin-only fields).
   if (resource === 'channels' && parts[4] === 'work' && method === 'GET') {
-    return ok(list(state.channels.map(({ id, name, kind, department }) => ({ id, name, kind, department }))))
+    return ok(list(state.channels.map(c => ({ id: c.id, name: c.name, kind: c.kind, department: c.department, ...twilioRef(c) }))))
   }
   if (resource === 'channels') return channelRoute(method, parts, body, url)
   return undefined

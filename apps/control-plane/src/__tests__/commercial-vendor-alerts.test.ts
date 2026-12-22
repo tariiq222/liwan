@@ -97,6 +97,28 @@ suite('live PostgreSQL owner alerts', () => {
     expect([ch.mails.length, (await alerts()).length]).toEqual(before)
   })
 
+  it('alerts once about a signed Liwan event the receiver rejected, with its id, type and reason only, and again after a new rejection', async () => {
+    await pool.query('TRUNCATE received_events')
+    const rejected = randomUUID(), ignored = randomUUID(), handled = randomUUID()
+    await pool.query(`INSERT INTO received_events(id,type,status,reason) VALUES($1,'subscription.updated','rejected','invalid_data'),
+      ($2,'crm.lead.created','ignored',NULL),($3,'subscription.created','handled',NULL)`, [rejected, ignored, handled])
+    const ch = channels()
+    await run(ch)
+    expect(await alerts('liwan_event_rejected')).toHaveLength(1)
+    const mail = sentOf(ch, rejected)
+    expect(mail).toHaveLength(1)
+    expect(mail[0].subject).toContain('[يتطلب إجراء]')
+    for (const text of ['حدث من ليوان رُفض ولم يُطبَّق', 'subscription.updated', 'invalid_data', 'إعادة إرساله']) expect(mail[0].text).toContain(text)
+    expect(ch.mails.some(m => m.text.includes(ignored) || m.text.includes(handled))).toBe(false)
+    await run(ch)
+    expect(await alerts('liwan_event_rejected')).toHaveLength(1)
+    // A redelivery that is refused again is a new fact.
+    await pool.query("UPDATE received_events SET updated_at=now() + interval '1 second' WHERE id=$1", [rejected])
+    await run(ch)
+    expect(await alerts('liwan_event_rejected')).toHaveLength(2)
+    await pool.query('TRUNCATE received_events')
+  })
+
   it('alerts when a refund fails or stalls and when a new item enters the attention list, and only once', async () => {
     const t = await unpaid()
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'reconcile.refund',$2,'k1',$3::jsonb,'failed',now())", [randomUUID(), t.order.id, JSON.stringify({ error: 'provider said no' })])

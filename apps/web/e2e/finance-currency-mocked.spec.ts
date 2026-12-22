@@ -75,6 +75,8 @@ const DEFAULT_ROW = { segregation: 'off' as const, approval: 'off' as const, thr
 const makeInitialSettings = (): FinanceSettings => ({
   modules: { assets: true, budgets: true, analytic: true, multi_currency: true, recurring: false, cheques: false, approvals: false },
   cheques_postdated: 'off',
+  payment_reminders_enabled: false,
+  payment_reminder_offsets: [-3, 0, 7],
   statement_locked_lines: 'refuse_file',
   auto_match_scope: 'certain_only',
   locked_depreciation: 'carry_forward',

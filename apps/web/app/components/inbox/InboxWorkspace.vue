@@ -43,7 +43,7 @@ const infoOpen = computed(() => !!props.infoOpen && hasSelection.value)
 // Products and orders exist only with the catalog feature: the channel's commerce answer says whether it has a catalog.
 const catalogOn = useInboxCatalogEnabled()
 // Orders and the catalog are WhatsApp only: the server refuses them on a TikTok conversation (422 `inbox_channel_kind_unsupported`).
-const ordersAvailable = computed(() => catalogOn.value && isWhatsAppChannel(data.value?.channel.kind))
+const ordersAvailable = computed(() => catalogOn.value && isWhatsAppChannel(data.value?.channel.kind) && (data.value?.channel.provider !== 'twilio' || data.value.channel.has_meta === true))
 const ordersOpen = computed(() => !!props.ordersOpen && hasSelection.value && ordersAvailable.value)
 const panelOpen = computed(() => infoOpen.value || ordersOpen.value)
 const commerce = useInboxChannelCommerce(() => data.value?.channel.id, () => ordersAvailable.value && !!data.value?.can_reply)
@@ -157,7 +157,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
       <template #thread>
         <div class="flex min-h-0 flex-1 flex-col" data-testid="inbox-thread">
           <template v-if="props.conversationId && !error">
-            <InboxThread :conversation-id="props.conversationId" :channel-id="data?.channel.id" :channel-kind="data?.channel.kind" :can-reply="data?.can_reply ?? false" :window-open="!!data && replyWindowOpen(data)" @reply="replyTo = $event" />
+            <InboxThread :conversation-id="props.conversationId" :channel-id="data?.channel.id" :channel-kind="data?.channel.kind" :channel-provider="data?.channel.provider" :can-reply="data?.can_reply ?? false" :window-open="!!data && replyWindowOpen(data)" @reply="replyTo = $event" />
           </template>
           <template v-else>
             <SharedForbiddenState v-if="status === 403" :description="t('inbox.unavailable')" />

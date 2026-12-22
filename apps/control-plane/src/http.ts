@@ -34,6 +34,7 @@ import { defaultWebAuthn, type WebAuthnLib } from './admin-auth/webauthn.js'
 import { enqueueSharedJob } from './shared/job-store.js'
 import { readTenantStorage, requestTenantStorage } from './shared/tenant-storage.js'
 import { listSharedBackups } from './shared/backup-list.js'
+import { listBackupStatus } from './shared/backup-status.js'
 import { requestSharedJobRecovery, UnsupportedRecoveryOperation } from './shared/job-recovery.js'
 import { requestSharedJobAbandon, UnsupportedAbandonOperation } from './shared/job-abandon.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -54,6 +55,7 @@ import { hasUnresolvedMutation, transaction } from './db.js'
 import { claimServiceNonce } from './service-nonces.js'
 import { publishRegistryMutation, recoverRegistry, RegistryError, registryMutationSchema } from './shared/registry-store.js'
 import { logText } from './log-text.js'
+import { LIWAN_EVENTS_BODY_LIMIT, LIWAN_EVENTS_PATH, liwanEventReceiver, type EventReceiverDeps } from './events/receiver.js'
 
 // No shared durable publisher/fenced adapter is wired. Never fall back to the
 // dedicated inventory in a shared (or misspelled) process configuration.
@@ -377,7 +379,7 @@ async function overviewHealth(pool: Pool, auth: { capabilities: VendorCapability
   catch (e) { console.error('service health unreadable: %s', logText(e)); return null }
 }
 
-export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; cert: Buffer } }, deps?: { webauthn?: WebAuthnLib; humanCheck?: HumanCheck; uploadDeadlineMs?: number }) {
+export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; cert: Buffer } }, deps?: { webauthn?: WebAuthnLib; humanCheck?: HumanCheck; uploadDeadlineMs?: number } & EventReceiverDeps) {
   // Dedicated: the first LIWAN_PAYMENT_RETURN_ORIGINS entry. Shared: each customer's own tenant host, checked against that allowlist.
   const paymentRuntime: PaymentRuntime = {adapter:null,returnOrigin:returnOriginFromEnv(pool,process.env)}
   // Payment routes fail closed without an adapter; the other routes stay available. The reason is logged, never the secret.
@@ -416,6 +418,7 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
   try { humanCheckSettings = humanCheckFromEnv(process.env) } catch { console.error('[control-plane] human check configuration invalid') }
   const humanCheck = deps?.humanCheck ?? humanCheckSettings?.verify
   const workspaceLookup = workspaceLookupHandler(pool, { service: bffService, humanCheck, overLimit, bucket: clientAddressBucket })
+  const liwanEvents = liwanEventReceiver(pool, config, deps)
   const publicSite = publicSiteHandler(pool, { service: bffService, humanCheck, widget: humanCheckSettings, notifyEmail: config.contactNotifyEmail, overLimit, bucket: clientAddressBucket })
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
@@ -428,6 +431,12 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
       if (!path.startsWith('/v1/')) throw new ApiError(404, 'not_found', 'Endpoint not found')
       const url = new URL(path, 'http://localhost')
       const pathname = url.pathname
+      // Authenticated by its signature alone, before any other body read or vendor, customer or session check.
+      if (pathname === LIWAN_EVENTS_PATH) {
+        if (!liwanEvents || method !== 'POST') throw new ApiError(404, 'not_found', 'Endpoint not found')
+        const answer = await liwanEvents(await bodyBuffer(req, LIWAN_EVENTS_BODY_LIMIT), req.headers)
+        return respond(res, answer.status, answer.data)
+      }
       if (pathname === '/v1/invitations/accept' || pathname === '/v1/invitations/check') {
         if (method !== 'POST') return respond(res, 404, { code: 'not_found', message: 'Endpoint not found' })
         // The workspace an accept is bound to is trusted only as signed by the Nuxt server; the tenant is never read from the body.
@@ -603,6 +612,13 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
         return respond(res, 200, { snapshotRevision: result.snapshotRevision })
       }
       if (method === 'GET' && pathname === '/v1/context') return respond(res, 200, { enabled: true, capabilities: auth.capabilities, shared_onboarding_enabled: await sharedOnboardingEnabled(config) })
+      if (method === 'GET' && pathname === '/v1/backup-status') {
+        requireCapability(auth, 'vendor.read')
+        return respond(res, 200, await listBackupStatus(pool, {
+          page: pageFrom(url), directory: config.backupReportDir, registryPath: config.tenantRegistryPath,
+          includeControl: auth.capabilities.includes('vendor.operations.run'),
+        }))
+      }
       if (method === 'GET' && pathname === '/v1/overview') {
         requireCapability(auth, 'vendor.read')
         const health = await overviewHealth(pool, auth)

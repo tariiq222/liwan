@@ -70,6 +70,13 @@ describe('the commerce message draft', () => {
     expect(commerceProblem(catalog)).toBe('bodyRequired')
   })
 
+  it('requires a thumbnail for a full catalog over Twilio', () => {
+    const draft = { ...emptyCommerceDraft(), type: 'catalog_message' as const, body: 'تصفح كتالوجنا' }
+    expect(buildCommerceContent(draft, true)).toBeNull()
+    expect(commerceProblem(draft, true)).toBe('thumbnailRequired')
+    expect(buildCommerceContent({ ...draft, thumbnailId: 'sku-1' }, true)).toMatchObject({ thumbnail_product_retailer_id: 'sku-1' })
+  })
+
   it('round-trips stored content and reads a stored draft defensively', () => {
     const content = { type: 'product_list' as const, header: 'ع', body: 'ب', footer: 'ت', sections: [{ title: 'أ', product_retailer_ids: ['wv-1'] }] }
     expect(buildCommerceContent(commerceToDraft(content))).toEqual(content)

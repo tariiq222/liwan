@@ -233,6 +233,15 @@ describe('absolute operator paths', () => {
     })
   }
 
+  it('opts in to backup reports only with an absolute operator path', () => {
+    applyEnv({ LIWAN_BACKUP_REPORT_DIR: 'relative/reports' })
+    expect(() => getConfig()).toThrow('operator paths must be absolute')
+    applyEnv({ LIWAN_BACKUP_REPORT_DIR: '/srv/liwan/backup-reports' })
+    expect(getConfig().backupReportDir).toBe('/srv/liwan/backup-reports')
+    applyEnv({ LIWAN_BACKUP_REPORT_DIR: '' })
+    expect(getConfig().backupReportDir).toBeUndefined()
+  })
+
   it('returns absolute operator paths unchanged', () => {
     applyEnv()
     const config = getConfig()

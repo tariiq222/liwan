@@ -18,14 +18,14 @@ from .constants import (
     PURGE_BATCH,
     TIKTOK_ECHO_SETTLE,
 )
-from odoo.addons.liwan_inbox.adapters import tiktok, whatsapp
+from odoo.addons.liwan_inbox.adapters import tiktok, twilio, whatsapp
 
 _logger = logging.getLogger(__name__)
 ERROR_TEXT_LENGTH = 200
 
 
 class LiwanInboxEvent(models.Model):
-    """The verified raw body of one webhook delivery, kept until it is processed.
+    """The verified payload of one webhook delivery, kept until it is processed.
 
     A delivery is stored once per channel: `dedupe_key` is the SHA-256 of the channel and the raw body, so a
     provider's replay of an already accepted delivery creates no second row and therefore no second side effect
@@ -60,18 +60,20 @@ class LiwanInboxEvent(models.Model):
         return hashlib.sha256(b'%d:' % channel.id + raw).hexdigest()
 
     @api.model
-    def _liwan_store(self, channel, raw):
+    def _liwan_store(self, channel, raw, *, routed_payload=None):
         """Store one verified delivery for ``channel``, or nothing when it was already stored.
 
         Idempotent by construction: the unique key turns a replay (or a concurrent duplicate) into a
         UniqueViolation the savepoint absorbs, so the caller reports success and no second side effect runs.
+        A routed payload records the inbox actions authorized when the raw delivery was accepted. The
+        deduplication fingerprint always comes from the original bytes, even when it has a routed payload.
         """
         try:
             with self.env.cr.savepoint():
                 event = self.create({
                     'channel_id': channel.id,
                     'owner_company_id': channel.owner_company_id.id,
-                    'payload': raw.decode(),
+                    'payload': raw.decode() if routed_payload is None else json.dumps(routed_payload, ensure_ascii=False),
                     'dedupe_key': self._liwan_dedupe_key(channel, raw),
                 })
         except UniqueViolation:
@@ -142,6 +144,12 @@ class LiwanInboxEvent(models.Model):
                 tiktok.parse_event(payload, channel.connection_id.external_id), key=lambda item: getattr(item, 'echo', False),
             )
             ingest = inbound._liwan_ingest_tiktok
+        elif channel._liwan_is_twilio():
+            destination = twilio.event_destination(payload)
+            current = (channel.connection_id.external_id, channel.phone_number_id)
+            item = twilio.parse_event(payload, self.create_date) if destination == current else None
+            items = [item] if item else []
+            ingest = inbound._liwan_ingest
         else:
             items = whatsapp.parse_events(
                 payload, channel.phone_number_id, channel.connection_id.external_id, channel.display_phone_number,

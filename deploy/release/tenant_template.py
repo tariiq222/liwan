@@ -65,9 +65,13 @@ TERMINATE_WAIT_MS = 10000  # pg_terminate_backend waits this long for each backe
 BUILD_MARKER = 'LIWAN_TEMPLATE_BUILD:'
 IDENTITY_MARKER = 'LIWAN_TENANT_IDENTITY:'
 # What a clone must not share with its template: Odoo's per-database secret and identity, and the random token Odoo
-# gives a record it creates during the install (a discuss channel's `uuid` is the secret of its invitation link).
+# gives a record it creates during the install (a discuss channel's `uuid` is the secret of its invitation link; a
+# calendar attendee's `access_token` is the secret of its invitation response link).
 IDENTITY_PARAMETERS = ('database.secret', 'database.uuid')
-IDENTITY_RECORD_TOKENS = (('discuss.channel', 'uuid'),)
+IDENTITY_RECORD_TOKENS = (
+    ('discuss.channel', 'uuid'),
+    ('calendar.attendee', 'access_token'),
+)
 # The rule for every addon, present and future: nothing random that the install writes may reach two tenants. A build
 # is sealed only when (a) every stored Char field whose default gives a new value on each call, and that has a value in
 # the installed database, is listed in IDENTITY_RECORD_TOKENS (the identity step then regenerates it per tenant), and

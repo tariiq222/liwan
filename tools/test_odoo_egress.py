@@ -26,11 +26,14 @@ EXPECTED_HOSTS = (
     '.tiktokv.com',
     'api.twilio.com',  # liwan_integrations_sa/providers/twilio/client.py API_HOST (SMS and voice, the Twilio account API)
     'lookups.twilio.com',  # liwan_integrations_sa/providers/twilio/lookup.py LOOKUP_HOST (phone-number lookup)
+    'messaging.twilio.com',  # liwan_inbox/adapters/twilio_sender.py and twilio.py (WhatsApp sender and typing)
+    'mms.twiliocdn.com',  # liwan_inbox/adapters/twilio.py (authenticated media redirect without API credentials)
     'content.twilio.com',  # liwan_integrations_sa/providers/twilio/messaging.py CONTENT_API (message templates)
     'ksa.paymob.com',  # stock payment_paymob const.API_MAPPING, the four account countries liwan_payments offers
     'uae.paymob.com',
     'accept.paymob.com',
     'oman.paymob.com',
+    'api.moyasar.com',  # liwan_payments/models/payment_provider_moyasar.py MOYASAR_API (invoices and payments)
     'gw-fatoora.zatca.gov.sa',  # stock l10n_sa_edi/models/account_journal.py (sandbox, preprod and prod Fatoora endpoints)
     'ctrl.email.me-jeddah-1.oci.oraclecloud.com',  # liwan_notify/models/mail_domain_oci.py EMAIL_API at DEFAULT_REGION
     'logging.me-jeddah-1.oci.oraclecloud.com',  # liwan_notify/models/mail_domain_oci.py LOGGING_API and LOG_SEARCH_API at DEFAULT_REGION

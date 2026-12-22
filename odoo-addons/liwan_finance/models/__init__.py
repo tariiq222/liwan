@@ -41,6 +41,7 @@ from . import (
     mis_report,
     notification_types,
     payment_intent,
+    payment_reminder,
     payment_transaction,
     posting_gate,
     posting_policy,

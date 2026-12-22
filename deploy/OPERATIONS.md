@@ -485,8 +485,9 @@ No constant limits the size of a workspace. The bounds come from the workspace:
   Only bytes moved count as progress, never time spent working. The worker ends an effect that reports nothing for 30 minutes (`shared_effect_timeout`), and the
   gate does the same after 45 minutes if the worker does not. A stage of `restore-original` is the one exception:
   it may take the whole four hours of the RTO.
-- A workspace that keeps files on object storage is refused as `object_storage_unsupported`: no capture copies a bucket yet.
-  The command line exits 5 for it.
+- The registry-bound scheduler and release can copy mixed local and external attachments with a
+  [trusted tenant binding](#registry-bound-external-attachments). An unsupported object-storage reference
+  is refused as `object_storage_unsupported` (exit 5). Resolve the binding or storage code before retrying.
 
 ### Run a capture and a fetch
 
@@ -522,11 +523,14 @@ opens the artifact with the key file of that id and fails by id when the file is
 not in `LIWAN_BACKUP_KEYRING_DIR`. A manifest of an earlier format
 (`odoo-pg-bucket-v2`, `odoo-pg-bucket-v3`) is refused by that name before anything
 is downloaded: restore such an artifact with the release that wrote it. The vendor
-console reports it as `backup_format_retired`. Prune and age never read a manifest.
+console reports it as `backup_format_retired`. A remote `age` check needs listing access only. It measures structural
+completeness and time, and cannot authenticate a backup. When expired copies would be removed,
+`prune` also needs the backup keyring to authenticate the surviving manifest for each affected kind.
+Keep this on the capture host. The independent watcher receives no keyring or deletion credentials.
 
 To rotate: add a new key file (`umask 077; openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/k2"`),
 set `LIWAN_BACKUP_KEY_ID=k2` in every env file that carries it
-(`/etc/liwan-release/<env>.env`, `/etc/liwan/tenant-backup.env`,
+(`/etc/liwan-release/<env>.env`, `/etc/liwan/tenant-backup.env`, `/etc/liwan/control-backup.env`,
 `/etc/liwan/effect.env`, the shared worker env) and restart the services that read
 them. New captures use `k2`; older artifacts stay restorable while `k1` stays in
 the directory. Artifacts are never re-encrypted. Then re-export the recovery bundle (`docs/operations/recovery-keys.md`).
@@ -732,7 +736,7 @@ Storage), and restore is performed by support on request.
 | Restore drill | `python3 -B -m deploy.backup drill` (restores the newest artifact into a scratch database) |
 | Alerts | `deploy/alerts.py` (email and Telegram; seventeen events) |
 
-Every credential is an environment variable, never a repository file:
+Keep credentials and private configuration outside the repository. The scheduler environment names the bucket and keyring.
 
 ```sh
 LIWAN_BACKUP_S3_ENDPOINT   # the Object Storage endpoint, for example the Riyadh namespace host
@@ -749,17 +753,41 @@ LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry
 
 ### Scheduled tenant backups
 
-`liwan-tenant-backup.timer` (`deploy/control-plane/`) starts `liwan-tenant-backup.service` at minute 15 of every hour. One run is
-`python3 -B -m deploy.backup.schedule`: it lists the tenants the published registry still binds (the list `deploy/shared/backup-binding.mjs --list`
-gives the release; retired tenants are left out, suspended ones are kept; `--databases` is the other list, every bound database
-retired ones included, used by the unbound-database checks), then for each tenant in turn captures an `hourly` artifact (and a
-`daily` one in the 02:00 UTC hour), prunes, and checks that the newest complete artifact is within the RPO. The check runs after the capture,
-so it reports a tenant whose capture produced nothing new, not the normal gap between two runs. A failed capture or prune raises `backup_failed`
-and a stale or missing newest artifact raises `backup_stale`, both through `deploy/alerts.py` with the tenant id as the target; one tenant's
-failure does not stop the others, and the run exits 1. The stated target is **one hour of data loss (RPO)** from hourly captures; there is no
-point-in-time recovery. Retention stays 7 days hourly and 30 days daily. Configuration is `/etc/liwan/tenant-backup.env`, made from
-`deploy/control-plane/tenant-backup.env.example`; install is step A6.4 of `docs/operations/environment-bringup.md`. A daily artifact is missed
-if the 02:15 run itself fails; the newest of each kind is never pruned.
+The default `liwan-tenant-backup.timer` starts a run at minute 15 of every UTC hour. The same
+`python3 -B -m deploy.backup.schedule` module serves control captures and checks
+([control runbook](../docs/operations/control-plane-backup-restore.md)). Keep their service accounts, environment files,
+timeouts and independent checks separate. A tenant's binding comes from the published registry. Suspension keeps it in
+the schedule. Retirement removes it. A failed source does not prevent work on the remaining sources.
+
+Daily capture is due at 02:15 UTC (05:15 Riyadh), once per source and UTC date. A release hold defers it. A confirmed
+temporary storage failure permits one retry on a later tick that day. A permanent error, unclear interrupted attempt or
+exhausted retry requires inspection. A missed UTC date is recorded separately. If delivery fails or is interrupted, a later run retries the dated notification. The next day's capture does not repair a missed day. Keep the state directory
+between invocations. The remote daily timestamp is checked so a second tick need not take a duplicate. A cleanup failure
+is reported separately. Freshness is measured after an attempt even when capture fails, within the service's time budget.
+
+**One hour is a target.** The prior copy must cover the interval until a new upload completes. The scheduler measures
+that gap, including time spent waiting behind other tenants, and reports a breach even if the new copy is fresh by then.
+It cannot claim a measured gap without the previous observation. An hourly timer can exceed 3600 seconds by the duration
+of a capture. There is no continuous WAL archive or point-in-time recovery. Keep checking independent observations after
+a missed cycle. A short drill on a single tenant cannot establish whole-host RTO.
+
+For a shorter cadence after checking capacity, set a timer drop-in for `liwan-tenant-backup.timer`:
+
+```ini
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* *:15,45:00 UTC
+```
+
+Reload systemd and restart the timer after changing its drop-in. Keep the size-based service limits.
+A tick during an active service does not start a parallel run. Inspect the effective service, next two trigger times and elapsed time through upload.
+To return to the hourly default, remove just these overrides and reload. Budget the additional uploads and storage first.
+The 7-day periodic and 30-day daily windows remain unchanged. A single complete inventory feeds each prune. With the
+separate prune identity, only the expired, recognized members are eligible. The newest complete copy of each kind is
+retained. Before the first deletion, authenticate each affected survivor and verify the listing, size and
+ciphertext digest. Budget bandwidth for these reads and private space for them in the work root. A missing key, changed
+object or failed transfer prevents deletion. The independent age probe does not download the archive. Unknown or incomplete objects need operator review.
+Retired-tenant purge remains a separate authorized operation.
 
 The run captures the tenant with the oldest newest-artifact first (a tenant with none, or whose age cannot be read, first of all), so a tenant a
 release held leads the next run; a tenant whose last run failed, did not finish or took longer than an hour goes after the others, so it cannot starve them.
@@ -768,8 +796,7 @@ The unit has no total time (`TimeoutStartSec=infinity`): each capture has the ce
 waiting in it is reported once, within a minute and while another tenant is still captured (`backup_stale` when its newest artifact is past the RPO, `backup_failed` otherwise) and is still captured.
 A tenant's record says `started` before its first capture, so a run that was killed leaves it behind the others next time. On `systemctl stop` the
 run records the tenant in flight as failed, raises `backup_failed` for it and for each tenant not reached, and exits 1 (`TimeoutStopSec=300` leaves it the
-time). Once that signal came no capture starts, even if a failing upload turned it into an ordinary error. A stopped run of the 02:00 UTC hour
-keeps the daily of each tenant it did not finish owed, so the next run takes it. A refusal with a name is in the alert (`hourly capture failed: object_storage_unsupported`).
+time). Once that signal came no capture starts, even if a failing upload turned it into an ordinary error. The UTC daily obligation remains due for that date if execution is interrupted before capture. A refusal with a name is in the alert (`hourly capture failed: object_storage_unsupported`).
 Each run writes the tenant's duration, `database_bytes` (the encrypted database written by that
 run) and `object_bytes` (the total size of all the tenant's objects at the last capture, not what the run copied) to
 `<work-root>/tenant-runs/<tenant>.json` (the latest run only; records of tenants no longer in the registry are removed);
@@ -797,6 +824,95 @@ and its ciphertext at once. Ciphertext is uploaded in parts of up to 32 MiB (at 
 lengths. The manifest carries this tag and is written last. Test multipart completion and its
 no-overwrite condition against the selected provider before scheduling captures.
 
+### Evidence for the vendor console
+
+Create a dedicated `backup-reports` directory under the host's `LIWAN_CONTROL_CONFIG_DIR` with owner root, the group
+of the control API and mode 0750. The production API already sees that tree read-only. Use the **literal absolute**
+path in `LIWAN_BACKUP_REPORT_DIR` in both scheduler env files, the control API env file and the authorized drill
+environment. For example use `/srv/liwan/control/config/backup-reports` in production. For staging or a different
+installation add the matching `ReadWritePaths=` entry under `[Service]` to a drop-in for the protected control capture
+unit. Grant access only to that report directory. Do not mount the work root, archive store, keyring, tenant-storage
+configuration or credentials into the API. Configure the report path and reload the affected units together.
+During an upgrade replace both control service units and reload systemd when switching the release checkout. The former
+shell command is gone. A rollback to earlier code also requires the corresponding earlier units.
+
+The vendor console's `/backup-status` route uses `GET /v1/backup-status`. Staff with `vendor.read` see workspaces.
+Control database evidence additionally requires `vendor.operations.run`. A summary can show an offsite capture, a local
+store, a local manual job, or a historical restore check. These have different meanings. Unknown, stale (over 90 minutes),
+foreign or incomplete evidence is never a new proof. Compare the tested snapshot timestamp with the latest capture.
+The report does not authorize any operation. Missing report configuration leaves scheduling and recovery independent
+of the console. Use a dedicated read-only copy of the watched host's published registry for
+`LIWAN_HOST_WATCH_EXPECTED_REGISTRY_PATH` on the watcher. Refresh it atomically after registry changes.
+The comparison flags missing entries. The operator must still maintain `LIWAN_HOST_WATCH_BACKUP_SOURCES`.
+For independent evidence, configure `LIWAN_HOST_WATCH_REPORT_DIR` on the watcher, writable by the watcher alone.
+Mirror only the resulting `<source>.watch.json` files atomically into the matching environment's report directory
+via a trusted operator-controlled transfer. No database or application credentials are needed on this route. Missing,
+mismatched or old evidence cannot prove current coverage. A check older than 15 minutes is shown with its time and unknown status. The directory is local to each host, and setting a path
+does not by itself arrange a transfer between hosts.
+
+### Registry-bound external attachments
+
+The registry resolves the tenant before any external object access. Set `LIWAN_TENANT_BACKUP_STORAGE_CONFIG` on the
+capture or recovery host to a private absolute JSON file without symlinks, owned by root or the executing operator
+(mode 0600). Provide the path to the tenant scheduler, release process and authorized recovery commands. Do not put
+it in the console, control API or the local effect gate. Keep independent operator copies of the settings and
+recoverable credentials outside the protected host. The key bundle does not recreate external IAM grants.
+
+Each environment needs its own bindings. The following values illustrate the schema only. Replace every placeholder.
+Supply only the relevant roles to each process. Keep source read access separate from destination write access.
+
+```json
+{
+  "schema_version": 1,
+  "tenants": {
+    "acme": {
+      "database": "liwan_acme",
+      "source": {
+        "endpoint": "https://example.compat.objectstorage.me-jeddah-1.oraclecloud.com",
+        "bucket": "liwan-files-acme",
+        "access_key": "<source-read-access-key>",
+        "secret_key": "<source-read-secret-key>"
+      },
+      "original": {
+        "endpoint": "https://example.compat.objectstorage.me-jeddah-1.oraclecloud.com",
+        "bucket": "liwan-files-acme",
+        "access_key": "<original-runtime-access-key>",
+        "secret_key": "<original-runtime-secret-key>"
+      },
+      "drills": {
+        "liwan_acme_scratch": {
+          "endpoint": "https://drill.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+          "bucket": "liwan-drill-acme",
+          "access_key": "<isolated-drill-access-key>",
+          "secret_key": "<isolated-drill-secret-key>"
+        }
+      }
+    }
+  }
+}
+```
+
+The source must match the registered database and the provisioned `tenant_files` S3 endpoint and bucket in the dump.
+During credential rotation, finish or resolve any staged storage record before capture.
+The artifact contains the referenced local files and external objects under separate keys. Missing or mismatched data
+fails the capture. Use a new, empty destination per scratch restore, distinct from every live location. A drill requires
+the exact scratch database name in `drills`, a destination hostname distinct from all live endpoints, and a dedicated
+scratch PostgreSQL cluster with a role separate from the Odoo runtime. Set `LIWAN_BACKUP_DRILL_ODOO_SHELL` to a
+regular operator-owned executable at an absolute unlinked path without group or other write permission. This launcher
+is a deployment boundary. It receives three arguments in order: the scratch database name, a private temporary data
+directory and the isolated destination hostname. It must execute the matching release's `odoo-bin shell` for that
+database and directory with `--no-http --workers=0 --max-cron-threads=0`, no other tenants, private logs, and network
+access restricted to the scratch database and that exact isolated endpoint. Supply its private database connection
+configuration locally. The process inherits only the executable path, locale and timezone settings. Forward stdin
+unchanged without recording it, since it includes the destination credential. Do not echo the script or enable shell
+tracing. Fail closed when the network boundary cannot be enforced. A new one-run database marker, ORM rebinding,
+streamed attachment checks and the shell result are required before `odoo_bucket_verified` can be true.
+The restored scratch database closes to connections after verification. Never boot that scratch copy against a live storage configuration.
+An original-name restore must verify the runtime binding and credentials before activation. When a bucket already
+contains data, stop and reconcile. A failed restore can leave unconfirmed objects for manual inspection. Do not delete
+or overwrite them on retry. A local manual console job has no network credentials and must refuse unsupported external
+attachments. Its local candidate does not cover a lost host.
+
 ## Restore drill
 
 `python3 -B -m deploy.backup drill` authenticates the newest manifest for one
@@ -813,7 +929,12 @@ scratch database. The role must be a plain login role with `CREATEDB`
 (`CREATE ROLE liwan_drill LOGIN CREATEDB PASSWORD '...'`): a tenant dump runs the tenant's
 own functions as whoever restores it, so a superuser, or a role that can become one, is
 refused before anything is created. Schema `liwan_ai` is left out and listed under
-`not_covered`. The scratch database and restored files remain for inspection.
+`not_covered`. The scratch database and restored files remain for inspection. With the optional
+report directory configured, offsite drills using the real clock publish a minimal result for their exact source.
+Per-source locks serialize exercises that share this evidence. Measurement begins before listing the store.
+A failed exercise invalidates previous success and raises `restore_drill_failed` via the configured alert channels.
+Treat an inaccessible report directory as missing evidence and investigate delivery errors directly. A CLI
+result describes the actual restore, even when a secondary report cannot be published.
 
 ```sh
 python3 -B -m deploy.backup drill --tenant <tenant-id> \
@@ -859,6 +980,12 @@ It refuses, with exit 2 and nothing created, written or removed, unless every on
    `.restore-original-<database>-*` left by a killed run is removed first when it is a real directory owned by the user
    running the command with mode 0700, and refused by name otherwise; the work directory of another database is never touched.
 
+Pass the exact JSON from `python3 -B -m deploy.backup pin --tenant <id> --kind hourly` to `--artifact-ref` to
+prevent a newer capture from superseding a selected restore point. Use it instead of `--captured-at`. A timestamp
+shared by two kinds requires the explicit kind in `pin`. In a recovery environment with no published registry,
+`pin` can accept an independently recorded `--source-db` when the registry path is unset. The original-name
+restore still requires the actual published binding.
+
 The command then reserves the record, creates the database as the admin role, closes it to `PUBLIC`, restores the dump
 as the runtime role `odoo` (so every object belongs to `odoo` and the grants name the roles of this host), restores the AI
 schema, unpacks the files into the filestore with the same member checks as the console restore, and reads the result back:
@@ -868,9 +995,8 @@ or `-effect-` container that can run, and no database or filestore of that name)
 created, and that both disks still have room, because the hold keeps out releases and captures only, not a provisioning effect for the same name. It checks
 the `odoo` and `proxy` containers once more before the classification file is written. A refusal at either point removes
 what the run created and ends with exit 3. Only then is the
-classification file written, last. Capture refuses a tenant that has an attachment in a per-tenant bucket
-(`<code>://<key>`), so an artifact holds none; if a restored row names one anyway, the record counts it in
-`bucket_references`, no bucket is read and the restore is not verified.
+classification file written, last. For external attachments, configure the [trusted binding](#registry-bound-external-attachments) first.
+A nonzero `bucket_references` requires verified runtime binding and matching read-back evidence for every external object.
 
 If a stage or the read-back fails, the command drops the database and removes the files this run created, never anything
 that existed before it, and exits 3 with the failure in the record. The database is dropped only when this run's own create
@@ -907,7 +1033,7 @@ emits exactly seventeen events: failed backup, backup older than the RPO, disk a
 threshold, container unhealthy, restore drill failed, deploy failed (rolled back, deploys
 halted), deploy rollback failed (service left in maintenance), vendor service down and
 recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections at 80%,
-stuck queues, stuck crons, Paymob checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
+stuck queues, stuck crons, gateway (Paymob or Moyasar) checkouts left unresolved for a day, a database granted to the runtime role that the registry does not bind, and a check that could not run. Nothing else. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
 values the owner provides.
@@ -945,7 +1071,7 @@ freshness of its newest tenant and control plane backups in the bucket (the same
 run). It opens no database, reads no registry of the watched host, and alerts through its own
 `LIWAN_ALERT_*` channels. What to probe is in its own env file (`host-watch.env.example`:
 `LIWAN_HOST_WATCH_NAME`, `LIWAN_HOST_WATCH_URLS`, `LIWAN_HOST_WATCH_BACKUP_SOURCES`, plus the bucket read
-key). It checks only the backup sources written in that file: a new tenant is not watched until the file is edited.
+key). It probes the listed sources. With the expected registry configured, a missing source also raises a coverage alert.
 A redirect from a health address counts as a failure. It does not consume the heartbeat of the watched host and runs no listener: a host whose timer alone
 stopped, while its endpoints still answer, is not noticed by it. If both hosts go down together (a
 Jeddah-wide outage), nobody watches. Neither timer has been installed on a live host.
@@ -1004,9 +1130,10 @@ use the same-origin `/api/error-reports` tunnel, so the Caddy CSP is unchanged);
 `AI_SENTRY_ENVIRONMENT` (set both or neither). In shared hosting Odoo and the ai service leave only through their egress
 proxies, so the Sentry host must be added to each allowlist before a DSN is set there.
 
-## Paymob checkout reconciliation
+## Gateway checkout reconciliation
 
-Each tenant is its own merchant at Paymob, and a cron of `liwan_payments` asks the gateway about every
+Each tenant is its own merchant at its gateway (Paymob or Moyasar), and one cron of `liwan_payments`
+(`ir_cron_reconcile_gateway_checkouts`) asks the gateway about every
 checkout that is still `draft`, `pending` or `error`. What the cron asks, when, and what it accepts as a
 capture is in the addon's [Reconciliation](../odoo-addons/liwan_payments/README.md#reconciliation). This
 section is what an operator does with its warning.
@@ -1014,7 +1141,7 @@ section is what an operator does with its warning.
 **Where the warning goes.** One line at `WARNING` in the tenant's Odoo log, logger
 `odoo.addons.liwan_payments.models.payment_transaction`. That line is not delivered to anyone. What reaches
 the owner is the alert event `checkout_unresolved` of the Alerts section above: `deploy/alerts.py` counts,
-per tenant database, the Paymob checkouts the cron still asks about (`online_redirect`, no parent
+per tenant database, the Paymob and Moyasar checkouts the cron still asks about (`online_redirect`, no parent
 transaction, a gateway reference, state `draft`, `pending` or `error`) that were created more than a day
 ago (`--max-age-seconds`, default 86400) and less than 7 days ago (`--window-seconds`, default 604800), reading
 `payment_transaction` and `payment_provider` only. The window is there because nothing closes an abandoned checkout
@@ -1031,7 +1158,7 @@ merchant reference or gateway text.
 | --- | --- |
 | `tenant_database` | The tenant's Odoo database, the database the log line comes from. |
 | `company_id` | The company the checkout was started for. |
-| `provider_order_id` | The Paymob order id: look the order up in the merchant's own Paymob account. |
+| `provider_order_id` | The Paymob order id, or the Moyasar invoice id: look it up in the merchant's own Paymob account, or in the merchant's own Moyasar dashboard by invoice id. |
 | `transaction_id` | The `payment.transaction` id in that database. No page or route looks a transaction up by this id; `GET /api/v1/payments/orders/<id>` lists the payments of one online order with both ids. |
 | `reason_code` | Why the inquiry did not confirm the capture: one of the codes in the table below. |
 
@@ -1051,13 +1178,15 @@ amount, currency, company, changed checkout) is written at any age.
 | `checkout_changed`, `already_posted` | The provider or the checkout changed under the inquiry, or the checkout already carries a payment while it is not `done`. | Finance reads the transaction; the cron settles nothing. |
 | `settlement_deferred`, `capture_not_confirmed` | The capture was recognized but not settled: the row was busy, or the settlement did not complete. | The cron asks again; a warning that repeats goes to Finance. |
 
+**Moyasar.** The webhook URL to register in the merchant's Moyasar dashboard is `https://<tenant host>/payment/moyasar/webhook`. The webhook secret token is set on the Moyasar webhook in the merchant's dashboard and entered in the same gateway's settings in LiwanOS; a callback without the matching token settles nothing, and the cron still recovers the payment from the invoice. The codes above apply with "Moyasar invoice" for "Paymob order".
+
 **Rules.** Check the original merchant account and the transaction in Paymob before asking a customer to
 pay again or recording a refund. A capture that matches its checkout is recovered by the cron or by the
 signed callback, never by a parallel manual payment. Finance handles a discrepancy and an external
 refund through its authorized workflow. No action stops the polling of one checkout: never clear its
 reference or force a transaction state to silence the warning.
 
-**The backlog.** The cron picks up every Paymob checkout older than a day that is still `draft`,
+**The backlog.** The cron picks up every Paymob or Moyasar checkout older than a day that is still `draft`,
 `pending` or `error` when it first runs, including the errored ones that were never inquired before.
 Expect one line per unresolved checkout, written for 10 checkouts per run (40 an hour) and for more
 only when younger checkouts leave slots free, and repeated hourly until a capture is confirmed. A
@@ -1074,8 +1203,8 @@ back, not refunded automatically.
 | RPO | Decided: 1 hour. Proven by a drill only when the drill record exists. |
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
-| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). The 1-hour RPO rests on hourly full dumps, not WAL archiving. |
-| Routing of the Paymob reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Paymob checkout reconciliation](#paymob-checkout-reconciliation). |
+| Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). Hourly full snapshots can exceed the one-hour target during upload. Monitor measured gaps. |
+| Routing of the gateway reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Gateway checkout reconciliation](#gateway-checkout-reconciliation). |
 
 ## Verification of these files
 

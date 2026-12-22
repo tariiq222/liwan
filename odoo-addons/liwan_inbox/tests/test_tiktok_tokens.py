@@ -79,4 +79,4 @@ class TestTikTokTokens(LiwanInboxCase):
         channel.connection_id.state = 'disabled'
         with self.assertRaises(UserError):
             channel._liwan_credentials()
-        self.assertFalse(channel._liwan_can_send())
+        self.assertFalse(channel._liwan_route().send)
