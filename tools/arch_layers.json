@@ -271,5 +271,9 @@
       "apps/web/app/composables/useSubscription.ts",
       "apps/web/app/utils/subscription.ts"
     ]
+  },
+  "vendor": {
+    "rank": 7,
+    "root": "vendor/"
   }
 }
