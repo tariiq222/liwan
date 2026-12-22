@@ -280,8 +280,8 @@ async function availableTenantOperations(pool: Pool, config: Config, tenant: Rec
   return ['tenant.inspect', 'health', 'backup', ...(tenant.commercial_mode === 'saas' && tenant.catalog_version && tenant.catalog_tier ? ['tenant.entitle'] : [])]
 }
 
-async function audit(client: PoolClient, actor: number, action: string, subject: string, reason: string): Promise<void> {
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), actorName({ id: actor }), action, subject, reason])
+async function audit(client: PoolClient, actor: number | string, action: string, subject: string, reason: string): Promise<void> {
+  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), typeof actor === 'string' ? actor : actorName({ id: actor }), action, subject, reason])
 }
 
 function digest(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
@@ -293,7 +293,7 @@ async function operationDetail(pool: Pool, id: string) {
   return { ...(await withTenantLabels(pool, [row.rows[0]]))[0], events: events.rows }
 }
 
-export async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tenantId: string, value: Record<string, unknown>): Promise<{ status: number; data: unknown }> {
+export async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tenantId: string, value: Record<string, unknown>, auditActor?: string): Promise<{ status: number; data: unknown }> {
   if (!dedicatedExecutionEnabled()) throw new ApiError(503, 'shared_execution_unavailable', 'Shared execution is unavailable')
   const input = parseJson(JSON.stringify(value), operationRequestSchema)
   const requestId = String(input.request_id)
@@ -349,7 +349,7 @@ export async function enqueue(pool: Pool, config: Config, auth: { actor: number 
     await client.query('INSERT INTO operation_events(operation_id,stage,status) VALUES($1,$2,$3)', [id, 'queued', 'queued'])
     if (input.type === 'restore') await client.query('UPDATE restore_approvals SET used_by=$1 WHERE id=$2', [id, input.approval_id])
     if (kind === 'tenant.create') await client.query('UPDATE tenants SET status=$1 WHERE id=$2', ['provisioning', tenantId])
-    await audit(client, auth.actor, `operation.${kind}.queued`, tenantId, input.reason)
+    await audit(client, auditActor ?? auth.actor, `operation.${kind}.queued`, tenantId, input.reason)
     return { status: 202, data: inserted.rows[0] }
   })
 }

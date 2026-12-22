@@ -5,7 +5,7 @@ import { requireJobAuthority } from '../shared/job-store.js'
 import { hostOperatorActor } from '../shared/registry-store.js'
 import { transaction } from '../db.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
-import { findOperation, recordCliAudit } from './operation-support.js'
+import { findOperation } from './operation-support.js'
 
 /** The legacy route's rule: only a failed read operation is retried. */
 const RETRYABLE_TYPES = ['tenant.inspect', 'health']
@@ -26,7 +26,6 @@ export const operationRetry: CliCommand = async ({ pool, config, out }, args) =>
   const id = uuid(parsed.positional[0])
   const target = await findOperation(pool, id)
   if (!target) throw new Error('operation not found')
-  const audit = () => recordCliAudit(pool, { operator: parsed.operator, action: 'operation.retry_requested', subject: id, reason: parsed.reason })
   if (target.kind === 'legacy') {
     if (target.status !== 'failed' || !RETRYABLE_TYPES.includes(target.type)) throw new Error('only a failed read operation can be retried')
     const requestId = retryRequestId(id, parsed.reason)
@@ -35,9 +34,8 @@ export const operationRetry: CliCommand = async ({ pool, config, out }, args) =>
       out(queued.rowCount ? `dry run: retry of operation ${id} is already requested` : `dry run: would queue a ${target.type} retry of operation ${id}`)
       return
     }
-    const result = await enqueue(pool, config, { actor: 0 }, target.tenantId, { type: target.type, request_id: requestId, reason: parsed.reason })
+    const result = await enqueue(pool, config, { actor: 0 }, target.tenantId, { type: target.type, request_id: requestId, reason: parsed.reason }, parsed.operator)
     if (result.status === 200) { out(`already requested: retry of operation ${id}`); return }
-    await audit()
     out(`retry queued: operation ${(result.data as { id: string }).id} retries ${id}`)
     return
   }
@@ -49,8 +47,7 @@ export const operationRetry: CliCommand = async ({ pool, config, out }, args) =>
     out(pending.rowCount ? `dry run: recovery of shared job ${id} is already requested` : `dry run: would request recovery of shared job ${id}`)
     return
   }
-  const result = await requestSharedJobRecovery(pool, target.tenantId, id, hostOperatorActor(), parsed.reason)
+  const result = await requestSharedJobRecovery(pool, target.tenantId, id, hostOperatorActor(), parsed.reason, parsed.operator)
   if (result.replay) { out(`already requested: recovery of shared job ${id}`); return }
-  await audit()
   out(`retry queued: recovery of shared job ${id} requested`)
 }

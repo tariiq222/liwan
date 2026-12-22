@@ -3,7 +3,7 @@ import { requireJobAuthority } from '../shared/job-store.js'
 import { hostOperatorActor } from '../shared/registry-store.js'
 import { transaction } from '../db.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
-import { findOperation, recordCliAudit } from './operation-support.js'
+import { findOperation } from './operation-support.js'
 
 /**
  * `operation-cancel <operation-id> --confirm <operation-id> --reason ...`: closes a stuck shared job as failed
@@ -26,8 +26,7 @@ export const operationCancel: CliCommand = async ({ pool, out }, args) => {
     out(pending.rowCount ? `dry run: abandon of shared job ${id} is already requested` : `dry run: would request abandon of shared job ${id}`)
     return
   }
-  const result = await requestSharedJobAbandon(pool, target.tenantId, id, hostOperatorActor(), parsed.reason)
+  const result = await requestSharedJobAbandon(pool, target.tenantId, id, hostOperatorActor(), parsed.reason, parsed.operator)
   if (result.replay) { out(`already abandoned: request for shared job ${id} is pending`); return }
-  await recordCliAudit(pool, { operator: parsed.operator, action: 'operation.cancel_requested', subject: id, reason: parsed.reason })
   out(`cancel requested: shared job ${id} will be abandoned once its effect is observed absent`)
 }

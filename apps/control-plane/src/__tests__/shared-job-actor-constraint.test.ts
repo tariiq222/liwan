@@ -1,4 +1,4 @@
-// Real PostgreSQL: schema_099 lets the request tables of a shared job's recovery and abandonment hold the host operator
+// Real PostgreSQL: schema_100 lets the request tables of a shared job's recovery and abandonment hold the host operator
 // (issuer 'operator', uid 0) and nobody else with a uid below 1. Gated on CONTROL_TEST_DATABASE_URL.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'

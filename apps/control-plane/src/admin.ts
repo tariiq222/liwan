@@ -205,7 +205,7 @@ try {
     process.stdout.write(`registry_recovered snapshotRevision=${snapshotRevision}\n`)
   } else if (Object.hasOwn(commands, command ?? '')) {
     await commands[command!]!({ pool, config, out: (line) => process.stdout.write(`${line}\n`) }, args)
-  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), suspend, resume, operation-retry, operation-cancel (break-glass: --reason, --operator, --dry-run)')
+  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), suspend, resume, operation-retry, operation-cancel, actor-grant, actor-revoke, deletion-withdraw (break-glass: --reason, --operator, --dry-run)')
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : 'admin command failed'}\n`)
   process.exitCode = 1

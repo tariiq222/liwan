@@ -1,4 +1,7 @@
+import { actorGrant } from './actor-grant.js'
+import { actorRevoke } from './actor-revoke.js'
 import type { CliCommand } from './args.js'
+import { deletionWithdraw } from './deletion-withdraw.js'
 import { operationCancel } from './operation-cancel.js'
 import { operationRetry } from './operation-retry.js'
 import { resume } from './resume.js'
@@ -10,4 +13,7 @@ export const commands: Record<string, CliCommand> = {
   resume,
   'operation-retry': operationRetry,
   'operation-cancel': operationCancel,
+  'actor-grant': actorGrant,
+  'actor-revoke': actorRevoke,
+  'deletion-withdraw': deletionWithdraw,
 }

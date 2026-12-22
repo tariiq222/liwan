@@ -51,25 +51,26 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
   }
   const operationsOf = async (tenantId: string) => (await pool.query('SELECT id,type,status FROM operations WHERE tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows
   const audits = async (subject: string, action: string) => (await pool.query('SELECT actor,reason FROM audit_events WHERE subject=$1 AND action=$2', [subject, action])).rows
-  /** The rows these commands and their request functions write for a subject; the fixture's own queueing rows are not counted. */
-  const countAudits = async (subject: string) => (await pool.query("SELECT count(*)::int AS count FROM audit_events WHERE subject=$1 AND action IN ('operation.retry_requested','operation.cancel_requested','shared_job.recovery_requested','shared_job.abandon_requested')", [subject])).rows[0].count as number
+  /** The rows these commands write for a subject (the operation's tenant for a legacy retry, the job for a shared one); the fixtures write none. */
+  const countAudits = async (subject: string) => (await pool.query("SELECT count(*)::int AS count FROM audit_events WHERE subject=$1 AND (action LIKE 'operation.%' OR action IN ('shared_job.recovery_requested','shared_job.abandon_requested'))", [subject])).rows[0].count as number
   const sharedJob = async () => {
     const tenant = await sharedTenantWithBinding(pool, vendorOperator, 'cliops')
     return { tenant, id: await stuckBackupJob(pool, tenant, vendorOperator) }
   }
 
-  it('retries a failed inspect operation once: one new queued operation, one audit row, a repeat is a no-op', async () => {
+  it('retries a failed inspect operation once: one new queued operation, one audit row under the CLI actor, a repeat is a no-op', async () => {
     const { tenantId, id } = await legacyOperation('tenant.inspect', 'failed')
     const first = await retry(id)
     expect(first.stderr).toBe(''); expect(first.code).toBe(0); expect(first.stdout).toMatch(/^retry queued: operation [0-9a-f-]{36} retries /)
     const after = await operationsOf(tenantId)
     expect(after).toHaveLength(2)
     expect(after.find(row => row.id !== id)).toMatchObject({ type: 'tenant.inspect', status: 'queued' })
-    expect(await audits(id, 'operation.retry_requested')).toEqual([{ actor: 'cli:alice', reason }])
+    expect(await audits(tenantId, 'operation.tenant.inspect.queued')).toEqual([{ actor: 'cli:alice', reason }])
+    expect(await countAudits(tenantId)).toBe(1)
     const again = await retry(id)
     expect(again.code).toBe(0); expect(again.stdout).toBe(`already requested: retry of operation ${id}\n`)
     expect(await operationsOf(tenantId)).toHaveLength(2)
-    expect(await audits(id, 'operation.retry_requested')).toHaveLength(1)
+    expect(await countAudits(tenantId)).toBe(1)
   }, 60_000)
   it('retries a failed health operation', async () => {
     const { tenantId, id } = await legacyOperation('health', 'failed')
@@ -81,7 +82,7 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     const result = await retry(id, '--dry-run')
     expect(result.code).toBe(0); expect(result.stdout).toBe(`dry run: would queue a tenant.inspect retry of operation ${id}\n`)
     expect(await operationsOf(tenantId)).toHaveLength(1)
-    expect(await countAudits(id)).toBe(0)
+    expect(await countAudits(tenantId)).toBe(0)
   })
   it('refuses a succeeded operation and a failed one of another type, writing nothing', async () => {
     for (const [type, status] of [['tenant.inspect', 'succeeded'], ['backup', 'failed']]) {
@@ -89,7 +90,7 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
       const result = await retry(id)
       expect(result.code).toBe(1); expect(result.stdout).toBe(''); expect(result.stderr).toMatch(/only a failed read operation can be retried/)
       expect(await operationsOf(tenantId)).toHaveLength(1)
-      expect(await countAudits(id)).toBe(0)
+      expect(await countAudits(tenantId)).toBe(0)
     }
   })
   it('fails on an unknown or malformed id, a missing reason and a reserved operator before any write', async () => {
@@ -110,11 +111,11 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     const first = await retry(id)
     expect(first.stderr).toBe(''); expect(first.code).toBe(0); expect(first.stdout).toBe(`retry queued: recovery of shared job ${id} requested\n`)
     expect((await pool.query("SELECT issuer,actor_uid::int AS uid,state FROM shared_job_recoveries WHERE job_id=$1", [id])).rows).toEqual([{ issuer: 'operator', uid: 0, state: 'pending' }])
-    expect(await audits(id, 'operation.retry_requested')).toEqual([{ actor: 'cli:alice', reason }])
-    expect(await audits(id, 'shared_job.recovery_requested')).toEqual([{ actor: 'operator:0', reason }])
+    expect(await audits(id, 'shared_job.recovery_requested')).toEqual([{ actor: 'cli:alice', reason }])
+    expect(await countAudits(id)).toBe(1)
     const again = await retry(id)
     expect(again.code).toBe(0); expect(again.stdout).toBe(`already requested: recovery of shared job ${id}\n`)
-    expect(await countAudits(id)).toBe(2)
+    expect(await countAudits(id)).toBe(1)
   }, 60_000)
   it('refuses to retry a shared job that is not stuck', async () => {
     const { id } = await sharedJob()
@@ -136,11 +137,11 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     const legacy = await cancel(id)
     expect(legacy.code).toBe(1); expect(legacy.stderr).toMatch(/legacy operations cannot be cancelled/)
     expect(await operationsOf(tenantId)).toHaveLength(1)
-    expect(await countAudits(id)).toBe(0)
+    expect(await countAudits(tenantId)).toBe(0)
     const unknown = await cancel(randomUUID())
     expect(unknown.code).toBe(1); expect(unknown.stderr).toMatch(/operation not found/)
   })
-  it('abandons a stuck shared job: dry run writes nothing, one request and two audit rows, a repeat is safe, and the worker closes it', async () => {
+  it('abandons a stuck shared job: dry run writes nothing, one request and one audit row under the CLI actor, a repeat is safe, and the worker closes it', async () => {
     const { id } = await sharedJob()
     const dry = await cancel(id, '--dry-run')
     expect(dry.code).toBe(0); expect(dry.stdout).toBe(`dry run: would request abandon of shared job ${id}\n`)
@@ -149,16 +150,16 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     const first = await cancel(id)
     expect(first.stderr).toBe(''); expect(first.code).toBe(0)
     expect((await pool.query('SELECT issuer,actor_uid::int AS uid,state FROM shared_job_abandonments WHERE job_id=$1', [id])).rows).toEqual([{ issuer: 'operator', uid: 0, state: 'pending' }])
-    expect(await audits(id, 'operation.cancel_requested')).toEqual([{ actor: 'cli:alice', reason }])
-    expect(await audits(id, 'shared_job.abandon_requested')).toEqual([{ actor: 'operator:0', reason }])
+    expect(await audits(id, 'shared_job.abandon_requested')).toEqual([{ actor: 'cli:alice', reason }])
+    expect(await countAudits(id)).toBe(1)
     const again = await cancel(id)
     expect(again.code).toBe(0); expect(again.stdout).toBe(`already abandoned: request for shared job ${id} is pending\n`)
-    expect(await countAudits(id)).toBe(2)
+    expect(await countAudits(id)).toBe(1)
     // The worker accepts the host operator it reads back from the request and closes the job.
     expect(await processJobAbandonments(pool, { observe: async () => ({ state: 'absent' }), applyFenced: async () => { throw new Error('never executes') } })).toBeGreaterThanOrEqual(1)
     expect((await pool.query('SELECT state FROM shared_jobs WHERE id=$1', [id])).rows[0].state).toBe('failed')
     const closed = await cancel(id)
     expect(closed.code).toBe(0); expect(closed.stdout).toBe(`already abandoned: shared job ${id}\n`)
-    expect(await audits(id, 'operation.cancel_requested')).toHaveLength(1)
+    expect(await countAudits(id)).toBe(1)
   }, 90_000)
 })

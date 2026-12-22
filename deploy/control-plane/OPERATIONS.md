@@ -58,8 +58,11 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 | `resume` | `<tenant-id> --reason ...` | Lifts a suspension by the vendor route's own rule (an overdue invoice puts the subscription back to past due with a fresh grace period). |
 | `operation-retry` | `<operation-id> --reason ...` | Queues a failed read operation again, or asks for a stuck shared job to be reconciled by observation. |
 | `operation-cancel` | `<operation-id> --confirm <operation-id> --reason ...` | Asks for a stuck shared job to be closed as failed; the worker closes it only when the effect is observed absent. The id is repeated in `--confirm` on purpose. |
+| `actor-grant` | `<liwan-user-id> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `operations.manage`, `releases.read`, `backups.read`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
+| `actor-revoke` | `<liwan-user-id> --capability <capability> --reason ...` | Ends the user's active grant of the capability; the row stays as history. A user who never held the capability is an error (usually a typo); one whose grant is already revoked gets `already revoked`. |
+| `deletion-withdraw` | `<customer-id> --reason ...` | Withdraws the customer's open deletion request as the vendor route does. Refused once the deletion has passed its point of no return (`deletion_in_progress`). |
 
-None of these commands starts a tenant deletion or a restore.
+None of these commands starts, confirms or runs a tenant deletion or a restore.
 
 ## Evidence boundary
 
