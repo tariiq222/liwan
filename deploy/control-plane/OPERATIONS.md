@@ -44,9 +44,9 @@ Credential rotation for this local harness is not automated. A synthetic DB pass
 
 ## Break-glass commands
 
-These host-side commands of `apps/control-plane/src/admin.ts` talk only to the control database and the engine, so they work while the Liwan instance is unreachable. Run them as `npm -w apps/control-plane run admin -- <command> ...`. Every one of them:
+These host-side commands of `apps/control-plane/src/admin.ts` talk only to the control database and the engine, so they work while the Liwan instance is unreachable. Run them as `npm -w apps/control-plane run admin -- <command> ... --operator <name>`, or on a production host as `docker compose -f deploy/control-plane/compose.production.yml run --rm control-admin <command> ... --operator <name>`. Every one of them:
 
-- requires `--reason "<3-1000 characters>"` and names the operator with `--operator <name>` (letters, digits, `.` `_` `@` `-`, up to 64; the host user when omitted; `operator` and `system` are refused). The audit actor is `cli:<name>`;
+- requires `--reason "<3-1000 characters>"` and `--operator <name>` (letters, digits, `.` `_` `@` `-`, up to 64; `operator` and `system` are refused). There is no default: a command without `--operator` is refused before it reads or writes anything. The audit actor is `cli:<name>`;
 - checks every argument before it writes anything, so a wrong id fails with a message and changes nothing;
 - accepts `--dry-run`: it runs the same checks and reads, prints what it would do, and writes nothing, not even an audit row;
 - is safe to repeat: a second run says it is already done, exits 0 and adds no second effect or audit row;
@@ -56,7 +56,7 @@ These host-side commands of `apps/control-plane/src/admin.ts` talk only to the c
 | --- | --- | --- |
 | `suspend` | `<tenant-id> --reason ...` | Suspends the tenant's subscription as the vendor does (a payment does not lift it). The tenant id is the control tenant id; a tenant without a subscription is refused. |
 | `resume` | `<tenant-id> --reason ...` | Lifts a suspension by the vendor route's own rule (an overdue invoice puts the subscription back to past due with a fresh grace period). |
-| `operation-retry` | `<operation-id> --reason ...` | Queues a failed read operation again, or asks for a stuck shared job to be reconciled by observation. |
+| `operation-retry` | `<operation-id> --reason ...` | Asks for a stuck shared job in `needs_intervention` to be reconciled by observation; the worker never re-executes it. A legacy `operations` id is refused (`legacy operations cannot be retried from the host; retry shared jobs only`). |
 | `operation-cancel` | `<operation-id> --confirm <operation-id> --reason ...` | Asks for a stuck shared job to be closed as failed; the worker closes it only when the effect is observed absent. The id is repeated in `--confirm` on purpose. |
 | `actor-grant` | `<liwan-user-id> --capability <capability> --reason ...` | Gives a Liwan user a capability on the platform API (`workspaces.read`, `workspaces.suspend`, `workspaces.deletion.withdraw`, `operations.manage`, `releases.read`, `backups.read`, `health.read`, `ai_provider.manage`, `audit.read`). An unknown capability is refused before anything is written. |
 | `actor-revoke` | `<liwan-user-id> --capability <capability> --reason ...` | Ends the user's active grant of the capability; the row stays as history. A user who never held the capability is an error (usually a typo); one whose grant is already revoked gets `already revoked`. |

@@ -18,5 +18,8 @@ export const deletionWithdraw: CliCommand = async ({ pool, out }, args) => {
   if (request.state === 'deleted' || (request.state === 'deleting' && request.committed_at)) throw new CommercialHttpError('deletion_in_progress', 409)
   if (parsed.dryRun) { out(`dry run: would withdraw ${where} (now ${request.state})`); return }
   await withdrawDeletion(pool, { customer_id: customerId, by: 'vendor', actor: parsed.operator, client_address: null, reason: parsed.reason })
-  out(`withdrew ${where} (was ${request.state})`)
+  // A withdrawal that landed between the read above and the call is the other writer's, not this command's.
+  const after = (await pool.query('SELECT state,withdrawn_actor FROM tenant_deletion_requests WHERE id=$1', [request.id])).rows[0]
+  if (after?.state !== 'withdrawn') throw new Error(`${where} is ${after?.state ?? 'gone'} after the withdrawal`)
+  out(after.withdrawn_actor === parsed.operator ? `withdrew ${where} (was ${request.state})` : `already withdrawn: ${where}`)
 }

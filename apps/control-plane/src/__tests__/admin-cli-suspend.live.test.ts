@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { userInfo } from 'node:os'
 import { Pool } from 'pg'
 import { migrate } from '../db.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
@@ -45,10 +44,15 @@ suite('admin CLI suspend and resume (requires CONTROL_TEST_DATABASE_URL)', () =>
     expect(await audits(t.id, 'subscription.suspended')).toHaveLength(1)
   }, 60_000)
 
-  it('names the host user when no operator is given', async () => {
+  it('refuses a command with no --operator, with no host-user default, and writes nothing', async () => {
     const t = await tenantWith('active')
-    expect((await runCli(['suspend', t.tenantId, '--reason', 'abuse report'])).code).toBe(0)
-    expect((await audits(t.id, 'subscription.suspended'))[0].actor).toBe(`cli:${userInfo().username}`)
+    const before = await totalAudits()
+    for (const command of ['suspend', 'resume']) {
+      const result = await runCli([command, t.tenantId, '--reason', 'abuse report'])
+      expect(result.code).toBe(1); expect(result.stderr).toBe('--operator <name> required\n'); expect(result.stdout).toBe('')
+    }
+    expect(await row(t.id)).toMatchObject({ state: 'active', manual_suspension: false })
+    expect(await totalAudits()).toBe(before)
   }, 60_000)
 
   it('resumes a suspended subscription and a second resume is a no-op', async () => {
@@ -74,7 +78,7 @@ suite('admin CLI suspend and resume (requires CONTROL_TEST_DATABASE_URL)', () =>
       const result = await runCli([command, randomUUID(), '--reason', 'abuse report', '--operator', 'alice'])
       expect(result.code).toBe(1); expect(result.stderr).toBe('tenant not found\n'); expect(result.stdout).toBe('')
     }
-    expect((await runCli(['suspend', 'not-a-uuid', '--reason', 'abuse report'])).stderr).toBe('UUID required\n')
+    expect((await runCli(['suspend', 'not-a-uuid', '--reason', 'abuse report', '--operator', 'alice'])).stderr).toBe('UUID required\n')
     expect(await row(t.id)).toMatchObject({ state: 'active', manual_suspension: false })
     expect(await totalAudits()).toBe(before)
   }, 60_000)
@@ -118,7 +122,7 @@ suite('admin CLI suspend and resume (requires CONTROL_TEST_DATABASE_URL)', () =>
     expect(await row(t.id)).toMatchObject({ state: 'suspended', manual_suspension: true })
     expect(afterSuspend).toBe(before + 1)
     expect(await totalAudits()).toBe(afterSuspend)
-    const badDry = await runCli(['suspend', randomUUID(), '--reason', 'abuse report', '--dry-run'])
+    const badDry = await runCli(['suspend', randomUUID(), '--reason', 'abuse report', '--operator', 'alice', '--dry-run'])
     expect(badDry.code).toBe(1); expect(badDry.stderr).toBe('tenant not found\n')
   }, 120_000)
 

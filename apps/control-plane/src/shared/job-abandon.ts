@@ -5,7 +5,7 @@ import { ABANDONABLE_OPERATIONS } from '@liwan/commercial-contracts'
 import { sharedObservationSchema } from '@liwan/commercial-contracts/shared'
 import { isTransientDatabaseError, transaction } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
-import { requireJobAuthority } from './job-store.js'
+import { requireJobRequestAuthority } from './job-store.js'
 import { bindJob } from './provisioning.js'
 import type { SharedFencedAdapter } from './job-worker.js'
 import type { RegistryActor } from './registry-store.js'
@@ -45,7 +45,7 @@ const ABANDON_BATCH = 5
 export async function requestSharedJobAbandon(pool: Pool, controlTenantId: string, jobId: string, actor: RegistryActor, reason: string, auditActor?: string) {
   z.uuid().parse(controlTenantId); z.uuid().parse(jobId); z.string().trim().min(3).max(1000).parse(reason)
   return transaction(pool, async client => {
-    await requireJobAuthority(client, controlTenantId, actor)
+    await requireJobRequestAuthority(client, controlTenantId, actor)
     const job = await client.query("SELECT state,payload->>'operation' AS operation FROM shared_jobs WHERE id=$1 AND control_tenant_id=$2 FOR UPDATE", [jobId, controlTenantId])
     if (job.rows[0]?.state !== 'needs_intervention') throw new Error('shared_job_not_abandonable')
     if (!isAbandonableOperation(job.rows[0].operation)) throw new UnsupportedAbandonOperation(job.rows[0].operation)
@@ -92,7 +92,7 @@ async function abandonOne(pool: Pool, request: Request, actor: RegistryActor, ad
       return { row, closed: true as const }
     }
     if (row?.state !== 'needs_intervention') throw new Error('shared_job_not_abandonable')
-    await requireJobAuthority(client, row.control_tenant_id, actor)
+    await requireJobRequestAuthority(client, row.control_tenant_id, actor)
     if (!isAbandonableOperation(row.payload?.operation)) throw new UnsupportedAbandonOperation(row.payload?.operation)
     return { row, closed: false as const, job: bindJob(row.payload) }
   }

@@ -53,7 +53,7 @@ import { readServiceAssertion, verifyServiceRequest } from '@liwan/commercial-co
 import type { Config } from './config.js'
 import { hasUnresolvedMutation, transaction } from './db.js'
 import { claimServiceNonce } from './service-nonces.js'
-import { hostOperatorActor, publishRegistryMutation, recoverRegistry, RegistryError, registryMutationSchema } from './shared/registry-store.js'
+import { publishRegistryMutation, recoverRegistry, RegistryError, registryMutationSchema } from './shared/registry-store.js'
 import { logText } from './log-text.js'
 import { LIWAN_EVENTS_BODY_LIMIT, LIWAN_EVENTS_PATH, liwanEventReceiver, type EventReceiverDeps } from './events/receiver.js'
 
@@ -280,8 +280,8 @@ async function availableTenantOperations(pool: Pool, config: Config, tenant: Rec
   return ['tenant.inspect', 'health', 'backup', ...(tenant.commercial_mode === 'saas' && tenant.catalog_version && tenant.catalog_tier ? ['tenant.entitle'] : [])]
 }
 
-async function audit(client: PoolClient, actor: number | string, action: string, subject: string, reason: string): Promise<void> {
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), typeof actor === 'string' ? actor : actorName({ id: actor }), action, subject, reason])
+async function audit(client: PoolClient, actor: number, action: string, subject: string, reason: string): Promise<void> {
+  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)', [randomUUID(), actorName({ id: actor }), action, subject, reason])
 }
 
 function digest(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
@@ -293,16 +293,11 @@ async function operationDetail(pool: Pool, id: string) {
   return { ...(await withTenantLabels(pool, [row.rows[0]]))[0], events: events.rows }
 }
 
-/**
- * Queues a dedicated operation for `auth.actor`, a vendor account. `hostOperator` is the break-glass CLI's label (`cli:<name>`):
- * the operation is then stored and replayed under the host operator identity instead, and the one audit row names that label.
- */
-export async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tenantId: string, value: Record<string, unknown>, hostOperator?: string): Promise<{ status: number; data: unknown }> {
+async function enqueue(pool: Pool, config: Config, auth: { actor: number }, tenantId: string, value: Record<string, unknown>): Promise<{ status: number; data: unknown }> {
   if (!dedicatedExecutionEnabled()) throw new ApiError(503, 'shared_execution_unavailable', 'Shared execution is unavailable')
   const input = parseJson(JSON.stringify(value), operationRequestSchema)
   const requestId = String(input.request_id)
   const kind = String(input.type)
-  const actor = hostOperator ? hostOperatorActor() : { issuer: vendorActorIssuer(config.installationId), actorUid: auth.actor }
   return transaction(pool, async (client) => {
     const tenantQuery = await client.query('SELECT * FROM tenants WHERE id=$1 FOR UPDATE', [tenantId])
     if (!tenantQuery.rowCount) throw new ApiError(404, 'not_found', 'Installation not found')
@@ -310,7 +305,7 @@ export async function enqueue(pool: Pool, config: Config, auth: { actor: number 
     const original = await client.query(`SELECT ${OP_FIELDS},payload_digest,actor_uid,issuer FROM operations WHERE request_id=$1`, [requestId])
     const payloadDigest = digest(input)
     if (original.rowCount) {
-      if (String(original.rows[0].actor_uid) !== String(actor.actorUid) || original.rows[0].issuer !== actor.issuer || original.rows[0].tenant_id !== tenantId || original.rows[0].payload_digest !== payloadDigest) throw new ApiError(409, 'conflict', 'Request ID is already in use')
+      if (String(original.rows[0].actor_uid) !== String(auth.actor) || original.rows[0].issuer !== vendorActorIssuer(config.installationId) || original.rows[0].tenant_id !== tenantId || original.rows[0].payload_digest !== payloadDigest) throw new ApiError(409, 'conflict', 'Request ID is already in use')
       const { payload_digest: _digest, actor_uid: _actor, issuer: _issuer, ...data } = original.rows[0]
       if (data.type === 'status') data.payload = { request_id: (data.payload as Record<string, unknown>).receipt_request_id, operation: (data.payload as Record<string, unknown>).operation, operation_id: (data.payload as Record<string, unknown>).operation_id }
       return { status: 200, data }
@@ -343,7 +338,7 @@ export async function enqueue(pool: Pool, config: Config, auth: { actor: number 
     // Shared enqueue is refused above; its future store must persist a bound job
     // and business_key atomically rather than adding a key to a legacy payload.
     let inserted
-    try { inserted = await client.query(`INSERT INTO operations(id,tenant_id,actor_uid,issuer,type,request_id,reason,payload,payload_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING ${OP_FIELDS}`, [id, tenantId, actor.actorUid, actor.issuer, kind, requestId, input.reason, input, payloadDigest]) }
+    try { inserted = await client.query(`INSERT INTO operations(id,tenant_id,actor_uid,issuer,type,request_id,reason,payload,payload_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING ${OP_FIELDS}`, [id, tenantId, auth.actor, vendorActorIssuer(config.installationId), kind, requestId, input.reason, input, payloadDigest]) }
     catch (error) {
       if ((error as { code?: string }).code === '23505') {
         if ((error as { constraint?: string }).constraint === 'operations_business_key_unique') throw new ApiError(409, 'conflict', 'Installation has already entered provisioning')
@@ -354,7 +349,7 @@ export async function enqueue(pool: Pool, config: Config, auth: { actor: number 
     await client.query('INSERT INTO operation_events(operation_id,stage,status) VALUES($1,$2,$3)', [id, 'queued', 'queued'])
     if (input.type === 'restore') await client.query('UPDATE restore_approvals SET used_by=$1 WHERE id=$2', [id, input.approval_id])
     if (kind === 'tenant.create') await client.query('UPDATE tenants SET status=$1 WHERE id=$2', ['provisioning', tenantId])
-    await audit(client, hostOperator ?? auth.actor, `operation.${kind}.queued`, tenantId, input.reason)
+    await audit(client, auth.actor, `operation.${kind}.queued`, tenantId, input.reason)
     return { status: 202, data: inserted.rows[0] }
   })
 }

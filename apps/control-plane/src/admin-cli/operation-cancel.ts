@@ -1,5 +1,5 @@
 import { requestSharedJobAbandon, isAbandonableOperation, UnsupportedAbandonOperation } from '../shared/job-abandon.js'
-import { requireJobAuthority } from '../shared/job-store.js'
+import { requireJobRequestAuthority } from '../shared/job-store.js'
 import { hostOperatorActor } from '../shared/registry-store.js'
 import { transaction } from '../db.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
@@ -21,7 +21,7 @@ export const operationCancel: CliCommand = async ({ pool, out }, args) => {
   if (target.state !== 'needs_intervention') throw new Error(`shared job is ${target.state}; only a job in needs_intervention can be cancelled`)
   if (!isAbandonableOperation(target.operation)) throw new Error(new UnsupportedAbandonOperation(target.operation).detail)
   if (parsed.dryRun) {
-    await transaction(pool, client => requireJobAuthority(client, target.tenantId, hostOperatorActor()))
+    await transaction(pool, client => requireJobRequestAuthority(client, target.tenantId, hostOperatorActor()))
     const pending = await pool.query("SELECT 1 FROM shared_job_abandonments WHERE job_id=$1 AND state='pending'", [id])
     out(pending.rowCount ? `dry run: abandon of shared job ${id} is already requested` : `dry run: would request abandon of shared job ${id}`)
     return

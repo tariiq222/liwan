@@ -1,4 +1,3 @@
-import { userInfo } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { operatorName, parseArgs, reason, uuid } from '../admin-cli/args.js'
 
@@ -13,10 +12,10 @@ describe('admin CLI argument helpers', () => {
     expect(uuid(id)).toBe(id)
     for (const bad of [undefined, '', 'tenant', id.toUpperCase(), `${id}0`]) expect(() => uuid(bad)).toThrow('UUID required')
   })
-  it('names the operator from the flag or else the host user, and refuses reserved or malformed names', () => {
+  it('names the operator from the required flag, and refuses a missing, reserved or malformed name', () => {
     expect(operatorName('alice')).toBe('cli:alice')
     expect(operatorName('a.b_c@d-1')).toBe('cli:a.b_c@d-1')
-    expect(operatorName(undefined)).toBe(`cli:${userInfo().username}`)
+    expect(() => operatorName(undefined)).toThrow('--operator <name> required')
     for (const bad of ['operator', 'System', '', 'has space', 'x'.repeat(65), 'semi;colon']) expect(() => operatorName(bad)).toThrow()
   })
 
@@ -26,11 +25,13 @@ describe('admin CLI argument helpers', () => {
       const parsed = parseArgs(['--reason', ' pause it ', id, '--operator', 'alice', '--note', 'n1', '--dry-run'], spec)
       expect(parsed).toEqual({ positional: [id], reason: 'pause it', operator: 'cli:alice', dryRun: true, options: { note: 'n1' } })
     })
-    it('defaults the operator to the host user and dry-run to off', () => {
-      const parsed = parseArgs([id, '--reason', 'pause it'], spec)
-      expect(parsed.operator).toBe(`cli:${userInfo().username}`)
+    it('keeps dry-run off unless asked and the command flags empty', () => {
+      const parsed = parseArgs([id, '--reason', 'pause it', '--operator', 'alice'], spec)
       expect(parsed.dryRun).toBe(false)
       expect(parsed.options).toEqual({})
+    })
+    it('refuses a missing operator, with no host-user default', () => {
+      expect(() => parseArgs([id, '--reason', 'pause it'], spec)).toThrow('--operator <name> required')
     })
     it('refuses a missing or short reason', () => {
       expect(() => parseArgs([id], spec)).toThrow('reason of 3-1000 characters required')
@@ -40,15 +41,15 @@ describe('admin CLI argument helpers', () => {
       expect(() => parseArgs([id, '--reason', 'pause it', '--operator', 'operator'], spec)).toThrow('reserved')
     })
     it('refuses unknown, repeated and valueless flags', () => {
-      expect(() => parseArgs([id, '--reason', 'pause it', '--force'], spec)).toThrow('unknown flag --force')
-      expect(() => parseArgs([id, '--reason', 'pause it', '--reason', 'again'], spec)).toThrow('--reason given twice')
-      expect(() => parseArgs([id, '--reason', 'pause it', '--dry-run', '--dry-run'], spec)).toThrow('--dry-run given twice')
+      expect(() => parseArgs([id, '--reason', 'pause it', '--operator', 'alice', '--force'], spec)).toThrow('unknown flag --force')
+      expect(() => parseArgs([id, '--reason', 'pause it', '--reason', 'again', '--operator', 'alice'], spec)).toThrow('--reason given twice')
+      expect(() => parseArgs([id, '--reason', 'pause it', '--operator', 'alice', '--dry-run', '--dry-run'], spec)).toThrow('--dry-run given twice')
       expect(() => parseArgs([id, '--reason'], spec)).toThrow('--reason requires a value')
       expect(() => parseArgs([id, '--reason', '--dry-run'], spec)).toThrow('--reason requires a value')
     })
     it('refuses a missing or extra positional', () => {
-      expect(() => parseArgs(['--reason', 'pause it'], spec)).toThrow('expected 1 argument(s)')
-      expect(() => parseArgs([id, id, '--reason', 'pause it'], spec)).toThrow('expected 1 argument(s)')
+      expect(() => parseArgs(['--reason', 'pause it', '--operator', 'alice'], spec)).toThrow('expected 1 argument(s)')
+      expect(() => parseArgs([id, id, '--reason', 'pause it', '--operator', 'alice'], spec)).toThrow('expected 1 argument(s)')
     })
   })
 })

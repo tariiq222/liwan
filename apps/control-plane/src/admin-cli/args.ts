@@ -1,4 +1,3 @@
-import { userInfo } from 'node:os'
 import type { Pool } from 'pg'
 import type { Config } from '../config.js'
 
@@ -17,12 +16,12 @@ export function uuid(text: string | undefined): string {
 /** Names the writers the platform itself uses; a person may not take them. */
 const RESERVED_OPERATOR_NAMES = ['operator', 'system']
 
-/** The audit actor of a break-glass command: `cli:<name>`, the `--operator` name or else the host user. Never anonymous. */
+/** The audit actor of a break-glass command: `cli:<name>`, from the required `--operator` name. Never anonymous and never a default. */
 export function operatorName(flag: string | undefined): string {
-  const name = flag ?? userInfo().username
-  if (!/^[A-Za-z0-9._@-]{1,64}$/.test(name)) throw new Error('operator name of 1-64 characters (letters, digits, . _ @ -) required')
-  if (RESERVED_OPERATOR_NAMES.includes(name.toLowerCase())) throw new Error(`operator name ${name} is reserved`)
-  return `cli:${name}`
+  if (flag === undefined) throw new Error('--operator <name> required')
+  if (!/^[A-Za-z0-9._@-]{1,64}$/.test(flag)) throw new Error('operator name of 1-64 characters (letters, digits, . _ @ -) required')
+  if (RESERVED_OPERATOR_NAMES.includes(flag.toLowerCase())) throw new Error(`operator name ${flag} is reserved`)
+  return `cli:${flag}`
 }
 
 export type ParsedArgs = { positional: string[]; reason: string; operator: string; dryRun: boolean; options: Record<string, string> }

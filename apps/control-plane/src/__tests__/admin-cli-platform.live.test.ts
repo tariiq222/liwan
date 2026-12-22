@@ -1,8 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { Pool } from 'pg'
+import { Pool, type QueryResult } from 'pg'
 import { PLATFORM_CAPABILITIES } from '@liwan/commercial-contracts/platform'
 import { migrate } from '../db.js'
+import type { Config } from '../config.js'
+import { actorGrant } from '../admin-cli/actor-grant.js'
+import { actorRevoke } from '../admin-cli/actor-revoke.js'
+import { deletionWithdraw } from '../admin-cli/deletion-withdraw.js'
+import type { CliCommand } from '../admin-cli/args.js'
+import { grantPlatformActor, revokePlatformActor } from '../platform/actors.js'
+import { withdrawDeletion } from '../commercial/tenant-deletion.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 import { runAdminCli } from './helpers/admin-cli.js'
 
@@ -45,7 +52,7 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
       const before = await totalAudits()
       const badCapability = await grant('42', 'workspaces.delete')
       expect(badCapability.code).toBe(1); expect(badCapability.stderr).toBe(`--capability required, one of: ${PLATFORM_CAPABILITIES.join(', ')}\n`)
-      const noCapability = await runCli(['actor-grant', '42', '--reason', reason])
+      const noCapability = await runCli(['actor-grant', '42', '--reason', reason, '--operator', 'alice'])
       expect(noCapability.code).toBe(1); expect(noCapability.stderr).toMatch(/--capability required/)
       for (const user of ['0', '-3', '4.5', 'abc', '01', '9'.repeat(30)]) {
         const result = await grant(user, 'workspaces.read')
@@ -183,10 +190,65 @@ suite('admin CLI actor-grant, actor-revoke and deletion-withdraw (requires CONTR
       expect(malformed.code).toBe(1); expect(malformed.stderr).toBe('UUID required\n')
       const noReason = await runCli(['deletion-withdraw', t.customer, '--operator', 'alice'])
       expect(noReason.code).toBe(1); expect(noReason.stderr).toBe('reason of 3-1000 characters required\n')
+      const noOperator = await runCli(['deletion-withdraw', t.customer, '--reason', reason])
+      expect(noOperator.code).toBe(1); expect(noOperator.stderr).toBe('--operator <name> required\n')
       const reserved = await runCli(['deletion-withdraw', t.customer, '--reason', reason, '--operator', 'system'])
       expect(reserved.code).toBe(1); expect(reserved.stderr).toMatch(/reserved/)
       expect(await requestRow(t.request)).toMatchObject({ state: 'confirmed' })
       expect(await totalAudits()).toBe(before)
     }, 120_000)
+  })
+
+  describe('a concurrent winner between the command read and its write', () => {
+    /** Runs a command in this process on a pool whose first query matching `match` answers `stale`: the picture the command read before the other operator wrote. */
+    async function runStale(command: CliCommand, args: string[], match: RegExp, stale: Pick<QueryResult, 'rows' | 'rowCount'>): Promise<string[]> {
+      let served = false
+      const stalePool = new Proxy(pool, {
+        get(target, property) {
+          if (property === 'query') return (text: string, values?: unknown[]) => {
+            if (!served && match.test(text)) { served = true; return Promise.resolve(stale) }
+            return target.query(text, values)
+          }
+          const value = Reflect.get(target, property)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+      const lines: string[] = []
+      await command({ pool: stalePool, config: {} as Config, out: line => lines.push(line) }, args)
+      expect(served).toBe(true)
+      return lines
+    }
+    const who = ['--reason', reason, '--operator', 'alice']
+
+    it('actor-grant: the other operator granted first, so it reports already granted and writes nothing', async () => {
+      await grantPlatformActor(pool, { user_id: 42, capability: 'workspaces.read', by: 'cli:bob', reason })
+      const lines = await runStale(actorGrant, ['42', '--capability', 'workspaces.read', ...who], /^SELECT 1 FROM platform_actors/, { rows: [], rowCount: 0 })
+      expect(lines).toEqual(['already granted: workspaces.read for Liwan user 42'])
+      expect(await grants(42)).toMatchObject([{ granted_by: 'cli:bob' }])
+      expect(await audits('platform-user:42')).toHaveLength(1)
+    }, 60_000)
+
+    it('actor-revoke: the other operator revoked first, so it reports already revoked and writes nothing more', async () => {
+      await grantPlatformActor(pool, { user_id: 42, capability: 'audit.read', by: 'cli:bob', reason })
+      const active = (await pool.query('SELECT * FROM platform_actors WHERE user_id=42')).rows
+      await revokePlatformActor(pool, { user_id: 42, capability: 'audit.read', by: 'cli:bob', reason })
+      const lines = await runStale(actorRevoke, ['42', '--capability', 'audit.read', ...who], /^SELECT \* FROM platform_actors/, { rows: active, rowCount: active.length })
+      expect(lines).toEqual(['already revoked: audit.read for Liwan user 42'])
+      expect(await grants(42)).toMatchObject([{ revoked_by: 'cli:bob' }])
+      expect(await audits('platform-user:42')).toHaveLength(2)
+    }, 60_000)
+
+    it('deletion-withdraw: the other operator withdrew first, so it reports already withdrawn and writes nothing', async () => {
+      const customer = randomUUID(), request = randomUUID()
+      await pool.query('INSERT INTO customers(id,name) VALUES($1,$2)', [customer, 'Cli deletion customer'])
+      await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,renewal_outcome,renewal_refusal)
+        VALUES($1,$2,'confirmed',now(),'t',now(),'t',now(),'not_cancellable','no_subscription')`, [request, customer])
+      const open = (await pool.query('SELECT * FROM tenant_deletion_requests WHERE id=$1', [request])).rows
+      await withdrawDeletion(pool, { customer_id: customer, by: 'vendor', actor: 'cli:bob', client_address: null, reason })
+      const lines = await runStale(deletionWithdraw, [customer, ...who], /^SELECT \* FROM tenant_deletion_requests WHERE customer_id/, { rows: open, rowCount: open.length })
+      expect(lines).toEqual([`already withdrawn: deletion request ${request} of customer ${customer}`])
+      expect((await pool.query('SELECT withdrawn_actor FROM tenant_deletion_requests WHERE id=$1', [request])).rows[0].withdrawn_actor).toBe('cli:bob')
+      expect(await audits(customer)).toHaveLength(1)
+    }, 60_000)
   })
 })

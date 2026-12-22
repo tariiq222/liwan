@@ -1,5 +1,6 @@
-// Real PostgreSQL: the break-glass CLI's host operator may request recovery and abandon of a stuck shared job, on a saas
-// tenant with operations enabled only; every other actor keeps its old refusal. Gated on CONTROL_TEST_DATABASE_URL.
+// Real PostgreSQL: the break-glass CLI's host operator (operator/0) is accepted by the request gate of a stuck shared job's
+// recovery and abandonment only, on a saas tenant with operations enabled; every other gate and actor keeps its refusal.
+// Gated on CONTROL_TEST_DATABASE_URL.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
@@ -7,7 +8,9 @@ import { migrate, transaction } from '../db.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { requestSharedJobAbandon } from '../shared/job-abandon.js'
 import { requestSharedJobRecovery } from '../shared/job-recovery.js'
-import { requireJobAuthority } from '../shared/job-store.js'
+import { enqueueSharedJob, requireJobAuthority, requireJobRequestAuthority } from '../shared/job-store.js'
+import { approveOdooRestore } from '../shared/odoo-backup.js'
+import type { SharedRuntimeConfig } from '../shared/runtime-config.js'
 import { hostOperatorActor } from '../shared/registry-store.js'
 import { vendorAccount } from './helpers/vendor-session.js'
 import { sharedTenantWithBinding, stuckBackupJob } from './helpers/stuck-shared-job.js'
@@ -24,6 +27,7 @@ else describe('shared job host operator', () => {
   const vendorOperator = { issuer, actorUid: 7 }
   const reason = 'Break-glass from the host'
   let tenant = ''
+  const requestAuthority = (controlTenant: string, actor: { issuer: string; actorUid: number }) => transaction(pool, client => requireJobRequestAuthority(client, controlTenant, actor))
   const authority = (controlTenant: string, actor: { issuer: string; actorUid: number }) => transaction(pool, client => requireJobAuthority(client, controlTenant, actor))
 
   beforeAll(async () => {
@@ -39,25 +43,33 @@ else describe('shared job host operator', () => {
   })
   afterAll(async () => { await pool.end() })
 
-  it('accepts the host operator on a saas tenant with operations enabled', async () => {
-    await expect(authority(tenant, hostOperatorActor())).resolves.toBeUndefined()
+  it('accepts the host operator at the request gate on a saas tenant with operations enabled', async () => {
+    await expect(requestAuthority(tenant, hostOperatorActor())).resolves.toBeUndefined()
+  })
+  it('refuses operator/0 at every other gate: the job authority, enqueueing and a restore approval', async () => {
+    const hostOperator = hostOperatorActor()
+    await expect(authority(tenant, hostOperator)).rejects.toThrow('shared_job_forbidden')
+    await expect(authority(tenant, { issuer: 'operator', actorUid: 0 })).rejects.toThrow('shared_job_forbidden')
+    await expect(enqueueSharedJob(pool, tenant, hostOperator, { schemaVersion: 1, operation: 'backup', requestId: randomUUID() }, reason)).rejects.toThrow('shared_job_forbidden')
+    await expect(approveOdooRestore(pool, {} as SharedRuntimeConfig, hostOperator, tenant, { backup_id: randomUUID(), reason })).rejects.toThrow('shared_job_forbidden')
+    expect((await pool.query('SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1 AND actor_uid=0', [tenant])).rowCount).toBe(0)
   })
   it('refuses the host operator on a non-saas tenant and on one with operations disabled', async () => {
     const nonSaas = randomUUID(), disabled = randomUUID()
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES ($1,'Local tenant','non_saas','customer_hosted','scratch-one',true)", [nonSaas])
     await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled) VALUES ($1,'Paused tenant','saas','shared_managed','paused-gate','live-v1','core',false)", [disabled])
     for (const other of [nonSaas, disabled]) {
-      await expect(authority(other, hostOperatorActor())).rejects.toThrow('tenant_operations_unavailable')
+      await expect(requestAuthority(other, hostOperatorActor())).rejects.toThrow('tenant_operations_unavailable')
       await expect(requestSharedJobAbandon(pool, other, randomUUID(), hostOperatorActor(), reason)).rejects.toThrow('tenant_operations_unavailable')
       await expect(requestSharedJobRecovery(pool, other, randomUUID(), hostOperatorActor(), reason)).rejects.toThrow('tenant_operations_unavailable')
     }
   })
-  it('still refuses every other actor: operator issuer with another uid, a vendor actor without the capability, uid 0 under the vendor issuer', async () => {
-    await expect(authority(tenant, { issuer: 'operator', actorUid: 1 })).rejects.toThrow('shared_job_forbidden')
-    await expect(authority(tenant, { issuer, actorUid: 9 })).rejects.toThrow('shared_job_forbidden')
-    await expect(authority(tenant, { issuer, actorUid: 0 })).rejects.toThrow('shared_job_forbidden')
-    await expect(authority(tenant, { issuer: '', actorUid: 0 })).rejects.toThrow('shared_job_forbidden')
-    await expect(authority(tenant, vendorOperator)).resolves.toBeUndefined()
+  it('still refuses every other actor at the request gate: operator issuer with another uid, a vendor actor without the capability, uid 0 under the vendor issuer', async () => {
+    await expect(requestAuthority(tenant, { issuer: 'operator', actorUid: 1 })).rejects.toThrow('shared_job_forbidden')
+    await expect(requestAuthority(tenant, { issuer, actorUid: 9 })).rejects.toThrow('shared_job_forbidden')
+    await expect(requestAuthority(tenant, { issuer, actorUid: 0 })).rejects.toThrow('shared_job_forbidden')
+    await expect(requestAuthority(tenant, { issuer: '', actorUid: 0 })).rejects.toThrow('shared_job_forbidden')
+    await expect(requestAuthority(tenant, vendorOperator)).resolves.toBeUndefined()
   })
   const auditActors = async (action: string, subject: string) => (await pool.query('SELECT actor FROM audit_events WHERE action=$1 AND subject=$2', [action, subject])).rows
   it('lets the host operator request abandon and recovery of a stuck job, one audit row each under the CLI actor it names', async () => {

@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { RECOVERABLE_OPERATIONS } from '@liwan/commercial-contracts'
 import { isTransientDatabaseError, transaction } from '../db.js'
 import { actorLabel } from '../admin-auth/grants.js'
-import { requireJobAuthority } from './job-store.js'
+import { requireJobRequestAuthority } from './job-store.js'
 import { recoverSharedJob, type SharedFencedAdapter } from './job-worker.js'
 import type { RegistryActor } from './registry-store.js'
 
@@ -39,7 +39,7 @@ const RECOVERY_BATCH = 5
 export async function requestSharedJobRecovery(pool: Pool, controlTenantId: string, jobId: string, actor: RegistryActor, reason: string, auditActor?: string) {
   z.uuid().parse(controlTenantId); z.uuid().parse(jobId); z.string().trim().min(3).max(1000).parse(reason)
   return transaction(pool, async client => {
-    await requireJobAuthority(client, controlTenantId, actor)
+    await requireJobRequestAuthority(client, controlTenantId, actor)
     const job = await client.query("SELECT state,payload->>'operation' AS operation FROM shared_jobs WHERE id=$1 AND control_tenant_id=$2 FOR UPDATE", [jobId, controlTenantId])
     if (job.rows[0]?.state !== 'needs_intervention') throw new Error('shared_job_not_recoverable')
     if (!isRecoverableOperation(job.rows[0].operation)) throw new UnsupportedRecoveryOperation(job.rows[0].operation)
