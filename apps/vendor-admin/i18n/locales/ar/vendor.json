@@ -769,6 +769,9 @@
         "customer_terms": {
           "created": "حفظ شروط عميل"
         },
+        "entitlement": {
+          "manual_granted": "منح استحقاق دائم يدويًا"
+        },
         "free_base_lock": {
           "failed": "تعذّر تطبيق القفل بعد الإلغاء"
         },
@@ -876,6 +879,8 @@
           "completed": "اكتمال الاستعادة المشتركة"
         },
         "subscription": {
+          "billing_source_activated": "تفعيل يدوي لاشتراك ليوان",
+          "billing_source_deactivated": "إلغاء تفعيل يدوي",
           "cancel_requested": "طلب إيقاف تجديد الاشتراك",
           "cancel_withdrawn": "سحب طلب إيقاف التجديد",
           "cancellation_effective": "سريان إلغاء الاشتراك",
@@ -884,11 +889,14 @@
           "suspended": "تعليق اشتراك"
         },
         "tenant": {
+          "billing_source_adopted": "ربط مساحة بمصدر الفوترة (ليوان)",
           "operations": {
             "disabled": "تعطيل عمليات النسخة",
             "enabled": "تفعيل عمليات النسخة"
           },
-          "registered": "تسجيل نسخة عميل"
+          "registered": "تسجيل نسخة عميل",
+          "vendor_resumed": "استئناف المساحة من الفريق",
+          "vendor_suspended": "إيقاف المساحة من الفريق"
         },
         "tenant_deletion": {
           "armed": "تفعيل حذف المساحة في بوابة التنفيذ",

@@ -1,12 +1,15 @@
 import { resumeSubscription } from '../commercial/suspension.js'
 import { assertSubscriptionNotRetiring } from '../commercial/tenant-deletion-read.js'
 import { parseArgs, uuid, type CliCommand } from './args.js'
-import { tenantSubscription } from './tenant-subscription.js'
+import { tenantSource, tenantSubscription } from './tenant-subscription.js'
+import { resumeEntitlement } from './vendor-suspension.js'
 
-/** `resume <tenant-id> --reason ...`: lets a suspended tenant work again, by the vendor route's own rule. */
-export const resume: CliCommand = async ({ pool, out }, args) => {
+/** `resume <tenant-id> --reason ...`: lets a suspended tenant work again, by the vendor route's own rule (a tenant another source feeds: its vendor suspension in the entitlement status). */
+export const resume: CliCommand = async (context, args) => {
+  const { pool, out } = context
   const parsed = parseArgs(args, { positional: ['tenant-id'] })
   const tenantId = uuid(parsed.positional[0])
+  if (await tenantSource(pool, tenantId) !== 'billing') return resumeEntitlement(context, tenantId, parsed)
   const subscription = await tenantSubscription(pool, tenantId)
   const where = `tenant ${tenantId} subscription ${subscription.id}`
   if (subscription.state !== 'suspended') { out(`not suspended: ${where} (now ${subscription.state})`); return }

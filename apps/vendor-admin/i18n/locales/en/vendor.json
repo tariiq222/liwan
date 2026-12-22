@@ -769,6 +769,9 @@
         "customer_terms": {
           "created": "Customer terms saved"
         },
+        "entitlement": {
+          "manual_granted": "Permanent entitlement granted by hand"
+        },
         "free_base_lock": {
           "failed": "Lock after cancellation failed"
         },
@@ -876,6 +879,8 @@
           "completed": "Shared restore completed"
         },
         "subscription": {
+          "billing_source_activated": "Liwan subscription activated by hand",
+          "billing_source_deactivated": "Manual activation removed",
           "cancel_requested": "Renewal cancellation requested",
           "cancel_withdrawn": "Renewal cancellation withdrawn",
           "cancellation_effective": "Subscription cancellation took effect",
@@ -884,11 +889,14 @@
           "suspended": "Subscription suspended"
         },
         "tenant": {
+          "billing_source_adopted": "Installation linked to the billing source (Liwan)",
           "operations": {
             "disabled": "Installation operations disabled",
             "enabled": "Installation operations enabled"
           },
-          "registered": "Installation registered"
+          "registered": "Installation registered",
+          "vendor_resumed": "Installation resumed by the team",
+          "vendor_suspended": "Installation suspended by the team"
         },
         "tenant_deletion": {
           "armed": "Workspace deletion armed at the execution gate",

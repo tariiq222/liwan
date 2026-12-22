@@ -4,7 +4,7 @@ type Queryable = Pick<PoolClient, 'query'>
 
 /** What a release grants: the modules, the features and the digest the tenant must report back. */
 export type ReleaseEntitlement = { modules: unknown; features: Record<string, unknown>; digest: string; compiler_version: unknown }
-export type ReleaseSource = 'billing' | 'billing_source'
+export type ReleaseSource = 'billing' | 'billing_source' | 'manual'
 /** One immutable `entitlement_releases` row. */
 export type Release = {
   id: string; control_tenant_id: string; source: ReleaseSource; revision_id: string

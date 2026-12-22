@@ -1,7 +1,11 @@
 import { actorGrant } from './actor-grant.js'
 import { actorRevoke } from './actor-revoke.js'
 import type { CliCommand } from './args.js'
+import { billingSourceActivate } from './billing-source-activate.js'
+import { billingSourceAdopt } from './billing-source-adopt.js'
+import { billingSourceDeactivate } from './billing-source-deactivate.js'
 import { deletionWithdraw } from './deletion-withdraw.js'
+import { entitlementGrant } from './entitlement-grant.js'
 import { operationCancel } from './operation-cancel.js'
 import { operationRetry } from './operation-retry.js'
 import { resume } from './resume.js'
@@ -16,4 +20,8 @@ export const commands: Record<string, CliCommand> = {
   'actor-grant': actorGrant,
   'actor-revoke': actorRevoke,
   'deletion-withdraw': deletionWithdraw,
+  'billing-source-adopt': billingSourceAdopt,
+  'billing-source-activate': billingSourceActivate,
+  'billing-source-deactivate': billingSourceDeactivate,
+  'entitlement-grant': entitlementGrant,
 }

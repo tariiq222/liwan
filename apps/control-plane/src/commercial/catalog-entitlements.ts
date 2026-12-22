@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { billingFedSql } from '../entitlements/billing-fed.js'
 import type { Pool, PoolClient } from 'pg'
 import { riyadhDate, type BundleRevision, type CatalogApplication, type CatalogRelease, type CustomerTermsRevision, type EntitlementSnapshot, type PlanRevision } from '@liwan/commercial-contracts'
 import { CommercialError, computeQuote, DERIVED_LIMIT_KEYS } from '@liwan/commercial-contracts/server'
@@ -164,7 +165,7 @@ export async function pushCatalogEntitlement(pool: Pool, release: Pick<CatalogRe
         AND s.target_revision_id IS NULL AND NOT s.manual_suspension AND s.cancel_requested_at IS NULL
         AND s.state IN ('active','past_due') AND (sr.snapshot->>'period_end')::date >= $1::date
         AND NOT ${holdsFreeBaseLockSql('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
-        AND COALESCE((SELECT st.source FROM entitlement_state st WHERE st.control_tenant_id=s.tenant_id),'billing')='billing'
+        AND ${billingFedSql('s')}
         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND NOT o.cancelled AND o.fulfillment_state<>'applied')
       ORDER BY s.id`, [riyadhDate(now)])).rows
   } catch (error) {
