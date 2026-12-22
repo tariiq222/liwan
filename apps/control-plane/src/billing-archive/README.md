@@ -84,6 +84,7 @@ statement timeout; timestamps are cast to UTC microseconds, bigint, numeric and 
 re-parsed), keys are sorted with `COLLATE "C"` on text keys. Run-specific data (time, host, label) is only in
 `manifest.json`, so two exports of the same state have the same `data_checksum` (the checksum of `SHA256SUMS`).
 The folder is written as `<out>.partial`, fsynced and renamed; an existing folder is refused.
+Folders are created `0700` and files `0600` (owner only), because the archive holds receipts and bank references.
 
 ## The proof (what verify checks)
 

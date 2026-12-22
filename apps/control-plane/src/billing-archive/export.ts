@@ -1,7 +1,7 @@
 // The export: one read-only snapshot, every registry table written as canonical NDJSON, receipts as files, then the pages,
 // the manifest and the checksums. Nothing is renamed into place until every proof has passed.
 import { createHash } from 'node:crypto'
-import { mkdir, open, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises'
+import { chmod, mkdir, open, rename, rm, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { ArchiveAbort, compareText, jsonString, selectExpression, serializeRow, sha256Hex } from './canonical.js'
 import { buildBlocks, indexHtml, indexText, README_TEXT } from './index-page.js'
@@ -39,13 +39,17 @@ function selectSql(spec: TableSpec, blocked: Set<string>): string {
   return `SELECT ${select.join(', ')} FROM ${ident(spec.name)} WHERE ${archivedWhere(spec)} ORDER BY ${orderBy(spec)}`
 }
 
+// The archive holds receipts and bank references: owner-only from the first byte.
+const DIR_MODE = 0o700
+const FILE_MODE = 0o600
+
 /** Writes a file in chunks and hashes what it writes. */
 class Sink {
   private readonly hash = createHash('sha256')
   private chunk: string[] = []
   private size = 0
   private constructor(private readonly handle: FileHandle) {}
-  static async open(file: string): Promise<Sink> { return new Sink(await open(file, 'wx')) }
+  static async open(file: string): Promise<Sink> { return new Sink(await open(file, 'wx', FILE_MODE)) }
   async write(text: string): Promise<void> {
     this.chunk.push(text); this.size += text.length
     if (this.size >= 1 << 20) await this.flush()
@@ -125,7 +129,7 @@ async function writeReceipt(ctx: Context, row: Record<string, string | null>, de
   const extension = EXTENSIONS[row.media_type!]
   if (!extension) throw new ArchiveAbort(`payment_receipts ${id}: unknown media type`)
   const file = `receipts/${id}.${extension}`
-  await writeFile(path.join(ctx.root, file), content, { flag: 'wx' })
+  await writeFile(path.join(ctx.root, file), content, { flag: 'wx', mode: FILE_MODE })
   ctx.files[file] = row.sha256!
   ctx.receipts.count++; ctx.receipts.bytes += content.length
   return jsonString(file)
@@ -171,13 +175,15 @@ export async function exportArchive(options: ExportOptions): Promise<ExportResul
   const partial = `${out}.partial`
   for (const target of [out, partial]) if (await stat(target).then(() => true, () => false)) throw new ArchiveAbort(`${target} already exists`)
   await mkdir(path.dirname(out), { recursive: true })
-  await mkdir(path.join(partial, 'tables'), { recursive: true })
-  await mkdir(path.join(partial, 'receipts'))
+  await mkdir(partial, { mode: DIR_MODE })
+  await mkdir(path.join(partial, 'tables'), { mode: DIR_MODE })
+  await mkdir(path.join(partial, 'receipts'), { mode: DIR_MODE })
   try {
     const manifest = await runExport(options, partial)
     for (const file of await listFiles(partial)) await syncPath(path.join(partial, file))
     for (const dir of [path.join(partial, 'tables'), path.join(partial, 'receipts'), partial]) await syncPath(dir)
     await rename(partial, out)
+    await chmod(out, DIR_MODE)
     await syncPath(path.dirname(out))
     return { dir: out, manifest }
   } catch (error) {
@@ -226,9 +232,9 @@ async function finish({ ctx, options, facts, coverage, readable, tables, sqlTota
   const blocks = await buildBlocks(root)
   documents['index.txt'] = indexText(blocks)
   documents['index.html'] = indexHtml(blocks)
-  for (const [file, text] of Object.entries(documents)) { await writeFile(path.join(root, file), text, { flag: 'wx' }); files[file] = sha256Hex(text) }
+  for (const [file, text] of Object.entries(documents)) { await writeFile(path.join(root, file), text, { flag: 'wx', mode: FILE_MODE }); files[file] = sha256Hex(text) }
 
-  await writeFile(path.join(root, SUMS_FILE), sumsText(files), { flag: 'wx' })
+  await writeFile(path.join(root, SUMS_FILE), sumsText(files), { flag: 'wx', mode: FILE_MODE })
   const rows = Object.values(tables).reduce((sum, t) => sum + t.archived_rows, 0)
   const manifest: Manifest = {
     format: ARCHIVE_FORMAT, tool_version: TOOL_VERSION,
@@ -237,6 +243,6 @@ async function finish({ ctx, options, facts, coverage, readable, tables, sqlTota
     control_totals: totals, invoice_numbers: await invoiceNumbersFromFiles(root), redactions: dropped.sort((a, b) => compareText(`${a.table}.${a.key}`, `${b.table}.${b.key}`)), anomalies,
     exclusions: ctx.exclusions, files: Object.fromEntries(Object.keys(files).sort(compareText).map(f => [f, files[f]!])), data_checksum: dataChecksum(files),
   }
-  await writeFile(path.join(root, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' })
+  await writeFile(path.join(root, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: FILE_MODE })
   return manifest
 }

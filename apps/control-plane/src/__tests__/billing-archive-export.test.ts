@@ -37,6 +37,8 @@ suite('billing archive export', () => {
     expect(manifest.totals.receipts).toBe(1)
     // the file layout of the spec
     expect((await readdir(dir)).sort()).toEqual(['README.txt', 'SHA256SUMS', 'index.html', 'index.txt', 'manifest.json', 'receipts', 'schema.json', 'tables'])
+    // owner only: no group or other permission bit on the folder, its sub-folders or any file
+    for (const entry of ['', 'tables', 'receipts', ...await listFiles(dir)]) expect((await stat(path.join(dir, entry))).mode & 0o077, entry).toBe(0)
   })
 
   it('leaves the draft invoice and everything that belongs to it out, and counts them', async () => {
