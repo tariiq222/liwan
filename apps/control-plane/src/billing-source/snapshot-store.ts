@@ -1,0 +1,73 @@
+import { isDeepStrictEqual } from 'node:util'
+import type { PoolClient } from 'pg'
+import type { SubscriptionSnapshot } from '../events/catalogue.js'
+import { EventRejected } from '../events/handler.js'
+import { supersedeManualActivation } from './activation-records.js'
+import { evaluateSubscription } from './evaluate.js'
+import { openIssue } from './issues.js'
+import type { BillingSourceContext } from './mapping.js'
+
+type Stored = { revision: number; status: string; snapshot: SubscriptionSnapshot }
+
+/** The row of this subscription, locked; undefined when it has none yet. */
+async function lockStored(client: PoolClient, subscriptionId: string): Promise<Stored | undefined> {
+  return (await client.query('SELECT revision,status,snapshot FROM billing_source_subscriptions WHERE subscription_id=$1 FOR UPDATE', [subscriptionId])).rows[0]
+}
+
+/** Inserts the first snapshot; false when a concurrent writer committed it first (its row is then locked and compared). */
+async function insertFirst(client: PoolClient, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<boolean> {
+  const inserted = await client.query(`INSERT INTO billing_source_subscriptions(subscription_id,revision,snapshot,origin) VALUES($1,$2,$3::jsonb,$4)
+    ON CONFLICT (subscription_id) DO NOTHING`, [snapshot.id, snapshot.revision, JSON.stringify(snapshot), origin])
+  return inserted.rowCount === 1
+}
+
+async function replace(client: PoolClient, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<void> {
+  await client.query('UPDATE billing_source_subscriptions SET revision=$2,snapshot=$3::jsonb,origin=$4,stored_at=clock_timestamp() WHERE subscription_id=$1',
+    [snapshot.id, snapshot.revision, JSON.stringify(snapshot), origin])
+}
+
+/**
+ * A snapshot of the same revision is a replay unless its body differs, which means two bodies for one revision: the stored one
+ * stays and the team is told. A lower revision from the pull means the source went backwards (a restore of Liwan).
+ */
+async function refuseOlder(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<'unchanged' | 'older'> {
+  const subject = `subscription:${snapshot.id}`
+  if (snapshot.revision === stored.revision) {
+    if (!isDeepStrictEqual(stored.snapshot, snapshot)) await openIssue(client, { kind: 'revision_conflict', subject, detail: { revision: snapshot.revision } })
+    return 'unchanged'
+  }
+  if (origin === 'pull') await openIssue(client, { kind: 'revision_regressed', subject, detail: { stored: stored.revision, pulled: snapshot.revision } })
+  return 'older'
+}
+
+/** `ended` is terminal: a later snapshot with another status is refused (an event is rejected, the pull opens an issue). */
+async function refusesReopen(client: PoolClient, stored: Stored, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull'): Promise<boolean> {
+  if (stored.status !== 'ended' || snapshot.status === 'ended') return false
+  if (origin === 'event') throw new EventRejected('subscription_ended')
+  await openIssue(client, { kind: 'ended_reopen_refused', subject: `subscription:${snapshot.id}`, detail: { revision: snapshot.revision } })
+  return true
+}
+
+/**
+ * Stores the snapshot when its revision is higher than the stored one, in the caller's transaction, then evaluates the
+ * subscription. The row lock serialises an event and a pull of the same subscription: the second sees an older or equal
+ * revision. The revision decides, never the arrival order, the sequence or the event type.
+ */
+export async function applySnapshot(client: PoolClient, snapshot: SubscriptionSnapshot, origin: 'event' | 'pull', ctx: BillingSourceContext): Promise<'stored' | 'unchanged' | 'older'> {
+  const subscriptionId = String(snapshot.id)
+  let stored = await lockStored(client, subscriptionId)
+  if (!stored) {
+    if (await insertFirst(client, snapshot, origin)) {
+      await evaluateSubscription(client, subscriptionId, ctx)
+      return 'stored'
+    }
+    stored = await lockStored(client, subscriptionId)
+  }
+  if (!stored) throw new Error('billing_source_snapshot_missing')
+  if (snapshot.revision <= stored.revision) return refuseOlder(client, stored, snapshot, origin)
+  if (await refusesReopen(client, stored, snapshot, origin)) return 'unchanged'
+  await replace(client, snapshot, origin)
+  if (snapshot.status !== 'suspended' && snapshot.status !== 'ended') await supersedeManualActivation(client, subscriptionId)
+  await evaluateSubscription(client, subscriptionId, ctx)
+  return 'stored'
+}

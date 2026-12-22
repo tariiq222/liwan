@@ -1,3 +1,4 @@
+import { billingSourceHandlers } from '../billing-source/handlers.js'
 import type { EventHandler, EventHandlerContext } from './handler.js'
 
 // The handlers of the signed events from the Liwan instance (POST /v1/liwan/events, receiver.ts). A later part adds its handler
@@ -15,6 +16,6 @@ import type { EventHandler, EventHandlerContext } from './handler.js'
 // - Delivery order between events is not guaranteed; `sequence` is only a hint.
 // The data schemas of the catalogue the control plane owns are in catalogue.ts.
 // Handlers of different data types share one list, so its element type is `EventHandler<any>`.
-export function eventHandlers(_context: EventHandlerContext): readonly EventHandler<any>[] {
-  return []
+export function eventHandlers(context: EventHandlerContext): readonly EventHandler<any>[] {
+  return context.config.billingSource ? billingSourceHandlers(context) : []
 }

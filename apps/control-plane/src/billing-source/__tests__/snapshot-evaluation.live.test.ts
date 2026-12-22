@@ -1,0 +1,293 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import { createRelease } from '../../commercial/catalog-releases.js'
+import { url, setup } from '../../__tests__/commercial-helpers.js'
+import { transaction } from '../../db.js'
+import { recordStatusPushed } from '../../entitlements/lifecycle.js'
+import type { SubscriptionSnapshot } from '../../events/catalogue.js'
+import { EventRejected } from '../../events/handler.js'
+import { activateManually, revokeActivation } from '../activation.js'
+import { evaluateSubscription } from '../evaluate.js'
+import type { BillingSourceContext, BillingSourceMapping } from '../mapping.js'
+import { applySnapshot } from '../snapshot-store.js'
+import { MAPPING, seedTenant, snapshotOf } from './support.js'
+
+const suite = url ? describe : describe.skip
+const DAY_MS = 86_400_000
+
+suite('billing source: snapshots, lifecycle and releases', () => {
+  const pool = new Pool({ connectionString: url })
+  let mapping: BillingSourceMapping = MAPPING
+  let clock = new Date()
+  const ctx = (): BillingSourceContext => ({ mapping, now: () => clock })
+  let counter = 0
+  const nextId = () => Date.now() * 10 + ++counter
+
+  beforeAll(async () => {
+    const { version } = await setup(pool)
+    await createRelease(pool, { issuer: 'billing-source-test', actorUid: 7 }, { catalog_version: version, reason: 'billing source tests' })
+  })
+  beforeEach(async () => { await watermark('NULL') })
+  afterAll(async () => { await pool.end() })
+
+  const apply = (snapshot: SubscriptionSnapshot, origin: 'event' | 'pull' = 'event') => transaction(pool, client => applySnapshot(client, snapshot, origin, ctx()))
+  const evaluate = (id: number) => transaction(pool, client => evaluateSubscription(client, String(id), ctx()))
+  const bind = (id: number, tenantId: string) => pool.query('UPDATE billing_source_subscriptions SET control_tenant_id=$2,bound_at=now() WHERE subscription_id=$1', [id, tenantId])
+  const row = async (id: number) => (await pool.query('SELECT revision,status,hold,control_tenant_id FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0]
+  const state = async (tenantId: string) => (await pool.query('SELECT status,suspension_reason,ended_at FROM entitlement_state WHERE control_tenant_id=$1', [tenantId])).rows[0]
+  const releases = async (tenantId: string) => (await pool.query('SELECT id,source,authorized,entitlement FROM entitlement_releases WHERE control_tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows
+  const jobs = async (tenantId: string) => (await pool.query('SELECT state FROM shared_jobs WHERE control_tenant_id=$1 ORDER BY created_at', [tenantId])).rows
+  const openIssues = async (kind: string) => (await pool.query('SELECT subject,detail FROM billing_source_issues WHERE kind=$1 AND resolved_at IS NULL', [kind])).rows
+  const watermarkAfterStored = () => pool.query("UPDATE billing_source_pull_state SET last_success_started_at=clock_timestamp()+interval '10 days'")
+  const watermark = (sql: string) => pool.query(`UPDATE billing_source_pull_state SET last_success_started_at=${sql}`)
+
+  /** A bound tenant with a first active snapshot applied and delivered to the queue. */
+  async function active(over: Partial<SubscriptionSnapshot> = {}) {
+    const id = nextId()
+    const tenantId = await seedTenant(pool)
+    await apply(snapshotOf({ id, revision: 1, status: 'active', delivery_state: 'pending', ...over }))
+    await bind(id, tenantId)
+    await evaluate(id)
+    return { id, tenantId }
+  }
+
+  it('holds an unbound subscription and tells Liwan the workspace is awaited', async () => {
+    const id = nextId()
+    expect(await apply(snapshotOf({ id, revision: 1 }))).toBe('stored')
+    expect(await row(id)).toMatchObject({ revision: 1, hold: 'unbound', control_tenant_id: null })
+    const writeback = (await pool.query("SELECT body::text AS body FROM billing_source_writebacks WHERE subscription_id=$1 AND kind='delivery'", [id])).rows[0]
+    expect(writeback.body).toContain('awaiting_workspace')
+  })
+
+  it('authors one release for a bound subscription from its mapped lines, granting every line of the snapshot', async () => {
+    clock = new Date('2029-01-01T00:00:00Z')
+    const { id, tenantId } = await active({ lines: [{ product_code: 'APP-CRM', quantity: 5, free_until: null }, { product_code: 'APP-HELPDESK', quantity: 5, free_until: '2027-01-31' }, { product_code: 'USERS-EXTRA', quantity: 2, free_until: null }] })
+    const [release, ...rest] = await releases(tenantId)
+    expect(rest).toEqual([])
+    expect(release).toMatchObject({ source: 'billing_source', authorized: true })
+    expect(release.entitlement.features).toMatchObject({ 'crm.enabled': true, 'appointments.enabled': true, 'users.limit': 7, 'storage.limit_mb': 10240 })
+    expect(await jobs(tenantId)).toEqual([{ state: 'queued' }])
+    expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
+    expect(await state(tenantId)).toMatchObject({ status: 'active' })
+  })
+
+  it('treats a replay as a no-op and reports two bodies of one revision', async () => {
+    const { id, tenantId } = await active()
+    const snapshot = snapshotOf({ id, revision: 1, status: 'active', delivery_state: 'pending' })
+    expect(await apply(snapshot)).toBe('unchanged')
+    expect(await releases(tenantId)).toHaveLength(1)
+    expect(await jobs(tenantId)).toHaveLength(1)
+    expect(await openIssues('revision_conflict')).not.toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    expect(await apply({ ...snapshot, cycle: 'monthly' })).toBe('unchanged')
+    expect(await openIssues('revision_conflict')).toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    expect((await pool.query('SELECT snapshot->>\'cycle\' AS cycle FROM billing_source_subscriptions WHERE subscription_id=$1', [id])).rows[0].cycle).toBe('yearly')
+  })
+
+  it('ignores an older revision whatever the arrival order', async () => {
+    const id = nextId()
+    const tenantId = await seedTenant(pool)
+    expect(await apply(snapshotOf({ id, revision: 2, status: 'active' }))).toBe('stored')
+    await bind(id, tenantId)
+    expect(await apply(snapshotOf({ id, revision: 1, status: 'suspended' }))).toBe('older')
+    expect(await row(id)).toMatchObject({ revision: 2, status: 'active' })
+    await evaluate(id)
+    expect(await releases(tenantId)).toHaveLength(1)
+  })
+
+  it('reports a pull that went backwards and keeps the stored snapshot', async () => {
+    const id = nextId()
+    await apply(snapshotOf({ id, revision: 3, status: 'active' }))
+    expect(await apply(snapshotOf({ id, revision: 2, status: 'active' }), 'pull')).toBe('older')
+    expect(await openIssues('revision_regressed')).toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    expect((await row(id)).revision).toBe(3)
+  })
+
+  it('serialises an event and a pull of the same revision: one stored, no deadlock, one release', async () => {
+    const id = nextId()
+    const tenantId = await seedTenant(pool)
+    await apply(snapshotOf({ id, revision: 1, status: 'active' }))
+    await bind(id, tenantId)
+    const next = snapshotOf({ id, revision: 2, status: 'active', delivery_state: 'pending' })
+    const outcomes = await Promise.all([apply(next, 'event'), apply(next, 'pull')])
+    expect(outcomes.sort()).toEqual(['stored', 'unchanged'])
+    expect(await releases(tenantId)).toHaveLength(1)
+    expect(await jobs(tenantId)).toHaveLength(1)
+  })
+
+  it.each([['yesterday', -1], ['tomorrow', 1]])('does not suspend before a pull that started after the snapshot succeeded (covered_until %s)', async (_label, offsetDays) => {
+    const covered = new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10)
+    const { id, tenantId } = await active()
+    await watermark('NULL')
+    await apply(snapshotOf({ id, revision: 2, status: 'suspended', covered_until: covered }))
+    expect(await state(tenantId)).toMatchObject({ status: 'active' })
+    expect(await row(id)).toMatchObject({ hold: 'awaiting_pull' })
+    await watermark("(SELECT stored_at - interval '1 minute' FROM billing_source_subscriptions WHERE subscription_id=" + id + ')')
+    await evaluate(id)
+    expect(await state(tenantId)).toMatchObject({ status: 'active' })
+    await watermarkAfterStored()
+    await evaluate(id)
+    expect(await state(tenantId)).toMatchObject({ status: 'suspended', suspension_reason: 'non_payment' })
+    expect(await row(id)).toMatchObject({ hold: null })
+    expect((await releases(tenantId)).every(release => !release.authorized)).toBe(true)
+  })
+
+  it('resumes at once on a permissive snapshot and records the automatic activation', async () => {
+    const { id, tenantId } = await active()
+    await apply(snapshotOf({ id, revision: 2, status: 'suspended' }))
+    await watermarkAfterStored()
+    await evaluate(id)
+    expect(await state(tenantId)).toMatchObject({ status: 'suspended' })
+    await apply(snapshotOf({ id, revision: 3, status: 'active' }))
+    expect(await state(tenantId)).toMatchObject({ status: 'active', suspension_reason: null })
+    expect((await pool.query("SELECT revision FROM billing_source_activations WHERE subscription_id=$1 AND kind='automatic'", [id])).rows).toEqual([{ revision: 3 }])
+  })
+
+  it('ends in two steps, once Odoo confirmed the read-only status, and then refuses a reopening', async () => {
+    const { id, tenantId } = await active()
+    await apply(snapshotOf({ id, revision: 2, status: 'ended', renewal_date: null }))
+    expect(await row(id)).toMatchObject({ hold: 'awaiting_pull' })
+    await watermarkAfterStored()
+    await evaluate(id)
+    expect(await state(tenantId)).toMatchObject({ status: 'suspended', suspension_reason: 'non_payment', ended_at: null })
+    expect(await row(id)).toMatchObject({ hold: 'awaiting_status_push' })
+    await evaluate(id)
+    expect(await state(tenantId)).toMatchObject({ status: 'suspended' })
+    await transaction(pool, client => recordStatusPushed(client, tenantId, 'suspended', 'non_payment'))
+    await evaluate(id)
+    const ended = await state(tenantId)
+    expect(ended).toMatchObject({ status: 'ended', suspension_reason: null })
+    expect(ended.ended_at).toBeInstanceOf(Date)
+    expect(await row(id)).toMatchObject({ hold: null })
+    await expect(apply(snapshotOf({ id, revision: 3, status: 'active' }))).rejects.toEqual(new EventRejected('subscription_ended'))
+    expect(await apply(snapshotOf({ id, revision: 3, status: 'active' }), 'pull')).toBe('unchanged')
+    expect(await openIssues('ended_reopen_refused')).toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    expect(await row(id)).toMatchObject({ revision: 2, status: 'ended' })
+  })
+
+  it('holds an unmapped code without a release, and releases it once the mapping names the code', async () => {
+    const code = `APP-NEW-${nextId()}`
+    const { id, tenantId } = await active({ lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null }, { product_code: code, quantity: 1, free_until: null }] })
+    expect(await releases(tenantId)).toEqual([])
+    expect(await row(id)).toMatchObject({ hold: 'unmapped_code' })
+    expect((await openIssues('unmapped_code')).filter(issue => issue.subject === `code:${code}`)).toHaveLength(1)
+    await evaluate(id)
+    expect((await openIssues('unmapped_code')).filter(issue => issue.subject === `code:${code}`)).toHaveLength(1)
+    mapping = { ...MAPPING, products: { ...MAPPING.products, [code]: { kind: 'app', app: 'projects' } } }
+    try {
+      await evaluate(id)
+      expect(await releases(tenantId)).toHaveLength(1)
+      expect((await releases(tenantId))[0]!.entitlement.features).toMatchObject({ 'pmo.enabled': true })
+      expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
+      expect((await openIssues('unmapped_code')).filter(issue => issue.subject === `code:${code}`)).toEqual([])
+    } finally { mapping = MAPPING }
+  })
+
+  it('holds a subscription the catalog refuses, with the refusal code in its issue', async () => {
+    const code = `APP-BAD-${nextId()}`
+    mapping = { ...MAPPING, products: { ...MAPPING.products, [code]: { kind: 'app', app: 'no_such_app' } } }
+    try {
+      const { id, tenantId } = await active({ lines: [{ product_code: code, quantity: 1, free_until: null }] })
+      expect(await releases(tenantId)).toEqual([])
+      expect(await row(id)).toMatchObject({ hold: 'compile_refused' })
+      expect(await openIssues('subscription_held')).toContainEqual({ subject: `subscription:${id}`, detail: { hold: 'compile_refused', code: 'unknown_app' } })
+      mapping = MAPPING
+      await apply(snapshotOf({ id, revision: 2, status: 'active', lines: [{ product_code: 'APP-CRM', quantity: 1, free_until: null }] }))
+      expect(await row(id)).toMatchObject({ hold: 'delivery_in_flight' })
+      expect(await openIssues('subscription_held')).not.toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+    } finally { mapping = MAPPING }
+  })
+
+  it('stores snapshots of a tenant another source feeds and writes nothing for it', async () => {
+    const id = nextId()
+    const tenantId = await seedTenant(pool, 'manual')
+    await apply(snapshotOf({ id, revision: 1, status: 'active' }))
+    await bind(id, tenantId)
+    await apply(snapshotOf({ id, revision: 2, status: 'suspended' }))
+    await watermarkAfterStored()
+    await evaluate(id)
+    expect(await row(id)).toMatchObject({ revision: 2, hold: 'other_source' })
+    expect(await releases(tenantId)).toEqual([])
+    expect(await state(tenantId)).toMatchObject({ status: 'active' })
+    expect(await jobs(tenantId)).toEqual([])
+  })
+
+  it('authors a new release when the lines change and retires the unapplied one', async () => {
+    const { id, tenantId } = await active()
+    await apply(snapshotOf({ id, revision: 2, status: 'active', lines: [{ product_code: 'APP-PEOPLE', quantity: 1, free_until: null }] }))
+    const all = await releases(tenantId)
+    expect(all.map(release => release.authorized)).toEqual([false, true])
+    expect(all[1]!.entitlement.features).toMatchObject({ 'hr.enabled': true, 'crm.enabled': false })
+    expect(await jobs(tenantId)).toEqual([{ state: 'failed' }, { state: 'queued' }])
+  })
+
+  it('adds the storage credited by paid packs to the storage limit as a new release', async () => {
+    const { id, tenantId } = await active()
+    await pool.query(`INSERT INTO billing_source_pack_credits(invoice_id,line_no,product_code,quantity,state,kind,amount,control_tenant_id,credited_at)
+      VALUES($1,0,'STORAGE-PACK-10GB',1,'credited','storage',10240,$2,now())`, [nextId(), tenantId])
+    await evaluate(id)
+    const all = await releases(tenantId)
+    expect(all.map(release => release.authorized)).toEqual([false, true])
+    expect(all.map(release => release.entitlement.features['storage.limit_mb'])).toEqual([10240, 20480])
+  })
+
+  describe('manual activation', () => {
+    async function suspended() {
+      const subscription = await active()
+      await apply(snapshotOf({ id: subscription.id, revision: 2, status: 'suspended' }))
+      await watermarkAfterStored()
+      await evaluate(subscription.id)
+      expect(await state(subscription.tenantId)).toMatchObject({ status: 'suspended' })
+      return subscription
+    }
+    const in2Days = () => new Date(Date.now() + 2 * DAY_MS).toISOString().slice(0, 10)
+
+    it('overrides a suspended status with actor and reason, and lapses through the gate at valid_until', async () => {
+      clock = new Date()
+      const { id, tenantId } = await suspended()
+      const validUntil = in2Days()
+      const result = await activateManually(pool, { subscriptionId: String(id), actor: 'ops@example.test', reason: 'agreed grace period', validUntil }, ctx())
+      expect(result).toEqual({ activationId: expect.any(String) })
+      expect(await state(tenantId)).toMatchObject({ status: 'active' })
+      const record = (await pool.query("SELECT actor,reason,valid_until::text AS valid_until FROM billing_source_activations WHERE subscription_id=$1 AND kind='manual'", [id])).rows[0]
+      expect(record).toEqual({ actor: 'ops@example.test', reason: 'agreed grace period', valid_until: validUntil })
+      clock = new Date(Date.now() + 4 * DAY_MS)
+      await watermark("clock_timestamp() + interval '1 day'")
+      await evaluate(id)
+      expect(await state(tenantId)).toMatchObject({ status: 'active' })
+      await watermark("clock_timestamp() + interval '10 days'")
+      await evaluate(id)
+      expect(await state(tenantId)).toMatchObject({ status: 'suspended' })
+      expect((await pool.query("SELECT end_cause FROM billing_source_activations WHERE subscription_id=$1 AND kind='manual'", [id])).rows).toEqual([{ end_cause: 'lapsed' }])
+      expect(await openIssues('activation_lapsed')).toContainEqual(expect.objectContaining({ subject: `subscription:${id}` }))
+      clock = new Date()
+    })
+
+    it('is ended by a revocation, by a later active snapshot, and never overrides ended or active', async () => {
+      clock = new Date()
+      const { id, tenantId } = await suspended()
+      const first = await activateManually(pool, { subscriptionId: String(id), actor: 'ops', reason: 'first grace', validUntil: in2Days() }, ctx())
+      await revokeActivation(pool, { activationId: (first as { activationId: string }).activationId, actor: 'ops', reason: 'no longer needed' }, ctx())
+      await watermarkAfterStored()
+      await evaluate(id)
+      expect(await state(tenantId)).toMatchObject({ status: 'suspended' })
+      await activateManually(pool, { subscriptionId: String(id), actor: 'ops', reason: 'second grace', validUntil: in2Days() }, ctx())
+      await apply(snapshotOf({ id, revision: 3, status: 'active' }))
+      expect((await pool.query("SELECT end_cause FROM billing_source_activations WHERE subscription_id=$1 AND kind='manual' ORDER BY created_at", [id])).rows).toEqual([{ end_cause: 'revoked' }, { end_cause: 'superseded' }])
+      expect(await activateManually(pool, { subscriptionId: String(id), actor: 'ops', reason: 'not needed', validUntil: in2Days() }, ctx())).toEqual({ already: 'active' })
+      await apply(snapshotOf({ id, revision: 4, status: 'ended' }))
+      await expect(activateManually(pool, { subscriptionId: String(id), actor: 'ops', reason: 'too late', validUntil: in2Days() }, ctx())).rejects.toThrow('activation_subscription_ended')
+    })
+
+    it('refuses an incomplete audit record, a past date and an unknown subscription', async () => {
+      const { id } = await suspended()
+      const base = { subscriptionId: String(id), actor: 'ops', reason: 'grace', validUntil: in2Days() }
+      await expect(activateManually(pool, { ...base, actor: ' ' }, ctx())).rejects.toThrow('activation_actor_required')
+      await expect(activateManually(pool, { ...base, reason: 'x' }, ctx())).rejects.toThrow('activation_reason_required')
+      await expect(activateManually(pool, { ...base, validUntil: '2020-01-01' }, ctx())).rejects.toThrow('activation_valid_until_past')
+      await expect(activateManually(pool, { ...base, validUntil: '2026-02-30' }, ctx())).rejects.toThrow('activation_valid_until_invalid')
+      await expect(activateManually(pool, { ...base, subscriptionId: '1' }, ctx())).rejects.toThrow('billing_source_subscription_missing')
+      await expect(revokeActivation(pool, { activationId: randomUUID(), actor: 'ops', reason: 'whatever' }, ctx())).rejects.toThrow('activation_not_found')
+    })
+  })
+})

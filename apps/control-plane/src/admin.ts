@@ -13,6 +13,7 @@ import { lockOwners, normalizeEmail } from './admin-auth/accounts.js'
 import { assertLoopbackDatabase, ensureDevOwner } from './admin-auth/dev-owner.js'
 import { inviteAccount, issueReset } from './admin-auth/enrollment.js'
 import { hostOperatorActor, recoverRegistry } from './shared/registry-store.js'
+import { handOver } from './billing-source/handover.js'
 
 const config = getConfig()
 const pool = createPool(config.databaseUrl)
@@ -211,7 +212,14 @@ try {
     if (!config.tenantRegistryPath) throw new Error('registry_unavailable: LIWAN_TENANT_REGISTRY_PATH is not configured')
     const { snapshotRevision } = await recoverRegistry(pool, config.tenantRegistryPath, hostOperatorActor(), why)
     process.stdout.write(`registry_recovered snapshotRevision=${snapshotRevision}\n`)
-  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host)')
+  } else if (command === 'billing-source-adopt') {
+    // Hands a workspace to the Liwan billing source: its subscription feeds the tenant from now on (src/billing-source/handover.ts).
+    const [tenantText, subscriptionText, why] = args
+    if (!config.billingSource) throw new Error('billing_source_unavailable: LIWAN_BILLING_SOURCE_MAPPING is not configured')
+    if (!subscriptionText || !/^[1-9][0-9]{0,17}$/.test(subscriptionText)) throw new Error('Liwan subscription id required')
+    await handOver(pool, { tenantId: uuid(tenantText), subscriptionId: subscriptionText, actor: 'operator', reason: reason(why) }, { mapping: config.billingSource.mapping, now: () => new Date() })
+    process.stdout.write(`billing_source_adopted tenant=${tenantText} subscription=${subscriptionText}\n`)
+  } else throw new Error('commands: bootstrap-owner, dev-owner (local development only), reset-account (the recovery path for a lost or last owner), catalog-import, catalog-sync, approve-restore, registry-recover (republish the tenant registry on a rebuilt host), billing-source-adopt <tenant-id> <subscription-id> <reason>')
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : 'admin command failed'}\n`)
   process.exitCode = 1
