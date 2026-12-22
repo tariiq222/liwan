@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { enqueue } from '../http.js'
+import type { Pool } from 'pg'
+import { ApiError, enqueue } from '../http.js'
 import { isRecoverableOperation, requestSharedJobRecovery, UnsupportedRecoveryOperation } from '../shared/job-recovery.js'
 import { requireJobAuthority } from '../shared/job-store.js'
 import { hostOperatorActor } from '../shared/registry-store.js'
@@ -10,11 +11,17 @@ import { findOperation } from './operation-support.js'
 /** The legacy route's rule: only a failed read operation is retried. */
 const RETRYABLE_TYPES = ['tenant.inspect', 'health']
 
-/** A v4-shaped request id derived from the operation and the reason, so asking twice names one request and `enqueue` replays it. */
-function retryRequestId(operationId: string, reason: string): string {
-  const hex = createHash('sha256').update(`cli-retry:${operationId}:${reason}`).digest('hex')
+/** A v4-shaped request id derived from the operation alone, so asking again, whatever the reason, names the one retry. */
+function retryRequestId(operationId: string): string {
+  const hex = createHash('sha256').update(`cli-retry:${operationId}`).digest('hex')
   const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16)
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+/** True when the CLI already queued this retry: the row under its request id belongs to the host operator, this tenant and this type. */
+async function retryQueued(pool: Pool, requestId: string, target: { tenantId: string; type: string }): Promise<boolean> {
+  const found = await pool.query("SELECT 1 FROM operations WHERE request_id=$1 AND tenant_id=$2 AND type=$3 AND issuer='operator' AND actor_uid=0", [requestId, target.tenantId, target.type])
+  return Boolean(found.rowCount)
 }
 
 /**
@@ -28,14 +35,17 @@ export const operationRetry: CliCommand = async ({ pool, config, out }, args) =>
   if (!target) throw new Error('operation not found')
   if (target.kind === 'legacy') {
     if (target.status !== 'failed' || !RETRYABLE_TYPES.includes(target.type)) throw new Error('only a failed read operation can be retried')
-    const requestId = retryRequestId(id, parsed.reason)
+    const requestId = retryRequestId(id)
     if (parsed.dryRun) {
-      const queued = await pool.query('SELECT 1 FROM operations WHERE request_id=$1', [requestId])
-      out(queued.rowCount ? `dry run: retry of operation ${id} is already requested` : `dry run: would queue a ${target.type} retry of operation ${id}`)
+      out(await retryQueued(pool, requestId, target) ? `dry run: retry of operation ${id} is already requested` : `dry run: would queue a ${target.type} retry of operation ${id}`)
       return
     }
     const result = await enqueue(pool, config, { actor: 0 }, target.tenantId, { type: target.type, request_id: requestId, reason: parsed.reason }, parsed.operator)
-    if (result.status === 200) { out(`already requested: retry of operation ${id}`); return }
+      .catch(async (error: unknown) => {
+        if (error instanceof ApiError && error.status === 409 && await retryQueued(pool, requestId, target)) return null
+        throw error
+      })
+    if (!result || result.status === 200) { out(`already requested: retry of operation ${id}`); return }
     out(`retry queued: operation ${(result.data as { id: string }).id} retries ${id}`)
     return
   }

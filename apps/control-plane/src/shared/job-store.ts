@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { sharedPolicySchema, type TenantBinding } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
 import { derivePolicy } from './catalog-features.js'
-import { resolveRegistryBinding, type RegistryActor } from './registry-store.js'
+import { isHostOperatorIdentity, resolveRegistryBinding, type RegistryActor } from './registry-store.js'
 import { bindJob, businessKey, payloadDigest, assertSameBinding } from './provisioning.js'
 import type { TenantStorage } from './fenced-adapter.js'
 import { assertRestoreTargetInspectable, assertRestoreTargetUnreserved } from './shared-backup.js'
@@ -34,10 +34,8 @@ export function bindQueuedRequest(input: unknown, target: TenantBinding & { enab
   const { enabled: _enabled, ...binding } = target
   return bindJob({ ...input, binding })
 }
-// The break-glass CLI's actor (`hostOperatorActor()`): matched by value so the worker pass accepts it from the stored request. No HTTP actor can carry issuer 'operator', HTTP actors carry the vendor issuer.
-const isHostOperatorActor = (actor: RegistryActor) => actor.issuer === 'operator' && actor.actorUid === 0
 export async function requireJobAuthority(client: PoolClient, controlTenantId: string, actor: RegistryActor) {
-  if (!isHostOperatorActor(actor)) {
+  if (!isHostOperatorIdentity(actor)) {
     if (!Number.isSafeInteger(actor.actorUid) || actor.actorUid <= 0 || !actor.issuer) throw new Error('shared_job_forbidden')
     if (isCommercialEnrollmentActor(actor)) await requireCommercialEnrollmentAuthority(client, actor, controlTenantId)
     else {

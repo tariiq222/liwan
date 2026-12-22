@@ -24,12 +24,18 @@ export const registryMutationSchema = z.strictObject({ controlTenantId: z.uuid()
 export type RegistryActor = { issuer: string; actorUid: number }
 // Object identity is a server capability, as for the enrollment and deletion actors: no HTTP issuer/UID can forge it.
 const hostOperators = new WeakSet<RegistryActor>()
-/** The actor of the host command `registry-recover` (root on the host can already write the registry file). It may run `recoverRegistry` only. */
+const HOST_OPERATOR_ISSUER = 'operator'
+/** The actor of the host break-glass commands (root on the host can already write the registry file). */
 export function hostOperatorActor(): RegistryActor {
-  const actor = { issuer: 'operator', actorUid: 0 }
+  const actor = { issuer: HOST_OPERATOR_ISSUER, actorUid: 0 }
   hostOperators.add(actor)
   return actor
 }
+/**
+ * The host operator's identity by value, as a request row stores it, so a worker pass accepts it back from the row.
+ * No HTTP actor can carry it: they all carry the vendor issuer, which ends in `:vendor-account`.
+ */
+export const isHostOperatorIdentity = (actor: RegistryActor): boolean => actor.issuer === HOST_OPERATOR_ISSUER && actor.actorUid === 0
 const isHostOperator = (actor: RegistryActor) => hostOperators.has(actor)
 const recoveryActorLabel = (actor: RegistryActor) => isHostOperator(actor) ? 'operator' : actorLabel(actor)
 export class RegistryError extends Error {

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Pool } from 'pg'
 import { migrate } from '../db.js'
+import type { Config } from '../config.js'
+import { claimNext, executeClaimed, type OperatorInvocation } from '../worker.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
 import { processJobAbandonments } from '../shared/job-abandon.js'
 import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
@@ -22,6 +24,7 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
   let runtimeUrl = ''
   let inventoryPath = ''
   let classificationPath = ''
+  let workDir = ''
   const targets: Record<string, unknown> = {}
   const runCli = (args: string[]) => runAdminCli(args, { databaseUrl: runtimeUrl, installationId: 'cli-operations-test', env: { LIWAN_CLI_INVENTORY: inventoryPath } })
   const retry = (id: string, ...rest: string[]) => runCli(['operation-retry', id, '--reason', reason, '--operator', 'alice', ...rest])
@@ -30,7 +33,7 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
   beforeAll(async () => {
     await migrate(pool)
     runtimeUrl = await roleUrl(url!, RUNTIME_ROLE)
-    const dir = await mkdtemp(join(tmpdir(), 'liwan-cli-operations-'))
+    const dir = workDir = await mkdtemp(join(tmpdir(), 'liwan-cli-operations-'))
     classificationPath = join(dir, 'classification.json')
     await writeFile(classificationPath, JSON.stringify({ schema_version: 1, database: 'scratch_cli_operations', commercial_mode: 'saas', entitlement_source: 'control_plane', expected_valid_until: null, valid_until_action: 'preserve' }))
     inventoryPath = join(dir, 'inventory.json')
@@ -49,6 +52,17 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     await pool.query("INSERT INTO operations(id,tenant_id,actor_uid,issuer,type,status,request_id,reason,payload,payload_digest) VALUES($1,$2,7,'cli-operations-test',$3,$4,$5,'Failed fixture','{}','fixture')", [id, tenantId, type, status, randomUUID()])
     return { tenantId, id }
   }
+  /** The control worker's loop with a fake adapter: claims and executes every queued dedicated operation until none is left. */
+  async function runWorkerPass() {
+    const invokeAdapter = async (invocation: OperatorInvocation) => {
+      const target = invocation.args[invocation.args.indexOf('--target') + 1]
+      const operation = invocation.args[0] === 'health' ? 'health' : 'tenant.inspect'
+      return { code: 0, receipt: { schema_version: 1, status: 'ok', target, operation, profile: { commercial_mode: 'saas', entitlement_source: 'control_plane', policy_revision: 1, features: { 'users.limit': 5, 'storage.limit_mb': 100 } } } }
+    }
+    const config = { installationId: 'cli-operations-test', key: 'k'.repeat(32), inventoryPath, stateDir: workDir, repositoryRoot: workDir, python: 'python3', invokeAdapter } as Config
+    for (let claimed = await claimNext(pool); claimed; claimed = await claimNext(pool)) await executeClaimed(pool, claimed, config)
+  }
+  const operationRow = async (id: string) => (await pool.query('SELECT status,stage,issuer,actor_uid::int AS uid FROM operations WHERE id=$1', [id])).rows[0]
   const operationsOf = async (tenantId: string) => (await pool.query('SELECT id,type,status FROM operations WHERE tenant_id=$1 ORDER BY created_at,id', [tenantId])).rows
   const audits = async (subject: string, action: string) => (await pool.query('SELECT actor,reason FROM audit_events WHERE subject=$1 AND action=$2', [subject, action])).rows
   /** The rows these commands write for a subject (the operation's tenant for a legacy retry, the job for a shared one); the fixtures write none. */
@@ -64,7 +78,9 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     expect(first.stderr).toBe(''); expect(first.code).toBe(0); expect(first.stdout).toMatch(/^retry queued: operation [0-9a-f-]{36} retries /)
     const after = await operationsOf(tenantId)
     expect(after).toHaveLength(2)
-    expect(after.find(row => row.id !== id)).toMatchObject({ type: 'tenant.inspect', status: 'queued' })
+    const queued = after.find(row => row.id !== id)!
+    expect(queued).toMatchObject({ type: 'tenant.inspect', status: 'queued' })
+    expect(await operationRow(queued.id)).toMatchObject({ issuer: 'operator', uid: 0 })
     expect(await audits(tenantId, 'operation.tenant.inspect.queued')).toEqual([{ actor: 'cli:alice', reason }])
     expect(await countAudits(tenantId)).toBe(1)
     const again = await retry(id)
@@ -72,6 +88,33 @@ suite('admin CLI operation-retry and operation-cancel (requires CONTROL_TEST_DAT
     expect(await operationsOf(tenantId)).toHaveLength(2)
     expect(await countAudits(tenantId)).toBe(1)
   }, 60_000)
+  it('asking again with another reason is the same request: already requested, no second operation, no audit row', async () => {
+    const { tenantId, id } = await legacyOperation('tenant.inspect', 'failed')
+    expect((await retry(id)).code).toBe(0)
+    const other = await runCli(['operation-retry', id, '--reason', 'A different reason, same operation', '--operator', 'alice'])
+    expect(other.stderr).toBe(''); expect(other.code).toBe(0); expect(other.stdout).toBe(`already requested: retry of operation ${id}\n`)
+    const dry = await runCli(['operation-retry', id, '--reason', 'A different reason, same operation', '--operator', 'alice', '--dry-run'])
+    expect(dry.code).toBe(0); expect(dry.stdout).toBe(`dry run: retry of operation ${id} is already requested\n`)
+    expect(await operationsOf(tenantId)).toHaveLength(2)
+    expect(await countAudits(tenantId)).toBe(1)
+  }, 60_000)
+  it('the worker executes the retry the CLI queued: succeeded, not failed with grant_revoked, audited under the host operator', async () => {
+    const { tenantId, id } = await legacyOperation('tenant.inspect', 'failed')
+    expect((await retry(id)).code).toBe(0)
+    const queued = (await operationsOf(tenantId)).find(row => row.id !== id)!
+    await runWorkerPass()
+    expect(await operationRow(queued.id)).toMatchObject({ status: 'succeeded', issuer: 'operator', uid: 0 })
+    expect((await pool.query("SELECT action,actor FROM audit_events WHERE subject=$1 AND action LIKE 'operation.%' ORDER BY created_at", [tenantId])).rows)
+      .toEqual([{ action: 'operation.tenant.inspect.queued', actor: 'cli:alice' }, { action: 'operation.tenant.inspect.succeeded', actor: 'operator:0' }])
+  }, 90_000)
+  it('the worker still refuses an operation whose actor only looks like the host operator', async () => {
+    for (const [issuer, uid] of [[vendorActorIssuer('cli-operations-test'), 0], ['operator', 1]] as const) {
+      const { id } = await legacyOperation('tenant.inspect', 'queued')
+      await pool.query('UPDATE operations SET issuer=$2,actor_uid=$3 WHERE id=$1', [id, issuer, uid])
+      await runWorkerPass()
+      expect(await operationRow(id)).toMatchObject({ status: 'failed', stage: 'grant_revoked' })
+    }
+  }, 90_000)
   it('retries a failed health operation', async () => {
     const { tenantId, id } = await legacyOperation('health', 'failed')
     expect((await retry(id)).code).toBe(0)

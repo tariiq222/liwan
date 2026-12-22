@@ -10,6 +10,7 @@ import { hasUnresolvedMutation, transaction } from './db.js'
 import { runProcessGroup } from './process-group.js'
 import { effectEnv } from './shared/effect-channel.js'
 import { resolveCatalogSource } from './shared/catalog-source.js'
+import { isHostOperatorIdentity } from './shared/registry-store.js'
 import { derivePolicy } from './shared/catalog-features.js'
 
 const MUTATIONS = new Set(['tenant.create','tenant.entitle','backup','upgrade','restore'])
@@ -142,8 +143,10 @@ export async function claimNext(pool: Pool): Promise<Claimed | null> {
   } catch (error) { client.release(destroy); throw error }
 }
 
+/** The host operator (the break-glass CLI's retry) holds no vendor grant; every other actor must still hold `vendor.operations.run`. */
 async function grantStillActive(pool: Pool, operation: Record<string, unknown>): Promise<boolean> {
-  return actorHolds(pool, { issuer: String(operation.issuer), actorUid: Number(operation.actor_uid) }, ['vendor.operations.run'])
+  const actor = { issuer: String(operation.issuer), actorUid: Number(operation.actor_uid) }
+  return isHostOperatorIdentity(actor) || actorHolds(pool, actor, ['vendor.operations.run'])
 }
 
 async function policyForCreate(pool: Pool, tenant: Record<string, unknown>, config: Config): Promise<{ schema_version: number; channel: string; modules: string[]; features: Record<string, boolean | number | null> }> {
