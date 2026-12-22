@@ -868,7 +868,7 @@ A host applies a candidate with the release command of the release it already se
 served command cannot read must not exist. This change therefore ships every mechanism (the image sets, the upstream proof,
 the `target` of a build, the vendor stages of the two Dockerfiles, the twin rules of `deploy/image_pins.py`) and none of the
 vendor artifacts: `deploy/production-images.json` has no vendor entry or vendor build, the release document lists no vendor
-image, and the publish workflow builds no vendor image. Every pool runs the `customer` set and pulls what it pulled before.
+image, and the publish workflow builds no vendor image. Every pool pulls what it pulled before.
 
 1. Land this change. Its release is applied by the command each host already serves; the document is the one the old command
    reads. After that release every host runs the new command.
@@ -877,6 +877,7 @@ image, and the publish workflow builds no vendor image. Every pool runs the `cus
      (`LIWAN_RELEASE_PROOF_KEY_FILE`, `LIWAN_RELEASE_PROOF_DIR`) and no upstream pair. A document with no vendor build runs the
      customer images on it, so it roots the proof chain from the first release that carries this command, before the vendor
      images exist;
+   - an existing Liwan host that holds `LIWAN_RELEASE_TAG_POLICY=explicit` changes the policy to `highest` in the same edit that removes its staging pair, or the old command refuses it as `invalid_config`;
    - every other host (staging and every customer pool) gets the upstream pair `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and
      `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY`, because the new command refuses a customer pool without it.
 3. A separate follow-up change (V4b) activates the artifacts, after one release has carried the new command and after the
