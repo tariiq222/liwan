@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { PLATFORM_CAPABILITIES, type PlatformCapability } from '@liwan/commercial-contracts/platform'
@@ -8,22 +7,7 @@ import { grantPlatformActor } from '../../actors.js'
 import { call, freshUser, signed } from '../../__tests__/helpers.js'
 import { PLATFORM_ROUTES, type PlatformRoute } from '../../routes.js'
 import { READ_ROUTES } from '../index.js'
-
-const SAMPLE_ID = randomUUID()
-const CANDIDATE_INPUTS: Record<string, unknown>[] = [{}, { page: 1 }, { source: 'legacy' }]
-
-/** A concrete path for the route: the capture group of its pattern is replaced by a sample uuid. */
-function pathOf(route: PlatformRoute): string {
-  const path = route.pattern.source.replace(/^\^/, '').replace(/\$$/, '').replaceAll('\\/', '/').replace(/\(.+?\)\{?\d*\}?(?=\/|$)/, SAMPLE_ID)
-  expect(route.pattern.exec(path), `${route.name}: path ${path} must match its own pattern`).not.toBeNull()
-  return path
-}
-
-function inputOf(route: PlatformRoute): Record<string, unknown> {
-  const input = CANDIDATE_INPUTS.find(candidate => route.input.safeParse(candidate).success)
-  expect(input, `${route.name}: no sample input is accepted`).toBeDefined()
-  return input!
-}
+import { inputOf, pathOf } from './route-samples.js'
 
 const capabilities = [...new Set(READ_ROUTES.map(route => route.capability))]
 
@@ -49,7 +33,6 @@ describe('platform read: the mounted routes', () => {
     expect(READ_ROUTES.every(route => route.method === 'POST')).toBe(true)
     for (const route of READ_ROUTES) expect(PLATFORM_ROUTES).toContain(route)
     expect(new Set(PLATFORM_ROUTES.map(route => route.name)).size).toBe(PLATFORM_ROUTES.length)
-    console.log(`read routes (${names.length}): ${READ_ROUTES.map(route => `${route.name}[${route.capability}]`).join(', ')}`)
   })
 
   it('every read route has a distinct, matching, non-overlapping path', () => {
@@ -77,9 +60,8 @@ describe.skipIf(!url)('platform read: the mounted routes (live PostgreSQL)', () 
 
       const exact = await actorHolding(pool, [route.capability])
       const answered = await ask(pool, exact, route)
-      console.log(`${route.name} -> ${answered.status} ${answered.status >= 400 ? JSON.stringify(answered.data) : ''}`)
-      expect(answered.status).not.toBe(403)
-      expect([200, 404, 409, 503]).toContain(answered.status)
+      // 404: the sample id names no record. 409: `backups.workspace` outside shared tenancy. A 503 is a failure (a response the contract refused).
+      expect([200, 404, 409], `${route.name} answered ${JSON.stringify(answered.data)}`).toContain(answered.status)
       expect((await refusedRows(pool, exact, route.name)).map(row => row.code)).not.toContain('forbidden')
     })
 

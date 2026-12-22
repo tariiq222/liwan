@@ -32,5 +32,9 @@ const platformBackupSchema = consoleBackup.extend({ restores: z.array(consoleBac
  * whether a backup can start now. The console lists at most its newest 100 (`BACKUP_LIST_LIMIT`), so a page past the fourth is empty even when
  * `total` counts older backups.
  */
-export const platformWorkspaceBackupsSchema = platformListSchema(platformBackupSchema).extend({ start: sharedBackupListSchema.shape.start })
+export const platformWorkspaceBackupsSchema = platformListSchema(platformBackupSchema).extend({
+  start: sharedBackupListSchema.shape.start,
+  /** True when the answer leaves something out: the console's reader cut the backups at its cap, or a backup's restores were cut at `PLATFORM_BACKUP_MAX_RESTORES`. */
+  truncated: z.boolean(),
+})
 export type PlatformWorkspaceBackups = z.infer<typeof platformWorkspaceBackupsSchema>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AUDIT_PAGE_SIZE } from '../audit.js'
 import { PLATFORM_READ_PAGE_SIZE } from '../platform/read/common.js'
-import { PLATFORM_AUDIT_REASON_ACTIONS, platformAuditListInputSchema, platformAuditListSchema, platformCallListInputSchema, platformCallListSchema } from '../platform/read/audit.js'
+import { PLATFORM_AUDIT_NAMED_SUBJECT_KINDS, PLATFORM_AUDIT_REASON_ACTIONS, platformAuditListInputSchema, platformAuditListSchema, platformCallListInputSchema, platformCallListSchema } from '../platform/read/audit.js'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const at = '2026-12-22T10:00:00.000Z'
@@ -31,6 +31,11 @@ describe('platform read contracts: audit', () => {
     const withheld = { ...event, subject: null, reason: null }
     expect(platformAuditListSchema.safeParse({ items: [withheld], total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE }).success).toBe(true)
   })
+  it('accepts an actor that is a label and refuses an e-mail or a typed name', () => {
+    const list = (actor: string | null) => platformAuditListSchema.safeParse({ items: [{ ...event, actor }], total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE }).success
+    for (const label of ['system', 'account:7', 'platform:12', '12', 'a.b_c:d-e', null]) expect(list(label), String(label)).toBe(true)
+    for (const typed of ['staff@example.test', 'Typed Name', 'two words', '1@2', 'A'.repeat(3), 'x'.repeat(65)]) expect(list(typed), typed).toBe(false)
+  })
   it('shows the reason of staff-typed actions only', () => {
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('tenant.registered')
     expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('operation.tenant.create.queued')
@@ -38,6 +43,10 @@ describe('platform read contracts: audit', () => {
     for (const action of ['auth.failed', 'auth.locked', 'shared_job.recovery_completed', 'shared_job.abandoned', 'catalog.sync_failed', 'invoice.voided', 'payment.intervention', 'order.accepted', 'customer.admin_login_changed', 'lead.updated', 'transfer.rejected', 'subscription.suspended']) {
       expect(PLATFORM_AUDIT_REASON_ACTIONS, action).not.toContain(action)
     }
+    // A plan or bundle revision can be offered to one customer, so its reason and name are never shown.
+    expect(PLATFORM_AUDIT_REASON_ACTIONS.filter(action => /^(?:plan|bundle)\./.test(action))).toEqual([])
+    expect(PLATFORM_AUDIT_NAMED_SUBJECT_KINDS).not.toContain('plan')
+    expect(PLATFORM_AUDIT_NAMED_SUBJECT_KINDS).not.toContain('bundle')
     expect(new Set(PLATFORM_AUDIT_REASON_ACTIONS).size).toBe(PLATFORM_AUDIT_REASON_ACTIONS.length)
   })
   it('checks the audit filters with the console rules and a numeric page, and has no free-text search', () => {

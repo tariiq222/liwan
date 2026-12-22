@@ -12,30 +12,39 @@ export const platformAuditListInputSchema = platformPageInputSchema.extend({ act
 export type PlatformAuditListInput = z.infer<typeof platformAuditListInputSchema>
 
 /**
- * The kinds whose record name stays in `subject_ref`: names of the platform's own records (workspaces, jobs, catalog, plans, bundles, staff accounts).
+ * The kinds whose record name stays in `subject_ref`: names of the platform's own records (workspaces, jobs, catalog, staff accounts).
  * For every other kind the name is a customer's name or an invoice number, which is customer business data: it is null and the ids stay.
+ * Plans and bundles are not named: a revision can be offered to one customer (`audience_customer_id`), so its name can carry a private offer.
  */
-export const PLATFORM_AUDIT_NAMED_SUBJECT_KINDS = ['tenant', 'shared_job', 'catalog', 'plan', 'bundle', 'account'] as const satisfies readonly z.infer<typeof auditSubjectKindSchema>[]
+export const PLATFORM_AUDIT_NAMED_SUBJECT_KINDS = ['tenant', 'shared_job', 'catalog', 'account'] as const satisfies readonly z.infer<typeof auditSubjectKindSchema>[]
 
 /**
- * The actions whose reason is text a staff member typed about a platform record (a catalog, a workspace, an operation, a plan, a bundle, a
+ * The actions whose reason is text a staff member typed about a platform record (a catalog, a workspace, an operation, a
  * staff account or a platform actor), the same operational reason the console shows. Every other action returns `reason: null`:
  * a reason can carry an exception message or a path (`shared_job.*`, `catalog.sync_failed`), the typed login of a failed sign-in
- * (`auth.*`), or a staff note about a customer, an invoice or a payment. A new action is hidden until it is listed here.
+ * (`auth.*`), a staff note about a customer, an invoice or a payment, or a private offer (`plan.*`, `bundle.*`: a revision can be
+ * targeted at one customer). A new action is hidden until it is listed here.
  */
 export const PLATFORM_AUDIT_REASON_ACTIONS: readonly string[] = [
   'account.disabled', 'account.enabled', 'account.invited', 'account.reset_issued', 'account.roles_set',
-  'bundle.created', 'bundle.deleted', 'bundle.edit', 'bundle.publish', 'bundle.restore', 'bundle.revision_created', 'bundle.validate', 'bundle.withdraw',
   'catalog.imported', 'catalog.publish', 'catalog.validate',
-  'plan.created', 'plan.deleted', 'plan.edit', 'plan.publish', 'plan.restore', 'plan.revision_created', 'plan.validate', 'plan.withdraw', 'plan.withdrawn_by_publish',
   'platform_actor.granted', 'platform_actor.revoked',
   'restore.approved',
   'tenant.operations.disabled', 'tenant.operations.enabled', 'tenant.registered',
   ...AUDIT_OPERATION_TYPES.flatMap(type => AUDIT_OPERATION_STATUSES.map(status => `operation.${type}.${status}`)),
 ]
 
-/** The console's event, except that the subject is a record id or an account only and the reason can be withheld (see `PLATFORM_AUDIT_REASON_ACTIONS`). */
-export const platformAuditItemSchema = auditEventSchema.extend({ subject: z.string().nullable(), reason: z.string().nullable() })
+/**
+ * An actor is shown only as a label: a system name, `account:<id>`, `platform:<id>` or a staff number. The column can also hold typed text
+ * (an e-mail on a granted-by line), and anything with an `@` or a space is not a label; the staff display name is `actor_name`.
+ */
+export const PLATFORM_AUDIT_ACTOR_LABEL = /^[a-z][a-z0-9_.:-]{0,63}$|^\d{1,18}$/
+
+/**
+ * The console's event, except that the actor is a label only, the subject is a record id or an account only and the reason can be withheld
+ * (see `PLATFORM_AUDIT_REASON_ACTIONS`).
+ */
+export const platformAuditItemSchema = auditEventSchema.extend({ actor: z.string().regex(PLATFORM_AUDIT_ACTOR_LABEL).nullable(), subject: z.string().nullable(), reason: z.string().nullable() })
 export type PlatformAuditItem = z.infer<typeof platformAuditItemSchema>
 export const platformAuditListSchema = platformListSchema(platformAuditItemSchema)
 export type PlatformAuditList = z.infer<typeof platformAuditListSchema>

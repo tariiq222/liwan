@@ -2,29 +2,34 @@ import { z } from 'zod'
 import { platformInstantSchema, platformListSchema } from './common.js'
 
 /** A technical id (a tier, a module, a catalog version part): lowercase letters, digits and `_ . -`. */
-const technicalId = z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,63}$/)
+export const TECHNICAL_ID_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,63}$/
+const technicalId = z.string().regex(TECHNICAL_ID_PATTERN)
 
 // --- the catalog versions the console shows -------------------------------------------------------------------------------
 
 /** The longest catalog version the importer accepts (`^[a-zA-Z0-9._-]{1,100}$`). */
 export const CATALOG_VERSION_MAX = 100
+/** The bounds of the solution summary and of the names in it. */
+export const CATALOG_MAX_BASE_MODULES = 200
+export const CATALOG_MAX_TIERS = 50
+export const CATALOG_NAME_MAX = 120
 
 export const platformCatalogStatusSchema = z.enum(['draft', 'validated', 'published'])
 
 /** The part of a tier the console lists; its description, features and limits stay in the catalog source. */
-export const platformCatalogTierSchema = z.strictObject({ id: technicalId, name: z.string().max(120), sellable: z.boolean() })
+export const platformCatalogTierSchema = z.strictObject({ id: technicalId, name: z.string().max(CATALOG_NAME_MAX), sellable: z.boolean() })
 
 /** A bounded summary of the solution document: the base modules and the tiers it defines. */
 export const platformCatalogSolutionSchema = z.strictObject({
-  base_modules: z.array(technicalId).max(200),
-  tiers: z.array(platformCatalogTierSchema).max(50),
+  base_modules: z.array(technicalId).max(CATALOG_MAX_BASE_MODULES),
+  tiers: z.array(platformCatalogTierSchema).max(CATALOG_MAX_TIERS),
 })
 
 export const platformCatalogVersionSchema = z.strictObject({
   id: z.uuid(), version: z.string().max(CATALOG_VERSION_MAX), status: platformCatalogStatusSchema, solution: platformCatalogSolutionSchema,
   created_at: platformInstantSchema, published_at: platformInstantSchema.nullable(),
   /** The staff display name, or the actor as stored (the operator) when it is not a staff account; null when no event records it. */
-  imported_by: z.string().max(120).nullable(), published_by: z.string().max(120).nullable(),
+  imported_by: z.string().max(CATALOG_NAME_MAX).nullable(), published_by: z.string().max(CATALOG_NAME_MAX).nullable(),
 })
 export type PlatformCatalogVersion = z.infer<typeof platformCatalogVersionSchema>
 export const platformCatalogListSchema = platformListSchema(platformCatalogVersionSchema)

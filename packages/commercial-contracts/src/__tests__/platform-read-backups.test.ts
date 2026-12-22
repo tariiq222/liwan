@@ -12,7 +12,7 @@ const evidence = {
 const workspace = { workspace_id: id, workspace_name: 'Acme', customer_id: null, ...evidence, manual: { backup_id: id, created_at: at } }
 const status = { items: [workspace], total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, checked_at: at, control: evidence }
 const backups = {
-  start: { allowed: false, reason: 'job_in_progress', job_id: id }, total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE,
+  start: { allowed: false, reason: 'job_in_progress', job_id: id }, total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, truncated: false,
   items: [{ backup_id: id, job_id: id, created_at: at, started_by: 'Staff', approval: { approval_id: id, expires_at: at, approved_by: null }, restores: [{ job_id: id, approval_id: id, state: 'queued', created_at: at }] }],
 }
 
@@ -34,6 +34,11 @@ describe('platform read contracts: backups', () => {
     expect(platformWorkspaceBackupsSchema.safeParse({ ...backups, extra: 1 }).success).toBe(false)
     expect(platformWorkspaceBackupsSchema.safeParse({ ...backups, items: [{ ...backups.items[0], artifact_path: '/p' }] }).success).toBe(false)
     expect(platformWorkspaceBackupsSchema.safeParse({ ...backups, items: [{ ...backups.items[0], approval: { approval_id: id, expires_at: at, approved_by: null, reason: 'r' } }] }).success).toBe(false)
+  })
+  it('requires the truncated flag', () => {
+    const { truncated: _truncated, ...without } = backups
+    expect(platformWorkspaceBackupsSchema.safeParse(without).success).toBe(false)
+    expect(platformWorkspaceBackupsSchema.safeParse({ ...backups, truncated: true }).success).toBe(true)
   })
   it('is a page of at most 25 backups, each with at most 25 restores', () => {
     const [item] = backups.items

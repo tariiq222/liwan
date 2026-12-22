@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { PLATFORM_BACKUP_MAX_RESTORES, PLATFORM_READ_PAGE_SIZE, platformBackupStatusSchema, platformWorkspaceBackupsSchema } from '@liwan/commercial-contracts/platform/read'
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
+import { BACKUP_LIST_LIMIT } from '../../../shared/backup-list.js'
 import { BACKUP_ROUTES, createBackupRoutes } from '../backups.js'
 import { readSourcesFromEnv, type ReadSources } from '../sources.js'
 import { expectRefusedWithout } from './refusal.js'
@@ -168,7 +169,7 @@ describe.skipIf(!url)('platform read: backups (live PostgreSQL)', () => {
       const answer = await askAs(pool, actor, backupsOf(tenant))
       expect(answer.status).toBe(200)
       const data = platformWorkspaceBackupsSchema.parse(answer.data)
-      expect(data).toMatchObject({ total: 2, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, start: { allowed: true, reason: null, job_id: null } })
+      expect(data).toMatchObject({ total: 2, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, start: { allowed: true, reason: null, job_id: null }, truncated: false })
       expect(data.items.map(item => [item.backup_id, item.job_id, item.started_by])).toEqual([[newer.id, newer.job, 'Backup Operator'], [older.id, older.job, 'Backup Operator']])
       expect(data.items[0]!.approval).toEqual({ approval_id: unused, expires_at: expect.any(String), approved_by: 'Approving Manager' })
       expect(data.items[0]!.restores).toEqual([])
@@ -208,7 +209,7 @@ describe.skipIf(!url)('platform read: backups (live PostgreSQL)', () => {
       const actor = await grantedActor(pool, 'backups.read')
       const page = async (number: number) => platformWorkspaceBackupsSchema.parse((await askAs(pool, actor, backupsOf(tenant), { page: number })).data)
       expect((await page(1)).items).toHaveLength(PLATFORM_READ_PAGE_SIZE)
-      expect(await page(1)).toMatchObject({ total: 27, page: 1, page_size: PLATFORM_READ_PAGE_SIZE })
+      expect(await page(1)).toMatchObject({ total: 27, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, truncated: false })
       expect((await page(2)).items).toHaveLength(2)
       expect(await page(3)).toMatchObject({ items: [], total: 27, page: 3 })
       expect((await askAs(pool, actor, backupsOf(tenant), {})).data).toMatchObject({ page: 1 })
@@ -227,6 +228,18 @@ describe.skipIf(!url)('platform read: backups (live PostgreSQL)', () => {
       const actor = await grantedActor(pool, 'backups.read')
       const data = platformWorkspaceBackupsSchema.parse((await askAs(pool, actor, backupsOf(tenant))).data)
       expect(data.items[0]!.restores.map(restore => restore.job_id)).toEqual(restores.slice(1).reverse())
+      expect(data.truncated).toBe(true)
+    })
+
+    it('says it is truncated when the console reader cut the backups at its cap', async () => {
+      const { tenant, slug, database } = await workspaceWithBinding()
+      const staff = await insertAccount('Cap Operator')
+      for (let index = 0; index < BACKUP_LIST_LIMIT + 1; index += 1) await insertBackup({ tenant, slug, database, createdAt: iso(2000 + index), by: staff, artifact: marker('artifact') })
+      const actor = await grantedActor(pool, 'backups.read')
+      const data = platformWorkspaceBackupsSchema.parse((await askAs(pool, actor, backupsOf(tenant), { page: 4 })).data)
+      expect(data).toMatchObject({ total: BACKUP_LIST_LIMIT + 1, truncated: true })
+      expect(data.items).toHaveLength(PLATFORM_READ_PAGE_SIZE)
+      expect(platformWorkspaceBackupsSchema.parse((await askAs(pool, actor, backupsOf(tenant), { page: 5 })).data).items).toEqual([])
     })
 
     it('returns no artifact path, digest, database name, binding, e-mail or approval reason, and none of another workspace\'s backups', async () => {

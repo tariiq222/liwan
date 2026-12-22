@@ -70,9 +70,10 @@ const backupsWorkspace: PlatformRoute<PlatformWorkspaceBackupsInput> = {
     if (!listing) throw new CommercialHttpError('not_found', 404)
     // The console's reader returns its newest 100 backups in one answer; this route pages them, and `total` is the console's count.
     const offset = pageOffset(input.page)
+    const truncated = listing.total > listing.items.length || listing.items.some(item => item.restores.length > PLATFORM_BACKUP_MAX_RESTORES)
     return recordAnswer(platformWorkspaceBackupsSchema, {
       start: { allowed: listing.start.allowed, reason: listing.start.reason, job_id: listing.start.job_id },
-      total: listing.total, page: input.page, page_size: PLATFORM_READ_PAGE_SIZE,
+      total: listing.total, page: input.page, page_size: PLATFORM_READ_PAGE_SIZE, truncated,
       items: listing.items.slice(offset, offset + PLATFORM_READ_PAGE_SIZE).map(item => ({
         backup_id: item.backup_id, job_id: item.job_id, created_at: item.created_at, started_by: item.started_by,
         approval: item.approval && { approval_id: item.approval.approval_id, expires_at: item.approval.expires_at, approved_by: item.approval.approved_by },

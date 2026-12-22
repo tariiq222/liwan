@@ -167,6 +167,46 @@ describe.skipIf(!url)('platform read: audit (live PostgreSQL)', () => {
       expect(byAction['platform_actor.granted']!.subject).toBe('platform-user:7')
     })
 
+    it('withholds the name and the reason of a plan or bundle revision offered to one customer', async () => {
+      const mark = token()
+      const privateName = marker('private-offer-name')
+      const privateReason = marker('private-offer-reason')
+      const version = `rd-${randomUUID().slice(0, 12)}`
+      const bundle = randomUUID()
+      const revision = randomUUID()
+      await pool.query('INSERT INTO catalog_entries(id,version,solution,source_sha256) VALUES($1,$2,$3,$4)', [randomUUID(), version, '{}', 'a'.repeat(64)])
+      const release = (await pool.query('INSERT INTO catalog_releases(id,catalog_version,applications,source_digest,artifact_digest) VALUES($1,$2,$3,$4,$5) RETURNING id',
+        [randomUUID(), version, '[]', 'a'.repeat(64), 'b'.repeat(64)])).rows[0].id as string
+      await pool.query('INSERT INTO commercial_bundles(id) VALUES($1)', [bundle])
+      await pool.query(`INSERT INTO bundle_revisions(id,bundle_id,version,name,description,audience,audience_customer_id,catalog_release_id,selections,domain_limits,prices,content_digest)
+        VALUES($1,$2,1,$3,'Fixture','{}',$4,$5,'{}','{}','{}','c')`, [revision, bundle, privateName, randomUUID(), release])
+      for (const [offset, action] of ['bundle.revision_created', 'bundle.publish'].entries()) await insertAudit({ action, subject: revision, reason: privateReason, createdAt: iso(500 + offset), actor: mark })
+      const data = await auditPage(await grantedActor(pool, 'audit.read'), { actor: mark })
+      expect(data.total).toBe(2)
+      expect(data.items.map(item => [item.subject_ref.kind, item.subject_ref.name, item.reason, item.subject])).toEqual([['bundle', null, null, revision], ['bundle', null, null, revision]])
+      expectNoMarker(data, [privateName, privateReason])
+    })
+
+    it('returns an actor only as a label: an e-mail or a typed name becomes null and the staff display name stays', async () => {
+      const mark = token()
+      const plain = token()
+      const typed = `Typed Name ${token()}`
+      const email = `${marker('granted-by')}@example.test`.toLowerCase()
+      const staff = (await pool.query('INSERT INTO vendor_accounts(email,display_name) VALUES($1,$2) RETURNING id', [`${randomUUID()}@example.test`, `Label Staff ${mark}`])).rows[0].id as string
+      await insertAudit({ action: 'platform_actor.granted', subject: 'platform-user:7', reason: 'Fixture', createdAt: iso(600), actor: email })
+      await insertAudit({ action: 'platform_actor.granted', subject: 'platform-user:8', reason: 'Fixture', createdAt: iso(601), actor: `account:${staff}` })
+      await insertAudit({ action: 'platform_actor.granted', subject: 'platform-user:9', reason: 'Fixture', createdAt: iso(602), actor: typed })
+      await insertAudit({ action: 'platform_actor.granted', subject: 'platform-user:10', reason: 'Fixture', createdAt: iso(603), actor: plain })
+      const actor = await grantedActor(pool, 'audit.read')
+      const labelled = await auditPage(actor, { actor: `Label Staff ${mark}` })
+      expect(labelled.items.map(item => [item.actor, item.actor_name])).toEqual([[`account:${staff}`, `Label Staff ${mark}`]])
+      expect((await auditPage(actor, { actor: plain })).items.map(item => item.actor)).toEqual([plain])
+      const byEmail = await auditPage(actor, { actor: email })
+      expect(byEmail.items.map(item => item.actor)).toEqual([null])
+      expectNoMarker(byEmail, [email])
+      expect((await auditPage(actor, { actor: typed })).items.map(item => item.actor)).toEqual([null])
+    })
+
     it('has no free-text search: `q` is refused with 422, and a customer name found by no other filter', async () => {
       const mark = token()
       const tenant = await insertWorkspace(pool)

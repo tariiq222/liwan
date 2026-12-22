@@ -1,5 +1,5 @@
 import {
-  HOST_RELEASE_FUTURE_SKEW_SECONDS, HOST_RELEASE_STALE_AFTER_SECONDS, HOST_REPORTS_NOT_CONFIGURED, NO_HOST_REPORTS, PLATFORM_READ_PAGE_SIZE,
+  CATALOG_MAX_BASE_MODULES, CATALOG_MAX_TIERS, CATALOG_NAME_MAX, TECHNICAL_ID_PATTERN, HOST_RELEASE_FUTURE_SKEW_SECONDS, HOST_RELEASE_STALE_AFTER_SECONDS, HOST_REPORTS_NOT_CONFIGURED, NO_HOST_REPORTS, PLATFORM_READ_PAGE_SIZE,
   platformCatalogListSchema, platformHostReleaseListSchema, platformPageInputSchema,
   type HostReleaseFile, type PlatformHostRelease, type PlatformPageInput,
 } from '@liwan/commercial-contracts/platform/read'
@@ -11,22 +11,18 @@ import { readSourcesFromEnv, type ReadSources } from './sources.js'
 
 // --- releases.catalog -----------------------------------------------------------------------------------------------------
 
-const TECHNICAL_ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/
-const MAX_TIERS = 50
-const MAX_BASE_MODULES = 200
-const MAX_NAME = 120
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-const technicalIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && TECHNICAL_ID.test(id)) : [])
+const technicalIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && TECHNICAL_ID_PATTERN.test(id)) : [])
 
 /** The bounded part of the stored solution document the console lists: the base modules and each tier's id, name and sellable flag. */
 function solutionSummary(solution: unknown) {
   const document = isRecord(solution) ? solution : {}
   const tiers = Array.isArray(document.tiers) ? document.tiers : []
   return {
-    base_modules: technicalIds(document.base_modules).slice(0, MAX_BASE_MODULES),
-    tiers: tiers.flatMap(tier => (isRecord(tier) && typeof tier.id === 'string' && TECHNICAL_ID.test(tier.id)
-      ? [{ id: tier.id, name: typeof tier.name === 'string' ? tier.name.slice(0, MAX_NAME) : tier.id, sellable: tier.sellable === true }]
-      : [])).slice(0, MAX_TIERS),
+    base_modules: technicalIds(document.base_modules).slice(0, CATALOG_MAX_BASE_MODULES),
+    tiers: tiers.flatMap(tier => (isRecord(tier) && typeof tier.id === 'string' && TECHNICAL_ID_PATTERN.test(tier.id)
+      ? [{ id: tier.id, name: typeof tier.name === 'string' ? tier.name.slice(0, CATALOG_NAME_MAX) : tier.id, sellable: tier.sellable === true }]
+      : [])).slice(0, CATALOG_MAX_TIERS),
   }
 }
 
@@ -40,7 +36,7 @@ async function catalogActors(pool: Pool, ids: string[]): Promise<Map<string, str
        FROM audit_events a LEFT JOIN vendor_accounts v ON a.actor='account:'||v.id
       WHERE a.subject=ANY($1::text[]) AND a.action IN ('catalog.imported','catalog.publish')
       ORDER BY a.subject,a.action,a.created_at DESC,a.id DESC`, [ids])
-  return new Map(events.rows.map(row => [`${row.subject}:${row.action}`, row.actor.slice(0, MAX_NAME)]))
+  return new Map(events.rows.map(row => [`${row.subject}:${row.action}`, row.actor.slice(0, CATALOG_NAME_MAX)]))
 }
 
 const releasesCatalog: PlatformRoute<PlatformPageInput> = {
