@@ -8,8 +8,8 @@
 
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
-/** The newest migration this registry was written against (schema_098). A database on another version aborts the run. */
-export const SCHEMA_VERSION = 98
+/** The newest migration this registry was written against (schema_099). A database on another version aborts the run. */
+export const SCHEMA_VERSION = 99
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }
@@ -367,6 +367,8 @@ export const NOT_BILLING: { name: string; reason: string }[] = [
   { name: 'catalog_entries', reason: 'catalog source documents of the engine; the release rows keep their digests' },
   { name: 'control_plane_state', reason: 'platform markers of the control plane (only restored_at is read, for the manifest)' },
   ...['operations', 'operation_events', 'restore_approvals', 'tenant_storage', 'usage_collection_attempts', 'usage_snapshots'].map(name => ({ name, reason: 'tenant operations and usage telemetry' })),
+  { name: 'platform_actors', reason: 'which Liwan user holds which platform capability: access grants of staff' },
+  { name: 'platform_audit_events', reason: 'the log of platform API calls (actor, capability, route, result): staff activity, not billing records' },
   { name: 'public_contact_requests', reason: 'site contact requests: personal data of leads' },
   { name: 'received_events', reason: 'deduplication ledger of inbound platform events' },
   ...['service_heartbeats', 'service_nonces'].map(name => ({ name, reason: 'service health and request nonces' })),

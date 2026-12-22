@@ -33,7 +33,7 @@ suite('billing archive export', () => {
     expect(result.failures).toEqual([])
     expect(await verifyAgainstLive(dir, fx.readerUrl)).toEqual([])
     expect(manifest.source.label).toBe('test')
-    expect(manifest.source.schema_version).toBe(98)
+    expect(manifest.source.schema_version).toBe(99)
     expect(manifest.tables.invoices!.archived_rows).toBe(5)
     expect(manifest.totals.receipts).toBe(1)
     // the file layout of the spec

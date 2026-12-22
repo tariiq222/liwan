@@ -176,7 +176,7 @@ suite('billing archive verify', () => {
     await editManifest(dir, manifest => { manifest.tables.payment_methods.columns_excluded = []; manifest.source.schema_version = 97 })
     const failures = await failuresOf(dir)
     expect(failures).toContain("payment_methods: columns_excluded differs from the registry's withheld columns")
-    expect(failures).toContain("manifest.json: source.schema_version is not the registry's 98")
+    expect(failures).toContain("manifest.json: source.schema_version is not the registry's 99")
   })
 
   it('recomputes the anomalies from the data files: an entry deleted from the manifest fails, and so does one added', async () => {

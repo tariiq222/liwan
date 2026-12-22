@@ -202,7 +202,7 @@ suite('billing archive coverage proof on the real schema', () => {
   afterAll(async () => { await fx?.cleanup() })
   const prove = async () => { const snapshot = await Snapshot.open(fx.readerUrl); try { return await proveCoverage(snapshot) } finally { await snapshot.close() } }
 
-  it('matches every table, column and type of migrations 001..098', async () => {
+  it('matches every table, column and type of migrations 001..099', async () => {
     const coverage = await prove()
     expect(coverage.externalReferences.length).toBeGreaterThan(0)
   })
@@ -218,8 +218,8 @@ suite('billing archive coverage proof on the real schema', () => {
   })
 
   it('aborts on a schema version the registry was not written for', async () => {
-    await fx.pool.query('INSERT INTO schema_migrations(version) VALUES(99)')
-    try { await expect(prove()).rejects.toThrow(/schema version 99/) } finally { await fx.pool.query('DELETE FROM schema_migrations WHERE version = 99') }
+    await fx.pool.query('INSERT INTO schema_migrations(version) VALUES(100)')
+    try { await expect(prove()).rejects.toThrow(/schema version 100/) } finally { await fx.pool.query('DELETE FROM schema_migrations WHERE version = 100') }
   })
 
   it('aborts when a table outside the archive points at an archived one', async () => {

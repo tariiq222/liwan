@@ -28,7 +28,7 @@ anomalies and file paths, never customer data (workspace slugs are counted, not 
 
 The registry (`registry.ts`) is the single list. Every run proves it against `pg_catalog` (not `information_schema`,
 which hides what the role cannot access): a table or column that is not declared, a registry column that does not
-exist or sits on another type, a schema version other than 98, a table outside the archive with a foreign key into an
+exist or sits on another type, a schema version other than 99, a table outside the archive with a foreign key into an
 archived one (customers and tenants are anchors and exempt), or a column the role cannot read aborts the run.
 
 | Tier | Tables |
@@ -36,8 +36,8 @@ archived one (customers and tenants are anchors and exempt), or a column the rol
 | A, the financial record | invoices, invoice_lines, invoice_adjustments, invoice_due_extensions, payment_attempts, payment_events, payment_methods, payment_receipts, bank_transfer_claims, orders, customers, tenants, billing_settings |
 | B, what it points at and the process around it | subscriptions, subscription_revisions, commercial_quotes, renewals, ai_topups, free_base_locks, customer_terms_revisions, pricing_policy_revisions, plan_revisions, bundle_revisions, commercial_plans, commercial_bundles, revision_references, catalog_releases, fulfillment_effects, commercial_branches, branch_quote_requests, ai_billing_settings, tenant_deletion_steps, tenant_deletion_requests, entitlement_releases, entitlement_state, commercial_outbox (kinds reconcile.refund and payment.intervention), audit_events, workspace_slugs, shared_onboardings, schema_migrations, invoice_number_seq (state: last_value, is_called) |
 
-Every other table is declared `not_billing` with a reason (operator accounts, AI router, shared hosting registry,
-telemetry, site leads, deduplication ledgers, id sequences of those).
+Every other table is declared `not_billing` with a reason (operator accounts, platform API grants and call log, AI
+router, shared hosting registry, telemetry, site leads, deduplication ledgers, id sequences of those).
 
 Rows are selected by table, never by a join from invoices, so orphans are kept (orders with no invoice, events with no
 attempt, renewals with no invoice or order, methods with no source attempt, quotes whose customer is plain text).
