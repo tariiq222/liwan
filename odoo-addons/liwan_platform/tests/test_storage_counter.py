@@ -21,7 +21,7 @@ class TestStorageCounter(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.env.ref('liwan_platform.tenant_profile')
+        cls.tenant_profile = cls.env.ref('liwan_platform.tenant_profile')
         cls.service = cls.env['liwan.entitlement.service'].sudo()
         cls.Attachment = cls.env['ir.attachment']
         cls.service._liwan_recount_storage()
@@ -31,8 +31,8 @@ class TestStorageCounter(TransactionCase):
 
     def _limit_above_usage(self, headroom_mib=1000):
         used = self.service._liwan_count_storage_bytes()
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**self.profile.features, 'storage.limit_mb': -(-used // MIB) + headroom_mib},
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**self.tenant_profile.features, 'storage.limit_mb': -(-used // MIB) + headroom_mib},
         })
 
     def _statements(self, action):
@@ -124,17 +124,17 @@ class TestStorageCounter(TransactionCase):
         self.Attachment.create({'name': 'a.txt', 'raw': b'x' * 100, 'mimetype': 'text/plain'})
         exact = self.service._liwan_count_storage_bytes()
         self.cr.execute('UPDATE liwan_tenant_profile SET storage_used_bytes = 7')
-        self.profile.invalidate_recordset()
+        self.tenant_profile.invalidate_recordset()
         self.assertEqual(self.service._liwan_recount_storage(), (7, exact))
         self.assertEqual(self._used(), exact)
 
     def test_only_the_storage_service_writes_the_total(self):
         with self.assertRaises(AccessError):
-            self.profile.sudo().write({'storage_used_bytes': 1})
+            self.tenant_profile.sudo().write({'storage_used_bytes': 1})
 
     def test_a_new_limit_starts_from_an_exact_total(self):
         self.cr.execute('UPDATE liwan_tenant_profile SET storage_used_bytes = 0')
-        self.profile.invalidate_recordset()
+        self.tenant_profile.invalidate_recordset()
         self._limit_above_usage()
         self.assertEqual(self._used(), self.service._liwan_count_storage_bytes())
 
@@ -142,8 +142,8 @@ class TestStorageCounter(TransactionCase):
         record = self.Attachment.create({'name': 'a.txt', 'raw': b'x' * (2 * MIB), 'mimetype': 'text/plain'})
         self._limit_above_usage(headroom_mib=0)
         self.assertFalse(record.liwan_over_storage_limit)
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**self.profile.features, 'storage.limit_mb': 1},
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**self.tenant_profile.features, 'storage.limit_mb': 1},
         })
         self.assertTrue(record.liwan_over_storage_limit)
         self.assertGreater(self.service._liwan_over_limit_storage_bytes(), 0)
@@ -153,8 +153,8 @@ class TestStorageCounter(TransactionCase):
 
     def test_over_the_limit_files_stay_readable_uploads_stay_refused_and_deleting_reopens_uploads(self):
         big = self.Attachment.create({'name': 'big.txt', 'raw': b'x' * (2 * MIB), 'mimetype': 'text/plain'})
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
-            'features': {**self.profile.features, 'storage.limit_mb': 1},
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**self.tenant_profile.features, 'storage.limit_mb': 1},
         })
         self.assertTrue(big.liwan_over_storage_limit)
         self.assertEqual(len(big.raw), 2 * MIB)

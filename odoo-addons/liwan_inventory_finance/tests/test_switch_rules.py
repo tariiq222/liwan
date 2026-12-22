@@ -13,7 +13,7 @@ from .common import MODES, InventoryFinanceCase
 class TestSwitchRules(InventoryFinanceCase):
 
     def refusal(self, user=None, **payload):
-        body = self.patch(user or self.owner, expect=422, **payload)
+        body = self.patch_settings(user or self.owner, expect=422, **payload)
         self.assertEqual(body['code'], 'valuation_in_use', body)
         return body
 
@@ -21,9 +21,9 @@ class TestSwitchRules(InventoryFinanceCase):
         for mode in MODES:
             with self.subTest(mode=mode):
                 self.set_mode(mode)
-                self.assertEqual(self.patch(self.owner, cost_method='fifo')['cost_method'], 'fifo')
-                self.assertEqual(self.patch(self.owner, cost_method='standard', valuation='real_time')['valuation'], 'real_time')
-                self.assertEqual(self.patch(self.owner, valuation='periodic')['valuation'], 'periodic')
+                self.assertEqual(self.patch_settings(self.owner, cost_method='fifo')['cost_method'], 'fifo')
+                self.assertEqual(self.patch_settings(self.owner, cost_method='standard', valuation='real_time')['valuation'], 'real_time')
+                self.assertEqual(self.patch_settings(self.owner, valuation='periodic')['valuation'], 'periodic')
 
     def test_held_stock_with_an_unclosed_book_refuses_both_keys_and_names_the_next_step(self):
         self.sell_stock()
@@ -38,13 +38,13 @@ class TestSwitchRules(InventoryFinanceCase):
 
     def test_the_same_value_is_not_a_switch(self):
         self.sell_stock()
-        self.assertEqual(self.patch(self.owner, valuation='periodic', cost_method='standard')['valuation'], 'periodic')
+        self.assertEqual(self.patch_settings(self.owner, valuation='periodic', cost_method='standard')['valuation'], 'periodic')
 
     def test_a_posted_closing_allows_the_switch_and_a_new_valued_move_refuses_it_again(self):
         self.sell_stock()
         self.refusal(cost_method='fifo')
         self.post_closing(self.company)
-        self.assertEqual(self.patch(self.owner, cost_method='fifo')['cost_method'], 'fifo')
+        self.assertEqual(self.patch_settings(self.owner, cost_method='fifo')['cost_method'], 'fifo')
         self.sell_stock('More goods', quantity=4, price=7.0)
         self.refusal(cost_method='average')
         self.assertEqual(self.fresh().company.cost_method, 'fifo')

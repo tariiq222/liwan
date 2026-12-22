@@ -16,7 +16,7 @@ class TestFinanceAuditCoverage(LiwanFinanceOcaCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         cls.expense = cls.env['account.account'].with_company(cls.company).create({
             'code': '600911', 'name': 'Audited expense', 'account_type': 'expense',
         })
@@ -54,7 +54,7 @@ class TestFinanceAuditCoverage(LiwanFinanceOcaCase):
         self.assertOneEvent(new, 'payment_reset_to_draft', 'account.payment', 'draft')
 
     def test_assets_are_audited_from_creation_to_depreciation(self):
-        body = {'profile_id': self.profile.id, 'name': 'Audited desk', 'purchase_value': 12000, 'date_start': '2024-01-01'}
+        body = {'profile_id': self.depreciation_profile.id, 'name': 'Audited desk', 'purchase_value': 12000, 'date_start': '2024-01-01'}
         result, new = self.call('POST', ASSETS, 201, **body)
         self.assertOneEvent(new, 'asset_created', 'account.asset', 'draft')
         asset_id = result.json()['id']
