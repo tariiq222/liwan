@@ -13,7 +13,8 @@ manifest format has fields a reviewer normally fills in, which CI cannot judge, 
 is conservative: mode ``infrastructure_maintenance``, every LiwanOS module listed for upgrade, and
 compatibility evidence that names this workflow run, not a human review. ``images`` carries every
 published image, including the ones the release manifest format has no field for (proxy, AI egress,
-mail relay), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
+mail relay) and the vendor images (``liwan-odoo-vendor``, ``liwan-web-vendor``: the odoo and web images plus the vendor
+layer, in the same document), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
 the same references, the digest of the image of each architecture the document covers: ``linux/amd64`` alone for every
 document the publish workflow writes (every LiwanOS server is x86_64); the reader also accepts a document that covers
 ``linux/arm64`` or both. Every reference covers the same architectures, and a host pulls the image of its own architecture. The document has no
@@ -44,8 +45,10 @@ from deploy.release.manifest import validate_manifest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_VERSION = 1
-# image reference -> key in the release manifest's `images` map (the format has no other keys).
-MANIFEST_IMAGES = {'liwan-odoo': 'odoo', 'liwan-web': 'web', 'liwan-guard': 'guard', 'liwan-ai-service': 'ai'}
+# image reference -> key in the release manifest's `images` map (the format has no other keys). The vendor images are the
+# customer images plus the vendor layer; the one document lists them beside the customer ones.
+MANIFEST_IMAGES = {'liwan-odoo': 'odoo', 'liwan-web': 'web', 'liwan-guard': 'guard', 'liwan-ai-service': 'ai',
+                   'liwan-odoo-vendor': 'odooVendor', 'liwan-web-vendor': 'webVendor'}
 AFFECTED_SERVICES = ['odoo', 'web', 'guard', 'ai']
 AI_STATE_VERSION = '1'
 # The CI manifest carries no human review: it is valid only as the conservative maintenance-mode document

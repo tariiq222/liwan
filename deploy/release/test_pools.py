@@ -51,6 +51,31 @@ class PoolsTest(unittest.TestCase):
             with self.subTest(config=config):
                 self.refused('invalid_pools', pools.plan, config, 'staging', self.state_root)
 
+    # --- the image sets -----------------------------------------------------------------------------------
+    def test_a_plain_config_runs_the_customer_image_set(self):
+        plan = pools.plan({}, 'staging', self.state_root)
+        self.assertEqual(plan.image_sets, ())
+        self.assertEqual(plan.image_set('default'), pools.CUSTOMER_SET)
+        self.refused('unknown_pool', plan.image_set, 'other')
+
+    def test_the_image_sets_name_each_pool_once_and_default_the_rest_to_customer(self):
+        for value, expected in (('default:customer', 'customer'), ('default:vendor', 'vendor'), (' default : vendor ', 'vendor')):
+            with self.subTest(value=value):
+                config = {'LIWAN_RELEASE_POOL_IMAGE_SETS': value}
+                self.assertEqual(pools.plan(config, 'staging', self.state_root).image_set('default'), expected)
+        plan = pools.Plan(ids=('a', 'b', 'c'), owner='a', order=('a', 'b', 'c'), root=self.root / 'pools',
+                          image_sets=(('b', 'vendor'),))
+        self.assertEqual([plan.image_set(pool_id) for pool_id in plan.ids], ['customer', 'vendor', 'customer'])
+
+    def test_an_unknown_set_an_unknown_pool_a_duplicate_or_a_malformed_entry_is_refused(self):
+        for value in ('default:partner', 'other:vendor', 'default:vendor,default:customer', 'default:vendor,default:vendor',
+                      'default', 'default:', ':vendor', 'default:vendor:customer', 'default:vendor,', 'Default:vendor'):
+            with self.subTest(value=value):
+                self.refused('invalid_pools', pools.plan, {'LIWAN_RELEASE_POOL_IMAGE_SETS': value}, 'staging', self.state_root)
+
+    def test_the_vendor_images_name_the_customer_images_they_replace(self):
+        self.assertEqual(pools.VENDOR_IMAGES, {'liwan-odoo-vendor': 'liwan-odoo', 'liwan-web-vendor': 'liwan-web'})
+
     def test_pool_root_inside_the_environment_directory_must_be_the_default_pools(self):
         env_dir = self.state_root / 'staging'
         env_dir.mkdir(parents=True)

@@ -1,4 +1,6 @@
 # deploy/odoo/Dockerfile — build context: repository root
+# Stages: `release` is the customer image content; `vendor` is `release` plus the vendor addons; the last stage, `customer`,
+# is `release` with its label and is what a build without --target produces. Vendor images are built with --target vendor.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
 # Take the Debian security fixes published since the base image was built.
@@ -24,7 +26,7 @@ RUN python /tmp/oca/tools/oca_addons.py fetch --dest /opt/oca \
 COPY deploy/odoo/requirements-python312-linux.txt /tmp/requirements.txt
 RUN python -m venv /opt/venv && /opt/venv/bin/pip install -r /tmp/requirements.txt
 
-FROM base
+FROM base AS release
 ARG ODOO_COMMIT
 ARG LIWAN_REVISION=unknown
 LABEL sa.liwan.revision=$LIWAN_REVISION sa.liwan.odoo-commit=$ODOO_COMMIT
@@ -53,3 +55,28 @@ USER odoo
 VOLUME /var/lib/odoo
 EXPOSE 8069 8072
 ENTRYPOINT ["liwan-odoo"]
+
+FROM release AS vendor
+# The addons path (deploy/odoo/entrypoint.sh) lists /opt/liwan/addons and no other LiwanOS folder, so the vendor addons are
+# merged into it. The build fails when vendor/odoo-addons is absent, holds no addon, or holds one a customer addon already names.
+USER root
+COPY vendor/odoo-addons /tmp/vendor-addons
+RUN set -eu; \
+    found=0; \
+    for addon in /tmp/vendor-addons/*/; do \
+      [ -f "${addon}__manifest__.py" ] || continue; \
+      name="$(basename "$addon")"; \
+      if [ -e "/opt/liwan/addons/$name" ]; then echo "vendor addon $name has the name of a customer addon" >&2; exit 1; fi; \
+      cp -a "${addon%/}" "/opt/liwan/addons/$name"; \
+      found=1; \
+    done; \
+    [ "$found" = 1 ] || { echo "vendor/odoo-addons holds no addon" >&2; exit 1; }; \
+    rm -rf /tmp/vendor-addons; \
+    chmod -R a-w /opt/liwan
+LABEL sa.liwan.image-set=vendor
+USER odoo
+
+FROM release AS customer
+LABEL sa.liwan.image-set=customer
+# The final stage names its user: a customer image never runs as root.
+USER odoo

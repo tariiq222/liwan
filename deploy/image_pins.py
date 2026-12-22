@@ -19,7 +19,9 @@ can record:
   named in ``registry`` by ``deploy/ci/publish.sh`` for every ``main`` commit. Its digest
   changes with the commit, so it is recorded in the release document of that commit
   (``liwan-release:<commit>``), never in this file. ``builds`` records how each one is built (Dockerfile, context, build
-  arguments), so the publish workflow and this gate read one list.
+  arguments, optional target stage), so the publish workflow and this gate read one list. The vendor images
+  (``liwan-odoo-vendor``, ``liwan-web-vendor``) are built from the same Dockerfile, context and arguments as their customer
+  images, in the Dockerfile's ``vendor`` stage.
 
 ``check`` answers whether every production image is pinned, recorded and consistent with
 the manifest, and every failure is reported with its next action.
@@ -66,6 +68,13 @@ OWNED_REFERENCE = re.compile(r'^liwan-[a-z0-9-]+$')
 BUILD_PATH = re.compile(r'^(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9_./-]+$')
 BUILD_ARG = re.compile(r'^[A-Z][A-Z0-9_]*$')
 LOCAL_NAME = re.compile(r'^[a-z][a-z0-9-]*$')
+# A Dockerfile stage name (`docker build --target`).
+TARGET_NAME = re.compile(r'^[a-z][a-z0-9_-]*$')
+# The vendor image set (the customer images plus the vendor layer, built from the same commit with the same arguments): a
+# build named `<reference>-vendor` is the twin of the build `<reference>` and differs from it only in reference, local name
+# and target. Each is retagged to its customer name when it is pulled, so no compose service runs it under its own name.
+VENDOR_SUFFIX = '-vendor'
+RETAGGED_SERVICES = frozenset({'odoo-vendor', 'web-vendor'})
 SERVICE_LINE = re.compile(r'^ {2}([\w-]+):\s*$')
 # A top-level `x-...: &name` block (a YAML anchor) and a service's `<<: *name` merge of it. The control plane's
 # compose file declares its image once in an anchor that several services merge.
@@ -125,6 +134,8 @@ class Build:
     # The name CI's image stage (``deploy/ci/image.sh``) checks and scans the image under (tag ``liwan-<local>:ci-<run>``).
     local: str
     args: tuple[str, ...] = ()
+    # The Dockerfile stage to build (``docker build --target``); None builds the last stage.
+    target: str | None = None
     # False for an image CI builds and checks but the production stack never runs (the vendor console).
     published: bool = True
 
@@ -246,15 +257,34 @@ def _parse_builds(raw: object) -> tuple[Build, ...]:
         local = item.get('local')
         _require(isinstance(local, str) and bool(LOCAL_NAME.match(local)),
                  f'{where}.local is a lowercase image stage name')
+        target = item.get('target')
+        _require(target is None or (isinstance(target, str) and bool(TARGET_NAME.match(target))),
+                 f'{where}.target is a Dockerfile stage name')
         published = item.get('published', True)
         _require(isinstance(published, bool), f'{where}.published is true or false')
         builds.append(Build(reference=reference, dockerfile=item['dockerfile'], context=item['context'],
-                            args=tuple(args), local=local, published=published))
+                            args=tuple(args), local=local, target=target, published=published))
     for label, names in (('builds', [build.reference for build in builds]),
                          ('local names', [build.local for build in builds])):
         duplicated = sorted({name for name in names if names.count(name) > 1})
         _require(not duplicated, f'duplicate {label}: {", ".join(duplicated)}')
+    _require_vendor_twins(builds)
     return tuple(builds)
+
+
+def _require_vendor_twins(builds: list[Build]) -> None:
+    """A vendor build is its customer build plus the vendor layer: same Dockerfile, context and arguments, another stage."""
+    by_reference = {build.reference: build for build in builds}
+    for build in builds:
+        if not build.reference.endswith(VENDOR_SUFFIX):
+            continue
+        twin = by_reference.get(build.reference.removesuffix(VENDOR_SUFFIX))
+        _require(twin is not None, f'{build.reference} is a vendor build with no customer build to extend')
+        _require(build.target is not None and build.target != twin.target,
+                 f'{build.reference}.target is the vendor stage, not the stage of {twin.reference}')
+        _require((build.dockerfile, build.context, build.args) == (twin.dockerfile, twin.context, twin.args),
+                 f'{build.reference} differs from {twin.reference} beyond reference, local name and target: '
+                 'the vendor image must be built from the same Dockerfile, context and arguments')
 
 
 def _require_builds_match(entries: list[Entry], builds: tuple[Build, ...]) -> None:
@@ -363,7 +393,7 @@ def check(texts: Mapping[str, str], manifest: Manifest) -> Report:
         else:
             findings.extend(_entry_findings(item, entry, manifest.registry))
     findings.extend(_stale_entry(entry) for entry in manifest.entries
-                    if entry.service not in declared_services)
+                    if entry.service not in declared_services | RETAGGED_SERVICES)
     return Report(declared=declared, findings=tuple(findings))
 
 
@@ -525,17 +555,21 @@ def render_builds(manifest: Manifest) -> str:
     """One tab-separated line per build, for ``deploy/ci/publish.sh`` and ``deploy/ci/image.sh``.
 
     Fields: registry image name (``-`` for a CI-only build), reference, local name for the image stage, Dockerfile,
-    context, comma-separated ``NAME=value`` build arguments.
+    context, comma-separated ``NAME=value`` build arguments, Dockerfile target stage (empty for the last stage). The
+    readers split on tabs with ``read -r``, which merges adjacent tabs: an empty field cannot sit before a filled one, so a
+    build with a target names build arguments too.
     """
     values = build_argument_values()
     for build in manifest.builds:
         unknown = [arg for arg in build.args if arg not in values]
         if unknown:
             raise ManifestError(f'{build.reference} names build arguments with no value: {", ".join(unknown)}')
+        if build.target and not build.args:
+            raise ManifestError(f'{build.reference} has a target and no build arguments: the tab-separated build list cannot carry that')
     return ''.join(
         '\t'.join((f'{manifest.registry}/{build.reference}' if build.published else '-', build.reference,
                    build.local, build.dockerfile, build.context,
-                   ','.join(f'{arg}={values[arg]}' for arg in build.args))) + '\n'
+                   ','.join(f'{arg}={values[arg]}' for arg in build.args), build.target or '')) + '\n'
         for build in manifest.builds
     )
 

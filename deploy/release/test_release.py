@@ -22,7 +22,7 @@ from unittest import mock
 
 from deploy.backup import lock as backup_lock
 from deploy.backup.errors import BackupHeldError
-from deploy.release import databases, proof, release
+from deploy.release import databases, pools, proof, release
 from deploy.stack import render as stack_render
 from deploy.release.common import CommandFailed, Runner, make_log, read_env_file, sensitive_values, unsafe_shared_file
 from deploy.release.test_image_prune import FakeDocker, image_id
@@ -40,15 +40,25 @@ USER = 'release-reader'
 REGISTRY = 'ghcr.io/tariiq222'
 AMD64 = 'sha256:' + 'a' * 64
 ARM64 = 'sha256:' + 'b' * 64
-REFERENCES = ('liwan-guard', 'liwan-odoo', 'liwan-web')
+VENDOR_AMD64 = 'sha256:' + 'c' * 64  # the vendor builds have digests of their own, so a wrong pull shows
+VENDOR_ARM64 = 'sha256:' + 'd' * 64
+CUSTOMER_REFERENCES = ('liwan-guard', 'liwan-odoo', 'liwan-web')
+VENDOR_REFERENCES = tuple(pools.VENDOR_IMAGES)
+REFERENCES = CUSTOMER_REFERENCES + VENDOR_REFERENCES  # the release document lists every build, the vendor ones too
 BUILDS = ''.join(f'{REGISTRY}/{name}\t{name}\t{name[6:]}\tDockerfile\t.\t\n' for name in REFERENCES) \
     + '-\tliwan-vendor-admin\tvendor-admin\tDockerfile\t.\t\n'
 RELEASE_MANIFEST_IMAGE = {'odoo': 'liwan-odoo', 'web': 'liwan-web', 'guard': 'liwan-guard'}
 
 
+def digests(reference):
+    return ({'linux/amd64': VENDOR_AMD64, 'linux/arm64': VENDOR_ARM64} if reference in VENDOR_REFERENCES
+            else {'linux/amd64': AMD64, 'linux/arm64': ARM64})
+
+
 def document(commit, platforms=('linux/amd64',)):  # what publish.sh writes; other platform sets are reader coverage
-    first = ARM64 if 'linux/arm64' in platforms else AMD64  # `images` names the arm64 digest when a document lists arm64, else the amd64 one
-    images = {reference: f'{REGISTRY}/{reference}@{first}' for reference in REFERENCES}
+    # `images` names the arm64 digest when a document lists arm64, else the amd64 one
+    images = {reference: f"{REGISTRY}/{reference}@{digests(reference)['linux/arm64' if 'linux/arm64' in platforms else 'linux/amd64']}"
+              for reference in REFERENCES}
     return {'schemaVersion': 1, 'commit': commit,
             'release': {'releaseId': f'r{commit[:12]}', 'liwanCommit': commit, 'odooCommit': 'd' * 40,
                         'images': {key: images[reference] for key, reference in RELEASE_MANIFEST_IMAGE.items()},
@@ -58,10 +68,10 @@ def document(commit, platforms=('linux/amd64',)):  # what publish.sh writes; oth
                         'compatibilityEvidence': {'reviewer': 'unreviewed-ci', 'reference': 'run-1'},
                         'rollbackPolicy': {'oldWritesCompatible': False}},
             'images': images,
-            'platforms': {reference: {name: {'linux/amd64': AMD64, 'linux/arm64': ARM64}[name] for name in platforms}
-                          for reference in REFERENCES}}
+            'platforms': {reference: {name: digests(reference)[name] for name in platforms} for reference in REFERENCES}}
 
 
+UPSTREAM_PROOF_URL = 'https://liwan-host.example/_liwan/release-proof/'
 REPOSITORY = Path(release.__file__).resolve().parents[2]
 RENDERED = release.RENDERED_MARKER + '\n'
 POLICY = 'LIWAN_RELEASE_TAG_POLICY=highest\n'
@@ -746,6 +756,11 @@ class ReleaseTest(unittest.TestCase):
         self.db_restarting = False
         self.proof_verify_fails = False
         self.proof_sign_fails = False
+        # Every customer pool verifies the Liwan host's proof (the config below names the pair), so a run reaches the network
+        # unless a test says otherwise: by default the Liwan host answers with a valid proof of the candidate.
+        upstream = mock.patch.object(proof, 'https_get', side_effect=self.served_proof)
+        self.https_get = upstream.start()
+        self.addCleanup(upstream.stop)
         self.postgres = FakePostgres()
         self.runner = FakeRunner(self)
         self.log_stream = io.StringIO()
@@ -779,7 +794,9 @@ class ReleaseTest(unittest.TestCase):
             'LIWAN_RELEASE_PG_DUMP=/usr/bin/pg_dump\nLIWAN_RELEASE_PG_HOST=127.0.0.1\n'
             'LIWAN_RELEASE_CONTROL_PG_HOST=127.0.0.1\n'
             f'LIWAN_RELEASE_ODOO_DATA_DIR={self.root}/data\nLIWAN_RELEASE_DISK_PATH={self.root}\n'
-            f'LIWAN_BACKUP_S3_SECRET={BACKUP_SECRET}\n')
+            f'LIWAN_BACKUP_S3_SECRET={BACKUP_SECRET}\n'
+            f'{release.UPSTREAM_PROOF_URL_KEY}={UPSTREAM_PROOF_URL}\n'
+            f'{release.UPSTREAM_PROOF_PUBLIC_KEY_KEY}={self.upstream_public_key()}\n')
         config.chmod(0o600)
 
     def filestore(self, database):
@@ -994,7 +1011,7 @@ class ReleaseTest(unittest.TestCase):
                 self.machine = machine
                 self.runner.calls.clear()
                 self.assertEqual(self.main(), release.EXIT_OK)
-                self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{digest}' for name in REFERENCES])
+                self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{digest}' for name in CUSTOMER_REFERENCES])
                 self.serve(OLD)
 
     def test_missing_architecture_is_refused_before_anything_stops(self):
@@ -1024,7 +1041,7 @@ class ReleaseTest(unittest.TestCase):
         self.document = document(NEW, platforms=('linux/amd64',))
         self.machine = 'x86_64'
         self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in REFERENCES])
+        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in CUSTOMER_REFERENCES])
         self.serve(OLD)
         self.machine = 'aarch64'
         self.runner.calls.clear()
@@ -1037,7 +1054,7 @@ class ReleaseTest(unittest.TestCase):
         self.machine = 'x86_64'
         self.document = document(NEW, platforms=('linux/arm64', 'linux/amd64'))
         self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in REFERENCES])
+        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in CUSTOMER_REFERENCES])
 
     def test_an_amd64_server_refuses_an_arm64_only_document_before_any_change(self):
         self.machine = 'x86_64'  # the carrier is readable here; the document is what is refused
@@ -1171,7 +1188,7 @@ class ReleaseTest(unittest.TestCase):
         self.use_environment('staging', OLD, [1, 0, 6])
         self.tags = {'release/19.0.1.0.7': NEW}
         self.assertEqual(self.main('run', '--environment', 'staging'), release.EXIT_OK)
-        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in REFERENCES])
+        self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in CUSTOMER_REFERENCES])
 
     def test_an_arm64_server_refuses_an_amd64_only_document(self):
         self.machine = 'aarch64'
@@ -1216,6 +1233,17 @@ class ReleaseTest(unittest.TestCase):
         path.chmod(0o644)
         return path
 
+    def upstream_public_key(self):
+        path = self.root / 'upstream-proof.pub'
+        path.write_text('the fake verifier never reads the Liwan host key either\n', encoding='ascii')
+        path.chmod(0o644)
+        return path
+
+    def drop_config(self, *keys, environment='staging'):
+        config = self.paths.config_root / f'{environment}.env'
+        config.write_text(''.join(line for line in config.read_text().splitlines(keepends=True)
+                                  if line.partition('=')[0] not in keys))
+
     def add_config(self, lines, environment='staging'):
         config = self.paths.config_root / f'{environment}.env'
         config.write_text(config.read_text() + lines)
@@ -1236,10 +1264,18 @@ class ReleaseTest(unittest.TestCase):
         self.proof_dir = Path(directory)
         self.add_config(f'{release.PROOF_KEY_FILE_KEY}={key}\n{release.PROOF_DIR_KEY}={self.proof_dir}\n')
 
+    def served_proof(self, url):
+        """What the proof URL of a commit answers when a test says nothing: a valid proof of that commit's tag and the
+        current document."""
+        commit = url.rsplit('/', 1)[-1].removesuffix('.json')
+        tag = next((name for name, value in self.tags.items() if value == commit), 'release/19.0.1.0.7')
+        return self.proof_body(tag=tag, commit=commit)
+
     def proof_body(self, **changes):
         """A proof file for the candidate, signing the document FakeRunner writes out of the document image."""
         payload = {'tag': 'release/19.0.1.0.7', 'commit': NEW, 'environment': 'staging',
-                   'releaseDocumentDigest': proof.document_digest(json.dumps(self.document).encode()),
+                   'releaseDocumentDigest': proof.document_digest(self.document_raw if self.document_raw is not None
+                                                                  else json.dumps(self.document).encode()),
                    'at': '2026-11-24T10:00:00+00:00'}
         payload.update(changes)
         return proof.canonical({'contract': proof.CONTRACT, 'payload': payload,
@@ -1284,15 +1320,16 @@ class ReleaseTest(unittest.TestCase):
         self.require_proof()
         with mock.patch.object(proof, 'https_get', return_value=self.proof_body()) as fetch:
             self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertEqual(fetch.call_args[0], (f'https://staging.example/_liwan/release-proof/{NEW}.json',))
+        self.assertEqual([call[0] for call in fetch.call_args_list],  # the staging proof first, then the upstream one
+                         [(f'https://staging.example/_liwan/release-proof/{NEW}.json',), (f'{UPSTREAM_PROOF_URL}{NEW}.json',)])
         self.assertIn('-verify', next(call for call in self.runner.calls if call[0] == 'openssl'))
         self.assertEqual(self.served(), NEW)
 
-    def test_without_a_proof_pair_nothing_is_fetched_signed_or_checked(self):
-        with mock.patch.object(proof, 'https_get') as fetch:
+    def test_without_a_staging_pair_nothing_but_the_upstream_proof_is_fetched_signed_or_checked(self):
+        with mock.patch.object(proof, 'https_get', return_value=self.proof_body()) as fetch:
             self.assertEqual(self.main(), release.EXIT_OK)
-        fetch.assert_not_called()
-        self.assertFalse([call for call in self.runner.calls if call[0] == 'openssl'])
+        self.assertEqual([call[0] for call in fetch.call_args_list], [(f'{UPSTREAM_PROOF_URL}{NEW}.json',)])
+        self.assertEqual([call for call in self.runner.calls if call[0] == 'openssl' and '-verify' not in call], [])
         self.assertEqual(self.served(), NEW)
         self.assertFalse((self.state / 'proof').exists())
         # A `highest` environment may release ungated, but never silently: the run says so once.
@@ -1333,7 +1370,7 @@ class ReleaseTest(unittest.TestCase):
         self.tags = {'release/19.0.1.0.7': NEW}
         with mock.patch.object(proof, 'https_get', return_value=self.proof_body()) as fetch:
             self.assertEqual(self.main('run', '--environment', 'production', '--tag', self.tag), release.EXIT_OK)
-        self.assertEqual(fetch.call_args[0], (f'https://staging.example/_liwan/release-proof/{NEW}.json',))
+        self.assertEqual(fetch.call_args_list[0][0], (f'https://staging.example/_liwan/release-proof/{NEW}.json',))
         self.assertEqual(self.served(), NEW)
 
     def test_the_proof_configuration_is_a_pair_of_https_values(self):
@@ -1375,13 +1412,230 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.main('run', '--environment', 'staging', '--skip-proof')
 
+    # --- the upstream proof and the image sets -------------------------------------------------------------
+    def vendor_pool(self):
+        """The Liwan host: its pool runs the vendor image set, signs every release and waits for no upstream proof."""
+        self.drop_config(release.UPSTREAM_PROOF_URL_KEY, release.UPSTREAM_PROOF_PUBLIC_KEY_KEY)
+        self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')
+        self.sign_proof()
+
+    def assert_nothing_changed(self):
+        """A refusal before any product image is pulled: no stop, no worker change, no record, the old release served."""
+        self.assertEqual(self.product_pulls(), [])
+        self.assertEqual(self.compose_stops(), [])
+        self.assertEqual(self.worker_mutations(), [])
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'failed.json').exists())
+        self.assertEqual(self.served(), OLD)
+
+    def test_a_customer_pool_without_the_upstream_pair_is_refused_before_anything_changes(self):
+        self.drop_config(release.UPSTREAM_PROOF_URL_KEY, release.UPSTREAM_PROOF_PUBLIC_KEY_KEY)
+        with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused upstream_proof_not_configured')
+        self.assertEqual(self.pulls(), [])
+        self.assertIn(release.UPSTREAM_PROOF_URL_KEY, self.log_stream.getvalue())
+        self.assert_nothing_changed()
+
+    def test_the_upstream_pair_is_validated_like_the_staging_pair(self):
+        key = self.upstream_public_key()
+        for name, lines in {'url only': f'{release.UPSTREAM_PROOF_URL_KEY}={UPSTREAM_PROOF_URL}\n',
+                            'key only': f'{release.UPSTREAM_PROOF_PUBLIC_KEY_KEY}={key}\n',
+                            'http url': f'{release.UPSTREAM_PROOF_URL_KEY}=http://liwan-host.example/_liwan/release-proof/\n'
+                                        f'{release.UPSTREAM_PROOF_PUBLIC_KEY_KEY}={key}\n'}.items():
+            with self.subTest(name):
+                self.drop_config(release.UPSTREAM_PROOF_URL_KEY, release.UPSTREAM_PROOF_PUBLIC_KEY_KEY)
+                self.add_config(lines)
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused invalid_config')
+                self.assert_nothing_changed()
+
+    def test_an_upstream_pair_naming_this_environments_own_signing_key_is_refused(self):
+        self.sign_proof()
+        own_pub = self.root / 'release-proof.key.pub'
+        own_pub.write_text('the fake signer never reads this\n', encoding='ascii')
+        own_pub.chmod(0o644)
+        self.drop_config(release.UPSTREAM_PROOF_PUBLIC_KEY_KEY)
+        self.add_config(f'{release.UPSTREAM_PROOF_PUBLIC_KEY_KEY}={own_pub}\n')
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused invalid_config')
+        self.assertIn(release.UPSTREAM_PROOF_PUBLIC_KEY_KEY, self.log_stream.getvalue())
+        self.assert_nothing_changed()
+
+    def test_an_unreachable_upstream_proof_refuses_before_anything_changes(self):
+        with mock.patch.object(proof, 'https_get',
+                               side_effect=proof.ProofError(proof.PROOF_MISSING, 'the proof URL is unreachable: timed out')):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused upstream_proof_missing')
+        self.assertEqual(self.pulls(), [])
+        self.assertIn(NEW, self.log_stream.getvalue())
+        self.assertNotIn('liwan-host.example', self.log_stream.getvalue())  # the URL is masked in the log
+        self.assert_nothing_changed()
+
+    def test_an_upstream_proof_that_does_not_establish_the_candidate_is_refused(self):
+        cases = {'wrong tag': (self.proof_body(tag='release/19.0.1.0.8'), False),
+                 'wrong commit': (self.proof_body(commit=OLD), False),
+                 'wrong document digest': (self.proof_body(releaseDocumentDigest='0' * 64), False),
+                 'signature the pinned key did not make': (self.proof_body(), True)}
+        for name, (body, verify_fails) in cases.items():
+            with self.subTest(name):
+                self.runner.calls.clear()
+                self.proof_verify_fails = verify_fails
+                with mock.patch.object(proof, 'https_get', return_value=body):
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused upstream_proof_invalid')
+                self.assert_nothing_changed()
+
+    def test_a_valid_upstream_proof_lets_the_release_through(self):
+        with mock.patch.object(proof, 'https_get', side_effect=self.served_proof) as fetch:
+            self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual([call[0] for call in fetch.call_args_list], [(f'{UPSTREAM_PROOF_URL}{NEW}.json',)])
+        self.assertIn('-verify', next(call for call in self.runner.calls if call[0] == 'openssl'))
+        self.assertEqual(self.served(), NEW)
+
+    def test_the_upstream_proof_applies_beside_the_staging_proof_and_both_must_pass(self):
+        self.require_proof()
+        good, bad = self.proof_body(), self.proof_body(commit=OLD)
+        for name, (staging, upstream, reason) in {'staging bad': (bad, good, 'refused staging_proof_invalid'),
+                                                  'upstream bad': (good, bad, 'refused upstream_proof_invalid')}.items():
+            with self.subTest(name):
+                answers = {'https://staging.example/_liwan/release-proof/': staging, UPSTREAM_PROOF_URL: upstream}
+                with mock.patch.object(proof, 'https_get', side_effect=lambda url: answers[url.removesuffix(f'{NEW}.json')]):
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), reason)
+                self.assert_nothing_changed()
+
+    def test_a_tampered_vendor_digest_changes_the_document_digest_and_voids_the_signed_proof(self):
+        signed = self.proof_body()
+        old_digest = proof.document_digest(json.dumps(self.document).encode())
+        tampered = 'sha256:' + 'e' * 64
+        self.document['platforms']['liwan-odoo-vendor']['linux/amd64'] = tampered
+        self.document['images']['liwan-odoo-vendor'] = f'{REGISTRY}/liwan-odoo-vendor@{tampered}'
+        self.assertNotEqual(proof.document_digest(json.dumps(self.document).encode()), old_digest)
+        with mock.patch.object(proof, 'https_get', return_value=signed):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused upstream_proof_invalid')
+        self.assertIn('releaseDocumentDigest', self.log_stream.getvalue())
+        self.assertEqual(self.product_pulls(), [])  # the vendor image the proof did not cover is never pulled
+        self.assertEqual(self.served(), OLD)
+
+    def test_the_proof_of_the_release_the_liwan_host_signs_covers_the_vendor_artifacts(self):
+        self.vendor_pool()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        payload = json.loads((self.proof_dir / f'{NEW}.json').read_text())['payload']
+        self.assertEqual(payload['releaseDocumentDigest'], proof.document_digest(json.dumps(self.document).encode()))
+        self.assertIn(b'liwan-odoo-vendor', json.dumps(self.document).encode())
+
+    def test_a_vendor_pool_skips_the_gate_and_signs_the_release(self):
+        self.vendor_pool()
+        with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')) as fetch:
+            self.assertEqual(self.main(), release.EXIT_OK)
+        fetch.assert_not_called()
+        self.assertEqual(self.served(), NEW)
+        self.assertTrue((self.proof_dir / f'{NEW}.json').is_file())
+
+    def test_a_vendor_pool_that_cannot_sign_is_refused_before_anything_changes(self):
+        self.vendor_pool()
+        config_keys = (release.PROOF_KEY_FILE_KEY, release.PROOF_DIR_KEY)
+        config = self.paths.config_root / 'staging.env'
+        full = config.read_text()
+        for name, dropped in {'no key and no directory': config_keys, 'no key': config_keys[:1], 'no directory': config_keys[1:]}.items():
+            with self.subTest(name):
+                config.write_text(full)
+                self.drop_config(*dropped)
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused liwan_host_not_signing')
+                self.assertEqual(self.pulls(), [])
+                self.assert_nothing_changed()
+
+    def test_a_vendor_pool_that_also_names_the_upstream_pair_is_refused(self):
+        self.vendor_pool()
+        self.add_config(f'{release.UPSTREAM_PROOF_URL_KEY}={UPSTREAM_PROOF_URL}\n'
+                        f'{release.UPSTREAM_PROOF_PUBLIC_KEY_KEY}={self.upstream_public_key()}\n')
+        with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused invalid_config')
+        self.assert_nothing_changed()
+
+    def test_an_unknown_image_set_is_refused_before_any_command_runs(self):
+        for value in ('default:partner', 'other:vendor', 'default:vendor,default:customer', 'default'):
+            with self.subTest(value=value):
+                self.add_config(f'{pools.IMAGE_SETS_KEY}={value}\n')
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused invalid_pools')
+                self.assertEqual(self.runner.calls, [])
+                self.drop_config(pools.IMAGE_SETS_KEY)
+
+    def pulled_and_tagged(self):
+        return ([call[-1] for call in self.runner.calls if call[:2] == ['docker', 'pull'] and 'liwan-release' not in call[-1]],
+                [call[2:] for call in self.runner.calls if call[:2] == ['docker', 'tag']])
+
+    def test_a_customer_pool_never_pulls_tags_or_records_a_vendor_image(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        pulled, tagged = self.pulled_and_tagged()
+        self.assertEqual(pulled, [f'{REGISTRY}/{name}@{AMD64}' for name in CUSTOMER_REFERENCES])
+        self.assertEqual(tagged, [[f'{REGISTRY}/{name}@{AMD64}', f'{name}:{NEW}'] for name in CUSTOMER_REFERENCES])
+        recorded = json.loads((self.state / f'releases/{NEW}.json').read_text())['images']
+        self.assertEqual(recorded, [item for name in CUSTOMER_REFERENCES for item in (f'{REGISTRY}/{name}@{AMD64}', f'{name}:{NEW}')])
+        self.assertFalse([call for call in self.runner.calls if any(name in word for word in call for name in VENDOR_REFERENCES)])
+
+    def test_a_vendor_pool_pulls_the_vendor_images_and_tags_them_as_the_customer_names(self):
+        self.vendor_pool()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        pulled, tagged = self.pulled_and_tagged()
+        images = {'liwan-guard': f'{REGISTRY}/liwan-guard@{AMD64}',
+                  'liwan-odoo': f'{REGISTRY}/liwan-odoo-vendor@{VENDOR_AMD64}',
+                  'liwan-web': f'{REGISTRY}/liwan-web-vendor@{VENDOR_AMD64}'}
+        self.assertEqual(pulled, list(images.values()))
+        self.assertEqual(tagged, [[image, f'{name}:{NEW}'] for name, image in images.items()])
+        self.assertEqual(json.loads((self.state / f'releases/{NEW}.json').read_text())['images'],
+                         [item for name, image in images.items() for item in (image, f'{name}:{NEW}')])
+
+    def test_a_document_lacking_the_vendor_images_is_refused_by_every_pool(self):
+        for vendor in (False, True):
+            with self.subTest(vendor=vendor):
+                if vendor:
+                    self.vendor_pool()
+                self.document = document(NEW)
+                for reference in VENDOR_REFERENCES:
+                    del self.document['images'][reference]
+                    del self.document['platforms'][reference]
+                self.runner.calls.clear()
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused document_images_mismatch')
+                self.assertEqual(self.product_pulls(), [])
+                self.assertEqual(self.compose_stops(), [])
+
+    def test_a_resumed_run_keeps_the_image_set_it_was_verified_for_and_asks_for_no_proof(self):
+        with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')) as fetch:
+            self.interrupted('verified')
+            self.assertEqual(self.main(), release.EXIT_OK)
+        fetch.assert_not_called()
+        self.assertEqual(self.served(), NEW)
+
+    def test_a_run_is_refused_when_its_pool_changed_image_set_after_the_candidate_was_verified(self):
+        for recorded, configured in (('vendor', 'customer'), ('customer', 'vendor')):
+            with self.subTest(recorded=recorded, configured=configured):
+                self.serve(OLD)
+                self.interrupted('verified')
+                run = release.read_json(self.state / 'run.json')
+                release.write_json(self.state / 'run.json', {**run, 'imageSet': recorded})
+                self.drop_config(pools.IMAGE_SETS_KEY)
+                self.add_config(f'{pools.IMAGE_SETS_KEY}=default:{configured}\n')
+                self.runner.calls.clear()
+                with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')):
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused image_set_changed')
+                self.assertEqual(self.product_pulls(), [])
+                self.assertEqual(self.compose_stops(), [])
+                self.assertFalse((self.state / 'run.json').exists())  # a refusal before the stop ends the run, so the next one verifies it again
+
     def test_a_signing_environment_writes_the_proof_at_the_commit_step(self):
         self.sign_proof()
         signed_after = []
         original = self.runner.answer
 
         def watch(argv, stdin):
-            if argv[0] == 'openssl':
+            if argv[0] == 'openssl' and '-sign' in argv:  # the verifier and key checks of the gates run earlier
                 signed_after.append(json.loads((self.state / 'served.json').read_text())['commit'])
             return original(argv, stdin)
 
@@ -1389,7 +1643,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(signed_after, [NEW])  # served.json is written before the signature
         self.assertLess(self.runner.calls.index(['systemctl', 'start', release.SHARED_WORKER_UNIT]),
-                        next(i for i, call in enumerate(self.runner.calls) if call[0] == 'openssl'))
+                        next(i for i, call in enumerate(self.runner.calls) if call[0] == 'openssl' and '-sign' in call))
         record = json.loads((self.proof_dir / f'{NEW}.json').read_text())
         payload = record['payload']
         self.assertEqual((payload['tag'], payload['commit'], payload['environment']),
@@ -2500,7 +2754,7 @@ class ReleaseTest(unittest.TestCase):
 
     def interrupted(self, phase):
         names = [name for name in self.tenant_names]
-        run = {'commit': NEW, 'ref': 'refs/tags/release/19.0.1.0.7', 'version': [1, 0, 7], 'document': document(NEW),
+        run = {'commit': NEW, 'ref': 'refs/tags/release/19.0.1.0.7', 'version': [1, 0, 7], 'document': document(NEW), 'imageSet': pools.CUSTOMER_SET,
                'previous': {'commit': OLD, 'odooCommit': 'e' * 40, 'version': [1, 0, 6]},
                'previousReleaseEnv': release.release_env_text(OLD, 'e' * 40), 'phase': phase,
                'tenants': [{'tenantId': 't1', 'database': name, 'filestore': str(self.filestore(name))} for name in names],

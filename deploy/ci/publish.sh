@@ -5,6 +5,9 @@
 # deploy/production-images.json. Every LiwanOS server is x86_64, so there is one platform and one build job, on a native
 # x86_64 runner (nothing is emulated). The document, under liwan-release:<commit>, is written only after every image of the
 # commit is in the registry. An existing valid document is final (see `check`).
+# The images include the vendor image set (liwan-odoo-vendor and liwan-web-vendor): the customer images plus the vendor
+# layer, built from the same commit with the same arguments in the `vendor` stage of the same Dockerfiles (`target` of
+# their `builds` entries). They are built, scanned, pushed and recorded like every other image, in the one release document.
 #   plan           print the images and the registry; touches nothing (local inspection)
 #   packages       refuse unless every package this run pushes to (the images and liwan-release) already exists in
 #                  the registry and is private; the workflow never creates one (check, push and release run it first)
@@ -39,7 +42,8 @@ cd "$(dirname "$0")/.."/..
 PLATFORM=linux/amd64
 
 # One tab-separated line per published image: registry image, reference, local name for image.sh,
-# Dockerfile, context, NAME=value build arguments (see deploy/image_pins.py --print-builds). CI-only builds are left out.
+# Dockerfile, context, NAME=value build arguments, Dockerfile target stage, empty for the last (see
+# deploy/image_pins.py --print-builds). CI-only builds are left out.
 builds() { python3 -B deploy/image_pins.py --print-builds | awk -F'\t' '$1 != "-"'; }
 registry() { builds | head -n 1 | cut -d/ -f1,2; }
 fail() { echo "publish: $*" >&2; exit 1; }
@@ -135,8 +139,8 @@ use_builder() {
 
 plan() {
   echo "registry: $(registry)"
-  builds | while IFS=$'\t' read -r image reference _ dockerfile context args; do
-    echo "image: $image (docker build -f $dockerfile $context; args: ${args:-none})"
+  builds | while IFS=$'\t' read -r image reference _ dockerfile context args target; do
+    echo "image: $image (docker build -f $dockerfile $context; args: ${args:-none}; target: ${target:-last stage})"
   done
 }
 
@@ -209,14 +213,15 @@ check() {
 }
 
 build() {
-  local image reference local_name dockerfile context args argv pair
+  local image reference local_name dockerfile context args target argv pair
   : "${GITHUB_SHA:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_REF:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_SERVER_URL:?}"
   require_ref
   require_native
   use_builder
-  while IFS=$'\t' read -r image reference local_name dockerfile context args; do
+  while IFS=$'\t' read -r image reference local_name dockerfile context args target; do
     argv=()
     for pair in ${args//,/ }; do argv+=(--build-arg "$pair"); done
+    [ -z "$target" ] || argv+=(--target "$target")
     docker buildx build --platform "$PLATFORM" -f "$dockerfile" ${argv[@]+"${argv[@]}"} --provenance=false \
       --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
       --label "org.opencontainers.image.revision=$GITHUB_SHA" --load -t "$image:$GITHUB_SHA" "$context"
@@ -237,7 +242,7 @@ push() {
     echo "publish: the release document of $GITHUB_SHA is already published and final: nothing is pushed"
     return 0
   fi
-  while IFS=$'\t' read -r image reference _ _ _ _; do
+  while IFS=$'\t' read -r image reference _ _ _ _ _; do
     tag="$image:$GITHUB_SHA"
     docker image inspect "$tag" > /dev/null 2>&1 || fail "no scanned image for $reference: run build first"
     docker push --quiet "$tag" > /dev/null
@@ -263,7 +268,7 @@ release() {
   work="$(mktemp -d)"
   use_builder
   : > "$work/digests.tsv"
-  while IFS=$'\t' read -r image reference _ _ _ _; do
+  while IFS=$'\t' read -r image reference _ _ _ _ _; do
     tag="$image:$GITHUB_SHA"
     digest="$(manifest_digest "$tag")" || fail "$tag is not in the registry: the build did not push it, so no release document is written"
     printf '%s\t%s\t%s\n' "$reference" "$image" "$digest" >> "$work/digests.tsv"

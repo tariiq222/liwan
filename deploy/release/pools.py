@@ -8,6 +8,10 @@ config that declares two is refused rather than run against one host-wide stack.
 one state directory per pool are already the shape a second pool needs, and the tests drive ``Plan`` directly with
 three pools, so that day is a renderer and a ports allocation, not a rewrite.
 
+A pool also runs one image set (``LIWAN_RELEASE_POOL_IMAGE_SETS``): ``customer`` (the default) pulls the images every customer
+runs, ``vendor`` pulls the vendor images in place of ``liwan-odoo`` and ``liwan-web``. The compose stack keeps running the
+``liwan-odoo`` and ``liwan-web`` names either way; the set only decides which registry image is retagged to them.
+
 The state of one pool lives in ``<pool root>/<id>/state/``, together with that pool's own ``current`` symlink under
 ``<pool root>/<id>/``. ``/opt/liwan/current`` stays the host-wide path the job command is run from and keeps pointing
 at the owner pool's checkout.
@@ -26,6 +30,12 @@ POOL_ID = re.compile(r'^[a-z][a-z0-9]{0,15}$')
 # The three release config keys (`/etc/liwan-release/<env>.env`); the capacity is a shared env file key.
 POOLS_KEY, OWNER_POOL_KEY, POOL_ROOT_KEY = 'LIWAN_RELEASE_POOLS', 'LIWAN_RELEASE_OWNER_POOL', 'LIWAN_RELEASE_POOL_ROOT'
 CAPACITY_KEY = 'LIWAN_TENANT_CAPACITY'
+IMAGE_SETS_KEY = 'LIWAN_RELEASE_POOL_IMAGE_SETS'
+CUSTOMER_SET, VENDOR_SET = 'customer', 'vendor'
+IMAGE_SETS = (CUSTOMER_SET, VENDOR_SET)
+# The vendor build of an image and the customer-facing name it replaces on a pool that runs the vendor set. These two
+# references are in the release document beside every customer image and are never pulled by a customer pool.
+VENDOR_IMAGES = {'liwan-odoo-vendor': 'liwan-odoo', 'liwan-web-vendor': 'liwan-web'}
 DEFAULT_POOL = 'default'
 # The legacy state of a host that predates pools is moved into its one pool's state directory, except these two entries
 # of the environment directory: the one run-per-environment lock and the pool root that now holds the state.
@@ -69,18 +79,29 @@ class PoolPaths:
 
 @dataclass(frozen=True)
 class Plan:
-    """The pools of one environment: the ids in config order, the owner upgraded first, and the order that follows."""
+    """The pools of one environment: the ids in config order, the owner upgraded first, and the order that follows.
+
+    ``image_sets`` holds the ``(pool id, set)`` pairs the config names; a pool it does not name runs the customer set."""
 
     ids: tuple[str, ...]
     owner: str
     order: tuple[str, ...]
     root: Path
+    image_sets: tuple[tuple[str, str], ...] = ()
 
     def paths(self, pool_id: str) -> PoolPaths:
+        self.require(pool_id)
+        return PoolPaths(pool_id, self.root / pool_id)
+
+    def require(self, pool_id: str) -> None:
         if pool_id not in self.ids:
             raise ReleaseError('unknown_pool', EXIT_REFUSED,
                                f'{pool_id!r} is not one of the pools of this environment: {", ".join(self.ids)}')
-        return PoolPaths(pool_id, self.root / pool_id)
+
+    def image_set(self, pool_id: str) -> str:
+        """``customer`` or ``vendor``: the image set one pool of this environment pulls."""
+        self.require(pool_id)
+        return dict(self.image_sets).get(pool_id, CUSTOMER_SET)
 
     def ordered_paths(self) -> list[PoolPaths]:
         return [self.paths(pool_id) for pool_id in self.order]
@@ -102,15 +123,30 @@ def _ids(value: str | None) -> tuple[str, ...]:
     return tuple(ids)
 
 
+def _image_sets(value: str | None, ids: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """The configured ``<pool>:<set>`` pairs; no key at all names none, so every pool runs the customer set."""
+    raw = (value or '').strip()
+    if not raw:
+        return ()
+    pairs = [tuple(part.strip() for part in item.split(':')) for item in raw.split(',')]
+    listed = [pair[0] for pair in pairs]
+    if any(len(pair) != 2 or pair[0] not in ids or pair[1] not in IMAGE_SETS for pair in pairs) or len(set(listed)) != len(listed):
+        raise ReleaseError('invalid_pools', EXIT_REFUSED,
+                           f'{IMAGE_SETS_KEY} is a comma-separated list of <pool>:<set> for distinct pools of {POOLS_KEY} '
+                           f'({", ".join(ids)}), each set one of {", ".join(IMAGE_SETS)}')
+    return tuple(pairs)
+
+
 def _inside_environment(path: Path, environment_dir: Path, default_root: Path) -> bool:
     """Whether ``path`` lies inside ``environment_dir`` under any shape other than ``default_root``."""
     return path.is_relative_to(environment_dir) and path != default_root
 
 
 def plan(config: dict, environment: str, state_root: Path) -> Plan:
-    """The pools of one environment, or a refusal before anything stops: a malformed list, an owner outside it, a pool
-    root inside the environment directory under a name other than ``pools``, or a second pool this host cannot render yet."""
+    """The pools of one environment, or a refusal before anything stops: a malformed pool or image-set list, an owner
+    outside it, a pool root inside the environment directory under a name other than ``pools``, or a second pool this host cannot render yet."""
     ids = _ids(config.get(POOLS_KEY))
+    image_sets = _image_sets(config.get(IMAGE_SETS_KEY), ids)
     owner = (config.get(OWNER_POOL_KEY) or '').strip() or ids[0]
     if owner not in ids:
         raise ReleaseError('owner_pool_missing', EXIT_REFUSED,
@@ -132,7 +168,8 @@ def plan(config: dict, environment: str, state_root: Path) -> Plan:
         raise ReleaseError('invalid_pools', EXIT_REFUSED,
                            f'{POOL_ROOT_KEY} inside {environment_dir} may only be the default {default_root}, '
                            f'not {configured!r}')
-    return Plan(ids=ids, owner=owner, order=(owner, *[pool_id for pool_id in ids if pool_id != owner]), root=root_norm)
+    return Plan(ids=ids, owner=owner, order=(owner, *[pool_id for pool_id in ids if pool_id != owner]), root=root_norm,
+                image_sets=image_sets)
 
 
 def legacy_clash_error(environment_dir: Path, pool_state: Path, clashes: list[str]) -> ReleaseError:

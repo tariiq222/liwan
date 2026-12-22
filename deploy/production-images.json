@@ -15,6 +15,18 @@
       "evidence": "deploy/stack/compose.yml runs liwan-web:${LIWAN_IMAGE_TAG} for the web service (build kept for local use only); deploy/ci/publish.sh builds and pushes it to ghcr.io/tariiq222/liwan-web for linux/amd64 on every release tag; its digest is recorded in that commit's release document (liwan-release:<commit>)."
     },
     {
+      "service": "odoo-vendor",
+      "reference": "liwan-odoo-vendor",
+      "status": "released",
+      "evidence": "deploy/ci/publish.sh builds and pushes it to ghcr.io/tariiq222/liwan-odoo-vendor for linux/amd64 on every release tag, from the same commit and with the same arguments as liwan-odoo plus the vendor layer (stage vendor of the Dockerfile); its digest is recorded in that commit's release document (liwan-release:<commit>). No compose service runs it under this name: a vendor host pulls it and retags it to liwan-odoo."
+    },
+    {
+      "service": "web-vendor",
+      "reference": "liwan-web-vendor",
+      "status": "released",
+      "evidence": "deploy/ci/publish.sh builds and pushes it to ghcr.io/tariiq222/liwan-web-vendor for linux/amd64 on every release tag, from the same commit and with the same arguments as liwan-web plus the vendor layer (stage vendor of the Dockerfile); its digest is recorded in that commit's release document (liwan-release:<commit>). No compose service runs it under this name: a vendor host pulls it and retags it to liwan-web."
+    },
+    {
       "service": "proxy",
       "reference": "liwan-caddy",
       "status": "released",
@@ -142,7 +154,19 @@
         "ODOO_COMMIT",
         "LIWAN_REVISION"
       ],
-      "local": "odoo"
+      "local": "odoo",
+      "target": "customer"
+    },
+    {
+      "reference": "liwan-odoo-vendor",
+      "dockerfile": "deploy/odoo/Dockerfile",
+      "context": ".",
+      "args": [
+        "ODOO_COMMIT",
+        "LIWAN_REVISION"
+      ],
+      "local": "odoo-vendor",
+      "target": "vendor"
     },
     {
       "reference": "liwan-control-plane",
@@ -163,7 +187,18 @@
       "args": [
         "LIWAN_TENANCY_MODE"
       ],
-      "local": "web"
+      "local": "web",
+      "target": "customer"
+    },
+    {
+      "reference": "liwan-web-vendor",
+      "dockerfile": "apps/web/Dockerfile",
+      "context": ".",
+      "args": [
+        "LIWAN_TENANCY_MODE"
+      ],
+      "local": "web-vendor",
+      "target": "vendor"
     },
     {
       "reference": "liwan-caddy",
