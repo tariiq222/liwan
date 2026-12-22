@@ -14,9 +14,9 @@ is conservative: mode ``infrastructure_maintenance``, every LiwanOS module liste
 compatibility evidence that names this workflow run, not a human review. ``images`` carries every
 published image, including the ones the release manifest format has no field for (proxy, AI egress,
 mail relay and, once released, the vendor images ``liwan-odoo-vendor`` and ``liwan-web-vendor``), each by the digest of its image (a document has one digest per image there). ``platforms`` carries, for
-the same references, the digest of the image of each architecture the document covers: ``linux/amd64`` alone for every
-document the publish workflow writes (every LiwanOS server is x86_64); the reader also accepts a document that covers
-``linux/arm64`` or both. Every reference covers the same architectures, and a host pulls the image of its own architecture. The document has no
+the same references, the digest of the image of each architecture the document covers: ``linux/amd64`` and ``linux/arm64``
+for every document the publish workflow writes (one written before arm64 was added records ``linux/amd64`` alone); the
+reader also accepts a document that covers ``linux/arm64`` alone. Every reference covers the same architectures, and a host pulls the image of its own architecture. The document has no
 signature: its trust is the registry write credential and the GitHub ``release/*`` tag commit (on ``main``) it names
 (plan decision D17).
 

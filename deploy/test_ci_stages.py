@@ -1140,6 +1140,8 @@ case "$1 $2 $3" in
       image="${ref%@*}"; arch=amd64
       [ "${ref#*@}" = "sha256:$(printf '%s' "$image:$GITHUB_SHA-arm64" | shasum -a 256 | cut -d' ' -f1)" ] && arch=arm64
       if [ "$arch" = arm64 ]; then arch="${STUB_ARM_REPORTS:-arm64}"; else arch="${STUB_AMD_REPORTS:-amd64}"; fi
+      # STUB_PLATFORM_READ_FAILS: the registry does not answer for the platform of an image.
+      [ -z "${STUB_PLATFORM_READ_FAILS:-}" ] || { echo "ERROR: $ref: cannot read" >&2; exit 1; }
       echo "{\"os\":\"linux\",\"architecture\":\"$arch\"}"; exit 0
     fi
     # STUB_SAME_DIGEST: the -arm64 tag of an image holds the same manifest as its commit tag.
@@ -1593,6 +1595,14 @@ esac
                 self.assertIn('no release document is written', process.stderr)
                 self.assertIsNone(self.written_document())
                 self.assertFalse([call for call in self.calls() if call.startswith('docker buildx build')])
+
+    def test_release_writes_no_document_when_the_platform_of_an_image_cannot_be_read(self):
+        process = self.run_publish('release', self.tag, STUB_PLATFORM_READ_FAILS='1')
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('cannot read the platform of', process.stderr)
+        self.assertIn('no release document is written', process.stderr)
+        self.assertIsNone(self.written_document())
+        self.assertFalse([call for call in self.calls() if call.startswith('docker buildx build')])
 
     def test_release_refuses_equal_digests_for_the_two_platforms_of_one_image(self):
         process = self.run_publish('release', self.tag, STUB_SAME_DIGEST='1')

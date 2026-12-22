@@ -670,6 +670,8 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, secret ring, previous release env, canary config, worker unit, worker drain, state directory) |
 | `RESULT: refused staging_proof_missing` | 2 | no proof of the candidate could be fetched; nothing changed |
 | `RESULT: refused staging_proof_invalid` | 2 | a proof arrived but does not sign this tag, commit and document; nothing changed |
+| `RESULT: refused pool_platform_refused` | 2 | the pool's image set does not allow this host's platform (the `customer` set allows `linux/amd64` only); nothing changed |
+| `RESULT: refused image_platform_mismatch` | 2 | a pulled image is not of this host's platform, or cannot be inspected for it; nothing was stopped and the run ends |
 | `RESULT: refused upstream_proof_not_configured` | 2 | a pool of the `customer` image set has no `LIWAN_RELEASE_UPSTREAM_PROOF_URL` and `LIWAN_RELEASE_UPSTREAM_PROOF_PUBLIC_KEY`; nothing changed |
 | `RESULT: refused upstream_proof_missing` | 2 | the Liwan host's proof of the candidate could not be fetched (not served yet, 404, DNS, TLS, redirect, timeout, 5xx); nothing changed |
 | `RESULT: refused upstream_proof_invalid` | 2 | the Liwan host's proof arrived but does not sign this tag, commit and document digest (a changed vendor digest is one); nothing changed |
@@ -904,7 +906,9 @@ The Liwan host may run `linux/arm64` (an Oracle Arm host). Every customer pool s
 
 - A pool on a host platform its image set does not allow is refused before anything is fetched, as `pool_platform_refused`:
   the `customer` set allows `linux/amd64` only, the `vendor` set (the Liwan host) allows `linux/amd64` and `linux/arm64`.
-  A customer pool on an Arm machine never falls back to another architecture.
+  A customer pool on an Arm machine never falls back to another architecture. `run` does not refuse an unfinished run this
+  way: it resumes it (a changed set ends or rolls it back as `image_set_changed`), and no image is pulled for a platform the
+  set does not allow.
 - A pull by digest succeeds for an image of any architecture, so after each pull the command inspects the image and refuses one
   whose architecture differs from the host's as `image_platform_mismatch`.
 - The release document is uniform: every published reference records both `linux/amd64` and `linux/arm64`. A host on the old
@@ -925,9 +929,10 @@ them. It does not prove the amd64 binaries that customers pull. Those are first 
 smoke tests and scan on the amd64 runner) and by staging, which is an amd64 customer-set pool. On an Arm Liwan host the proof
 chain therefore tests the code and the data path, not the amd64 images themselves.
 
-What the owner does on the Arm host later: install Docker and set the pool to the vendor image set
-(`LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`). Nothing else: the images arrive by digest from the document, and the
-host takes the `linux/arm64` one.
+What the owner does on the Arm host later: install Docker and configure its pool as a vendor pool, as in step 2 of
+[First rollout of the image sets](#first-rollout-of-the-image-sets-one-time): `LIWAN_RELEASE_POOL_IMAGE_SETS=<its pool id>:vendor`,
+the signing pair `LIWAN_RELEASE_PROOF_KEY_FILE` and `LIWAN_RELEASE_PROOF_DIR`, and no upstream pair. The images arrive by
+digest from the document, and the host takes the `linux/arm64` one.
 
 ## Config
 

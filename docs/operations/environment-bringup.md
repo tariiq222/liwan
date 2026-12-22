@@ -39,10 +39,10 @@ GitHub Actions (publish.yml, release tag only) --POST hook--> Openship job `liwa
   owns compose: nobody runs `docker compose up` by hand next to the job.
 - The Openship panel (`openship.liwanos.com`) runs on `liwanos-prod-x86`, the production host (80.225.72.68; its edge owns 80 and 443 there); in the panel "This Server" is production. The staging host is an SSH server entry in the panel (user `ubuntu`, a key restricted to the production address; the security list of the staging network allows port 22 from it). The staging host still runs its own `openship-edge` container, which the panel manages over SSH, certificates included. Production's own release job does not exist yet, and no production release has been deployed to `liwanos-prod-x86` yet (owner decision 2026-12-19).
 - Staging follows the highest `release/19.0.X.Y.Z` tag, its own platform required, and is updated only when the owner says to
-  publish to staging: that creates the release tag; the tag run builds the nine images for amd64 in one native job,
-  publishes the release document when it passes and calls the staging hook.
-  Staging waits for that build. Use one release tag per commit: the image tags are `<commit>`, so a second tag on the
-  same commit could overwrite them. A push to `main` builds and publishes nothing and reaches no server.
+  publish to staging: that creates the release tag; the tag run builds the nine images for amd64 and arm64 in two parallel
+  native jobs, publishes the release document when both pass and calls the staging hook.
+  Staging waits for those builds. Use one release tag per commit: the image tags are `<commit>` and `<commit>-arm64`, so a
+  second tag on the same commit could overwrite them. A push to `main` builds and publishes nothing and reaches no server.
 - Production job has no hook: the owner starts it from Openship with an explicit `--tag <tag>` and it never picks the highest tag by itself. It takes
   only a tag that staging already served and passed; the coordinator checks this by hand until the enforced gate of
   plan part P7 exists.
@@ -413,8 +413,8 @@ An SSH tunnel is not a supported method. It would pass the allowlist only if the
 
 - Servers need `LIWAN_GITHUB_READ_TOKEN` in `github-read` (A5.1).
 - GitHub-hosted runner minutes become paid (billed per minute against a monthly included amount; the figure
-  recorded here was for an arm64 runner, which the build no longer uses, so read the current x86_64 one). The images are built only on a release tag, so the cost applies per tag. The build then moves to a self-hosted
-  runner, which must be an x86_64 host because the images are built natively for linux/amd64 (self-hosted minutes are free today; GitHub postponed a 0.002 USD per minute fee it
+  recorded here was for an arm64 runner; read the current figures of both the x86_64 and the arm64 runner). The images are built only on a release tag, so the cost applies per tag. The builds then move to self-hosted
+  runners, one x86_64 host and one arm64 host because each platform is built natively (self-hosted minutes are free today; GitHub postponed a 0.002 USD per minute fee it
   announced in December 2025, without a new date).
 - GHCR container storage and transfer are free today, with one month's notice promised before billing.
 - Packages stay private always, also while the repository is public.

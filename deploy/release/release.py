@@ -477,14 +477,21 @@ class Releaser:
                                f'{current} points at {os.readlink(current)}, which does not exist; relink it to a release folder')
 
     def set_platform(self) -> None:
-        """The platform this host runs, refused before any fetch or run record when the pool's image set does not allow it."""
+        """The platform this host runs; an unsupported machine is refused here."""
         self.platform = f'linux/{host_architecture(self.machine)}'
+
+    def require_platform(self) -> None:
+        """Refused when the pool's image set does not allow this host's platform."""
         pools.require_platform(self.plan.image_set(self.pool.id), self.platform, self.pool.id)
 
     def run(self) -> int:
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
         credential = Credential.from_environment(self.environ)
         self.set_platform()
+        # Refused before any command, unless a run is unfinished: a pool whose set changed under it must still reach `resume`,
+        # which ends or rolls back that run.
+        if not self.file('run.json').exists():
+            self.require_platform()
         self.require_worker_fence()
         # Before the served and unfinished records are read: a host that predates pools would otherwise look like a
         # first deploy, whose run skips the backup, the stop and the snapshots.
@@ -791,6 +798,7 @@ class Releaser:
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
         self.require_verified_image_set(run)  # the proofs of the record cover one set; no other set is pulled
+        self.require_platform()  # a resumed run skipped the gate of `run`: nothing is pulled for a disallowed platform
         self.snapshot_grace_hours()  # a malformed value is refused here, not at the cleanup after customers wrote
         self.require_secret_ring()  # a ring Odoo refuses would fail every upgrade and every rollback, after the stop
         self.require_proof_target()  # a signing environment publishes at the very last step, after customers write
@@ -2497,6 +2505,7 @@ class Releaser:
         approvals = rebuild_recovery.load_plan(restore_plan, self.environment, tag) if restore_plan is not None else None
         credential = Credential.from_environment(self.environ)
         self.set_platform()
+        self.require_platform()
         self.require_worker_fence()
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()

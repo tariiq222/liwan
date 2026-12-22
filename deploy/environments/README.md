@@ -40,7 +40,7 @@ Two other env files stay separate, because the services read them directly: the 
 
 - Staging has no real customer data. Use test-mode payment and SMS keys only. It runs on the x86_64 host
   `liwanos-staging-x86` (owner decision 2026-12-17: staging and production are x86_64), apart from production, and follows the highest `release/19.0.X.Y.Z` tag. It waits for the
-  build that the release tag starts (each host requires its own platform). A release tag builds amd64 only, so the retired arm64 staging host refuses a new tag with `document_invalid` and stays on release 22 until it is deleted; use one release tag per commit; nothing follows
+  builds that the release tag starts (each host requires its own platform). A release tag builds amd64 and arm64 in two native jobs, and staging and customers stay on amd64; use one release tag per commit; nothing follows
   `main`. Production applies only the tag its job command names (`release.py run --environment production --tag <tag>`);
   it never takes the highest tag by itself.
 - The staging proof is built: the environment that serves a release signs `{tag, commit, releaseDocumentDigest,

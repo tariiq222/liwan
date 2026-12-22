@@ -553,7 +553,8 @@ class FakeRunner:
             case.pull_failures[argv[-1]] -= 1
             return 1, 'connection reset by peer'
         if argv[1] == 'image' and argv[2] == 'inspect':
-            return 0, case.image_platforms.get(argv[-1], f'linux/{release.host_architecture(case.machine)}') + '\n'
+            platform = case.image_platforms.get(argv[-1], f'linux/{release.host_architecture(case.machine)}')
+            return (1, 'Error: No such image') if platform is None else (0, platform + '\n')
         if argv[1] == 'create':
             return 0, 'container-1\n'
         if argv[1] == 'cp':
@@ -726,7 +727,9 @@ class ReleaseTest(unittest.TestCase):
         self.fail_control_roles = False
         self.role_calls = []
         self.pull_failures = {}
-        self.image_platforms = {}  # image -> the platform the daemon reports for it after a pull; any other image is the host's own
+        # image -> the platform the daemon reports for it after a pull ('' prints nothing, None fails the inspect);
+        # any other image is the host's own
+        self.image_platforms = {}
         self.alert_result = (0, '')
         self.worker_ready = True
         self.worker_running = True  # the unit as systemd sees it: the release stops it and starts it again
@@ -1686,6 +1689,20 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse([call for call in self.commands('tag') if wrong in call])  # the image of the wrong platform is never tagged
         self.assertEqual(self.served(), OLD)
 
+    def test_an_image_whose_platform_cannot_be_read_is_refused_before_anything_stops(self):
+        image = f'{REGISTRY}/liwan-odoo@{AMD64}'
+        for name, answer, said in (('the inspect fails', None, 'cannot be inspected'), ('it prints nothing', '', 'is of no platform')):
+            with self.subTest(name):
+                self.image_platforms = {image: answer}
+                self.log_stream.truncate(0)
+                self.runner.calls.clear()
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused image_platform_mismatch')
+                self.assertIn(said, self.log_stream.getvalue())
+                self.assertEqual(self.compose_stops(), [])
+                self.assertFalse([call for call in self.commands('tag') if image in call])
+                self.assertEqual(self.served(), OLD)
+
     def test_an_external_image_of_another_architecture_is_refused_too(self):
         pgvector = 'pgvector/pgvector:pg16@sha256:' + 'c' * 64
         self.external = f'{pgvector}\n'
@@ -1858,6 +1875,39 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.product_pulls(), [])
                 self.assertFalse((self.state / 'run.json').exists())
                 (self.state / 'failed.json').unlink(missing_ok=True)
+
+    def interrupted_vendor_run_now_configured_customer(self, phase):
+        """An arm64 vendor run left at ``phase``, resumed after the pool was set to the customer set, which arm64 may not run."""
+        self.serve(OLD)
+        self.interrupted(phase)
+        run = release.read_json(self.state / 'run.json')
+        release.write_json(self.state / 'run.json', {**run, 'imageSet': pools.VENDOR_SET})
+        self.machine = 'aarch64'
+        self.runner.calls.clear()
+
+    def test_an_unfinished_arm64_vendor_run_is_still_ended_after_its_pool_was_set_to_customer(self):
+        for phase, code, result in (('stopping', release.EXIT_FAILED, 'rolled back image_set_changed'),
+                                    ('snapshotted', release.EXIT_FAILED, 'rolled back image_set_changed'),
+                                    ('verified', release.EXIT_REFUSED, 'refused image_set_changed')):
+            with self.subTest(phase=phase):
+                self.interrupted_vendor_run_now_configured_customer(phase)
+                self.assertEqual((self.main(), self.result()), (code, result))
+                self.assertEqual(self.product_pulls(), [])
+                self.assertFalse((self.state / 'run.json').exists())
+                self.assertEqual(self.served(), OLD)
+                (self.state / 'failed.json').unlink(missing_ok=True)
+
+    def test_a_resume_at_verified_pulls_nothing_for_a_platform_its_image_set_does_not_allow(self):
+        self.interrupted('verified')  # a customer record, on a host of a platform the customer set does not run
+        run = release.read_json(self.state / 'run.json')
+        release.write_json(self.state / 'run.json', {**run, 'document': document(NEW, platforms=('linux/amd64', 'linux/arm64'))})
+        self.machine = 'aarch64'
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused pool_platform_refused')
+        self.assertEqual(self.product_pulls(), [])
+        self.assertEqual(self.compose_stops(), [])
+        self.assertFalse((self.state / 'run.json').exists())
+        self.assertEqual(self.served(), OLD)
 
     def test_a_first_deploy_that_finds_its_image_set_changed_at_the_stop_is_halted(self):
         self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')  # the record below says customer
