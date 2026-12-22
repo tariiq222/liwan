@@ -133,7 +133,8 @@ class MainCase(unittest.TestCase):
         self.baseline_file = self.root / 'tools' / 'arch_baseline.json'
         self.documented_file = self.root / 'tools' / 'arch_documented_sudo.json'
         self.layers_file.parent.mkdir()
-        layers = {'ranks': {'liwan_core': 0}, 'exempt': [], 'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []}}
+        layers = {'ranks': {'liwan_core': 0}, 'exempt': [], 'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []},
+                  'vendor': {'rank': 7, 'root': 'vendor/'}}
         self.layers_file.write_text(json.dumps(layers), encoding='utf-8')
         self.write('odoo-addons/liwan_core/__manifest__.py', HEADER + repr({'name': 'core', 'depends': ['base']}))
         self.write(SUDO_FILE, HEADER + 'a = env.sudo()\n')

@@ -32,6 +32,7 @@ from pathlib import Path
 import oca_addons
 import odoo_shards
 import test_slot
+from arch_policy import addon_roots, registered_vendor
 
 REPO = Path(__file__).resolve().parents[1]
 ODOO_ROOT = Path(os.environ.get('ODOO_ROOT', '/Users/tariq/code/odoo'))
@@ -103,14 +104,16 @@ def acquire_port(cache, ports=PORTS):
     raise OdooTestError(message)
 
 
-def local_addons(addons_dir):
-    """Names of every directory under ``addons_dir`` that holds a ``__manifest__.py`` and is installable.
+def local_addons(addons_dirs):
+    """Every directory under one of ``addons_dirs`` that holds a ``__manifest__.py`` and is installable, mapped to that folder.
 
     A server-wide module such as ``liwan_shared_dbselect`` sets ``installable: False``; it cannot be installed into a
     scratch database, so it is never an addon to test. An unreadable manifest stays listed so ``read_depends`` reports it.
     """
-    root = Path(addons_dir)
-    return {d.name for d in root.iterdir() if (d / '__manifest__.py').is_file() and _installable(d / '__manifest__.py')}
+    return {
+        d.name: Path(root) for root in addons_dirs for d in Path(root).iterdir()
+        if (d / '__manifest__.py').is_file() and _installable(d / '__manifest__.py')
+    }
 
 
 def _installable(manifest):
@@ -121,27 +124,27 @@ def _installable(manifest):
     return not isinstance(value, dict) or value.get('installable', True) is not False
 
 
-def changed_addons(paths, known):
-    """Addon names under ``odoo-addons/`` touched by ``paths`` that are in ``known``."""
-    found = set()
-    for path in paths:
-        parts = path.split('/')
-        if len(parts) > 2 and parts[0] == 'odoo-addons' and parts[1] in known:
-            found.add(parts[1])
-    return found
+def addon_folder(path, roots):
+    """The folder name directly under one of the repository-relative addon ``roots`` that holds ``path``, else ``None``."""
+    for root in roots:
+        prefix = root.rstrip('/') + '/'
+        parts = path[len(prefix):].split('/') if path.startswith(prefix) else []
+        if len(parts) > 1:
+            return parts[0]
+    return None
 
 
-def unmanifested_dirs(paths, known):
-    """Directories under ``odoo-addons/`` touched by ``paths`` that are not addons."""
-    found = set()
-    for path in paths:
-        parts = path.split('/')
-        if len(parts) > 2 and parts[0] == 'odoo-addons' and parts[1] not in known:
-            found.add(parts[1])
-    return found
+def changed_addons(paths, known, roots):
+    """Addon names under one of the addon ``roots`` touched by ``paths`` that are in ``known``."""
+    return {folder for folder in (addon_folder(path, roots) for path in paths) if folder in known}
 
 
-def with_dependencies(selected, addons_dir, known):
+def unmanifested_dirs(paths, known, roots):
+    """Directories under one of the addon ``roots`` touched by ``paths`` that are not addons."""
+    return {folder for folder in (addon_folder(path, roots) for path in paths) if folder is not None and folder not in known}
+
+
+def with_dependencies(selected, known):
     """``selected`` plus every addon it declares as a dependency, local or not, directly or transitively.
 
     The template is built from the merge base, so an addon the branch changed may declare a dependency (an OCA addon
@@ -154,7 +157,7 @@ def with_dependencies(selected, addons_dir, known):
     while pending:
         module = pending.pop()
         if module in known:
-            deps = read_depends(addons_dir, module)
+            deps = read_depends(known[module], module)
         else:
             deps = []
         for dep in deps:
@@ -252,9 +255,9 @@ def read_depends(addons_dir, module):
     return list(value.get('depends', []))
 
 
-def local_depends(addons_dir, known):
+def local_depends(known):
     """Map each local addon to its dependencies that are themselves local addons."""
-    return {m: [d for d in read_depends(addons_dir, m) if d in known] for m in sorted(known)}
+    return {m: [d for d in read_depends(known[m], m) if d in known] for m in sorted(known)}
 
 
 def gc_selection(names, current, active):
@@ -535,34 +538,36 @@ def main(argv=None):
     check_shard_count(args.shards)
 
     release = release_modules()
-    addons_dir = REPO / 'odoo-addons'
+    # The vendor layer's addon folder joins once it exists: Odoo refuses a missing addons-path entry.
+    addons_dirs = [path for path in addon_roots(REPO, registered_vendor()) if path.is_dir()]
+    roots = [path.relative_to(REPO).as_posix() for path in addons_dirs]
     cache = cache_dir()
     merge_base, template = current_template(args.base, release)
     if args.gc:
         collect_garbage(Pg(), cache, template)
         return 0
 
-    known = local_addons(addons_dir)
-    depends = local_depends(addons_dir, known)
+    known = local_addons(addons_dirs)
+    depends = local_depends(known)
     if args.all:
         selected = set(release)
     elif args.addons:
         selected = set(args.addons.split(','))
-        unknown = selected - known
+        unknown = selected - known.keys()
         if unknown:
             raise OdooTestError('not local addons: %s' % ', '.join(sorted(unknown)))
     else:
         paths = changed_paths(merge_base)
-        for stray in sorted(unmanifested_dirs(paths, known)):
-            warn('changed path under odoo-addons/%s/ which is not an installable addon (no __manifest__.py or installable False); ignored' % stray)
-        selected = changed_addons(paths, known)
+        for stray in sorted(unmanifested_dirs(paths, known, roots)):
+            warn('changed path under the addon folder %s/ which is not an installable addon (no __manifest__.py or installable False); ignored' % stray)
+        selected = changed_addons(paths, known, roots)
         if selected and not args.no_dependents:
             selected = with_dependents(selected, depends)
     if not selected:
         warn('no addon changed against %s; nothing to test (use --addons or --all)' % args.base)
         return 0
     pg = Pg()
-    weights = {a: test_weight(addons_dir, a) for a in selected}
+    weights = {a: test_weight(known[a], a) for a in selected}
     groups = split_shards(weights, args.shards)
     warn('addons: %s' % ','.join(sorted(selected)))
     warn('template: %s (%s)' % (template, 'exists' if pg.exists(template) else 'will be built'))
@@ -573,7 +578,7 @@ def main(argv=None):
 
     signal.signal(signal.SIGTERM, _on_sigterm)
     with test_slot.hold('odoo_test ' + ','.join(sorted(selected))):
-        return run_tests(args, pg, cache, template, release, merge_base, addons_dir, known, selected, groups)
+        return run_tests(args, pg, cache, template, release, merge_base, addons_dirs, known, selected, groups)
 
 
 class Shard:
@@ -594,14 +599,14 @@ class Shard:
         self.logfile = None
 
 
-def update_arguments(pg, database, addons_dir, known, selected):
+def update_arguments(pg, database, known, selected):
     """``-u`` / ``-i`` arguments for the clone ``database``.
 
     Only the local addons are updated: re-updating an installed stock or OCA module would reload its data over what
     the LiwanOS addons configured on top of it. A dependency the template lacks is installed.
     """
     installed = pg.installed(database)
-    closure = with_dependencies(selected, addons_dir, known)
+    closure = with_dependencies(selected, known)
     update = sorted(a for a in closure if a in installed and a in known)
     install = sorted(a for a in closure if a not in installed)
     extra = []
@@ -644,7 +649,7 @@ def report_shards(shards, outcomes, cache):
     return total_ok and not failing
 
 
-def run_tests(args, pg, cache, template, release, merge_base, addons_dir, known, selected, groups):
+def run_tests(args, pg, cache, template, release, merge_base, addons_dirs, known, selected, groups):
     """Clone the template once per shard, update ``selected`` and their closure in every clone, run the tests, drop the clones.
 
     Every shard updates the full closure and only the tests differ. Odoo upgrades the dependents of each module given
@@ -668,12 +673,12 @@ def run_tests(args, pg, cache, template, release, merge_base, addons_dir, known,
             shard.created = True
             copied = copy_filestore(cache, template, shard.workdir / 'data', shard.database)
             warn('%s: filestore copied from template %s (%d files)' % (shard.label, template, copied))
-        extra = update_arguments(pg, shards[0].database, addons_dir, known, selected)
+        extra = update_arguments(pg, shards[0].database, known, selected)
         for shard in shards:
             tags = ','.join('/' + a for a in shard.addons)
             warn('%s: running tests on %s (port %d)' % (shard.label, shard.database, shard.port))
             shard.proc, shard.logfile = start_odoo(
-                [addons_dir, *oca_dirs()], shard.database, shard.workdir, shard.workdir / 'data', shard.port,
+                [*addons_dirs, *oca_dirs()], shard.database, shard.workdir, shard.workdir / 'data', shard.port,
                 extra + ['--test-tags', tags], 'run.log')
         outcomes = []
         for shard in shards:
