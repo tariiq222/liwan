@@ -79,3 +79,82 @@ Behavior to know when operating it:
 - A burst collapses: more than 5 alerts of one kind within an hour become one summary line (at most one per kind per hour); the held facts are never announced individually. Kinds that need the owner (a bank transfer to confirm, a failed or stuck refund, a stuck workspace) are never collapsed.
 - Only facts from the last 72 hours are announced, so a fresh install or a long worker outage does not flood the owner.
 - Messages are plain text (no Telegram parse mode, plain email), customer-supplied text has control characters removed and is length-capped, and the bot token is never logged: errors are recorded as short codes such as `telegram_http_401`.
+
+## Billing archive before the D4 drop
+
+The old billing engine's tables are dropped by the D4 migrations. Before that, the records are exported to a folder that can be read without Liwan code. The tool is `apps/control-plane/src/billing-archive`. It only reads the database. It uploads nothing and sends nothing anywhere.
+
+### 1. Make a read-only role
+
+Run this once as the database owner. The role can read only the columns that are archived. It cannot write, and it cannot read credentials such as `payment_methods.provider_token`.
+
+```sql
+CREATE ROLE liwan_billing_archive LOGIN PASSWORD '<set it from a file, see below>';
+GRANT CONNECT ON DATABASE <control database> TO liwan_billing_archive;
+GRANT USAGE ON SCHEMA public TO liwan_billing_archive;
+-- one line per archived table, listing only its archived columns, for example:
+GRANT SELECT (id, number, customer_id, status, total_minor) ON invoices TO liwan_billing_archive;
+GRANT SELECT ON invoice_number_seq TO liwan_billing_archive;
+```
+
+The full list of tables and columns is `schema.json` in any archive and the registry in the tool. Do not grant `SELECT` on a whole table that has excluded columns. Do not grant `INSERT`, `UPDATE`, `DELETE`, `CREATE` or `TRUNCATE`. Drop the role after the work.
+
+### 2. Keep the password out of the shell history
+
+Put the connection string in a file only the operator can read, and load it into the environment:
+
+```sh
+umask 077
+printf 'BILLING_ARCHIVE_DATABASE_URL=%s\n' 'postgresql://liwan_billing_archive:<password>@<host>:5432/<control database>' > ~/.billing-archive.env
+set -a; . ~/.billing-archive.env; set +a
+```
+
+Never type the connection string on the command line.
+
+### 3. Export
+
+Run it with the writers stopped, or at an off-peak time. The export reads one consistent snapshot, so a running system does not break it, but a stopped one gives the cleanest record.
+
+```sh
+npm -w apps/control-plane run billing-archive -- export --out <dir> --label <text>
+```
+
+`<dir>` must not exist. Choose a local path on storage that is inside the Kingdom. Copying it elsewhere is the operator's job, and it must stay inside the Kingdom. `<text>` is a free label for the run, for example `before-d4-production`.
+
+### 4. Verify
+
+```sh
+npm -w apps/control-plane run billing-archive -- verify <dir>
+npm -w apps/control-plane run billing-archive -- verify <dir> --against
+```
+
+- `verify <dir>` works from the files alone: checksums, row counts, totals, links between records and receipt hashes.
+- `verify <dir> --against` also reads the live database in a new snapshot and lists every difference by table and id.
+
+Exit codes: `0` ok, `1` verification failed, `2` usage or error.
+
+### 5. What to check and record
+
+Read the output, then record these in the release notes of the change:
+
+- The row counts per table, and that the excluded rows (draft invoices, receipts whose file was deleted) are counted and explained.
+- `data_checksum` from `manifest.json`.
+- The `sha256` of `manifest.json` itself (`sha256sum <dir>/manifest.json`).
+- The full output of `verify <dir> --against`, with the date.
+- The anomalies list. Every anomaly needs a written reason or a fix. An empty list is the expected result.
+
+### 6. Test data only
+
+A database may hold test data only. This is a judgement a person makes. The report helps:
+
+```sh
+npm -w apps/control-plane run billing-archive -- test-data-report [--go-live YYYY-MM-DD]
+```
+
+It prints counts, signal names and at most 5 example ids. It never prints customer data and never decides. Read it, decide, and record the output and the decision. Signals that point to real money (live Moyasar successes, live saved cards) need a human answer before the database is treated as test data. A succeeded bank transfer is marked unknown: the tool cannot tell a test transfer from a real one.
+
+### The rule
+
+- The D4 drop migrations must not run on a live control database before the output of `verify <dir> --against` is recorded.
+- A database with test data only may be dropped after the test-data report is recorded.
+- A failed verify (exit `1`) or an unexplained anomaly stops the drop.

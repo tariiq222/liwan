@@ -1,0 +1,103 @@
+# Billing archive (D4a)
+
+Exports every billing record that the D4 drop migrations will remove into one self-checking folder, and proves the
+folder complete and unchanged. The folder can be read and verified with no LiwanOS code (`sha256sum`, a text editor
+and a browser are enough).
+
+```
+BILLING_ARCHIVE_DATABASE_URL=postgres://<read-only role>@host/db \
+  npm -w apps/control-plane run billing-archive -- export --out <dir> [--label <text>]
+npm -w apps/control-plane run billing-archive -- verify <dir> [--against]
+```
+
+`verify` is offline. `verify --against` also exports the live database in a fresh snapshot and names every table and
+key that differs from the folder (rows deleted, added or changed, receipt files). Exit codes: 0 ok, 1 verification
+failed, 2 usage or refusal. Printed output holds counts, ids of anomalies and file paths, never customer data.
+
+**D4 drop migrations must not run before the output of `verify --against` is recorded.**
+`test-data-report` is a separate command with its own notes (`test-data-report.ts`).
+
+## What is archived
+
+The registry (`registry.ts`) is the single list. Every run proves it against `pg_catalog` (not `information_schema`,
+which hides what the role cannot access): a table or column that is not declared, a registry column that does not
+exist or sits on another type, a schema version other than 98, a table outside the archive with a foreign key into an
+archived one (customers and tenants are anchors and exempt), or a column the role cannot read aborts the run.
+
+| Tier | Tables |
+| --- | --- |
+| A, the financial record | invoices, invoice_lines, invoice_adjustments, invoice_due_extensions, payment_attempts, payment_events, payment_methods, payment_receipts, bank_transfer_claims, orders, customers, tenants, billing_settings |
+| B, what it points at and the process around it | subscriptions, subscription_revisions, commercial_quotes, renewals, ai_topups, free_base_locks, customer_terms_revisions, pricing_policy_revisions, plan_revisions, bundle_revisions, commercial_plans, commercial_bundles, revision_references, catalog_releases, fulfillment_effects, commercial_branches, branch_quote_requests, ai_billing_settings, tenant_deletion_steps, tenant_deletion_requests, entitlement_releases, entitlement_state, commercial_outbox (kinds reconcile.refund and payment.intervention), audit_events, workspace_slugs, shared_onboardings, schema_migrations, invoice_number_seq (state: last_value, is_called) |
+
+Every other table is declared `not_billing` with a reason (operator accounts, AI router, shared hosting registry,
+telemetry, site leads, deduplication ledgers, id sequences of those).
+
+Rows are selected by table, never by a join from invoices, so orphans are kept (orders with no invoice, events with no
+attempt, renewals with no invoice or order, methods with no source attempt, quotes whose customer is plain text).
+Left out: draft invoices (`status = 'draft'`) with the rows that point at one (lines, adjustments, extensions,
+attempts and their events, receipts, claims, renewals), draft plan and bundle revisions, outbox rows of other kinds and
+audit rows that name no customer, invoice or receipt and are not a billing action. Each is counted per table under
+`excluded_rows` and listed in `manifest.exclusions`. Voided, credit_pending, unpaid, superseded, cancelled and removed
+rows are archived. Receipts whose file was deleted with the customer are archived with `file: null` and listed as
+`content_deleted`.
+
+## Withheld columns (and why)
+
+Each is listed with its reason in `manifest.json` (`tables.<t>.columns_excluded`) and `schema.json`.
+
+| Table | Columns | Reason |
+| --- | --- | --- |
+| payment_attempts | callback_secret, provider_intent_ref, redirect_url | provider secrets and the payer's checkout link |
+| payment_methods | provider_token, token_fingerprint, exp_month, exp_year | sealed card token (never opened), its keyed digest, card expiry. `token_present` (boolean) is derived with `IS NOT NULL`; a role without SELECT on `provider_token` gets `null` and the anomaly `token_present_unreadable` |
+| payment_receipts | content | written to `receipts/<id>.<ext>`, checked against `sha256` and `size_bytes` while exporting |
+| customers | admin_name, admin_login, enrollment_request_id, creation_request_id, creation_digest | personal contact data and operational bookkeeping |
+| tenants | everything except id, name, commercial_mode, hosting_model, status, created_at | infrastructure state |
+| shared_onboardings | everything except request_id, control_tenant_id, tenant_slug, stage, created_at | personal and infrastructure |
+| tenant_deletion_requests | everything except id, customer_id, state, requested_at, confirmed_at, due_at, deleted_at, withdrawn_at, plan_digest | code hash, who and from where, the frozen plan |
+| tenant_deletion_steps | evidence | free-form evidence may name recipients or hosts |
+| fulfillment_effects | job_id, operation_id, receipt | host identifiers and the host's receipt; `observed_digest` stays |
+| commercial_branches | odoo_company_id, operation_id | infrastructure |
+| entitlement_state | status_pushed, suspension_reason_pushed, status_failures, status_next_at, status_pending_since | retry bookkeeping |
+| commercial_outbox.payload | error, token | free text of failures and sealed card tokens; `had_error` is kept |
+| audit_events.metadata | every key outside the allow-list (`AUDIT_METADATA_KEYS`) | operator-only detail; dropped and counted in `manifest.redactions`. `billing.settings_updated` and `ai_billing.settings_updated` keep `before` and `after` whole |
+
+JSON columns carry a key allow-list tree in the registry. An unknown key aborts naming table, column and key path
+(never the value); `client_address` and the personal keys of a closed deletion record are denied in every JSON column
+unless the column's tree names the key itself (the invoice's seller block does, for its own email and phone). Every
+emitted string is scanned for `sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`, `Bearer `, JWTs, PEM headers and the shape
+of a sealed box; a hit aborts naming table, column and key only. bytea never reaches a data file.
+
+## Layout and determinism
+
+```
+manifest.json    source, snapshot, counts, control totals, anomalies, exclusions, redactions, files, data_checksum
+SHA256SUMS       "<sha256>  <path>" per file (everything but manifest.json), sorted: `sha256sum -c SHA256SUMS`
+schema.json      columns, types, keys, order, withheld columns with reasons, row exclusions
+tables/<t>.ndjson  one line per row in primary key order, registry column order
+receipts/<id>.<pdf|jpg|png>
+index.txt, index.html   one row per invoice, then each invoice with lines and credit/debit notes (all HTML escaped, no script)
+README.txt       how to read it
+```
+
+The export runs in `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` (the first statement) with UTC, ISO dates and no
+statement timeout; timestamps are cast to UTC microseconds, bigint, numeric and JSON in SQL (JSON text is never
+re-parsed), keys are sorted with `COLLATE "C"` on text keys. Run-specific data (time, host, label) is only in
+`manifest.json`, so two exports of the same state have the same `data_checksum` (the checksum of `SHA256SUMS`).
+The folder is written as `<out>.partial`, fsynced and renamed; an existing folder is refused.
+
+## The proof (what verify checks)
+
+1. Every file listed in `SHA256SUMS` exists and matches; no file is unlisted; `manifest.files` and `data_checksum` agree.
+2. Per table: line count is `archived_rows`, `source_rows` is `archived_rows` plus the excluded rows, the lines carry the registry's columns.
+3. Control totals recomputed from the NDJSON on BigInt: invoices per (currency, exponent, status) for subtotal, tax and total; per invoice the non-tax lines add to subtotal, the tax lines to tax and total is their sum; adjustments per (kind, cause, status, currency); attempts per (provider, mode, kind, status, currency); events per (status, outcome, currency); AI top-ups refunded or not. The export computes the same figures in SQL inside the snapshot and aborts when they differ from the files.
+4. Reference closure: every non-NULL reference resolves inside the archive, to an excluded draft row, or is an anomaly (`unresolved_reference`); NULL parents are counted (`null_reference`). `(provider, provider_ref)` is not unique (rejected transfers) and is not asserted.
+5. Receipt files: sha256 and size recomputed from the bytes against the row; every file in `receipts/` is named by a row.
+6. Invoice numbers per year: count, lowest and highest numeric suffix, gaps.
+7. `--against`: a fresh snapshot of the live database, compared table by table and key by key.
+
+## Running as a read-only role
+
+Create a role with `SELECT` on exactly the registry's emitted columns (column-level grants), `SELECT (content)` on
+`payment_receipts`, `SELECT (restored_at)` on `control_plane_state` and `SELECT` on `invoice_number_seq`. It needs no
+grant on a withheld column; the tests (`billing-archive-fixtures.ts`) build such a role. `has_column_privilege` is
+checked before the first row is read, so a missing grant stops the run naming `table.column`.
