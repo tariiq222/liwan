@@ -8,6 +8,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # Pinned OCA repositories (deploy/oca-addons.json), fetched by the setup action; appended after the LiwanOS addons.
 OCA_PATH="$(python3 -B tools/oca_addons.py path --check)"
+# The vendor layer's addons (tools/arch_layers.json `vendor`) join the path once their folder exists: Odoo refuses a
+# missing addons-path entry.
+LIWAN_PATH="$PWD/odoo-addons"
+VENDOR_ADDONS="$PWD/$(python3 -B -c 'import json; print(json.load(open("tools/arch_layers.json"))["vendor"]["root"])')odoo-addons"
+if [ -d "$VENDOR_ADDONS" ]; then LIWAN_PATH="$LIWAN_PATH,$VENDOR_ADDONS"; fi
 : "${ODOO_ROOT:?}" "${ODOO_PYTHON:?}" "${ODOO_PORT:?}" "${PGHOST:?}" "${PGPORT:?}" "${PGUSER:?}" "${PGPASSWORD?}" "${GITHUB_RUN_ID:?}"
 SHARD=""
 case "${1:-}" in
@@ -55,7 +60,7 @@ run_tests() {
   dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" || true
   python3 deploy/classification.py fixture --database "$db" --mode saas --output "$SCRATCH_ROOT/$key-classification.json"
   LIWAN_COMMERCIAL_CONFIG="$SCRATCH_ROOT/$key-classification.json" "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" \
-    --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$PWD/odoo-addons,$OCA_PATH" \
+    --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$LIWAN_PATH,$OCA_PATH" \
     --db_host="$PGHOST" --db_port="$PGPORT" --db_user="$PGUSER" \
     -d "$db" --db-filter="^${db}$" \
     --data-dir="$SCRATCH_ROOT/data" --logfile="$log" \
