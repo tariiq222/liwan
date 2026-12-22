@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import tls from 'node:tls'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, createError, defineEventHandler, getHeader, setResponseHeader, setResponseStatus, toNodeListener } from 'h3'
+import { POOL_LIMITS } from '../bufferAdmission.mjs'
 import { resetFeedbackKeysForTests, resetFeedbackRateForTests } from '../feedback-intake'
 
 // Shared mode is the host binding of the request; these two stand in for the registry and the tenant transport.
@@ -38,6 +39,8 @@ let intakeReply: { status: number; body: unknown }
 let intakeCalls: { headers: http.IncomingHttpHeaders; body: Record<string, unknown> }[] = []
 let intakeFetch: { redirect?: RequestRedirect; signal?: AbortSignal | null } | null = null
 let simulateTimeout = false
+/** Set to an array to make the intake hold its answers; each entry sends one. */
+let held: (() => void)[] | null = null
 let sessions: Record<string, { status: number; me?: unknown }>
 let logs: string[] = []
 const realFetch = globalThis.fetch
@@ -63,8 +66,12 @@ beforeAll(async () => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(Buffer.from(chunk))
     intakeCalls.push({ headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString() || '{}') })
-    res.writeHead(intakeReply.status, { 'content-type': 'application/json', 'set-cookie': 'upstream=1', 'x-upstream-secret': SECRET_REASON })
-    res.end(JSON.stringify(intakeReply.body))
+    const answer = () => {
+      res.writeHead(intakeReply.status, { 'content-type': 'application/json', 'set-cookie': 'upstream=1', 'x-upstream-secret': SECRET_REASON })
+      res.end(JSON.stringify(intakeReply.body))
+    }
+    if (held) held.push(answer)
+    else answer()
   })
   await new Promise<void>(resolve => intake.listen(0, '127.0.0.1', resolve))
   const h3 = createApp()
@@ -96,6 +103,7 @@ beforeEach(() => {
   intakeCalls = []
   intakeFetch = null
   simulateTimeout = false
+  held = null
   sessions = { 'sid=sara': { status: 200, me: ME }, 'sid=other': { status: 200, me: { ...ME, id: 8 } }, 'sid=readonly': { status: 200, me: { ...ME, id: 9, read_only: true } } }
   logs = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')) })
@@ -364,6 +372,38 @@ describe('feedback send', () => {
     expect(limited.body.data).toEqual({ code: 'rate_limited' })
     expect(intakeCalls).toHaveLength(5)
     expect((await post({ cookie: 'sid=other' })).status).toBe(201)
+  })
+
+  it('holds no session body place while the intake hangs', async () => {
+    // One sender more than the session pool has places, through the real admission.
+    const senders = POOL_LIMITS.session.active + 1
+    for (let n = 0; n < senders; n++) sessions[`sid=hung${n}`] = { status: 200, me: { ...ME, id: 100 + n } }
+    held = []
+    const posts = Array.from({ length: senders }, (_, n) => post({ cookie: `sid=hung${n}` }))
+    try {
+      await vi.waitFor(() => expect(held).toHaveLength(senders))
+    } finally {
+      for (const answer of held) answer()
+      held = null
+    }
+    expect((await Promise.all(posts)).map(result => result.status)).toEqual(Array(senders).fill(201))
+  })
+
+  it('lets each user have one intake call in flight at a time', async () => {
+    held = []
+    const first = post()
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    const second = await post()
+    expect(second.status).toBe(429)
+    expect(second.body.data).toEqual({ code: 'rate_limited' })
+    expect(intakeCalls).toHaveLength(1)
+    held[0]!()
+    held = null
+    expect((await first).status).toBe(201)
+    intakeReply = { status: 500, body: {} }
+    expect((await post()).status).toBe(502)
+    intakeReply = { status: 201, body: ANSWER }
+    expect((await post()).status).toBe(201)
   })
 
   it('does not count a refused body against the limit', async () => {

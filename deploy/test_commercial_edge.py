@@ -208,7 +208,7 @@ class ComposeWiring(unittest.TestCase):
         self.assertEqual((environment['ADMIN_DOMAIN'], environment['LIWAN_ADMIN_ALLOW']), (ADMIN_HOST, '203.0.113.0/24'))
 
     def test_web_reaches_the_feedback_intake_through_a_proxy_that_allows_only_that_host(self) -> None:
-        config = render({'LIWAN_FEEDBACK_INTAKE_HOST': 'intake.example.test'})
+        config = render({'NUXT_FEEDBACK_INTAKE_URL': 'https://Intake.example.test:443/base'})
         services, network = config['services'], config['networks']['feedback_egress']
         self.assertTrue(network['internal'])
         self.assertEqual({name for name, service in services.items() if 'feedback_egress' in service.get('networks', {})},

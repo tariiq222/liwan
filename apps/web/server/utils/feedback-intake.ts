@@ -148,6 +148,14 @@ const RATE_WINDOW_MS = 10 * 60_000
 const RATE_MAX = 5
 const RATE_MAX_KEYS = 5000
 const hits = new Map<string, number[]>()
+const sending = new Set<string>()
+
+/** One intake call at a time per user, inside the window below: the release for this send, or null when it is refused. */
+export function claimFeedback(userKey: string): (() => void) | null {
+  if (sending.has(userKey) || !allowFeedback(userKey)) return null
+  sending.add(userKey)
+  return () => { sending.delete(userKey) }
+}
 
 /** A sliding window per user: false once the user has sent five in ten minutes. */
 export function allowFeedback(userKey: string, now = Date.now()): boolean {
@@ -163,7 +171,7 @@ export function allowFeedback(userKey: string, now = Date.now()): boolean {
   return true
 }
 
-export function resetFeedbackRateForTests() { hits.clear() }
+export function resetFeedbackRateForTests() { hits.clear(); sending.clear() }
 
 function unavailable(reason: string): never {
   // The status or reason only: neither the intake's answer nor the key ever reaches a log or the browser.
