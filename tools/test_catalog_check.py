@@ -492,6 +492,35 @@ class CatalogCase(CatalogFixture, unittest.TestCase):
         with self.assertRaises(catalog_check.SchemaError):
             self.errors()
 
+    def vendor_addon(self, depends=()):
+        vendor = self.root / 'vendor' / 'odoo-addons'
+        vendor.mkdir(parents=True)
+        self.manifest(vendor, 'liwan_platform_center', list(depends), 'Platform center')
+        (vendor / 'liwan_platform_center' / 'models').mkdir()
+        return vendor / 'liwan_platform_center' / 'models' / 'feature_registry.py'
+
+    def test_vendor_addon_features_are_read_and_may_not_repeat_a_release_key(self):
+        registry = self.vendor_addon(['demo_core'])
+        registry.write_text(REGISTRY % {'features': feature('platform_center.enabled', 'boolean', 'liwan_platform_center', 'liwan_platform_center')})
+        features, _ = catalog_check.read_registry(self.root)
+        self.assertEqual(features['platform_center.enabled']['module'], 'liwan_platform_center')
+        self.assertEqual(self.errors(), [])
+        registry.write_text(REGISTRY % {'features': feature('pmo.enabled', 'boolean', 'liwan_platform_center', 'liwan_platform_center')})
+        with self.assertRaises(catalog_check.SchemaError):
+            catalog_check.read_registry(self.root)
+
+    def test_a_catalog_module_may_not_depend_on_a_vendor_addon(self):
+        self.vendor_addon(['demo_core'])
+        (self.root / 'odoo-addons' / 'demo_pmo' / '__manifest__.py').write_text(
+            MANIFEST % {'name': 'demo_pmo', 'summary': 'Demo project pillar', 'depends': ['demo_core', 'liwan_platform_center']},
+        )
+        self.assert_rejected("demo_pmo: depends on the vendor addon 'liwan_platform_center', which never ships in a customer image")
+
+    def test_a_vendor_addon_is_no_catalog_module(self):
+        self.vendor_addon(['demo_core'])
+        self.assert_rejected("module 'liwan_platform_center' has no odoo-addons/liwan_platform_center/__manifest__.py",
+                             {**self.data, 'base_modules': ['demo_core', 'liwan_platform_center']})
+
     def test_registry_is_read_from_source(self):
         features, modules = catalog_check.read_registry(self.root)
         self.assertEqual(features['pmo.enabled']['type'], 'boolean')
