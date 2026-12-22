@@ -13,6 +13,7 @@ TUPLE_FIELDS = ('secrets', 'generated_secrets', 'attributes', 'webhook_secrets')
 # whose function the provider's module does not define.
 CAPABILITY_FUNCTIONS = {
     'messaging.send': 'send_message',
+    'messaging.templates': 'list_templates',
     'messaging.status': 'message_status',
     'senders.list': 'list_numbers',
     'voice.call': 'create_call',
@@ -61,7 +62,7 @@ class LiwanIntegrationRegistry(models.AbstractModel):
                 'secrets': ('auth_token',), 'generated_secrets': (), 'attributes': (), 'webhook_secrets': ('auth_token',),
                 'settings_path': None, 'exclusive': False,
                 'external_id_pattern': r'AC[0-9a-f]{32}',
-                'capabilities': ('senders.list', 'messaging.send', 'messaging.status', 'voice.call', 'voice.status', 'lookup'),
+                'capabilities': ('senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup'),
                 'sender_kinds': CHANNEL_KINDS,
             },
             {

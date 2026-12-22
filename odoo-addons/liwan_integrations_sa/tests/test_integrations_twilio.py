@@ -94,7 +94,7 @@ class TestTwilioProvider(TwilioCase):
             (provider['auth'], provider['secrets'], provider['webhook_secrets'], provider['generated_secrets'], provider['exclusive']),
             ('keys', ('auth_token',), ('auth_token',), (), False),
         )
-        self.assertEqual(provider['capabilities'], ('senders.list', 'messaging.send', 'messaging.status', 'voice.call', 'voice.status', 'lookup'))
+        self.assertEqual(provider['capabilities'], ('senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup'))
         use = self.env['liwan.integration.registry']._liwan_use_map()['twilio.messaging']
         self.assertEqual((use['provider'], use['feature_key'], use['webhook_path']), ('twilio', 'integrations.enabled', None))
         for key in ('twilio.voice', 'twilio.lookup'):

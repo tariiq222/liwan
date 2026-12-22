@@ -7,6 +7,7 @@ from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
 from .common import LiwanIntegrationsCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_integrations_sa.providers import errors, unifonic
 
 BASE = '/api/v1/integrations'
@@ -17,6 +18,7 @@ RECIPIENT = '+966501234567'
 SEND_URL = 'https://el.cloud.unifonic.com/rest/SMS/messages'
 PROBE_URL = 'https://el.cloud.unifonic.com/rest/SMS/Messages/GetMessagesDetails'
 CREDENTIALS = {'app_sid': APP_SID}
+TEMPLATE = 'HX' + 'b' * 32
 MESSAGE = {
     'channel': 'sms', 'to': RECIPIENT, 'sender_kind': 'alphanumeric', 'sender_value': SENDER_NAME, 'body': 'hello',
     'content_sid': False, 'content_variables': False, 'status_callback': None,
@@ -130,6 +132,44 @@ class TestUnifonicProvider(LiwanIntegrationsCase):
                 unifonic.send_message(APP_NAME, CREDENTIALS, MESSAGE)
         self.assertTrue(raised.exception.unconfirmed)
 
+    def test_a_2xx_that_does_not_say_success_is_unconfirmed_and_never_retried(self):
+        with_id = {'data': {'MessageID': 42000348806924, 'Status': 'Sent'}}
+        ambiguous = (
+            answer(200, {'message': '', 'data': {'Status': 'Sent'}}),
+            answer(200, {'success': 'maybe', 'data': {}}),
+            answer(200, with_id),
+            answer(200, ['not', 'an', 'object']),
+        )
+        for response in ambiguous:
+            with self.subTest(payload=response.json.return_value), unifonic_http(response):
+                with self.assertRaises(errors.ProviderError) as raised:
+                    unifonic.send_message(APP_NAME, CREDENTIALS, MESSAGE)
+                self.assertEqual((raised.exception.retryable, raised.exception.unconfirmed), (False, True))
+
+    def test_a_2xx_with_a_body_that_is_not_json_is_unconfirmed(self):
+        response = MagicMock(status_code=200)
+        response.json.side_effect = ValueError('not json')
+        with unifonic_http(response):
+            with self.assertRaises(errors.ProviderError) as raised:
+                unifonic.send_message(APP_NAME, CREDENTIALS, MESSAGE)
+        self.assertEqual((raised.exception.retryable, raised.exception.unconfirmed), (False, True))
+
+    def test_success_spelled_as_text_false_is_a_final_refusal(self):
+        response = answer(200, {'success': 'False', 'message': 'Dest num is too short', 'errorCode': 'ER-04', 'data': {}})
+        with unifonic_http(response):
+            with self.assertRaises(errors.ProviderError) as raised:
+                unifonic.send_message(APP_NAME, CREDENTIALS, MESSAGE)
+        self.assertEqual(str(raised.exception), 'Dest num is too short (ER-04)')
+        self.assertEqual((raised.exception.retryable, raised.exception.unconfirmed), (False, False))
+
+    def test_a_probe_answered_without_an_explicit_success_is_not_a_valid_connection(self):
+        for response in (answer(200, {'data': {'messages': []}}), answer(200, {'success': 'maybe'})):
+            with self.subTest(payload=response.json.return_value), unifonic_http(response):
+                with self.assertRaises(errors.ProviderError) as raised:
+                    unifonic.probe(APP_NAME, CREDENTIALS)
+                self.assertEqual((raised.exception.retryable, raised.exception.unconfirmed), (False, True))
+                self.assertNotIn(APP_SID, str(raised.exception))
+
     def test_anything_but_sms_text_from_a_sender_name_is_refused_before_a_call(self):
         variants = ({'channel': 'whatsapp'}, {'sender_kind': 'number'}, {'body': False, 'content_sid': 'HX' + 'b' * 32})
         for change in variants:
@@ -172,6 +212,22 @@ class TestUnifonicConnection(LiwanIntegrationsCase):
             'sms': ['alphanumeric', 'number', 'service'], 'whatsapp': ['number', 'service'], 'voice': ['number'],
         })
         self.assertEqual(by_code['meta']['sender_kinds'], {})
+
+    def test_an_ambiguous_probe_answer_connects_nothing(self):
+        with unifonic_http(answer(200, {'message': '', 'data': {'messages': []}})):
+            result = self.api('POST', f'{BASE}/connections', {
+                'provider': 'unifonic', 'external_id': APP_NAME, 'secrets': {'app_sid': APP_SID},
+            })
+        self.assertEqual(result.status_code, 422, result.text)
+        self.assertEqual(result.json()['code'], 'integration_rejected')
+        self.assertNotIn(APP_SID, result.text)
+        self.assertFalse(self.env['liwan.integration.connection'].search([('provider', '=', 'unifonic')]))
+
+    def test_a_provider_without_templates_has_no_template_list(self):
+        connection_id = self.connect()['id']
+        result = self.api('GET', f'{BASE}/messaging/templates?connection_id={connection_id}')
+        self.assertEqual(result.status_code, 422, result.text)
+        self.assertEqual((result.json()['code'], result.json()['field']), ('invalid', 'connection_id'))
 
     def test_connecting_stores_the_app_sid_and_never_returns_it(self):
         body = self.connect()
@@ -220,3 +276,10 @@ class TestUnifonicConnection(LiwanIntegrationsCase):
         self.assertEqual((row.state, row.provider_message_id, row.segments), ('sent', '42000348806924', 1))
         self.assertEqual(call.call_args.kwargs['data']['Recipient'], '966501234567')
         self.assertNotIn('statusCallback', call.call_args.kwargs['data'])
+
+    def test_a_template_is_refused_at_queue_time_because_unifonic_sends_no_templates(self):
+        self.assertEqual(self.add_sender(self.connect()['id']).status_code, 201)
+        with self.assertRaises(LiwanAccessRule) as refused:
+            self.env['liwan.integration.messaging']._liwan_send(to=RECIPIENT, origin='test', body=None, content_sid=TEMPLATE)
+        self.assertEqual((refused.exception.code, refused.exception.field), ('invalid', 'content_sid'))
+        self.assertFalse(self.Message.search([('provider', '=', 'unifonic')]))

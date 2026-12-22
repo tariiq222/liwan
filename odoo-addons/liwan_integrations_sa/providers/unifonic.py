@@ -23,8 +23,9 @@ def call(path, credentials, data):
     """One authenticated POST; the `data` object of a successful answer, or `ProviderError`.
 
     A failure that certainly did not reach Unifonic and a 429 are `retryable`; a timeout after the request was
-    written, a broken connection and any 5xx are `unconfirmed`; other 4xx and a 2xx that says `success: false` are
-    final. Unifonic's own `errorCode` (`ER-1`) is text, so it is kept in the message and the code stays empty.
+    written, a broken connection, any 5xx and a 2xx that does not say `success` either way are `unconfirmed`; other
+    4xx and a 2xx that says `success: false` are final. Unifonic's own `errorCode` (`ER-1`) is text, so it is kept in
+    the message and the code stays empty.
     """
     try:
         response = requests.post(
@@ -38,11 +39,15 @@ def call(path, credentials, data):
         ) from None
     payload = _json(response)
     status = response.status_code
-    if status >= 400 or not _succeeded(payload):
+    if status >= 400 or _spelled(payload) is False:
         text = str(payload.get('message') or f'HTTP {status}')[:ERROR_TEXT_LENGTH]
         error_code = payload.get('errorCode')
         message = f'{text} ({error_code})' if isinstance(error_code, str) and error_code else text
         raise errors.ProviderError(message[:ERROR_TEXT_LENGTH], retryable=status == 429, unconfirmed=status >= 500)
+    if _spelled(payload) is None:
+        # A 2xx that does not say `success` may still mean Unifonic took the message: it is never sent again.
+        text = 'The provider answered without saying whether it succeeded.'
+        raise errors.ProviderError(text, retryable=False, unconfirmed=True)
     content = payload.get('data')
     return content if isinstance(content, dict) else {}
 
@@ -82,10 +87,12 @@ def send_message(external_id, credentials, message):
     }
 
 
-def _succeeded(payload):
-    """Unifonic spells `success` as a boolean in some answers and as the text "true" in others."""
+def _spelled(payload):
+    """`success` as a boolean (Unifonic spells it as text in some answers), or None when it is absent or unreadable."""
     success = payload.get('success')
-    return success is True or (isinstance(success, str) and success.lower() == 'true')
+    if isinstance(success, str):
+        success = {'true': True, 'false': False}.get(success.lower())
+    return success if isinstance(success, bool) else None
 
 
 def _units(value):

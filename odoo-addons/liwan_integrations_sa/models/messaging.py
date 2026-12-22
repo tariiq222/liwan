@@ -61,6 +61,8 @@ class LiwanIntegrationMessaging(models.AbstractModel):
         self._liwan_check_content(body, content_sid, content_variables)
         number = normalize_phone(self.env, to, company)
         resolved = self._liwan_resolve_sender(channel, sender)
+        if content_sid and 'messaging.templates' not in resolved.connection_id._liwan_definition()['capabilities']:
+            refuse('invalid', self.env._('The provider of this sender does not send templates.'), field='content_sid')
         return self._liwan_queue(company, resolved, {
             'channel': channel, 'to': number, 'origin': origin, 'body': body or False,
             'content_sid': content_sid or False, 'content_variables': content_variables or False,
