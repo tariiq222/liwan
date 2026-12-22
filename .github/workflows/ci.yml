@@ -281,8 +281,8 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo')
     runs-on: ubuntu-24.04
-    # liwan_finance is never split and fills shard 1 alone; with vendor withholding it passed 60 minutes (run 50182017487).
-    timeout-minutes: 90
+    # liwan_finance is never split and fills shard 1 alone; it has taken 89 minutes (run 51161627664).
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrices)['odoo'] }}
