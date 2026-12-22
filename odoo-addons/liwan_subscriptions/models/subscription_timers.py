@@ -59,7 +59,7 @@ class LiwanSubscriptionTimers(models.Model):
             return None
         if self._liwan_expected_period(strict=False) is None:
             return PERIOD_MISMATCH
-        due = self._liwan_due_charge(today, strict=False)
+        due = self._liwan_due_charge(today)
         if due and due['amount'] <= 0:
             return SETTLE_FREE
         if not self.grace_ends_on:
@@ -131,7 +131,11 @@ class LiwanSubscriptionTimers(models.Model):
         log decides)."""
         since = self._liwan_today() - timedelta(days=ENDED_NOTICE_DAYS)
         for subscription in self.search([('status', '=', 'ended'), ('ended_on', '>=', since)]):
-            subscription._liwan_notify('ended', subscription.ended_on, seller=False)
+            try:
+                with self.env.cr.savepoint():
+                    subscription._liwan_notify('ended', subscription.ended_on, seller=False)
+            except Exception:
+                _logger.exception('subscription %s ended notice failed', subscription.id)
 
     def _liwan_try_lock(self):
         """Lock this subscription like ``_liwan_lock``, or answer False when another transaction holds it."""

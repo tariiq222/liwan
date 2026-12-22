@@ -63,13 +63,13 @@ class LiwanSubscriptionBilling(models.Model):
         """The lines billed in a period that ends on ``end``: a line is free only while its free day reaches the end."""
         return self.line_ids.filtered(lambda line: not (line.free_until and line.free_until >= end))
 
-    def _liwan_due_charge(self, today=None, ahead=False, strict=True):
+    def _liwan_due_charge(self, today=None, ahead=False):
         """The charge due now as a plain description, or None: ``{subscription, charge, sequence, period_start,
         period_end, due_on, lines: [{line, product, quantity, unit_price}], amount, currency}``. ``charge`` is the
         unsettled row whose invoice was voided, when there is one. Nothing is due while the renewal is stopped, the
         subscription ended or its invoice exists, nor before the period begins unless ``ahead`` asks for the next charge
         in advance (an invoice sent early so the customer can pay before the first billing day). 409 ``period_mismatch``
-        when the paid-until day does not end a period (None with ``strict`` off). A pure read."""
+        when the paid-until day does not end a period. A pure read."""
         self.ensure_one()
         today = today or self._liwan_today(self.company_id)
         if self.status == 'ended' or self.renewal_stopped:
@@ -77,10 +77,7 @@ class LiwanSubscriptionBilling(models.Model):
         open_charge = self._liwan_unsettled_charge()
         if open_charge.invoice_id:
             return None
-        period = self._liwan_expected_period(strict=strict)
-        if period is None:
-            return None
-        start, end = period
+        start, end = self._liwan_expected_period()
         if today < start and not ahead:
             return None
         lines = [

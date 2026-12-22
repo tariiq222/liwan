@@ -1,3 +1,4 @@
+import { SubscriptionNoticeEventSchema } from '@liwan/contracts'
 import type { AppManifest } from '../types'
 import { subscriptionsSidebar } from './sidebar'
 
@@ -37,7 +38,10 @@ const manifest: AppManifest = {
     kinds: [{
       kind: 'subscriptions.notice',
       href: row => (typeof row.subscription_id === 'number' ? `/subscriptions/${row.subscription_id}` : null),
-      title: (row, t) => `${t(`subscriptions.bell.${String(row.event)}`)} ${String(row.title)}`,
+      title: (row, t) => {
+        const event = SubscriptionNoticeEventSchema.safeParse(row.event)
+        return event.success ? `${t(`subscriptions.bell.${event.data}`)} ${String(row.title)}` : String(row.title)
+      },
     }],
   },
   routeCapabilities: [

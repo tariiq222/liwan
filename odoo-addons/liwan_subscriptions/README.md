@@ -118,7 +118,7 @@ who the caller is, and none uses `sudo()`.
 | `_liwan_invoicing_linked()` | hook, False here; the bridge answers True. Then the grace clock waits for an invoice |
 | `_liwan_on_ended()` | hook, nothing here; the bridge voids the open invoices |
 | `_liwan_billing_subscriptions()` | the subscriptions that can be invoiced: founding, active or suspended, renewal not stopped |
-| `_liwan_due_charge(today=None, ahead=False, strict=True)` | the description of the charge due, or None; `ahead` gives the next one before its day |
+| `_liwan_due_charge(today=None, ahead=False)` | the description of the charge due, or None; `ahead` gives the next one before its day |
 | `_liwan_due_charges(today=None, ahead=False)` | on these subscriptions, the due charges with an amount above 0; none on an empty recordset; a subscription whose paid-until day ends no period is skipped and its seller told |
 | `_liwan_next_invoice_on()` | the first day the next invoice may be created, or None |
 | `_liwan_report_invoice_created(due, invoice_id)` | the charge row; the same invoice again changes nothing; 409 `invoice_taken`, `charge_invoiced`, `stale_charge` (the period or the lines differ from the description) or `ended`; 422 for a bad id |
@@ -131,7 +131,7 @@ No report runs the timers first and none raises for a business state; an id that
 
 - **Paid.** Moves the coverage as above. After a manual cover of the same period it only stamps the charge `paid`, moves
   nothing and rings the seller (`double_payment`). On an ended subscription it stamps the charge, marks `paid_on_ended` and
-  rings the seller (`ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
+  rings the seller (`payment_on_ended`; the method answers `ended_payment`). The payment of an invoice that was voided answers `unknown` and rings the seller.
 - **Voided.** An unsettled charge loses its invoice, its invoice day and the grace clock; the voided number stays in the log. A
   settled charge changes nothing and the seller is told.
 - **Refunded.** Only a charge settled `paid` is refunded; any other answers `unknown`, changes nothing and rings the seller. The
@@ -184,7 +184,7 @@ All models are company scoped except the settings (one per tenant).
   `currency_id`, `cycle`, `status`, `founding_ends_on`, `paid_until`, `renewal_stopped`, `anchor_date`, `grace_ends_on`,
   `suspension_ends_on`, `ended_on`, `delivery_state` (`pending`, `delivered`, `failed`), `delivery_reason`,
   `delivery_reported_at`, `workspace_url`, `usage_reported_at`, `revision`, and the lines, charges and log.
-  With the setting on, a customer has one live subscription; the check runs under an advisory lock on the customer.
+  With the setting on, a customer has one live subscription; the check runs after a real update of the settings row (`_liwan_fence`), so two concurrent creates take turns and the later one is retried on fresh data.
 - `liwan.subscription.line`: product (a variant, with a code), `quantity` (>= 1), `unit_price` (per unit per cycle, tax
   exclusive), `free_until`, `usage_used`, `usage_limit` (numbers >= 0). One line per product.
 - `liwan.subscription.charge`: `sequence`, `period_start`, `period_end`, `due_on`, `invoice_id` (opaque), `invoiced_on`,

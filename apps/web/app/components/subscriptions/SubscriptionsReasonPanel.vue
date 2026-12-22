@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Subscription } from '@liwan/contracts'
 import { saveErrorMessage } from '@/utils/formFeedback'
-import { companyDay, type SubscriptionReasonAction } from '@/composables/subscriptions/subscriptionsActions'
+import type { SubscriptionReasonAction } from '@/composables/subscriptions/subscriptionsActions'
 import { SUBSCRIPTION_REASON_MAX } from '@/composables/subscriptions/subscriptionsDraft'
 import { subscriptionFormField, subscriptionRefusalKey } from '@/composables/subscriptions/subscriptionsErrors'
 import { useSubscriptionAction, type SubscriptionActionRequest } from '@/composables/subscriptions/useSubscriptions'
@@ -60,7 +60,7 @@ async function proceed() {
   >
     <div class="mt-3 grid gap-3">
       <UFormField v-if="props.kind === 'foundingEnd'" :label="t('subscriptions.panels.foundingEnd.date')" :help="t('subscriptions.panels.foundingEnd.dateHint')" :error="refusedAt === 'founding_ends_on' ? message : undefined" required>
-        <SharedDateField v-model="day" :min-value="companyDay()" :disabled="isPending" data-testid="subscriptions-panel-date" />
+        <SharedDateField v-model="day" :min-value="props.subscription.today" :disabled="isPending" data-testid="subscriptions-panel-date" />
       </UFormField>
       <UFormField :label="t('subscriptions.panels.reason')" :help="t('subscriptions.panels.reasonHint')" :error="refusedAt === 'reason' ? message : undefined" required>
         <UTextarea v-model="reason" class="w-full" :rows="2" autoresize :maxlength="SUBSCRIPTION_REASON_MAX" :disabled="isPending" data-testid="subscriptions-panel-reason" />

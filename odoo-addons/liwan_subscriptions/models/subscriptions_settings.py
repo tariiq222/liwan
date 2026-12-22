@@ -104,3 +104,12 @@ class LiwanSubscriptionsSettings(models.Model):
             if values.get(first, self[first]) <= values.get(second, self[second]):
                 invalid(first, f'{first} must be more than {second}')
         self.write({**values, 'revision': revision + 1})
+
+    def _liwan_fence(self):
+        """Serialise the transactions that create a subscription while a customer may have only one live. A transaction
+        runs on one snapshot from its first read (REPEATABLE READ), so a lock taken after that read would let it count
+        the subscriptions as they were before a concurrent create committed. A real update of this row waits for the
+        concurrent one and then fails with a serialization error when the row changed after our snapshot; Odoo retries
+        the request on a fresh snapshot, which sees the committed subscription. The write date stays."""
+        self.ensure_one()
+        self.env.cr.execute(f'UPDATE {self._table} SET write_date = write_date WHERE id = %s', (self.id,))

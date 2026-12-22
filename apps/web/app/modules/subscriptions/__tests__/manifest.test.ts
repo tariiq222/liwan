@@ -50,4 +50,12 @@ describe('subscriptions manifest', () => {
     expect(declared).toContain('subscriptions.read')
     expect(declared).not.toContain('subscriptions.records')
   })
+
+  it('words a seller bell row by its event and falls back to the reference for an unknown one', () => {
+    const kind = manifest.bell!.kinds!.find(item => item.kind === 'subscriptions.notice')!
+    const t = (key: string) => `<${key}>`
+    expect(kind.title!({ event: 'await_invoice', title: 'SUB-00007' }, t)).toBe('<subscriptions.bell.await_invoice> SUB-00007')
+    expect(kind.title!({ event: 'from_the_future', title: 'SUB-00007' }, t)).toBe('SUB-00007')
+    expect(kind.href({ subscription_id: 7 })).toBe('/subscriptions/7')
+  })
 })

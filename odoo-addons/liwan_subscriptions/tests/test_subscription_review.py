@@ -1,29 +1,27 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import timedelta
 
+from psycopg2 import IntegrityError
+
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from .common import SUBSCRIPTIONS, LiwanSubscriptionsCase
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_subscriptions.models import gate
 from odoo.addons.liwan_subscriptions.models.periods import CYCLES, period_end
-from odoo.addons.liwan_subscriptions.models.subscription_actions import (
-    LIVE_LOCK_NAMESPACE,
-)
 from odoo.addons.liwan_subscriptions.models.subscription_notice import (
     CUSTOMER_TEXTS,
     SELLER_EVENTS,
 )
 from odoo.addons.liwan_subscriptions.serializers.subscription import parse_filters
 
-MODES = {'saas': 'control_plane', 'non_saas': 'local_policy'}
-
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestManualSettlementAfterAVoid(LiwanSubscriptionsCase):
     """A voided invoice leaves its charge row; a manual settlement rebuilds it from today's state."""
 
-    def voided(self, founding_in=0, ahead=False):
+    def voided(self, founding_in=0):
         subscription = self.make(founding_in=founding_in)
         self.bill(subscription, 9001)
         subscription._liwan_report_invoice_voided(9001)
@@ -113,29 +111,6 @@ class TestBrokenPeriodDoesNotStopTheRest(LiwanSubscriptionsCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
-class TestOneLiveSubscriptionLock(LiwanSubscriptionsCase):
-
-    def locks(self, partner):
-        self.env.cr.execute(
-            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND objid = %s AND pid = pg_backend_pid()",
-            (LIVE_LOCK_NAMESPACE, partner.id),
-        )
-        return self.env.cr.fetchone()[0]
-
-    def test_creating_takes_the_customers_advisory_lock_when_the_setting_is_on(self):
-        party = self.new_party()
-        self.assertEqual(self.locks(party), 0)
-        self.make(party=party)
-        self.assertEqual(self.locks(party), 1)
-
-    def test_it_does_not_when_the_setting_is_off(self):
-        self.settings.one_live_per_customer = False
-        party = self.new_party()
-        self.make(party=party)
-        self.assertEqual(self.locks(party), 0)
-
-
-@tagged('post_install', '-at_install', 'liwan')
 class TestSellerNotices(LiwanSubscriptionsCase):
 
     def alerts(self, subscription):
@@ -203,6 +178,30 @@ class TestEndedMailAfterAClosedDoor(LiwanSubscriptionsCase):
         self.env['liwan.subscription']._liwan_run_timers()
         self.assertEqual(len(self.mails), 1)
 
+    def test_a_failing_ended_mail_does_not_stop_the_others_or_the_timers(self):
+        self.outward = False
+        broken = self.make()
+        broken._liwan_end('over')
+        fine = self.make()
+        fine._liwan_end('over')
+        overdue = self.make(founding_in=0)
+        self.outward = True
+        original = type(self.env['liwan.mail.send'])._liwan_send
+
+        def send(model, record_model, res_id, *args, **kwargs):
+            if res_id == broken.id:
+                message = 'smtp down'
+                raise RuntimeError(message)
+            return original(model, record_model, res_id, *args, **kwargs)
+
+        self.patch(type(self.env['liwan.mail.send']), '_liwan_send', send)
+        with mute_logger('odoo.addons.liwan_subscriptions.models.subscription_timers'):
+            self.env['liwan.subscription']._liwan_run_timers()
+        mailed = [mail['res_id'] for mail in self.mails]
+        self.assertIn(fine.id, mailed)
+        self.assertNotIn(broken.id, mailed)
+        self.assertTrue(overdue.grace_ends_on)
+
     def test_an_end_older_than_three_days_is_not_mailed_late(self):
         self.outward = False
         subscription = self.make()
@@ -238,10 +237,15 @@ class TestWire(LiwanSubscriptionsCase):
                 parse_filters({'customer_id': bad})
 
     def test_usage_is_a_non_negative_number(self):
-        subscription = self.make()
-        line = subscription.line_ids[:1]
-        self.assertEqual(line._fields['usage_used'].type, 'float')
-        self.assertEqual(line._fields['usage_limit'].type, 'float')
+        line = self.make().line_ids[:1]
+        with gate.opened('liwan.subscription.line'):
+            line.write({'usage_used': 12.5, 'usage_limit': 100.0})
+        self.assertEqual((line.usage_used, line.usage_limit), (12.5, 100.0))
+        for name in ('usage_used', 'usage_limit'):
+            with self.subTest(field=name), mute_logger('odoo.sql_db'), self.assertRaises(IntegrityError), \
+                    self.env.cr.savepoint(), gate.opened('liwan.subscription.line'):
+                line.write({name: -1.0})
+                line.flush_recordset()
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -252,7 +256,7 @@ class TestNonSaasMode(LiwanSubscriptionsCase):
         profile = self.env.ref('liwan_platform.tenant_profile')
         self.env.cr.execute(
             'UPDATE liwan_tenant_profile SET commercial_mode = %s, entitlement_source = %s, valid_until = NULL WHERE id = %s',
-            ['non_saas', MODES['non_saas'], profile.id],
+            ['non_saas', 'local_policy', profile.id],
         )
         profile.invalidate_recordset()
         body = {

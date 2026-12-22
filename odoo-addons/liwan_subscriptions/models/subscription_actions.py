@@ -18,8 +18,6 @@ from .subscription_billing import MISMATCH
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
-# The first key of the advisory lock that serialises the creation of a customer's subscriptions.
-LIVE_LOCK_NAMESPACE = 0x5355_4253
 # What the administrator's name and login say about a person: kept out of the append-only log.
 PERSONAL_FIELDS = ('admin_name', 'admin_login')
 
@@ -116,8 +114,7 @@ class LiwanSubscriptionActions(models.Model):
         if founding_ends_on < today:
             invalid('founding_ends_on', 'the first billing day is not before today')
         if settings.one_live_per_customer:
-            # Two requests for one customer take turns: the second sees the first's subscription.
-            self.env.cr.execute('SELECT pg_advisory_xact_lock(%s, %s)', (LIVE_LOCK_NAMESPACE, partner.id))
+            settings._liwan_fence()
         if settings.one_live_per_customer and self.search_count([('partner_id', '=', partner.id), ('status', '!=', 'ended')]):
             conflict('customer_has_live_subscription', 'this customer already has a live subscription')
         cycle = values.get('cycle') or settings.default_cycle
