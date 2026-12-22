@@ -29,6 +29,7 @@ async function page(name: string, data: unknown, source?: string, query: Record<
   const request = vi.fn(async (path: string, _options?: unknown) => (path === 'commercial/customers' ? customers() : path === 'tenants' && name === 'operations/index.vue' ? tenants : data))
   const replace = vi.fn()
   const keys: string[] = []
+  const route = Vue.reactive({ params: { id: 'job-id' }, query: { source, ...query } as Record<string, string | undefined>, fullPath: '/operations?source=all' })
   const unmounts: (() => void)[] = []
   const messages = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/locales/en/vendor.json'), 'utf8'))
   const t = (key: string) => key.split('.').reduce((obj: unknown, key) => (obj as Record<string, unknown> | undefined)?.[key], messages) ?? key
@@ -40,7 +41,7 @@ async function page(name: string, data: unknown, source?: string, query: Record<
     _defineComponent: Vue.defineComponent, _withAsyncContext: (fn: () => unknown) => [fn(), () => {}],
     computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, onMounted: (fn: () => void) => { if (options.client) fn() }, onBeforeUnmount: (fn: () => void) => { unmounts.push(fn) },
     definePageMeta: () => {}, useI18n: () => ({ t, locale: Vue.ref('en') }), safeReturnTo, OPERATION_STATUS_FILTERS, operationFilterLabelKey, operationStatusFilter, operationTargetTo,
-    useRoute: () => ({ params: { id: 'job-id' }, query: { source, ...query }, fullPath: '/operations?source=all' }),
+    useRoute: () => route,
     useRouter: () => ({ replace }), useHydrated: () => Vue.ref(true), useVendorApi: () => ({ request }), useVendorContext: () => ({ can: () => true }),
     useAsyncData: async (key: string | (() => string), fn: () => Promise<unknown>) => {
       keys.push(typeof key === 'function' ? key() : key)
@@ -61,7 +62,9 @@ async function page(name: string, data: unknown, source?: string, query: Record<
   } }))
   const html = await renderToString(app)
   scope.stop()
-  return { state, request, replace, keys, captured, html, unmounts }
+  // Renders again from the same state, so a test can change the URL while what the page already loaded stays as it was.
+  const repaint = async () => { captured.length = 0; await renderToString(app) }
+  return { state, request, replace, keys, captured, html, unmounts, route, repaint }
 }
 const operation = { id: 'job-id', tenant_id: 'tenant-id', type: 'provision', source: 'shared', status: 'verified', stage: 'verified', reason: 'shared_execution_verified', request_id: 'request-id', result: null, created_at: '2026-10-01T00:00:00Z', updated_at: null, last_event_at: null, events: [] }
 
@@ -156,6 +159,16 @@ it('carries the workspace panels only for a chosen workspace that no commercial 
   const all = await load({})
   expect(panels(all)).toBeUndefined()
   expect(all.request.mock.calls.some(([path]) => path === 'commercial/customers')).toBe(false)
+})
+
+it('drops the panels of the previous workspace while the lookup of the newly chosen one is still pending', async () => {
+  // The harness loads once: after the filter changes, the page still holds the first workspace's answer, as during a pending lookup.
+  const list = await page('operations/index.vue', { items: [], total: 0 }, undefined, { tenant_id: 'workspace-a' })
+  const panels = () => list.captured.find(node => node.name === 'VendorUnownedWorkspace')?.props['tenant-id']
+  expect(panels()).toBe('workspace-a')
+  list.route.query.tenant_id = 'workspace-b'
+  await list.repaint()
+  expect(panels()).toBeUndefined()
 })
 
 it('filters the operation list by status and installation from the URL and shows installation names', async () => {

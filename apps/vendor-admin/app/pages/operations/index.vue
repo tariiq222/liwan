@@ -81,7 +81,8 @@ const columns = computed<TableColumn<(typeof items.value)[number]>[]>(() => [
       <template #active><SharedFilterChip v-if="tenantId" :label="tenantName(tenantId)" @remove="patch({ tenant_id: undefined })" /><SharedFilterChip v-if="status !== 'all'" :label="t(operationFilterLabelKey(status))" @remove="patch({ status: undefined })" /></template>
     </SharedFilterBar></template>
 <SharedPageState v-if="ownerError" :error="ownerError" @retry="refreshOwner" />
-<VendorUnownedWorkspace v-else-if="unownedId" :key="unownedId" :tenant-id="unownedId" />
+<!-- While the next workspace is looked up the answer is still the previous one's: show only the panels of the workspace the filter names. -->
+<VendorUnownedWorkspace v-else-if="unownedId && unownedId === tenantId" :key="unownedId" :tenant-id="unownedId" />
 <p v-if="data" class="text-sm text-muted" data-testid="operations-result-count">{{ t('vendor.pagination.total', { count: data.total }, data.total) }}</p>
 
 <SharedDataTable  :rows="items" :columns="columns" row-key="id" :row-to="operationTo" :loading="pending" :error="error" :empty-text="t(filtered ? 'vendor.operations.noResults' : 'vendor.operations.empty')" :caption="t('vendor.operations.title')" @retry="refresh" :page="page" :pages="pages" @update:page="value => patch({ page: value })">
