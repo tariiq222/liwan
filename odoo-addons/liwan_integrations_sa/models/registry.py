@@ -5,6 +5,7 @@ from odoo import api, models
 from odoo.exceptions import ValidationError
 
 from .constants import AUTH_EXTERNAL, AUTH_KEYS, AUTH_OAUTH, AUTH_TYPES, FEATURE, OWNER
+from .sender import CHANNEL_KINDS
 from odoo.addons.liwan_integrations_sa import providers
 
 TUPLE_FIELDS = ('secrets', 'generated_secrets', 'attributes', 'webhook_secrets')
@@ -61,6 +62,17 @@ class LiwanIntegrationRegistry(models.AbstractModel):
                 'settings_path': None, 'exclusive': False,
                 'external_id_pattern': r'AC[0-9a-f]{32}',
                 'capabilities': ('senders.list', 'messaging.send', 'messaging.status', 'voice.call', 'voice.status', 'lookup'),
+                'sender_kinds': CHANNEL_KINDS,
+            },
+            {
+                # Unifonic names no account in its API: the account id is the tenant's own name for the application
+                # whose AppSid it stores. Delivery receipts are unsigned there, so none is taken (no messaging.status).
+                'code': 'unifonic', 'owner': OWNER, 'auth': AUTH_KEYS,
+                'secrets': ('app_sid',), 'generated_secrets': (), 'attributes': (), 'webhook_secrets': (),
+                'settings_path': None, 'exclusive': False,
+                'external_id_pattern': r'[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}',
+                'capabilities': ('messaging.send',),
+                'sender_kinds': {'sms': ('alphanumeric',)},
             },
         )
 
@@ -81,6 +93,10 @@ class LiwanIntegrationRegistry(models.AbstractModel):
             },
             {
                 'key': 'twilio.lookup', 'provider': 'twilio', 'owner': OWNER, 'feature_key': FEATURE,
+                'scopes': (), 'webhook_path': None,
+            },
+            {
+                'key': 'unifonic.messaging', 'provider': 'unifonic', 'owner': OWNER, 'feature_key': FEATURE,
                 'scopes': (), 'webhook_path': None,
             },
         )
@@ -106,8 +122,21 @@ class LiwanIntegrationRegistry(models.AbstractModel):
             self._liwan_check_external_id_pattern(item)
             self._liwan_check_provider_shape(item)
             self._liwan_check_capabilities(item)
-            providers[code] = {**item, 'capabilities': item.get('capabilities', ())}
+            self._liwan_check_sender_kinds(item)
+            providers[code] = {
+                **item, 'capabilities': item.get('capabilities', ()), 'sender_kinds': item.get('sender_kinds', {}),
+            }
         return providers
+
+    @api.model
+    def _liwan_check_sender_kinds(self, item):
+        """The optional ``sender_kinds`` map names, per channel, the sender kinds the provider sends from."""
+        kinds = item.get('sender_kinds', {})
+        if not isinstance(kinds, dict) or not all(
+            channel in CHANNEL_KINDS and isinstance(values, tuple) and values and set(values) <= set(CHANNEL_KINDS[channel])
+            for channel, values in kinds.items()
+        ):
+            raise ValidationError(self.env._('liwan_integrations: provider %(code)s has invalid sender kinds', code=item['code']))
 
     @api.model
     def _liwan_check_capabilities(self, item):

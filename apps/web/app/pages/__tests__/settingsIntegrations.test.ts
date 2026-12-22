@@ -166,9 +166,10 @@ describe('integrations navigation and locales', () => {
 
   it('names every provider and use in both languages', () => {
     for (const locale of [ar, en]) {
-      expect(Object.keys(locale.integrations.provider).sort()).toEqual(['meta', 'moyasar', 'paymob', 'tiktok', 'twilio', 'zatca'])
+      expect(Object.keys(locale.integrations.provider).sort()).toEqual(['meta', 'moyasar', 'paymob', 'tiktok', 'twilio', 'unifonic', 'zatca'])
       expect(Object.keys(locale.integrations.use.inbox).sort()).toEqual(['tiktok', 'twilio', 'whatsapp'])
       expect(Object.keys(locale.integrations.use.twilio)).toEqual(['messaging', 'voice', 'lookup'])
+      expect(Object.keys(locale.integrations.use.unifonic)).toEqual(['messaging'])
     }
   })
 })

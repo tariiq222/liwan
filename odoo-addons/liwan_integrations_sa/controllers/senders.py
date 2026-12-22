@@ -120,6 +120,11 @@ class IntegrationSenderController(http.Controller):
             reject(f'channel must be one of {", ".join(CHANNEL_KINDS)}', 'channel')
         if kind not in CHANNEL_KINDS[channel]:
             reject(f'a {channel} sender is one of {", ".join(CHANNEL_KINDS[channel])}', 'kind')
+        offered = connection._liwan_definition()['sender_kinds'].get(channel)
+        if not offered:
+            reject(f'the provider of this connection has no {channel} sender', 'channel')
+        if kind not in offered:
+            reject(f'a {channel} sender of this provider is one of {", ".join(offered)}', 'kind')
         if not isinstance(value, str) or not 1 <= len(value.strip()) <= VALUE_MAX:
             reject(f'value must be a string of 1 to {VALUE_MAX} characters', 'value')
         value = value.strip()

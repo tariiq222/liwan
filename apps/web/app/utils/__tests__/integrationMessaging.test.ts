@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { IntegrationProvider } from '@liwan/contracts'
 import { messageCanRetry, messageIsFinal, messageStage, parseTemplateVariables, providerHasSenders } from '../integrationMessaging'
 
 describe('messageStage', () => {
@@ -39,10 +40,10 @@ describe('parseTemplateVariables', () => {
 })
 
 describe('providerHasSenders', () => {
-  const provider = (key: string) => ({ code: 'x', auth: 'keys' as const, secrets: [], generated_secrets: [], attributes: [], uses: [{ key, owner: 'o' }], settings_path: null, oauth_ready: null })
-  it('is true for a messaging or voice use and false for an application use', () => {
-    expect(providerHasSenders(provider('twilio.messaging'))).toBe(true)
-    expect(providerHasSenders(provider('twilio.voice'))).toBe(true)
-    expect(providerHasSenders(provider('inbox.whatsapp'))).toBe(false)
+  const provider = (sender_kinds: IntegrationProvider['sender_kinds']): IntegrationProvider => ({ code: 'x', auth: 'keys', secrets: [], generated_secrets: [], attributes: [], uses: [{ key: 'x.messaging', owner: 'o' }], settings_path: null, oauth_ready: null, sender_kinds })
+  it('is true for a provider that names sender kinds and false for one that names none', () => {
+    expect(providerHasSenders(provider({ sms: ['alphanumeric'] }))).toBe(true)
+    expect(providerHasSenders(provider({ voice: ['number'] }))).toBe(true)
+    expect(providerHasSenders(provider({}))).toBe(false)
   })
 })

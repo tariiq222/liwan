@@ -115258,6 +115258,29 @@
                   },
                   "type": "array"
                 },
+                "sender_kinds": {
+                  "additionalProperties": {
+                    "items": {
+                      "enum": [
+                        "alphanumeric",
+                        "number",
+                        "service"
+                      ],
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "propertyNames": {
+                    "enum": [
+                      "sms",
+                      "whatsapp",
+                      "voice"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
                 "settings_path": {
                   "anyOf": [
                     {
@@ -115300,7 +115323,8 @@
                 "attributes",
                 "uses",
                 "settings_path",
-                "oauth_ready"
+                "oauth_ready",
+                "sender_kinds"
               ],
               "type": "object"
             },
@@ -115361,6 +115385,29 @@
             },
             "type": "array"
           },
+          "sender_kinds": {
+            "additionalProperties": {
+              "items": {
+                "enum": [
+                  "alphanumeric",
+                  "number",
+                  "service"
+                ],
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "sms",
+                "whatsapp",
+                "voice"
+              ],
+              "type": "string"
+            },
+            "type": "object"
+          },
           "settings_path": {
             "anyOf": [
               {
@@ -115403,7 +115450,8 @@
           "attributes",
           "uses",
           "settings_path",
-          "oauth_ready"
+          "oauth_ready",
+          "sender_kinds"
         ],
         "type": "object"
       },

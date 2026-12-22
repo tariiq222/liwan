@@ -15,12 +15,13 @@ import {
 
 export const providers = IntegrationProviderListSchema.parse({
   items: [
-    { code: 'meta', auth: 'keys', secrets: ['access_token', 'app_secret'], generated_secrets: ['verify_token'], attributes: ['app_id'], uses: [{ key: 'inbox.whatsapp', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: null },
-    { code: 'tiktok', auth: 'oauth', secrets: [], generated_secrets: [], attributes: [], uses: [{ key: 'inbox.tiktok', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: true },
-    { code: 'paymob', auth: 'external', secrets: [], generated_secrets: [], attributes: [], uses: [], settings_path: '/settings/apps/payments#providers', oauth_ready: null },
-    { code: 'twilio', auth: 'keys', secrets: ['auth_token'], generated_secrets: [], attributes: [], uses: [{ key: 'twilio.messaging', owner: 'liwan_integrations_sa' }, { key: 'twilio.voice', owner: 'liwan_integrations_sa' }, { key: 'twilio.lookup', owner: 'liwan_integrations_sa' }], settings_path: null, oauth_ready: null },
+    { code: 'meta', auth: 'keys', secrets: ['access_token', 'app_secret'], generated_secrets: ['verify_token'], attributes: ['app_id'], uses: [{ key: 'inbox.whatsapp', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: null, sender_kinds: {} },
+    { code: 'tiktok', auth: 'oauth', secrets: [], generated_secrets: [], attributes: [], uses: [{ key: 'inbox.tiktok', owner: 'liwan_inbox' }], settings_path: null, oauth_ready: true, sender_kinds: {} },
+    { code: 'paymob', auth: 'external', secrets: [], generated_secrets: [], attributes: [], uses: [], settings_path: '/settings/apps/payments#providers', oauth_ready: null, sender_kinds: {} },
+    { code: 'twilio', auth: 'keys', secrets: ['auth_token'], generated_secrets: [], attributes: [], uses: [{ key: 'twilio.messaging', owner: 'liwan_integrations_sa' }, { key: 'twilio.voice', owner: 'liwan_integrations_sa' }, { key: 'twilio.lookup', owner: 'liwan_integrations_sa' }], settings_path: null, oauth_ready: null, sender_kinds: { sms: ['alphanumeric', 'number', 'service'], whatsapp: ['number', 'service'], voice: ['number'] } },
+    { code: 'unifonic', auth: 'keys', secrets: ['app_sid'], generated_secrets: [], attributes: [], uses: [{ key: 'unifonic.messaging', owner: 'liwan_integrations_sa' }], settings_path: null, oauth_ready: null, sender_kinds: { sms: ['alphanumeric'] } },
   ],
-  total: 4,
+  total: 5,
 })
 
 export const meta = IntegrationConnectionSchema.parse({
@@ -52,6 +53,12 @@ export const twilio = IntegrationConnectionSchema.parse({
   secrets: [{ name: 'auth_token', present: true }], used_by: [], webhooks: [], settings_path: null,
 })
 export const twilioProvider = providers.items[3]!
+
+export const unifonic = IntegrationConnectionSchema.parse({
+  ref: 'connection:4', id: 4, provider: 'unifonic', auth: 'keys', external_id: 'Liwan SMS', label: 'رسائل الفواتير', app_id: null,
+  state: 'connected', status_message: '', last_checked: '2030-01-15T10:30:00Z', token_expires_at: null,
+  secrets: [{ name: 'app_sid', present: true }], used_by: [], webhooks: [], settings_path: null,
+})
 
 export const senders = IntegrationSenderListSchema.parse({
   items: [
