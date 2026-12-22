@@ -249,7 +249,11 @@ from the code.
   partner (`name`, `is_company`, archive and restore) is written through `liwan.customers.service`, which
   also decides the company of a new one from the customers sharing setting; Finance writes its accounting
   fields (`vat`, `company_registry`, address, country, state, ranks) under its own marker of the `liwan_core`
-  partner write guard. A model the caller cannot read at all is 403.
+  partner write guard. A contact (a party with a parent) carries none of the company's documents or address:
+  `PATCH` with a changed `vat`, `company_registry`, `street`, `city`, `country_id` or `state_id` on it is a 422
+  `invalid` on that field (the first changed address key for the address; clearing one included), the same rule
+  `liwan.customers.service` applies, so a contact never changes its company's identity; edit the company instead.
+  A value equal to what the contact already shows is ignored, so a form that resends every field still saves. A model the caller cannot read at all is 403.
 - Odoo refusals are 422 `invalid` with its message, except: `invalid_vat` (partner VAT, checked
   by `base_vat`: Saudi numbers are 15 digits starting and ending with 3; a new partner defaults
   to the company country so the check always has a country), `period_locked` (a lock date covers
