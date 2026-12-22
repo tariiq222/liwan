@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { AUDIT_ACTIONS } from '@liwan/commercial-contracts'
-import { ArchiveAbort, checkJson, secretShape } from '../billing-archive/canonical.js'
+import { ArchiveAbort, checkJson, secretShape, serializeRow } from '../billing-archive/canonical.js'
 import { runCli } from '../billing-archive/cli.js'
 import { grantStatements } from '../billing-archive/grants.js'
 import { invoiceNumbersFromFiles } from '../billing-archive/manifest.js'
@@ -87,6 +87,25 @@ describe('billing archive registry', () => {
     for (const bad of ['', 'Reader', '1reader', 'a-b', 'a b', 'x;DROP', 'a"b']) expect(() => grantStatements(bad), bad).toThrow(ArchiveAbort)
   })
 
+  it('refuses to print grants when a withheld JSON path sits under a column the role would read whole, unless the registry strips it in SQL', () => {
+    const outbox = TABLES.find(t => t.name === 'commercial_outbox')!
+    expect(outbox.withheld.map(w => w.column)).toEqual(['payload.error', 'payload.token'])
+    expect(() => grantStatements('archive_reader')).not.toThrow()
+    const customers = TABLES.find(t => t.name === 'customers')!
+    customers.withheld.push({ column: 'name.first', reason: 'a withheld path under a plain column the role reads whole' })
+    try { expect(() => grantStatements('archive_reader')).toThrow(/customers\.name\.first.*does not strip it in SQL/) } finally { customers.withheld.pop() }
+    expect(() => grantStatements('archive_reader')).not.toThrow()
+  })
+
+  it('names no workspace slug in an abort message', () => {
+    const spec = tableSpec('workspace_slugs')
+    const row = { slug: 'secret-customer-slug', customer_id: '00000000-0000-4000-8000-000000000001', state: 'sk_live_abcdef', retired_at: null, created_at: '2026-12-01T00:00:00.000000Z' }
+    const message = (() => { try { serializeRow(spec, row); return '' } catch (error) { expect(error).toBeInstanceOf(ArchiveAbort); return (error as Error).message } })()
+    expect(message).toContain('workspace_slugs.state (pk key not printed)')
+    expect(message).not.toContain('secret-customer-slug')
+    expect(() => serializeRow(tableSpec('customers'), { id: 'customer-key-1', name: 'sk_live_x' })).toThrow(/pk customer-key-1/)
+  })
+
   /** Runs the command line with stdout and stderr captured. */
   async function cli(argv: string[], env: NodeJS.ProcessEnv = {}) {
     const out: string[] = [], err: string[] = []
@@ -120,6 +139,7 @@ describe('billing archive registry', () => {
 
   it('rejects a malformed --expect and a --scratch without --against', async () => {
     expect((await cli(['verify', '/nowhere', '--expect', 'abc'])).stderr).toContain('--expect needs a data_checksum')
+    expect((await cli(['verify', '/nowhere', '--expect-manifest', 'abc'])).stderr).toContain('--expect-manifest needs a sha256')
     expect((await cli(['verify', '/nowhere', '--scratch', '/x'])).stderr).toContain('--scratch only applies to --against')
     expect((await cli(['frobnicate'])).code).toBe(2)
   })

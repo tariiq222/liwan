@@ -31,8 +31,6 @@ export type Col = {
   sql?: string
   /** What the derived column reads, as table.column pairs the role needs SELECT on. */
   needs?: [table: string, column: string][]
-  /** Used instead of `sql` when the role cannot read what `sql` needs, with the anomaly kind recorded. */
-  fallback?: { sql: string; anomaly: string }
 }
 export type Withheld = { column: string; reason: string }
 /** A reference the closure check follows: every non-NULL value of `column` must be a key of one of `to`, or an excluded row, or it is an anomaly. */
@@ -216,10 +214,8 @@ export const TABLES: TableSpec[] = [
     withheld: [], exclusions: [{ reason: 'draft_invoice', where: `attempt_id IN (SELECT id FROM payment_attempts WHERE invoice_id IN (${DRAFT_INVOICES}))`, listIds: true }],
     refs: [{ column: 'attempt_id', to: ['payment_attempts.id'] }] },
   { name: 'payment_methods', tier: 'A', key: ['id'],
-    columns: [...cols('id:uuid customer_id:uuid provider:text mode:text brand:text last_four:text funding:text status:text is_default:bool consent_at:ts consent_text_version:text source_attempt_id:uuid created_by:text created_at:ts removed_at:ts removed_by:text'),
-      { name: 'token_present', type: 'bool', sql: '(provider_token IS NOT NULL)', needs: [['payment_methods', 'provider_token']],
-        fallback: { sql: 'NULL::boolean', anomaly: 'token_present_unreadable' } }],
-    withheld: [{ column: 'provider_token', reason: 'the sealed card token: it is never read, only its presence is reported (token_present)' },
+    columns: cols('id:uuid customer_id:uuid provider:text mode:text brand:text last_four:text funding:text status:text is_default:bool consent_at:ts consent_text_version:text source_attempt_id:uuid created_by:text created_at:ts removed_at:ts removed_by:text'),
+    withheld: [{ column: 'provider_token', reason: 'the sealed card token: it is never read or archived, not even its presence' },
       { column: 'token_fingerprint', reason: 'a keyed digest of the card token: it identifies the token and is never archived' },
       { column: 'exp_month', reason: 'card expiry is card data the archive does not keep' }, { column: 'exp_year', reason: 'card expiry is card data the archive does not keep' }],
     refs: [{ column: 'customer_id', to: ['customers.id'] }, { column: 'source_attempt_id', to: ['payment_attempts.id'] }] },

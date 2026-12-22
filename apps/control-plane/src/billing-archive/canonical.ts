@@ -71,6 +71,12 @@ export function checkJson(text: string, tree: Tree, where: Where): void {
 /** The primary key of a row as one string, for abort messages and keyed comparisons. */
 export const keyOf = (spec: TableSpec, row: Record<string, string | null>): string => (spec.key.length ? spec.key.map(column => row[column] ?? '').join('/') : spec.name)
 
+/** Tables whose keys are customers' chosen names: a message counts their rows and never names a key. */
+const KEY_NOT_PRINTED = new Set(['workspace_slugs'])
+export const keysArePrinted = (table: string): boolean => !KEY_NOT_PRINTED.has(table)
+/** The key as a message may show it: the primary key, or a fixed phrase for a table whose keys are not printed. */
+export const printableKey = (spec: TableSpec, row: Record<string, string | null>): string => (keysArePrinted(spec.name) ? keyOf(spec, row) : 'key not printed')
+
 /** The SQL that yields one column's text. A timestamp is cut to microseconds in UTC with a `Z`; everything else is cast to text. */
 export function selectExpression(col: Col, sql = col.sql): string {
   const name = `"${col.name}"`
@@ -103,7 +109,7 @@ function valueText(col: Col, value: string | null, where: Where, tree?: Tree): s
 
 /** One canonical data line: the registry's column order, `\n` at the end. `extra` are the file-only columns (already JSON text). */
 export function serializeRow(spec: TableSpec, row: Record<string, string | null>, extra: Record<string, string> = {}): string {
-  const pk = keyOf(spec, row)
+  const pk = printableKey(spec, row)
   const parts = spec.columns.map(col => `${jsonString(col.name)}:${valueText(col, row[col.name] ?? null, { table: spec.name, column: col.name, pk }, col.json?.tree)}`)
   for (const name of spec.extra ?? []) parts.push(`${jsonString(name)}:${extra[name] ?? 'null'}`)
   return `{${parts.join(',')}}\n`

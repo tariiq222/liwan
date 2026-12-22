@@ -6,11 +6,11 @@ import path from 'node:path'
 import { ArchiveAbort, compareText, jsonString, selectExpression, serializeRow, sha256Hex } from './canonical.js'
 import { buildBlocks, indexHtml, indexText, README_TEXT } from './index-page.js'
 import {
-  dataChecksum, groupsFromSql, GROUP_SPECS, invoiceNumbersFromFiles, listFiles, MANIFEST_FILE, referenceClosure, schemaDocument, SUMS_FILE, sumsText, tableFile, totalsFromFiles,
-  type Anomaly, type ControlTotals, type ExclusionRecord, type GroupName, type Manifest, type Redaction, type TableEntry,
+  dataChecksum, groupsFromSql, GROUP_SPECS, invoiceNumbersFromFiles, lineMismatchAnomalies, listFiles, MANIFEST_FILE, referenceClosure, schemaDocument, sortAnomalies, SUMS_FILE, sumsText, tableFile, totalsFromFiles,
+  type ControlTotals, type ExclusionRecord, type GroupName, type Manifest, type Redaction, type TableEntry,
 } from './manifest.js'
 import { ARCHIVE_FORMAT, AUDIT_METADATA_DROPPED_SQL, BILLING_ACTION_PREFIXES, BILLING_ACTIONS, SCHEMA_VERSION, TABLES, tableSpec, TOOL_VERSION, type TableSpec } from './registry.js'
-import { proveCoverage, proveReadable, Snapshot, sourceFacts, needsOf, type QueryHook } from './snapshot.js'
+import { proveCoverage, proveReadable, Snapshot, sourceFacts, type QueryHook } from './snapshot.js'
 
 export type ExportOptions = { url: string; out: string; label?: string | null; hook?: QueryHook }
 export type ExportResult = { dir: string; manifest: Manifest }
@@ -30,12 +30,9 @@ function orderBy(spec: TableSpec): string {
   return spec.key.map(k => (spec.columns.find(c => c.name === k)!.type === 'text' ? `${ident(k)} COLLATE "C"` : ident(k))).join(', ')
 }
 
-function selectSql(spec: TableSpec, blocked: Set<string>): string {
+function selectSql(spec: TableSpec): string {
   if (spec.kind === 'sequence') return `SELECT last_value::text AS last_value, is_called::text AS is_called FROM ${ident(spec.name)}`
-  const select = spec.columns.map(col => {
-    const unreadable = col.fallback && needsOf(spec, col).some(([t, c]) => blocked.has(`${t}.${c}`))
-    return selectExpression(col, unreadable ? col.fallback!.sql : col.sql)
-  })
+  const select = spec.columns.map(col => selectExpression(col))
   return `SELECT ${select.join(', ')} FROM ${ident(spec.name)} WHERE ${archivedWhere(spec)} ORDER BY ${orderBy(spec)}`
 }
 
@@ -64,7 +61,7 @@ class Sink {
   async finish(): Promise<string> { await this.flush(); await this.handle.sync(); await this.handle.close(); return this.hash.digest('hex') }
 }
 
-type Context = { snapshot: Snapshot; root: string; blocked: Set<string>; files: Record<string, string>; exclusions: ExclusionRecord[]; receipts: { count: number; bytes: number } }
+type Context = { snapshot: Snapshot; root: string; files: Record<string, string>; exclusions: ExclusionRecord[]; receipts: { count: number; bytes: number } }
 
 async function assertKnownActions(snapshot: Snapshot): Promise<void> {
   const known = new Set(BILLING_ACTIONS)
@@ -96,7 +93,7 @@ async function writeTable(ctx: Context, spec: TableSpec): Promise<TableEntry> {
   const deleted: string[] = []
   let archived = 0
   try {
-    for await (const batch of ctx.snapshot.cursor(selectSql(spec, ctx.blocked))) {
+    for await (const batch of ctx.snapshot.cursor(selectSql(spec))) {
       for (const row of batch) {
         const extra: Record<string, string> = {}
         if (spec.name === 'payment_receipts') extra.file = await writeReceipt(ctx, row, deleted)
@@ -196,23 +193,23 @@ async function runExport(options: ExportOptions, root: string): Promise<Manifest
   try {
     const facts = await sourceFacts(snapshot)
     const coverage = await proveCoverage(snapshot)
-    const { blocked, anomalies: readable } = await proveReadable(snapshot)
+    await proveReadable(snapshot)
     await assertKnownActions(snapshot)
-    const ctx: Context = { snapshot, root, blocked, files: {}, exclusions: [], receipts: { count: 0, bytes: 0 } }
+    const ctx: Context = { snapshot, root, files: {}, exclusions: [], receipts: { count: 0, bytes: 0 } }
     const tables: Record<string, TableEntry> = {}
     for (const spec of TABLES) tables[spec.name] = await writeTable(ctx, spec)
     const sqlTotals = await totalsFromSql(snapshot)
     const dropped = await redactions(snapshot)
-    return await finish({ ctx, options, facts, coverage, readable, tables, sqlTotals, dropped })
+    return await finish({ ctx, options, facts, coverage, tables, sqlTotals, dropped })
   } finally { await snapshot.close() }
 }
 
 type Finish = {
-  ctx: Context; options: ExportOptions; facts: Awaited<ReturnType<typeof sourceFacts>>; coverage: Awaited<ReturnType<typeof proveCoverage>>; readable: string[]
+  ctx: Context; options: ExportOptions; facts: Awaited<ReturnType<typeof sourceFacts>>; coverage: Awaited<ReturnType<typeof proveCoverage>>
   tables: Record<string, TableEntry>; sqlTotals: ControlTotals; dropped: Redaction[]
 }
 
-async function finish({ ctx, options, facts, coverage, readable, tables, sqlTotals, dropped }: Finish): Promise<Manifest> {
+async function finish({ ctx, options, facts, coverage, tables, sqlTotals, dropped }: Finish): Promise<Manifest> {
   const { root, files } = ctx
   // The figures from the files must equal the figures from the snapshot, or a row was lost or changed on its way into a file.
   const totals = await totalsFromFiles(root)
@@ -220,10 +217,7 @@ async function finish({ ctx, options, facts, coverage, readable, tables, sqlTota
     if (JSON.stringify(totals[key]) !== JSON.stringify(sqlTotals[key])) throw new ArchiveAbort(`control totals differ between the snapshot and the data files: ${key}`)
   ctx.exclusions.sort((a, b) => compareText(`${a.table}.${a.reason}`, `${b.table}.${b.reason}`))
   const closure = await referenceClosure(root, ctx.exclusions)
-  const anomalies: Anomaly[] = [...closure.anomalies]
-  for (const kind of readable) anomalies.push({ kind, table: 'payment_methods', column: 'token_present', count: tables.payment_methods!.archived_rows })
-  if (totals.invoice_line_mismatches.length) anomalies.push({ kind: 'invoice_lines_do_not_add_up', table: 'invoices', column: 'subtotal_minor', count: totals.invoice_line_mismatches.length, sample_ids: totals.invoice_line_mismatches.slice(0, 20) })
-  anomalies.sort((a, b) => compareText(`${a.kind}.${a.table}.${a.column}`, `${b.kind}.${b.table}.${b.column}`))
+  const anomalies = sortAnomalies([...closure.anomalies, ...lineMismatchAnomalies(totals.invoice_line_mismatches)])
 
   const documents: Record<string, string> = {
     'schema.json': `${JSON.stringify(schemaDocument(coverage.externalReferences), null, 2)}\n`,

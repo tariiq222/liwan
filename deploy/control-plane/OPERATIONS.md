@@ -84,11 +84,27 @@ Behavior to know when operating it:
 
 The old billing engine's tables are dropped by the D4 migrations. Before that, the records are exported to a folder that can be read without Liwan code. The tool is `apps/control-plane/src/billing-archive`. It only reads the database. It uploads nothing and sends nothing anywhere.
 
+### Order, and why the role must be short-lived
+
+The read-only role in step 1 must not exist while a control backup is taken or restored. The release's backup and restore verification (`deploy/release/release.py` needs `restore_verified: true`) runs `restore_control_plane.py`, whose `canonical_grants` check counts any column, schema or sequence grant to a role outside owner, app and health as unexpected (see [control-plane-backup-restore.md](../../docs/operations/control-plane-backup-restore.md)). A backup captured while the role existed also carries `GRANT ... TO liwan_billing_archive`, and `pg_restore --single-transaction` without `--no-acl` aborts when that role is missing on the restore side. So the role lives only for the export and its verification:
+
+1. Stop the backup timers: `sudo systemctl stop liwan-control-backup.timer liwan-control-backup-daily.timer`. Keep this window short, because `liwan-control-backup-check.timer` raises `backup_stale` when no fresh backup exists.
+2. Stop `control-api`, `control-worker` and `liwan-shared-worker` (step 3).
+3. Create the role (step 1), write the password file (step 2), `export` (step 3), `verify` and `verify --against` (step 4).
+4. Right away, run `DROP OWNED BY` and `DROP ROLE` and delete the password file (step 5).
+5. Restart the timers and take a fresh backup (`sudo systemctl start liwan-control-backup@hourly.service`). Do not start a release before it exists.
+
+A backup captured while the role existed must not be the restore source of the D4 release rehearsal. Use the fresh one from step 5.
+
+Alternative, an owner choice: export from a restored scratch copy of the control database instead of the live one. The timers then keep running and the role never touches the live database, but the copy must be restored from a backup taken after the services stopped, or rows written since are missing from the archive.
+
 ### 0. How the command runs on the control host
 
-The production image has no npm and a read-only root filesystem, so the tool runs through the `control-admin` service (profile `admin`), like the reseal command in [control-plane-deployment.md](../../docs/operations/control-plane-deployment.md). The database is reachable only on the internal `control_data` network, so the tool must run inside the compose project. The archive folder is a host directory mounted into the container. Define this once in the shell on the control host (bash), from the deployed checkout:
+The production image has no npm and a read-only root filesystem, so the tool runs through the `control-admin` service (profile `admin`), like the reseal command in [control-plane-deployment.md](../../docs/operations/control-plane-deployment.md). The database is reachable only on the internal `control_data` network, so the tool must run inside the compose project. The archive folder is a host directory mounted into the container. `LIWAN_CONTROL_UID` and `LIWAN_CONTROL_GID` are values in the compose env file, not shell variables: read them from that file first. Define this once in the shell on the control host (bash), from the deployed checkout:
 
 ```sh
+LIWAN_CONTROL_UID=<uid from the compose env file>
+LIWAN_CONTROL_GID=<gid from the compose env file>
 ARCHIVE_HOST_DIR=<absolute host directory>   # storage inside the Kingdom
 sudo install -d -m 0700 -o "$LIWAN_CONTROL_UID" -g "$LIWAN_CONTROL_GID" "$ARCHIVE_HOST_DIR"
 archive() {
@@ -121,7 +137,7 @@ docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v 
 rm "$ARCHIVE_HOST_DIR/.grants.sql"
 ```
 
-`grants --role` prints the exact `GRANT` lines for the archived columns and the sequence, from the tool's own registry. Do not write them by hand and do not build them from `schema.json`: derived values such as `token_present` are not database columns, and the extra grants the export needs (`payment_receipts(content)`, `control_plane_state(restored_at)`) are inside that output. The role gets `SELECT` on listed columns only: no credential column such as `payment_methods.provider_token`, and no `INSERT`, `UPDATE`, `DELETE`, `CREATE` or `TRUNCATE`.
+`grants --role` prints the exact `GRANT` lines for the archived columns and the sequence, from the tool's own registry. Do not write them by hand and do not build them from `schema.json`: derived values such as `token_present` are not database columns, and the extra grants the export needs (`payment_receipts(content)`, `control_plane_state(restored_at)`) are inside that output. The role gets `SELECT` on listed columns only: no credential column such as `payment_methods.provider_token`, and no `INSERT`, `UPDATE`, `DELETE`, `CREATE` or `TRUNCATE`. It can still read the raw JSON columns of the outbox payload and the audit metadata (the tool strips them from the archive), so treat the role as sensitive and drop it right after verification (step 5).
 
 ### 2. Keep the connection string out of the shell history
 
@@ -136,17 +152,17 @@ unset ARCHIVE_PW
 set -a; . ~/.billing-archive.env; set +a
 ```
 
-The file is deleted in step 8.
+The file is deleted in step 5.
 
 ### 3. Export
 
-Stop `control-api` (and `control-worker` if it runs), or run off-peak. The export reads in one read-only transaction that holds a single snapshot for its whole run. A running system does not break it, but a stopped one gives the cleanest record, and the snapshot is then held only briefly.
+Stop `control-api`, `control-worker` and `liwan-shared-worker` (the shared-mode scheduler, a host systemd unit) before the export. The export reads in one read-only transaction that holds a single snapshot for its whole run. The stop is what makes the recorded `--against` result final: none of the three may start again before the D4 drop migrations run (step 8), or a row written after it is in no archive.
 
 ```sh
 archive export --out /archive/<name> --label <text>
 ```
 
-`<text>` is a free label for the run, for example `before-d4-production`.
+`<text>` is a free label for the run, for example `before-d4-production`. The command prints the `sha256` of `manifest.json`; record it.
 
 ### 4. Verify
 
@@ -155,27 +171,41 @@ archive verify /archive/<name>
 archive verify /archive/<name> --against
 ```
 
-- `verify <dir>` works from the files alone: checksums, row counts, totals, links between records and receipt hashes.
+- `verify <dir>` works from the files alone: checksums, row counts, totals, links between records and receipt hashes. It needs no role.
 - `verify <dir> --against` also reads the live database in a new snapshot and lists every difference by table and id. For the comparison it writes a scratch export, by default a hidden sibling of the archive (owner-only, removed afterwards). `--scratch <dir>` names another absolute path inside the mount.
 
 Exit codes: `0` ok, `1` verification failed, `2` usage or error.
 
-### 5. What to check and record
+### 5. Drop the role
+
+As soon as step 4 passes, remove the role and the password file, before anything else. `DROP OWNED` comes first: the role still holds its column grants, and `DROP ROLE` refuses while it does.
+
+```sh
+docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 <<'SQL'
+DROP OWNED BY liwan_billing_archive;
+DROP ROLE liwan_billing_archive;
+SQL
+rm ~/.billing-archive.env
+```
+
+Then restart the backup timers and take the fresh backup (see "Order"). `control-api`, `control-worker` and `liwan-shared-worker` stay stopped.
+
+### 6. What to check and record
 
 Read the output, then record these in the release notes of the change:
 
 - The row counts per table, and that the excluded rows (draft invoices, receipts whose file was deleted) are counted and explained.
 - `data_checksum` from `manifest.json`.
-- The `sha256` of `manifest.json` itself (`sha256sum "$ARCHIVE_HOST_DIR"/<name>/manifest.json`).
-- The full output of `verify <dir> --against`, with the date.
+- The `sha256` of `manifest.json` itself, as printed by `export` (check it with `sha256sum "$ARCHIVE_HOST_DIR"/<name>/manifest.json`).
+- The full output of `verify <dir> --against`, with the date. It must have been produced after `control-api`, `control-worker` and `liwan-shared-worker` were stopped.
 - The `anomalies` list and the separate `null_references` counts.
 
 The two lists mean different things:
 
-- `anomalies` are real problems (`unresolved_reference` and the other kinds). Every anomaly needs a written reason, or a fix and a new export, before the drop. An empty list is the expected result.
+- `anomalies` are real problems (`unresolved_reference` and the other kinds). An empty list is the expected, normal result. Any anomaly needs a written reason, or a fix and a new export, before the drop.
 - `null_references` are counts of empty reference columns. They are information, not problems. Record them; they do not stop the drop.
 
-### 6. Test data only
+### 7. Test data only
 
 A database may hold test data only. This is a judgement a person makes. The report helps:
 
@@ -185,30 +215,21 @@ archive test-data-report [--go-live YYYY-MM-DD]
 
 It prints counts, signal names and at most 5 example ids. It never prints customer data and never decides. Read it, decide, and record the output and the decision. Signals that point to real money (live Moyasar successes, live saved cards) need a human answer before the database is treated as test data. A succeeded bank transfer is marked unknown: the tool cannot tell a test transfer from a real one.
 
-### 7. The rule
+### 8. The rule
 
 The D4 drop migrations do not run on a live control database when any of these holds:
 
-- `verify <dir>` or `verify <dir> --against` exited non-zero.
+- `verify <dir>` or `verify <dir> --against` exited non-zero, or the `--against` run was made while `control-api`, `control-worker` or `liwan-shared-worker` was running.
+- Any of those three started again after the recorded `--against` run.
 - Any anomaly has no written reason.
 - `data_checksum`, the manifest `sha256` and the `--against` output are not yet recorded.
 
 A database with test data only may be dropped after the test-data report and the decision are recorded.
 
-### 8. After the drop
+### 9. After the drop
 
-Prove the kept archive is the recorded one:
-
-```sh
-archive verify /archive/<name> --expect <data_checksum from the release notes>
-```
-
-Then remove the role and the password file. `DROP OWNED` comes first: the role still holds its column grants, and `DROP ROLE` refuses while it does.
+Prove the kept archive is the recorded one. This needs no database and no role (the role no longer exists):
 
 ```sh
-docker compose ... exec -T control-db psql -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 <<'SQL'
-DROP OWNED BY liwan_billing_archive;
-DROP ROLE liwan_billing_archive;
-SQL
-rm ~/.billing-archive.env
+archive verify /archive/<name> --expect <data_checksum from the release notes> --expect-manifest <manifest sha256 from the release notes>
 ```

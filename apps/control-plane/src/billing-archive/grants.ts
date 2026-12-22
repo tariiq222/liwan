@@ -19,12 +19,22 @@ function readableColumns(spec: TableSpec): string[] {
   return [...columns]
 }
 
+function assertNestedWithheldIsStripped(spec: TableSpec): void {
+  const granted = readableColumns(spec)
+  for (const { column } of spec.withheld) {
+    const [name, ...path] = column.split('.')
+    if (!path.length || !granted.includes(name!)) continue
+    if (!spec.columns.find(col => col.name === name)?.sql) throw new ArchiveAbort(`${spec.name}.${column} is withheld inside a column the role can read whole, and the registry does not strip it in SQL`)
+  }
+}
+
 /** `GRANT` statements for `role`, one per line group; CREATE ROLE and CONNECT stay in the runbook. */
 export function grantStatements(role: string): string[] {
   if (!ROLE_NAME.test(role)) throw new ArchiveAbort('the role name must match [a-z_][a-z0-9_]*')
   const statements = [`GRANT USAGE ON SCHEMA public TO ${role};`]
   for (const spec of TABLES) {
     if (spec.kind === 'sequence') { statements.push(`GRANT SELECT ON "${spec.name}" TO ${role};`); continue }
+    assertNestedWithheldIsStripped(spec)
     statements.push(`GRANT SELECT (${readableColumns(spec).map(column => `"${column}"`).join(', ')}) ON "${spec.name}" TO ${role};`)
   }
   statements.push(`GRANT SELECT ("restored_at") ON "control_plane_state" TO ${role};`)

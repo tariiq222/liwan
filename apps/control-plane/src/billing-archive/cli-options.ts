@@ -4,7 +4,7 @@ import { ArchiveAbort } from './canonical.js'
 
 export const URL_VARIABLE = 'BILLING_ARCHIVE_DATABASE_URL'
 export const USAGE = `usage: billing-archive export --out <absolute dir> [--label <text>]
-       billing-archive verify <dir> [--expect <data_checksum>] [--against [--scratch <dir>]]
+       billing-archive verify <dir> [--expect <data_checksum>] [--expect-manifest <sha256>] [--against [--scratch <dir>]]
        billing-archive grants --role <name>
        billing-archive test-data-report [--go-live YYYY-MM-DD]
 The database is read from ${URL_VARIABLE}.`

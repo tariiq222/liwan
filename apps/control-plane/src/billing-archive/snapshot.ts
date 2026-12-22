@@ -121,11 +121,8 @@ export async function proveCoverage(snapshot: Snapshot): Promise<Coverage> {
 /** The pairs a column needs SELECT on. A plain column needs itself; a derived one lists what its expression reads. */
 export const needsOf = (table: TableSpec, col: Col): [string, string][] => col.needs ?? [[table.name, col.name]]
 
-/**
- * The columns the role cannot read. A derived column with a fallback is not an error: the fallback runs and the anomaly kind is returned.
- * Anything else the role lacks aborts naming table.column.
- */
-export async function proveReadable(snapshot: Snapshot): Promise<{ blocked: Set<string>; anomalies: string[] }> {
+/** Aborts, naming table.column, when the role cannot read a column or the invoice number sequence the export needs. */
+export async function proveReadable(snapshot: Snapshot): Promise<void> {
   const wanted = new Map<string, [string, string]>()
   for (const table of TABLES) {
     if (table.kind === 'sequence') continue
@@ -134,22 +131,10 @@ export async function proveReadable(snapshot: Snapshot): Promise<{ blocked: Set<
   const pairs = [...wanted.values()]
   const rows = await snapshot.rows(`SELECT t AS "table", c AS "column", has_column_privilege(current_user, quote_ident(t), c, 'SELECT')::text AS ok FROM unnest($1::text[], $2::text[]) AS w(t, c)`,
     [pairs.map(p => p[0]), pairs.map(p => p[1])])
-  const blocked = new Set(rows.filter(r => r.ok !== 'true').map(r => `${r.table}.${r.column}`))
+  const fatal = rows.filter(r => r.ok !== 'true').map(r => `${r.table}.${r.column}`)
   const sequences = await snapshot.rows(`SELECT has_sequence_privilege(current_user, 'invoice_number_seq', 'SELECT')::text AS ok`)
-  if (sequences[0]!.ok !== 'true') blocked.add('invoice_number_seq.last_value')
-  const anomalies = new Set<string>()
-  const fatal: string[] = []
-  for (const table of TABLES) {
-    if (table.kind === 'sequence') { if (blocked.has('invoice_number_seq.last_value')) fatal.push('invoice_number_seq'); continue }
-    for (const col of table.columns) {
-      const lacking = needsOf(table, col).filter(([t, c]) => blocked.has(`${t}.${c}`))
-      if (!lacking.length) continue
-      if (col.fallback) anomalies.add(col.fallback.anomaly)
-      else fatal.push(...lacking.map(([t, c]) => `${t}.${c}`))
-    }
-  }
+  if (sequences[0]!.ok !== 'true') fatal.push('invoice_number_seq')
   const receiptContent = await snapshot.rows(`SELECT has_column_privilege(current_user, 'payment_receipts', 'content', 'SELECT')::text AS ok`)
   if (receiptContent[0]!.ok !== 'true') fatal.push('payment_receipts.content')
   if (fatal.length) throw new ArchiveAbort(`the role cannot read: ${[...new Set(fatal)].sort(compareText).join(', ')}`)
-  return { blocked, anomalies: [...anomalies].sort(compareText) }
 }

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createHash, randomUUID } from 'node:crypto'
 import { Client, Pool } from 'pg'
 import { migrate } from '../db.js'
-import { runTestDataReport } from '../billing-archive/test-data-report.js'
+import { runCli } from '../billing-archive/cli.js'
 import { url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
@@ -75,7 +75,7 @@ suite('billing archive test-data report', () => {
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(((s: string) => { out.push(String(s)); return true }) as never)
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(((s: string) => { err.push(String(s)); return true }) as never)
     let code: number
-    try { code = await runTestDataReport(args, environment) } finally { stdout.mockRestore(); stderr.mockRestore() }
+    try { code = await runCli(['test-data-report', ...args], environment) } finally { stdout.mockRestore(); stderr.mockRestore() }
     const text = out.join('')
     const signals = new Map<string, Parsed>()
     for (const line of text.split('\n')) {

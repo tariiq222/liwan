@@ -5,7 +5,7 @@ import path from 'node:path'
 import { Client, Pool } from 'pg'
 import { runCli } from '../billing-archive/cli.js'
 import { exportArchive } from '../billing-archive/export.js'
-import { listFiles } from '../billing-archive/manifest.js'
+import { hashFile, listFiles } from '../billing-archive/manifest.js'
 import { verifyAgainstLive, verifyArchive } from '../billing-archive/verify.js'
 import { createFixtureDb, hasDatabase, ID, INTENT_REF, RECEIPT_BYTES, SECRETS, TOKEN_BOX, WITHHELD_NAMES, type FixtureDb } from './billing-archive-fixtures.js'
 
@@ -42,7 +42,7 @@ suite('billing archive export', () => {
     for (const entry of ['', 'tables', 'receipts', ...await listFiles(dir)]) expect((await stat(path.join(dir, entry))).mode & 0o077, entry).toBe(0)
   })
 
-  it('prints one line per anomaly kind and a count of null references, never each of them', async () => {
+  it('prints the manifest hash, one line per anomaly kind and a count of null references, never each of them', async () => {
     const out: string[] = []
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => { out.push(String(chunk)); return true }) as never)
     let code: number
@@ -50,10 +50,11 @@ suite('billing archive export', () => {
     try { code = await runCli(['export', '--out', dir], { BILLING_ARCHIVE_DATABASE_URL: fx.readerUrl }) } finally { stdout.mockRestore() }
     const text = out.join('')
     expect(code).toBe(0)
-    expect(text).toContain('anomaly token_present_unreadable: 1 value(s) in 1 column(s)')
+    expect(text).toContain(`manifest_sha256: ${(await hashFile(path.join(dir, 'manifest.json'))).sha256}`)
+    expect(text).toMatch(/^manifest_sha256: [0-9a-f]{64}$/m)
     expect(text).toMatch(/null references: \d+ column\(s\), \d+ value\(s\)/)
     expect(text).not.toContain('null_reference')
-    expect(text.split('\n').filter(line => line.startsWith('anomaly '))).toHaveLength(1)
+    expect(text.split('\n').filter(line => line.startsWith('anomaly '))).toHaveLength(0)
     expect((await verifyArchive(dir)).failures).toEqual([])
   })
 
@@ -158,13 +159,17 @@ suite('billing archive export', () => {
     expect(manifest.redactions).toEqual(expect.arrayContaining([{ table: 'audit_events', column: 'metadata', key: 'operator_note', count: 1 }, { table: 'commercial_outbox', column: 'payload', key: 'error', count: 1 }]))
   })
 
-  it('reports the token as present only when the role may read it', async () => {
-    const asReader = await exportArchive({ url: fx.readerUrl, out: target() })
-    expect((await lines(asReader.dir, 'payment_methods'))[0]!.token_present).toBeNull()
-    expect(asReader.manifest.anomalies.map(a => a.kind)).toEqual(['token_present_unreadable'])
-    expect(asReader.manifest.anomalies).toContainEqual({ kind: 'token_present_unreadable', table: 'payment_methods', column: 'token_present', count: 1 })
+  it('never reads the card token, not even to say whether it is there, whatever role exports', async () => {
+    const seen: string[] = []
+    const asReader = await exportArchive({ url: fx.readerUrl, out: target(), hook: sql => { seen.push(sql) } })
+    expect(seen.filter(sql => sql.includes('provider_token'))).toEqual([])
+    const row = (await lines(asReader.dir, 'payment_methods'))[0]!
+    expect(Object.keys(row)).not.toContain('token_present')
+    expect(row).toMatchObject({ status: 'active', removed_at: null })
+    expect(asReader.manifest.anomalies).toEqual([])
+    expect(await readFile(path.join(asReader.dir, 'README.txt'), 'utf8')).not.toContain('only whether')
     const asOwner = await exportArchive({ url: fx.url, out: target() })
-    expect((await lines(asOwner.dir, 'payment_methods'))[0]!.token_present).toBe(true)
+    expect(asOwner.manifest.data_checksum).toBe(asReader.manifest.data_checksum)
   })
 
   it('cannot write, and cannot read a withheld column, with the role it exports as', async () => {

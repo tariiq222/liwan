@@ -11,6 +11,12 @@ import { ARCHIVE_FORMAT, SCHEMA_VERSION, TABLES, TOOL_VERSION, type TableSpec, t
 
 export type TableEntry = { source_rows: number; archived_rows: number; excluded_rows: Record<string, number>; file: string; sha256: string; columns_excluded: Withheld[] }
 export type Anomaly = { kind: string; table: string; column: string; count: number; sample_ids?: string[] }
+export const LINE_MISMATCH_KIND = 'invoice_lines_do_not_add_up'
+/** The anomaly records for invoices whose lines do not add up: none when `ids` is empty, otherwise one record with the first SAMPLE ids. */
+export const lineMismatchAnomalies = (ids: string[]): Anomaly[] =>
+  (ids.length ? [{ kind: LINE_MISMATCH_KIND, table: 'invoices', column: 'subtotal_minor', count: ids.length, sample_ids: ids.slice(0, 20) }] : [])
+export const sortAnomalies = (anomalies: Anomaly[]): Anomaly[] => anomalies.sort((a, b) => compareText(`${a.kind}.${a.table}.${a.column}`, `${b.kind}.${b.table}.${b.column}`))
+
 export type ExclusionRecord = { table: string; reason: string; count: number; ids?: string[] }
 export type Redaction = { table: string; column: string; key: string; count: number }
 type Group = Record<string, string | number>
@@ -42,7 +48,7 @@ export type Manifest = {
   control_totals: ControlTotals
   invoice_numbers: InvoiceNumbers
   redactions: Redaction[]
-  /** Real problems only: an unresolved reference, an unreadable token marker, lines that do not add up. */
+  /** Real problems only: an unresolved or excluded reference, lines that do not add up. */
   anomalies: Anomaly[]
   /** NULL values of nullable references, counted per `table.column`. A NULL parent is normal data, not an anomaly. */
   null_references: Record<string, number>
@@ -188,7 +194,7 @@ export async function referenceClosure(dir: string, exclusions: ExclusionRecord[
     }
   }
   return {
-    anomalies: [...found.values()].sort((a, b) => compareText(`${a.kind}.${a.table}.${a.column}`, `${b.kind}.${b.table}.${b.column}`)),
+    anomalies: sortAnomalies([...found.values()]),
     nullReferences: Object.fromEntries([...nulls].sort(([a], [b]) => compareText(a, b))),
   }
 }

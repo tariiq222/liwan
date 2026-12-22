@@ -1,6 +1,6 @@
 // The billing-archive commands. main.ts only starts them.
 //   billing-archive export --out <absolute dir> [--label <text>]
-//   billing-archive verify <dir> [--expect <data_checksum>] [--against [--scratch <dir>]]
+//   billing-archive verify <dir> [--expect <data_checksum>] [--expect-manifest <sha256>] [--against [--scratch <dir>]]
 //   billing-archive grants --role <name>
 //   billing-archive test-data-report [--go-live YYYY-MM-DD]
 // The database comes from BILLING_ARCHIVE_DATABASE_URL (a read-only role). Exit codes: 0 ok, 1 verification failed, 2 usage or error.
@@ -8,6 +8,7 @@
 import path from 'node:path'
 import { databaseUrl, exitCode, parseOptions, Usage } from './cli-options.js'
 import { exportArchive } from './export.js'
+import { hashFile, MANIFEST_FILE } from './manifest.js'
 import { grantStatements } from './grants.js'
 import { runTestDataReport } from './test-data-report.js'
 import { verifyAgainstLive, verifyArchive } from './verify.js'
@@ -23,6 +24,7 @@ async function runExport(args: string[], env: NodeJS.ProcessEnv): Promise<number
   say(`archive: ${dir}`)
   say(`tables: ${manifest.totals.tables}, rows: ${manifest.totals.rows}, receipt files: ${manifest.totals.receipts}`)
   say(`data_checksum: ${manifest.data_checksum}`)
+  say(`manifest_sha256: ${(await hashFile(path.join(dir, MANIFEST_FILE))).sha256}`)
   const nulls = Object.values(manifest.null_references)
   say(`null references: ${nulls.length} column(s), ${nulls.reduce((a, b) => a + b, 0)} value(s)`)
   const kinds = new Map<string, { columns: number; count: number }>()
@@ -32,13 +34,15 @@ async function runExport(args: string[], env: NodeJS.ProcessEnv): Promise<number
 }
 
 async function runVerify(args: string[], env: NodeJS.ProcessEnv): Promise<number> {
-  const { positional, values, flags } = parseOptions(args, ['--against'], ['--expect', '--scratch'])
+  const { positional, values, flags } = parseOptions(args, ['--against'], ['--expect', '--expect-manifest', '--scratch'])
   if (positional.length !== 1) throw new Usage('verify needs one archive folder')
   if (values['--scratch'] !== undefined && !flags.has('--against')) throw new Usage('--scratch only applies to --against')
   const expect = values['--expect']
   if (expect !== undefined && !/^[0-9a-f]{64}$/.test(expect)) throw new Usage('--expect needs a data_checksum (64 hex digits)')
+  const expectManifest = values['--expect-manifest']
+  if (expectManifest !== undefined && !/^[0-9a-f]{64}$/.test(expectManifest)) throw new Usage('--expect-manifest needs a sha256 (64 hex digits)')
   const dir = positional[0]!
-  const result = await verifyArchive(dir, { expect })
+  const result = await verifyArchive(dir, { expect, expectManifest })
   for (const failure of result.failures) say(`FAIL ${failure}`)
   let differences: string[] = []
   if (flags.has('--against')) {

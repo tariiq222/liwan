@@ -1,4 +1,4 @@
-import { databaseUrl, exitCode, parseOptions, Usage } from './cli-options.js'
+import { databaseUrl, parseOptions, Usage } from './cli-options.js'
 import { Snapshot } from './snapshot.js'
 
 /**
@@ -89,35 +89,33 @@ function parseArgs(args: string[]): { goLive: string | null } {
 }
 
 /**
- * Print the test-data report. Exit code 0 when the report was produced, whatever it shows; 2 on a usage or database error.
+ * Print the test-data report and return 0: the report was produced, whatever it shows. A usage or database error is thrown to `runCli`, which reports it and exits 2.
  * Nothing is written to the database: the whole run is one READ ONLY snapshot (the archive's own, in UTC) that ends in a rollback.
  */
-export function runTestDataReport(args: string[], env: NodeJS.ProcessEnv): Promise<number> {
-  return exitCode(async () => {
-    const { goLive } = parseArgs(args)
-    const snapshot = await Snapshot.open(databaseUrl(env))
-    try {
-      await snapshot.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`)
-      const database = await one(snapshot, 'SELECT current_database() AS v')
-      const signals: Signal[] = []
-      for (const p of probes(goLive)) signals.push(await probe(snapshot, p))
-      const lines = await context(snapshot)
+export async function runTestDataReport(args: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  const { goLive } = parseArgs(args)
+  const snapshot = await Snapshot.open(databaseUrl(env))
+  try {
+    await snapshot.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`)
+    const database = await one(snapshot, 'SELECT current_database() AS v')
+    const signals: Signal[] = []
+    for (const p of probes(goLive)) signals.push(await probe(snapshot, p))
+    const lines = await context(snapshot)
 
-      const out = [
-        'TEST-DATA REPORT FOR THE BILLING TABLES',
-        'This report does not decide anything. It lists signals; a person reads them, decides, and records the decision.',
-        'Counts, signal names and at most 5 example ids only. No names, emails, references or amounts are printed.',
-        '',
-        `database name looks like a test database: ${DATABASE_NAME_PATTERN.test(database) ? 'yes' : 'no'}`,
-        ...lines,
-        goLive ? `go-live date given: ${goLive}` : 'go-live date not given: the signal issued_invoices_before_go_live is not computed',
-        '',
-        'strength: strong = a fact about how the money moved; unknown = does not say; weak = a hint that can be wrong.',
-        'points_to: real = looks like real customer money; test = looks like a fixture; unclear = cannot tell.',
-        ...signals.map(render),
-      ]
-      process.stdout.write(`${out.join('\n')}\n`)
-      return 0
-    } finally { await snapshot.close() }
-  })
+    const out = [
+      'TEST-DATA REPORT FOR THE BILLING TABLES',
+      'This report does not decide anything. It lists signals; a person reads them, decides, and records the decision.',
+      'Counts, signal names and at most 5 example ids only. No names, emails, references or amounts are printed.',
+      '',
+      `database name looks like a test database: ${DATABASE_NAME_PATTERN.test(database) ? 'yes' : 'no'}`,
+      ...lines,
+      goLive ? `go-live date given: ${goLive}` : 'go-live date not given: the signal issued_invoices_before_go_live is not computed',
+      '',
+      'strength: strong = a fact about how the money moved; unknown = does not say; weak = a hint that can be wrong.',
+      'points_to: real = looks like real customer money; test = looks like a fixture; unclear = cannot tell.',
+      ...signals.map(render),
+    ]
+    process.stdout.write(`${out.join('\n')}\n`)
+    return 0
+  } finally { await snapshot.close() }
 }

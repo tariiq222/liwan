@@ -121,7 +121,7 @@ order payment_state: not_required, awaiting_payment, paid, refund_pending, refun
 
 What is not in the archive
 --------------------------
-Card tokens (only whether a saved card has a token), provider secrets and payer links, confirmation codes, and the contact names and logins of administrators are never archived.
+Card tokens (not even whether a saved card has one), provider secrets and payer links, confirmation codes, and the contact names and logins of administrators are never archived.
 schema.json lists, per table, the columns that are withheld and why. Free-form operational detail (error texts, details of deletion steps) is withheld too; manifest.json counts what was dropped.
 
 Checking an archive

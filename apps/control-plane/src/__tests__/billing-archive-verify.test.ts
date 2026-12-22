@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Client } from 'pg'
 import { exportArchive } from '../billing-archive/export.js'
-import { dataChecksum, hashFile, listFiles, MANIFEST_FILE, SUMS_FILE, sumsText } from '../billing-archive/manifest.js'
+import { dataChecksum, hashFile, listFiles, MANIFEST_FILE, referenceClosure, SUMS_FILE, sumsText } from '../billing-archive/manifest.js'
 import { verifyAgainstLive, verifyArchive } from '../billing-archive/verify.js'
 import { createFixtureDb, hasDatabase, ID, type FixtureDb } from './billing-archive-fixtures.js'
 
@@ -134,6 +134,97 @@ suite('billing archive verify', () => {
     const manifest = JSON.parse(await readFile(path.join(archive, MANIFEST_FILE), 'utf8'))
     expect((await verifyArchive(archive, { expect: manifest.data_checksum })).failures).toEqual([])
     expect((await verifyArchive(archive, { expect: 'a'.repeat(64) })).failures).toEqual(['manifest.json: data_checksum is not the expected one'])
+  })
+
+  it('fails a stray root file named like an Object.prototype member as unlisted', async () => {
+    const dir = await copy()
+    for (const name of ['constructor', 'toString', 'valueOf']) await writeFile(path.join(dir, name), 'x')
+    const failures = await failuresOf(dir)
+    for (const name of ['constructor', 'toString', 'valueOf']) expect(failures).toContain(`${name}: in the archive but not in SHA256SUMS`)
+  })
+
+  it('--expect-manifest fails when the sha256 of manifest.json is another one, also after the manifest was edited', async () => {
+    const sha = (await hashFile(path.join(archive, MANIFEST_FILE))).sha256
+    expect((await verifyArchive(archive, { expectManifest: sha })).failures).toEqual([])
+    expect((await verifyArchive(archive, { expectManifest: 'a'.repeat(64) })).failures).toEqual(['manifest.json: sha256 is not the expected one'])
+    const dir = await copy()
+    await editManifest(dir, manifest => { manifest.source.label = 'edited' })
+    expect((await verifyArchive(dir, { expectManifest: sha })).failures).toEqual(['manifest.json: sha256 is not the expected one'])
+  })
+
+  it('recounts manifest.totals from the tables and the receipt files', async () => {
+    const dir = await copy()
+    await editManifest(dir, manifest => { manifest.totals.receipts_bytes += 1; manifest.totals.receipts += 1; manifest.totals.tables += 1 })
+    const failures = await failuresOf(dir)
+    for (const key of ['receipts_bytes', 'receipts', 'tables']) expect(failures).toContain(`totals.${key}: differs from the data files`)
+    expect(failures).not.toContain('totals.rows')
+  })
+
+  it('fails when a line is removed and the table entry, the sums and the manifest are all resealed to match but totals.rows is not', async () => {
+    const dir = await copy()
+    const file = path.join(dir, 'tables', 'workspace_slugs.ndjson')
+    await writeFile(file, '')
+    await reseal(dir)
+    await editManifest(dir, manifest => { manifest.tables.workspace_slugs.archived_rows = 0; manifest.tables.workspace_slugs.source_rows = 0 })
+    const failures = await failuresOf(dir)
+    expect(failures).toContain('totals.rows: differs from the data files')
+    expect(failures).not.toContain('lines, the manifest says')
+  })
+
+  it('checks columns_excluded against the registry and source.schema_version against the registry', async () => {
+    const dir = await copy()
+    await editManifest(dir, manifest => { manifest.tables.payment_methods.columns_excluded = []; manifest.source.schema_version = 97 })
+    const failures = await failuresOf(dir)
+    expect(failures).toContain("payment_methods: columns_excluded differs from the registry's withheld columns")
+    expect(failures).toContain("manifest.json: source.schema_version is not the registry's 98")
+  })
+
+  it('recomputes the anomalies from the data files: an entry deleted from the manifest fails, and so does one added', async () => {
+    const dir = await copy()
+    const file = path.join(dir, 'tables', 'payment_events.ndjson')
+    const dangling = '00000000-0000-4000-8000-0000000fffff'
+    await writeFile(file, (await readFile(file, 'utf8')).replace(`"attempt_id":"${ID.attemptLive}"`, `"attempt_id":"${dangling}"`))
+    await reseal(dir)
+    const manifest = JSON.parse(await readFile(path.join(dir, MANIFEST_FILE), 'utf8'))
+    const found = await referenceClosure(dir, manifest.exclusions)
+    expect(found.anomalies).toHaveLength(1)
+    await editManifest(dir, m => { m.anomalies = found.anomalies })
+    expect(await failuresOf(dir)).toBe('')
+    await editManifest(dir, m => { m.anomalies = [] })
+    expect(await failuresOf(dir)).toBe('anomalies: the reference closure differs from the manifest')
+    await editManifest(dir, m => { m.anomalies = [...found.anomalies, { kind: 'made_up', table: 'orders', column: 'id', count: 1 }] })
+    expect(await failuresOf(dir)).toContain('anomalies: kind made_up is not one this tool derives from the data files')
+  })
+
+  it('requires the invoice_lines_do_not_add_up anomaly to equal the mismatches the invoice lines give', async () => {
+    const dir = await copy()
+    const file = path.join(dir, 'tables', 'invoice_lines.ndjson')
+    const text = await readFile(file, 'utf8')
+    expect(text).toContain('"amount_minor":"10000"')
+    await writeFile(file, text.replace('"amount_minor":"10000"', '"amount_minor":"10001"'))
+    await reseal(dir)
+    await editManifest(dir, manifest => { manifest.control_totals.invoice_line_mismatches = [ID.invoicePaid] })
+    expect(await failuresOf(dir)).toContain('anomalies: invoice_lines_do_not_add_up differs from the invoice lines in the data files')
+    await editManifest(dir, manifest => { manifest.anomalies = [{ kind: 'invoice_lines_do_not_add_up', table: 'invoices', column: 'subtotal_minor', count: 1, sample_ids: [ID.invoicePaid] }] })
+    expect(await failuresOf(dir)).not.toContain('invoice_lines_do_not_add_up')
+  })
+
+  it('prints no workspace slug when a line of workspace_slugs is damaged', async () => {
+    const dir = await copy()
+    const file = path.join(dir, 'tables', 'workspace_slugs.ndjson')
+    const text = await readFile(file, 'utf8')
+    expect(text).toContain('fixture-co')
+    await writeFile(file, text.replace('"state":"active",', ''))
+    const failures = await failuresOf(dir)
+    expect(failures).toContain("tables/workspace_slugs.ndjson: a line (key not printed) does not carry the registry's columns")
+    expect(failures).not.toContain('fixture-co')
+  })
+
+  it('--against compares the anomalies, null references and totals of the manifest with the live export', async () => {
+    const dir = await copy()
+    await editManifest(dir, manifest => { manifest.anomalies = [{ kind: 'made_up', table: 'orders', column: 'id', count: 1 }]; manifest.null_references = {}; manifest.totals.rows += 1 })
+    const differences = (await verifyAgainstLive(dir, fx.readerUrl)).join('\n')
+    for (const what of ['anomalies', 'null_references', 'totals']) expect(differences).toContain(`${what}: the manifest differs from the live export`)
   })
 
   it('--against fails an archive whose source counts and exclusions were edited to stay consistent offline', async () => {
