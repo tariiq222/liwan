@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import * as contracts from '@liwan/contracts'
+import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { ApiError } from '../../../composables/useApi'
 import * as integrationLabels from '../../../utils/integrationLabels'
@@ -9,17 +10,6 @@ import * as integrationMessaging from '../../../utils/integrationMessaging'
 import { providers, twilio, unifonic } from '../../../../stories/settings/integrationFixtures'
 
 const filename = resolve(import.meta.dirname, '../CommunicationSenderForm.vue')
-
-type Node = { type: string; props: Record<string, any>; children: Node[]; parent: Node | null; text?: string }
-const node = (type = 'root'): Node => ({ type, props: {}, children: [], parent: null })
-const renderer = Vue.createRenderer<Node, Node>({
-  patchProp: (el, key, _old, value) => { el.props[key] = value },
-  insert(el, parent) { el.parent = parent; parent.children.push(el) },
-  remove(el) { if (el.parent) el.parent.children.splice(el.parent.children.indexOf(el), 1) },
-  createElement: node, createText: text => ({ ...node('text'), text }), createComment: text => ({ ...node('comment'), text }),
-  setText: (el, text) => { el.text = text }, setElementText: (el, text) => { el.text = text; el.children = [] },
-  parentNode: el => el.parent, nextSibling: el => el.parent?.children[el.parent.children.indexOf(el) + 1] ?? null,
-})
 
 const passthrough = Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs, slots }) { return () => Vue.h('div', attrs, slots.default?.()) } })
 // A select keeps what the form hands it (items, model value) and lets a test choose an option.
@@ -30,9 +20,8 @@ const stubs = {
   USelect: select,
 }
 
-const find = (root: Node, testId: string): Node | undefined =>
-  root.props['data-testid'] === testId ? root : root.children.map(child => find(child, testId)).find(Boolean)
-const values = (items: { value: string }[]) => items.map(item => item.value)
+const byTestId = (root: HostNode, testId: string) => findNode(root, candidate => candidate.props['data-testid'] === testId)
+const values = (items: unknown) => (items as { value: string }[]).map(item => item.value)
 
 async function mount(accounts: unknown[]) {
   const component = loadShared(filename, {
@@ -51,18 +40,19 @@ async function mount(accounts: unknown[]) {
     },
     globals: { useI18n: () => ({ t: (key: string) => key, te: () => false }) },
   })
-  const app = renderer.createApp(component, { backTo: '/settings/apps/integrations' })
+  const app = hostRenderer.createApp(component, { backTo: '/settings/apps/integrations' })
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
-  const root = node()
+  const root = createHostNode()
   app.mount(root)
   await Vue.nextTick()
   return {
-    channels: () => values(find(root, 'communication-sender-channel')!.props.items),
-    kinds: () => values(find(root, 'communication-sender-kind')!.props.items),
-    channel: () => find(root, 'communication-sender-channel')!.props.modelValue,
-    kind: () => find(root, 'communication-sender-kind')!.props.modelValue,
+    channels: () => values(byTestId(root, 'communication-sender-channel')!.props.items),
+    kinds: () => values(byTestId(root, 'communication-sender-kind')!.props.items),
+    channel: () => byTestId(root, 'communication-sender-channel')!.props.modelValue,
+    kind: () => byTestId(root, 'communication-sender-kind')!.props.modelValue,
     async choose(testId: string, value: unknown) {
-      find(root, testId)!.props['onUpdate:modelValue'](value)
+      const update = byTestId(root, testId)!.props['onUpdate:modelValue'] as (next: unknown) => void
+      update(value)
       await Vue.nextTick()
     },
   }

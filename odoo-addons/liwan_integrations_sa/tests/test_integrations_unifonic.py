@@ -207,10 +207,13 @@ class TestUnifonicConnection(LiwanIntegrationsCase):
     def test_the_provider_is_offered_with_its_sender_kinds(self):
         by_code = {item['code']: item for item in self.api('GET', f'{BASE}/providers').json()['items']}
         self.assertEqual(by_code['unifonic']['secrets'], ['app_sid'])
+        self.assertEqual(by_code['unifonic']['capabilities'], ['messaging.send'])
         self.assertEqual(by_code['unifonic']['sender_kinds'], {'sms': ['alphanumeric']})
+        self.assertIn('messaging.templates', by_code['twilio']['capabilities'])
         self.assertEqual(by_code['twilio']['sender_kinds'], {
             'sms': ['alphanumeric', 'number', 'service'], 'whatsapp': ['number', 'service'], 'voice': ['number'],
         })
+        self.assertEqual(by_code['meta']['capabilities'], [])
         self.assertEqual(by_code['meta']['sender_kinds'], {})
 
     def test_an_ambiguous_probe_answer_connects_nothing(self):

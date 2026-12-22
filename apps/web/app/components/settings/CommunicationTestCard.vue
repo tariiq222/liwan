@@ -2,6 +2,7 @@
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import CommunicationMessageStatus from '@/components/settings/CommunicationMessageStatus.vue'
 import { ApiError } from '@/composables/useApi'
+import { useIntegrationProviders } from '@/composables/useIntegrationProviders'
 import { useIntegrationSenders, useRetryMessage, useSendTestMessage, useTestMessage } from '@/composables/useIntegrationCommunications'
 import { integrationErrorText, integrationServerMessage } from '@/utils/integrationLabels'
 import type { IntegrationMessageStateView, IntegrationMessagingTest } from '@liwan/contracts'
@@ -9,35 +10,49 @@ import { messageIsFinal, parseTemplateVariables } from '@/utils/integrationMessa
 
 // The messaging test: send one message from a sender of the company and watch it move (queued, sent, delivered). A
 // free-text test carries a fixed Arabic body written by the server, so the form collects only the sender and the number;
-// a template test adds the approved template's SID and its variables. The test routes need integrations.manage and not
-// the log capability, so an admin can send and watch a test without reading the company's messages. Retrying a failed or
-// unconfirmed message is a log action: it also needs the log capability (`canRetry`).
+// a template test adds the approved template's SID and its variables and is offered only when the sender's provider
+// declares `messaging.templates`. The test routes need integrations.manage and not the log capability, so an admin can
+// send and watch a test without reading the company's messages. Retrying a failed or unconfirmed message is a log action:
+// it also needs the log capability (`canRetry`).
 const props = defineProps<{ canManage: boolean, canRetry: boolean }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const idBase = useId()
 
 const senders = useIntegrationSenders({ active: true, page: 1 }, () => props.canManage)
-const senderItems = computed(() => (senders.data.value?.items ?? []).filter(sender => sender.channel === 'sms' || sender.channel === 'whatsapp')
+const providers = useIntegrationProviders(() => props.canManage)
+const loadError = computed(() => senders.error.value ?? providers.error.value)
+const messagingSenders = computed(() => (senders.data.value?.items ?? []).filter(sender => sender.channel === 'sms' || sender.channel === 'whatsapp'))
+const senderItems = computed(() => messagingSenders.value
   .map(sender => ({ label: `${sender.value} · ${t(`integrations.communications.channel.${sender.channel}`)}`, value: sender.id })))
 const send = useSendTestMessage()
 const retry = useRetryMessage()
 
 const senderId = ref<number | undefined>(undefined)
 watch(senderItems, items => { if (senderId.value === undefined && items.length === 1) senderId.value = items[0]!.value }, { immediate: true })
+const selectedSender = computed(() => messagingSenders.value.find(sender => sender.id === senderId.value))
+const providerCanTemplate = (code: string) => Boolean((providers.data.value?.items ?? []).find(provider => provider.code === code)?.capabilities.includes('messaging.templates'))
+const canSendTemplates = computed(() => (selectedSender.value ? providerCanTemplate(selectedSender.value.provider) : messagingSenders.value.some(sender => providerCanTemplate(sender.provider))))
 const to = ref('')
 const mode = ref('text')
 const contentSid = ref('')
 const variables = ref('')
 const fieldErrors = ref<Record<string, string>>({})
 const failure = ref('')
+watch(canSendTemplates, allowed => {
+  if (!allowed) {
+    mode.value = 'text'
+    delete fieldErrors.value.content_sid
+    delete fieldErrors.value.content_variables
+  }
+}, { immediate: true })
 
 const testId = ref<number | null>(null)
 const result = useTestMessage(testId)
 const message = computed<IntegrationMessageStateView | undefined>(() => (testId.value === null ? undefined : result.data.value))
 const polling = computed(() => message.value !== undefined && !messageIsFinal(message.value) && result.isFetching.value)
 const busy = computed(() => !hydrated.value || !props.canManage || send.isPending.value)
-const dirty = computed(() => Boolean(to.value.trim() || contentSid.value.trim() || variables.value.trim()))
+const dirty = computed(() => Boolean(to.value.trim() || (canSendTemplates.value && (contentSid.value.trim() || variables.value.trim()))))
 
 const modeItems = computed(() => [
   { label: t('integrations.communications.test.modeText'), value: 'text' },
@@ -55,8 +70,9 @@ async function submit() {
   const problems: Record<string, string> = {}
   if (senderId.value === undefined) problems.sender_id = t('integrations.communications.test.senderRequired')
   if (!E164.test(number)) problems.to = t('integrations.communications.test.toInvalid')
-  const vars = mode.value === 'template' ? parseTemplateVariables(variables.value) : {}
-  if (mode.value === 'template' && !CONTENT_SID.test(contentSid.value.trim())) problems.content_sid = t('integrations.communications.test.templateInvalid')
+  const useTemplate = canSendTemplates.value && mode.value === 'template'
+  const vars = useTemplate ? parseTemplateVariables(variables.value) : {}
+  if (useTemplate && !CONTENT_SID.test(contentSid.value.trim())) problems.content_sid = t('integrations.communications.test.templateInvalid')
   if (vars === null) problems.content_variables = t('integrations.communications.test.variablesInvalid')
   const first = Object.keys(problems)[0]
   if (first) {
@@ -66,7 +82,7 @@ async function submit() {
   const body: IntegrationMessagingTest = {
     sender_id: senderId.value as number,
     to: number,
-    ...(mode.value === 'template' ? { content_sid: contentSid.value.trim(), ...(vars && Object.keys(vars).length ? { content_variables: vars } : {}) } : {}),
+    ...(useTemplate ? { content_sid: contentSid.value.trim(), ...(vars && Object.keys(vars).length ? { content_variables: vars } : {}) } : {}),
   }
   try {
     testId.value = (await send.mutateAsync(body)).id
@@ -91,7 +107,7 @@ async function retryMessage() {
 
 <template>
   <SharedRecordSection id="test" variant="panel" class="liwan-settings-anchor" :title="t('integrations.communications.test.title')" :description="t('integrations.communications.test.hint')" data-testid="communication-test">
-    <SharedPageState empty-icon="i-lucide-message-square-text" :loading="senders.isLoading.value" :error="senders.error.value" :empty="canManage && senderItems.length === 0" :empty-text="t('integrations.communications.test.noSender')" :empty-description="t('integrations.communications.test.noSenderHint')" @retry="senders.refetch()">
+    <SharedPageState empty-icon="i-lucide-message-square-text" :loading="senders.isLoading.value || providers.isLoading.value" :error="loadError" :empty="canManage && senderItems.length === 0" :empty-text="t('integrations.communications.test.noSender')" :empty-description="t('integrations.communications.test.noSenderHint')" @retry="senders.refetch(); providers.refetch()">
       <SharedForbiddenState v-if="!canManage" :description="t('integrations.errors.forbidden')" />
       <div v-else class="grid gap-4 text-start">
         <UForm :state="{ senderId, to, mode, contentSid }" class="grid gap-4" novalidate :loading-auto="false" @submit="submit">
@@ -102,8 +118,8 @@ async function retryMessage() {
           <UFormField :label="t('integrations.communications.test.to')" :description="t('integrations.communications.test.toHint')" name="to" required :error="fieldErrors.to">
             <UInput :id="`${idBase}-to`" v-model="to" type="tel" dir="ltr" autocomplete="off" class="w-full" :disabled="busy" data-testid="communication-test-to" />
           </UFormField>
-          <SharedSegmentedControl v-model="mode" :label="t('integrations.communications.test.mode')" :items="modeItems" :disabled="busy" data-testid="communication-test-mode" />
-          <p v-if="mode === 'text'" class="text-sm text-muted" data-testid="communication-test-text-hint">{{ t('integrations.communications.test.textHint') }}</p>
+          <SharedSegmentedControl v-if="canSendTemplates" v-model="mode" :label="t('integrations.communications.test.mode')" :items="modeItems" :disabled="busy" data-testid="communication-test-mode" />
+          <p v-if="!canSendTemplates || mode === 'text'" class="text-sm text-muted" data-testid="communication-test-text-hint">{{ t('integrations.communications.test.textHint') }}</p>
           <template v-else>
             <UFormField :label="t('integrations.communications.test.template')" :description="t('integrations.communications.test.templateHint')" name="content_sid" required :error="fieldErrors.content_sid">
               <UInput :id="`${idBase}-content_sid`" v-model="contentSid" dir="ltr" autocomplete="off" class="w-full" :disabled="busy" data-testid="communication-test-template" />

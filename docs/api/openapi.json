@@ -115211,6 +115211,19 @@
         ],
         "type": "object"
       },
+      "IntegrationProviderCapabilitySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "messaging.send",
+          "messaging.templates",
+          "messaging.status",
+          "senders.list",
+          "voice.call",
+          "voice.status",
+          "lookup"
+        ],
+        "type": "string"
+      },
       "IntegrationProviderListSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -115233,6 +115246,21 @@
                     "external"
                   ],
                   "type": "string"
+                },
+                "capabilities": {
+                  "items": {
+                    "enum": [
+                      "messaging.send",
+                      "messaging.templates",
+                      "messaging.status",
+                      "senders.list",
+                      "voice.call",
+                      "voice.status",
+                      "lookup"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "code": {
                   "minLength": 1,
@@ -115324,6 +115352,7 @@
                 "uses",
                 "settings_path",
                 "oauth_ready",
+                "capabilities",
                 "sender_kinds"
               ],
               "type": "object"
@@ -115360,6 +115389,21 @@
               "external"
             ],
             "type": "string"
+          },
+          "capabilities": {
+            "items": {
+              "enum": [
+                "messaging.send",
+                "messaging.templates",
+                "messaging.status",
+                "senders.list",
+                "voice.call",
+                "voice.status",
+                "lookup"
+              ],
+              "type": "string"
+            },
+            "type": "array"
           },
           "code": {
             "minLength": 1,
@@ -115451,6 +115495,7 @@
           "uses",
           "settings_path",
           "oauth_ready",
+          "capabilities",
           "sender_kinds"
         ],
         "type": "object"

@@ -188,6 +188,10 @@ class TestTwilioConnectApi(TwilioCase):
     def test_twilio_is_offered_and_connects_with_the_account_name(self):
         providers = {item['code']: item for item in self.api('GET', f'{BASE}/providers').json()['items']}
         self.assertEqual(providers['twilio']['secrets'], ['auth_token'])
+        self.assertEqual(
+            providers['twilio']['capabilities'],
+            ['senders.list', 'messaging.send', 'messaging.templates', 'messaging.status', 'voice.call', 'voice.status', 'lookup'],
+        )
         with twilio_http(answer(200, {'friendly_name': 'Acme Twilio', 'status': 'active'})):
             result = self.connect()
         self.assertEqual(result.status_code, 201, result.text)

@@ -40,7 +40,7 @@ describe('parseTemplateVariables', () => {
 })
 
 describe('providerHasSenders', () => {
-  const provider = (sender_kinds: IntegrationProvider['sender_kinds']): IntegrationProvider => ({ code: 'x', auth: 'keys', secrets: [], generated_secrets: [], attributes: [], uses: [{ key: 'x.messaging', owner: 'o' }], settings_path: null, oauth_ready: null, sender_kinds })
+  const provider = (sender_kinds: IntegrationProvider['sender_kinds']): IntegrationProvider => ({ code: 'x', auth: 'keys', secrets: [], generated_secrets: [], attributes: [], uses: [{ key: 'x.messaging', owner: 'o' }], settings_path: null, oauth_ready: null, capabilities: [], sender_kinds })
   it('is true for a provider that names sender kinds and false for one that names none', () => {
     expect(providerHasSenders(provider({ sms: ['alphanumeric'] }))).toBe(true)
     expect(providerHasSenders(provider({ voice: ['number'] }))).toBe(true)

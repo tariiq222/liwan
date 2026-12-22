@@ -93,7 +93,7 @@ describe('the connections card of /settings/integrations', () => {
 })
 
 const providersCard = resolve(import.meta.dirname, '../../components/settings/IntegrationProvidersCard.vue')
-const OAUTH = { code: 'tiktok', auth: 'oauth', secrets: [], generated_secrets: [], attributes: [], uses: [], settings_path: null }
+const OAUTH = { code: 'tiktok', auth: 'oauth', secrets: [], generated_secrets: [], attributes: [], uses: [], settings_path: null, capabilities: [], sender_kinds: {} }
 
 async function renderProviders(items: unknown[]) {
   const component = loadShared(providersCard, {

@@ -23,7 +23,8 @@ CONNECTION_KEYS = {
     'token_expires_at', 'secrets', 'used_by', 'webhooks', 'settings_path',
 }
 PROVIDER_KEYS = {
-    'code', 'auth', 'secrets', 'generated_secrets', 'attributes', 'uses', 'settings_path', 'oauth_ready', 'sender_kinds',
+    'code', 'auth', 'secrets', 'generated_secrets', 'attributes', 'uses', 'settings_path', 'oauth_ready', 'capabilities',
+    'sender_kinds',
 }
 GOOD_PROBE = patch.object(meta, 'probe', return_value='Acme Business')
 
