@@ -38,6 +38,7 @@ function fixture() {
     if (sql.includes('FROM vendor_account_roles')) return result([{role:'sales_manager'},{role:'operations'}])
     if (sql.includes('FROM tenants')) return result([{}])
     if (sql.includes('FROM shared_registry_bindings')) return result([{ ...binding, registryRevision:flags.registryRevision, host:'a.invalid', enabled:flags.enabled }])
+    if (sql.startsWith('UPDATE entitlement_state SET status_pushed=NULL')) return result()
     if (sql.startsWith('UPDATE shared_restore_approvals SET consumed_at=')) {
       if (flags.approvalConsumed) return result()
       flags.approvalConsumed = true

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { PoolClient } from 'pg'
+import { deletionHoldProvider } from '../entitlements/providers.js'
 
 /** SQL: the dedupe key of the `type` notice of the hold the request row `alias` is in (hold 1 has the bare key, later holds carry their number). */
 export const noticeKeySql = (type: string, alias: string) => `CASE WHEN ${alias}.hold_notice_seq = 1 THEN '${type}:' || ${alias}.id ELSE '${type}:' || ${alias}.id || ':' || ${alias}.hold_notice_seq END`
@@ -25,31 +26,25 @@ export function canonicalJson(value: unknown): string {
 }
 export const planDigestOf = (value: unknown): string => createHash('sha256').update(canonicalJson(value), 'utf8').digest('hex')
 
-/** The checks a request must pass before its plan is frozen, in order. A failed check defers the deletion; nothing here ever fails it. */
-const CHECKS: { code: string; sql: string }[] = [
-  { code: 'due_notice_delivered', sql: `EXISTS (SELECT 1 FROM commercial_outbox o JOIN tenant_deletion_requests r ON r.id::text=o.aggregate_id WHERE o.kind='tenant_deletion.notice' AND o.aggregate_id=$3::text
-      AND o.status='done' AND o.payload->>'delivered'='true' AND o.dedupe_key=${noticeKeySql('due', 'r')})` },
-  { code: 'no_payment_in_flight', sql: `NOT EXISTS (SELECT 1 FROM payment_attempts a JOIN orders o ON o.id=a.order_id WHERE o.customer_id=$1
-      AND (a.status='unknown' OR (a.status IN ('created','redirected','pending') AND a.updated_at > now() - interval '24 hours') OR a.payment_hold_until > now()))` },
-  { code: 'no_payment_after_due', sql: `NOT EXISTS (SELECT 1 FROM payment_attempts a JOIN orders o ON o.id=a.order_id WHERE o.customer_id=$1 AND a.status='succeeded'
-      AND (a.succeeded_at > $4::timestamptz OR (a.kind='bank_transfer' AND a.created_at > $4::timestamptz)) AND o.payment_state <> 'refunded')` },
-  // A transfer the customer says it made and the operator has not recorded or rejected yet: money may be in the bank for an invoice that is still issued.
-  { code: 'no_transfer_pending', sql: `NOT EXISTS (SELECT 1 FROM bank_transfer_claims k JOIN invoices i ON i.id=k.invoice_id WHERE i.customer_id=$1 AND (i.status='issued' OR k.receipt_id IS NOT NULL))` },
-  { code: 'no_charging_renewal', sql: `NOT EXISTS (SELECT 1 FROM renewals r JOIN orders o ON o.id=r.order_id WHERE o.customer_id=$1 AND r.status='charging')` },
-  { code: 'no_unfulfilled_order', sql: `NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id=$1 AND NOT o.cancelled AND o.payment_state='paid'
-      AND o.fulfillment_state IN ('queued','applying','failed','needs_intervention'))` },
-  { code: 'no_free_base_lock', sql: `NOT EXISTS (SELECT 1 FROM free_base_locks f JOIN subscriptions s ON s.id=f.subscription_id WHERE s.customer_id=$1 AND f.state IN ('pending','ordered'))` },
+type Check = { code: string; sql: string }
+/** The first check: the customer was told the deletion is due. */
+const DUE_NOTICE: Check = { code: 'due_notice_delivered', sql: `EXISTS (SELECT 1 FROM commercial_outbox o JOIN tenant_deletion_requests r ON r.id::text=o.aggregate_id WHERE o.kind='tenant_deletion.notice' AND o.aggregate_id=$3::text
+      AND o.status='done' AND o.payload->>'delivered'='true' AND o.dedupe_key=${noticeKeySql('due', 'r')})` }
+/** The engine's checks after the commercial source's holds. */
+const ENGINE_CHECKS: Check[] = [
   { code: 'no_shared_job', sql: `NOT EXISTS (SELECT 1 FROM shared_jobs WHERE control_tenant_id=$2 AND state IN ('queued','running','needs_intervention'))` },
   { code: 'no_restore_pending', sql: `NOT EXISTS (SELECT 1 FROM shared_restore_approvals WHERE control_tenant_id=$2 AND consumed_at IS NULL AND expires_at > now())
       AND NOT EXISTS (SELECT 1 FROM shared_restore_publications WHERE control_tenant_id=$2 AND status='queued')` },
   { code: 'binding_found', sql: `EXISTS (SELECT 1 FROM shared_registry_bindings WHERE control_tenant_id=$2)` },
 ]
+/** The checks a request must pass before its plan is frozen, in order: the due notice, the source's holds, the engine's checks. A failed check defers the deletion; nothing here ever fails it. */
+const prechecks = (): Check[] => [DUE_NOTICE, ...deletionHoldProvider().holds, ...ENGINE_CHECKS]
 /** Deferrals that need the vendor at once (money moved after the window ended); every other deferral alerts only when it lasts 24 hours. */
-export const IMMEDIATE_ALERT_CHECKS: readonly string[] = ['no_payment_after_due', 'no_transfer_pending']
+export const immediateAlert = (code: string): boolean => deletionHoldProvider().holds.some(hold => hold.code === code && hold.immediateAlert)
 
 export async function deletionPrechecks(client: Queryable, request: { id: string; customer_id: string; due_marked_at: Date }, tenantId: string | null): Promise<{ checks: Precheck[]; blocked_by: string | null }> {
   const checks: Precheck[] = []
-  for (const check of CHECKS) {
+  for (const check of prechecks()) {
     // The prefix types all four parameters for every check, whichever of them the check uses.
     const ok = (await client.query(`SELECT ($1::uuid IS NULL OR true) AND ($2::uuid IS NULL OR true) AND ($3::text IS NULL OR true) AND ($4::timestamptz IS NULL OR true) AND ${check.sql} AS ok`, [request.customer_id, tenantId, request.id, request.due_marked_at])).rows[0].ok === true
     checks.push({ code: check.code, ok })
@@ -70,7 +65,7 @@ export async function buildDeletionPlan(client: Queryable, request: { id: string
       restoreCopies: await ids('SELECT DISTINCT target_database AS v FROM shared_restore_approvals WHERE control_tenant_id=$1 ORDER BY 1', [customer.tenant_id]),
       backupIds: await ids('SELECT id AS v FROM shared_backups WHERE control_tenant_id=$1 AND purged_at IS NULL ORDER BY id', [customer.tenant_id]),
     },
-    cardIds: await ids("SELECT id AS v FROM payment_methods WHERE customer_id=$1 AND status<>'removed' ORDER BY id", [request.customer_id]),
+    cardIds: (await deletionHoldProvider().freeze(client, request.customer_id)).cardIds,
     relay: { tenantId: customer.registry_tenant },
     offsite: { prefix: customer.registry_tenant },
   }

@@ -5,7 +5,7 @@ import { sharedReconfigureJobSchema, type SharedReconfigureJob } from '@liwan/co
 import { recoverPaidFulfillment, scheduleFulfillmentRecovery } from '../commercial/paid-fulfillment-recovery.js'
 import { refundCreditNote } from '../commercial/settlements.js'
 import { transaction } from '../db.js'
-import { recoverableTrialPredecessors } from '../shared/commercial-recovery.js'
+import { recoverableTrialPredecessors } from '../commercial/billing-release-sink.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
 import { assertReconfigureAuthority } from '../shared/subscription-reconfigure.js'
 import { setup, url } from './commercial-helpers.js'
