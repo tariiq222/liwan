@@ -20,4 +20,14 @@
         <field name="interval_type">minutes</field>
         <field name="active" eval="True"/>
     </record>
+    <record id="ir_cron_resolve_card_charges" model="ir.cron">
+        <field name="name">liwan Payments: settle saved-card charges that never got an answer</field>
+        <field name="model_id" ref="model_liwan_payments_service"/>
+        <field name="state">code</field>
+        <field name="code">model._liwan_cron_resolve_card_charges()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">15</field>
+        <field name="interval_type">minutes</field>
+        <field name="active" eval="True"/>
+    </record>
 </odoo>

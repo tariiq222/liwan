@@ -77,6 +77,21 @@ class PaymentTransaction(models.Model):
     # When the reconciliation last asked the gateway about this checkout: each run asks the ones asked
     # longest ago first, so checkouts that never get an answer cannot hold the others out of the batch.
     liwan_gateway_checked_at = fields.Datetime(copy=False, readonly=True)
+    # The key of one off-session charge attempt (a UUID the gateway keeps as the payment id): a retried request with
+    # it returns the first answer instead of charging again, and it is how an attempt whose answer was lost is found.
+    liwan_given_id = fields.Char(copy=False, readonly=True)
+    # Why an off-session charge ended in ``error``: a stable code, never the gateway's text.
+    liwan_charge_reason = fields.Selection(
+        [
+            ('declined', "Declined"),
+            ('authentication_required', "Authentication required"),
+            ('gateway_refused', "Refused by the gateway"),
+            ('never_sent', "Never reached the gateway"),
+        ],
+        copy=False, readonly=True,
+    )
+
+    _liwan_given_id_uniq = models.Constraint('unique(liwan_given_id)', 'A charge key is used once.')
 
     def _process(self, provider_code, payment_data):
         """Check the amount and currency of every notification, not only the first one.
@@ -149,6 +164,12 @@ class PaymentTransaction(models.Model):
         rejections = Collector()
         self.with_context(**{REJECTIONS: rejections})._validate_amount(payment_data)
         return bool(rejections.items)
+
+    def _liwan_charge_fail(self, reason, message):
+        """End this off-session charge as an error that carries its stable ``reason``."""
+        self.ensure_one()
+        self.liwan_charge_reason = reason
+        return self._set_error(message)
 
     def _set_error(self, state_message, extra_allowed_states=()):
         # Record the rejection while _liwan_payments_rejects asks; stock then keeps the state.

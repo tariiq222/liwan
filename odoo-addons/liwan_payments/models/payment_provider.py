@@ -129,8 +129,22 @@ class PaymentProvider(models.Model):
         self.sudo().write(values)
         return True
 
+    def _liwan_payments_missing_credentials(self):
+        """The credential fields the tenant has not entered yet, leaving out the ones the gateway works without."""
+        self.ensure_one()
+        optional = self._liwan_payments_definition().get('optional_credentials', ())
+        return [
+            field for field, present in self._liwan_payments_credentials_present().items()
+            if not present and field not in optional
+        ]
+
     def _liwan_payments_configured(self):
-        return all(self._liwan_payments_credentials_present().values())
+        return not self._liwan_payments_missing_credentials()
+
+    def _liwan_supports_saved_cards(self):
+        """Whether this gateway can keep a payer's card and charge it later without the payer (the registry says)."""
+        self.ensure_one()
+        return bool(self._liwan_payments_definition().get('saved_cards'))
 
     def _liwan_payments_account_country(self):
         """The country code of the tenant's merchant account, or ``None`` when the gateway has none."""

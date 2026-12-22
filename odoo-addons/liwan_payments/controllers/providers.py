@@ -76,7 +76,7 @@ def _parse_state(state):
 
 
 def _require_configured(provider):
-    missing = [field for field, present in provider._liwan_payments_credentials_present().items() if not present]
+    missing = provider._liwan_payments_missing_credentials()
     if missing:
         raise ApiError(
             422, 'provider_not_configured', "enter every credential first", field=f'credentials.{missing[0]}',
