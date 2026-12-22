@@ -145357,14 +145357,28 @@
         "additionalProperties": false,
         "properties": {
           "next_step_ar": {
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "next_step_en": {
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "team_id": {
             "anyOf": [
