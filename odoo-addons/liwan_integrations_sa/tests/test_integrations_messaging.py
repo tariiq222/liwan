@@ -27,7 +27,7 @@ from .test_integrations_twilio import (
 from odoo.addons.liwan_api.tests.common import cover_isolation_routes
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_integrations_sa.models.message import estimate_segments
-from odoo.addons.liwan_integrations_sa.providers import twilio
+from odoo.addons.liwan_integrations_sa.providers import errors, twilio
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MESSAGING = f'{BASE}/messaging'
@@ -196,7 +196,7 @@ class TestMessagingOutcomes(MessagingCase):
         row = self.send()
         refused = requests.ConnectionError('refused')
         with twilio_http(answer(429, {'message': 'Too many'}), refused, answer(429, {}), answer(429, {}), answer(429, {})) as call:
-            with patch.object(twilio.client, '_never_sent', return_value=True):
+            with patch.object(errors, 'never_sent', return_value=True):
                 for attempt, minutes in enumerate((1, 2, 4, 8), start=1):
                     before = fields.Datetime.now()
                     self.run_outbox()

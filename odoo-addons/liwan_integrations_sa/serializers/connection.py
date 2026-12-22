@@ -16,6 +16,8 @@ def dump_provider(provider, uses):
     """Whitelist one provider with the open uses that may hold a connection to it.
 
     ``oauth_ready`` tells whether the operator set the app keys an oauth provider needs (None for other providers).
+    ``capabilities`` names the provider capabilities declared in the registry, in declaration order.
+    ``sender_kinds`` names, per channel, the kinds of sender an account of the provider sends from.
     """
     return {
         'code': provider['code'],
@@ -26,6 +28,8 @@ def dump_provider(provider, uses):
         'uses': [{'key': use['key'], 'owner': use['owner']} for use in uses],
         'settings_path': provider['settings_path'],
         'oauth_ready': _oauth_ready(provider),
+        'capabilities': list(provider['capabilities']),
+        'sender_kinds': {channel: list(kinds) for channel, kinds in provider['sender_kinds'].items()},
     }
 
 
