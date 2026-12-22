@@ -219,6 +219,10 @@ is mailed, not even to the customer contact. A contact or ticket address must be
 is queued while the workspace may not act outward (not paid up, suspended or expired); the ticket operation still
 succeeds.
 
+The caller of an integration intake chooses the requester address, so no mail about such a ticket (acknowledgement,
+reply notice, stage, closed) carries the caller's text: the greeting names nobody and the stage and closed mails give
+the ticket number without its subject. The agent's public reply is still carried by the reply notice.
+
 The presets write `visibility`, `first_response_hours`, `reopen_days`, `resolution_hours` and
 `default_priority`; the rest of a row is left alone.
 

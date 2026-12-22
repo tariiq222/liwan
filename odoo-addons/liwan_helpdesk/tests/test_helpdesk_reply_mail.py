@@ -102,6 +102,8 @@ class HelpdeskReplyMailTest(LiwanHelpdeskCase):
         content = f'{row.subject} {row.body_html}'
         self.assertIn(self.ticket.number, content)
         self.assertIn(middle.name, row.body_html)
+        self.assertIn('Hello Acme customer,', row.body_html)
+        self.assertIn(self.ticket.name, row.body_html)
         self.assertIn(f'/support/{self.ticket.id}?token=', row.body_html)
         self.assertNotIn('odoo', content.lower())
         self.assertFalse(self._stock_rows())

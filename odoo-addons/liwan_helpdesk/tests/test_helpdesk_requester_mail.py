@@ -59,7 +59,9 @@ class HelpdeskRequesterMailTest(LiwanHelpdeskCase):
         self.assertEqual(row.email_to, 'huda@requester.test')
         self.assertIn(ticket.number, row.subject)
         self.assertIn(f'/support/{ticket.id}?token={ticket.liwan_portal_token}', row.body_html)
-        self.assertIn('Huda Ali', row.body_html)
+        self.assertIn('Hello,', row.body_html)
+        self.assertIn('مرحبًا،', row.body_html)
+        self.assertNotIn('Huda Ali', row.body_html)
 
     def test_the_ack_holds_the_next_step_in_both_languages_and_no_ticket_content(self):
         ticket = self._open()
@@ -145,17 +147,20 @@ class HelpdeskRequesterMailTest(LiwanHelpdeskCase):
         self.assertTrue(ticket)
         self.assertFalse(self._rows(ACK_MAIL_KIND, ticket))
 
-    def test_stage_mails_of_an_intake_ticket_go_to_the_requester_by_name(self):
-        ticket = self._open()
+    def test_mails_of_an_intake_ticket_hold_none_of_the_caller_name_or_subject(self):
+        ticket = self._open(name='Huda http://evil.example', subject='Visit http://evil.example')
         stages = self.team._get_applicable_stages()
         middle, closed = stages.filtered(lambda item: not item.closed)[1], stages.filtered('closed')[:1]
         with patch(SENDER, return_value='no-reply@example.test'):
             ticket.write({'stage_id': middle.id})
             ticket.write({'stage_id': closed.id})
-        for kind in (STAGE_MAIL_KIND, CLOSED_MAIL_KIND):
+        for kind in (ACK_MAIL_KIND, STAGE_MAIL_KIND, CLOSED_MAIL_KIND):
             [row] = self._rows(kind, ticket)
             self.assertEqual(row.email_to, 'huda@requester.test')
-            self.assertIn('Huda Ali', row.body_html)
+            content = f'{row.subject} {row.body_html}'
+            self.assertIn(ticket.number, content)
+            self.assertIn('Hello,', row.body_html)
+            self.assertNotIn('evil.example', content)
             self.assertNotIn('Acme customer', row.body_html)
 
     def test_the_ack_link_opens_its_ticket_and_no_other(self):

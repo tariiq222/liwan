@@ -451,13 +451,13 @@ class LiwanHelpdeskService(models.AbstractModel):
         """
         if not self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).requester_reply_mail:
             return self.env['mail.mail']
-        customer = self._liwan_requester_name(ticket)
+        greet_ar, greet_en = self._liwan_greeting(ticket)
         company = ticket.company_id.name
         return self._liwan_mail_customer(
             ticket, REPLY_MAIL_KIND,
             f'رد على طلبك {ticket.number} / Reply to your request {ticket.number}',
-            f'مرحبًا {customer}، رد جديد من {company} على طلبك {ticket.number}.',
-            f'Hello {customer}, {company} replied to your request {ticket.number}.',
+            f'{greet_ar} رد جديد من {company} على طلبك {ticket.number}.',
+            f'{greet_en} {company} replied to your request {ticket.number}.',
             content=Markup(html_sanitize(message.body)),
         )
 
@@ -473,7 +473,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         """
         if not self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).requester_ack_mail:
             return self.env['mail.mail']
-        customer = self._liwan_requester_name(ticket)
+        greet_ar, greet_en = self._liwan_greeting(ticket)
         company = ticket.company_id.name
         next_ar = next_en = ''
         if ticket.liwan_request_type:
@@ -482,14 +482,19 @@ class LiwanHelpdeskService(models.AbstractModel):
         return self._liwan_mail_customer(
             ticket, ACK_MAIL_KIND,
             f'استلمنا طلبك {ticket.number} / We received your request {ticket.number}',
-            f'مرحبًا {customer}، استلمت {company} طلبك ورقمه {ticket.number}.{next_ar}',
-            f'Hello {customer}, {company} received your request {ticket.number}.{next_en}',
+            f'{greet_ar} استلمت {company} طلبك ورقمه {ticket.number}.{next_ar}',
+            f'{greet_en} {company} received your request {ticket.number}.{next_en}',
         )
 
     @api.model
-    def _liwan_requester_name(self, ticket):
-        """Who the mail greets: the person who asked when an integration key named them, else the customer."""
-        return ticket.liwan_requester_name or ticket.partner_id.name or ticket.partner_name or ''
+    def _liwan_greeting(self, ticket):
+        """The Arabic and English openings of a customer mail.
+
+        A ticket an integration key opened (it holds the requester's email) goes to an address the caller chose, so it
+        is greeted by no name: none of the caller's free text may reach that address.
+        """
+        name = not ticket.liwan_requester_email and (ticket.partner_id.name or ticket.partner_name)
+        return (f'مرحبًا {name}،', f'Hello {name},') if name else ('مرحبًا،', 'Hello,')
 
     @api.model
     def _liwan_requester_address(self, ticket):
@@ -512,20 +517,22 @@ class LiwanHelpdeskService(models.AbstractModel):
         """Email the customer that the ticket moved to its current stage, as the company's ``customer_stage_mail`` allows.
 
         ``every_change`` mails any move, ``closed_only`` only a move into a closed stage, ``off`` none. A closed stage is
-        the ``helpdesk.closed`` kind and any other stage ``helpdesk.stage_changed``.
+        the ``helpdesk.closed`` kind and any other stage ``helpdesk.stage_changed``. The text names the ticket's subject,
+        except on a ticket an integration key opened, whose subject is the caller's text.
         """
         policy = self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).customer_stage_mail
         if policy == 'off' or (policy == 'closed_only' and not ticket.stage_id.closed):
             return self.env['mail.mail']
-        customer = self._liwan_requester_name(ticket)
+        greet_ar, greet_en = self._liwan_greeting(ticket)
+        reference = ticket.number if ticket.liwan_requester_email else f'{ticket.number}: {ticket.name}'
         company, stage = ticket.company_id.name, ticket.stage_id.name
         closed = ticket.stage_id.closed
         return self._liwan_mail_customer(
             ticket, CLOSED_MAIL_KIND if closed else STAGE_MAIL_KIND,
             (f'تم إغلاق طلبك {ticket.number} / Your request {ticket.number} is closed' if closed
              else f'تغيّرت حالة طلبك {ticket.number} / Your request {ticket.number} changed status'),
-            f'مرحبًا {customer}، أصبحت حالة طلبك {ticket.number}: {ticket.name} لدى {company} «{stage}».',
-            f'Hello {customer}, the status of your request {ticket.number}: {ticket.name} at {company} is now "{stage}".',
+            f'{greet_ar} أصبحت حالة طلبك {reference} لدى {company} «{stage}».',
+            f'{greet_en} the status of your request {reference} at {company} is now "{stage}".',
         )
 
     @api.model
