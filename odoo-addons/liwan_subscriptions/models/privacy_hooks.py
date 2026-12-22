@@ -33,7 +33,14 @@ class LiwanSubscriptionsPrivacyHooks(models.AbstractModel):
 
     @api.model
     def _liwan_subscriptions_of(self, partners):
-        return self.env['liwan.subscription'].with_context(active_test=False).search(subscription_domain(partners))
+        """The subscriptions of the parties, ended ones included, as the caller reaches them; none for a caller with no
+        read ACL on them (the service then finds a difference and says ``complete: false``). The ACL and not
+        ``subscriptions.read``: the billing group reads without that capability, and a session also reads the companies
+        where the caller holds it, so rows the service counts as reached must be exported and erased here."""
+        subscriptions = self.env['liwan.subscription']
+        if not subscriptions.has_access('read'):
+            return subscriptions
+        return subscriptions.with_context(active_test=False).search(subscription_domain(partners))
 
     @api.model
     def _liwan_subject_export(self, partners):
