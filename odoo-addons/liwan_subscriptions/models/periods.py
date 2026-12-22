@@ -10,6 +10,7 @@ from datetime import timedelta
 from dateutil.relativedelta import relativedelta
 
 CYCLE_MONTHS = {'monthly': 1, 'quarterly': 3, 'yearly': 12}
+CYCLES = tuple(CYCLE_MONTHS)
 
 
 def period_start(anchor, months, index):

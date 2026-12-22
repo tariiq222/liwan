@@ -19,9 +19,10 @@ class LiwanSubscriptionLine(GatedMixin, models.Model):
     unit_price = fields.Monetary(required=True, default=0.0)
     # The last free day of the line; a line is billed in a charge unless this day is on or after the charge's period end.
     free_until = fields.Date()
-    usage_used = fields.Integer()
-    usage_limit = fields.Integer()
+    usage_used = fields.Float()
+    usage_limit = fields.Float()
 
     _product_once = models.Constraint('UNIQUE(subscription_id, product_id)', 'a product appears once in a subscription')
+    _usage_not_negative = models.Constraint('CHECK(usage_used >= 0 AND usage_limit >= 0)', 'a usage is not negative')
     _quantity_positive = models.Constraint('CHECK(quantity >= 1)', 'the quantity is at least 1')
     _unit_price_not_negative = models.Constraint('CHECK(unit_price >= 0)', 'the price is not negative')

@@ -116,7 +116,6 @@ export const SubscriptionLineSchema = z.object({
 export const SubscriptionChargeSchema = z.object({
   id: Id,
   sequence: z.number().int(),
-  kind: z.literal('cycle'),
   period_start: IsoDay,
   period_end: IsoDay,
   due_on: IsoDay,
@@ -156,6 +155,8 @@ export const SubscriptionRefundSchema = z.object({
 }).strict()
 
 export const SubscriptionSchema = SubscriptionSummarySchema.extend({
+  /** The company's day as the server judges every date by it. */
+  today: IsoDay,
   seller: PersonSchema.nullable(),
   admin: z.object({ name: z.string(), login: z.string() }).strict(),
   paid_until: IsoDay.nullable(),
@@ -173,6 +174,13 @@ export const SubscriptionSchema = SubscriptionSummarySchema.extend({
 }).strict()
 
 export const SubscriptionListSchema = z.object({ items: z.array(SubscriptionSummarySchema), total: Count }).strict()
+
+/** What a bell row of the seller says (`event` of the `subscriptions.notice` row); the web words each by its key. */
+export const SubscriptionNoticeEventSchema = z.enum([
+  'founding_ending', 'payment_overdue', 'suspended', 'suspension_ending', 'ended', 'activated', 'payment_on_ended',
+  'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment', 'refund_ignored',
+  'refund_old_period',
+])
 
 export const SubscriptionLogKindSchema = z.enum([
   'created', 'status', 'founding_end', 'renewal', 'cycle', 'line', 'edit', 'grace', 'payment', 'manual_cover',
@@ -311,6 +319,7 @@ export type SubscriptionUsageWrite = z.infer<typeof SubscriptionUsageWriteSchema
 export type SubscriptionWriteAnswer = z.infer<typeof SubscriptionWriteAnswerSchema>
 export type SubscriptionPullQuery = z.infer<typeof SubscriptionPullQuerySchema>
 export type SubscriptionPullResponse = z.infer<typeof SubscriptionPullResponseSchema>
+export type SubscriptionNoticeEvent = z.infer<typeof SubscriptionNoticeEventSchema>
 export type SubscriptionLine = z.infer<typeof SubscriptionLineSchema>
 export type SubscriptionCharge = z.infer<typeof SubscriptionChargeSchema>
 export type SubscriptionSummary = z.infer<typeof SubscriptionSummarySchema>

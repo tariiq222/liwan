@@ -3,10 +3,9 @@ from odoo import api, fields, models
 
 from .access_service import SETTINGS_MANAGE
 from .errors import invalid
-from .periods import CYCLE_MONTHS
+from .periods import CYCLES
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
-CYCLES = tuple(CYCLE_MONTHS)
 # Ranges of the integer settings, as ``{key: (low, high)}``; the database checks below and the route parser read them.
 INTEGER_RANGES = {
     'grace_days': (1, 90),

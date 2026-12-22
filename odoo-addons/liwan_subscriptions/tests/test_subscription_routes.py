@@ -17,7 +17,7 @@ SUMMARY_KEYS = {
     'renewal_stopped', 'overdue', 'currency', 'amount', 'revision', 'updated_at',
 }
 DETAIL_KEYS = SUMMARY_KEYS | {
-    'seller', 'admin', 'paid_until', 'anchor_date', 'grace_ends_on', 'suspension_ends_on', 'ended_on', 'delivery_state',
+    'today', 'seller', 'admin', 'paid_until', 'anchor_date', 'grace_ends_on', 'suspension_ends_on', 'ended_on', 'delivery_state',
     'delivery_reason', 'workspace_url', 'lines', 'charges', 'refund', 'created_at',
 }
 

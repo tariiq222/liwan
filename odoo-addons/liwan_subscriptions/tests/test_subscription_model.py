@@ -215,24 +215,9 @@ class TestSubscriptionRevision(LiwanSubscriptionsCase):
         unused = self.product('Unused', 'APP-UNUSED', 1.0)
         unused.write({'default_code': False})
 
-    def test_the_snapshot_values_follow_the_contract_shape(self):
-        subscription = self.make(external_ref='EXT-7')
-        values = subscription._liwan_snapshot_values()
-        self.assertEqual(
-            set(values),
-            {
-                'id', 'revision', 'external_ref', 'customer', 'company_profile', 'admin', 'lines', 'cycle', 'status',
-                'founding_ends_on', 'renewal_date', 'covered_until', 'delivery_state', 'updated_at',
-            },
-        )
-        self.assertEqual(values['lines'][0], {'product_code': 'APP-CRM', 'quantity': 5, 'free_until': None})
-        self.assertEqual(values['founding_ends_on'], subscription.founding_ends_on.isoformat())
-        self.assertEqual((values['covered_until'], values['renewal_date']), (None, values['founding_ends_on']))
-        self.assertEqual(set(values['company_profile']), {
-            'name', 'legal_name', 'tax_number', 'commercial_registration', 'address', 'phone', 'email',
-        })
-        self.assertTrue(values['updated_at'].endswith('Z'))
-        self.assertEqual(set(SNAPSHOT_FIELDS) - set(subscription._fields), set())
+    def test_every_snapshot_field_is_a_stored_field_of_the_model(self):
+        for name in SNAPSHOT_FIELDS:
+            self.assertTrue(self.env['liwan.subscription']._fields[name].store, name)
 
     def test_a_revision_never_goes_backwards_across_a_lifecycle(self):
         subscription = self.make()

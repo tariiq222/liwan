@@ -30,6 +30,16 @@ const manifest: AppManifest = {
   ],
   landing: [{ path: '/subscriptions', capability: 'subscriptions.read' }],
   commands: [{ id: 'subscriptions.new-subscription', labelKey: 'subscriptions.new', icon: 'i-lucide-repeat', to: '/subscriptions/new', capability: 'subscriptions.manage' }],
+  // A notice to the seller (a payment that needs a look, a clock that started or stopped) rings its salesperson; the row
+  // opens the subscription and its wording is keyed on the event.
+  bell: {
+    capabilities: ['subscriptions.read'],
+    kinds: [{
+      kind: 'subscriptions.notice',
+      href: row => (typeof row.subscription_id === 'number' ? `/subscriptions/${row.subscription_id}` : null),
+      title: (row, t) => `${t(`subscriptions.bell.${String(row.event)}`)} ${String(row.title)}`,
+    }],
+  },
   routeCapabilities: [
     { pattern: /^\/subscriptions\/new$/, capability: 'subscriptions.manage' },
     { pattern: /^\/subscriptions(?:\/|$)/, capability: 'subscriptions.read' },

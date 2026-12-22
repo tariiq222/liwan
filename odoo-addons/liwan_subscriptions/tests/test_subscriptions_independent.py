@@ -1,9 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Independent attack tests of the Subscriptions addon, written by a tester who did not write it.
-
-A test whose name starts with ``test_`` proves a real defect and is expected to FAIL until the code is fixed; it is
-never skipped. Every other test is expected to pass.
-"""
+"""Independent attack tests of the Subscriptions addon, written by a tester who did not write it: the idempotency of the
+bridge reports, the guards, the revision, the period arithmetic and the boundaries of every clock."""
 from datetime import date, timedelta
 
 from dateutil.relativedelta import relativedelta
@@ -38,7 +35,8 @@ class IndependentCase(LiwanSubscriptionsCase):
     # ---- fixtures ----
 
     def snap(self, subscription):
-        """Everything a refused or repeated call must leave untouched."""
+        """Everything a refused or repeated call must leave untouched. The log counts without its ``alert`` rows: a report
+        the system cannot place tells the seller and says so once in the log (``TestSellerNotices`` checks that)."""
         subscription.invalidate_recordset()
         subscription.charge_ids.invalidate_recordset()
         subscription.line_ids.invalidate_recordset()
@@ -46,7 +44,7 @@ class IndependentCase(LiwanSubscriptionsCase):
             subscription.status, subscription.paid_until, subscription.founding_ends_on, subscription.renewal_stopped,
             subscription.anchor_date, subscription.grace_ends_on, subscription.suspension_ends_on, subscription.ended_on,
             subscription.revision, subscription.cycle, subscription.admin_name, subscription.admin_login,
-            subscription.external_ref, subscription.delivery_state, tuple(subscription.log_ids.ids),
+            subscription.external_ref, subscription.delivery_state, tuple(subscription.log_ids.filtered(lambda row: row.kind != 'alert').ids),
             tuple(
                 (c.id, c.invoice_id, c.settlement, c.settled_on, c.refunded_on, c.period_start, c.period_end, tuple(c.line_ids.ids))
                 for c in subscription.charge_ids

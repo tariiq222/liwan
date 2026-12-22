@@ -13,9 +13,10 @@ from odoo import api, models
 
 _logger = logging.getLogger(__name__)
 
-END_SUSPENSION, END_UNRENEWED, SETTLE_FREE, START_GRACE, AWAIT_INVOICE, SUSPEND = (
-    'end_suspension', 'end_unrenewed', 'settle_free', 'start_grace', 'await_invoice', 'suspend',
+END_SUSPENSION, END_UNRENEWED, SETTLE_FREE, START_GRACE, AWAIT_INVOICE, SUSPEND, PERIOD_MISMATCH = (
+    'end_suspension', 'end_unrenewed', 'settle_free', 'start_grace', 'await_invoice', 'suspend', 'period_mismatch',
 )
+ENDED_NOTICE_DAYS = 3
 BATCH = 50
 FEATURE = 'subscriptions.enabled'
 
@@ -45,7 +46,8 @@ class LiwanSubscriptionTimers(models.Model):
 
     def _liwan_timer_decision(self, today):
         """The one step due on ``today``, or None: ``end_suspension``, ``end_unrenewed``, ``settle_free`` (the due period
-        has nothing to bill), ``start_grace``, ``await_invoice`` (the clock waits for the invoice) or ``suspend``."""
+        has nothing to bill), ``start_grace``, ``await_invoice`` (the clock waits for the invoice), ``suspend`` or
+        ``period_mismatch`` (the paid-until day ends no period: nothing can be billed, the seller is told)."""
         self.ensure_one()
         if self.status == 'ended':
             return None
@@ -55,7 +57,9 @@ class LiwanSubscriptionTimers(models.Model):
             return END_UNRENEWED if today > self._liwan_coverage_end() else None
         if not self._liwan_is_overdue(today):
             return None
-        due = self._liwan_due_charge(today)
+        if self._liwan_expected_period(strict=False) is None:
+            return PERIOD_MISMATCH
+        due = self._liwan_due_charge(today, strict=False)
         if due and due['amount'] <= 0:
             return SETTLE_FREE
         if not self.grace_ends_on:
@@ -83,8 +87,10 @@ class LiwanSubscriptionTimers(models.Model):
                 'suspended', 'timer', 'grace_over', {'suspension_ends_on': ends_on, 'grace_ends_on': False},
             )
             self._liwan_notify('suspended', ends_on)
+        elif decision == PERIOD_MISMATCH:
+            self._liwan_alert('period_mismatch', today, detail='the paid-until day ends no billing period')
         else:
-            self._liwan_notify('await_invoice', today, customer=False)
+            self._liwan_alert('await_invoice', today, detail='the customer has no invoice for the period that is due')
 
     def _liwan_settle_timers(self, today=None):
         """Perform the due step of each subscription (one hop each) and answer ``[(subscription, decision)]``."""
@@ -119,6 +125,14 @@ class LiwanSubscriptionTimers(models.Model):
                 if step:
                     subscription._liwan_notify('suspension_ending', subscription.suspension_ends_on, step)
 
+    @api.model
+    def _liwan_send_ended_notices(self):
+        """The customer's ``ended`` mail of the last days that a closed outward door held back: sent now, once (the sent
+        log decides)."""
+        since = self._liwan_today() - timedelta(days=ENDED_NOTICE_DAYS)
+        for subscription in self.search([('status', '=', 'ended'), ('ended_on', '>=', since)]):
+            subscription._liwan_notify('ended', subscription.ended_on, seller=False)
+
     def _liwan_try_lock(self):
         """Lock this subscription like ``_liwan_lock``, or answer False when another transaction holds it."""
         self.ensure_one()
@@ -138,6 +152,7 @@ class LiwanSubscriptionTimers(models.Model):
         if not self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE):
             return
         cron = self.env['ir.cron']
+        self._liwan_send_ended_notices()
         ids = self.search([('status', '!=', 'ended')], order='id').ids
         cron._commit_progress(remaining=len(ids))
         for start in range(0, len(ids), BATCH):

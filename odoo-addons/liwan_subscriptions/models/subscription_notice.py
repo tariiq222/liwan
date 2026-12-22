@@ -57,7 +57,6 @@ SELLER_EVENTS = (
     *CUSTOMER_TEXTS, 'activated', 'payment_on_ended', 'await_invoice', 'period_mismatch', 'void_after_settlement', 'unknown_payment', 'double_payment',
     'refund_ignored', 'refund_old_period',
 )
-NOTICE_KINDS = SELLER_EVENTS
 
 
 class LiwanSubscriptionNotice(GatedMixin, models.Model):
@@ -69,7 +68,7 @@ class LiwanSubscriptionNotice(GatedMixin, models.Model):
 
     subscription_id = fields.Many2one('liwan.subscription', required=True, ondelete='cascade', index=True)
     company_id = fields.Many2one(related='subscription_id.company_id', store=True, index=True)
-    kind = fields.Selection([(kind, kind) for kind in NOTICE_KINDS], required=True)
+    kind = fields.Selection([(kind, kind) for kind in SELLER_EVENTS], required=True)
     reference_date = fields.Date(required=True)
     step = fields.Integer(required=True, default=0)
     audience = fields.Selection([(audience, audience) for audience in AUDIENCES], required=True)
@@ -86,14 +85,22 @@ class LiwanSubscriptionNotices(models.Model):
 
     def _liwan_notify(self, kind, reference_date, step=0, customer=None, seller=True):
         """Tell the seller (a bell) and, for a customer kind, the customer (a mail) about ``kind``, each once for the
-        ``reference_date`` and ``step``. Safe to call again."""
+        ``reference_date`` and ``step``; True when the seller's notice was new. Safe to call again."""
         self.ensure_one()
         if customer is None:
             customer = kind in CUSTOMER_TEXTS
-        if seller:
-            self._liwan_notify_seller(kind, reference_date, step)
+        new = self._liwan_notify_seller(kind, reference_date, step) if seller else False
         if customer:
             self._liwan_notify_customer(kind, reference_date, step)
+        return new
+
+    def _liwan_alert(self, kind, reference_date, step=0, detail=None):
+        """Tell the seller about something wrong that the system found (never the customer), and write it once in the
+        log: a payment that cannot be placed, a void after a settlement, a refund of an unpaid invoice, an invoice that
+        is not coming."""
+        self.ensure_one()
+        if self._liwan_notify(kind, reference_date, step, customer=False):
+            self._liwan_log('alert', 'system', detail=detail or kind)
 
     def _liwan_claim_notice(self, kind, reference_date, step, audience):
         """The new sent-log row, or None when this notice was sent before. Run inside the savepoint that undoes it
@@ -114,17 +121,19 @@ class LiwanSubscriptionNotices(models.Model):
             raise
 
     def _liwan_notify_seller(self, kind, reference_date, step):
-        user = self.user_id
-        if not user.active:
-            return
+        """The bell of the seller, once; the sent log keeps the notice even when the seller is archived and nobody is rung.
+        True when the notice was new."""
         with self.env.cr.savepoint():
             if not self._liwan_claim_notice(kind, reference_date, step, 'seller'):
-                return
-            self.env['liwan.notify.service']._liwan_deliver(
-                self._name, self.id, KIND, user.partner_id, self.reference,
-                key=f'{KIND}:{self.id}:{kind}:{reference_date}:{step}',
-                values={'liwan_subscriptions_event': kind, 'liwan_subscriptions_reference': self.reference},
-            )
+                return False
+            user = self.user_id
+            if user.active:
+                self.env['liwan.notify.service']._liwan_deliver(
+                    self._name, self.id, KIND, user.partner_id, self.reference,
+                    key=f'{KIND}:{self.id}:{kind}:{reference_date}:{step}',
+                    values={'liwan_subscriptions_event': kind, 'liwan_subscriptions_reference': self.reference},
+                )
+            return True
 
     def _liwan_notify_customer(self, kind, reference_date, step):
         settings = self.env['liwan.subscriptions.settings']._liwan_current()

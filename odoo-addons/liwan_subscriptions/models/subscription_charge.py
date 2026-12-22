@@ -17,7 +17,6 @@ class LiwanSubscriptionCharge(GatedMixin, models.Model):
     subscription_id = fields.Many2one('liwan.subscription', required=True, ondelete='cascade', index=True)
     company_id = fields.Many2one(related='subscription_id.company_id', store=True, index=True)
     currency_id = fields.Many2one(related='subscription_id.currency_id', store=True)
-    kind = fields.Selection([('cycle', 'cycle')], required=True, default='cycle')
     sequence = fields.Integer(required=True)
     period_start = fields.Date(required=True)
     period_end = fields.Date(required=True)

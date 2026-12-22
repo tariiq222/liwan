@@ -20,7 +20,18 @@ describe('subscriptionActions: the legal-actions table of the addon', () => {
 
   it('a founding subscription whose first charge exists keeps its dates and lines', () => {
     const invoiced = { ...foundingSubscription, charges: activeSubscription.charges }
-    expect(offered(invoiced)).toEqual(['stopRenewal', 'cycle', 'end'])
+    expect(offered(invoiced)).toEqual(['stopRenewal', 'end'])
+  })
+
+  it('a founding subscription whose invoice was voided can still be corrected', () => {
+    const voided = { ...foundingSubscription, charges: [{ ...activeSubscription.charges[0]!, invoice_id: null, settlement: null, settled_on: null }] }
+    expect(offered(voided)).toEqual(['foundingEnd', 'stopRenewal', 'cycle', 'lines', 'end'])
+  })
+
+  it('uses the server\'s own day when none is given', () => {
+    const early = { ...foundingSubscription, founding_ends_on: '2026-12-23', today: '2026-12-23' }
+    expect(subscriptionActions(early, everything).activate).toBe(true)
+    expect(subscriptionActions({ ...early, today: '2026-12-22' }, everything).activate).toBe(false)
   })
 
   it('an active subscription: renewal, lines and end; covering by hand only while a payment is overdue', () => {

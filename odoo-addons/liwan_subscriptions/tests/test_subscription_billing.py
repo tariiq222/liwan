@@ -84,7 +84,9 @@ class TestDueCharges(LiwanSubscriptionsCase):
         free = self.make(founding_in=0, lines=[{'product_id': self.crm.id, 'quantity': 1, 'unit_price': 0.0}])
         listed = {item['subscription'].id for item in due_one._liwan_due_charges(self.today)}
         self.assertEqual(listed & {due_one.id, later.id, free.id}, {due_one.id})
-        everyone = {item['subscription'].id for item in self.env['liwan.subscription']._liwan_due_charges(self.today)}
+        everyone = {
+            item['subscription'].id for item in self.env['liwan.subscription']._liwan_billing_subscriptions()._liwan_due_charges(self.today)
+        }
         self.assertIn(due_one.id, everyone)
         self.assertNotIn(later.id, everyone)
         self.assertNotIn(free.id, everyone)

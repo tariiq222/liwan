@@ -6,7 +6,10 @@ import { describe, expect, it } from 'vitest'
 import {
   SubscriptionCycleChangeSchema,
   SubscriptionDeliveryWriteSchema,
+  SubscriptionChargeSchema,
   SubscriptionEditSchema,
+  SubscriptionNoticeEventSchema,
+  SubscriptionSchema,
   SubscriptionPullQuerySchema,
   SubscriptionPullResponseSchema,
   SubscriptionSnapshotSchema,
@@ -106,5 +109,16 @@ describe('session bodies', () => {
   it('needs the cycle, its prices and a reason', () => {
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly', prices: [{ product_id: 1, unit_price: 10 }] }).success).toBe(true)
     expect(SubscriptionCycleChangeSchema.safeParse({ reason: 'r', cycle: 'yearly' }).success).toBe(false)
+  })
+})
+
+describe('the session record', () => {
+  it('a charge carries no kind and the record carries the server\'s day', () => {
+    expect(Object.keys(SubscriptionChargeSchema.shape)).not.toContain('kind')
+    expect(Object.keys(SubscriptionSchema.shape)).toContain('today')
+  })
+
+  it('names the fourteen events a seller\'s bell can carry', () => {
+    expect(SubscriptionNoticeEventSchema.options).toHaveLength(14)
   })
 })

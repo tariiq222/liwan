@@ -291,6 +291,22 @@
         "suspensionHint": "In days before the suspension ends. A second of 0 means no second notice.",
         "order": "The first notice is earlier than the second."
       }
+    },
+    "bell": {
+      "founding_ending": "Founding period ending soon",
+      "payment_overdue": "Payment overdue, grace period started",
+      "suspended": "Subscription suspended for non-payment",
+      "suspension_ending": "Suspended subscription about to end",
+      "ended": "Subscription ended",
+      "activated": "Subscription activated after payment",
+      "payment_on_ended": "Payment arrived on an ended subscription, review the refund",
+      "await_invoice": "No invoice for the period that is due",
+      "period_mismatch": "The period does not fit the billing calendar",
+      "void_after_settlement": "An invoice was voided after its period was settled",
+      "unknown_payment": "A payment arrived for a voided invoice",
+      "double_payment": "Double payment: the period was covered by hand, then its invoice was paid",
+      "refund_ignored": "Refund of an unpaid invoice ignored",
+      "refund_old_period": "Refund of an older period, the subscription continues"
     }
   }
 }

@@ -16,10 +16,9 @@ from odoo.tools import email_normalize
 
 from . import gate
 from .errors import conflict, forbidden, invalid
-from .periods import CYCLE_MONTHS
+from .periods import CYCLES
 from odoo.addons.liwan_platform.models.usage_window import BILLING_TIMEZONE
 
-CYCLES = tuple(CYCLE_MONTHS)
 STATUSES = ('founding', 'active', 'suspended', 'ended')
 # The seven legal moves of ``status``; every other pair raises (``_liwan_transition``).
 LEGAL_EDGES = frozenset({
@@ -322,43 +321,3 @@ class LiwanSubscription(models.Model):
 
     def _liwan_on_ended(self):
         """Hook: the subscription just ended. Nothing here; the billing bridge voids the open invoices."""
-
-    # ---- the snapshot ----
-
-    def _liwan_snapshot_values(self):
-        """The plain values of the outbound snapshot (spec section 7) this addon can state: ``logo_url`` and
-        ``customer_portal_url`` have no source here and the wire builder lands with the events."""
-        self.ensure_one()
-        partner = self.partner_id
-        address = {
-            'street': partner.street or None, 'city': partner.city or None, 'postal_code': partner.zip or None,
-            'country_code': partner.country_id.code or None,
-        }
-        legal_name = partner['liwan_legal_name'] if 'liwan_legal_name' in partner._fields else False
-        return {
-            'id': self.id,
-            'revision': self.revision,
-            'external_ref': self.external_ref or None,
-            'customer': {'id': partner.id, 'external_ref': partner.ref or None},
-            'company_profile': {
-                'name': partner.name, 'legal_name': legal_name or None, 'tax_number': partner.vat or None,
-                'commercial_registration': partner.company_registry or None,
-                'address': address if any(address.values()) else None,
-                'phone': partner.phone or None, 'email': partner.email or None,
-            },
-            'admin': {'name': self.admin_name, 'login': self.admin_login},
-            'lines': [
-                {
-                    'product_code': line.product_id.default_code, 'quantity': line.quantity,
-                    'free_until': fields.Date.to_string(line.free_until) if line.free_until else None,
-                }
-                for line in self.line_ids.sorted('id')
-            ],
-            'cycle': self.cycle,
-            'status': self.status,
-            'founding_ends_on': fields.Date.to_string(self.founding_ends_on),
-            'renewal_date': fields.Date.to_string(self.renewal_date) if self.renewal_date else None,
-            'covered_until': fields.Date.to_string(self.covered_until) if self.covered_until else None,
-            'delivery_state': self.delivery_state,
-            'updated_at': fields.Datetime.to_datetime(self.write_date).isoformat(timespec='seconds') + 'Z',
-        }

@@ -63,12 +63,13 @@ class LiwanSubscriptionBilling(models.Model):
         """The lines billed in a period that ends on ``end``: a line is free only while its free day reaches the end."""
         return self.line_ids.filtered(lambda line: not (line.free_until and line.free_until >= end))
 
-    def _liwan_due_charge(self, today=None, ahead=False):
+    def _liwan_due_charge(self, today=None, ahead=False, strict=True):
         """The charge due now as a plain description, or None: ``{subscription, charge, sequence, period_start,
         period_end, due_on, lines: [{line, product, quantity, unit_price}], amount, currency}``. ``charge`` is the
         unsettled row whose invoice was voided, when there is one. Nothing is due while the renewal is stopped, the
         subscription ended or its invoice exists, nor before the period begins unless ``ahead`` asks for the next charge
-        in advance (an invoice sent early so the customer can pay before the first billing day). A pure read."""
+        in advance (an invoice sent early so the customer can pay before the first billing day). 409 ``period_mismatch``
+        when the paid-until day does not end a period (None with ``strict`` off). A pure read."""
         self.ensure_one()
         today = today or self._liwan_today(self.company_id)
         if self.status == 'ended' or self.renewal_stopped:
@@ -76,7 +77,10 @@ class LiwanSubscriptionBilling(models.Model):
         open_charge = self._liwan_unsettled_charge()
         if open_charge.invoice_id:
             return None
-        start, end = self._liwan_expected_period()
+        period = self._liwan_expected_period(strict=strict)
+        if period is None:
+            return None
+        start, end = period
         if today < start and not ahead:
             return None
         lines = [
@@ -93,15 +97,27 @@ class LiwanSubscriptionBilling(models.Model):
             'currency': self.currency_id,
         }
 
+    @api.model
+    def _liwan_billing_subscriptions(self):
+        """Every subscription of the company that can be invoiced: founding, active or suspended, renewal not stopped."""
+        return self.search([('status', 'in', ('founding', 'active', 'suspended')), ('renewal_stopped', '=', False)])
+
     def _liwan_due_charges(self, today=None, ahead=False):
-        """The charges to invoice now (or the next ones in advance, with ``ahead``), each with an amount above zero: for
-        these subscriptions, or for every billing subscription of the company when called on an empty recordset. A pure
-        read; a due charge with nothing to bill is settled by the timers, not invoiced."""
-        subscriptions = self or self.search([
-            ('status', 'in', ('founding', 'active', 'suspended')), ('renewal_stopped', '=', False),
-        ])
-        due = (subscription._liwan_due_charge(today, ahead) for subscription in subscriptions)
-        return [item for item in due if item and item['amount'] > 0]
+        """The charges to invoice now (or the next ones in advance, with ``ahead``), each with an amount above zero, for
+        these subscriptions (none on an empty recordset: ``_liwan_billing_subscriptions`` lists them all). Read-only
+        except for one thing: a subscription whose paid-until day ends no period is skipped and its seller is told
+        once a day, so one broken record never stops the invoicing of the others. A due charge with nothing to bill is
+        settled by the timers, not invoiced."""
+        due = []
+        for subscription in self:
+            day = today or subscription._liwan_today(subscription.company_id)
+            if subscription._liwan_expected_period(strict=False) is None:
+                subscription._liwan_alert('period_mismatch', day, detail='the paid-until day ends no billing period')
+                continue
+            item = subscription._liwan_due_charge(day, ahead)
+            if item and item['amount'] > 0:
+                due.append(item)
+        return due
 
     def _liwan_next_invoice_on(self):
         """The first day the next invoice of this subscription may be created, or None when none is to come."""
@@ -161,10 +177,10 @@ class LiwanSubscriptionBilling(models.Model):
         self.ensure_one()
         today = self._liwan_today(self.company_id)
         expected = self._liwan_expected_period(strict=False)
-        if expected is None or charge.period_start != expected[0]:
+        if expected != (charge.period_start, charge.period_end):
             self._liwan_stamp_charge(charge, settlement)
             self._liwan_log('alert', trigger, detail=f'charge period {charge.period_start} is not the next period', charge=charge)
-            self._liwan_notify('period_mismatch', today, step=charge.id)
+            self._liwan_notify('period_mismatch', today, step=charge.id, customer=False)
             return MISMATCH
         start, end = charge.period_start, charge.period_end
         values = {'paid_until': end, 'grace_ends_on': False, 'suspension_ends_on': False}
@@ -258,7 +274,9 @@ class LiwanSubscriptionBilling(models.Model):
         voided = self.env['liwan.subscription.log'].search([('kind', '=', 'void'), ('invoice_id', '=', invoice_id)], limit=1)
         if voided:
             subscription = voided.subscription_id
-            subscription._liwan_notify('unknown_payment', subscription._liwan_today(subscription.company_id), step=invoice_id)
+            subscription._liwan_alert(
+                'unknown_payment', subscription._liwan_today(subscription.company_id), invoice_id, f'payment of the voided invoice {invoice_id}',
+            )
 
     @api.model
     def _liwan_report_invoice_voided(self, invoice_id):
@@ -275,7 +293,10 @@ class LiwanSubscriptionBilling(models.Model):
         subscription._liwan_lock()
         charge.invalidate_recordset()
         if charge.settlement:
-            subscription._liwan_notify('void_after_settlement', subscription._liwan_today(subscription.company_id), step=charge.id)
+            subscription._liwan_alert(
+                'void_after_settlement', subscription._liwan_today(subscription.company_id), charge.id,
+                f'invoice {invoice_id} was voided after its charge was settled',
+            )
             return SETTLED
         with gate.opened('liwan.subscription.charge'):
             charge.write({'invoice_id': False, 'invoiced_on': False})
@@ -302,7 +323,7 @@ class LiwanSubscriptionBilling(models.Model):
         if charge.refunded_on:
             return ALREADY
         if charge.settlement != 'paid':
-            subscription._liwan_notify('refund_ignored', today, step=charge.id)
+            subscription._liwan_alert('refund_ignored', today, charge.id, f'refund of the unpaid invoice {invoice_id}')
             return UNKNOWN
         with gate.opened('liwan.subscription.charge'):
             charge.write({'refunded_on': today})

@@ -27,11 +27,11 @@ export const foundingSubscription: Subscription = {
   seller, admin: { name: 'منى العتيبي', login: 'mona@alnakheel.example' },
   paid_until: null, anchor_date: null, grace_ends_on: null, suspension_ends_on: null, ended_on: null,
   delivery_state: 'pending', delivery_reason: null, workspace_url: null,
-  lines, charges: [], refund: { allowed: true, reason: 'within_founding' }, created_at: '2026-12-18T08:00:00Z',
+  lines, charges: [], refund: { allowed: true, reason: 'within_founding' }, created_at: '2026-12-18T08:00:00Z', today: '2026-12-22',
 }
 
 const firstCharge: Subscription['charges'][number] = {
-  id: 31, sequence: 0, kind: 'cycle', period_start: '2026-11-01', period_end: '2026-11-30', due_on: '2026-11-01',
+  id: 31, sequence: 0, period_start: '2026-11-01', period_end: '2026-11-30', due_on: '2026-11-01',
   invoice_id: 9001, invoiced_on: '2026-11-01', settlement: 'paid', settled_on: '2026-11-03', refunded_on: null,
   lines: [{ product_code: 'LIWAN-CRM', quantity: 10, unit_price: 90 }, { product_code: 'LIWAN-HR', quantity: 1, unit_price: 400 }],
 }
@@ -57,7 +57,7 @@ export const endedSubscription: Subscription = {
   refund: { allowed: true, reason: 'payment_on_ended' },
 }
 
-const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, lines: _lines, charges: _charges, refund: _refund, created_at: _created, ...rest }: Subscription): SubscriptionSummary => rest
+const summary = ({ seller: _seller, admin: _admin, paid_until: _paid, anchor_date: _anchor, grace_ends_on: _grace, suspension_ends_on: _suspension, ended_on: _ended, delivery_state: _state, delivery_reason: _reason, workspace_url: _url, lines: _lines, charges: _charges, refund: _refund, created_at: _created, today: _today, ...rest }: Subscription): SubscriptionSummary => rest
 export const subscriptionRows: SubscriptionSummary[] = [
   summary(foundingSubscription), summary(activeSubscription), summary(overdueSubscription), summary(suspendedSubscription),
   { ...summary(endedSubscription), renewal_stopped: true },

@@ -28,7 +28,7 @@ def dump_line(line):
     return {
         'id': line.id,
         'product_id': template.id,
-        'product_code': line.product_id.default_code,
+        'product_code': line.product_id.default_code or None,
         'product_name': template.name,
         'quantity': line.quantity,
         'unit_price': line.unit_price,
@@ -40,7 +40,6 @@ def dump_charge(charge):
     return {
         'id': charge.id,
         'sequence': charge.sequence,
-        'kind': charge.kind,
         'period_start': day(charge.period_start),
         'period_end': day(charge.period_end),
         'due_on': day(charge.due_on),
@@ -51,7 +50,8 @@ def dump_charge(charge):
         'refunded_on': day(charge.refunded_on),
         'lines': [
             {
-                'product_code': line.product_id.default_code, 'quantity': line.quantity, 'unit_price': line.unit_price,
+                'product_code': line.product_id.default_code or None, 'quantity': line.quantity,
+                'unit_price': line.unit_price,
             }
             for line in charge.line_ids
         ],
@@ -85,6 +85,7 @@ def dump_subscription(subscription):
     refund = subscription._liwan_refund_allowed()
     return {
         **dump_subscription_summary(subscription),
+        'today': day(subscription._liwan_today(subscription.company_id)),
         'seller': _person(subscription.user_id),
         'admin': {'name': subscription.admin_name, 'login': subscription.admin_login},
         'paid_until': day(subscription.paid_until),
@@ -134,7 +135,7 @@ def parse_filters(args):
         domain.append(('status', '=', status))
     customer = args.get('customer_id')
     if customer is not None:
-        if not customer.isdigit() or int(customer) < 1:
+        if not customer.isdecimal() or int(customer) < 1:
             raise ApiError(422, 'invalid', 'customer_id must be a positive integer', field='customer_id')
         domain.append(('partner_id', '=', int(customer)))
     query = args.get('q')

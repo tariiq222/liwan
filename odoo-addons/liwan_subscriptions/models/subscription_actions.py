@@ -12,11 +12,14 @@ from odoo import api, models
 from . import gate
 from .access_service import READ
 from .errors import conflict, invalid
-from .subscription import CYCLES, clean_login, clean_text
+from .periods import CYCLES
+from .subscription import NAME_MAX, REF_MAX, clean_login, clean_text
 from .subscription_billing import MISMATCH
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REASON_MAX = 500
+# The first key of the advisory lock that serialises the creation of a customer's subscriptions.
+LIVE_LOCK_NAMESPACE = 0x5355_4253
 # What the administrator's name and login say about a person: kept out of the append-only log.
 PERSONAL_FIELDS = ('admin_name', 'admin_login')
 
@@ -112,19 +115,22 @@ class LiwanSubscriptionActions(models.Model):
         founding_ends_on = values.get('founding_ends_on') or today + timedelta(days=settings.default_founding_days)
         if founding_ends_on < today:
             invalid('founding_ends_on', 'the first billing day is not before today')
+        if settings.one_live_per_customer:
+            # Two requests for one customer take turns: the second sees the first's subscription.
+            self.env.cr.execute('SELECT pg_advisory_xact_lock(%s, %s)', (LIVE_LOCK_NAMESPACE, partner.id))
         if settings.one_live_per_customer and self.search_count([('partner_id', '=', partner.id), ('status', '!=', 'ended')]):
             conflict('customer_has_live_subscription', 'this customer already has a live subscription')
         cycle = values.get('cycle') or settings.default_cycle
         if cycle not in CYCLES:
             invalid('cycle', f'cycle must be one of {CYCLES}')
-        external_ref = clean_text(values.get('external_ref'), 'external_ref', 100)
+        external_ref = clean_text(values.get('external_ref'), 'external_ref', REF_MAX)
         self._liwan_check_external_ref(external_ref, company)
         lines = self._liwan_line_values(values['lines'], partner, company)
         seller = self._liwan_seller(values.get('user_id'), company)
         subscription = self.create({
             'company_id': company.id, 'partner_id': partner.id, 'currency_id': company.currency_id.id,
             'user_id': seller.id, 'external_ref': external_ref,
-            'admin_name': clean_text(values.get('admin_name'), 'admin_name', 200, required=True),
+            'admin_name': clean_text(values.get('admin_name'), 'admin_name', NAME_MAX, required=True),
             'admin_login': clean_login(values.get('admin_login')),
             'cycle': cycle, 'founding_ends_on': founding_ends_on,
         })
@@ -216,7 +222,8 @@ class LiwanSubscriptionActions(models.Model):
             if not self._liwan_is_overdue(today):
                 conflict('nothing_due', 'no payment is overdue')
         charge = self._liwan_unsettled_charge()
-        if not charge:
+        if not charge.invoice_id:
+            # No live invoice: the charge row, if a voided invoice left one, is rebuilt from today's lines and period.
             due = self._liwan_due_charge(today)
             if not due:
                 conflict('nothing_due', 'no payment is due')
@@ -237,11 +244,11 @@ class LiwanSubscriptionActions(models.Model):
             conflict('customer_fixed', 'the customer of a subscription does not change')
         vals = {}
         if 'admin_name' in values:
-            vals['admin_name'] = clean_text(values['admin_name'], 'admin_name', 200, required=True)
+            vals['admin_name'] = clean_text(values['admin_name'], 'admin_name', NAME_MAX, required=True)
         if 'admin_login' in values:
             vals['admin_login'] = clean_login(values['admin_login'])
         if 'external_ref' in values:
-            vals['external_ref'] = clean_text(values['external_ref'], 'external_ref', 100)
+            vals['external_ref'] = clean_text(values['external_ref'], 'external_ref', REF_MAX)
             self._liwan_check_external_ref(vals['external_ref'], self.company_id, exclude=self)
         if 'user_id' in values:
             vals['user_id'] = self._liwan_seller(values['user_id'], self.company_id).id
