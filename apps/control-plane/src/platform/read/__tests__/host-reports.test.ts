@@ -52,13 +52,26 @@ describe('host release report files', () => {
       await writeFile(join(directory, 'tenant-one.json'), '{}')
       await writeFile(join(directory, 'host-release.Bad_Id.json'), '{}')
       await writeFile(join(directory, 'host-release.host-c.json.tmp'), '{}')
-      expect(await listHostReportIds(directory)).toEqual(['host-a', 'host-b'])
+      expect(await listHostReportIds(directory)).toEqual({ ids: ['host-a', 'host-b'], truncated: false })
     })
     it('stops at the file cap', async () => {
       for (let index = 0; index < HOST_REPORT_MAX_FILES + 3; index += 1) await put(`host-${String(index).padStart(2, '0')}`, '{}')
-      const ids = await listHostReportIds(directory)
+      const { ids, truncated } = await listHostReportIds(directory)
       expect(ids).toHaveLength(HOST_REPORT_MAX_FILES)
       expect(ids[0]).toBe('host-00')
+      expect(truncated).toBe(true)
+    })
+    it('is not truncated at exactly the cap', async () => {
+      for (let index = 0; index < HOST_REPORT_MAX_FILES; index += 1) await put(`host-${String(index).padStart(2, '0')}`, '{}')
+      expect(await listHostReportIds(directory)).toMatchObject({ truncated: false })
+    })
+    it('never lists the ids of the backup evidence files that share the directory', async () => {
+      await put('host-1', '{}')
+      await put('drill', '{}')
+      await put('watch', '{}')
+      expect(await listHostReportIds(directory)).toEqual({ ids: ['host-1'], truncated: false })
+      await put('drill', JSON.stringify(file('drill')))
+      expect(await readHostReport(directory, 'drill')).toBeNull()
     })
   })
 

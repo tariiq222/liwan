@@ -6,6 +6,9 @@ const technicalId = z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,63}$/)
 
 // --- the catalog versions the console shows -------------------------------------------------------------------------------
 
+/** The longest catalog version the importer accepts (`^[a-zA-Z0-9._-]{1,100}$`). */
+export const CATALOG_VERSION_MAX = 100
+
 export const platformCatalogStatusSchema = z.enum(['draft', 'validated', 'published'])
 
 /** The part of a tier the console lists; its description, features and limits stay in the catalog source. */
@@ -18,7 +21,7 @@ export const platformCatalogSolutionSchema = z.strictObject({
 })
 
 export const platformCatalogVersionSchema = z.strictObject({
-  id: z.uuid(), version: z.string().max(64), status: platformCatalogStatusSchema, solution: platformCatalogSolutionSchema,
+  id: z.uuid(), version: z.string().max(CATALOG_VERSION_MAX), status: platformCatalogStatusSchema, solution: platformCatalogSolutionSchema,
   created_at: platformInstantSchema, published_at: platformInstantSchema.nullable(),
   /** The staff display name, or the actor as stored (the operator) when it is not a staff account; null when no event records it. */
   imported_by: z.string().max(120).nullable(), published_by: z.string().max(120).nullable(),
@@ -37,7 +40,12 @@ export const HOST_RELEASE_CONTRACT = 1
 /** The most pools one host reports (a host serves one today). */
 export const HOST_RELEASE_MAX_POOLS = 16
 
-export const HOST_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/
+/**
+ * The backup evidence files `<slug>.drill.json` and `<slug>.watch.json` share the report directory: a workspace slug `host-release` would
+ * make `host-release.drill.json` look like a report of a host called `drill`. These two ids are never hosts.
+ */
+export const HOST_ID_RESERVED = ['drill', 'watch'] as const
+export const HOST_ID_PATTERN = new RegExp(`^(?!(?:${HOST_ID_RESERVED.join('|')})$)[a-z0-9][a-z0-9-]{0,62}$`)
 export const hostIdSchema = z.string().regex(HOST_ID_PATTERN)
 const poolIdSchema = z.string().regex(/^[a-z][a-z0-9]{0,15}$/)
 const commitSchema = z.string().regex(/^[0-9a-f]{40}$/)
@@ -83,6 +91,8 @@ export const HOST_REPORTS_NOT_CONFIGURED = 'host_reports_not_configured'
 export const NO_HOST_REPORTS = 'no_host_reports'
 export const platformHostReleaseListSchema = platformListSchema(platformHostReleaseSchema).extend({
   stale_after_seconds: z.literal(HOST_RELEASE_STALE_AFTER_SECONDS),
+  /** True when the directory holds more reports than the reader's cap: the list shows the first ones by id and `total` counts only those. */
+  truncated: z.boolean(),
   /** Present only when the list is empty, and says why. */
   note: z.enum([HOST_REPORTS_NOT_CONFIGURED, NO_HOST_REPORTS]).optional(),
 })

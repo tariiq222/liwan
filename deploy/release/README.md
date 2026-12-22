@@ -1176,7 +1176,7 @@ control plane reads for `releases.hosts`:
 python3 -B /opt/liwan/current/deploy/release/host_report.py --environment staging --host-id host-1 --out-dir /srv/liwan/control/config/backup-reports
 ```
 
-It writes `host-release.<host-id>.json` (`host-id` is lowercase letters, digits and hyphens, at most 63 characters) atomically into
+It writes `host-release.<host-id>.json` (`host-id` is lowercase letters, digits and hyphens, at most 63 characters, and never `drill` or `watch`: the backup evidence files `<slug>.drill.json` and `<slug>.watch.json` share the directory) atomically into
 `--out-dir`, mode 0644, which must exist. Use the directory `LIWAN_BACKUP_REPORT_DIR` names for the control plane: the control plane
 refuses a directory that group or others can write, and a file that does. The file holds `contract: 1`, the host id, the time observed
 (UTC), the pool order and, per pool, only the served commit and ref and its time, the unfinished run's commit, ref, phase and time, the halt

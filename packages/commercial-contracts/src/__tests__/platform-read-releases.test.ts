@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PLATFORM_READ_PAGE_SIZE } from '../platform/read/common.js'
 import {
-  HOST_RELEASE_STALE_AFTER_SECONDS, hostReleaseFileSchema, platformCatalogListSchema, platformCatalogVersionSchema, platformHostReleaseListSchema, platformHostReleaseSchema,
+  CATALOG_VERSION_MAX, HOST_ID_PATTERN, HOST_RELEASE_STALE_AFTER_SECONDS, hostReleaseFileSchema, platformCatalogListSchema, platformCatalogVersionSchema, platformHostReleaseListSchema, platformHostReleaseSchema,
   platformPoolReleaseSchema,
 } from '../platform/read/releases.js'
 
@@ -23,6 +23,11 @@ describe('platform read contracts: releases catalog', () => {
     expect(platformCatalogVersionSchema.safeParse({ ...catalog, extra: 1 }).success).toBe(false)
     expect(platformCatalogVersionSchema.safeParse({ ...catalog, solution: { ...catalog.solution, extra: 1 } }).success).toBe(false)
     expect(platformCatalogVersionSchema.safeParse({ ...catalog, solution: { ...catalog.solution, tiers: [{ id: 'crm', name: 'CRM', sellable: true, description: 'x' }] } }).success).toBe(false)
+  })
+  it('accepts a version of the longest length the importer accepts, and no longer one', () => {
+    expect(CATALOG_VERSION_MAX).toBe(100)
+    expect(platformCatalogVersionSchema.safeParse({ ...catalog, version: 'v'.repeat(100) }).success).toBe(true)
+    expect(platformCatalogVersionSchema.safeParse({ ...catalog, version: 'v'.repeat(101) }).success).toBe(false)
   })
   it('refuses a status outside the three and a tier id that is not technical', () => {
     expect(platformCatalogVersionSchema.safeParse({ ...catalog, status: 'archived' }).success).toBe(false)
@@ -48,6 +53,13 @@ describe('platform read contracts: host release reports', () => {
     expect(hostReleaseFileSchema.safeParse({ ...file, order: ['other'] }).success).toBe(false)
     expect(hostReleaseFileSchema.safeParse({ ...file, order: ['default', 'default'] }).success).toBe(false)
   })
+  it('refuses the host ids that name a backup evidence file', () => {
+    for (const reserved of ['drill', 'watch']) {
+      expect(HOST_ID_PATTERN.test(reserved)).toBe(false)
+      expect(hostReleaseFileSchema.safeParse({ ...file, host_id: reserved }).success).toBe(false)
+    }
+    for (const fine of ['drill-1', 'watch2', 'host-drill', 'host-1']) expect(HOST_ID_PATTERN.test(fine), fine).toBe(true)
+  })
   it('refuses a commit, a ref, a phase and a code that are free text', () => {
     expect(platformPoolReleaseSchema.safeParse({ ...pool, served: { commit: 'short', ref, at } }).success).toBe(false)
     expect(platformPoolReleaseSchema.safeParse({ ...pool, served: { commit, ref: '/var/lib/x y', at } }).success).toBe(false)
@@ -60,12 +72,14 @@ describe('platform read contracts: host release reports', () => {
     expect(platformHostReleaseSchema.safeParse({ host_id: 'host-2', state: 'unreadable', observed_at: null, age_seconds: null, stale: true, pools: [] }).success).toBe(true)
   })
   it('carries the stale threshold and an optional reason, and refuses another threshold', () => {
-    const valid = { items: [host], total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, stale_after_seconds: HOST_RELEASE_STALE_AFTER_SECONDS }
+    const valid = { items: [host], total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, stale_after_seconds: HOST_RELEASE_STALE_AFTER_SECONDS, truncated: false }
     expect(HOST_RELEASE_STALE_AFTER_SECONDS).toBe(1800)
     expect(platformHostReleaseListSchema.safeParse(valid).success).toBe(true)
     expect(platformHostReleaseListSchema.safeParse({ ...valid, items: [], total: 0, note: 'no_host_reports' }).success).toBe(true)
     expect(platformHostReleaseListSchema.safeParse({ ...valid, note: 'other' }).success).toBe(false)
     expect(platformHostReleaseListSchema.safeParse({ ...valid, stale_after_seconds: 60 }).success).toBe(false)
     expect(platformHostReleaseListSchema.safeParse({ ...valid, extra: 1 }).success).toBe(false)
+    expect(platformHostReleaseListSchema.safeParse({ ...valid, truncated: true }).success).toBe(true)
+    expect(platformHostReleaseListSchema.safeParse({ ...valid, truncated: undefined }).success).toBe(false)
   })
 })

@@ -36,6 +36,15 @@ describe('platform read contracts: workspaces', () => {
     expect(platformWorkspaceSchema.safeParse(workspace).success).toBe(true)
     expect(platformWorkspaceSchema.safeParse({ ...workspace, extra: 1 }).success).toBe(false)
   })
+  it('types the policies and the inventory target', () => {
+    const policies = { 'crm.enabled': true, 'crm.users.limit': 5, 'crm.extra': null }
+    expect(platformWorkspaceSchema.safeParse({ ...workspace, desired_policy: policies, observed_policy: policies }).success).toBe(true)
+    for (const bad of [{ 'Not A Key': true }, { 'crm.enabled': 'yes' }, { 'crm.enabled': -1 }, { 'crm.enabled': 1.5 }, { 'crm.enabled': { nested: true } }]) {
+      expect(platformWorkspaceSchema.safeParse({ ...workspace, desired_policy: bad }).success, JSON.stringify(bad)).toBe(false)
+      expect(platformWorkspaceSchema.safeParse({ ...workspace, observed_policy: bad }).success, JSON.stringify(bad)).toBe(false)
+    }
+    for (const bad of ['Shared A', '1shared', '', 'a'.repeat(65)]) expect(platformWorkspaceSchema.safeParse({ ...workspace, inventory_target: bad }).success, bad).toBe(false)
+  })
   it('accepts a list and refuses an extra key in an item', () => {
     const valid = { items: [workspace], total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE }
     expect(platformWorkspaceListSchema.safeParse(valid).success).toBe(true)

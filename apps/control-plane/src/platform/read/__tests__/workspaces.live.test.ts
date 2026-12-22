@@ -5,6 +5,7 @@ import { PLATFORM_READ_PAGE_SIZE, platformWorkspaceListSchema, platformWorkspace
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { WORKSPACES_ROUTES } from '../workspaces.js'
+import { runReadOnly } from './read-only-pool.js'
 import {
   askAs, auditRows, databaseMarker, expectInvalidInput, expectNoMarker, expectRefusedWithoutCapability, grantedActor, insertBinding, insertCustomer, insertLegacyOperation, insertOnboarding,
   insertWorkspace, iso, marker,
@@ -66,6 +67,25 @@ describe.skipIf(!url)('platform read: workspaces (live PostgreSQL)', () => {
       expect((await page(2)).items).toHaveLength(2)
       expect(await page(3)).toMatchObject({ items: [], total: 27, page: 3 })
       for (const input of [{ page: 0 }, { page: 10_001 }, { page: 1.5 }, { extra: 1 }, { q: '' }, { q: 'x'.repeat(101) }, { mode: 'other' }]) await expectInvalidInput(pool, actor, LIST, input)
+    })
+
+    it('runs on a pool that refuses every statement that is not a read', async () => {
+      const route = WORKSPACES_ROUTES.find(item => item.name === 'workspaces.list')!
+      expect((await runReadOnly(route, pool, LIST, {})).answer.status).toBe(200)
+    })
+
+    it('returns no policy entry that is not a feature key with a flag, a limit or null, and no inventory target of another shape', async () => {
+      const name = prefix()
+      const tenant = await insertWorkspace(pool, { name })
+      const stray = marker('stray')
+      await pool.query('UPDATE tenants SET desired_policy=$2,observed_policy=$3 WHERE id=$1', [tenant,
+        { 'crm.enabled': true, 'crm.users.limit': 5, [stray]: true, 'crm.note': stray, 'crm.nested': { value: stray } }, { 'crm.enabled': false, Bad: 1 }])
+      const actor = await grantedActor(pool)
+      const answer = await askAs(pool, actor, LIST, { q: name })
+      const [item] = platformWorkspaceListSchema.parse(answer.data).items
+      expect(item).toMatchObject({ desired_policy: { 'crm.enabled': true, 'crm.users.limit': 5 }, observed_policy: { 'crm.enabled': false } })
+      expect(Object.keys(item!.desired_policy!)).toEqual(['crm.enabled', 'crm.users.limit'])
+      expectNoMarker(answer, [stray])
     })
 
     it('returns no column outside the allow-list, whatever the customer and onboarding rows hold', async () => {

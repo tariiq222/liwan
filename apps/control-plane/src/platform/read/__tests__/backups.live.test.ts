@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PLATFORM_READ_PAGE_SIZE, platformBackupStatusSchema, platformWorkspaceBackupsSchema } from '@liwan/commercial-contracts/platform/read'
+import { PLATFORM_BACKUP_MAX_RESTORES, PLATFORM_READ_PAGE_SIZE, platformBackupStatusSchema, platformWorkspaceBackupsSchema } from '@liwan/commercial-contracts/platform/read'
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { BACKUP_ROUTES, createBackupRoutes } from '../backups.js'
@@ -168,7 +168,7 @@ describe.skipIf(!url)('platform read: backups (live PostgreSQL)', () => {
       const answer = await askAs(pool, actor, backupsOf(tenant))
       expect(answer.status).toBe(200)
       const data = platformWorkspaceBackupsSchema.parse(answer.data)
-      expect(data).toMatchObject({ total: 2, start: { allowed: true, reason: null, job_id: null } })
+      expect(data).toMatchObject({ total: 2, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, start: { allowed: true, reason: null, job_id: null } })
       expect(data.items.map(item => [item.backup_id, item.job_id, item.started_by])).toEqual([[newer.id, newer.job, 'Backup Operator'], [older.id, older.job, 'Backup Operator']])
       expect(data.items[0]!.approval).toEqual({ approval_id: unused, expires_at: expect.any(String), approved_by: 'Approving Manager' })
       expect(data.items[0]!.restores).toEqual([])
@@ -193,17 +193,40 @@ describe.skipIf(!url)('platform read: backups (live PostgreSQL)', () => {
       expect(await askAs(pool, actor, '/v1/platform/workspaces/not-a-uuid/backups')).toMatchObject({ status: 404 })
     })
 
-    it('answers 503 outside shared mode, before reading the workspace, and keeps its audit row', async () => {
+    it('answers 409 shared_execution_unavailable outside shared mode, before reading the workspace, with the code the caller can read and its audit row', async () => {
       const { tenant } = await workspaceWithBinding()
       vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated')
       const actor = await grantedActor(pool, 'backups.read')
-      expect((await askAs(pool, actor, backupsOf(tenant))).status).toBe(503)
-      expect((await auditRows(pool, actor)).map(row => [row.result, row.status])).toEqual([['authorized', null], ['failed', 503]])
+      expect(await askAs(pool, actor, backupsOf(tenant))).toMatchObject({ status: 409, data: { code: 'shared_execution_unavailable' } })
+      expect((await auditRows(pool, actor)).map(row => [row.result, row.status, row.code])).toEqual([['authorized', null, null], ['refused', 409, 'shared_execution_unavailable']])
     })
 
-    it('refuses an input other than an empty object with 422', async () => {
+    it('pages at 25 with the true total, answers a page beyond the end with no items, and refuses a bad input with 422', async () => {
+      const { tenant, slug, database } = await workspaceWithBinding()
+      const staff = await insertAccount('Paging Operator')
+      for (let index = 0; index < 27; index += 1) await insertBackup({ tenant, slug, database, createdAt: iso(1000 + index), by: staff, artifact: marker('artifact') })
       const actor = await grantedActor(pool, 'backups.read')
-      await expectInvalidInput(pool, actor, backupsOf(randomUUID()), { page: 1 })
+      const page = async (number: number) => platformWorkspaceBackupsSchema.parse((await askAs(pool, actor, backupsOf(tenant), { page: number })).data)
+      expect((await page(1)).items).toHaveLength(PLATFORM_READ_PAGE_SIZE)
+      expect(await page(1)).toMatchObject({ total: 27, page: 1, page_size: PLATFORM_READ_PAGE_SIZE })
+      expect((await page(2)).items).toHaveLength(2)
+      expect(await page(3)).toMatchObject({ items: [], total: 27, page: 3 })
+      expect((await askAs(pool, actor, backupsOf(tenant), {})).data).toMatchObject({ page: 1 })
+      for (const input of [{ page: 0 }, { page: 10_001 }, { page: '1' }, { extra: 1 }]) await expectInvalidInput(pool, actor, backupsOf(tenant), input)
+    })
+
+    it('lists at most 25 restores under a backup, the newest ones', async () => {
+      const { tenant, slug, database } = await workspaceWithBinding()
+      const staff = await insertAccount('Restore Operator')
+      const backup = await insertBackup({ tenant, slug, database, createdAt: iso(50), by: staff, artifact: marker('artifact') })
+      const restores: string[] = []
+      for (let index = 0; index < PLATFORM_BACKUP_MAX_RESTORES + 1; index += 1) {
+        const approval = await insertApproval({ backup: backup.id, tenant, expiresInMinutes: 30, approvedBy: staff, targetDatabase: databaseMarker() })
+        restores.push(await insertSharedJob(pool, { tenant, operation: 'restore', state: 'verified', approvalId: approval, createdAt: iso(60 + index), secret: marker('job'), events: ['verified'] }))
+      }
+      const actor = await grantedActor(pool, 'backups.read')
+      const data = platformWorkspaceBackupsSchema.parse((await askAs(pool, actor, backupsOf(tenant))).data)
+      expect(data.items[0]!.restores.map(restore => restore.job_id)).toEqual(restores.slice(1).reverse())
     })
 
     it('returns no artifact path, digest, database name, binding, e-mail or approval reason, and none of another workspace\'s backups', async () => {

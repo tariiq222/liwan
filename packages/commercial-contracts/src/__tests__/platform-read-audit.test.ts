@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AUDIT_PAGE_SIZE } from '../audit.js'
 import { PLATFORM_READ_PAGE_SIZE } from '../platform/read/common.js'
-import { platformAuditListInputSchema, platformAuditListSchema, platformCallListInputSchema, platformCallListSchema } from '../platform/read/audit.js'
+import { PLATFORM_AUDIT_REASON_ACTIONS, platformAuditListInputSchema, platformAuditListSchema, platformCallListInputSchema, platformCallListSchema } from '../platform/read/audit.js'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const at = '2026-12-22T10:00:00.000Z'
@@ -27,10 +27,24 @@ describe('platform read contracts: audit', () => {
     expect(platformCallListSchema.safeParse(valid).success).toBe(true)
     expect(platformCallListSchema.safeParse({ ...valid, items: [{ ...call, ip: '1.2.3.4' }] }).success).toBe(false)
   })
-  it('checks the audit filters with the console rules and a numeric page', () => {
-    expect(platformAuditListInputSchema.parse({ q: ' acme ', action: 'order', from: '2026-01-01', to: '2026-01-31' })).toEqual({ page: 1, q: 'acme', action: 'order', from: '2026-01-01', to: '2026-01-31' })
+  it('lets the subject and the reason be withheld', () => {
+    const withheld = { ...event, subject: null, reason: null }
+    expect(platformAuditListSchema.safeParse({ items: [withheld], total: 1, page: 1, page_size: PLATFORM_READ_PAGE_SIZE }).success).toBe(true)
+  })
+  it('shows the reason of staff-typed actions only', () => {
+    expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('tenant.registered')
+    expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('operation.tenant.create.queued')
+    expect(PLATFORM_AUDIT_REASON_ACTIONS).toContain('operation.health.failed')
+    for (const action of ['auth.failed', 'auth.locked', 'shared_job.recovery_completed', 'shared_job.abandoned', 'catalog.sync_failed', 'invoice.voided', 'payment.intervention', 'order.accepted', 'customer.admin_login_changed', 'lead.updated', 'transfer.rejected', 'subscription.suspended']) {
+      expect(PLATFORM_AUDIT_REASON_ACTIONS, action).not.toContain(action)
+    }
+    expect(new Set(PLATFORM_AUDIT_REASON_ACTIONS).size).toBe(PLATFORM_AUDIT_REASON_ACTIONS.length)
+  })
+  it('checks the audit filters with the console rules and a numeric page, and has no free-text search', () => {
+    expect(platformAuditListInputSchema.parse({ action: 'order', from: '2026-01-01', to: '2026-01-31' })).toEqual({ page: 1, action: 'order', from: '2026-01-01', to: '2026-01-31' })
+    expect(platformAuditListInputSchema.safeParse({ q: 'acme' }).success).toBe(false)
     expect(platformAuditListInputSchema.safeParse({ page: '2' }).success).toBe(false)
-    for (const input of [{ page: 0 }, { page: 10_001 }, { extra: 1 }, { action: 'Bad Action' }, { customer_id: 'nope' }, { from: '2026-02-30' }, { q: '' }, { from: '2026-02-01', to: '2026-01-01' }]) {
+    for (const input of [{ page: 0 }, { page: 10_001 }, { extra: 1 }, { action: 'Bad Action' }, { customer_id: 'nope' }, { from: '2026-02-30' }, { from: '2026-02-01', to: '2026-01-01' }]) {
       expect(platformAuditListInputSchema.safeParse(input).success).toBe(false)
     }
   })

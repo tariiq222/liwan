@@ -5,6 +5,7 @@ import { PLATFORM_READ_PAGE_SIZE, platformOperationDetailSchema, platformOperati
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { OPERATIONS_ROUTES } from '../operations.js'
+import { runReadOnly } from './read-only-pool.js'
 import {
   askAs, auditRows, databaseMarker, expectInvalidInput, expectNoMarker, expectRefusedWithoutCapability, grantedActor, insertBinding, insertCustomer, insertJobRequest, insertLegacyOperation,
   insertOperationEvent, insertRestorePublication, insertSharedJob, insertWorkspace, iso, marker,
@@ -69,6 +70,11 @@ describe.skipIf(!url)('platform read: operations (live PostgreSQL)', () => {
       expect((await listOf(actor, { workspace_id: tenant, page: 2 })).items).toHaveLength(2)
       expect(await listOf(actor, { workspace_id: tenant, page: 3 })).toMatchObject({ items: [], total: 27, page: 3 })
       for (const input of [{ page: 0 }, { page: 10_001 }, { extra: 1 }, { workspace_id: 'nope' }, { status: 'bogus' }]) await expectInvalidInput(pool, actor, LIST, input)
+    })
+
+    it('runs on a pool that refuses every statement that is not a read', async () => {
+      const route = OPERATIONS_ROUTES.find(item => item.name === 'operations.list')!
+      expect((await runReadOnly(route, pool, LIST, {})).answer.status).toBe(200)
     })
 
     it('returns no column outside the allow-list, whatever the queue, the jobs, the customer and the binding hold', async () => {

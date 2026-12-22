@@ -6,6 +6,7 @@ import { HOST_ID_PATTERN, hostReleaseFileSchema, type HostReleaseFile } from '@l
 // Same hardening as `readReport` in `shared/backup-status.ts`; the two readers should merge once PR 1210 has reshaped that file.
 export const HOST_REPORT_MAX_FILES = 32
 export const HOST_REPORT_MAX_BYTES = 16 * 1024
+// The id is checked against the contract's pattern below, which also refuses the ids of the backup evidence files that share the directory.
 const FILE_NAME = /^host-release\.([a-z0-9][a-z0-9-]{0,62})\.json$/
 
 export const hostReportFileName = (hostId: string) => `host-release.${hostId}.json`
@@ -21,11 +22,11 @@ export async function hostReportDirectory(path: string | undefined): Promise<str
   }
 }
 
-/** The host ids that have a report file, sorted, at most `HOST_REPORT_MAX_FILES`. */
-export async function listHostReportIds(directory: string): Promise<string[]> {
+/** The host ids that have a report file, sorted, at most `HOST_REPORT_MAX_FILES`; `truncated` says that more files exist than were taken. */
+export async function listHostReportIds(directory: string): Promise<{ ids: string[]; truncated: boolean }> {
   const names = await readdir(directory)
-  const ids = names.flatMap(name => FILE_NAME.exec(name)?.[1] ?? [])
-  return ids.sort().slice(0, HOST_REPORT_MAX_FILES)
+  const ids = names.flatMap(name => FILE_NAME.exec(name)?.[1] ?? []).filter(id => HOST_ID_PATTERN.test(id)).sort()
+  return { ids: ids.slice(0, HOST_REPORT_MAX_FILES), truncated: ids.length > HOST_REPORT_MAX_FILES }
 }
 
 /**

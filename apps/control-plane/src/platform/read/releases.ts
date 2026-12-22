@@ -66,7 +66,7 @@ const releasesCatalog: PlatformRoute<PlatformPageInput> = {
 
 // --- releases.hosts -------------------------------------------------------------------------------------------------------
 
-type HostAnswer = { items: PlatformHostRelease[]; total: number; note?: typeof HOST_REPORTS_NOT_CONFIGURED | typeof NO_HOST_REPORTS }
+type HostAnswer = { items: PlatformHostRelease[]; total: number; truncated: boolean; note?: typeof HOST_REPORTS_NOT_CONFIGURED | typeof NO_HOST_REPORTS }
 
 const unreadableHost = (hostId: string): PlatformHostRelease => ({ host_id: hostId, state: 'unreadable', observed_at: null, age_seconds: null, stale: true, pools: [] })
 
@@ -91,15 +91,15 @@ function reportedHost(file: HostReleaseFile, now: Date): PlatformHostRelease {
 
 async function hostReleases(sources: ReadSources, page: number, now: Date): Promise<HostAnswer> {
   const directory = await hostReportDirectory(sources.backupReportDir)
-  if (!directory) return { items: [], total: 0, note: HOST_REPORTS_NOT_CONFIGURED }
-  const ids = await listHostReportIds(directory)
-  if (!ids.length) return { items: [], total: 0, note: NO_HOST_REPORTS }
+  if (!directory) return { items: [], total: 0, truncated: false, note: HOST_REPORTS_NOT_CONFIGURED }
+  const { ids, truncated } = await listHostReportIds(directory)
+  if (!ids.length) return { items: [], total: 0, truncated, note: NO_HOST_REPORTS }
   const pageIds = ids.slice(pageOffset(page), pageOffset(page) + PLATFORM_READ_PAGE_SIZE)
   const items = await Promise.all(pageIds.map(async id => {
     const file = await readHostReport(directory, id)
     return file ? reportedHost(file, now) : unreadableHost(id)
   }))
-  return { items, total: ids.length }
+  return { items, total: ids.length, truncated }
 }
 
 function releasesHosts(sources: () => ReadSources, now: () => Date): PlatformRoute<PlatformPageInput> {
@@ -111,10 +111,10 @@ function releasesHosts(sources: () => ReadSources, now: () => Date): PlatformRou
     input: platformPageInputSchema,
     target: () => null,
     async handler({ input }) {
-      const { items, total, note } = await hostReleases(sources(), input.page, now())
+      const { items, total, truncated, note } = await hostReleases(sources(), input.page, now())
       return {
         status: 200 as const,
-        data: platformHostReleaseListSchema.parse({ items, total, page: input.page, page_size: PLATFORM_READ_PAGE_SIZE, stale_after_seconds: HOST_RELEASE_STALE_AFTER_SECONDS, ...(note ? { note } : {}) }),
+        data: platformHostReleaseListSchema.parse({ items, total, page: input.page, page_size: PLATFORM_READ_PAGE_SIZE, stale_after_seconds: HOST_RELEASE_STALE_AFTER_SECONDS, truncated, ...(note ? { note } : {}) }),
       }
     },
   }

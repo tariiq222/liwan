@@ -7,7 +7,7 @@ import { AUDIT_PAGE_SIZE, BUSINESS_TIME_ZONE, type AuditEvent, type AuditList, t
 // The `from`/`to` days are calendar days in the business time zone, the one the console displays.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ACCOUNT = /^account:(\d{1,18})$/
-const contains = (value: string) => `%${value.replace(/[\\%_]/g, '\\$&')}%`
+export const contains = (value: string) => `%${value.replace(/[\\%_]/g, '\\$&')}%`
 
 // Accounts, customers, workspaces, plans and bundles whose name matches, expressed as the subject/actor strings they appear under.
 // Account emails are never matched: vendor.audit.read does not grant reading vendor accounts.

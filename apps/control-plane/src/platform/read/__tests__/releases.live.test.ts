@@ -10,7 +10,9 @@ import {
 } from '@liwan/commercial-contracts/platform/read'
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
+import { runReadOnly } from './read-only-pool.js'
 import { askAs, auditRows, expectInvalidInput, expectNoMarker, grantedActor, marker } from './workspace-fixtures.js'
+import { RELEASE_ROUTES } from '../releases.js'
 import type { ReadSources } from '../sources.js'
 
 // The host routes read the report directory and the clock from this holder, which each test sets.
@@ -82,6 +84,22 @@ describe.skipIf(!url)('platform read: releases (live PostgreSQL)', () => {
         solution: { base_modules: ['core'], tiers: [{ id: 'crm', name: 'CRM', sellable: true }, { id: 'core', name: 'Core', sellable: false }] },
       })
       expect(second).toMatchObject({ id: imported, status: 'validated', imported_by: 'Staff Reader', published_by: null, published_at: null })
+    })
+
+    it('lists a version of the longest length the importer accepts instead of failing the page', async () => {
+      const version = `readrel-${'v'.repeat(100 - 'readrel-'.length - 36)}${randomUUID()}`
+      expect(version).toHaveLength(100)
+      const id = await insertEntry({ version, createdAt: later(40) })
+      const actor = await grantedActor(pool, 'releases.read')
+      const answer = await askAs(pool, actor, CATALOG)
+      expect(answer.status).toBe(200)
+      expect((await entriesOf(actor, [id]))[0]?.version).toBe(version)
+    })
+
+    it('runs on a pool that refuses every statement that is not a read', async () => {
+      const { answer, sql } = await runReadOnly(RELEASE_ROUTES.find(route => route.name === 'releases.catalog')!, pool, CATALOG)
+      expect(answer.status).toBe(200)
+      expect(sql.length).toBeGreaterThan(0)
     })
 
     it('answers a solution that is not the expected shape with an empty summary', async () => {
@@ -163,13 +181,13 @@ describe.skipIf(!url)('platform read: releases (live PostgreSQL)', () => {
     it('says so when no directory is configured, when it is not usable and when it holds no report', async () => {
       const actor = await grantedActor(pool, 'releases.read')
       held.sources = {}
-      expect(await listOf(actor)).toEqual({ items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, stale_after_seconds: HOST_RELEASE_STALE_AFTER_SECONDS, note: 'host_reports_not_configured' })
+      expect(await listOf(actor)).toEqual({ items: [], total: 0, page: 1, page_size: PLATFORM_READ_PAGE_SIZE, stale_after_seconds: HOST_RELEASE_STALE_AFTER_SECONDS, truncated: false, note: 'host_reports_not_configured' })
       await chmod(directory, 0o775)
       held.sources = { backupReportDir: directory }
       expect((await listOf(actor)).note).toBe('host_reports_not_configured')
       await chmod(directory, 0o755)
       await writeFile(join(directory, 'tenant-one.json'), '{}')
-      expect(await listOf(actor)).toMatchObject({ items: [], total: 0, note: 'no_host_reports' })
+      expect(await listOf(actor)).toMatchObject({ items: [], total: 0, truncated: false, note: 'no_host_reports' })
     })
 
     it('round-trips a file the reporter wrote through the route, with its age and the threshold', async () => {
@@ -209,14 +227,25 @@ describe.skipIf(!url)('platform read: releases (live PostgreSQL)', () => {
       expectNoMarker(answer, [secret])
     })
 
-    it('pages at 25 with the true total, caps the files at 32, answers a page beyond the end with no items, and refuses a bad input with 422', async () => {
+    it('pages at 25 with the true total, caps the files at 32 and says it did, answers a page beyond the end with no items, and refuses a bad input with 422', async () => {
       for (let index = 0; index < 34; index += 1) await write(`host-${String(index).padStart(2, '0')}`, reportOf(`host-${String(index).padStart(2, '0')}`, at(0)))
       const actor = await grantedActor(pool, 'releases.read')
       expect((await listOf(actor, { page: 1 })).items).toHaveLength(25)
-      expect(await listOf(actor, { page: 2 })).toMatchObject({ total: 32, page: 2 })
+      expect(await listOf(actor, { page: 1 })).toMatchObject({ truncated: true })
+      expect(await listOf(actor, { page: 2 })).toMatchObject({ total: 32, page: 2, truncated: true })
       expect((await listOf(actor, { page: 2 })).items).toHaveLength(7)
       expect(await listOf(actor, { page: 3 })).toMatchObject({ items: [], total: 32, page: 3 })
       for (const input of [{ page: 0 }, { page: 10_001 }, { extra: 1 }]) await expectInvalidInput(pool, actor, HOSTS, input)
+    })
+
+    it('is not truncated at exactly 32 reports, and lists no host for the backup evidence files that share the directory', async () => {
+      for (let index = 0; index < 32; index += 1) await write(`host-${String(index).padStart(2, '0')}`, reportOf(`host-${String(index).padStart(2, '0')}`, at(0)))
+      for (const evidence of ['drill', 'watch']) await write(evidence, { ...reportOf('host-evidence', at(0)), host_id: evidence })
+      const actor = await grantedActor(pool, 'releases.read')
+      const data = await listOf(actor, { page: 2 })
+      expect(data).toMatchObject({ total: 32, truncated: false })
+      expect((await listOf(actor, { page: 1 })).items.map(item => item.host_id)).not.toContain('drill')
+      expect([...(await listOf(actor, { page: 1 })).items, ...data.items].map(item => item.host_id)).not.toContain('watch')
     })
 
     it('returns nothing from a neighbouring file in the directory, nor any key outside the contract', async () => {

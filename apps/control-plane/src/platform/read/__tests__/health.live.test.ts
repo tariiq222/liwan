@@ -4,6 +4,7 @@ import { platformHealthSchema } from '@liwan/commercial-contracts/platform/read'
 import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { HEALTH_ROUTES } from '../health.js'
+import { runReadOnly } from './read-only-pool.js'
 import { expectRefusedWithout } from './refusal.js'
 import { askAs, auditRows, expectInvalidInput, expectNoMarker, grantedActor, insertWorkspace, marker } from './workspace-fixtures.js'
 
@@ -31,6 +32,10 @@ describe.skipIf(!url)('platform read: health (live PostgreSQL)', () => {
     expect(data.counters.workspaces).toBeGreaterThanOrEqual(1)
     expect(data.counters.active_workspaces).toBeGreaterThanOrEqual(1)
     expect((await auditRows(pool, actor)).map(row => [row.route, row.target, row.result])).toEqual([['health.components', null, 'authorized'], ['health.components', null, 'succeeded']])
+  })
+
+  it('runs on a pool that refuses every statement that is not a read', async () => {
+    expect((await runReadOnly(route!, pool, PATH)).answer.status).toBe(200)
   })
 
   it('takes no input: an unknown key is refused with 422', async () => {

@@ -103,10 +103,15 @@ class HostReportTest(unittest.TestCase):
         self.assertEqual([path.name for path in self.out.iterdir()], ['host-release.host-1.json'])
 
     def test_a_bad_host_id_is_refused_and_nothing_is_written(self):
-        for bad in ('', 'Host', '-a', 'a_b', 'a/b', '..', 'a' * 64):
+        for bad in ('', 'Host', '-a', 'a_b', 'a/b', '..', 'a' * 64, 'drill', 'watch'):
             with self.subTest(host_id=bad):
                 self.assertEqual(self.run_report(bad), EXIT_REFUSED)
         self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_ids_that_only_contain_a_reserved_word_are_accepted(self):
+        for fine in ('drill-1', 'watch2', 'host-drill'):
+            with self.subTest(host_id=fine):
+                self.assertEqual(self.run_report(fine), EXIT_OK)
 
     def test_a_missing_output_directory_is_refused(self):
         code = host_report.main(['--environment', ENV, '--host-id', 'host-1', '--out-dir', str(self.out / 'absent')], self.paths, lambda: NOW)

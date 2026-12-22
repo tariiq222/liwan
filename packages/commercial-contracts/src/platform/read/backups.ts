@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { backupStatusSchema } from '../../backup-status.js'
 import { sharedBackupListSchema } from '../../index.js'
-import { platformInstantSchema, platformListSchema } from './common.js'
+import { platformInstantSchema, platformListSchema, platformPageInputSchema } from './common.js'
 
 // The evidence parts are the console's own: what the scheduled backup reported, the independent watch and the restore drill.
 // Hosts, database names, filestores, registry revisions and binding digests are never part of them.
@@ -18,9 +18,19 @@ export const platformBackupStatusSchema = platformListSchema(platformBackupWorks
 })
 export type PlatformBackupStatus = z.infer<typeof platformBackupStatusSchema>
 
-export const platformWorkspaceBackupsInputSchema = z.strictObject({})
+export const platformWorkspaceBackupsInputSchema = platformPageInputSchema
 export type PlatformWorkspaceBackupsInput = z.infer<typeof platformWorkspaceBackupsInputSchema>
 
-/** The verified backups of one shared workspace (at most the console's 100), their unused restore approvals and the restores started from them, and whether a backup can start now. */
-export const platformWorkspaceBackupsSchema = sharedBackupListSchema
+/** The most restores listed under one backup; the newest come first. */
+export const PLATFORM_BACKUP_MAX_RESTORES = 25
+
+const consoleBackup = sharedBackupListSchema.shape.items.element
+const platformBackupSchema = consoleBackup.extend({ restores: z.array(consoleBackup.shape.restores.element).max(PLATFORM_BACKUP_MAX_RESTORES) })
+
+/**
+ * A page of the verified backups of one shared workspace, newest first, their unused restore approvals and the restores started from them, and
+ * whether a backup can start now. The console lists at most its newest 100 (`BACKUP_LIST_LIMIT`), so a page past the fourth is empty even when
+ * `total` counts older backups.
+ */
+export const platformWorkspaceBackupsSchema = platformListSchema(platformBackupSchema).extend({ start: sharedBackupListSchema.shape.start })
 export type PlatformWorkspaceBackups = z.infer<typeof platformWorkspaceBackupsSchema>

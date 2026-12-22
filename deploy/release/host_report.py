@@ -25,7 +25,10 @@ from deploy.release.common import EXIT_FAILED, EXIT_OK, EXIT_REFUSED, ReleaseErr
 from deploy.release.release import Paths, load_config, status_report  # noqa: E402
 
 CONTRACT = 1
-HOST_ID = re.compile(r'^[a-z0-9][a-z0-9-]{0,62}$')
+# The backup evidence files `<slug>.drill.json` and `<slug>.watch.json` share the report directory, so `host-release.drill.json` could be one
+# of them: these two ids are never hosts (the contract's HOST_ID_RESERVED).
+RESERVED_HOST_IDS = ('drill', 'watch')
+HOST_ID = re.compile(rf'^(?!(?:{"|".join(RESERVED_HOST_IDS)})$)[a-z0-9][a-z0-9-]{{0,62}}$')
 COMMIT = re.compile(r'^[0-9a-f]{40}$')
 REF = re.compile(r'^[A-Za-z0-9._/-]{1,200}$')
 PHASE = re.compile(r'^[a-z][a-z0-9_]{0,47}$')
@@ -111,7 +114,7 @@ def write_report(out_dir: Path, host_id: str, report: dict) -> Path:
 
 def host_report(environment: str, host_id: str, out_dir: Path, paths: Paths, clock=lambda: datetime.now(timezone.utc)) -> Path:
     if not HOST_ID.fullmatch(host_id):
-        raise ReleaseError('invalid_host_id', EXIT_REFUSED, 'a host id is lowercase letters, digits and hyphens, at most 63 characters')
+        raise ReleaseError('invalid_host_id', EXIT_REFUSED, 'a host id is lowercase letters, digits and hyphens, at most 63 characters, and is not drill or watch')
     if not out_dir.is_dir() or out_dir.is_symlink():
         raise ReleaseError('invalid_out_dir', EXIT_REFUSED, f'{out_dir} is not an existing directory')
     report = build_report(read_status(environment, paths), host_id, clock())

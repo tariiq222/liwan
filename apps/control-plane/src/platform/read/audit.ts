@@ -1,5 +1,5 @@
 import {
-  PLATFORM_AUDIT_NAMED_SUBJECT_KINDS, PLATFORM_READ_PAGE_SIZE, platformAuditListInputSchema, platformAuditListSchema, platformCallListInputSchema, platformCallListSchema,
+  PLATFORM_AUDIT_NAMED_SUBJECT_KINDS, PLATFORM_AUDIT_REASON_ACTIONS, PLATFORM_READ_PAGE_SIZE, platformAuditListInputSchema, platformAuditListSchema, platformCallListInputSchema, platformCallListSchema,
   type PlatformAuditListInput, type PlatformCallListInput,
 } from '@liwan/commercial-contracts/platform/read'
 import type { AuditEvent } from '@liwan/commercial-contracts'
@@ -8,6 +8,9 @@ import type { PlatformRoute } from '../routes.js'
 import { instantOf, listAnswer, pageOffset } from './common.js'
 
 const NAMED_KINDS: readonly string[] = PLATFORM_AUDIT_NAMED_SUBJECT_KINDS
+const REASON_ACTIONS = new Set(PLATFORM_AUDIT_REASON_ACTIONS)
+/** A subject is shown only when it is a record id: a uuid, or a staff account or platform user number. Any other subject can be typed text (an e-mail, an address). */
+const SHOWN_SUBJECT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|account:\d{1,18}|platform-user:\d{1,18})$/
 
 /**
  * The record a subject points to. Its name stays only for the platform's own records; a customer's name or an invoice number is
@@ -19,7 +22,8 @@ function subjectRefOf({ kind, name, customer_id, tenant_id, invoice_id }: AuditE
 
 function eventOf(event: AuditEvent) {
   return {
-    id: event.id, actor: event.actor, actor_name: event.actor_name, action: event.action, subject: event.subject, reason: event.reason,
+    id: event.id, actor: event.actor, actor_name: event.actor_name, action: event.action,
+    subject: SHOWN_SUBJECT.test(event.subject) ? event.subject : null, reason: REASON_ACTIONS.has(event.action) ? event.reason : null,
     subject_ref: subjectRefOf(event.subject_ref), created_at: event.created_at,
   }
 }

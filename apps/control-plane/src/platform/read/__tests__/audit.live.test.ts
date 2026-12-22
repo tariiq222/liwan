@@ -9,6 +9,8 @@ import { migrate } from '../../../db.js'
 import { url } from '../../../__tests__/commercial-helpers.js'
 import { grantPlatformActor } from '../../actors.js'
 import { freshUser } from '../../__tests__/helpers.js'
+import { AUDIT_ROUTES } from '../audit.js'
+import { runReadOnly } from './read-only-pool.js'
 import { expectRefusedWithout } from './refusal.js'
 import {
   askAs, auditRows, databaseMarker, expectInvalidInput, expectNoMarker, grantedActor, insertBinding, insertCustomer, insertSharedJob, insertWorkspace, iso, marker,
@@ -31,7 +33,7 @@ describe.skipIf(!url)('platform read: audit (live PostgreSQL)', () => {
   afterAll(async () => { await pool.end() })
   beforeEach(() => { test.feed = null })
 
-  /** A token in every fixture's reason, so `q` finds this test's rows among everything the shared database holds. */
+  /** A token in every fixture's actor, so the `actor` filter finds this test's rows among everything the shared database holds. */
   const token = () => `rdaudit-${randomUUID().slice(0, 12)}`
 
   async function insertAudit(fixture: { subject: string; reason: string; createdAt: string; actor?: string; action?: string; metadata?: unknown }) {
@@ -45,27 +47,27 @@ describe.skipIf(!url)('platform read: audit (live PostgreSQL)', () => {
       await expectRefusedWithout(pool, 'audit.read', LIST, 'audit.list', null)
     })
 
-    it('lists newest first with the actor name and the subject, naming the platform records and not the customer', async () => {
+    it('lists newest first with the actor name and the subject, naming the platform records and not the customer, and showing a subject only when it is an id', async () => {
       const mark = token()
       const tenant = await insertWorkspace(pool, { name: `ReadAudit-${randomUUID().slice(0, 8)}` })
       const slug = await insertBinding(pool, tenant, `${randomUUID()}.example.test`, databaseMarker())
       const customerName = marker('customer-name')
       const customer = await insertCustomer(pool, tenant, [customerName, marker('admin-name'), marker('admin-login'), marker('digest')])
-      const account = (await pool.query("INSERT INTO vendor_accounts(email,display_name) VALUES($1,'Audit Staff') RETURNING id", [`${randomUUID()}@example.test`])).rows[0].id as string
+      const account = (await pool.query('INSERT INTO vendor_accounts(email,display_name) VALUES($1,$2) RETURNING id', [`${randomUUID()}@example.test`, `Audit Staff ${mark}`])).rows[0].id as string
       const job = await insertSharedJob(pool, { tenant, operation: 'backup', state: 'verified', secret: marker('job'), events: ['verified'] })
       const unknown = randomUUID()
       const metadata = { note: marker('metadata') }
       const rows = [[tenant, 1], [customer, 2], [`account:${account}`, 3], [job, 4], [unknown, 5], ['free text subject', 6]] as const
       for (const [subject, offset] of rows) await insertAudit({ subject, reason: `${mark} ${offset}`, createdAt: iso(offset), actor: `account:${account}`, metadata })
       const actor = await grantedActor(pool, 'audit.read')
-      const data = await auditPage(actor, { q: mark })
+      const data = await auditPage(actor, { actor: mark })
       expect(data).toMatchObject({ total: 6, page: 1, page_size: PLATFORM_READ_PAGE_SIZE })
-      expect(data.items.map(item => item.subject)).toEqual(['free text subject', unknown, job, `account:${account}`, customer, tenant])
+      expect(data.items.map(item => item.subject)).toEqual([null, unknown, job, `account:${account}`, customer, tenant])
       expect(data.items.map(item => [item.subject_ref.kind, item.subject_ref.name])).toEqual([
-        ['other', null], ['other', null], ['shared_job', expect.stringMatching(/^backup · ReadAudit-/)], ['account', 'Audit Staff'], ['customer', null], ['tenant', expect.stringMatching(/^ReadAudit-/)],
+        ['other', null], ['other', null], ['shared_job', expect.stringMatching(/^backup · ReadAudit-/)], ['account', `Audit Staff ${mark}`], ['customer', null], ['tenant', expect.stringMatching(/^ReadAudit-/)],
       ])
       expect(data.items[4]!.subject_ref).toMatchObject({ customer_id: customer, tenant_id: tenant, invoice_id: null })
-      expect(data.items[0]).toMatchObject({ actor: `account:${account}`, actor_name: 'Audit Staff', action: 'tenant.registered', reason: `${mark} 6` })
+      expect(data.items[0]).toMatchObject({ actor: `account:${account}`, actor_name: `Audit Staff ${mark}`, action: 'tenant.registered', reason: `${mark} 6` })
       expectNoMarker(data, [customerName, metadata.note, 'metadata'])
       expect((await auditRows(pool, actor)).map(row => [row.route, row.target, row.result])).toEqual([['audit.list', null, 'authorized'], ['audit.list', null, 'succeeded']])
     })
@@ -91,10 +93,10 @@ describe.skipIf(!url)('platform read: audit (live PostgreSQL)', () => {
       const tenant = await insertWorkspace(pool)
       const customer = await insertCustomer(pool, tenant, [marker('customer-name')])
       const staff = (await pool.query("INSERT INTO vendor_accounts(email,display_name) VALUES($1,$2) RETURNING id", [`${randomUUID()}@example.test`, `Filter Staff ${mark}`])).rows[0].id as string
-      await insertAudit({ subject: customer, reason: mark, createdAt: '2026-03-10T12:00:00Z', action: 'order.accepted', actor: `account:${staff}` })
-      await insertAudit({ subject: randomUUID(), reason: mark, createdAt: '2026-03-20T12:00:00Z', action: 'plan.created' })
+      await insertAudit({ subject: customer, reason: 'Fixture', createdAt: '2026-03-10T12:00:00Z', action: 'order.accepted', actor: `account:${staff}` })
+      await insertAudit({ subject: randomUUID(), reason: 'Fixture', createdAt: '2026-03-20T12:00:00Z', action: 'plan.created', actor: mark })
       const actor = await grantedActor(pool, 'audit.read')
-      const actions = async (input: Record<string, unknown>) => (await auditPage(actor, { q: mark, ...input })).items.map(item => item.action)
+      const actions = async (input: Record<string, unknown>) => (await auditPage(actor, { actor: mark, ...input })).items.map(item => item.action)
       expect(await actions({})).toEqual(['plan.created', 'order.accepted'])
       expect(await actions({ action: 'order' })).toEqual(['order.accepted'])
       expect(await actions({ action: 'order.accepted' })).toEqual(['order.accepted'])
@@ -107,12 +109,12 @@ describe.skipIf(!url)('platform read: audit (live PostgreSQL)', () => {
 
     it('pages at 25 with the true total, answers a page beyond the end with no items, and refuses a bad input with 422', async () => {
       const mark = token()
-      for (let index = 0; index < 27; index += 1) await insertAudit({ subject: randomUUID(), reason: mark, createdAt: iso(100 + index) })
+      for (let index = 0; index < 27; index += 1) await insertAudit({ subject: randomUUID(), reason: 'Fixture', createdAt: iso(100 + index), actor: mark })
       const actor = await grantedActor(pool, 'audit.read')
-      expect((await auditPage(actor, { q: mark, page: 1 })).items).toHaveLength(25)
-      expect((await auditPage(actor, { q: mark, page: 2 })).items).toHaveLength(2)
-      expect(await auditPage(actor, { q: mark, page: 3 })).toMatchObject({ items: [], total: 27, page: 3 })
-      const bad = [{ page: 0 }, { page: 10_001 }, { page: '1' }, { extra: 1 }, { action: 'Bad Action' }, { customer_id: 'nope' }, { from: '2026-02-30' }, { q: '' }, { from: '2026-02-01', to: '2026-01-01' }]
+      expect((await auditPage(actor, { actor: mark, page: 1 })).items).toHaveLength(25)
+      expect((await auditPage(actor, { actor: mark, page: 2 })).items).toHaveLength(2)
+      expect(await auditPage(actor, { actor: mark, page: 3 })).toMatchObject({ items: [], total: 27, page: 3 })
+      const bad = [{ page: 0 }, { page: 10_001 }, { page: '1' }, { extra: 1 }, { action: 'Bad Action' }, { customer_id: 'nope' }, { from: '2026-02-30' }, { q: 'anything' }, { from: '2026-02-01', to: '2026-01-01' }]
       for (const input of bad) await expectInvalidInput(pool, actor, LIST, input)
     })
 
@@ -125,11 +127,65 @@ describe.skipIf(!url)('platform read: audit (live PostgreSQL)', () => {
       const secrets = [marker('customer'), marker('admin-name'), marker('admin-login'), marker('digest'), marker('metadata'), marker('job'), database, host, slug]
       const customer = await insertCustomer(pool, tenant, secrets.slice(0, 4))
       const job = await insertSharedJob(pool, { tenant, state: 'verified', secret: secrets[5]!, events: ['verified'] })
-      for (const subject of [customer, tenant, job]) await insertAudit({ subject, reason: mark, createdAt: iso(7), metadata: { customer_id: customer, note: secrets[4], email: secrets[3] } })
+      for (const subject of [customer, tenant, job]) await insertAudit({ subject, reason: 'Fixture', createdAt: iso(7), actor: mark, metadata: { customer_id: customer, note: secrets[4], email: secrets[3] } })
       const actor = await grantedActor(pool, 'audit.read')
-      const data = await auditPage(actor, { q: mark })
+      const data = await auditPage(actor, { actor: mark })
       expect(data.total).toBe(3)
       expectNoMarker(data, [...secrets, 'metadata', 'email'])
+    })
+
+    it('returns a subject only when it is an id, and a reason only for the staff-typed actions, whatever the rows hold', async () => {
+      const mark = token()
+      const typed = marker('typed-login')
+      const address = marker('address')
+      const exception = marker('exception')
+      const staffNote = marker('staff-note')
+      const customerNote = marker('customer-note')
+      const invoice = randomUUID()
+      const rows = [
+        { action: 'auth.failed', subject: `account:${typed}@x.test`, reason: typed },
+        { action: 'auth.locked', subject: `ip:${address}`, reason: 'lockout' },
+        { action: 'shared_job.recovery_completed', subject: randomUUID(), reason: `failed: /var/${exception}` },
+        { action: 'shared_job.abandon_refused', subject: randomUUID(), reason: `refused: ${exception}` },
+        { action: 'catalog.sync_failed', subject: 'v1', reason: exception },
+        { action: 'invoice.voided', subject: invoice, reason: customerNote },
+        { action: 'tenant.registered', subject: randomUUID(), reason: staffNote },
+        { action: 'operation.health.queued', subject: randomUUID(), reason: staffNote },
+        { action: 'platform_actor.granted', subject: 'platform-user:7', reason: staffNote },
+      ]
+      for (const [index, row] of rows.entries()) await insertAudit({ ...row, createdAt: iso(300 + index), actor: mark })
+      const actor = await grantedActor(pool, 'audit.read')
+      const data = await auditPage(actor, { actor: mark })
+      expect(data.total).toBe(rows.length)
+      const byAction = Object.fromEntries(data.items.map(item => [item.action, item]))
+      expect(Object.keys(byAction)).toHaveLength(rows.length)
+      expectNoMarker(data, [typed, address, exception, customerNote])
+      for (const hidden of ['auth.failed', 'auth.locked', 'catalog.sync_failed']) expect(byAction[hidden]!.subject, hidden).toBeNull()
+      for (const hidden of ['auth.failed', 'auth.locked', 'shared_job.recovery_completed', 'shared_job.abandon_refused', 'catalog.sync_failed', 'invoice.voided']) expect(byAction[hidden]!.reason, hidden).toBeNull()
+      expect(byAction['invoice.voided']!.subject).toBe(invoice)
+      for (const shown of ['tenant.registered', 'operation.health.queued', 'platform_actor.granted']) expect(byAction[shown]!.reason, shown).toBe(staffNote)
+      expect(byAction['platform_actor.granted']!.subject).toBe('platform-user:7')
+    })
+
+    it('has no free-text search: `q` is refused with 422, and a customer name found by no other filter', async () => {
+      const mark = token()
+      const tenant = await insertWorkspace(pool)
+      const customerName = `Acme-${marker('customer-name')}`
+      const customer = await insertCustomer(pool, tenant, [customerName])
+      const invoiceNumber = `INV-${randomUUID()}`
+      await insertAudit({ subject: customer, reason: 'Fixture', createdAt: iso(400), action: 'customer.admin_login_changed', actor: mark })
+      const actor = await grantedActor(pool, 'audit.read')
+      await expectInvalidInput(pool, actor, LIST, { q: customerName })
+      await expectInvalidInput(pool, actor, LIST, { q: invoiceNumber, actor: mark })
+      // The actor filter matches the actor column and staff display names only, never a customer's name.
+      expect(await auditPage(actor, { actor: customerName })).toMatchObject({ items: [], total: 0 })
+      expect((await auditPage(actor, { actor: mark })).total).toBe(1)
+    })
+
+    it('runs on a pool that refuses every statement that is not a read', async () => {
+      const { answer, sql } = await runReadOnly(AUDIT_ROUTES.find(route => route.name === 'audit.list')!, pool, LIST, {})
+      expect(answer.status).toBe(200)
+      expect(sql.length).toBeGreaterThan(0)
     })
   })
 

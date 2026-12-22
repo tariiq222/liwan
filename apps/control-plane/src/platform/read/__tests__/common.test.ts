@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { AUDIT_PAGE_SIZE, BACKUP_STATUS_PAGE_SIZE } from '@liwan/commercial-contracts'
 import { PLATFORM_READ_PAGE_SIZE, platformListSchema } from '@liwan/commercial-contracts/platform/read'
+import { OPERATION_FEED_PAGE_SIZE } from '../../../operation-feed.js'
 import { listAnswer, pageOffset, recordAnswer, uuidPath } from '../common.js'
 
 const item = z.strictObject({ id: z.string() })
 const list = platformListSchema(item)
 
 describe('platform read answers', () => {
+  it('pages every list by the page size of the console readers it reuses', () => {
+    expect([AUDIT_PAGE_SIZE, BACKUP_STATUS_PAGE_SIZE, OPERATION_FEED_PAGE_SIZE]).toEqual([PLATFORM_READ_PAGE_SIZE, PLATFORM_READ_PAGE_SIZE, PLATFORM_READ_PAGE_SIZE])
+  })
+
   it('offsets a page by the fixed page size', () => {
     expect([1, 2, 10].map(pageOffset)).toEqual([0, PLATFORM_READ_PAGE_SIZE, 9 * PLATFORM_READ_PAGE_SIZE])
   })
