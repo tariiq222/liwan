@@ -31,7 +31,7 @@ from arch_policy import (
 )
 
 # A repository path inside a baseline key: R10 keys append `:<route>`, R3 bridge keys prefix a kind word.
-REPO_PATH = re.compile(r'(?:apps|deploy|docs|e2e|odoo-addons|packages|tools)/[^\s:,()]+')
+REPO_PATH = re.compile(r'(?:apps|deploy|docs|e2e|odoo-addons|packages|tools|vendor)/[^\s:,()]+')
 
 
 def load_json(path: Path) -> dict:
@@ -40,8 +40,10 @@ def load_json(path: Path) -> dict:
 
 
 def addon_of(rel: str) -> str | None:
-    """The addon of an `odoo-addons/<addon>/...` path; None for a file outside `odoo-addons`."""
+    """The addon of an `odoo-addons/<addon>/...` or `vendor/odoo-addons/<addon>/...` path; None for any other file."""
     parts = rel.split('/')
+    if len(parts) > 3 and parts[:2] == ['vendor', 'odoo-addons']:
+        return parts[2]
     return parts[1] if len(parts) > 2 and parts[0] == 'odoo-addons' else None
 
 

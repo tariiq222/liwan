@@ -1,0 +1,59 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.tests import tagged
+
+from .common import (
+    ADMIN_ROLE_XMLID,
+    CAPABILITIES_PATH,
+    PLATFORM_API_CAPABILITIES,
+    PlatformCenterCase,
+    switch_center_feature,
+)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestPlatformCenterRoute(PlatformCenterCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.center_admin = cls.make_person('pc_route_admin', role_xmlids=[ADMIN_ROLE_XMLID])
+        cls.partial_holder = cls.make_person(
+            'pc_route_partial', extra_keys=['platform_center.releases.read', 'platform_center.audit.read'],
+        )
+        cls.no_grant = cls.make_person('pc_route_none', role_xmlids=['liwan_core.role_employee'])
+
+    def assert_refused(self, response, code):
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()['code'], code)
+
+    def test_the_feature_is_closed_until_a_policy_turns_it_on(self):
+        self.assert_refused(self.read_as(self.center_admin), 'feature_not_included')
+
+    def test_a_feature_switched_off_again_refuses_the_holder(self):
+        switch_center_feature(self, True)
+        self.assertEqual(self.read_as(self.center_admin).status_code, 200)
+        switch_center_feature(self, False)
+        self.assert_refused(self.read_as(self.center_admin), 'feature_not_included')
+
+    def test_the_holder_of_every_capability_gets_all_nine_in_the_platform_order(self):
+        switch_center_feature(self, True)
+        response = self.read_as(self.center_admin)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'capabilities': list(PLATFORM_API_CAPABILITIES)})
+
+    def test_a_partial_holder_gets_exactly_what_it_holds(self):
+        switch_center_feature(self, True)
+        response = self.read_as(self.partial_holder)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'capabilities': ['releases.read', 'audit.read']})
+
+    def test_a_user_with_no_grant_is_refused(self):
+        switch_center_feature(self, True)
+        self.assert_refused(self.read_as(self.no_grant), 'forbidden')
+
+    def test_a_user_with_no_session_is_refused(self):
+        switch_center_feature(self, True)
+        self.authenticate(None, None)
+        response = self.api('GET', CAPABILITIES_PATH)
+        self.assertIn(response.status_code, (401, 403))
+        self.assertNotIn('capabilities', response.text)

@@ -43,8 +43,9 @@ fi
 SCRATCH_ROOT="$(mktemp -d)"
 mkdir -p "$SCRATCH_ROOT/data" "$SCRATCH_ROOT/logs"
 PROBE_DB="${SCRATCH_DB}_probe"
+CENTER_DB="${SCRATCH_DB}_center"
 cleanup() {
-  for db in "$SCRATCH_DB" "$PROBE_DB"; do dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" 2>/dev/null || true; done
+  for db in "$SCRATCH_DB" "$PROBE_DB" "$CENTER_DB"; do dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$db" 2>/dev/null || true; done
   rm -rf "$SCRATCH_ROOT"
 }
 trap cleanup EXIT
@@ -78,4 +79,7 @@ run_tests "shard ${SHARD:-all}" "$SCRATCH_DB" "$MODULES" "$TAGS"
 # their own database; one run is enough, so only shard 1 (or the single run) executes it.
 if [ -z "$SHARD" ] || [ "${SHARD%/*}" = 1 ]; then
   run_tests "registry-probe" "$PROBE_DB" liwan_registry_probe /liwan_registry_probe
+  # liwan_platform_center is a vendor addon (vendor/odoo-addons): it never enters the release database or module list,
+  # and registers a feature, nine capabilities and a role of its own, so its tests run on a database of their own.
+  run_tests "platform-center" "$CENTER_DB" liwan_platform_center /liwan_platform_center
 fi
