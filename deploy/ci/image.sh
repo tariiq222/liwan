@@ -107,9 +107,9 @@ for entry in "${OTHER_IMAGES[@]}"; do
   [ -z "$target" ] || build_args+=(--target "$target")
   build_image "$(tag_of "$name")" -f "$dockerfile" ${build_args[@]+"${build_args[@]}"} "$context"
 done
-# The vendor images (odoo-vendor, web-vendor) are the customer images plus the vendor layer, built from the same Dockerfiles
-# and arguments in their `vendor` stage. They are built here and scanned and recorded below like every other image; they get
-# no start check of their own (their customer twins' checks cover the shared stages).
+# A vendor image (a `-vendor` build of the list, once one is released) is its customer image plus the vendor layer, built from the
+# same Dockerfile and arguments in the `vendor` stage. It is built here and scanned and recorded below like every other image; it
+# gets no start check of its own (its customer twin's check covers the shared stages).
 
 # web: the published build is the shared one (compiled tenancy mode `shared`; the server refuses to start when the runtime
 # mode differs), so it runs as the shared stack runs it. A public static file is answered by the Nitro server before the

@@ -12,10 +12,6 @@ MODULE = re.compile(r'^[a-z][a-z0-9_]*$')
 IMAGE = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:[a-f0-9]{64}$')
 MODES = {'online', 'tenant_maintenance', 'service_maintenance', 'infrastructure_maintenance'}
 SERVICES = {'odoo', 'web', 'guard', 'ai', 'database', 'edge', 'storage', 'host'}
-# The release manifest's image keys: odoo and web are required, the rest optional; the vendor pair (the odoo and web images plus
-# the vendor layer) is present as a pair or not at all.
-IMAGE_KEYS = {'odoo', 'web', 'guard', 'ai', 'odooVendor', 'webVendor'}
-VENDOR_IMAGE_KEYS = {'odooVendor', 'webVendor'}
 FIELDS = {'releaseId', 'liwanCommit', 'odooCommit', 'images', 'assetsId', 'moduleVersions',
           'upgradeModules', 'installModules', 'mode', 'affectedServices', 'aiStateVersion',
           'compatibilityEvidence', 'rollbackPolicy'}
@@ -55,9 +51,7 @@ def validate_manifest(value):
             if not isinstance(value[key], str) or not re.fullmatch('[a-f0-9]{40}', value[key]):
                 raise ValueError()
         images = value['images']
-        if not isinstance(images, dict) or not {'odoo', 'web'} <= images.keys() or set(images) - IMAGE_KEYS:
-            raise ValueError()
-        if len(VENDOR_IMAGE_KEYS & images.keys()) == 1:
+        if not isinstance(images, dict) or not {'odoo', 'web'} <= images.keys() or set(images) - {'odoo', 'web', 'guard', 'ai'}:
             raise ValueError()
         if any(not isinstance(image, str) or not IMAGE.fullmatch(image) for image in images.values()):
             raise ValueError()

@@ -31,16 +31,6 @@ class ManifestValidationTests(unittest.TestCase):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 validate_manifest(release(**patch))
 
-    def test_the_vendor_images_are_optional_but_only_as_a_pair(self):
-        vendor = {'odooVendor': 'liwan/odoo-vendor@sha256:' + 'c' * 64, 'webVendor': 'liwan/web-vendor@sha256:' + 'd' * 64}
-        images = release()['images']
-        validate_manifest(release(images={**images, **vendor}))
-        for key in vendor:
-            with self.subTest(only=key), self.assertRaises(ValueError):
-                validate_manifest(release(images={**images, key: vendor[key]}))
-        with self.assertRaises(ValueError):
-            validate_manifest(release(images={**images, **vendor, 'webVendor': 'liwan/web-vendor:latest'}))
-
     def test_rejects_unknown_fields(self):
         with self.assertRaises(ValueError):
             validate_manifest(release(password='secret'))

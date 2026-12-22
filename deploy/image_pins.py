@@ -19,9 +19,9 @@ can record:
   named in ``registry`` by ``deploy/ci/publish.sh`` for every ``main`` commit. Its digest
   changes with the commit, so it is recorded in the release document of that commit
   (``liwan-release:<commit>``), never in this file. ``builds`` records how each one is built (Dockerfile, context, build
-  arguments, optional target stage), so the publish workflow and this gate read one list. The vendor images
-  (``liwan-odoo-vendor``, ``liwan-web-vendor``) are built from the same Dockerfile, context and arguments as their customer
-  images, in the Dockerfile's ``vendor`` stage.
+  arguments, optional target stage), so the publish workflow and this gate read one list. A vendor
+  image (a build named ``<reference>-vendor``, such as ``liwan-odoo-vendor``) is built from the same Dockerfile, context and
+  arguments as its customer image, in the Dockerfile's ``vendor`` stage.
 
 ``check`` answers whether every production image is pinned, recorded and consistent with
 the manifest, and every failure is reported with its next action.

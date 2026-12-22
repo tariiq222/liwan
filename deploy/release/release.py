@@ -681,6 +681,12 @@ class Releaser:
 
     def resume(self, run: dict) -> int:
         self.log(f'resuming {run["commit"]} at {run["phase"]}')
+        if run['phase'] in (*PRE_SNAPSHOT_PHASES, 'stopping'):  # before the snapshot, a changed image set ends the run cleanly
+            try:
+                self.require_verified_image_set(run)
+            except ReleaseError as error:
+                self.log(error.detail or error.reason)
+                return self.fail(run, run['phase'], error.reason, error.exit_code)
         if run['previous'] is not None and run['phase'] not in (*PRE_SNAPSHOT_PHASES, *POST_OPEN_PHASES):
             self.run_bound(run)  # services may be stopped: a record without the list is refused here, not halfway through a restart or swap
         if run['phase'] in (*ROLLBACK_PHASES, 'rolled_back'):
@@ -817,10 +823,12 @@ class Releaser:
         set now (a vendor pool turned customer, or the reverse) is refused, so the pull never covers images the proofs of
         the record did not. The refusal ends the run before the stop, and the next one verifies the candidate for the new set."""
         configured = self.plan.image_set(self.pool.id)
-        if run['imageSet'] != configured:
+        recorded = run.get('imageSet')  # a record written before the set was recorded names none: verified for no set
+        if recorded != configured:
+            verified_for = f'the {recorded} image set' if recorded else 'no recorded image set'
             raise ReleaseError('image_set_changed', EXIT_REFUSED,
-                               f'the run of {run["commit"]} was verified for the {run["imageSet"]} image set and this pool '
-                               f'now runs the {configured} one; the next run verifies the candidate again for the {configured} set')
+                               f'the run of {run["commit"]} was verified for {verified_for} and this pool now runs the '
+                               f'{configured} one; the next run verifies the candidate again for the {configured} set')
 
     def prepare_rebuild(self, run: dict) -> None:
         """The ordinary prepare, then only what the operator's restores need: the release's env, the shared compose file the
@@ -901,9 +909,10 @@ class Releaser:
                 published[reference] = registry_image
         if set(published) != set(images) or any(not images[ref].startswith(published[ref] + '@') for ref in published):
             raise ReleaseError('document_images_mismatch', EXIT_REFUSED)
-        by_name = {reference: reference for reference in published if reference not in pools.VENDOR_IMAGES}
+        vendor_builds = {reference for reference in published if reference.endswith(pools.VENDOR_SUFFIX)}
+        by_name = {reference: reference for reference in published if reference not in vendor_builds}
         if image_set == pools.VENDOR_SET:
-            if not set(pools.VENDOR_IMAGES) <= set(published):
+            if vendor_builds != set(pools.VENDOR_IMAGES):  # a vendor build with no twin to replace, or a twin without its build
                 raise ReleaseError('document_images_mismatch', EXIT_REFUSED)
             by_name.update({name: vendor for vendor, name in pools.VENDOR_IMAGES.items()})
         return sorted((name, f'{published[reference]}@{document["platforms"][reference][self.platform]}')

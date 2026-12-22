@@ -1605,6 +1605,28 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.product_pulls(), [])
                 self.assertEqual(self.compose_stops(), [])
 
+    def add_third_vendor_build(self):
+        """A vendor build (``liwan-guard-vendor``) whose customer twin ``liwan-guard`` has no entry in the vendor image mapping."""
+        reference = 'liwan-guard-vendor'
+        self.builds += f'{REGISTRY}/{reference}\t{reference}\tguard-vendor\tDockerfile\t.\t\n'
+        self.document['images'][reference] = f'{REGISTRY}/{reference}@{VENDOR_AMD64}'
+        self.document['platforms'][reference] = {'linux/amd64': VENDOR_AMD64}
+        return reference
+
+    def test_a_customer_pool_filters_vendor_builds_by_their_suffix_not_by_the_known_pair(self):
+        reference = self.add_third_vendor_build()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.pulled_and_tagged()[0], [f'{REGISTRY}/{name}@{AMD64}' for name in CUSTOMER_REFERENCES])
+        self.assertFalse([call for call in self.runner.calls if any(reference in word for word in call)])
+
+    def test_a_vendor_pool_refuses_a_vendor_build_that_has_no_twin_in_its_mapping(self):
+        self.vendor_pool()
+        self.add_third_vendor_build()
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused document_images_mismatch')
+        self.assertEqual(self.product_pulls(), [])
+        self.assertEqual(self.compose_stops(), [])
+
     def test_a_resumed_run_keeps_the_image_set_it_was_verified_for_and_asks_for_no_proof(self):
         with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')) as fetch:
             self.interrupted('verified')
@@ -1628,6 +1650,41 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.product_pulls(), [])
                 self.assertEqual(self.compose_stops(), [])
                 self.assertFalse((self.state / 'run.json').exists())  # a refusal before the stop ends the run, so the next one verifies it again
+
+    def test_a_resumed_run_before_the_snapshot_is_refused_when_its_pool_changed_image_set(self):
+        self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')  # the record below says customer
+        for phase in ('verified', 'quiescing', 'captured', 'stopping'):
+            with self.subTest(phase=phase):
+                self.serve(OLD)
+                self.interrupted(phase)
+                self.runner.calls.clear()
+                with mock.patch.object(proof, 'https_get', side_effect=AssertionError('the gate ran')):
+                    code = self.main()
+                self.assert_image_set_refusal(phase, code)
+                self.assertEqual(self.product_pulls(), [])
+                self.assertFalse((self.state / 'run.json').exists())
+                self.assertEqual(self.served(), OLD)
+
+    def assert_image_set_refusal(self, phase, code):
+        """Nothing was stopped before `stopping`, so the run is refused; at `stopping` the maintenance page is up and the previous
+        release is brought back, the same reason reported as a rollback."""
+        if phase == 'stopping':
+            self.assertEqual((code, self.result()), (release.EXIT_FAILED, 'rolled back image_set_changed'))
+        else:
+            self.assertEqual((code, self.result()), (release.EXIT_REFUSED, 'refused image_set_changed'))
+
+    def test_a_run_record_without_an_image_set_is_refused_cleanly_in_every_phase_before_the_snapshot(self):
+        for phase in ('verified', 'quiescing', 'captured', 'stopping'):
+            with self.subTest(phase=phase):
+                self.serve(OLD)
+                self.interrupted(phase)
+                run = release.read_json(self.state / 'run.json')
+                del run['imageSet']
+                release.write_json(self.state / 'run.json', run)
+                self.runner.calls.clear()
+                self.assert_image_set_refusal(phase, self.main())
+                self.assertEqual(self.product_pulls(), [])
+                self.assertFalse((self.state / 'run.json').exists())
 
     def test_a_signing_environment_writes_the_proof_at_the_commit_step(self):
         self.sign_proof()

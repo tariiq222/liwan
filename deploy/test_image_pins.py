@@ -544,6 +544,7 @@ class TestDockerfileTargets(unittest.TestCase):
             with self.subTest(image=build.reference):
                 text = (image_pins.ROOT / build.dockerfile).read_text(encoding='utf-8')
                 self.assertEqual(dockerfile_target_problems(text, build.target), [])
+                self.assertEqual(dockerfile_target_problems(text, 'vendor'), [])  # the stage the follow-up release builds
                 stages = [name for name, _ in dockerfile_stages(text)]
                 self.assertIn(build.target, stages)
                 self.assertEqual(build.target.startswith('vendor'), build.reference.endswith('-vendor'))
@@ -586,7 +587,7 @@ class TestRecordedRepositoryState(unittest.TestCase):
                           'control-worker', 'db', 'guard', 'odoo', 'odoo-egress', 'odoo-mail', 'pgbouncer',
                           'proxy', 'restore-db', 'restore-odoo', 'tenant-storage', 'tenant-storage-egress', 'tiktok-relay',
                           'vendor-console', 'web'])
-        self.assertEqual(len(self.manifest.entries), 23)
+        self.assertEqual(len(self.manifest.entries), 21)
 
     def test_the_control_plane_and_the_vendor_console_are_released_images(self):
         # compose.production.yml runs them as liwan-control-plane and liwan-vendor-admin, so both are published and
@@ -618,18 +619,14 @@ class TestRecordedRepositoryState(unittest.TestCase):
                 self.assertTrue((image_pins.ROOT / build.dockerfile).is_file())
                 self.assertTrue((image_pins.ROOT / build.context).is_dir())
 
-    def test_the_vendor_images_are_released_builds_of_the_vendor_stage_and_only_these_have_one(self):
+    def test_the_released_builds_name_the_customer_stage_and_no_vendor_build_is_released_yet(self):
+        # The vendor builds are added by the follow-up release that activates the vendor image set; until then the vendor
+        # stage of each Dockerfile exists (tested below) and no build or entry refers to it.
         builds = {build.reference: build for build in self.manifest.builds}
-        self.assertEqual({reference for reference, build in builds.items() if build.target == 'vendor'},
-                         {'liwan-odoo-vendor', 'liwan-web-vendor'})
-        for customer in ('liwan-odoo', 'liwan-web'):
-            with self.subTest(image=customer):
-                self.assertEqual(builds[customer].target, 'customer')
-                twin = builds[customer + '-vendor']
-                self.assertEqual((twin.dockerfile, twin.context, twin.args), (builds[customer].dockerfile,
-                                                                              builds[customer].context, builds[customer].args))
-        self.assertEqual({entry.service for entry in self.manifest.entries if entry.reference.endswith('-vendor')},
-                         image_pins.RETAGGED_SERVICES)
+        self.assertEqual({reference: builds[reference].target for reference in ('liwan-odoo', 'liwan-web')},
+                         {'liwan-odoo': 'customer', 'liwan-web': 'customer'})
+        self.assertEqual([reference for reference in builds if reference.endswith('-vendor')], [])
+        self.assertEqual([entry.reference for entry in self.manifest.entries if entry.reference.endswith('-vendor')], [])
 
     def test_the_published_web_build_is_the_shared_one(self):
         # Staging and production run the shared stack only; apps/web refuses to start when its compiled tenancy mode

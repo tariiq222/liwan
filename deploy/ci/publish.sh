@@ -5,9 +5,9 @@
 # deploy/production-images.json. Every LiwanOS server is x86_64, so there is one platform and one build job, on a native
 # x86_64 runner (nothing is emulated). The document, under liwan-release:<commit>, is written only after every image of the
 # commit is in the registry. An existing valid document is final (see `check`).
-# The images include the vendor image set (liwan-odoo-vendor and liwan-web-vendor): the customer images plus the vendor
-# layer, built from the same commit with the same arguments in the `vendor` stage of the same Dockerfiles (`target` of
-# their `builds` entries). They are built, scanned, pushed and recorded like every other image, in the one release document.
+# A vendor image (a build whose reference ends in -vendor, once one is released) is its customer image plus the vendor layer,
+# built from the same commit with the same arguments in the `vendor` stage of the same Dockerfile (`target` of its `builds`
+# entry). It is built, scanned, pushed and recorded like every other image, in the one release document.
 #   plan           print the images and the registry; touches nothing (local inspection)
 #   packages       refuse unless every package this run pushes to (the images and liwan-release) already exists in
 #                  the registry and is private; the workflow never creates one (check, push and release run it first)

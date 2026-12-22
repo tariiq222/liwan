@@ -33,8 +33,11 @@ CAPACITY_KEY = 'LIWAN_TENANT_CAPACITY'
 IMAGE_SETS_KEY = 'LIWAN_RELEASE_POOL_IMAGE_SETS'
 CUSTOMER_SET, VENDOR_SET = 'customer', 'vendor'
 IMAGE_SETS = (CUSTOMER_SET, VENDOR_SET)
-# The vendor build of an image and the customer-facing name it replaces on a pool that runs the vendor set. These two
-# references are in the release document beside every customer image and are never pulled by a customer pool.
+# A build whose reference ends in this suffix is a vendor build (the rule ``deploy/image_pins.py`` enforces on the builds list);
+# the document lists it beside every customer image and a customer pool never pulls it.
+VENDOR_SUFFIX = '-vendor'
+# The vendor builds a pool on the vendor set pulls, each with the customer-facing name it replaces. A vendor build the list lacks
+# is refused by that pool; the mapping only substitutes names, the suffix decides which builds are vendor builds.
 VENDOR_IMAGES = {'liwan-odoo-vendor': 'liwan-odoo', 'liwan-web-vendor': 'liwan-web'}
 DEFAULT_POOL = 'default'
 # The legacy state of a host that predates pools is moved into its one pool's state directory, except these two entries
@@ -134,6 +137,11 @@ def _image_sets(value: str | None, ids: tuple[str, ...]) -> tuple[tuple[str, str
         raise ReleaseError('invalid_pools', EXIT_REFUSED,
                            f'{IMAGE_SETS_KEY} is a comma-separated list of <pool>:<set> for distinct pools of {POOLS_KEY} '
                            f'({", ".join(ids)}), each set one of {", ".join(IMAGE_SETS)}')
+    chosen = {dict(pairs).get(pool_id, CUSTOMER_SET) for pool_id in ids}
+    if len(ids) > 1 and len(chosen) > 1:  # the docker tags a pool pulls into are host-wide until they are per pool
+        raise ReleaseError('invalid_pools', EXIT_REFUSED,
+                           f'{IMAGE_SETS_KEY} gives the pools of {POOLS_KEY} ({", ".join(ids)}) different image sets; '
+                           'one host keeps one tag per image until the tags are per pool, so every pool runs the same set')
     return tuple(pairs)
 
 
