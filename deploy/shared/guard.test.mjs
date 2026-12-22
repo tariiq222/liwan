@@ -4,7 +4,7 @@ import http from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sessionCodec, requestPlan, prospectPlan, createGuard, readRegistries } from './guard.mjs'
+import { sessionCodec, requestPlan, prospectPlan, createGuard, readRegistries, isIntegrationApiRequest } from './guard.mjs'
 import { validateRegistry, mutateRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 const targets = Array.from({ length: 10 }, (_, i) => ({ host: `t${i}.example.test`, tenantId: `tenant_${i}`, database: `db_${i}`, filestore: `db_${i}`, enabled: true, registryRevision: 1 }))
 const registry = { schemaVersion: 1, snapshotRevision: 1, targets }
@@ -1004,3 +1004,144 @@ for (const hook of ['/api/v1/public/integrations/hooks/twilio/7/message-status',
     assert.equal(seen.length, count)
   })
 }
+
+// The integration namespace (`/api/v1/integration/`, singular): a bearer key and no cookie pass both hops; every lookalike is stripped or refused.
+const integrationKey = 'Bearer lwk_0123456789abcdefABCDEF-._~+/='
+const integrationTarget = '/api/v1/integration/crm/leads'
+const hopTrust = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+// The edge sets the visitor address on every request of the namespace; the browser-facing hop refuses one without it.
+const visitor = { 'x-liwan-client-ip': '203.0.113.9' }
+const sessionPair = () => `__Host-session_id=${codec.seal('sid_a', targets[0])}; __Host-liwan_device=synthetic-device-token-0123456789; locale=ar`
+test('an integration key reaches Odoo through both guard hops, with the visitor address and without any cookie', () => {
+  for (const target of [integrationTarget, `${integrationTarget}?page=2&q=%D8%B9`, '/api/v1/integration/x/', '/api/v1/integration/a.b/c-d_e']) {
+    const hop = requestPlan({ ...req(0, { authorization: integrationKey, origin: 'https://site.example', 'x-liwan-client-ip': '203.0.113.9' }, target), method: 'POST' }, registry, token, codec)
+    assert.equal(hop.odoo, false, target)
+    assert.equal(hop.headers.authorization, integrationKey)
+    assert.equal(hop.headers.origin, 'https://site.example')
+    assert.equal(hop.headers['x-liwan-client-ip'], '203.0.113.9')
+    assert.equal(hop.headers['x-liwan-proxy-token'], token)
+    const odoo = requestPlan({ ...req(0, { ...hopTrust, authorization: integrationKey, origin: 'https://site.example', 'x-liwan-client-ip': '2001:db8::7' }, target), method: 'POST' }, registry, token, codec)
+    assert.equal(odoo.odoo, true, target)
+    assert.equal(odoo.headers.authorization, integrationKey)
+    assert.equal(odoo.headers.origin, 'https://site.example')
+    assert.equal(odoo.headers['x-liwan-client-ip'], '2001:db8::7')
+    assert.equal(odoo.headers.host, targets[0].database)
+    assert.equal(odoo.headers['x-liwan-proxy-token'], undefined)
+    assert.equal(odoo.path, target)
+  }
+  const preflight = requestPlan({ ...req(0, { ...visitor, origin: 'https://site.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization,content-type' }, integrationTarget), method: 'OPTIONS' }, registry, token, codec)
+  assert.equal(preflight.headers.origin, 'https://site.example')
+  assert.equal(preflight.headers.authorization, undefined)
+})
+test('the strict integration predicate accepts the exact raw prefix and nothing looser', () => {
+  for (const ok of [integrationTarget, '/api/v1/integration/x', '/api/v1/integration/x?y=%2F', '/api/v1/integration/a/b/']) assert.equal(isIntegrationApiRequest(ok), true, ok)
+  for (const bad of ['/api/v1/integration', '/api/v1/integration/', '/api/v1/integration/?x=1', '/api/v1/integrations/x', '/api/v1/integration//x', '/api/v1/integration/../auth/x', '/api/v1/integration/%2e%2e/x',
+    '/api/v1/integration/%2F', '/api/v1/integration/x%00', '/api/v1/integration/.', '/api/v1/integration/x/./y', '/api/v1/integration/x\\y', '/api/v1/integration/x#f', '/api/v1/integration/x\u0001',
+    '/api/v1/integration/\u0639', '/api/v1/integration/x y', '/API/V1/INTEGRATION/x', '/api/v1/Integration/x', '/api/v1/integration%2Fx', '/api/v1/%69ntegration/x', '//api/v1/integration/x', '/api/v1/me', '', undefined]) {
+    assert.equal(isIntegrationApiRequest(bad), false, String(bad))
+  }
+})
+test('the integration key is stripped on every other path and hop shape', () => {
+  for (const target of ['/api/v1/integrations/x', '/api/v1/integration', '/api/v1/ai/usage/service', '/api/v1/leads', '/api/v1/me', '/dashboard', '/api/auth/login', '/']) {
+    for (const method of ['GET', 'POST', 'OPTIONS']) {
+      for (const extra of [{}, hopTrust]) {
+        const plan = requestPlan({ ...req(0, { ...extra, authorization: integrationKey }, target), method }, registry, token, codec)
+        assert.equal(plan.headers.authorization, undefined, `${method} ${target}`)
+      }
+    }
+  }
+  // The visitor address stays off every other API path, whatever the hop.
+  assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.9' }, '/api/v1/integrations/x'), registry, token, codec), /forbidden_header/)
+  assert.throws(() => requestPlan(req(0, { ...hopTrust, 'x-liwan-client-ip': '203.0.113.9' }, '/api/v1/leads'), registry, token, codec), /forbidden_header/)
+})
+test('a lookalike of the integration namespace is refused and never forwards a key', () => {
+  for (const target of ['/api/v1/integration/../auth/x', '/api/v1/integration//x', '/api/v1/integration/%2e%2e/x', '/api/v1/integration/%2F', '/api/v1/integration/x%00', '/api/v1/integration/.', '/api/v1/integration/x\\y',
+    '/API/V1/INTEGRATION/x', '/api/v1/Integration/x', '/api/v1/integration%2Fx', '/api/v1/%69ntegration/x', '/api/v1/integration/', '/api/v1/x/../integration/y', '/api/v1//integration/x', '/api/v1/integration/x#f']) {
+    for (const extra of [{}, hopTrust]) {
+      assert.throws(() => requestPlan(req(0, { ...extra, authorization: integrationKey }, target), registry, token, codec), /invalid_path/, target)
+    }
+  }
+})
+test('a malformed or repeated Authorization header is dropped on the integration namespace', () => {
+  for (const authorization of ['Bearer short', 'Basic lwk_0123456789abcdef', `bearer ${integrationKey.slice(7)}`, `${integrationKey} extra`, `${integrationKey}, ${integrationKey}`, 'Bearer lwk_0123456789abcdef\r\nX: y', `Bearer ${'a'.repeat(513)}`, 'Bearer ', '']) {
+    for (const extra of [visitor, hopTrust]) assert.equal(requestPlan(req(0, { ...extra, authorization }, integrationTarget), registry, token, codec).headers.authorization, undefined, authorization)
+  }
+  assert.equal(requestPlan(req(0, { ...visitor, authorization: `Bearer ${'a'.repeat(512)}` }, integrationTarget), registry, token, codec).headers.authorization, `Bearer ${'a'.repeat(512)}`)
+  assert.equal(requestPlan(req(0, { ...visitor, authorization: `Bearer ${'a'.repeat(16)}` }, integrationTarget), registry, token, codec).headers.authorization, `Bearer ${'a'.repeat(16)}`)
+  const raw = ['Host', targets[0].host, 'Authorization', integrationKey, 'authorization', integrationKey]
+  const repeated = requestPlan({ headers: { host: targets[0].host, authorization: integrationKey, ...visitor }, rawHeaders: raw, url: integrationTarget }, registry, token, codec)
+  assert.equal(repeated.headers.authorization, undefined)
+  const single = requestPlan({ headers: { host: targets[0].host, authorization: integrationKey, ...visitor }, rawHeaders: raw.slice(0, 4), url: integrationTarget }, registry, token, codec)
+  assert.equal(single.headers.authorization, integrationKey)
+})
+test('no cookie reaches either hop of the integration namespace, and a stale session never fails it', () => {
+  const stale = [`${sessionPair()}; __Host-session_id=raw`, '__Host-session_id=raw', `session_id=${codec.seal('x', targets[1])}`, 'liwan_device=planted-device-token-0123456789']
+  for (const cookie of [sessionPair(), ...stale]) {
+    const hop = requestPlan(req(0, { ...visitor, cookie, authorization: integrationKey }, integrationTarget), registry, token, codec)
+    assert.equal(hop.headers.cookie, undefined, cookie)
+    assert.equal(hop.clearSession, false)
+    const odoo = requestPlan(req(0, { ...hopTrust, cookie: `session_id=${codec.seal('sid_a', targets[0])}; liwan_device=synthetic-device-token-0123456789`, authorization: integrationKey }, integrationTarget), registry, token, codec)
+    assert.equal(odoo.headers.cookie, undefined)
+  }
+  // Another API path still fails on a stale session, so only the namespace is exempt.
+  assert.throws(() => requestPlan(req(0, { cookie: '__Host-session_id=raw' }, '/api/v1/me'), registry, token, codec))
+})
+test('the visitor address on the integration namespace must be an address, and the browser-facing hop refuses a request without one', () => {
+  for (const bad of ['', 'not-an-ip', '203.0.113.9, 127.0.0.1', '203.0.113.9:80']) {
+    for (const extra of [{}, hopTrust]) assert.throws(() => requestPlan(req(0, { ...extra, 'x-liwan-client-ip': bad }, integrationTarget), registry, token, codec), /forbidden_header/, bad)
+  }
+  // The edge always sets it, so a missing one was stripped (a Connection-header nomination): refused on the hop a browser reaches, optional on the trusted hop.
+  for (const method of ['POST', 'OPTIONS']) assert.throws(() => requestPlan({ ...req(0, { authorization: integrationKey }, integrationTarget), method }, registry, token, codec), /forbidden_header/, method)
+  assert.equal(requestPlan(req(0, hopTrust, integrationTarget), registry, token, codec).headers['x-liwan-client-ip'], undefined)
+  assert.equal(requestPlan(req(0, visitor, integrationTarget), registry, token, codec).headers['x-liwan-client-ip'], '203.0.113.9')
+})
+test('the prospect origin never forwards an integration key or cookie', () => {
+  const prospect = 'app.liwan.test'
+  assert.throws(() => prospectPlan({ method: 'POST', url: integrationTarget, headers: { host: prospect, authorization: integrationKey, cookie: 'a=b' } }, prospect, token), /forbidden_route/)
+  const contact = prospectPlan({ method: 'POST', url: '/api/commercial/public/contact', headers: { host: prospect, authorization: integrationKey, cookie: 'a=b', 'x-liwan-client-ip': '203.0.113.9' } }, prospect, token)
+  assert.equal(contact.headers.authorization, undefined)
+  assert.equal(contact.headers.cookie, undefined)
+})
+test('the guard adds no CORS header of its own and passes Odoo\'s through; a refusal never logs the key', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-integration-'))
+  const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
+  const seen = []
+  const backend = http.createServer((req, res) => {
+    seen.push({ url: req.url, headers: req.headers })
+    res.setHeader('access-control-allow-origin', 'https://site.example'); res.setHeader('access-control-allow-headers', 'authorization, content-type'); res.setHeader('access-control-max-age', '600')
+    res.setHeader('vary', 'Origin'); res.setHeader('retry-after', '30'); res.writeHead(429); res.end('slow')
+  })
+  const backendUrl = await listen(backend)
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const url = await listen(guard)
+  const logged = []
+  t.mock.method(console, 'error', (...args) => { logged.push(args.join(' ')) })
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+  const odoo = await call(url, integrationTarget, { host: targets[0].host, ...hopTrust, 'content-type': 'application/json', authorization: integrationKey, origin: 'https://site.example', 'x-liwan-client-ip': '203.0.113.9' }, '{}')
+  assert.equal(odoo.status, 429)
+  assert.equal(odoo.headers['access-control-allow-origin'], 'https://site.example')
+  assert.equal(odoo.headers['access-control-allow-headers'], 'authorization, content-type')
+  assert.equal(odoo.headers['access-control-max-age'], '600')
+  assert.equal(odoo.headers.vary, 'Origin')
+  assert.equal(odoo.headers['retry-after'], '30')
+  assert.equal(seen.at(-1).headers.authorization, integrationKey)
+  assert.equal(seen.at(-1).headers['x-liwan-client-ip'], '203.0.113.9')
+  assert.equal(seen.at(-1).headers.cookie, undefined)
+  // The Nuxt hop gets the same key and address.
+  await call(url, integrationTarget, { host: targets[0].host, 'content-type': 'application/json', authorization: integrationKey, origin: 'https://site.example', 'x-liwan-client-ip': '203.0.113.9' }, '{}')
+  assert.equal(seen.at(-1).headers.authorization, integrationKey)
+  const canary = 'Bearer lwk_canary0123456789canary'
+  for (const bad of ['/api/v1/integration/../x', '/api/v1/integration/x%00', '/api/v1/integration//x']) {
+    // `call` normalises its path through `new URL`; the raw target must reach the guard as written.
+    const refused = await new Promise((resolve, reject) => {
+      const r = http.request({ hostname: '127.0.0.1', port: new URL(url).port, path: bad, headers: { host: targets[0].host, authorization: canary, origin: 'https://site.example' } }, res => { res.resume(); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers })) })
+      r.on('error', reject); r.end()
+    })
+    assert.equal(refused.status, 403, bad)
+    assert.equal(Object.keys(refused.headers).filter(name => name.startsWith('access-control-')).length, 0)
+  }
+  const wrongHost = await call(url, integrationTarget, { host: 'unknown.example.test', authorization: canary })
+  assert.equal(wrongHost.status, 403)
+  assert.ok(logged.length >= 4)
+  assert.ok(!logged.join('\n').includes('canary'), 'a refusal log line must not contain the key')
+})

@@ -7,7 +7,8 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { join, resolve } from 'node:path'
 import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
-import { ODOO_SESSION_ROUTES, admitOdooRoute, hopCookies, hostPrefixedCookie, pipeReplyReleasingLease } from './guard.mjs'
+import { ODOO_SESSION_ROUTES, admitOdooRoute, hopCookies, hostPrefixedCookie, isIntegrationApiRequest, isIntegrationBearer, pipeReplyReleasingLease, resemblesIntegrationApi } from './guard.mjs'
+import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
 // Client forwarding headers are dropped by cleanHeaders, not refused (owner decision 2026-12-08).
@@ -130,6 +131,9 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     if (typeof req.url !== 'string' || !req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n#]/.test(req.url)) throw fail()
     const url = new URL(req.url, 'http://dedicated.invalid')
     if (url.pathname !== req.url.split('?')[0]) throw fail()
+    // The integration namespace (as on the shared edge): a well-formed target keeps a bearer key and no cookie; a lookalike is refused.
+    const integration = isIntegrationApiRequest(req.url)
+    if (!integration && resemblesIntegrationApi(req.url)) throw fail()
     for (const key of url.searchParams.keys()) if (selectors.test(key)) throw fail()
     const method = req.method ?? 'GET'
     if (['GET', 'HEAD'].includes(method) && carriesBody(req)) throw fail()
@@ -152,7 +156,11 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const headers = cleanHeaders(req.headers)
     // A browser holds the session and device cookies under `__Host-`; the hops behind this edge keep Odoo's names.
     headers.cookie = hopCookies(req.headers.cookie, internal).join('; ')
-    if (!headers.cookie) delete headers.cookie
+    if (!headers.cookie || integration) delete headers.cookie
+    // A credential passes only as an integration key, or as the AI usage report's derived bearer on the trusted hop to Odoo (as on the shared edge).
+    const serviceBearer = req.headers.authorization
+    const usageReport = internal && odoo && isServiceAuthorizedRequest(req.method, req.url) && typeof serviceBearer === 'string' && BEARER_KEY.test(serviceBearer)
+    if (!(integration && isIntegrationBearer(req)) && !usageReport) delete headers.authorization
     if (internal && uiLocale(req.headers[UI_LOCALE_HEADER])) headers[UI_LOCALE_HEADER] = req.headers[UI_LOCALE_HEADER]
     // Validated above; Odoo gets them only on the trusted API hop, the Nuxt hop gets them from the browser.
     if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
@@ -172,7 +180,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       headers['x-liwan-release-revision'] = String(lease.context.routeRevision)
       headers['x-liwan-release-fence'] = String(lease.context.fence)
       headers['x-liwan-release-admission'] = lease.context.admissionId
-    }
+    } else if (integration) headers['x-liwan-client-ip'] = headers['x-forwarded-for']
     return { internal, odoo, websocket, path, headers, lease }
   }
   const server = http.createServer(async (req, res) => {

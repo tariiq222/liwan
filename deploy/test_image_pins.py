@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 import unittest.mock
@@ -203,6 +204,23 @@ class TestBuilds(unittest.TestCase):
         with self.assertRaises(image_pins.ManifestError):
             manifest(entries, builds=[build('liwan-odoo', local='x'), build('liwan-web', local='x')])
 
+    def test_a_target_is_a_stage_name_and_is_printed_as_the_last_column(self):
+        entries = [released('odoo', reference='liwan-odoo')]
+        for bad in ('Stage', '1st', 'two words', '', 7):
+            with self.subTest(target=bad), self.assertRaises(image_pins.ManifestError):
+                manifest(entries, builds=[build('liwan-odoo', args=['LIWAN_REVISION'], target=bad)])
+        document = manifest(entries, builds=[build('liwan-odoo', args=['LIWAN_REVISION'], target='customer')])
+        with unittest.mock.patch.dict('os.environ', {'GITHUB_SHA': 'f' * 40}):
+            fields = image_pins.render_builds(document).splitlines()[0].split('\t')
+        self.assertEqual(len(fields), 7)
+        self.assertEqual(fields[5:], ['LIWAN_REVISION=' + 'f' * 12, 'customer'])
+
+    def test_a_target_without_build_arguments_is_refused_because_the_tab_list_cannot_carry_it(self):
+        # `read -r` merges the tabs of an empty field that precedes a filled one, so the target would land in the arguments.
+        document = manifest([released('odoo', reference='liwan-odoo')], builds=[build('liwan-odoo', target='customer')])
+        with self.assertRaises(image_pins.ManifestError):
+            image_pins.render_builds(document)
+
     def test_the_printed_builds_resolve_arguments_and_mark_ci_only_images(self):
         entries = [released('odoo', reference='liwan-odoo')]
         document = manifest(entries, builds=[build('liwan-odoo', local='odoo', args=['LIWAN_REVISION']),
@@ -210,8 +228,54 @@ class TestBuilds(unittest.TestCase):
         with unittest.mock.patch.dict('os.environ', {'GITHUB_SHA': 'f' * 40}):
             lines = image_pins.render_builds(document).splitlines()
         self.assertEqual(lines[0].split('\t'), [REGISTRY + '/liwan-odoo', 'liwan-odoo', 'odoo', 'apps/x/Dockerfile', '.',
-                                                'LIWAN_REVISION=' + 'f' * 12])
+                                                'LIWAN_REVISION=' + 'f' * 12, ''])
         self.assertEqual(lines[1].split('\t')[:3], ['-', 'liwan-vendor-admin', 'vendor-admin'])
+
+
+class TestVendorImageSet(unittest.TestCase):
+    """The vendor images are the customer images plus the vendor layer: the same build in another stage, and retagged on a host."""
+
+    entries = [released('odoo', reference='liwan-odoo'), released('odoo-vendor', reference='liwan-odoo-vendor')]
+
+    def builds(self, **vendor):
+        fields = {'args': ['LIWAN_REVISION'], 'target': 'vendor', 'local': 'odoo-vendor', **vendor}
+        return [build('liwan-odoo', args=['LIWAN_REVISION'], target='customer', local='odoo'),
+                build('liwan-odoo-vendor', **fields)]
+
+    def test_a_vendor_build_equal_to_its_customer_build_but_for_reference_local_name_and_target_passes(self):
+        self.assertEqual(len(manifest(self.entries, builds=self.builds()).builds), 2)
+
+    def test_a_vendor_build_that_differs_beyond_those_three_fields_is_refused(self):
+        for name, change in (('dockerfile', {'dockerfile': 'apps/y/Dockerfile'}), ('context', {'context': 'apps'}),
+                             ('arguments', {'args': ['ODOO_COMMIT']}), ('no arguments', {'args': []})):
+            with self.subTest(name), self.assertRaises(image_pins.ManifestError):
+                manifest(self.entries, builds=self.builds(**change))
+
+    def test_a_vendor_build_needs_a_vendor_target_and_a_customer_build_to_extend(self):
+        with self.assertRaises(image_pins.ManifestError):
+            manifest(self.entries, builds=self.builds(target=None))
+        with self.assertRaises(image_pins.ManifestError):
+            manifest(self.entries, builds=self.builds(target='customer'))
+        with self.assertRaises(image_pins.ManifestError):
+            manifest(self.entries[1:], builds=self.builds()[1:])
+
+    def test_only_a_vendor_build_may_target_a_vendor_stage(self):
+        customer = [build('liwan-odoo', args=['LIWAN_REVISION'], target='vendor', local='odoo')]
+        with self.assertRaises(image_pins.ManifestError):
+            manifest(self.entries[:1], builds=customer)
+        with self.assertRaises(image_pins.ManifestError):
+            manifest(self.entries, builds=[build('liwan-odoo', args=['LIWAN_REVISION'], target='customer', local='odoo'),
+                                           build('liwan-odoo-vendor', args=['LIWAN_REVISION'], target='customer', local='odoo-vendor')])
+
+    def test_the_retagged_entries_need_no_compose_service_but_a_stray_entry_is_still_stale(self):
+        texts = {'base.yml': compose({'odoo': 'liwan-odoo:release'})}
+        self.assertEqual(image_pins.check(texts, manifest(self.entries, builds=self.builds())).findings, ())
+        stray = [*self.entries, released('stray', reference='liwan-odoo')]
+        report = image_pins.check(texts, manifest(stray, builds=self.builds()))
+        self.assertEqual([(f.rule, f.service) for f in report.findings], [(image_pins.STALE_ENTRY, 'stray')])
+
+    def test_the_retagged_services_are_exactly_the_two_vendor_entries(self):
+        self.assertEqual(image_pins.RETAGGED_SERVICES, {'odoo-vendor', 'web-vendor'})
 
 
 class TestFullyPinnedStack(unittest.TestCase):
@@ -379,7 +443,7 @@ class TestCommandLine(unittest.TestCase):
         code, text = self.run_cli({'base.yml': compose({'odoo': 'liwan-odoo:release'})},
                                   [released('odoo', reference='liwan-odoo')], '--print-builds')
         self.assertEqual(code, image_pins.EXIT_OK)
-        self.assertEqual(text, f'{REGISTRY}/liwan-odoo\tliwan-odoo\todoo\tapps/x/Dockerfile\t.\t\n')
+        self.assertEqual(text, f'{REGISTRY}/liwan-odoo\tliwan-odoo\todoo\tapps/x/Dockerfile\t.\t\t\n')
 
     def test_the_external_images_are_printed_once_each_by_digest_for_the_release_command(self):
         code, text = self.run_cli({'base.yml': compose({'db': 'pgvector/pgvector:pg16@' + DIGEST})},
@@ -396,6 +460,119 @@ class TestCommandLine(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 code = image_pins.main(['--manifest', str(path)])
         self.assertEqual(code, image_pins.EXIT_BAD_INPUT)
+
+
+def dockerfile_stages(text):
+    """[(name, instructions)] of a Dockerfile; an instruction is (WORD, arguments), continuation lines joined, comments dropped."""
+    stages, pending = [], ''
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.endswith('\\'):
+            pending += line[:-1] + ' '
+            continue
+        word, _, arguments = (pending + line).partition(' ')
+        pending = ''
+        if word.upper() == 'FROM':
+            image = [part for part in arguments.split() if not part.startswith('--')]
+            stages.append((image[2].lower() if len(image) > 2 else f'#{len(stages)}', [(word.upper(), image[0])]))
+        else:
+            stages[-1][1].append((word.upper(), arguments))
+    return stages
+
+
+def copy_sources(arguments):
+    """The (--from stage or None, source paths) of a COPY or ADD."""
+    words = arguments.split()
+    origin = next((word.split('=', 1)[1].lower() for word in words if word.startswith('--from=')), None)
+    paths = [word for word in words if not word.startswith('--')]
+    return origin, paths[:-1]
+
+
+def dockerfile_target_problems(text, target):
+    """What is wrong with building TARGET of this Dockerfile as a customer image or a vendor image, one line per fault.
+
+    A vendor target is a stage named `vendor*`. A customer target is the last stage, and neither it nor any stage it is built
+    FROM or copies from (transitively) is named `vendor*` or copies a path of the vendor layer; a stage that copies the whole
+    context (`COPY . .`) removes the vendor folder with a later `rm -rf .../vendor` in the same stage.
+    """
+    stages = dict(dockerfile_stages(text))
+    if target not in stages:
+        return [f'the target {target} is no stage']
+    if target.startswith('vendor'):
+        return []
+    problems = []
+    if target != list(stages)[-1]:
+        problems.append(f'the customer target {target} is not the last stage')
+    pending, chain = [target], set()
+    while pending:
+        name = pending.pop()
+        if name in chain or name not in stages:
+            continue
+        chain.add(name)
+        if name.startswith('vendor'):
+            problems.append(f'the customer chain includes the vendor stage {name}')
+        instructions = stages[name]
+        pending.append(instructions[0][1].lower())
+        for position, (word, arguments) in enumerate(instructions):
+            if word not in ('COPY', 'ADD'):
+                continue
+            origin, sources = copy_sources(arguments)
+            if origin is not None:
+                pending.append(origin)
+                continue
+            for source in sources:
+                path = source.removeprefix('./')
+                if path.startswith('vendor'):
+                    problems.append(f'stage {name} copies {source}')
+                elif path in ('.', '*', '') and not any(
+                        later == 'RUN' and re.search(r'\brm\s+-rf\s+\S*/?vendor\b', rest)
+                        for later, rest in instructions[position + 1:]):
+                    problems.append(f'stage {name} copies the whole context and never removes vendor')
+    return problems
+
+
+class TestDockerfileTargets(unittest.TestCase):
+    """No docker needed: the Dockerfiles are read as text, so a customer target cannot silently take in the vendor layer."""
+
+    customer = (
+        'FROM base AS tooling\nCOPY package.json ./\n'
+        'FROM tooling AS build\nCOPY . .\nRUN rm -rf /repo/vendor\n'
+        'FROM tooling AS vendor-build\nCOPY . .\n'
+        'FROM base AS runtime\n'
+        'FROM runtime AS vendor\nCOPY --from=vendor-build /out /out\n'
+        'FROM runtime AS customer\nCOPY --from=build /out /out\n'
+    )
+
+    def test_the_real_dockerfiles_satisfy_their_builds_targets(self):
+        targets = [build for build in image_pins.load_manifest().builds if build.target]
+        self.assertTrue(targets)
+        for build in targets:
+            with self.subTest(image=build.reference):
+                text = (image_pins.ROOT / build.dockerfile).read_text(encoding='utf-8')
+                self.assertEqual(dockerfile_target_problems(text, build.target), [])
+                self.assertEqual(dockerfile_target_problems(text, 'vendor'), [])  # the stage the follow-up release builds
+                stages = [name for name, _ in dockerfile_stages(text)]
+                self.assertIn(build.target, stages)
+                self.assertEqual(stages[-1], 'customer')
+
+    def test_a_sound_customer_chain_has_no_problem_and_a_vendor_target_is_a_vendor_stage(self):
+        self.assertEqual(dockerfile_target_problems(self.customer, 'customer'), [])
+        self.assertEqual(dockerfile_target_problems(self.customer, 'vendor'), [])
+        self.assertEqual(dockerfile_target_problems(self.customer, 'missing'), ['the target missing is no stage'])
+
+    def test_each_way_a_customer_target_can_take_in_the_vendor_layer_is_reported(self):
+        cases = {
+            'a vendor stage is copied from': self.customer.replace('COPY --from=build', 'COPY --from=vendor-build'),
+            'a vendor path is copied': self.customer.replace('FROM tooling AS build\nCOPY . .', 'FROM tooling AS build\nCOPY vendor/x .'),
+            'the whole context is copied and vendor stays': self.customer.replace('RUN rm -rf /repo/vendor\n', ''),
+            'the customer stage is built FROM a vendor stage': self.customer.replace('FROM runtime AS customer', 'FROM vendor AS customer'),
+            'the customer target is not last': self.customer + 'FROM runtime AS extra\n',
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertTrue(dockerfile_target_problems(text, 'customer'), name)
 
 
 class TestRecordedRepositoryState(unittest.TestCase):
@@ -449,6 +626,15 @@ class TestRecordedRepositoryState(unittest.TestCase):
                 self.assertTrue((image_pins.ROOT / build.dockerfile).is_file())
                 self.assertTrue((image_pins.ROOT / build.context).is_dir())
 
+    def test_the_released_builds_name_the_customer_stage_and_no_vendor_build_is_released_yet(self):
+        # The vendor builds are added by the follow-up release that activates the vendor image set; until then the vendor
+        # stage of each Dockerfile exists (tested below) and no build or entry refers to it.
+        builds = {build.reference: build for build in self.manifest.builds}
+        self.assertEqual({reference: builds[reference].target for reference in ('liwan-odoo', 'liwan-web')},
+                         {'liwan-odoo': 'customer', 'liwan-web': 'customer'})
+        self.assertEqual([reference for reference in builds if reference.endswith('-vendor')], [])
+        self.assertEqual([entry.reference for entry in self.manifest.entries if entry.reference.endswith('-vendor')], [])
+
     def test_the_published_web_build_is_the_shared_one(self):
         # Staging and production run the shared stack only; apps/web refuses to start when its compiled tenancy mode
         # differs from the runtime LIWAN_TENANCY_MODE=shared of deploy/stack/compose.yml.
@@ -456,7 +642,7 @@ class TestRecordedRepositoryState(unittest.TestCase):
         self.assertTrue(web.published)
         self.assertIn('LIWAN_TENANCY_MODE', web.args)
         line = next(line for line in image_pins.render_builds(self.manifest).splitlines() if '\tliwan-web\t' in line)
-        self.assertIn('LIWAN_TENANCY_MODE=shared', line.split('\t')[-1].split(','))
+        self.assertIn('LIWAN_TENANCY_MODE=shared', line.split('\t')[5].split(','))
 
     def test_the_pgbouncer_pin_is_the_digest_the_manifest_and_compose_both_carry(self):
         entry = self.manifest.by_service()['pgbouncer']

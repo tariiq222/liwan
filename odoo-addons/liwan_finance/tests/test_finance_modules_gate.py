@@ -59,7 +59,7 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
         cls.env['res.currency.rate'].create({
             'currency_id': usd.id, 'name': '2026-10-01', 'rate': 1 / 3.75, 'company_id': cls.company.id,
         })
-        cls.profile = cls.asset_profile(cls.company)
+        cls.depreciation_profile = cls.asset_profile(cls.company)
         plan = cls.env['account.analytic.plan'].create({'name': 'Branches'})
         cls.cost_center = cls.env['account.analytic.account'].create({
             'name': 'Riyadh', 'plan_id': plan.id, 'company_id': cls.company.id,
@@ -426,14 +426,14 @@ class TestFinanceModulesGate(LiwanFinanceOcaCase):
 
     def test_an_asset_profile_on_a_line_needs_the_assets_section(self):
         self.switch(assets=False)
-        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/invoices', json=self.capital_bill(asset_profile_id=self.profile.id)))
+        self.assertModuleDisabled(self.api('POST', f'{FINANCE}/invoices', json=self.capital_bill(asset_profile_id=self.depreciation_profile.id)))
         self.switch(assets=True)
-        created = self.api('POST', f'{FINANCE}/invoices', json=self.capital_bill(asset_profile_id=self.profile.id))
+        created = self.api('POST', f'{FINANCE}/invoices', json=self.capital_bill(asset_profile_id=self.depreciation_profile.id))
         self.assertEqual(created.status_code, 201, created.text)
         self.switch(assets=False)
         self.assertModuleDisabled(self.api(
             'PATCH', f'{FINANCE}/invoices/{created.json()["id"]}',
-            json={'lines': self.capital_bill(asset_profile_id=self.profile.id)['lines']},
+            json={'lines': self.capital_bill(asset_profile_id=self.depreciation_profile.id)['lines']},
         ))
 
     def test_a_line_without_an_asset_profile_stays_open_with_the_assets_section_off(self):

@@ -15,6 +15,13 @@ class LiwanPlatformAccessService(models.AbstractModel):
         return super(LiwanPlatformAccessService, invite)._liwan_create_invitee(name, login, partner_id)
 
     @api.model
+    def _liwan_mobile_required(self, user):
+        """A demo workspace sends no code, so no user is held at the mobile gate."""
+        if not self.env['liwan.entitlement.service']._liwan_external_comms_allowed():
+            return False
+        return super()._liwan_mobile_required(user)
+
+    @api.model
     def _liwan_use_link(self, link, vals, audit_action):
         if link.purpose == 'invite':
             vals = {**vals, **self._liwan_acceptance_seat_vals()}

@@ -60,6 +60,7 @@ class TestNonSaasPolicy(unittest.TestCase):
             commercial_mode='non_saas', entitlement_source='local_policy',
             status='active', suspension_reason=False, valid_until=False, commercial_valid_until=False,
             trial_ends_at=False, support_access_enabled=False,
+            is_demo=False, demo_expires_at=False,
             features={'pmo.enabled': True, 'hr.enabled': False, 'users.limit': 2},
             retained_read_features=['hr.enabled'],
         )

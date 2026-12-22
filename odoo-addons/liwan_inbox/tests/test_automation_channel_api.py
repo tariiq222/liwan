@@ -25,7 +25,7 @@ class TestChannelAutomationApi(AutomationCase):
         self.login(self.automation_user)
         self.path = f'{BASE}/channels/{self.channel.id}/automation'
 
-    def patch(self, payload):
+    def patch_settings(self, payload):
         return self.api('PATCH', self.path, payload)
 
     def test_defaults_have_everything_off(self):
@@ -38,33 +38,33 @@ class TestChannelAutomationApi(AutomationCase):
 
     def test_text_and_interactive_content_round_trip_in_one_shape(self):
         for interactive in (BUTTONS, LIST, CTA):
-            result = self.patch({'welcome': {'enabled': True, 'idle_days': 3, 'content': {'interactive': interactive}}})
+            result = self.patch_settings({'welcome': {'enabled': True, 'idle_days': 3, 'content': {'interactive': interactive}}})
             self.assertEqual(result.status_code, 200, result.text)
             self.assertEqual(result.json()['welcome'], {'enabled': True, 'idle_days': 3, 'content': {'interactive': interactive}})
             self.assertEqual(self.get(self.path).json(), result.json())
-        text = self.patch({'welcome': {'content': {'body': 'Hello there'}}}).json()['welcome']
+        text = self.patch_settings({'welcome': {'content': {'body': 'Hello there'}}}).json()['welcome']
         self.assertEqual(text['content'], {'body': 'Hello there'})
         message = self.reload(self.channel)._liwan_auto_message('welcome')
         self.assertEqual((message.interactive_type, len(message.option_ids), message.cta_url), (False, 0, False))
         self.assertEqual(self.env['liwan.inbox.auto.message'].search_count([('channel_id', '=', self.channel.id)]), 1)
 
     def test_away_survey_and_partial_patches(self):
-        result = self.patch({
+        result = self.patch_settings({
             'away': {'enabled': True, 'repeat_hours': 6, 'content': {'body': 'Closed'}},
             'csat': {'enabled': True, 'question': 'Rate us?', 'good': 'Yes', 'neutral': 'So-so', 'bad': 'No'},
         }).json()
         self.assertEqual(result['away'], {'enabled': True, 'repeat_hours': 6, 'content': {'body': 'Closed'}})
         self.assertEqual(result['csat'], {'enabled': True, 'question': 'Rate us?', 'good': 'Yes', 'neutral': 'So-so', 'bad': 'No'})
-        self.assertEqual(self.patch({'csat': {'bad': 'Poor'}}).json()['csat']['bad'], 'Poor')
-        self.assertEqual(self.patch({'welcome': {}}).json()['away']['repeat_hours'], 6)
-        removed = self.patch({'away': {'enabled': False, 'content': None}}).json()['away']
+        self.assertEqual(self.patch_settings({'csat': {'bad': 'Poor'}}).json()['csat']['bad'], 'Poor')
+        self.assertEqual(self.patch_settings({'welcome': {}}).json()['away']['repeat_hours'], 6)
+        removed = self.patch_settings({'away': {'enabled': False, 'content': None}}).json()['away']
         self.assertEqual(removed, {'enabled': False, 'repeat_hours': 6, 'content': None})
 
     def test_an_enabled_message_needs_content(self):
-        self.assertError(self.patch({'welcome': {'enabled': True}}), 422, 'invalid')
-        self.assertError(self.patch({'away': {'enabled': True, 'content': None}}), 422, 'invalid')
-        self.patch({'away': {'enabled': True, 'content': {'body': 'x'}}})
-        self.assertError(self.patch({'away': {'content': None}}), 422, 'invalid')
+        self.assertError(self.patch_settings({'welcome': {'enabled': True}}), 422, 'invalid')
+        self.assertError(self.patch_settings({'away': {'enabled': True, 'content': None}}), 422, 'invalid')
+        self.patch_settings({'away': {'enabled': True, 'content': {'body': 'x'}}})
+        self.assertError(self.patch_settings({'away': {'content': None}}), 422, 'invalid')
         self.assertTrue(self.reload(self.channel)._liwan_auto_message('away'))
 
     def test_invalid_bodies_are_rejected(self):
@@ -80,7 +80,7 @@ class TestChannelAutomationApi(AutomationCase):
             {'welcome': {'content': {'interactive': {**CTA, 'url': 'http://example.com'}}}},
             {'csat': {'good': ''}}, {'csat': {'good': 'x' * 21}}, {'csat': {'question': 'x' * 1025}}, {'csat': {'enabled': 1}},
         ):
-            self.assertError(self.patch(bad), 422, 'invalid')
+            self.assertError(self.patch_settings(bad), 422, 'invalid')
 
     def test_the_channel_lookup_lists_references_only(self):
         body = self.get(f'{BASE}/automation/channels').json()

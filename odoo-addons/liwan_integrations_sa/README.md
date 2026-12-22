@@ -111,54 +111,54 @@ the key's company alone), not in its home company only (`models/access_service.p
 
 ### Registering a scope (owning application)
 
-```python
-class CrmKeyScopes(models.AbstractModel):
-    _inherit = 'liwan.integration.registry'
+::
 
-    @api.model
-    def _liwan_key_scope_definitions(self):
-        return super()._liwan_key_scope_definitions() + ({
-            'key': 'crm.leads.create', 'owner': 'liwan_crm', 'feature': 'crm.enabled',
-            'browser_safe': True, 'binding_model': 'crm.lead.intake', 'needs_customer': False,
-        },)
+    class CrmKeyScopes(models.AbstractModel):
+        _inherit = 'liwan.integration.registry'
 
-    @api.model
-    def _liwan_key_binding_options(self, scope_key):
-        if scope_key != 'crm.leads.create':
-            return super()._liwan_key_binding_options(scope_key)
-        intakes = self.env['crm.lead.intake'].search([('company_id', '=', self.env.company.id)])
-        return [{'id': intake.id, 'name': intake.name} for intake in intakes]
-```
+        @api.model
+        def _liwan_key_scope_definitions(self):
+            return super()._liwan_key_scope_definitions() + ({
+                'key': 'crm.leads.create', 'owner': 'liwan_crm', 'feature': 'crm.enabled',
+                'browser_safe': True, 'binding_model': 'crm.lead.intake', 'needs_customer': False,
+            },)
+
+        @api.model
+        def _liwan_key_binding_options(self, scope_key):
+            if scope_key != 'crm.leads.create':
+                return super()._liwan_key_binding_options(scope_key)
+            intakes = self.env['crm.lead.intake'].search([('company_id', '=', self.env.company.id)])
+            return [{'id': intake.id, 'name': intake.name} for intake in intakes]
 
 A browser-safe scope needs a binding model and no customer. A scope no installed addon registers cannot be granted
 (422) and never authenticates. The owning application grants the machine identity what its routes need, with ACL rows
 in its own addon, for example in `liwan_crm/security/ir.model.access.csv`:
 
-```
-access_crm_lead_integration_key,crm.lead.integration.key,crm.model_crm_lead,liwan_integrations_sa.group_integration_key,0,0,1,0
-```
+::
+
+    access_crm_lead_integration_key,crm.lead.integration.key,crm.model_crm_lead,liwan_integrations_sa.group_integration_key,0,0,1,0
 
 and, when its record rules are group-specific, a rule for that group as well.
 
 ### The route guard
 
-```python
-from odoo.addons.liwan_integrations_sa.controllers.integration import (
-    charge_publishable_key, integration_key, integration_route,
-)
+::
 
-class LeadIntake(http.Controller):
+    from odoo.addons.liwan_integrations_sa.controllers.integration import (
+        charge_publishable_key, integration_key, integration_route,
+    )
 
-    @integration_route('/api/v1/integration/crm/leads', scope='crm.leads.create', methods=['POST'], cors=True)
-    def create_lead(self, **body):
-        key = integration_key()                                       # the authenticated key, in its company
-        intake = key._liwan_require_bound('crm.lead.intake', key.bound_res_id)
-        ...                                                           # the intake's human check (Turnstile)
-        if key.kind == 'publishable':
-            charge_publishable_key(key)                               # the key's limit, only after the check
-        ...
-        return request.make_json_response({'status': 'received'}, status=202)
-```
+    class LeadIntake(http.Controller):
+
+        @integration_route('/api/v1/integration/crm/leads', scope='crm.leads.create', methods=['POST'], cors=True)
+        def create_lead(self, **body):
+            key = integration_key()                                       # the authenticated key, in its company
+            intake = key._liwan_require_bound('crm.lead.intake', key.bound_res_id)
+            ...                                                           # the intake's human check (Turnstile)
+            if key.kind == 'publishable':
+                charge_publishable_key(key)                               # the key's limit, only after the check
+            ...
+            return request.make_json_response({'status': 'received'}, status=202)
 
 `integration_route(route, *, scope, methods, cors=False)` is `http.route(type='json2', auth='integration_key',
 save_session=False)` plus the scope the auth method checks before the handler runs, and wraps the handler in

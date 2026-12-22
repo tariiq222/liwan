@@ -1,20 +1,19 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
-import type { IntegrationConnection, IntegrationSender, IntegrationSenderChannel } from '@liwan/contracts'
+import { IntegrationSenderChannelSchema, type IntegrationConnection, type IntegrationSender, type IntegrationSenderChannel } from '@liwan/contracts'
 import { useIntegrationConnections } from '@/composables/useIntegrationConnections'
 import { useIntegrationProviders } from '@/composables/useIntegrationProviders'
 import { COMMUNICATION_PAGE_SIZE, useArchiveIntegrationSender, useIntegrationSenders, useUpdateIntegrationSender, type SenderFilters } from '@/composables/useIntegrationCommunications'
 import { integrationErrorText, integrationProviderLabel } from '@/utils/integrationLabels'
 import { providerHasSenders } from '@/utils/integrationMessaging'
-import { providerHasVoice } from '@/utils/integrationVoice'
 
 // The senders of the company's messaging accounts: the numbers, sender names and services a message goes out from,
-// and the voice numbers a call goes out from. The channel list follows the provider: the voice channel appears only
-// when a connected provider declares its voice use. The card names what is missing before it lists anything: no
-// messaging account, an account that is off or refused by the provider, and a channel with no active sender. A
-// sender is added in the route-backed create panel; here it is made the default, archived (DELETE) or brought back.
-// Every answer replaces the cached sender, so the card shows what the server holds. Reading needs integrations.read;
-// every action needs integrations.manage (`canManage`).
+// and the voice numbers a call goes out from. The channel filter follows all accounts' providers (`sender_kinds`), so
+// senders on disabled or errored accounts stay filterable, while the per-channel missing-sender checks follow connected
+// accounts only. The card names what is missing before it lists anything: no messaging account, an account that is off
+// or refused by the provider, and a channel with no active sender. A sender is added in the route-backed create panel;
+// here it is made the default, archived (DELETE) or brought back. Every answer replaces the cached sender, so the card
+// shows what the server holds. Reading needs integrations.read; every action needs integrations.manage (`canManage`).
 const props = defineProps<{ canManage: boolean }>()
 const { t, te } = useI18n()
 const hydrated = useHydrated()
@@ -28,20 +27,29 @@ const accounts = computed<IntegrationConnection[]>(() => {
   const codes = new Set((providers.data.value?.items ?? []).filter(providerHasSenders).map(provider => provider.code))
   return (connections.data.value?.items ?? []).filter(connection => connection.id !== null && codes.has(connection.provider))
 })
-const accountsReady = computed(() => connections.isSuccess.value && providers.isSuccess.value)
-const loadError = computed(() => connections.error.value ?? providers.error.value)
+const accountsReady = computed(() => connections.data.value !== undefined && providers.data.value !== undefined)
+const loadError = computed(() => (connections.data.value === undefined ? connections.error.value : null) ?? (providers.data.value === undefined ? providers.error.value : null))
 const hasAccounts = computed(() => accounts.value.length > 0)
 const connectedAccounts = computed(() => accounts.value.filter(account => account.state === 'connected'))
 const unready = computed(() => accounts.value.filter(account => account.state !== 'connected'))
-// The voice channel exists only when a provider of a connected account declares its voice use.
-const hasVoice = computed(() => (providers.data.value?.items ?? []).some(providerHasVoice))
-const CHANNELS = computed<IntegrationSenderChannel[]>(() => (hasVoice.value ? ['sms', 'whatsapp', 'voice'] : ['sms', 'whatsapp']))
+// Union of the given accounts' providers' `sender_kinds` channels, in contract order.
+function channelsOf(list: IntegrationConnection[]): IntegrationSenderChannel[] {
+  const providerCodes = new Set(list.map(account => account.provider))
+  const offered = (providers.data.value?.items ?? []).filter(provider => providerCodes.has(provider.code))
+  return IntegrationSenderChannelSchema.options.filter(channel => offered.some(provider => provider.sender_kinds[channel]?.length))
+}
+// Filter channels cover every account so senders on disabled/errored accounts remain filterable; active-sender checks follow connected accounts only.
+const filterChannels = computed<IntegrationSenderChannel[]>(() => channelsOf(accounts.value))
+const connectedChannels = computed<IntegrationSenderChannel[]>(() => channelsOf(connectedAccounts.value))
 
 // The filter chips hold strings: '' is "all", `view` is 'active' or 'archived'.
 const channelFilter = ref('')
 const connectionFilter = ref('')
 const view = ref('active')
 const page = ref(1)
+watch(filterChannels, list => {
+  if (channelFilter.value && !list.includes(channelFilter.value as IntegrationSenderChannel)) channelFilter.value = ''
+})
 watch([channelFilter, connectionFilter, view], () => { page.value = 1 })
 const filters = computed<SenderFilters>(() => ({
   channel: (channelFilter.value || undefined) as IntegrationSenderChannel | undefined,
@@ -60,14 +68,14 @@ function clearFilters() {
 }
 
 // One read per channel says whether it has any active sender, whatever the table is filtered to. Each composable is
-// called once at setup (a query observer per channel, never recreated): the sms and whatsapp reads wait for a
-// connected account, and the voice read also waits for `hasVoice`, so a provider without voice holds no voice query.
+// called once at setup (a query observer per channel, never recreated) and waits for that channel to be offered by a
+// connected account, so a provider without WhatsApp or voice holds no query for it.
 const perChannel: Record<IntegrationSenderChannel, ReturnType<typeof useIntegrationSenders>> = {
-  sms: useIntegrationSenders({ channel: 'sms', active: true, page: 1 }, () => connectedAccounts.value.length > 0),
-  whatsapp: useIntegrationSenders({ channel: 'whatsapp', active: true, page: 1 }, () => connectedAccounts.value.length > 0),
-  voice: useIntegrationSenders({ channel: 'voice', active: true, page: 1 }, () => hasVoice.value && connectedAccounts.value.length > 0),
+  sms: useIntegrationSenders({ channel: 'sms', active: true, page: 1 }, () => connectedChannels.value.includes('sms')),
+  whatsapp: useIntegrationSenders({ channel: 'whatsapp', active: true, page: 1 }, () => connectedChannels.value.includes('whatsapp')),
+  voice: useIntegrationSenders({ channel: 'voice', active: true, page: 1 }, () => connectedChannels.value.includes('voice')),
 }
-const channelsWithoutSender = computed(() => (connectedAccounts.value.length ? CHANNELS.value.filter(channel => perChannel[channel].isSuccess.value && perChannel[channel].data.value?.total === 0) : []))
+const channelsWithoutSender = computed(() => connectedChannels.value.filter(channel => perChannel[channel].isSuccess.value && perChannel[channel].data.value?.total === 0))
 
 const update = useUpdateIntegrationSender()
 const archive = useArchiveIntegrationSender()
@@ -137,8 +145,8 @@ const columns = computed<TableColumn<IntegrationSender>[]>(() => [
           :description="t('integrations.communications.senders.noSenderHint')"
           :data-testid="`communication-no-sender-${channel}`"
         />
-        <SharedFilterBar v-if="connectedAccounts.length || rows.length || activeCount" :active-count="activeCount" @clear="clearFilters">
-          <SharedFilterChoice v-model="channelFilter" :label="t('integrations.communications.senders.filters.channel')" :items="[{ value: '', label: t('integrations.communications.senders.filters.all') }, ...CHANNELS.map(channel => ({ value: channel, label: channelLabel(channel) }))]" />
+        <SharedFilterBar :active-count="activeCount" @clear="clearFilters">
+          <SharedFilterChoice v-if="filterChannels.length" v-model="channelFilter" :label="t('integrations.communications.senders.filters.channel')" :items="[{ value: '', label: t('integrations.communications.senders.filters.all') }, ...filterChannels.map(channel => ({ value: channel, label: channelLabel(channel) }))]" data-testid="communication-senders-channel" />
           <SharedFilterChoice v-if="accounts.length > 1" v-model="connectionFilter" :label="t('integrations.communications.senders.filters.account')" :items="[{ value: '', label: t('integrations.communications.senders.filters.all') }, ...accounts.map(account => ({ value: String(account.id), label: accountLabel(account.id as number) }))]" />
           <SharedFilterChoice v-model="view" :label="t('integrations.communications.senders.filters.status')" :items="[{ value: 'active', label: t('integrations.communications.senders.filters.active') }, { value: 'archived', label: t('integrations.communications.senders.filters.archived') }]" />
         </SharedFilterBar>

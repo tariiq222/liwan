@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The platform center capabilities: the nine names of the Platform API, namespaced with platform_center. All sensitive,
+     all custom-role capable. -->
+<odoo>
+    <data noupdate="1">
+        <record id="permission_platform_center_workspaces_read" model="liwan.access.permission">
+            <field name="key">platform_center.workspaces.read</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">workspaces</field><field name="action">read</field>
+            <field name="name_ar">قراءة مساحات العمل</field><field name="name_en">Read workspaces</field>
+            <field name="description_ar">عرض مساحات عمل العملاء وحالتها</field>
+            <field name="description_en">See the customers workspaces and their state</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_workspaces_read</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_workspaces_suspend" model="liwan.access.permission">
+            <field name="key">platform_center.workspaces.suspend</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">workspaces</field><field name="action">suspend</field>
+            <field name="name_ar">إيقاف مساحات العمل</field><field name="name_en">Suspend workspaces</field>
+            <field name="description_ar">إيقاف مساحة عمل عميل وإعادتها</field>
+            <field name="description_en">Suspend a customer workspace and resume it</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_workspaces_suspend</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_workspaces_deletion_withdraw" model="liwan.access.permission">
+            <field name="key">platform_center.workspaces.deletion.withdraw</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">workspaces.deletion</field><field name="action">withdraw</field>
+            <field name="name_ar">سحب طلب حذف مساحة</field><field name="name_en">Withdraw a deletion request</field>
+            <field name="description_ar">سحب طلب حذف مساحة عمل نيابة عن العميل</field>
+            <field name="description_en">Withdraw a workspace deletion request on the customer behalf</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_workspaces_deletion_withdraw</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_operations_manage" model="liwan.access.permission">
+            <field name="key">platform_center.operations.manage</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">operations</field><field name="action">manage</field>
+            <field name="name_ar">إدارة عمليات المنصة</field><field name="name_en">Manage platform operations</field>
+            <field name="description_ar">تنفيذ عمليات المنصة على مساحات العمل ومتابعتها</field>
+            <field name="description_en">Run platform operations on workspaces and follow them</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_operations_manage</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_releases_read" model="liwan.access.permission">
+            <field name="key">platform_center.releases.read</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">releases</field><field name="action">read</field>
+            <field name="name_ar">قراءة الإصدارات</field><field name="name_en">Read releases</field>
+            <field name="description_ar">عرض إصدارات المنصة وما نُشر منها</field>
+            <field name="description_en">See the platform releases and what was deployed</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_releases_read</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_backups_read" model="liwan.access.permission">
+            <field name="key">platform_center.backups.read</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">backups</field><field name="action">read</field>
+            <field name="name_ar">قراءة النسخ الاحتياطية</field><field name="name_en">Read backups</field>
+            <field name="description_ar">عرض حالة النسخ الاحتياطية لمساحات العمل</field>
+            <field name="description_en">See the backup state of the workspaces</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_backups_read</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_health_read" model="liwan.access.permission">
+            <field name="key">platform_center.health.read</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">health</field><field name="action">read</field>
+            <field name="name_ar">قراءة صحة المنصة</field><field name="name_en">Read platform health</field>
+            <field name="description_ar">عرض صحة المنصة ومساحات العمل</field>
+            <field name="description_en">See the health of the platform and the workspaces</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_health_read</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_ai_provider_manage" model="liwan.access.permission">
+            <field name="key">platform_center.ai_provider.manage</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">ai_provider</field><field name="action">manage</field>
+            <field name="name_ar">إدارة مزودي الذكاء الاصطناعي</field><field name="name_en">Manage AI providers</field>
+            <field name="description_ar">ضبط مزودي الذكاء الاصطناعي للمنصة</field>
+            <field name="description_en">Configure the platform AI providers</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_ai_provider_manage</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_platform_center_audit_read" model="liwan.access.permission">
+            <field name="key">platform_center.audit.read</field>
+            <field name="domain">platform_center</field>
+            <field name="resource">audit</field><field name="action">read</field>
+            <field name="name_ar">قراءة سجل تدقيق المنصة</field><field name="name_en">Read the platform audit trail</field>
+            <field name="description_ar">قراءة سجل ما نُفذ على المنصة</field>
+            <field name="description_en">Read the trail of what was done on the platform</field>
+            <field name="group_xmlid">liwan_platform_center.group_cap_platform_center_audit_read</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+    </data>
+</odoo>

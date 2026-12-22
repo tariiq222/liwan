@@ -43,7 +43,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.recorder = self.env.ref('liwan_ai.user_ai_usage')
         self.Usage = self.env['liwan.ai.usage']
         self.Balance = self.env['liwan.ai.balance']
-        self.profile = self.env.ref('liwan_platform.tenant_profile')
+        self.tenant_profile = self.env.ref('liwan_platform.tenant_profile')
         self.now = datetime.now(timezone.utc)
         self._set_features({GRANTED: 1_000_000, TRIAL: 0, MONTHLY: 0})
         self._calls = 0
@@ -57,10 +57,10 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         }
 
     def _set_features(self, values):
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(self.profile.features or {}), **values}})
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(self.tenant_profile.features or {}), **values}})
 
     def _set_trial(self, start, end):
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'ai_trial_start': start, 'ai_trial_end': end})
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'ai_trial_start': start, 'ai_trial_end': end})
 
     def _call_id(self):
         self._calls += 1
@@ -98,13 +98,13 @@ class TestAiBalance(AiProbe, LiwanApiCase):
              window_start],
         )
         if paid and add_to_total:
-            self.profile.sudo()._liwan_add_ai_paid(paid)
+            self.tenant_profile.sudo()._liwan_add_ai_paid(paid)
 
     def _non_saas(self):
         """Fixture-only conversion: production ORM conversion is forbidden."""
         self.env.cr.execute(
             "UPDATE liwan_tenant_profile SET commercial_mode='non_saas', entitlement_source='local_policy', valid_until=NULL WHERE id=%s",
-            [self.profile.id],
+            [self.tenant_profile.id],
         )
         self.env.invalidate_all()
 
@@ -130,11 +130,11 @@ class TestAiBalance(AiProbe, LiwanApiCase):
 
     def test_the_rows_of_one_batch_share_the_allowance_in_order(self):
         self._set_features({MONTHLY: 20})
-        quota = self.profile.quota_revision
+        quota = self.tenant_profile.quota_revision
         self.assertEqual(self._record(self._item(15), self._item(15), self._item(4)), [0, 10, 4])
         # The tenant's quota fence was written, so a batch on an older snapshot fails serialization instead of recounting stale rows.
-        self.profile.invalidate_recordset()
-        self.assertGreater(self.profile.quota_revision, quota)
+        self.tenant_profile.invalidate_recordset()
+        self.assertGreater(self.tenant_profile.quota_revision, quota)
 
     def test_a_re_sent_row_is_deducted_once(self):
         item = self._item(15)
@@ -212,19 +212,19 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['items'][0]['charge_paid'], 15)
         self.assertEqual(self.Usage.search([]).mapped('charge_paid'), [15])
-        self.profile.invalidate_recordset()
-        self.assertEqual((self.profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual((self.tenant_profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
 
     def test_a_call_made_before_the_tenant_became_read_only_is_still_charged(self):
         # The run started while the tenant was active; its receipt arrives after the suspension. The row and the running
         # total are both recorded, so the call is billed, and a new paid message is refused where it starts.
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
         response = self._report(self._item(15))
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['items'][0]['charge_paid'], 15)
         self.assertEqual(self.Usage.search([]).mapped('charge_paid'), [15])
-        self.profile.invalidate_recordset()
-        self.assertEqual((self.profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual((self.tenant_profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
         refused = self._send()
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'tenant_read_only'))
 
@@ -232,18 +232,18 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         """A paid run started while the tenant allowed it, then ``change`` (operator values) before its receipt arrives."""
         started = self._send()
         self.assertEqual(started.status_code, 200, started.text)
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(change)
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(change)
         return self._item(15, conversation_id=MESSAGE['conversation_id'], turn_id=started.json()['id'])
 
     def _assert_charged(self, response):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['items'][0]['charge_paid'], 15)
         self.assertEqual(self.Usage.search([]).mapped('charge_paid'), [15])
-        self.profile.invalidate_recordset()
-        self.assertEqual((self.profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual((self.tenant_profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
 
     def test_a_call_made_before_the_assistant_was_removed_is_still_charged(self):
-        item = self._started_then({'features': {**(self.profile.features or {}), 'ai.enabled': False}})
+        item = self._started_then({'features': {**(self.tenant_profile.features or {}), 'ai.enabled': False}})
         self._assert_charged(self._report(item))
 
     def test_a_call_made_before_a_full_suspension_is_still_charged(self):
@@ -259,13 +259,13 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         """Refused, and nothing recorded or charged."""
         self._assert_refused(response, index)
         self.assertFalse(self.Usage.search([]))
-        self.profile.invalidate_recordset()
-        self.assertEqual(self.profile.ai_paid_total, 0)
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual(self.tenant_profile.ai_paid_total, 0)
 
     def test_a_receipt_of_no_started_run_is_refused_in_every_tenant_state(self):
-        for change in ({}, {'features': {**(self.profile.features or {}), 'ai.enabled': False}}, {'status': 'suspended', 'suspension_reason': 'non_payment'}, {'status': 'suspended', 'suspension_reason': 'vendor'}):
+        for change in ({}, {'features': {**(self.tenant_profile.features or {}), 'ai.enabled': False}}, {'status': 'suspended', 'suspension_reason': 'non_payment'}, {'status': 'suspended', 'suspension_reason': 'vendor'}):
             with self.subTest(change=sorted(change)):
-                self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(change)
+                self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(change)
                 # No message row names this conversation for this user: nothing proves the call was made.
                 self._assert_unproven(self._report(self._item(15), self._item(15, conversation_id='r_never_started')), index=1)
 
@@ -284,7 +284,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.env.cr.execute('SELECT max(id) FROM liwan_ai_audit')
         missing = self.env.cr.fetchone()[0] + 1000
         of_another_conversation = self._start_run(self.employee, 'r_balance_other', at=self.started_at)
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
         for name, turn in (
             ('another user\'s turn', of_another_user), ('the same user\'s turn in another company', of_another_company),
             ('a tool row', tool_row), ('no row', missing), ('another conversation\'s turn', of_another_conversation),
@@ -358,7 +358,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.assertEqual((resumed.status_code, resumed.json()['items'][0]['charge_paid']), (200, 15), resumed.text)
 
     def test_a_malformed_conversation_id_is_a_422_on_its_field_in_a_read_only_tenant(self):
-        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
         # An unpaired surrogate is no text PostgreSQL stores: refused on its field, never a 500 from the query.
         for value in (7, '', 'a' * 65, None, '\ud800', 'r_\udfff_1'):
             with self.subTest(value=value):
@@ -579,7 +579,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self._set_features({GRANTED: 0, MONTHLY: 0})
         self.assertIsNone(self.Balance._liwan_ai_granted())
         self.assertEqual(self._record(self._item(15)), [0])
-        self.assertEqual(self.profile.ai_paid_total, 0)
+        self.assertEqual(self.tenant_profile.ai_paid_total, 0)
         self.assertEqual(self._send().status_code, 200)
         self.assertEqual(self.Balance._liwan_ai_policy_fields()['blocked'], None)
 
@@ -589,14 +589,14 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'ai_balance_empty'))
 
     def test_a_local_policy_may_omit_the_three_keys_and_a_delivered_one_may_not(self):
-        features = {key: value for key, value in self.profile.features.items() if key not in AI_KEYS}
-        writer = self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
+        features = {key: value for key, value in self.tenant_profile.features.items() if key not in AI_KEYS}
+        writer = self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
         with self.assertRaisesRegex(ValidationError, 'missing required keys: .*ai.balance.granted'):
             writer.write({'features': features})
         self._non_saas()
-        writer = self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
+        writer = self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True})
         writer.write({'features': features})
-        self.assertNotIn(AI_KEYS[0], self.profile.features)
+        self.assertNotIn(AI_KEYS[0], self.tenant_profile.features)
 
     def test_the_running_total_equals_the_sum_of_the_rows(self):
         self._set_features({MONTHLY: 20})
@@ -605,8 +605,8 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self._record(self._item(3), self._item(0), self._item(None, billing='setup', cost=9, conversation_id='r_balance_help'))
         self.env.cr.execute('SELECT COALESCE(SUM(charge_paid), 0) FROM liwan_ai_usage')
         rows_sum = self.env.cr.fetchone()[0]
-        self.profile.invalidate_recordset()
-        self.assertEqual((self.profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (rows_sum, rows_sum))
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual((self.tenant_profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (rows_sum, rows_sum))
         self.assertGreater(rows_sum, 0)
         self.assertEqual(self.Balance._liwan_ai_state()['balance_left'], 1_000_000 - rows_sum)
 
@@ -629,9 +629,9 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.assertEqual(self.env.cr.fetchall(), [('platform', self.Balance._liwan_ai_window(called_at)[1]), ('tenant_key', None)])
 
     def test_the_running_total_outgrows_a_32_bit_integer(self):
-        self.profile.sudo()._liwan_add_ai_paid(3_000_000_000)
-        self.profile.invalidate_recordset()
-        self.assertEqual(self.profile.ai_paid_total, 3_000_000_000)
+        self.tenant_profile.sudo()._liwan_add_ai_paid(3_000_000_000)
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual(self.tenant_profile.ai_paid_total, 3_000_000_000)
 
     def test_the_migration_sets_the_total_to_the_sum_of_the_rows(self):
         path = Path(__file__).parents[1] / 'migrations' / '19.0.1.15.0' / 'pre-balance.py'
@@ -640,12 +640,12 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         spec.loader.exec_module(migration)
         self._raw(30, 12, fields.Datetime.now(), add_to_total=False)
         self._raw(30, 8, fields.Datetime.now(), add_to_total=False)
-        self.env.cr.execute('UPDATE liwan_tenant_profile SET ai_paid_total = 777 WHERE id = %s', [self.profile.id])
+        self.env.cr.execute('UPDATE liwan_tenant_profile SET ai_paid_total = 777 WHERE id = %s', [self.tenant_profile.id])
         migration.migrate(self.env.cr, '19.0.1.14.0')
         self.env.cr.execute('SELECT COALESCE(SUM(charge_paid), 0) FROM liwan_ai_usage')
         expected = self.env.cr.fetchone()[0]
-        self.profile.invalidate_recordset()
-        self.assertEqual((self.profile.ai_paid_total, expected), (20, 20))
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual((self.tenant_profile.ai_paid_total, expected), (20, 20))
 
     def test_a_user_or_company_with_usage_or_audit_rows_cannot_be_deleted(self):
         user = new_test_user(self.env, login='ai_balance_leaver', groups='liwan_core.group_employee')
@@ -670,14 +670,14 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         admin = new_test_user(self.env, login='ai_balance_sysadmin', groups='base.group_system')
         for user in (admin, self.recorder, self.manager, self.employee):
             with self.subTest(user=user.login), self.assertRaises(AccessError):
-                self.profile.with_user(user).write({'ai_paid_total': 5})
+                self.tenant_profile.with_user(user).write({'ai_paid_total': 5})
         # An elevated environment alone is not enough, nor the operator's own context.
         with self.assertRaises(AccessError):
-            self.profile.sudo().write({'ai_paid_total': 5})
+            self.tenant_profile.sudo().write({'ai_paid_total': 5})
         with self.assertRaises(AccessError):
-            self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'ai_paid_total': 5})
-        self.profile.invalidate_recordset()
-        self.assertEqual(self.profile.ai_paid_total, 0)
+            self.tenant_profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'ai_paid_total': 5})
+        self.tenant_profile.invalidate_recordset()
+        self.assertEqual(self.tenant_profile.ai_paid_total, 0)
 
     def test_the_settings_route_cannot_reach_the_running_total(self):
         self.authenticate('ai_balance_admin', 'ai_balance_admin_pass_123')
@@ -687,7 +687,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.assertNotIn('ai_paid_total', [item['key'] for item in self.env['liwan.ai.setting.registry']._liwan_ai_setting_map().values()])
 
     def test_the_running_total_only_increases_through_the_deduction(self):
-        writer = self.profile.sudo()
+        writer = self.tenant_profile.sudo()
         writer._liwan_add_ai_paid(40)
         for amount in (0, -3, True, 2.5):
             with self.subTest(amount=amount), self.assertRaises(ValidationError):
@@ -700,7 +700,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
     # -- the billing timezone is the platform's -------------------------------------------------------------------------------
 
     def test_the_company_timezone_changes_no_window(self):
-        partner = self.profile.root_company_id.partner_id.sudo()
+        partner = self.tenant_profile.root_company_id.partner_id.sudo()
         now = fields.Datetime.now()
         before = (self.Balance._liwan_ai_window(now), self.env['liwan.ai.audit']._liwan_ai_month_start())
         for zone in ('Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Europe/London'):

@@ -27,7 +27,7 @@ const META_WEBHOOK_FIELDS = [
   'phone_number_quality_update', 'phone_number_name_update', 'account_update', 'business_capability_update', 'account_alerts',
 ]
 
-const GUIDE_PROVIDERS: ReadonlySet<string> = new Set(['meta', 'twilio'])
+const GUIDE_PROVIDERS: ReadonlySet<string> = new Set(['meta', 'twilio', 'unifonic'])
 const NONE: Outcome = { state: null, result: '' }
 const UNCHECKED: Outcome = { state: 'unchecked', result: '' }
 
@@ -64,9 +64,9 @@ function metaSteps(connection?: IntegrationConnection): GuideStep[] {
   ]
 }
 
-// The probe reads the account with the SID and the auth token, so a connected state proves both.
-function twilioCredentials(connection: IntegrationConnection): Outcome {
-  if (!present(connection.secrets, 'auth_token')) return { state: 'todo', result: 'credentialsTodo' }
+// The probe reads the account with the stored key (Twilio's auth token, Unifonic's AppSid), so a connected state proves it.
+function keyCredentials(connection: IntegrationConnection, secret: string): Outcome {
+  if (!present(connection.secrets, secret)) return { state: 'todo', result: 'credentialsTodo' }
   if (connection.state === 'connected') return { state: 'done', result: 'credentialsDone' }
   if (connection.state === 'error') return { state: 'problem', result: 'credentialsProblem' }
   return { state: 'pending', result: 'credentialsPending' }
@@ -75,8 +75,15 @@ function twilioCredentials(connection: IntegrationConnection): Outcome {
 // Only the first step reads the stored connection; the rest teach what no probe can check.
 function twilioSteps(connection?: IntegrationConnection): GuideStep[] {
   return [
-    step('credentials', connection ? twilioCredentials(connection) : NONE),
+    step('credentials', connection ? keyCredentials(connection, 'auth_token') : NONE),
     ...['apiKeys', 'trial', 'region', 'saudiSender', 'charges'].map(key => step(key, NONE)),
+  ]
+}
+
+function unifonicSteps(connection?: IntegrationConnection): GuideStep[] {
+  return [
+    step('credentials', connection ? keyCredentials(connection, 'app_sid') : NONE),
+    ...['senderName', 'receipts', 'charges'].map(key => step(key, NONE)),
   ]
 }
 
@@ -84,5 +91,6 @@ function twilioSteps(connection?: IntegrationConnection): GuideStep[] {
 export function guideSteps(code: string, connection?: IntegrationConnection): GuideStep[] {
   if (code === 'meta') return metaSteps(connection)
   if (code === 'twilio') return twilioSteps(connection)
+  if (code === 'unifonic') return unifonicSteps(connection)
   return []
 }

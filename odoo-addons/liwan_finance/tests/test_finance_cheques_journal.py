@@ -23,50 +23,50 @@ class TestFinanceChequeJournal(ChequeCase):
     def outbound(self, account):
         return {'outbound_payment_methods': [{'code': 'check_printing', 'payment_account_id': account.id}]}
 
-    def patch(self, journal, body):
+    def patch_journal(self, journal, body):
         return self.api('PATCH', f'{JOURNALS}/{journal.id}', json=body)
 
     def test_an_incoming_transit_account_is_kept_while_cheques_are_in_hand(self):
         cheque = self.cheque()
         other = self.account()
-        self.assertRefused(self.patch(self.receiving, self.inbound(other)), 422, 'cheques_unsettled', 'inbound_payment_methods')
+        self.assertRefused(self.patch_journal(self.receiving, self.inbound(other)), 422, 'cheques_unsettled', 'inbound_payment_methods')
         current = self.receiving.inbound_payment_method_line_ids.filtered(lambda line: line.code == 'manual').payment_account_id
-        self.assertEqual(self.patch(self.receiving, self.inbound(current)).status_code, 200)
+        self.assertEqual(self.patch_journal(self.receiving, self.inbound(current)).status_code, 200)
         self.answer('POST', f'{CHEQUES}/{cheque["id"]}/cancel', {})
-        self.assertEqual(self.patch(self.receiving, self.inbound(other)).status_code, 200)
+        self.assertEqual(self.patch_journal(self.receiving, self.inbound(other)).status_code, 200)
 
     def test_an_outgoing_transit_account_is_kept_while_cheques_are_issued(self):
         cheque = self.cheque('outbound', cheque_number='00051')
         self.assertEqual(cheque['cheque_status'], 'issued')
         other = self.account('102096')
-        self.assertRefused(self.patch(self.bank, self.outbound(other)), 422, 'cheques_unsettled', 'outbound_payment_methods')
+        self.assertRefused(self.patch_journal(self.bank, self.outbound(other)), 422, 'cheques_unsettled', 'outbound_payment_methods')
         self.answer('POST', f'{CHEQUES}/{cheque["id"]}/cancel', {})
-        self.assertEqual(self.patch(self.bank, self.outbound(other)).status_code, 200)
+        self.assertEqual(self.patch_journal(self.bank, self.outbound(other)).status_code, 200)
 
     def test_a_cheque_journal_takes_no_bank_account_while_cheques_are_in_hand(self):
         cheque = self.cheque()
         body = {'bank_acc_number': '5588123456', 'bank_name': 'Late bank'}
-        self.assertRefused(self.patch(self.receiving, body), 422, 'cheques_unsettled', 'bank_acc_number')
+        self.assertRefused(self.patch_journal(self.receiving, body), 422, 'cheques_unsettled', 'bank_acc_number')
         self.assertFalse(self.receiving.bank_account_id)
         self.answer('POST', f'{CHEQUES}/{cheque["id"]}/cancel', {})
-        self.assertEqual(self.patch(self.receiving, body).status_code, 200)
+        self.assertEqual(self.patch_journal(self.receiving, body).status_code, 200)
 
     def test_a_draft_deposit_holds_the_journal_too(self):
         draft = self.deposit()
         body = {'bank_acc_number': '5588123457', 'bank_name': 'Late bank'}
-        self.assertRefused(self.patch(self.receiving, body), 422, 'cheques_unsettled', 'bank_acc_number')
-        self.assertRefused(self.patch(self.receiving, self.inbound(self.account())), 422, 'cheques_unsettled', 'inbound_payment_methods')
+        self.assertRefused(self.patch_journal(self.receiving, body), 422, 'cheques_unsettled', 'bank_acc_number')
+        self.assertRefused(self.patch_journal(self.receiving, self.inbound(self.account())), 422, 'cheques_unsettled', 'inbound_payment_methods')
         self.assertEqual(self.api('DELETE', f'{DEPOSITS}/{draft["id"]}').status_code, 204)
-        self.assertEqual(self.patch(self.receiving, body).status_code, 200)
+        self.assertEqual(self.patch_journal(self.receiving, body).status_code, 200)
 
     def test_the_currency_is_kept_while_cheques_are_in_hand(self):
         usd = self.env.ref('base.USD')
         usd.active = True
         cheque = self.cheque()
-        self.assertRefused(self.patch(self.receiving, {'currency': 'USD'}), 422, 'cheques_unsettled', 'currency')
-        self.assertEqual(self.patch(self.receiving, {'currency': 'SAR'}).status_code, 200)
+        self.assertRefused(self.patch_journal(self.receiving, {'currency': 'USD'}), 422, 'cheques_unsettled', 'currency')
+        self.assertEqual(self.patch_journal(self.receiving, {'currency': 'SAR'}).status_code, 200)
         self.answer('POST', f'{CHEQUES}/{cheque["id"]}/cancel', {})
-        result = self.patch(self.receiving, {'currency': 'USD'})
+        result = self.patch_journal(self.receiving, {'currency': 'USD'})
         self.assertEqual((result.status_code, result.json()['currency']), (200, 'USD'))
 
     def test_a_journal_with_open_cheques_is_not_archived(self):
@@ -89,19 +89,19 @@ class TestFinanceChequeJournal(ChequeCase):
         issued = self.cheque('outbound', cheque_number='00061')
         self.assertEqual(issued['cheque_status'], 'issued')
         # The bank journal holds an issued cheque only: its incoming method is free, its outgoing one is not.
-        self.assertEqual(self.patch(self.bank, self.inbound(self.account('102095'))).status_code, 200)
-        self.assertRefused(self.patch(self.bank, self.outbound(self.account('102094'))), 422, 'cheques_unsettled', 'outbound_payment_methods')
+        self.assertEqual(self.patch_journal(self.bank, self.inbound(self.account('102095'))).status_code, 200)
+        self.assertRefused(self.patch_journal(self.bank, self.outbound(self.account('102094'))), 422, 'cheques_unsettled', 'outbound_payment_methods')
         # The receiving journal holds a cheque in hand only: the reverse.
-        self.assertRefused(self.patch(self.receiving, self.inbound(self.account('102093'))), 422, 'cheques_unsettled', 'inbound_payment_methods')
-        self.assertEqual(self.patch(self.receiving, self.outbound(self.account('102092'))).status_code, 200)
+        self.assertRefused(self.patch_journal(self.receiving, self.inbound(self.account('102093'))), 422, 'cheques_unsettled', 'inbound_payment_methods')
+        self.assertEqual(self.patch_journal(self.receiving, self.outbound(self.account('102092'))).status_code, 200)
 
     def test_a_journal_with_only_outgoing_cheques_takes_a_bank_account(self):
         issued = self.cheque('outbound', cheque_number='00062', journal_id=self.receiving.id)
         self.assertEqual(issued['cheque_status'], 'issued')
-        result = self.patch(self.receiving, {'bank_acc_number': '5588123458', 'bank_name': 'Late bank'})
+        result = self.patch_journal(self.receiving, {'bank_acc_number': '5588123458', 'bank_name': 'Late bank'})
         self.assertEqual(result.status_code, 200, result.text)
 
     def test_another_journal_is_not_held_by_these_cheques(self):
         self.cheque()
         other = self.env['account.journal'].with_company(self.company).create({'name': 'Spare bank', 'code': 'SPB', 'type': 'bank'})
-        self.assertEqual(self.patch(other, self.inbound(self.account())).status_code, 200)
+        self.assertEqual(self.patch_journal(other, self.inbound(self.account())).status_code, 200)

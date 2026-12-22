@@ -2,6 +2,7 @@
 
     python3 -B tools/odoo_shards.py matrix [--modules a,b]   # JSON array of shard numbers, for the workflow matrix
     python3 -B tools/odoo_shards.py tags 2/6 [--modules a,b] # --test-tags value of shard 2 of 6
+    python3 -B tools/odoo_shards.py extras-shard N    # the shard that runs the once-only extra runs (registry-probe, platform-center)
     python3 -B tools/odoo_shards.py plan [N]          # every shard with its modules and test weight
     python3 -B tools/odoo_shards.py run [N]           # all N shards in parallel locally (deploy/ci/odoo.sh --shard k/N each)
 
@@ -121,6 +122,11 @@ def require_count(count: int) -> int:
     return count
 
 
+def extras_shard(count: int) -> int:
+    """The shard that hosts the once-only extra runs of ``deploy/ci/odoo.sh``: shard 2, which is never the ``liwan_finance`` shard (it fills shard 1), or shard 1 when the run has a single shard."""
+    return 2 if require_count(count) >= 2 else 1
+
+
 def plan(count: int, modules: list[str] | None = None) -> list[list[str]]:
     tested = tested_modules()
     unknown = sorted(set(modules or ()) - set(tested))
@@ -169,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     tagging = sub.add_parser('tags')
     tagging.add_argument('selector')
     tagging.add_argument('--modules')
+    sub.add_parser('extras-shard').add_argument('count', type=int)
     sub.add_parser('plan').add_argument('count', nargs='?', type=int, default=SHARD_COUNT)
     sub.add_parser('run').add_argument('count', nargs='?', type=int, default=SHARD_COUNT)
     args = parser.parse_args(argv)
@@ -180,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(shard_numbers(only)))
         elif args.command == 'tags':
             print(tags(args.selector, only))
+        elif args.command == 'extras-shard':
+            print(extras_shard(args.count))
         elif args.command == 'run':
             return run_all(args.count)
         else:

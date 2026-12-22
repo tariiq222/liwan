@@ -6,7 +6,6 @@ Every call authenticates with HTTP basic `AccountSid:AuthToken`. The auth token 
 from urllib.parse import quote
 
 import requests
-from urllib3.exceptions import NewConnectionError
 
 from odoo.addons.liwan_integrations_sa.providers import errors
 
@@ -27,21 +26,6 @@ def account_url(account_sid, path=''):
     return f'{API_BASE}/Accounts/{quote(account_sid, safe="")}{path}.json'
 
 
-def _never_sent(error):
-    """Whether the request certainly did not reach Twilio: the connection was refused, timed out or the name failed.
-
-    ``requests`` raises ``ConnectionError(err, request=request)`` from ``HTTPAdapter.send`` for a ``MaxRetryError``,
-    so urllib3's ``NewConnectionError`` (its name-resolution error is a subclass) reaches the caller wrapped in
-    ``args[0]`` of that ``ConnectionError``, not in ``reason``. It is raised before any byte is written.
-    """
-    if isinstance(error, requests.ConnectTimeout):
-        return True
-    if isinstance(error, NewConnectionError):
-        return True
-    inner = [getattr(error, 'reason', None), *error.args, error.__cause__, error.__context__]
-    return any(isinstance(item, BaseException) and _never_sent(item) for item in inner)
-
-
 def call(method, url, credentials, account_sid, **kwargs):
     """One authenticated request; the decoded JSON object of a 2xx answer, or `ProviderError`.
 
@@ -53,7 +37,7 @@ def call(method, url, credentials, account_sid, **kwargs):
             method, url, auth=(account_sid, credentials['auth_token']), timeout=TIMEOUT_SECONDS, **kwargs,
         )
     except requests.RequestException as error:
-        never_sent = _never_sent(error)
+        never_sent = errors.never_sent(error)
         raise errors.ProviderError(
             f'provider unreachable: {type(error).__name__}', retryable=never_sent, unconfirmed=not never_sent,
         ) from None

@@ -77,14 +77,14 @@ class TestCompanyTaxRoute(CompanyTaxCase):
         self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
 
     def test_a_branch_session_patch_is_forbidden_and_writes_nothing(self):
-        response = self.patch({'price_mode': 'added'}, login='ct_branch_admin')
+        response = self.patch_tax_route({'price_mode': 'added'}, login='ct_branch_admin')
         self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
         self.env.invalidate_all()
         for company in (self.root, self.branch, self.root_archived_branch):
             self.assertEqual(company.account_price_include, 'tax_included', company.name)
 
     def test_a_holder_of_company_manage_without_the_vat_right_is_refused_and_writes_nothing(self):
-        response = self.patch({'price_mode': 'added', 'registered': True}, login='ct_manage_only')
+        response = self.patch_tax_route({'price_mode': 'added', 'registered': True}, login='ct_manage_only')
         self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
         self.env.invalidate_all()
         self.assertFalse(self.root.liwan_vat_registered)
@@ -99,14 +99,14 @@ class TestCompanyTaxRoute(CompanyTaxCase):
             self.assertFalse(user.has_group('base.group_erp_manager'), login)
             self.assertFalse(user.has_group('base.group_system'), login)
             with self.subTest(login=login):
-                body = self.ok(self.patch({'price_mode': 'added'}, login=login))
+                body = self.ok(self.patch_tax_route({'price_mode': 'added'}, login=login))
                 self.assertEqual(body['price_mode'], 'added')
                 self.assertEqual(body['choice'], 'none')
                 self.env.invalidate_all()
                 for company in (self.root, self.branch):
                     self.assertEqual(company.account_price_include, 'tax_excluded', company.name)
                 self.assertEqual(self.root_archived_branch.account_price_include, 'tax_included')
-                self.ok(self.patch({'price_mode': 'included'}, login=login))
+                self.ok(self.patch_tax_route({'price_mode': 'included'}, login=login))
                 self.env.invalidate_all()
                 for company in (self.root, self.branch):
                     self.assertEqual(company.account_price_include, 'tax_included', company.name)
@@ -148,7 +148,7 @@ class TestCompanyTaxRoute(CompanyTaxCase):
     def test_a_capability_holder_changes_registration_without_the_native_scope(self):
         """Registration is written on the root only (D25), so it needs no whole-establishment scope."""
         skip_unless_vat_checked(self)
-        body = self.ok(self.patch({'registered': True}, login='ct_establishment_admin'))
+        body = self.ok(self.patch_tax_route({'registered': True}, login='ct_establishment_admin'))
         self.assertTrue(body['registered'])
         self.assertTrue(self.root.liwan_vat_registered)
         self.assertEqual(self.branch.account_price_include, 'tax_included')

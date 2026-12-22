@@ -13,7 +13,7 @@ KEYS = {'negative_stock', 'can_manage', 'revision'}
 @tagged('post_install', '-at_install', 'liwan')
 class TestInventorySettings(LiwanInventoryCase):
 
-    def patch(self, user, **payload):
+    def patch_settings(self, user, **payload):
         return self.api_as(user, 'PATCH', SETTINGS, payload)
 
     def assert_invalid(self, response, field):
@@ -40,7 +40,7 @@ class TestInventorySettings(LiwanInventoryCase):
         revision = 1
         for value in ('allow', 'block', 'allow'):
             with self.subTest(value=value):
-                response = self.patch(self.manager, revision=revision, negative_stock=value)
+                response = self.patch_settings(self.manager, revision=revision, negative_stock=value)
                 self.assertEqual(response.status_code, 200, response.text)
                 revision += 1
                 own = {key: item for key, item in response.json().items() if key not in BRIDGE_KEYS}
@@ -55,19 +55,19 @@ class TestInventorySettings(LiwanInventoryCase):
             with self.subTest(field=field, value=value):
                 payload = {'revision': 1, 'negative_stock': 'allow'}
                 payload[field] = value
-                self.assert_invalid(self.patch(self.manager, **payload), field)
+                self.assert_invalid(self.patch_settings(self.manager, **payload), field)
 
     def test_an_unknown_field_is_a_422(self):
-        self.assert_invalid(self.patch(self.manager, revision=1, currency='SAR'), 'currency')
+        self.assert_invalid(self.patch_settings(self.manager, revision=1, currency='SAR'), 'currency')
 
     def test_a_missing_revision_or_nothing_to_change_is_a_422(self):
-        self.assert_invalid(self.patch(self.manager, negative_stock='allow'), 'revision')
-        response = self.patch(self.manager, revision=1)
+        self.assert_invalid(self.patch_settings(self.manager, negative_stock='allow'), 'revision')
+        response = self.patch_settings(self.manager, revision=1)
         self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
 
     def test_a_stale_revision_is_a_409_and_changes_nothing(self):
-        self.assertEqual(self.patch(self.manager, revision=1, negative_stock='allow').status_code, 200)
-        stale = self.patch(self.manager, revision=1, negative_stock='block')
+        self.assertEqual(self.patch_settings(self.manager, revision=1, negative_stock='allow').status_code, 200)
+        stale = self.patch_settings(self.manager, revision=1, negative_stock='block')
         self.assertEqual((stale.status_code, stale.json()['code']), (409, 'conflict'))
         self.assertEqual(self.settings().negative_stock, 'allow')
 
@@ -76,7 +76,7 @@ class TestInventorySettings(LiwanInventoryCase):
         read = self.api_as(manager, 'GET', SETTINGS)
         self.assertEqual(read.status_code, 200, read.text)
         self.assertFalse(read.json()['can_manage'])
-        refused = self.patch(manager, revision=1, negative_stock='allow')
+        refused = self.patch_settings(manager, revision=1, negative_stock='allow')
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'))
         self.assertEqual(self.settings().negative_stock, 'block')
 
@@ -88,7 +88,7 @@ class TestInventorySettings(LiwanInventoryCase):
     def test_block_is_refused_while_a_storable_product_is_negative_and_lists_it(self):
         self.settings().negative_stock = 'allow'
         product, = self.go_negative()
-        response = self.patch(self.manager, revision=1, negative_stock='block')
+        response = self.patch_settings(self.manager, revision=1, negative_stock='block')
         self.assertEqual((response.status_code, response.json()['code']), (422, 'negative_stock_exists'), response.text)
         self.assertEqual(response.json()['field'], 'negative_stock')
         item, = response.json()['details']['items']
@@ -104,7 +104,7 @@ class TestInventorySettings(LiwanInventoryCase):
     def test_the_refusal_lists_the_first_fifty(self):
         self.settings().negative_stock = 'allow'
         self.go_negative(LISTED_NEGATIVES + 1)
-        response = self.patch(self.manager, revision=1, negative_stock='block')
+        response = self.patch_settings(self.manager, revision=1, negative_stock='block')
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(len(response.json()['details']['items']), LISTED_NEGATIVES)
 
@@ -114,21 +114,21 @@ class TestInventorySettings(LiwanInventoryCase):
         untracked.is_storable = False
         shipped = storable_product(self.env, 'Shipped goods')
         put_stock(self.env, shipped, self.env.ref('stock.stock_location_customers'), -2)
-        response = self.patch(self.manager, revision=1, negative_stock='block')
+        response = self.patch_settings(self.manager, revision=1, negative_stock='block')
         self.assertEqual(response.status_code, 200, response.text)
 
     def test_a_branch_negative_refuses_block_for_a_manager_who_holds_the_settings_capability_there(self):
         self.settings().negative_stock = 'allow'
         self.go_negative(location=self.in_branch.warehouse.lot_stock_id)
         self.join_branch(self.manager, ['inventory.stock.read', 'inventory.settings.manage'], self.branch)
-        response = self.patch(self.manager, revision=1, negative_stock='block')
+        response = self.patch_settings(self.manager, revision=1, negative_stock='block')
         self.assertEqual((response.status_code, response.json()['code']), (422, 'negative_stock_exists'), response.text)
 
     def test_a_branch_negative_the_manager_has_no_capability_in_refuses_block_and_is_counted_not_named(self):
         self.settings().negative_stock = 'allow'
         self.go_negative(location=self.in_branch.warehouse.lot_stock_id)
         self.join_branch(self.manager, ['inventory.stock.read'], self.branch)
-        response = self.patch(self.manager, revision=1, negative_stock='block')
+        response = self.patch_settings(self.manager, revision=1, negative_stock='block')
         self.assertEqual((response.status_code, response.json()['code']), (422, 'negative_stock_exists'), response.text)
         self.assertEqual(response.json()['details'], {'items': [], 'hidden': 1})
         self.assertEqual((self.settings().negative_stock, self.settings().revision), ('allow', 1))
@@ -137,16 +137,16 @@ class TestInventorySettings(LiwanInventoryCase):
         self.settings().negative_stock = 'allow'
         self.go_negative()
         self.go_negative(2, location=self.in_branch.warehouse.lot_stock_id)
-        response = self.patch(self.manager, revision=1, negative_stock='block')
+        response = self.patch_settings(self.manager, revision=1, negative_stock='block')
         details = response.json()['details']
         self.assertEqual((response.status_code, len(details['items']), details['hidden']), (422, 1, 2), response.text)
 
     def test_allow_is_free_and_block_over_block_never_looks_at_the_stock(self):
         self.settings().negative_stock = 'allow'
         self.go_negative()
-        self.assertEqual(self.patch(self.manager, revision=1, negative_stock='allow').status_code, 200)
+        self.assertEqual(self.patch_settings(self.manager, revision=1, negative_stock='allow').status_code, 200)
         self.settings().negative_stock = 'block'
-        self.assertEqual(self.patch(self.manager, revision=2, negative_stock='block').status_code, 200)
+        self.assertEqual(self.patch_settings(self.manager, revision=2, negative_stock='block').status_code, 200)
 
     def test_the_hooks_add_only_what_a_bridge_installed_here_adds_and_deliveries_are_off(self):
         settings = self.env['liwan.inventory.settings']

@@ -123,8 +123,8 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `odoo-addons/liwan_integrations_sa` (shared service, rank 3) owns every connection to an outside provider: the
   provider and use registry (`liwan.integration.registry`), the stored connections with their encrypted secrets
   (`liwan.integration.connection`, `liwan.integration.secret`), the OAuth start, callback and token refresh, the
-  webhook accessors, `/api/v1/integrations` and the `integrations.enabled` feature. It defines the providers `meta`
-  and `tiktok`; an application registers what it does with a provider (a use) and reads the credentials through the
+  webhook accessors, `/api/v1/integrations` and the `integrations.enabled` feature. It defines the providers `meta`,
+  `tiktok`, `twilio` and `unifonic` (SMS from a registered sender name, no delivery receipt); an application registers what it does with a provider (a use) and reads the credentials through the
   connection, never from another application. An `external` provider (`zatca` from `liwan_finance`, the payment
   gateways from `liwan_integrations_payments`) stores nothing here: its owner derives the status at read time. It
   depends on `liwan_api` only. The customer page is `/settings/integrations`.
@@ -414,8 +414,11 @@ Unmerged branches and local lanes are not tracked here; check live state with
 - `vendor/` is the vendor layer (rank 7, the top of the dependency order; root declared in the `vendor` block of
   `tools/arch_layers.json`). `vendor/odoo-addons/` holds vendor addons and `vendor/web-layer` the vendor web layer. It is
   the only place allowed to use the control-plane client, it is excluded from customer images, and nothing outside it
-  imports or extends it. The platform center addon and the web layer are added to it by later parts of the plan
+  imports or extends it. The web layer is added to it by a later part of the plan
   `docs/superpowers/plans/2026-12-21-liwan-runs-on-itself.md`.
+  - `vendor/odoo-addons/liwan_platform_center` (rank 7) owns the `platform_center.enabled` feature, the nine
+    `platform_center.*` capabilities, the `platform_center_admin` role and `/api/v1/platform-center/capabilities`. Its
+    tests run on a database of their own (`deploy/ci/odoo.sh`).
 - `deploy` holds per-customer Docker, Caddy, provisioning, and branding
   templates.
 
