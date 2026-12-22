@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import type { Config } from '../config.js'
-import type { SuspensionReason, TenantStatus } from '../commercial/suspension.js'
+import type { SuspensionReason, TenantStatus } from '../entitlements/lifecycle.js'
 import { runEffectChild, type EffectRunOptions } from './admin-password-runner.js'
 
 const allowed = new Set(['database_invalid', 'profile_invalid', 'script_failed'])

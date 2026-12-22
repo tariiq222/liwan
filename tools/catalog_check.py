@@ -24,9 +24,9 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .arch_policy import BASE_APPLICATIONS
+    from .arch_policy import BASE_APPLICATIONS, registered_vendor, vendor_addons_root
 else:
-    from arch_policy import BASE_APPLICATIONS
+    from arch_policy import BASE_APPLICATIONS, registered_vendor, vendor_addons_root
 
 try:  # run as a script (tools/ on the path) or imported as tools.catalog_check
     from liwan_cli.module_closure import ClosureError, install_closure, install_order
@@ -199,13 +199,15 @@ def _literal(node):
 
 
 def read_registry(root):
-    """Feature and module keys as declared in source.
+    """Feature and module keys as declared in source, the vendor layer's addons included.
 
     Parsing beats importing: this must run with no Odoo environment and must fail
-    loudly if a declaration is not a literal.
+    loudly if a declaration is not a literal. The vendor addons run beside the release
+    on LiwanOS's own instance, so their keys may not repeat a release key either.
     """
     features, modules = {}, set()
-    for path in sorted((Path(root) / ADDONS_DIR).glob('*/models/**/*.py')):
+    vendor_paths = sorted(vendor_addons_root(Path(root), registered_vendor()).glob('*/models/**/*.py'))
+    for path in sorted((Path(root) / ADDONS_DIR).glob('*/models/**/*.py')) + vendor_paths:
         try:
             tree = ast.parse(path.read_text(encoding='utf-8'))
         except SyntaxError as exc:
@@ -245,6 +247,11 @@ def read_manifests(root):
             'summary': data.get('summary') or '',
         }
     return manifests
+
+
+def read_vendor_addons(root):
+    """Names of the vendor layer's addons; they never ship in a customer image, so no catalog module reaches them."""
+    return {path.parent.name for path in vendor_addons_root(Path(root), registered_vendor()).glob('*/__manifest__.py')}
 
 
 def find_cycles(edges):
@@ -539,6 +546,7 @@ def check_catalog(root, catalog_dir=CATALOG_DIR):
         _assert_supported(schemas[name])
 
     manifests = read_manifests(root)
+    vendor_addons = read_vendor_addons(root)
     registry, registry_modules = read_registry(root)
     limit_keys = {k for k, v in registry.items() if v.get('type') == 'limit'}
 
@@ -691,7 +699,11 @@ def check_catalog(root, catalog_dir=CATALOG_DIR):
         if module not in manifests:
             continue
         for dependency in manifests[module]['depends']:
-            if dependency not in manifests and _liwan_owned(
+            if dependency in vendor_addons:
+                errors.append(
+                    f'{module}: depends on the vendor addon {dependency!r}, which never ships in a customer image',
+                )
+            elif dependency not in manifests and _liwan_owned(
                 dependency, manifests, registry_modules,
             ):
                 # A liwan-owned dependency with no manifest is a typo or a missing

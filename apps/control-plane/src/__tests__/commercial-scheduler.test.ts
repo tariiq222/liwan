@@ -131,7 +131,7 @@ describe('commercial scheduler', () => {
     vi.spyOn(console, 'debug').mockImplementation(() => {})
     const seen: string[] = []
     const pool = { query: async (sql: string) => {
-      if (sql.includes('ORDER BY s.manual_suspension')) seen.push('tenant-status')
+      if (sql.includes('ORDER BY (st.suspension_reason')) seen.push('tenant-status')
       if (sql.includes('deletion_enabled_since')) seen.push('tenant-deletion-run')
       return { rows: [], rowCount: 0 }
     } }

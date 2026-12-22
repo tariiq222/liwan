@@ -2,15 +2,18 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from arch_policy import (
     BRIDGE_LIMIT_RECORDED,
     BRIDGE_MAX_PYTHON_LINES,
+    CUSTOMER_DOCKERFILES,
     app_token,
     bridge_layer_problems,
     depends_closure,
@@ -19,6 +22,7 @@ from arch_policy import (
     compare,
     core_depends_violations,
     count,
+    customer_image_problems,
     file_at,
     foreign_component_uses,
     is_test_path,
@@ -52,6 +56,9 @@ COMMERCIAL = {
     'pages': {'subscription': 'customer-commercial'},
     'allowed': ['apps/web/app/pages/subscription/', 'apps/web/server/'],
 }
+VENDOR = {'rank': 7, 'root': 'vendor/'}
+# Every change of the vendor block is a weakening: it moves the control-plane exception or the top rank.
+VENDOR_CHANGES = {'vendor rank': {'rank': 6, 'root': 'vendor/'}, 'vendor root': {'rank': 7, 'root': 'apps/'}, 'vendor removed': None}
 HEADER = '# Part of Odoo. See LICENSE file for full copyright and licensing details.\n'
 
 
@@ -406,7 +413,7 @@ class TestCollect(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.layers = {'ranks': {'liwan_core': 0, 'liwan_pmo': 4}, 'exempt': ['web_theme_shadcn'], 'web_apps': WEB_APPS,
-                       'commercial': COMMERCIAL}
+                       'commercial': COMMERCIAL, 'vendor': VENDOR}
 
     def write(self, relative, text):
         path = self.root / relative
@@ -612,6 +619,289 @@ class TestCollect(unittest.TestCase):
             self.assertEqual(vendor_admin_imported(bad, web), 1, bad)
         for good in ("// see apps/vendor-admin/README", "import a from './vendor-admin-list'", "import a from '~/not-vendor-admin/x'"):
             self.assertEqual(vendor_admin_imported(good, web), 0, good)
+
+    def vendor_addon(self, name, depends, folder='vendor/odoo-addons'):
+        self.write(f'{folder}/{name}/__manifest__.py', HEADER + repr({'name': name, 'depends': depends}))
+
+    def test_vendor_addons_are_collected_from_the_vendor_root(self):
+        self.clean_tree()
+        self.layers['ranks']['liwan_platform_center'] = 7
+        self.vendor_addon('liwan_platform_center', ['liwan_pmo'])
+        self.write('vendor/odoo-addons/liwan_platform_center/models/m.py', HEADER + "x = env['a'].sudo()\n")
+        violations, hard = collect(self.root, self.layers)
+        self.assertEqual(hard, [])
+        self.assertEqual(violations['R7'], {'vendor/odoo-addons/liwan_platform_center/models/m.py': 1})
+
+    def test_a_vendor_addon_with_another_rank_fails(self):
+        self.clean_tree()
+        self.layers['ranks']['liwan_platform_center'] = 6
+        self.vendor_addon('liwan_platform_center', ['liwan_pmo'])
+        _, hard = collect(self.root, self.layers)
+        self.assertEqual(hard, ['vendor addon liwan_platform_center must have the vendor rank 7, not 6'])
+
+    def test_the_vendor_rank_outside_the_vendor_root_fails(self):
+        self.clean_tree()
+        self.layers['ranks']['liwan_platform_center'] = 7
+        self.addon('liwan_platform_center', ['liwan_pmo'])
+        _, hard = collect(self.root, self.layers)
+        self.assertEqual(hard, ['addon liwan_platform_center has the vendor rank 7 but lives outside vendor/odoo-addons/'])
+
+    def test_an_addon_in_both_roots_fails(self):
+        self.clean_tree()
+        self.vendor_addon('liwan_pmo', ['liwan_core'])
+        _, hard = collect(self.root, self.layers)
+        self.assertEqual(hard, ['addon liwan_pmo exists in both odoo-addons/ and vendor/odoo-addons/'])
+
+    def test_depending_on_or_importing_a_vendor_addon_from_below_fails(self):
+        self.clean_tree()
+        self.layers['ranks']['liwan_platform_center'] = 7
+        self.vendor_addon('liwan_platform_center', ['liwan_pmo'])
+        self.addon('liwan_pmo', ['liwan_core', 'liwan_platform_center'])
+        self.write('odoo-addons/liwan_pmo/models/x.py', HEADER + 'from odoo.addons.liwan_platform_center import y\n')
+        violations, hard = collect(self.root, self.layers)
+        self.assertEqual(hard, ['odoo-addons/liwan_pmo/models/x.py imports the vendor addon liwan_platform_center'])
+        self.assertEqual(violations['R4'], {'liwan_pmo depends on liwan_platform_center': 1})
+        self.assertEqual(violations['R3'], {'liwan_pmo imports liwan_platform_center': 1})
+
+    def test_a_rank_above_the_vendor_rank_fails_anywhere(self):
+        self.clean_tree()
+        self.layers['ranks'].update({'liwan_platform_center': 7, 'customer_x_y': 8})
+        self.vendor_addon('liwan_platform_center', ['liwan_pmo'])
+        self.addon('customer_x_y', ['liwan_platform_center'])
+        _, hard = collect(self.root, self.layers)
+        self.assertEqual(hard, ['addon customer_x_y has rank 8, above the vendor rank 7, which is the top'])
+        self.layers['ranks']['customer_x_y'] = 6
+        self.addon('customer_x_y', ['liwan_pmo'])
+        self.assertEqual(collect(self.root, self.layers)[1], [])
+
+    def test_any_python_import_of_a_vendor_addon_from_odoo_addons_is_hard(self):
+        self.clean_tree()
+        self.layers['ranks']['platform_center'] = 7
+        self.vendor_addon('platform_center', ['liwan_pmo'])
+        self.write('odoo-addons/liwan_pmo/tests/test_a.py', HEADER + 'import odoo.addons.platform_center.models.x\n')
+        self.write('odoo-addons/liwan_core/b.py', HEADER + 'from odoo.addons import platform_center\n')
+        self.write('odoo-addons/liwan_core/ok.py', HEADER + "from odoo.addons.liwan_pmo import x\nNAME = 'platform_center'\nfrom . import platform_center\n")
+        self.write('vendor/odoo-addons/platform_center/c.py', HEADER + 'from odoo.addons.platform_center import y\n')
+        _, hard = collect(self.root, self.layers)
+        self.assertEqual(hard, [
+            'odoo-addons/liwan_core/b.py imports the vendor addon platform_center',
+            'odoo-addons/liwan_pmo/tests/test_a.py imports the vendor addon platform_center',
+        ])
+
+    def test_a_control_plane_import_outside_the_vendor_layer_is_r5(self):
+        self.clean_tree()
+        imports = "import { c } from '../../control-plane/src/client'\n"
+        for rel in ('apps/web/app/utils/a.ts', 'apps/web/nuxt.config.ts', 'packages/ui/app/b.ts', 'apps/pbx-agent/src/c.mjs'):
+            self.write(rel, imports)
+        self.write('vendor/web-layer/server/utils/client.ts', imports)
+        self.write('apps/control-plane/src/d.ts', imports)
+        self.write('apps/web/app/utils/a.test.ts', imports)
+        self.write('apps/web/node_modules/x/index.js', imports)
+        violations, _ = collect(self.root, self.layers)
+        self.assertEqual(violations['R5'], {
+            'control-plane import apps/pbx-agent/src/c.mjs': 1,
+            'control-plane import apps/web/app/utils/a.ts': 1,
+            'control-plane import apps/web/nuxt.config.ts': 1,
+            'control-plane import packages/ui/app/b.ts': 1,
+        })
+
+    def test_importing_or_extending_the_vendor_layer_from_outside_fails(self):
+        self.clean_tree()
+        self.write('vendor/web-layer/package.json', json.dumps({'name': '@liwan/vendor-web-layer'}))
+        self.write('vendor/web-layer/app/pages/x.vue', "<script setup>import a from '~~/../../apps/web/app/a'</script>\n")
+        bad = {
+            'apps/web/app/pages/a.vue': "<script setup>import x from '../../../../vendor/web-layer/app/x'</script>\n",
+            'apps/web/app/b.ts': "import x from '@liwan/vendor-web-layer/server/y'\n",
+            'apps/web/server/c.ts': "const x = await import('~~/../../vendor/web-layer/x')\n",
+            'apps/web/nuxt.config.ts': "export default defineNuxtConfig({ extends: ['@liwan/vendor-web-layer'] })\n",
+            'packages/ui/nuxt.config.ts': "export default { extends: ['../../vendor/web-layer'] }\n",
+            'apps/pbx-agent/src/d.mjs': "const p = require.resolve('../../../vendor/web-layer/x')\n",
+            'apps/pbx-agent/src/e.mjs': "const u = new URL('../../../vendor/web-layer/x.json', import.meta.url)\n",
+            'packages/ui/app/f.css': "@import '../../../vendor/web-layer/app/a.css';\n",
+            'apps/web/package.json': json.dumps({'name': 'w', 'devDependencies': {'@liwan/vendor-web-layer': '*'}}),
+            'packages/ui/package.json': json.dumps({'name': 'u', 'imports': {'#v': {'default': '../../vendor/web-layer/x.ts'}}}),
+        }
+        for rel, text in bad.items():
+            self.write(rel, text)
+        self.write('apps/web/app/ok.ts', (
+            "// the vendor/web-layer is not imported here\nimport v from './vendor'\nconst c = 'vendor'\n"
+            "import x from 'vendor/foo'\nconst p = require.resolve('vendor/web-layer')\n"
+        ))
+        self.write('apps/ai-service/nuxt.config.ts', "export default { build: { chunkFileNames: 'vendor/[name].js', base: '/vendor/x' } }\n")
+        self.write('packages/contracts/package.json', json.dumps({'name': 'c', 'dependencies': {'vendor': '1'}, 'imports': {'#x': './src/x.ts'}}))
+        self.write('apps/web/app/ok.test.ts', "import x from '@liwan/vendor-web-layer'\n")
+        _, hard = collect(self.root, self.layers)
+        self.assertEqual(sorted(hard), sorted(f'{rel} imports or extends the vendor layer vendor/: nothing outside it may' for rel in bad))
+
+    def image(self, text):
+        return customer_image_problems(text, 'apps/web/Dockerfile', VENDOR)
+
+    def test_customer_dockerfiles_are_scanned(self):
+        self.clean_tree()
+        self.write('apps/web/Dockerfile', 'FROM node AS build\nCOPY vendor/a /a\nFROM node\n')
+        self.write('deploy/odoo/Dockerfile', 'FROM python\nCOPY odoo-addons /opt/liwan/addons\nCOPY deploy/odoo/vendor/a.deb /tmp/\n')
+        self.assertEqual(collect(self.root, self.layers)[1], ['apps/web/Dockerfile: stage build copies vendor/a from the vendor layer'])
+
+    def test_direct_vendor_copies_and_vendor_stages_fail_in_customer_stages(self):
+        self.assertEqual(self.image(
+            'FROM node AS build\nCOPY vendor/web-layer/package.json vendor/web-layer/\n'
+            'FROM node AS vendor-web\nCOPY vendor /repo/vendor\n'
+            'FROM vendor-web AS runtime\nCOPY --chown=node:node --from=vendor-web /repo/x ./x\nCOPY --from=1 /repo/y ./y\n'
+            'FROM node\nADD ["./vendor/web-layer/a", \\\n  "/b"]\nRUN --mount=type=bind,source=vendor/web-layer,target=/v true\n'
+            'RUN --mount=type=bind,from=vendor-web,target=/v true\n',
+        ), [
+            'apps/web/Dockerfile: stage build copies vendor/web-layer/package.json from the vendor layer',
+            'apps/web/Dockerfile: stage runtime is built FROM the vendor stage vendor-web',
+            'apps/web/Dockerfile: stage runtime copies from the vendor stage vendor-web',
+            'apps/web/Dockerfile: stage runtime copies from the vendor stage vendor-web',
+            'apps/web/Dockerfile: stage #3 copies ./vendor/web-layer/a from the vendor layer',
+            'apps/web/Dockerfile: stage #3 mounts vendor/web-layer from the vendor layer',
+            'apps/web/Dockerfile: stage #3 mounts / from the stage vendor-web, which holds the vendor layer',
+        ])
+
+    def test_a_whole_context_copy_is_followed_into_the_final_stage(self):
+        build = 'FROM node AS build\nWORKDIR /repo\nCOPY . .\n'
+        self.assertEqual(self.image(build + 'FROM node\nCOPY --from=build /repo /app\n'), [
+            'apps/web/Dockerfile: the final stage #1 carries the vendor layer at /app/vendor',
+        ])
+        self.assertEqual(self.image(build + 'FROM node AS second\nCOPY --from=0 /repo/vendor /v\nFROM second\n'), [
+            'apps/web/Dockerfile: the final stage #2 carries the vendor layer at /v',
+        ])
+        self.assertEqual(self.image(build + 'FROM build\n'), [
+            'apps/web/Dockerfile: the final stage #1 carries the vendor layer at /repo/vendor',
+        ])
+        self.assertEqual(self.image('FROM node\nCOPY / /src\n'), ['apps/web/Dockerfile: the final stage #0 carries the vendor layer at /src/vendor'])
+        self.assertEqual(self.image(build + 'FROM node\nRUN --mount=type=bind,from=build,source=/repo,target=/r cp -r /r /x\n'), [
+            'apps/web/Dockerfile: stage #1 mounts /repo from the stage build, which holds the vendor layer',
+        ])
+        self.assertEqual(self.image(build + 'FROM node\nWORKDIR /app\nCOPY --from=build /repo/apps/web/.output ./.output\n'
+                                    'RUN --mount=type=bind,from=build,source=/repo/apps,target=/a true\n'), [])
+
+    def test_arg_defaults_and_globs_are_expanded_before_matching(self):
+        self.assertEqual(self.image('ARG V=vendor\nFROM node AS build\nCOPY ${V} /v\nCOPY $V/web-layer /w\nFROM node\n'), [
+            'apps/web/Dockerfile: stage build copies vendor from the vendor layer',
+            'apps/web/Dockerfile: stage build copies vendor/web-layer from the vendor layer',
+        ])
+        self.assertEqual(self.image('FROM node AS build\nCOPY ${UNKNOWN} /v\nCOPY v* /w\nFROM node\n'), [
+            'apps/web/Dockerfile: stage build copies * from the vendor layer',
+            'apps/web/Dockerfile: stage build copies v* from the vendor layer',
+        ])
+        self.assertEqual(self.image('FROM node\nARG TARGETARCH\nCOPY deploy/odoo/vendor/a_${TARGETARCH}.deb /tmp/\nCOPY *.json ./\n'), [])
+
+    def test_a_workdir_from_env_or_an_unresolved_arg_still_carries_the_layer(self):
+        tail = 'COPY . .\nFROM node\nCOPY --from=build /repo /app\n'
+        self.assertEqual(self.image('FROM node AS build\nENV APP=/repo\nWORKDIR $APP\n' + tail), [
+            'apps/web/Dockerfile: the final stage #1 carries the vendor layer at /app/vendor',
+        ])
+        self.assertEqual(self.image('FROM node AS build\nENV APP /repo\nWORKDIR ${APP}\n' + tail), [
+            'apps/web/Dockerfile: the final stage #1 carries the vendor layer at /app/vendor',
+        ])
+        self.assertEqual(self.image('FROM node AS build\nARG APP\nWORKDIR $APP\n' + tail), [
+            'apps/web/Dockerfile: the final stage #1 carries the vendor layer at /app/vendor',
+        ])
+        self.assertEqual(self.image('FROM node AS build\nENV APP=/repo\nWORKDIR $APP\nCOPY . .\nFROM node\nCOPY --from=build /repo/apps/web/.output /o\n'), [])
+
+    def test_heredoc_bodies_are_not_instructions(self):
+        self.assertEqual(self.image(
+            "FROM node AS build\nRUN python3 - <<'EOF'\nfrom pathlib import Path\nCOPY vendor /v\nEOF\n"
+            'COPY <<-CONF /etc/x.conf\nFROM vendor-x\n\t\tCONF\nFROM node\n'), [])
+        self.assertEqual(self.image('FROM node\nRUN cat <<EOF\nx\nEOF\nCOPY vendor /v\n'), [
+            'apps/web/Dockerfile: stage #0 copies vendor from the vendor layer',
+        ])
+
+    def test_only_a_heredoc_word_of_run_copy_or_add_opens_a_body(self):
+        copied = ['apps/web/Dockerfile: stage #0 copies vendor from the vendor layer']
+        for text in (
+            'FROM node\nRUN echo $((1<<2))\nCOPY vendor /v\n',
+            'FROM node\nRUN cat <<<x\nCOPY vendor /v\n',
+            'FROM node\nLABEL d="a<<b"\nCOPY vendor /v\n',
+            'FROM node\nRUN cat <<END-X\nhi\nEND-X\nCOPY vendor /v\n',
+            'FROM node\nRUN cat <<EOF\nhi\n  EOF\nEOF\nCOPY vendor /v\n',
+            'FROM node\nRUN echo "use <<EOF here"\nCOPY vendor /v\n',
+            "FROM node\nRUN echo 'a <<EOF b'\nCOPY vendor /v\n",
+            'FROM node\nRUN ["sh","-c","cat <<EOF x"]\nCOPY vendor /v\n',
+        ):
+            self.assertEqual(self.image(text), copied, text)
+        self.assertEqual(self.image('FROM node\nRUN cat 2<<"END-X" <<-B\nFROM x\nEND-X\nCOPY vendor /v\n\tB\n'), [])
+
+    def test_a_heredoc_never_closed_is_a_problem(self):
+        self.assertEqual(self.image('FROM node\nRUN cat <<EOF\nhi\nCOPY vendor /v\n'), [
+            'apps/web/Dockerfile: a heredoc <<EOF is never closed',
+        ])
+
+    def test_a_continuation_open_at_the_end_of_the_file_ends_its_instruction(self):
+        self.assertEqual(self.image('FROM node\nCOPY vendor /v \\\n'), [
+            'apps/web/Dockerfile: stage #0 copies vendor from the vendor layer',
+        ])
+
+    def test_a_malformed_copy_or_env_is_a_problem_not_a_crash(self):
+        self.assertEqual(self.image('FROM node\nCOPY\n'), ['apps/web/Dockerfile: a COPY/ADD with no destination'])
+        self.assertEqual(self.image('FROM node\nADD a\n'), ['apps/web/Dockerfile: a COPY/ADD with no destination'])
+        self.assertEqual(self.image('FROM node\nCOPY ["a"\n'), [
+            "apps/web/Dockerfile: a COPY/ADD with a malformed JSON form (Expecting ',' delimiter)",
+        ])
+        self.assertEqual(self.image('FROM node\nCOPY ["a", 1]\n'), [
+            'apps/web/Dockerfile: a COPY/ADD with a malformed JSON form (not a list of strings)',
+        ])
+        self.assertEqual(self.image('FROM node\nENV A="x\n'), [
+            'apps/web/Dockerfile: an ENV whose value does not parse (No closing quotation)',
+        ])
+
+    def test_a_dockerfile_without_a_stage_is_a_problem(self):
+        self.assertEqual(self.image('ARG X=1\n'), ['apps/web/Dockerfile: has no FROM, so no stage to judge'])
+        self.assertEqual(self.image('FROM\nCOPY a /a\n'), ['apps/web/Dockerfile: a FROM names no image'])
+        self.assertEqual(self.image('FROM node\nCOPY . .\n'), ['apps/web/Dockerfile: the final stage #0 carries the vendor layer at /vendor'])
+
+    def test_an_exclude_that_covers_the_vendor_root_keeps_a_context_copy_clean(self):
+        for exclude in ('vendor', 'vendor/**', 'v*'):
+            self.assertEqual(self.image(f'FROM node\nCOPY --exclude={exclude} . /app\n'), [], exclude)
+        self.assertEqual(self.image('FROM node\nCOPY --exclude=vendor/web-layer --exclude=docs . /app\n'), [
+            'apps/web/Dockerfile: the final stage #0 carries the vendor layer at /app/vendor',
+        ])
+
+    def test_the_final_stage_is_never_a_vendor_stage(self):
+        self.assertEqual(self.image('FROM node AS build\nFROM node AS vendor-web\nCOPY vendor /v\n'), [
+            'apps/web/Dockerfile: the final stage vendor-web is a vendor stage; a customer image is never one',
+        ])
+
+    def package(self, data):
+        self.clean_tree()
+        self.write('vendor/web-layer/package.json', json.dumps({'name': '@liwan/vendor-web-layer'}))
+        self.write('apps/web/package.json', data if isinstance(data, str) else json.dumps(data))
+        return collect(self.root, self.layers)[1]
+
+    def test_dependency_values_that_alias_or_link_the_vendor_layer_fail(self):
+        message = ['apps/web/package.json imports or extends the vendor layer vendor/: nothing outside it may']
+        for version in (
+            'file:../../vendor/web-layer', 'link:../../vendor', 'npm:@liwan/vendor-web-layer@*', 'npm:@liwan/vendor-web-layer',
+            '../../vendor/web-layer', f'{self.root}/vendor/web-layer',
+        ):
+            self.assertEqual(self.package({'name': 'w', 'dependencies': {'alias': version}}), message, version)
+        for version in ('file:../../packages/ui', '../../packages/ui', 'npm:@liwan/ui@*', '^1.0.0', 'workspace:*'):
+            self.assertEqual(self.package({'name': 'w', 'dependencies': {'alias': version}}), [], version)
+        with mock.patch.dict(os.environ, {'HOME': str(self.root)}):
+            self.assertEqual(self.package({'name': 'w', 'dependencies': {'x': '~/vendor/web-layer'}}), message)
+            self.assertEqual(self.package({'name': 'w', 'dependencies': {'x': '~/packages/ui'}}), [])
+
+    def test_a_malformed_package_json_is_a_problem_not_a_crash(self):
+        self.assertEqual(self.package('{not json'), ['apps/web/package.json is not valid JSON (Expecting property name enclosed in double quotes)'])
+        self.assertEqual(self.package([1]), ['apps/web/package.json is not a JSON object'])
+        for bad in ({'dependencies': None}, {'devDependencies': ['x']}, {'peerDependencies': {'x': 1}}):
+            field = next(iter(bad))
+            self.assertEqual(self.package(bad), [f'apps/web/package.json has a {field} field that is not an object of version strings'])
+        self.assertEqual(self.package({'name': 'w', 'dependencies': {'vue': '^3'}}), [])
+
+    def test_a_customer_image_with_only_vendor_stages_touching_the_layer_passes(self):
+        self.assertEqual(self.image(
+            'FROM node AS build\nWORKDIR /repo\nCOPY . .\nFROM node AS vendor\nCOPY vendor/ /v/\n'
+            'FROM node\nCOPY --from=build /repo/apps/web/.output ./.output\n'), [])
+
+    def test_changing_the_vendor_block_is_a_weakening(self):
+        root = Path('/nonexistent-arch-root')
+        for change in VENDOR_CHANGES.values():
+            self.assertEqual(len(layers_weakened({'vendor': VENDOR}, {'vendor': change}, root)), 1, change)
+        self.assertEqual(layers_weakened({}, {'vendor': VENDOR}, root), ['vendor layer changed: null -> {"rank": 7, "root": "vendor/"}'])
+        self.assertEqual(layers_weakened({'vendor': VENDOR}, {'vendor': dict(VENDOR)}, root), [])
 
     def test_clean_tree_has_no_violations(self):
         self.clean_tree()
@@ -887,7 +1177,7 @@ class TestCollect(unittest.TestCase):
         self.root = Path(self.tmp.name) / 'tests' / 'repo'
         self.root.mkdir(parents=True)
         self.layers = {'ranks': {'liwan_core': 0, 'liwan_pmo': 4}, 'exempt': ['web_theme_shadcn'], 'web_apps': WEB_APPS,
-                       'commercial': COMMERCIAL}
+                       'commercial': COMMERCIAL, 'vendor': VENDOR}
         self.addon('liwan_core', ['base'])
         self.addon('liwan_pmo', ['liwan_core', 'project'])
         self.write(
@@ -925,7 +1215,7 @@ class TestBridgeLimitCollect(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.layers = {'ranks': {'liwan_core': 0, 'liwan_pmo': 4, 'liwan_hr': 4, 'liwan_hr_pmo': 5}, 'exempt': [],
-                       'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []}}
+                       'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []}, 'vendor': VENDOR}
         self.write('odoo-addons/liwan_core/__manifest__.py', HEADER + repr({'name': 'c', 'depends': ['base']}))
         for app in ('liwan_pmo', 'liwan_hr'):
             self.write(f'odoo-addons/{app}/__manifest__.py', HEADER + repr({'name': app, 'depends': ['liwan_core']}))
@@ -990,7 +1280,7 @@ class TestMain(unittest.TestCase):
         self.layers_file = self.root / 'arch_layers.json'
         self.baseline_file = self.root / 'arch_baseline.json'
         self.layers_file.write_text(
-            json.dumps({'ranks': {'liwan_core': 0}, 'exempt': [], 'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []}}), encoding='utf-8',
+            json.dumps({'ranks': {'liwan_core': 0}, 'exempt': [], 'web_apps': {}, 'commercial': {'pages': {}, 'allowed': []}, 'vendor': VENDOR}), encoding='utf-8',
         )
         self.manifest = self.root / 'odoo-addons' / 'liwan_core' / '__manifest__.py'
         self.manifest.parent.mkdir(parents=True)
@@ -1072,7 +1362,7 @@ class BaseRefCase(unittest.TestCase):
     def set_layers(self, exempt):
         self.layers = {
             'ranks': {'liwan_core': 0, 'liwan_a': 4, 'liwan_b': 4}, 'exempt': exempt, 'web_apps': {},
-            'commercial': {'pages': {}, 'allowed': []},
+            'commercial': {'pages': {}, 'allowed': []}, 'vendor': VENDOR,
         }
         self.write_layers()
 
@@ -1310,11 +1600,14 @@ class TestLayersRatchet(BaseRefCase):
         if name == 'composables unlisted':
             layers['web_apps']['pmo']['composables'].remove('composables/useProject*')
             return 'web app composables composables/useProject* removed from pmo'
+        if name in VENDOR_CHANGES:
+            layers['vendor'] = VENDOR_CHANGES[name]
+            return f'vendor layer changed: {json.dumps(VENDOR, sort_keys=True)} -> {json.dumps(VENDOR_CHANGES[name], sort_keys=True)}'
         raise AssertionError(name)
 
     WEAKENINGS = (
         'rank', 'addon removed', 'exempt', 'allowed', 'page removed', 'middleware', 'web moved', 'web unlisted',
-        'composables unlisted',
+        'composables unlisted', *VENDOR_CHANGES,
     )
 
     def test_each_weakening_is_reported(self):
@@ -1713,6 +2006,11 @@ class TestDocumentedSudo(BaseRefCase):
 
 
 class TestRepository(unittest.TestCase):
+    def test_every_customer_dockerfile_exists(self):
+        """The customer-image rule skips a missing file, so a moved or renamed Dockerfile must update CUSTOMER_DOCKERFILES."""
+        root = Path(__file__).resolve().parent.parent
+        self.assertEqual([rel for rel in CUSTOMER_DOCKERFILES if not (root / rel).is_file()], [])
+
     def test_repository_matches_baseline(self):
         """The real tree against tools/arch_baseline.json; this is what `npm test` enforces."""
         self.assertEqual(main([]), 0, 'run: python3 -B tools/arch_policy.py')

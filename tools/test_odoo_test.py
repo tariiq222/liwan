@@ -44,11 +44,22 @@ DEPENDS = {
 }
 
 
+# The repository-relative addon folders: odoo-addons/ and the vendor layer's.
+ROOTS = ['odoo-addons', 'vendor/odoo-addons']
+
+
 class TestOdooTest(unittest.TestCase):
     def test_changed_addons_maps_paths_to_known_addons(self):
         paths = ['odoo-addons/liwan_hr/models/x.py', 'docs/a.md', 'odoo-addons/unknown/a.py', 'odoo-addons/README']
-        self.assertEqual(changed_addons(paths, set(DEPENDS)), {'liwan_hr'})
-        self.assertEqual(unmanifested_dirs(paths, set(DEPENDS)), {'unknown'})
+        self.assertEqual(changed_addons(paths, set(DEPENDS), ROOTS), {'liwan_hr'})
+        self.assertEqual(unmanifested_dirs(paths, set(DEPENDS), ROOTS), {'unknown'})
+
+    def test_changed_vendor_addons_are_found_under_the_vendor_root(self):
+        known = {*DEPENDS, 'liwan_platform_center'}
+        paths = ['vendor/odoo-addons/liwan_platform_center/models/x.py', 'vendor/odoo-addons/stray/a.py',
+                 'vendor/web-layer/app/a.vue', 'vendor/odoo-addons/README']
+        self.assertEqual(changed_addons(paths, known, ROOTS), {'liwan_platform_center'})
+        self.assertEqual(unmanifested_dirs(paths, known, ROOTS), {'stray'})
 
     def test_dependents_are_transitive(self):
         self.assertEqual(
@@ -132,9 +143,9 @@ class TestAddonTree(TempDirCase):
         self.addon('liwan_meetings', ['vendor_like', 'mail'])
         (self.root / 'no_manifest').mkdir()
         (self.root / 'README').write_text('x', encoding='utf-8')
-        known = local_addons(self.root)
-        self.assertEqual(known, {'vendor_like', 'liwan_meetings'})
-        depends = local_depends(self.root, known)
+        known = local_addons([self.root])
+        self.assertEqual(known, {'vendor_like': self.root, 'liwan_meetings': self.root})
+        depends = local_depends(known)
         self.assertEqual(depends['liwan_meetings'], ['vendor_like'])
         self.assertEqual(with_dependents({'vendor_like'}, depends), {'vendor_like', 'liwan_meetings'})
 
@@ -146,23 +157,34 @@ class TestAddonTree(TempDirCase):
         broken = self.root / 'broken'
         broken.mkdir()
         (broken / '__manifest__.py').write_text('{not python', encoding='utf-8')
-        known = local_addons(self.root)
-        self.assertEqual(known, {'liwan_hr', 'broken'})
+        known = local_addons([self.root])
+        self.assertEqual(set(known), {'liwan_hr', 'broken'})
         paths = ['odoo-addons/liwan_shared_dbselect/__init__.py', 'odoo-addons/liwan_hr/models/a.py']
-        self.assertEqual(changed_addons(paths, known), {'liwan_hr'})
-        self.assertEqual(unmanifested_dirs(paths, known), {'liwan_shared_dbselect'})
+        self.assertEqual(changed_addons(paths, known, ROOTS), {'liwan_hr'})
+        self.assertEqual(unmanifested_dirs(paths, known, ROOTS), {'liwan_shared_dbselect'})
 
     def test_dependency_closure_follows_non_local_dependencies_and_not_dependents(self):
         self.addon('liwan_hr', ['mail', 'payroll'])
         self.addon('liwan_hr_finance', ['liwan_hr', 'liwan_finance'])
         self.addon('liwan_finance', ['account'])
-        known = local_addons(self.root)
+        known = local_addons([self.root])
         self.assertEqual(
-            with_dependencies({'liwan_hr_finance'}, self.root, known),
+            with_dependencies({'liwan_hr_finance'}, known),
             {'liwan_hr_finance', 'liwan_hr', 'liwan_finance', 'mail', 'payroll', 'account'},
         )
-        self.assertEqual(with_dependencies({'liwan_hr'}, self.root, known), {'liwan_hr', 'mail', 'payroll'})
-        self.assertNotIn('liwan_hr_finance', with_dependencies({'liwan_hr'}, self.root, known))
+        self.assertEqual(with_dependencies({'liwan_hr'}, known), {'liwan_hr', 'mail', 'payroll'})
+        self.assertNotIn('liwan_hr_finance', with_dependencies({'liwan_hr'}, known))
+
+    def test_addons_of_both_roots_are_local_and_read_from_their_own_folder(self):
+        self.addon('liwan_core', ['base'])
+        vendor = self.root / 'vendor'
+        (vendor / 'liwan_platform_center').mkdir(parents=True)
+        (vendor / 'liwan_platform_center' / '__manifest__.py').write_text(
+            "{'name': 'pc', 'depends': ['liwan_core']}", encoding='utf-8')
+        known = local_addons([self.root, vendor])
+        self.assertEqual(known['liwan_platform_center'], vendor)
+        self.assertEqual(local_depends(known)['liwan_platform_center'], ['liwan_core'])
+        self.assertEqual(with_dependencies({'liwan_platform_center'}, known), {'liwan_platform_center', 'liwan_core', 'base'})
 
 
 class TestFilestoreAndPorts(TempDirCase):

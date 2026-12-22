@@ -522,6 +522,13 @@ class TestNewApp(unittest.TestCase):
         self.assertIn('NEW_APP_REFUSED', err)
         self.assertFalse((self.root / 'odoo-addons/liwan_zzprobe').exists())
 
+    def test_an_id_taken_by_a_vendor_addon_is_refused(self):
+        (self.root / 'vendor/odoo-addons/liwan_zzprobe').mkdir(parents=True)
+        code, _, err = run(self.root, *ARGS)
+        self.assertEqual(code, 1)
+        self.assertIn("'zzprobe' is already an addon, application or area", err)
+        self.assertFalse((self.root / 'odoo-addons/liwan_zzprobe').exists())
+
     def test_invalid_route_slug_is_refused(self):
         for route in ('My_Tasks', '-x', '', 'a--b', 'x-', '1x'):
             code, _, err = run(self.root, *ARGS, f'--route={route}')

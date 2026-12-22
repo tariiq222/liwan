@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { AI_ENTITLEMENT_KEYS, AI_UNITS_MAX, aiEntitlementFeatures, quoteSchema, sarMinorToAiUnits, type AiBillingSettings } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { lockTenantJobs } from '../shared/job-store.js'
-import { appliedDeliveryTarget, enqueueAppliedDelivery } from './delivery-target.js'
+import { deliveryTarget, enqueueDelivery } from '../entitlements/delivery.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { tenantRetiringSql } from './tenant-deletion-read.js'
 
@@ -54,19 +54,18 @@ export async function observeTenantNext(client: Q, tenantId: string) {
 }
 
 /**
- * Queues an AI-only push (`ai_push`) of the live AI keys to the customer's tenant, authorised by the order that applied
- * its current revision. Returns false only when there is nothing to push to (no tenant, applied revision, binding or
- * applying order, or a workspace being deleted: nothing may act on it any more and the database refuses its new jobs). Every job reads the live values when it is claimed, so one queued, dispatchable push is always
+ * Queues an AI-only push (`ai_push`) of the live AI keys to the customer's tenant, authorised by the release the tenant
+ * runs. Returns false only when there is nothing to push to (no tenant, applied release or binding, or a workspace being deleted: nothing may act on it any more and the database refuses its new jobs). Every job reads the live values when it is claimed, so one queued, dispatchable push is always
  * enough: if one already exists for this binding and revision, none is added. The tenant lock is taken before anything
  * is read, the same lock a claim and a completion take, so a ledger event and a worker cannot miss each other.
  */
 export async function pushAiEntitlement(client: PoolClient, customerId: string): Promise<boolean> {
-  const subscription = (await client.query('SELECT id,tenant_id FROM subscriptions WHERE customer_id=$1', [customerId])).rows[0]
+  const subscription = (await client.query('SELECT tenant_id FROM subscriptions WHERE customer_id=$1', [customerId])).rows[0]
   if (!subscription?.tenant_id) return false
   if ((await client.query(`SELECT ${tenantRetiringSql('$1')} AS retiring`, [customerId])).rows[0].retiring) return false
   await lockTenantJobs(client, subscription.tenant_id)
-  const target = await appliedDeliveryTarget(client, subscription.id, 'applied')
-  if (!target?.binding || !target.order) {
+  const target = await deliveryTarget(client, subscription.tenant_id)
+  if (!target?.binding) {
     // Nothing can be queued now; the collector must look at this tenant first as soon as it can be observed.
     await observeTenantNext(client, subscription.tenant_id)
     return false
@@ -75,12 +74,11 @@ export async function pushAiEntitlement(client: PoolClient, customerId: string):
   const queued = await client.query(`SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1 AND state='queued' AND payload->'authority'->>'ai_push'='true'
     AND payload->'authority'->>'target_revision_id'=$2
     AND payload->'binding'=jsonb_build_object('tenantId',$3::text,'database',$4::text,'filestore',$5::text,'registryRevision',$6::bigint)`,
-  [subscription.tenant_id, target.row.applied_revision_id, binding.tenant_id, binding.database_name, binding.filestore, binding.registry_revision])
+  [subscription.tenant_id, target.appliedRevisionId, binding.tenant_id, binding.database_name, binding.filestore, binding.registry_revision])
   if (queued.rowCount) return true
-  const { snapshot } = target.row
-  const entitlement = await deliveredEntitlement(client, customerId, { modules: snapshot.entitlement.modules, features: snapshot.entitlement.features,
-    digest: snapshot.entitlement.digest, compiler_version: snapshot.entitlement.compiler_version })
-  await enqueueAppliedDelivery(client, { ...target, binding, order: target.order }, entitlement, null, true, true)
+  const { modules, features, digest, compiler_version } = target.entitlement
+  const entitlement = await deliveredEntitlement(client, customerId, { modules, features, digest, compiler_version })
+  await enqueueDelivery(client, { ...target, binding }, entitlement, null, true, true)
   return true
 }
 
