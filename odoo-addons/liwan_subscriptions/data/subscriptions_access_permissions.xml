@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="permission_subscriptions_read" model="liwan.access.permission">
+        <field name="key">subscriptions.read</field><field name="domain">subscriptions</field>
+        <field name="resource">subscriptions</field><field name="action">read</field>
+        <field name="name_ar">قراءة الاشتراكات</field><field name="name_en">Read subscriptions</field>
+        <field name="description_ar">عرض اشتراكات العملاء وسجلها وإعداداتها</field><field name="description_en">Read the customers' subscriptions, their log and the settings</field>
+        <field name="group_xmlid">liwan_subscriptions.group_cap_subscriptions_read</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="False"/>
+    </record>
+    <record id="permission_subscriptions_manage" model="liwan.access.permission">
+        <field name="key">subscriptions.manage</field><field name="domain">subscriptions</field>
+        <field name="resource">subscriptions</field><field name="action">manage</field>
+        <field name="name_ar">إدارة الاشتراكات</field><field name="name_en">Manage subscriptions</field>
+        <field name="description_ar">إنشاء الاشتراكات وتعديل بنودها ودورتها وإدارة التجديد والفترة التأسيسية</field><field name="description_en">Create subscriptions, change their lines and cycle, and manage the renewal and the founding period</field>
+        <field name="group_xmlid">liwan_subscriptions.group_cap_subscriptions_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="False"/>
+    </record>
+    <record id="permission_subscriptions_activate" model="liwan.access.permission">
+        <field name="key">subscriptions.activate</field><field name="domain">subscriptions</field>
+        <field name="resource">subscriptions</field><field name="action">activate</field>
+        <field name="name_ar">تفعيل الاشتراكات يدويًا</field><field name="name_en">Activate subscriptions by hand</field>
+        <field name="description_ar">تفعيل اشتراك أو تغطية فترته يدويًا دون دفعة، بسبب مسجل</field><field name="description_en">Activate a subscription or cover its period by hand without a payment, with a logged reason</field>
+        <field name="group_xmlid">liwan_subscriptions.group_cap_subscriptions_activate</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_subscriptions_end" model="liwan.access.permission">
+        <field name="key">subscriptions.end</field><field name="domain">subscriptions</field>
+        <field name="resource">subscriptions</field><field name="action">end</field>
+        <field name="name_ar">إنهاء الاشتراكات</field><field name="name_en">End subscriptions</field>
+        <field name="description_ar">إنهاء اشتراك قائم بسبب مسجل</field><field name="description_en">End a live subscription with a logged reason</field>
+        <field name="group_xmlid">liwan_subscriptions.group_cap_subscriptions_end</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <record id="permission_subscriptions_settings_manage" model="liwan.access.permission">
+        <field name="key">subscriptions.settings.manage</field><field name="domain">subscriptions</field>
+        <field name="resource">settings</field><field name="action">manage</field>
+        <field name="name_ar">إدارة إعدادات الاشتراكات</field><field name="name_en">Manage subscriptions settings</field>
+        <field name="description_ar">تغيير مهلة السداد ومدة الإيقاف والقيم الافتراضية وإشعارات العملاء</field><field name="description_en">Change the grace and suspension days, the defaults and the customer notices</field>
+        <field name="group_xmlid">liwan_subscriptions.group_cap_subscriptions_settings_manage</field>
+        <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+    </record>
+    <data noupdate="1">
+        <record id="role_subscriptions_manager" model="liwan.access.role">
+            <field name="key">subscriptions_manager</field><field name="name_ar">مدير الاشتراكات</field><field name="name_en">Subscriptions manager</field>
+            <field name="description">Subscriptions manager</field><field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
+            <field name="permission_ids" eval="[Command.set([ref('permission_subscriptions_read'),ref('permission_subscriptions_manage'),ref('permission_subscriptions_activate'),ref('permission_subscriptions_end'),ref('permission_subscriptions_settings_manage')])]"/>
+        </record>
+    </data>
+    <!-- Built-in roles are noupdate records: these hooks link this addon's grants and
+         dependencies on install and on every upgrade. -->
+    <function model="liwan.access.service" name="_liwan_configure_permission_dependencies"/>
+    <function model="liwan.access.service" name="_liwan_repair_builtin_role_grants"/>
+</odoo>
