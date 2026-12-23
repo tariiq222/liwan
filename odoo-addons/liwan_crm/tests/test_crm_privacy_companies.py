@@ -19,7 +19,10 @@ EMAIL = 'subject@example.test'
 ADMIN = 'liwan_core.role_system_admin'
 MANAGER = 'liwan_crm.role_crm_manager'
 AGENT = 'liwan_crm.role_crm_agent'
-LEAD_FIELDS = ('partner_name', 'contact_name', 'email_from', 'phone')
+LEAD_FIELDS = (
+    'partner_name', 'contact_name', 'email_from', 'phone', 'email_cc', 'street', 'street2', 'city', 'zip', 'state_id',
+    'country_id', 'function', 'website',
+)
 CALL_FIELDS = ('partner_phone', 'email_from')
 
 
@@ -66,7 +69,9 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
         phone = f'+96650555{self.number:04d}'
         lead = self.make_lead(
             user, company=company, partner_id=customer.id, contact_name=NAME, partner_name='Subject Co',
-            email_from=EMAIL, phone=phone, active=not archived,
+            email_from=EMAIL, phone=phone, active=not archived, email_cc='cc@example.test', street='Subject Street 1',
+            street2='Floor 2', city='Subject City', zip='12345', state_id=self.env.ref('base.state_us_5').id,
+            country_id=self.env.ref('base.us').id, function='Subject Manager', website='https://subject.example.test',
         )
         call = self.env['crm.phonecall'].create({
             'name': 'Call', 'company_id': company.id, 'partner_id': customer.id, 'opportunity_id': lead.id,
@@ -157,7 +162,10 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
         # company and shared ones only, so from the root the erase of a branch's customer is refused on res.partner.
         before = self.snapshot(customer)
         _preview, response = self.preview_then_erase(user, customer)
-        self.assertGreaterEqual(response.status_code, 300, f'left={self.leftovers(customer)} body={response.text}')
+        self.assertEqual(
+            (response.status_code, response.json().get('code')), (403, 'forbidden'),
+            f'left={self.leftovers(customer)} body={response.text}',
+        )
         self.assert_nothing_written(customer, before)
 
     def role_in_branch_only(self, login):
@@ -168,7 +176,9 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
     def test_records_in_the_branch_and_the_crm_role_only_there(self):
         self.seed(self.branch)
         self.seed(self.branch, archived=True)
-        self.assert_erased_or_refused(self.role_in_branch_only('pc_crm_branch_role'), self.customer)
+        _preview, response = self.preview_then_erase(self.role_in_branch_only('pc_crm_branch_role'), self.customer)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.leftovers(self.customer), [])
 
     def test_a_branch_customer_in_the_branch_and_the_crm_role_only_there(self):
         service = type(self.env['liwan.customers.service'])
@@ -245,8 +255,7 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
         before = self.snapshot(self.customer)
         preview, response = self.preview_then_erase(user, self.customer)
         self.assertTrue(preview['reach']['covers_all'], preview['reach'])
-        self.assertGreaterEqual(response.status_code, 300, f'left={self.leftovers(self.customer)} body={response.text}')
-        self.assert_nothing_written(self.customer, before)
+        self.assert_refused_incomplete(response, self.customer, before)
 
     def test_the_export_of_a_caller_with_the_crm_role_only_in_the_branch_has_the_branch_rows(self):
         lead, call = self.seed(self.branch)
@@ -261,6 +270,18 @@ class TestCrmPrivacyCompanies(LiwanCrmCase):
             workbook.sheetnames, len(rows['CRM opportunities']), len(rows['CRM calls']), rows.get('Not included'),
         )
         self.assertEqual({row[0] for row in rows['CRM opportunities']}, {lead.id, archived_lead.id})
+        header = next(workbook['CRM opportunities'].values)
+        exported = dict(zip(header, rows['CRM opportunities'][0], strict=True))
+        self.assertEqual(
+            [exported.get(name) for name in (
+                'email_cc', 'street', 'street2', 'city', 'zip', 'state', 'country', 'function', 'website',
+            )],
+            [
+                'cc@example.test', 'Subject Street 1', 'Floor 2', 'Subject City', '12345',
+                self.env.ref('base.state_us_5').name, self.env.ref('base.us').name, 'Subject Manager',
+                'https://subject.example.test',
+            ],
+        )
         self.assertEqual({row[0] for row in rows['CRM calls']}, {call.id, archived_call.id})
 
     def test_the_preview_lists_chatter_and_stored_documents_as_not_covered(self):

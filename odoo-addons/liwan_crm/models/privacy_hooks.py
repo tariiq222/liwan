@@ -8,8 +8,12 @@ from odoo.addons.liwan_customers.models.privacy_hooks import (
     refuse_incomplete,
 )
 
-# The copy of the person a lead and a call keep next to the link to the customer.
-LEAD_PERSONAL_FIELDS = ('partner_name', 'contact_name', 'email_from', 'phone')
+# The copy of the person a lead and a call keep next to the link to the customer. Stock copies the address, the job
+# position and the website from the customer when the link is set and never clears them when the customer changes.
+LEAD_PERSONAL_FIELDS = (
+    'partner_name', 'contact_name', 'email_from', 'phone', 'email_cc', 'street', 'street2', 'city', 'zip', 'state_id',
+    'country_id', 'function', 'website',
+)
 INTAKE_DIGEST_FIELD = 'liwan_intake_digest'
 CALL_PERSONAL_FIELDS = ('partner_phone', 'email_from')
 OWNER = 'liwan_crm'
@@ -29,8 +33,8 @@ def call_domain(partners):
 
 class LiwanCrmPrivacyHooks(models.AbstractModel):
     """What CRM holds about a customer: the opportunities and calls linked to it. Erasing replaces the copied name with
-    the erase placeholder, clears the phone, the email and the company custom values, and keeps the commercial facts
-    (stage, package, prices, outcome) and the link to the customer.
+    the erase placeholder, clears the phone, the emails, the address, the job position, the website and the company
+    custom values, and keeps the commercial facts (stage, package, prices, outcome) and the link to the customer.
 
     It runs as the caller, so it reaches what the ACLs and record rules show them in every company of the session,
     the current one or not. The service compares that with what exists, through the domains declared in
@@ -68,11 +72,14 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
             *super()._liwan_subject_export(partners),
             {
                 'key': LEAD_KEY, 'title': 'CRM opportunities',
-                'header': ['id', 'name', 'customer_id', 'partner_name', 'contact_name', 'email', 'phone', 'stage',
+                'header': ['id', 'name', 'customer_id', 'partner_name', 'contact_name', 'email', 'phone', 'email_cc',
+                           'street', 'street2', 'city', 'zip', 'state', 'country', 'function', 'website', 'stage',
                            'active', 'created'],
                 'rows': [
                     [lead.id, lead.name, lead.partner_id.id, lead.partner_name, lead.contact_name, lead.email_from,
-                     lead.phone, lead.stage_id.name, lead.active, lead.create_date]
+                     lead.phone, lead.email_cc, lead.street, lead.street2, lead.city, lead.zip, lead.state_id.name,
+                     lead.country_id.name, lead.function, lead.website, lead.stage_id.name, lead.active,
+                     lead.create_date]
                     for lead in leads
                 ],
             },
