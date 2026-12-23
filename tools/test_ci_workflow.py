@@ -228,7 +228,7 @@ class ContractFixturesJobTest(unittest.TestCase):
     def test_the_record_shards_run_on_the_odoo_toolchain_and_upload_what_they_recorded(self):
         job = self.record_job()
         self.assertIn("odoo: 'true'", job)
-        self.assertIn('timeout-minutes: 60', job)
+        self.assertIn('timeout-minutes: 120', job)
         self.assertIn('CONTRACT_FIXTURES_OUT: ${{ runner.temp }}/contract-fixtures', job)
         self.assertIn('name: contract-fixtures-${{ matrix.shard }}', job)
         self.assertNotIn('include-hidden-files', job)
