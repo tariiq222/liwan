@@ -240,7 +240,7 @@ Owned by P3a in `packages/contracts/src/subscriptions/**`. Dates are `YYYY-MM-DD
 | `renewal_date` | date or null |
 | `covered_until` | date or null |
 | `delivery_state` | `pending`, `delivered`, `failed` |
-| `customer_portal_url` | string, an `https` URL that carries the customer's portal token (risk in plan section 11) |
+| `customer_portal_url` | string or null; when present, an `https` URL that carries the customer's portal token (risk in plan section 11). Null means there is no portal yet |
 | `updated_at` | UTC timestamp |
 
 ## 8. Integration keys
@@ -400,6 +400,8 @@ every log line, error message and delivery-log `error`.
 - Both writes are idempotent; the last write wins by `reported_at`. A `reported_at` older than or equal to the stored
   one is ignored and answered `{ applied: false }`. A `reported_at` more than 300 seconds ahead of the server's clock
   is refused with 422 `invalid`, `field: "reported_at"`.
+- A delivery write on an ended subscription is answered `{ applied: true, revision }` with its current revision and is
+  not stored, whatever its `reported_at` (within the 300 seconds); nothing is reopened.
 - A delivery write that changes `delivery_state` bumps the snapshot `revision` and emits `subscription.updated`. A
   usage write bumps nothing and emits no event.
 - The pull pages by keyset, with no offset: it returns the rows with `(updated_at, id) > (updated_since, after_id)`,
@@ -469,7 +471,8 @@ Fixed here only at the level of plan section 4; P7c and P7f write the shapes.
 
 - Statement portal (P7c): read shapes for the invoices and payments of one customer, reached by a per-customer token.
   The token check is constant-time and rate limited, and a token never reads another customer's rows. The tenant
-  subscription page reads it through the portal's public API with the `customer_portal_url` token.
+  subscription page reads it through the portal's public API with the `customer_portal_url` token, when the snapshot
+  carries one (null means there is no portal yet).
 - Buy link (P7f): `/pay/buy/<link token>` opens an online order for a priced product, with an optional customer
   binding and quantity bounds `{ min, max }`; a link bound to a customer cannot be used for another.
 
