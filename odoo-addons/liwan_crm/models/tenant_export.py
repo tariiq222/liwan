@@ -77,6 +77,7 @@ class LiwanCrmTenantExport(models.AbstractModel):
             model_dataset(self.env, APP, 'crm_sources', 'Sources', 'utm.source', fields=('id', 'name', 'active')),
             # The lead intakes are settings the tenant chose, and the leads' ``liwan_intake_id`` points at them.
             model_dataset(self.env, APP, 'crm_intakes', 'Lead intakes', 'crm.lead.intake'),
+            model_dataset(self.env, APP, 'crm_lead_references', 'Lead references', 'liwan.crm.lead.reference'),
         ]
 
     @api.model
