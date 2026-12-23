@@ -50,6 +50,12 @@ export const Trial: Story = {
   play: async ({ canvasElement }) => { await openForm(canvasElement) },
 }
 
+export const TrialWithoutApplication: Story = {
+  name: 'طلب تجربة دون تطبيق محدد: التفاصيل مطلوبة',
+  args: { kinds: ['app_trial'] },
+  play: async ({ canvasElement }) => { await openForm(canvasElement) },
+}
+
 export const Sent: Story = {
   name: 'بعد الإرسال: رقم الطلب والمتابعة',
   play: async ({ canvasElement }) => {

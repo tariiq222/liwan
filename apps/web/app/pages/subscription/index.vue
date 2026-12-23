@@ -127,7 +127,7 @@ definePageMeta({ middleware: 'customer-commercial' })
       <div v-if="data && !data.sub" class="grid gap-(--liwan-gap-card)">
         <SharedRecordSection variant="panel" :title="t('subscription.summary.plan')">
           <p class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
-          <UButton v-if="can('subscription.manage')" class="mt-3" to="/subscription/change" :disabled="!hydrated">{{ t('subscription.trial.startSetup') }}</UButton>
+          <ShellTeamRequestEntry class="mt-3" :kinds="['app_trial']" />
         </SharedRecordSection>
         <ShellTeamRequestEntry :kinds="requestKinds" />
       </div>

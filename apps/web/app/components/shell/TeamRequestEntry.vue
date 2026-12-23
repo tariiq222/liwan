@@ -46,7 +46,8 @@ const kind = computed({
   set: (value) => { picked.value = value },
 })
 const kindItems = computed(() => eligible.value.map(value => ({ value, label: t(`helpdeskRequest.entry.subject.${value}`) })))
-const optional = computed(() => kind.value === 'app_trial')
+// A trial with no application named must say in the details which one it is about.
+const optional = computed(() => kind.value === 'app_trial' && Boolean(props.application))
 
 const bodyError = computed(() => {
   if (!body.value.trim()) return optional.value ? undefined : t('account.feedback.bodyRequired')

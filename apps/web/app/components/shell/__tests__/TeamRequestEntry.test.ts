@@ -151,6 +151,17 @@ describe('TeamRequestEntry', () => {
     expect(submit).toHaveBeenCalledWith({ type: 'app_trial', subject: 'طلب تجربة: إدارة العملاء', body: 'أرغب في تجربة هذا التطبيق.', application: 'إدارة العملاء', page: '/crm/leads' })
   })
 
+  it('requires details for a trial that names no application', async () => {
+    const { byId, click, type, send, submit } = mountEntry()
+    await click('team-request-open')
+    expect(byId('team-request-submit')!.props.disabled).toBe(true)
+    await send()
+    expect(submit).not.toHaveBeenCalled()
+    await type('تطبيق المبيعات')
+    await send()
+    expect(submit).toHaveBeenCalledWith({ type: 'app_trial', subject: 'طلب تجربة', body: 'تطبيق المبيعات', application: undefined, page: '/crm/leads' })
+  })
+
   it('cuts a long application name to what the desk accepts', async () => {
     const { click, send, submit } = mountEntry({ application: 'a'.repeat(80) })
     await click('team-request-open')
