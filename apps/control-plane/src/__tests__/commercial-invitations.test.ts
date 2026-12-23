@@ -42,7 +42,10 @@ d('admin invitations', () => {
     await pool.query(`INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T','saas','dedicated_managed',$2,true)`, [tenant, 'inv-' + tenant])
     await pool.query(`INSERT INTO customers(id,name,tenant_id) VALUES($1,'شركة',$2)`, [customer, tenant])
   })
-  const issue = (ttl = 3600) => issueInvitation(pool, { customer_id: customer, tenant_id: tenant, admin_login: 'admin@x.test', ttl_seconds: ttl })
+  const issue = async (ttl = 3600) => {
+    await pool.query("UPDATE customers SET admin_login='admin@x.test' WHERE id=$1", [customer])
+    return issueInvitation(pool, { customer_id: customer, tenant_id: tenant, ttl_seconds: ttl })
+  }
 
   it('issues, sends via outbox, scrubs token, stores only hash', async () => {
     const inv = await issue()
@@ -66,9 +69,9 @@ d('admin invitations', () => {
     await issue()
     const other = { tenant: randomUUID(), customer: randomUUID() }
     await pool.query(`INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled) VALUES($1,'T2','saas','dedicated_managed',$2,true)`, [other.tenant, 'inv-' + other.tenant])
-    await pool.query(`INSERT INTO customers(id,name,tenant_id) VALUES($1,'Two',$2)`, [other.customer, other.tenant])
+    await pool.query(`INSERT INTO customers(id,name,tenant_id,admin_login) VALUES($1,'Two',$2,'two@x.test')`, [other.customer, other.tenant])
     await bind(other.tenant, `globex-${key}.saas.example`)
-    await issueInvitation(pool, { customer_id: other.customer, tenant_id: other.tenant, admin_login: 'two@x.test', ttl_seconds: 3600 })
+    await issueInvitation(pool, { customer_id: other.customer, tenant_id: other.tenant, ttl_seconds: 3600 })
     expect(await sendInvitationOutbox(pool, { mail, returnOrigin: tenantReturnOrigin(pool, ['https://*.saas.example']) })).toEqual({ sent: 2, failed: 0 })
     const links = sent.map(m => /https:\/\/[^\s"]+\/invite\/accept/.exec(m.text)![0]).sort()
     expect(links).toEqual([`https://acme-${key}.saas.example/invite/accept`, `https://globex-${key}.saas.example/invite/accept`])

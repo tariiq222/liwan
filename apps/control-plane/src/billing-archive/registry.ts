@@ -9,7 +9,7 @@
 export const TOOL_VERSION = '1'
 export const ARCHIVE_FORMAT = 'liwan-billing-archive/1'
 /** The newest migration this registry was written against. A database on another version aborts the run. */
-export const SCHEMA_VERSION = 102
+export const SCHEMA_VERSION = 103
 
 /** Why a row is left out of an archive table. A row matching none of its table's exclusions is archived. */
 export type Exclusion = { reason: string; where: string; listIds?: boolean }

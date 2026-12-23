@@ -2,14 +2,15 @@ import { z } from 'zod'
 import { tenantDeletionStateSchema, tenantDeletionStepRowSchema } from '../index.js'
 import { platformInstantSchema } from './read/common.js'
 
-const reason = z.string().trim().min(3).max(1000)
+/** The reason a person types for an action; it is written to the audit log. */
+export const platformReasonSchema = z.string().trim().min(3).max(1000)
 
 /** Ask for a stuck shared job to be reconciled by observation; nothing is executed again. */
-export const platformOperationRecoverInputSchema = z.strictObject({ reason })
+export const platformOperationRecoverInputSchema = z.strictObject({ reason: platformReasonSchema })
 export type PlatformOperationRecoverInput = z.infer<typeof platformOperationRecoverInputSchema>
 
 /** Ask for a stuck shared job to be closed as failed. `confirm_operation_id` repeats the operation's id. */
-export const platformOperationAbandonInputSchema = z.strictObject({ reason, confirm_operation_id: z.uuid() })
+export const platformOperationAbandonInputSchema = z.strictObject({ reason: platformReasonSchema, confirm_operation_id: z.uuid() })
 export type PlatformOperationAbandonInput = z.infer<typeof platformOperationAbandonInputSchema>
 
 /** The request is recorded and the worker carries it out later; `replay` when the same request was already waiting. */
@@ -17,7 +18,7 @@ export const platformOperationActionSchema = z.strictObject({ operation_id: z.uu
 export type PlatformOperationAction = z.infer<typeof platformOperationActionSchema>
 
 /** The input of both `suspend` and `resume`. */
-export const platformSuspensionChangeInputSchema = z.strictObject({ reason })
+export const platformSuspensionChangeInputSchema = z.strictObject({ reason: platformReasonSchema })
 export type PlatformSuspensionChangeInput = z.infer<typeof platformSuspensionChangeInputSchema>
 
 export const platformSuspensionInputSchema = z.strictObject({})
@@ -35,7 +36,7 @@ export type PlatformSuspensionChange = z.infer<typeof platformSuspensionChangeSc
 
 export const platformOperationsSwitchInputSchema = z.strictObject({})
 
-export const platformOperationsSwitchSetInputSchema = z.strictObject({ enabled: z.boolean(), reason })
+export const platformOperationsSwitchSetInputSchema = z.strictObject({ enabled: z.boolean(), reason: platformReasonSchema })
 export type PlatformOperationsSwitchSetInput = z.infer<typeof platformOperationsSwitchSetInputSchema>
 
 /** Whether platform jobs run for the workspace. */

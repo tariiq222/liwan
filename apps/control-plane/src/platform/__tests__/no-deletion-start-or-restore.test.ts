@@ -48,9 +48,10 @@ describe('the platform API and the break-glass CLI cannot start a deletion, rest
 
   it('the routes that write are exactly these; every other route is a read', () => {
     // The reads mounted beside the action they belong to, not from `read/`.
-    const reads = new Set([...READ_ROUTES.map(route => route.name), 'workspaces.suspension', 'workspaces.deletion.state', 'workspaces.operations_switch', 'ai_provider.get', 'ai_provider.presets'])
+    const reads = new Set([...READ_ROUTES.map(route => route.name), 'workspaces.suspension', 'workspaces.deletion.state', 'workspaces.operations_switch', 'workspaces.admin_login.preview', 'ai_provider.get', 'ai_provider.presets'])
     expect(PLATFORM_ROUTES.map(route => route.name).filter(name => !reads.has(name)).sort()).toEqual([
       'workspaces.deletion.withdraw', 'operations.recover', 'operations.abandon', 'workspaces.suspend', 'workspaces.resume', 'workspaces.operations_switch.set',
+      'workspaces.admin_login.change', 'workspaces.invitation.resend',
       'ai_provider.save', 'ai_provider.models', 'ai_provider.test', 'ai_provider.redeliver',
     ].sort())
   })

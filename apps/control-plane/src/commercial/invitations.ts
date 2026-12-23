@@ -99,8 +99,13 @@ async function insertInvitation(c: PoolClient, i: InvitationRequest) {
   return { id, expires_at: expires }
 }
 
-/** The one place a new invitation is issued for the vendor and the first issue: under the tenant lock. */
-export const issueInvitation = (pool: Pool, i: InvitationRequest) => withTenantInvitationLock(pool, i.tenant_id, c => insertInvitation(c, i))
+/** Issues a new invitation to the customer's address on record, under the tenant lock. The address is read under that lock, so a change of
+ *  address (`changeAdminLogin`, which holds it too) is never followed by an invitation to the address it replaced. */
+export const issueInvitation = (pool: Pool, i: Omit<InvitationRequest, 'admin_login'>) => withTenantInvitationLock(pool, i.tenant_id, async c => {
+  const admin_login: string | null = (await c.query('SELECT admin_login FROM customers WHERE id=$1', [i.customer_id])).rows[0]?.admin_login ?? null
+  if (!admin_login) throw new InvitationError('no_address')
+  return insertInvitation(c, { ...i, admin_login })
+})
 
 /** Readiness rule: call only once the subscription's first fulfillment is applied.
  *  Answers with the id of the invitation row that is now in the database. A subscription that cannot yet name its
