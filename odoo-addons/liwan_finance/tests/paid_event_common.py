@@ -14,6 +14,8 @@ from odoo.addons.liwan_finance.models.invoice_paid_event import EVENT_TYPE
 
 SENDER = 'no-reply@liwanos.example'
 PUBLIC_ADDRESS = '93.184.216.34'
+BACKFILL = '19.0.1.26.0/post-invoice-paid-announced.py'
+UNMARK = '19.0.1.27.0/post-unmark-cheque-pending-invoices.py'
 ENDPOINT_URL = 'https://hooks.example.com/in'
 CUSTOMER_REF = 'CUST-0318'
 
@@ -103,11 +105,16 @@ class PaidEventMixin:
             note.action_post()
         return note
 
-    def run_backfill(self, version='19.0.1.25.0'):
-        script, = (Path(__file__).parents[1] / 'migrations').glob('19.0.1.26.0/post-invoice-paid-announced.py')
-        spec = importlib.util.spec_from_file_location('post_invoice_paid_announced', script)
+    def run_migration(self, script, version='19.0.1.25.0'):
+        path = Path(__file__).parents[1] / 'migrations' / script
+        spec = importlib.util.spec_from_file_location(path.stem.replace('-', '_'), path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.env.flush_all()
         module.migrate(self.env.cr, version)
         self.env.invalidate_all()
+
+    def run_backfill(self, version='19.0.1.25.0'):
+        """The upgrade's two scripts of the announcement mark, in version order."""
+        for script in (BACKFILL, UNMARK):
+            self.run_migration(script, version)

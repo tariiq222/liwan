@@ -1595,7 +1595,8 @@ analytic distribution) is used; the by-KPI budget needs a hand-made MIS template
   the event changes nothing.
 - Exactly once: `liwan_paid_announced_at` is written and flushed before the emit. The announcement is decided once, also
   when nobody listens or the feature is off, so an endpoint created later never receives history (the `19.0.1.26.0`
-  migration marks every already paid invoice, except those that still wait for a cheque). Odoo's REPEATABLE READ makes a
+  migration marks every already paid invoice, and `19.0.1.27.0` removes the mark again from those that still wait for a
+  cheque, unless their event is already in the outbox). Odoo's REPEATABLE READ makes a
   concurrent claim fail with a serialization error: a request is retried, a cron (e.g. autopost posting a zero-total
   scheduled invoice) rolls back and its next run does it, so nothing is lost or doubled. Two cheques clearing at once, or a
   last payment and a clearing, conflict on the cheque's own row for the same reason, so neither overlooks the other. A copy
