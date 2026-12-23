@@ -166,10 +166,21 @@ describe('integrations navigation and locales', () => {
 
   it('names every provider and use in both languages', () => {
     for (const locale of [ar, en]) {
-      expect(Object.keys(locale.integrations.provider).sort()).toEqual(['meta', 'moyasar', 'paymob', 'tiktok', 'twilio', 'unifonic', 'zatca'])
+      expect(Object.keys(locale.integrations.provider).sort()).toEqual(['meta', 'moyasar', 'paymob', 'tiktok', 'turnstile', 'twilio', 'unifonic', 'zatca'])
       expect(Object.keys(locale.integrations.use.inbox).sort()).toEqual(['tiktok', 'twilio', 'whatsapp'])
       expect(Object.keys(locale.integrations.use.twilio)).toEqual(['messaging', 'voice', 'lookup'])
       expect(Object.keys(locale.integrations.use.unifonic)).toEqual(['messaging'])
+      expect(Object.keys(locale.integrations.use.crm)).toEqual(['turnstile'])
+    }
+  })
+
+  // The labels the Turnstile connection builds from the server's names (odoo-addons/liwan_crm/models/integration_registry.py).
+  it('words the fields of the Turnstile connection in both languages', () => {
+    for (const locale of [ar, en]) {
+      const keys = Object.keys(flatten(locale))
+      for (const key of ['secret.secret_key', 'field.externalIdOf.turnstile', 'field.externalIdHintOf.turnstile']) {
+        expect(keys).toContain(`integrations.${key}`)
+      }
     }
   })
 })

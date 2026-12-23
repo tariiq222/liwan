@@ -552,6 +552,9 @@ class FakeRunner:
         if argv[1] == 'pull' and case.pull_failures.get(argv[-1], 0) > 0:
             case.pull_failures[argv[-1]] -= 1
             return 1, 'connection reset by peer'
+        if argv[1] == 'image' and argv[2] == 'inspect':
+            platform = case.image_platforms.get(argv[-1], f'linux/{release.host_architecture(case.machine)}')
+            return (1, 'Error: No such image') if platform is None else (0, platform + '\n')
         if argv[1] == 'create':
             return 0, 'container-1\n'
         if argv[1] == 'cp':
@@ -724,6 +727,9 @@ class ReleaseTest(unittest.TestCase):
         self.fail_control_roles = False
         self.role_calls = []
         self.pull_failures = {}
+        # image -> the platform the daemon reports for it after a pull ('' prints nothing, None fails the inspect);
+        # any other image is the host's own
+        self.image_platforms = {}
         self.alert_result = (0, '')
         self.worker_ready = True
         self.worker_running = True  # the unit as systemd sees it: the release stops it and starts it again
@@ -922,6 +928,7 @@ class ReleaseTest(unittest.TestCase):
     def test_a_carrier_without_amd64_is_not_published_on_any_host(self):
         # A carrier published before the build moved to amd64 holds linux/arm64 alone: it cannot be read, so it is refused
         # before anything stops, whatever the host.
+        self.vendor_pool()  # the pool that may run on either architecture
         self.carrier_platforms = ('linux/arm64',)
         for machine in ('x86_64', 'aarch64'):
             with self.subTest(machine=machine):
@@ -931,6 +938,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse(self.product_pulls() or self.compose_stops() or self.worker_mutations())
 
     def test_the_carrier_is_read_as_amd64_on_every_host(self):
+        self.vendor_pool()  # the pool that may run on either architecture
         self.document = document(NEW, platforms=('linux/amd64', 'linux/arm64'))  # generic reader coverage: a document listing both
         for machine in ('x86_64', 'aarch64'):
             with self.subTest(machine=machine):
@@ -1005,16 +1013,20 @@ class ReleaseTest(unittest.TestCase):
 
     # --- architectures -------------------------------------------------------------------------------------
     def test_host_pulls_the_digest_of_its_own_architecture(self):
+        self.vendor_pool()  # the only pool that runs on either architecture
         self.document = document(NEW, platforms=('linux/amd64', 'linux/arm64'))  # generic reader coverage: a document listing both
-        for machine, digest in (('x86_64', AMD64), ('aarch64', ARM64), ('arm64', ARM64)):
+        for machine, platform in (('x86_64', 'linux/amd64'), ('aarch64', 'linux/arm64'), ('arm64', 'linux/arm64')):
             with self.subTest(machine=machine):
                 self.machine = machine
                 self.runner.calls.clear()
                 self.assertEqual(self.main(), release.EXIT_OK)
-                self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{digest}' for name in CUSTOMER_REFERENCES])
+                self.assertEqual(self.product_pulls(), [f'{REGISTRY}/liwan-guard@{digests("liwan-guard")[platform]}',
+                                                        f'{REGISTRY}/liwan-odoo-vendor@{digests("liwan-odoo-vendor")[platform]}',
+                                                        f'{REGISTRY}/liwan-web-vendor@{digests("liwan-web-vendor")[platform]}'])
                 self.serve(OLD)
 
     def test_missing_architecture_is_refused_before_anything_stops(self):
+        self.vendor_pool()
         self.document = document(NEW, platforms=('linux/amd64', 'linux/arm64'))  # generic reader coverage: a document listing both
         self.machine = 'aarch64'
         del self.document['platforms']['liwan-guard']['linux/arm64']
@@ -1030,6 +1042,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.product_pulls() or self.compose_stops())
 
     def test_an_arm64_server_accepts_an_arm64_only_document_and_one_listing_both(self):
+        self.vendor_pool()
         self.machine = 'aarch64'
         for platforms in (('linux/arm64',), ('linux/amd64', 'linux/arm64')):
             with self.subTest(platforms=platforms):
@@ -1043,6 +1056,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.product_pulls(), [f'{REGISTRY}/{name}@{AMD64}' for name in CUSTOMER_REFERENCES])
         self.serve(OLD)
+        self.vendor_pool()  # the customer pool is amd64 only: the arm64 host is a vendor pool
         self.machine = 'aarch64'
         self.runner.calls.clear()
         self.assertEqual(self.main(), release.EXIT_REFUSED)
@@ -1193,6 +1207,7 @@ class ReleaseTest(unittest.TestCase):
     def test_an_arm64_server_refuses_an_amd64_only_document(self):
         self.machine = 'aarch64'
         self.use_environment('staging', OLD, [1, 0, 6])
+        self.vendor_pool()
         self.tags = {'release/19.0.1.0.7': NEW}
         self.document = document(NEW, platforms=('linux/amd64',))
         self.assertEqual(self.main('run', '--environment', 'staging'), release.EXIT_REFUSED)
@@ -1590,6 +1605,133 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(json.loads((self.state / f'releases/{NEW}.json').read_text())['images'],
                          [item for name, image in images.items() for item in (image, f'{name}:{NEW}')])
 
+    # --- one uniform document, two architectures --------------------------------------------------------------
+    def dual_document(self):
+        self.document = document(NEW, platforms=('linux/amd64', 'linux/arm64'))
+
+    def expected_images(self, platform, vendor):
+        names = {'liwan-guard': 'liwan-guard', 'liwan-odoo': 'liwan-odoo-vendor' if vendor else 'liwan-odoo',
+                 'liwan-web': 'liwan-web-vendor' if vendor else 'liwan-web'}
+        return [f'{REGISTRY}/{reference}@{digests(reference)[platform]}' for reference in names.values()]
+
+    def test_an_arm64_vendor_pool_takes_the_arm64_digests_of_the_one_document_and_never_an_amd64_one(self):
+        self.vendor_pool()
+        self.dual_document()
+        self.machine = 'aarch64'
+        self.assertEqual(self.main(), release.EXIT_OK)
+        pulled, tagged = self.pulled_and_tagged()
+        self.assertEqual(pulled, self.expected_images('linux/arm64', vendor=True))
+        self.assertEqual([image for image, _ in tagged], pulled)
+        self.assertFalse({AMD64, VENDOR_AMD64} & {image.partition('@')[2] for image in pulled})
+
+    def test_an_amd64_vendor_pool_and_a_customer_pool_take_only_amd64_digests_of_a_document_that_also_has_arm64(self):
+        for vendor in (False, True):
+            with self.subTest(vendor=vendor):
+                if vendor:
+                    self.vendor_pool()
+                    self.serve(OLD)
+                    self.runner.calls.clear()
+                self.dual_document()
+                self.assertEqual(self.main(), release.EXIT_OK)
+                pulled, _ = self.pulled_and_tagged()
+                self.assertEqual(pulled, self.expected_images('linux/amd64', vendor=vendor))
+                self.assertFalse({ARM64, VENDOR_ARM64} & {image.partition('@')[2] for image in pulled})
+                if not vendor:
+                    self.assertFalse([call for call in self.runner.calls if any(name in word for word in call for name in VENDOR_REFERENCES)])
+
+    def test_a_customer_pool_on_an_arm64_host_is_refused_before_any_command(self):
+        self.dual_document()
+        for machine in ('aarch64', 'arm64'):
+            with self.subTest(machine=machine):
+                self.machine = machine
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused pool_platform_refused')
+                self.assertEqual(self.runner.calls, [])
+                self.assertFalse((self.state / 'run.json').exists())
+                self.assertEqual(self.served(), OLD)
+
+    def test_an_arm64_vendor_pool_refuses_a_document_without_arm64_and_never_falls_back_to_amd64(self):
+        self.vendor_pool()
+        self.machine = 'aarch64'
+        self.document = document(NEW, platforms=('linux/amd64',))
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused document_invalid')
+        self.assertFalse(self.product_pulls() or self.compose_stops() or self.worker_mutations())
+        self.assertFalse((self.state / 'run.json').exists())
+        self.assertEqual(self.served(), OLD)
+
+    def test_a_reference_the_document_lacks_for_the_host_platform_is_a_clean_refusal_not_a_key_error(self):
+        releaser = object.__new__(release.Releaser)
+        releaser.platform = 'linux/arm64'
+        releaser.run_command = lambda argv, **options: (0, self.builds)
+        for broken in ('platform', 'reference'):
+            with self.subTest(broken=broken):
+                self.dual_document()
+                if broken == 'platform':
+                    del self.document['platforms']['liwan-odoo-vendor']['linux/arm64']
+                else:
+                    del self.document['platforms']['liwan-odoo-vendor']
+                with self.assertRaises(release.ReleaseError) as caught:
+                    releaser.images(REPOSITORY, self.document, pools.VENDOR_SET)
+                self.assertEqual((caught.exception.reason, caught.exception.exit_code), ('document_invalid', release.EXIT_REFUSED))
+
+    def test_an_image_of_another_architecture_after_the_pull_is_refused_before_anything_stops(self):
+        self.vendor_pool()
+        self.dual_document()
+        self.machine = 'aarch64'
+        wrong = f'{REGISTRY}/liwan-odoo-vendor@{VENDOR_ARM64}'
+        self.image_platforms = {wrong: 'linux/amd64'}  # a pull of a digest from another architecture succeeds silently
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused image_platform_mismatch')
+        self.assertIn(wrong, self.log_stream.getvalue())
+        self.assertEqual(self.compose_stops(), [])
+        self.assertEqual(self.worker_mutations(), [])
+        self.assertFalse([call for call in self.commands('tag') if wrong in call])  # the image of the wrong platform is never tagged
+        self.assertEqual(self.served(), OLD)
+
+    def test_an_image_whose_platform_cannot_be_read_is_refused_before_anything_stops(self):
+        image = f'{REGISTRY}/liwan-odoo@{AMD64}'
+        for name, answer, said in (('the inspect fails', None, 'cannot be inspected'), ('it prints nothing', '', 'is of no platform')):
+            with self.subTest(name):
+                self.image_platforms = {image: answer}
+                self.log_stream.truncate(0)
+                self.runner.calls.clear()
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused image_platform_mismatch')
+                self.assertIn(said, self.log_stream.getvalue())
+                self.assertEqual(self.compose_stops(), [])
+                self.assertFalse([call for call in self.commands('tag') if image in call])
+                self.assertEqual(self.served(), OLD)
+
+    def test_an_external_image_of_another_architecture_is_refused_too(self):
+        pgvector = 'pgvector/pgvector:pg16@sha256:' + 'c' * 64
+        self.external = f'{pgvector}\n'
+        self.image_platforms = {pgvector: 'linux/arm64'}
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused image_platform_mismatch')
+        self.assertEqual(self.compose_stops(), [])
+        self.assertEqual(self.served(), OLD)
+
+    def test_a_tampered_platform_field_voids_the_proof_of_a_customer_pool(self):
+        self.dual_document()
+        signed = self.proof_body()
+        for name, tamper in {
+                'digests swapped between the platforms': lambda platforms: platforms['liwan-odoo'].update(
+                    {'linux/amd64': platforms['liwan-odoo']['linux/arm64'], 'linux/arm64': platforms['liwan-odoo']['linux/amd64']}),
+                'an amd64 digest replaced': lambda platforms: platforms['liwan-odoo'].update({'linux/amd64': 'sha256:' + 'e' * 64}),
+                'the platform entries reordered': lambda platforms: platforms.update(
+                    {'liwan-odoo': dict(reversed(list(platforms['liwan-odoo'].items())))})}.items():
+            with self.subTest(name):
+                self.dual_document()
+                digest = proof.document_digest(json.dumps(self.document).encode())
+                tamper(self.document['platforms'])
+                self.assertNotEqual(proof.document_digest(json.dumps(self.document).encode()), digest)
+                self.runner.calls.clear()
+                with mock.patch.object(proof, 'https_get', return_value=signed):
+                    self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused upstream_proof_invalid')
+                self.assertEqual(self.product_pulls(), [])
+
     def test_a_document_lacking_the_vendor_images_is_refused_by_every_pool(self):
         for vendor in (False, True):
             with self.subTest(vendor=vendor):
@@ -1733,6 +1875,39 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.product_pulls(), [])
                 self.assertFalse((self.state / 'run.json').exists())
                 (self.state / 'failed.json').unlink(missing_ok=True)
+
+    def interrupted_vendor_run_now_configured_customer(self, phase):
+        """An arm64 vendor run left at ``phase``, resumed after the pool was set to the customer set, which arm64 may not run."""
+        self.serve(OLD)
+        self.interrupted(phase)
+        run = release.read_json(self.state / 'run.json')
+        release.write_json(self.state / 'run.json', {**run, 'imageSet': pools.VENDOR_SET})
+        self.machine = 'aarch64'
+        self.runner.calls.clear()
+
+    def test_an_unfinished_arm64_vendor_run_is_still_ended_after_its_pool_was_set_to_customer(self):
+        for phase, code, result in (('stopping', release.EXIT_FAILED, 'rolled back image_set_changed'),
+                                    ('snapshotted', release.EXIT_FAILED, 'rolled back image_set_changed'),
+                                    ('verified', release.EXIT_REFUSED, 'refused image_set_changed')):
+            with self.subTest(phase=phase):
+                self.interrupted_vendor_run_now_configured_customer(phase)
+                self.assertEqual((self.main(), self.result()), (code, result))
+                self.assertEqual(self.product_pulls(), [])
+                self.assertFalse((self.state / 'run.json').exists())
+                self.assertEqual(self.served(), OLD)
+                (self.state / 'failed.json').unlink(missing_ok=True)
+
+    def test_a_resume_at_verified_pulls_nothing_for_a_platform_its_image_set_does_not_allow(self):
+        self.interrupted('verified')  # a customer record, on a host of a platform the customer set does not run
+        run = release.read_json(self.state / 'run.json')
+        release.write_json(self.state / 'run.json', {**run, 'document': document(NEW, platforms=('linux/amd64', 'linux/arm64'))})
+        self.machine = 'aarch64'
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused pool_platform_refused')
+        self.assertEqual(self.product_pulls(), [])
+        self.assertEqual(self.compose_stops(), [])
+        self.assertFalse((self.state / 'run.json').exists())
+        self.assertEqual(self.served(), OLD)
 
     def test_a_first_deploy_that_finds_its_image_set_changed_at_the_stop_is_halted(self):
         self.add_config(f'{pools.IMAGE_SETS_KEY}=default:vendor\n')  # the record below says customer
@@ -3526,7 +3701,8 @@ class ReleaseTest(unittest.TestCase):
         flaky = f'{REGISTRY}/liwan-odoo@{AMD64}'
         self.pull_failures = {flaky: release.PULL_ATTEMPTS - 1}
         self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertEqual(len([call for call in self.runner.calls if call[-1] == flaky]), release.PULL_ATTEMPTS)
+        self.assertEqual(len([call for call in self.runner.calls if call[:2] == ['docker', 'pull'] and call[-1] == flaky]),
+                         release.PULL_ATTEMPTS)
         self.assertEqual(self.pauses(), [release.PULL_RETRY_PAUSE_SECONDS] * (release.PULL_ATTEMPTS - 1))
         pulls = [index for index, call in enumerate(self.runner.calls) if call[:2] == ['docker', 'pull']
                  and 'liwan-release' not in call[-1]]

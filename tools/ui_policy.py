@@ -105,7 +105,7 @@ STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
     'documents/DocumentMetadataFields.vue',
     'operations/RequestList.vue', 'operations/ProcessList.vue', 'operations/RequestForm.vue',
     'operations/ProcessForm.vue', 'operations/RequestCreate.vue', 'operations/RequestRecord.vue', 'operations/RequestEdit.vue',
-    'account/PersonalSummaryCard.vue', 'hr/LeaveList.vue', 'hr/LeaveRecord.vue',
+    'account/PersonalSummaryCard.vue', 'account/FeedbackForm.vue', 'hr/LeaveList.vue', 'hr/LeaveRecord.vue',
     'work/WorkRow.vue',
     'ai/AiSheet.vue', 'shell/AssistantButton.vue', 'shell/AppUserMenu.vue',
     'shared/layout/PageHeader.vue', 'shared/feedback/PageState.vue', 'shared/layout/PageContainer.vue', 'shared/form/UnsavedChanges.vue',
@@ -1530,6 +1530,9 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
      ('<SharedSettingsPage',), (HAND_MADE_CARD,)),
     ('pages/account/settings.vue', ('<SharedSettingsPage', '<RememberedDevicesSection'), (HAND_MADE_CARD, '<style', CARD_CLASS)),
     ('components/account/RememberedDevicesSection.vue', ('<SharedInlineConfirm', 'useForgetDevices'), (DIALOG_TAG,)),
+    ('pages/account/feedback.vue', ('<SharedPageContainer', '<SharedPageHeader', '<SharedNotFoundState', '<FeedbackForm', 'useHelpdeskRequest'), (HAND_MADE_CARD, '<style', CARD_CLASS)),
+    ('components/account/FeedbackForm.vue', ('<SharedUnsavedChanges', '<SharedFormSection panel', '<SharedFormActions', '<SharedFormField', 'color="error" variant="subtle"', ':disabled="!canSend"', 'useHydrated'), (DIALOG_TAG, 'v-html')),
+    ('components/account/FeedbackReceipt.vue', ('<SharedRecordSection', 'rel="noopener"'), (DIALOG_TAG, 'v-html')),
     (('components/access/users/UserTable.vue', 'components/access/roles/RoleTable.vue', 'components/access/audit/AuditTable.vue'),
      ('<SharedDataTable', '#mobile-row'), ('<UTable',)),
     # The title column takes the width the other columns leave, so a record number keeps its own.

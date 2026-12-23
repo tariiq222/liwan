@@ -22,14 +22,21 @@ export const registryTargetSchema = z.strictObject({
 const registrySnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), snapshotRevision: revision, targets: z.array(registryTargetSchema) })
 export const registryMutationSchema = z.strictObject({ controlTenantId: z.uuid(), expectedSnapshotRevision: revision, target: registryTargetSchema, reason: z.string().trim().min(3).max(1000) })
 export type RegistryActor = { issuer: string; actorUid: number }
-// Object identity is a server capability, as for the enrollment and deletion actors: no HTTP issuer/UID can forge it.
+// The host operator (the break-glass commands; root on the host can already write the registry file) is recognised two ways,
+// and each gate uses exactly one:
+// - By object identity, a WeakSet capability no HTTP issuer/UID can forge (`isHostOperator`): registry recovery and publication.
+// - By value (`isHostOperatorIdentity`): only the gates that must accept the actor back from a stored request row, which is
+//   `requireJobRequestAuthority` for a shared job's recovery or abandonment, asked for and carried out by the worker.
 const hostOperators = new WeakSet<RegistryActor>()
-/** The actor of the host command `registry-recover` (root on the host can already write the registry file). It may run `recoverRegistry` only. */
+const HOST_OPERATOR_ISSUER = 'operator'
+const HOST_OPERATOR_UID = 0
 export function hostOperatorActor(): RegistryActor {
-  const actor = { issuer: 'operator', actorUid: 0 }
+  const actor = { issuer: HOST_OPERATOR_ISSUER, actorUid: HOST_OPERATOR_UID }
   hostOperators.add(actor)
   return actor
 }
+/** No HTTP actor can carry this identity: they all carry the vendor issuer, which ends in `:vendor-account`. */
+export const isHostOperatorIdentity = (actor: RegistryActor): boolean => actor.issuer === HOST_OPERATOR_ISSUER && actor.actorUid === HOST_OPERATOR_UID
 const isHostOperator = (actor: RegistryActor) => hostOperators.has(actor)
 const recoveryActorLabel = (actor: RegistryActor) => isHostOperator(actor) ? 'operator' : actorLabel(actor)
 export class RegistryError extends Error {

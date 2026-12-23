@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { normalizeEmail } from './admin-auth/accounts.js'
 import { parseKeyring, type Keyring } from './shared/keyring.js'
+import { loadMapping, type BillingSourceMapping } from './billing-source/mapping.js'
 import { platformConfig, type PlatformConfig } from './platform/config.js'
 
 export type AdminConfig = { keyring: Keyring; rpId: string; origin: string; rpName: 'LiwanOS'; /** Development only: the one account the dev sign-in routes may open. */ devLoginEmail?: string }
@@ -21,6 +22,8 @@ export type Config = {
   contactNotifyEmail?: string
   /** The Liwan instance whose signed events POST /v1/liwan/events accepts (src/events); unset turns the route off (404). */
   liwanEvents?: { secret: string; sourceUrl: string }
+  /** The Liwan instance as a billing source (src/billing-source): its mapping file and, for the shared worker only, the integration key it pulls and writes back with. Unset: nothing of it runs. */
+  billingSource?: { sourceUrl: string; mapping: BillingSourceMapping; key?: string; pullIntervalMs: number; alertAfterMs: number }
   installationId: string
   key: string
   inventoryPath: string
@@ -63,6 +66,7 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const tokenRing = paymentTokenKeyring(process.env)
   const contactNotifyEmail = contactNotifyEmailConfig(process.env)
   const liwanEvents = liwanEventsConfig(process.env)
+  const billingSource = billingSourceConfig(process.env)
   const inventoryPath = required('LIWAN_CLI_INVENTORY')
   const managedInventoryPath = process.env.LIWAN_MANAGED_INVENTORY
   const sharedRuntimeConfigPath = process.env.LIWAN_SHARED_RUNTIME_CONFIG
@@ -80,7 +84,7 @@ export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUr
   const tlsKey = process.env.CONTROL_TLS_KEY
   const tlsCert = process.env.CONTROL_TLS_CERT
   if (!isLoopbackHost(host) && (!tlsKey || !tlsCert)) throw new Error('HTTPS is required outside loopback')
-  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), ...(liwanEvents ? { liwanEvents } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(platform ? { platform } : {}), ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(backupReportDir ? { backupReportDir } : {}), ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
+  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), ...(liwanEvents ? { liwanEvents } : {}), ...(billingSource ? { billingSource } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(platform ? { platform } : {}), ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(backupReportDir ? { backupReportDir } : {}), ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), ...(effectNetworkSocket ? { effectNetworkSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
     tls: tlsKey && tlsCert ? { key: readFileSync(tlsKey), cert: readFileSync(tlsCert) } : undefined }
 }
 
@@ -98,12 +102,49 @@ export function liwanEventsConfig(env: Record<string, string | undefined>): Conf
   const secret = env.LIWAN_EVENTS_SECRET
   const sourceUrl = env.LIWAN_SOURCE_URL
   if (!secret && !sourceUrl) return undefined
+  // The shared worker's side of the link: it pulls and writes back with the integration key and receives no event.
+  if (!secret && env.LIWAN_BILLING_SOURCE_KEY) return undefined
   if (!secret) throw new Error('LIWAN_EVENTS_SECRET is required when LIWAN_SOURCE_URL is set')
   if (!sourceUrl) throw new Error('LIWAN_SOURCE_URL is required when LIWAN_EVENTS_SECRET is set')
   if (!/^whsec_[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error('LIWAN_EVENTS_SECRET must be the endpoint secret the Liwan instance showed: whsec_ followed by 43 URL-safe characters')
   const serviceKeys = [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]
   if (serviceKeys.includes(secret)) throw new Error('LIWAN_EVENTS_SECRET must be distinct from every service key')
   return { secret, sourceUrl: liwanSourceUrl(sourceUrl) }
+}
+
+const BILLING_SOURCE_KEY = /^liwan_sk_[A-Za-z0-9_-]{43}$/
+
+/** The Liwan instance as a billing source. Unset (no mapping and no key) turns every part of it off. The key belongs to the shared worker
+ * alone, so the control API sets only the mapping. Errors name the variable, never a value of a key. */
+export function billingSourceConfig(env: Record<string, string | undefined>): Config['billingSource'] {
+  const mappingPath = env.LIWAN_BILLING_SOURCE_MAPPING
+  const key = env.LIWAN_BILLING_SOURCE_KEY
+  if (!mappingPath && !key) return undefined
+  if (!mappingPath) throw new Error('LIWAN_BILLING_SOURCE_MAPPING is required when LIWAN_BILLING_SOURCE_KEY is set')
+  if (!isAbsolute(mappingPath)) throw new Error('LIWAN_BILLING_SOURCE_MAPPING must be an absolute path')
+  if (!env.LIWAN_SOURCE_URL) throw new Error('LIWAN_SOURCE_URL is required when LIWAN_BILLING_SOURCE_MAPPING is set')
+  if (key) billingSourceKey(env, key)
+  const pullIntervalMs = integerSetting(env, 'LIWAN_BILLING_SOURCE_PULL_INTERVAL_SEC', 60, 3600, 300) * 1000
+  const alertAfterMs = integerSetting(env, 'LIWAN_BILLING_SOURCE_ALERT_AFTER_MIN', 5, 1440, 30) * 60_000
+  let mapping: BillingSourceMapping
+  try { mapping = loadMapping(mappingPath) } catch (error) { throw new Error(`LIWAN_BILLING_SOURCE_MAPPING: ${(error as Error).message}`) }
+  return { sourceUrl: liwanSourceUrl(env.LIWAN_SOURCE_URL), mapping, ...(key ? { key } : {}), pullIntervalMs, alertAfterMs }
+}
+
+/** A secret integration key (`liwan_sk_`), never a publishable one and never a value another secret of this process already uses. */
+function billingSourceKey(env: Record<string, string | undefined>, key: string): void {
+  if (key.startsWith('liwan_pk_')) throw new Error('LIWAN_BILLING_SOURCE_KEY must be a secret key (liwan_sk_), not a publishable one (liwan_pk_)')
+  if (!BILLING_SOURCE_KEY.test(key)) throw new Error('LIWAN_BILLING_SOURCE_KEY must be an integration secret key: liwan_sk_ followed by 43 URL-safe characters')
+  const others = [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY, env.LIWAN_EVENTS_SECRET]
+  if (others.includes(key)) throw new Error('LIWAN_BILLING_SOURCE_KEY must be distinct from every service key and from LIWAN_EVENTS_SECRET')
+}
+
+function integerSetting(env: Record<string, string | undefined>, name: string, min: number, max: number, fallback: number): number {
+  const value = env[name]
+  if (value === undefined || value === '') return fallback
+  const number = Number(value)
+  if (!/^\d+$/.test(value) || number < min || number > max) throw new Error(`${name} must be an integer from ${min} to ${max}`)
+  return number
 }
 
 /** An https base URL (http only on this machine) without credentials, query or fragment, kept without a trailing slash. */

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "base": { "users": 3, "storage_mb": 10240, "extra_branches": 0 },
+  "platform_limits": { "projects.max_projects": null },
+  "products": {
+    "APP-CRM": { "kind": "app", "app": "crm" },
+    "APP-PEOPLE": { "kind": "app", "app": "people" },
+    "SETUP-FEE": { "kind": "ignored" },
+    "USERS-EXTRA": { "kind": "users", "per_unit": 1 },
+    "BRANCH-EXTRA": { "kind": "branches", "per_unit": 1 },
+    "STORAGE-10GB": { "kind": "storage", "mb_per_unit": 10240 },
+    "AI-CREDIT-100": { "kind": "ai_pack", "units_per_unit": 100000 },
+    "STORAGE-PACK-10GB": { "kind": "storage_pack", "mb_per_unit": 10240 }
+  }
+}
