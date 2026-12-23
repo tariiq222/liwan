@@ -38,10 +38,11 @@ const display = computed(() => {
 // An unpaid trial that lapsed leaves the workspace on the free base: nothing renews and the one next step is to subscribe.
 const onFreeBase = computed(() => data.value?.sub?.on_free_base === true && display.value === 'active')
 const stateBadge = computed(() => (display.value ? (onFreeBase.value ? FREE_BASE_BADGE : subscriptionStateBadge(display.value)) : null))
-// Cancellation can be asked for only while there is a paid subscription still running.
+// Cancellation can be asked for only while there is an applied subscription still running: a first order that was never
+// paid has none.
 const requestKinds = computed(() => {
   const sub = data.value?.sub
-  const cancellable = sub && !sub.cancellation && sub.state !== 'cancelled' && !sub.on_free_base
+  const cancellable = sub?.applied && !sub.cancellation && sub.state !== 'cancelled' && !sub.on_free_base
   return cancellable ? ['subscription_change', 'subscription_cancel'] as const : ['subscription_change'] as const
 })
 const needsAction = computed(() => display.value === 'awaiting_payment' || display.value === 'failed')
@@ -122,7 +123,7 @@ definePageMeta({ middleware: 'customer-commercial' })
       <template #actions><UButton v-if="can('subscription.manage') && !trialActions.blocked && !data?.sub?.cancellation" to="/subscription/change" icon="i-lucide-repeat" :disabled="!hydrated" :data-testid="onFreeBase ? 'subscribe-now' : 'change-subscription'">{{ t(onFreeBase ? 'subscription.summary.subscribeNow' : 'subscription.summary.change') }}</UButton></template>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
-    <SharedPageState v-else :loading="pending" :error="error" @retry="refresh">
+    <SharedPageState v-else :loading="pending && !data" :error="error" @retry="refresh">
       <div v-if="data && !data.sub" class="grid gap-(--liwan-gap-card)">
         <SharedRecordSection variant="panel" :title="t('subscription.summary.plan')">
           <p class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>

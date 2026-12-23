@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as contracts from '@liwan/contracts'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
@@ -50,8 +50,32 @@ function mountEntry(options: Options = {}) {
   const reset = vi.fn(() => { answer.value = null })
   const user = options.user === undefined ? { read_only: false, platform: { is_demo: false } } : options.user
   const matchedRouteKey = Symbol('matched-route')
+  const listeners = new Map<string, (event: unknown) => void>()
+  vi.stubGlobal('window', {
+    addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
+    removeEventListener: (name: string) => listeners.delete(name),
+  })
+  let guard: ((to: { path: string; fullPath: string }) => boolean) | undefined
+  const removeGuard = vi.fn()
+  const push = vi.fn(async () => undefined)
+  const router = { push, beforeEach: (next: NonNullable<typeof guard>) => { guard = next; return removeGuard } }
+  const navigate = async (path: string) => {
+    const allowed = guard!({ path, fullPath: path })
+    await Vue.nextTick()
+    return allowed
+  }
+  const unload = () => {
+    const event = { preventDefault: vi.fn(), returnValue: undefined as unknown }
+    listeners.get('beforeunload')?.(event)
+    return event.preventDefault.mock.calls.length > 0
+  }
   const stubs = {
     ...DEFAULT_STUBS,
+    SharedInlineConfirm: Vue.defineComponent({
+      inheritAttrs: false,
+      emits: ['confirm', 'cancel'],
+      setup: (_, { emit }) => () => Vue.h('div', { 'data-testid': 'inline-confirm', onConfirm: () => emit('confirm'), onStay: () => emit('cancel') }),
+    }),
     UTextarea, UButton, SharedSegmentedControl,
     SharedFormField: stub('div'),
     SharedFormSection: stub('section'),
@@ -59,7 +83,7 @@ function mountEntry(options: Options = {}) {
     SharedRecordSection: stub('section'),
     SharedUnsavedChanges: Vue.defineComponent({ props: { dirty: Boolean }, setup: props => () => Vue.h('i', { 'data-dirty': String(props.dirty) }) }),
   }
-  const globals = { useHydrated: () => Vue.ref(true), useMe: () => ({ me: Vue.ref(user) }) }
+  const globals = { useHydrated: () => Vue.ref(true), useMe: () => ({ me: Vue.ref(user) }), useRouter: () => router }
   const modules = {
     '@liwan/contracts': contracts,
     'vue-router': { matchedRouteKey },
@@ -92,12 +116,14 @@ function mountEntry(options: Options = {}) {
   const send = async () => {
     await (byId('team-request-form')!.props.onSubmit as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault() {} })
   }
-  return { host, byId, click, type, send, submit, reset, answer }
+  return { app, host, byId, click, type, send, submit, reset, answer, navigate, unload, push, removeGuard, listeners, guarded: () => guard !== undefined }
 }
 
 const subscription = ['subscription_change', 'subscription_cancel']
 
 describe('TeamRequestEntry', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
   it.each([
     ['a demo', { user: { read_only: false, platform: { is_demo: true } } }],
     ['no desk to send to', { configured: false }],
@@ -179,5 +205,53 @@ describe('TeamRequestEntry', () => {
     const errorPage = mountEntry()
     await errorPage.click('team-request-open')
     expect(findNode(errorPage.host, node => node.props['data-dirty'] !== undefined)).toBeUndefined()
+  })
+
+  it('outside RouterView, holds a navigation over a draft until the user leaves or stays', async () => {
+    const { byId, click, type, navigate, unload, push } = mountEntry()
+    await click('team-request-open')
+    expect(await navigate('/crm')).toBe(true)
+    expect(unload()).toBe(false)
+
+    await type('مسودة')
+    expect(unload()).toBe(true)
+    expect(await navigate('/crm')).toBe(false)
+    ;(byId('inline-confirm')!.props.onStay as () => void)()
+    await Vue.nextTick()
+    expect(byId('inline-confirm')).toBeUndefined()
+    expect(push).not.toHaveBeenCalled()
+
+    await navigate('/crm')
+    ;(byId('inline-confirm')!.props.onConfirm as () => void)()
+    expect(push).toHaveBeenCalledWith('/crm')
+  })
+
+  it('never holds sign-in, and guards nothing once the draft is sent or cancelled', async () => {
+    const sent = mountEntry()
+    await sent.click('team-request-open')
+    await sent.type('مسودة')
+    expect(await sent.navigate('/login')).toBe(true)
+    sent.answer.value = { ticket_number: 'TCK-7', follow_up_url: 'https://support.example.com/t/7', next_step: 'سنرد' }
+    await Vue.nextTick()
+    expect(await sent.navigate('/crm')).toBe(true)
+    expect(sent.unload()).toBe(false)
+
+    const cancelled = mountEntry()
+    await cancelled.click('team-request-open')
+    await cancelled.type('مسودة')
+    await cancelled.click('team-request-cancel')
+    expect(await cancelled.navigate('/crm')).toBe(true)
+    expect(cancelled.unload()).toBe(false)
+  })
+
+  it('removes its guards on unmount, and adds none inside RouterView', () => {
+    const errorPage = mountEntry()
+    errorPage.app.unmount()
+    expect(errorPage.removeGuard).toHaveBeenCalledTimes(1)
+    expect(errorPage.listeners.size).toBe(0)
+
+    const routed = mountEntry({ insideRouterView: true })
+    expect(routed.guarded()).toBe(false)
+    expect(routed.listeners.size).toBe(0)
   })
 })

@@ -22,11 +22,13 @@ const BODY_MAX = 5000
 
 const { t } = useI18n()
 const route = useRoute()
+const router = useRouter()
 const hydrated = useHydrated()
 const { me } = useMe()
 const { can } = useCustomerCapabilities()
 const request = useHelpdeskRequest()
-// The error page renders outside RouterView, where a route leave guard cannot register.
+// The error page renders outside RouterView, where `SharedUnsavedChanges` cannot register a leave guard; the draft is
+// protected here instead.
 const guardable = Boolean(inject(matchedRouteKey, null)?.value)
 
 const eligible = computed(() => {
@@ -51,6 +53,42 @@ const bodyError = computed(() => {
   return HelpdeskRequestSchema.shape.body.safeParse(body.value).success ? undefined : t('account.feedback.bodyInvalid')
 })
 const counter = computed(() => `\u2066${t('account.feedback.counter', { used: [...body.value].length, max: BODY_MAX })}\u2069`)
+
+const dirty = computed(() => !request.answer.value && Boolean(body.value.trim()))
+const heldPath = ref<string | null>(null)
+let leaving = false
+watch(dirty, (value) => { if (!value) heldPath.value = null })
+
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+if (!guardable) {
+  let removeGuard: (() => void) | undefined
+  onMounted(() => {
+    window.addEventListener('beforeunload', warnBeforeUnload)
+    removeGuard = router.beforeEach((to) => {
+      // Signing out and an expired session are never held.
+      if (!dirty.value || leaving || to.path === '/login') return true
+      heldPath.value = to.fullPath
+      return false
+    })
+  })
+  onBeforeUnmount(() => {
+    window.removeEventListener('beforeunload', warnBeforeUnload)
+    removeGuard?.()
+  })
+}
+
+async function leave() {
+  const destination = heldPath.value
+  if (!destination) return
+  heldPath.value = null
+  leaving = true
+  try { await router.push(destination) } finally { leaving = false }
+}
 
 const busy = computed(() => !hydrated.value || request.pending.value)
 const canSend = computed(() => !busy.value && !bodyError.value)
@@ -81,7 +119,8 @@ function close() {
     <UButton v-if="!open" type="button" color="neutral" variant="outline" icon="i-lucide-send" :disabled="!hydrated" :label="t(`helpdeskRequest.entry.open.${kind}`)" data-testid="team-request-open" @click="open = true" />
     <FeedbackReceipt v-else-if="request.answer.value" :answer="request.answer.value" @again="close" />
     <form v-else class="liwan-form" novalidate data-testid="team-request-form" @submit.prevent="send">
-      <SharedUnsavedChanges v-if="guardable" :dirty="Boolean(body.trim())" />
+      <SharedUnsavedChanges v-if="guardable" :dirty="dirty" />
+      <SharedInlineConfirm v-if="heldPath" color="warning" :title="t('app.unsavedChangesTitle')" :description="t('app.unsavedChanges')" :confirm-label="t('app.discardAndLeave')" :cancel-label="t('app.stay')" @confirm="leave" @cancel="heldPath = null" />
       <UAlert v-if="request.errorMessage.value" role="alert" color="error" variant="subtle" :title="request.errorMessage.value" data-testid="team-request-error" />
       <SharedFormSection panel :description="t('helpdeskRequest.entry.notice')">
         <div class="grid gap-4">
