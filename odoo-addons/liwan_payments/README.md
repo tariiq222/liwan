@@ -382,7 +382,8 @@ moves a document, and the portal shows what the ledger says:
   the contact's present customer when it is saved in Finance, because the save sends the contact again. Posting it without
   that save keeps its customer.
 - An order that took money before its contact moved and is invoiced after gives the invoice to the present customer. The
-  payment stays booked on the old one, so once the two are matched it is on nobody's statement.
+  payment stays booked on the old one, so once the two are matched it is on nobody's payment list, but the new
+  customer's invoice page shows its receipt (reference, time, method and amount). Do not release before the Finance fix.
 
 | Row (contact C of A moves to B, or leaves) | Owner | Moved by Odoo |
 | --- | --- | --- |
@@ -396,6 +397,8 @@ moves a document, and the portal shows what the ledger says:
 
 - A customer that becomes a contact of B: its rows are B's and its own link is a 404. Re-booked entries do not come
   back if it later leaves.
+- A company filed under a parent that is no longer marked as one gives its rows to the parent, whose cards may then
+  pay its invoices. Its own card is on no statement, and may still be charged for an invoice addressed to it.
 - Archiving moves nothing and the link keeps working. A partner merge gives the rows to the surviving partner; LiwanOS
   offers no merge.
 - Posted documents do not change company and a branch does not change root; each root company has its own link.
@@ -415,9 +418,7 @@ Owner decisions, 2026-12-23:
   customer not marked as a company (`is_company`); one that is marked keeps its own rows and link.
 - D4. An archived customer's link keeps working; staff can cancel it.
 - D5. Nothing is built for a partner merge.
-- D6. A contact that becomes a company takes its unallocated receipts to its own statement. The other way round, a company
-  filed under a parent that is no longer marked as one gives its rows to the parent, whose cards may then pay its invoices.
-  Its own card is on no statement, and may still be charged for an invoice addressed to it.
+- D6. A contact that becomes a company takes its unallocated receipts to its own statement.
 
 Evidence: `tests/test_statement.py`, `tests/test_card_setup.py`, and for refunds and charges after a contact moved
 `tests/test_refunds.py`, `tests/test_saved_cards.py` and `tests/test_statement_attribution_attacks.py`.
