@@ -140,7 +140,10 @@ class TestHelpdeskPrivacyCompanies(LiwanHelpdeskCase):
         # company and shared ones only, so from the root the erase of a branch's customer is refused on res.partner.
         before = self.snapshot(customer)
         _preview, response = self.preview_then_erase(user, customer)
-        self.assertGreaterEqual(response.status_code, 300, f'left={self.leftovers(customer)} body={response.text}')
+        self.assertEqual(
+            (response.status_code, response.json().get('code')), (403, 'forbidden'),
+            f'left={self.leftovers(customer)} body={response.text}',
+        )
         self.assert_nothing_written(customer, before)
 
     def role_in_branch_only(self, login):
@@ -151,7 +154,9 @@ class TestHelpdeskPrivacyCompanies(LiwanHelpdeskCase):
     def test_tickets_in_the_branch_and_the_support_role_only_there(self):
         self.seed(self.branch)
         self.seed(self.branch, archived=True)
-        self.assert_erased_or_refused(self.role_in_branch_only('pc_hd_branch_role'), self.customer)
+        _preview, response = self.preview_then_erase(self.role_in_branch_only('pc_hd_branch_role'), self.customer)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.leftovers(self.customer), [])
 
     def test_a_branch_customer_in_the_branch_and_the_support_role_only_there(self):
         service = type(self.env['liwan.customers.service'])
@@ -222,8 +227,7 @@ class TestHelpdeskPrivacyCompanies(LiwanHelpdeskCase):
         before = self.snapshot(self.customer)
         preview, response = self.preview_then_erase(user, self.customer)
         self.assertTrue(preview['reach']['covers_all'], preview['reach'])
-        self.assertGreaterEqual(response.status_code, 300, f'left={self.leftovers(self.customer)} body={response.text}')
-        self.assert_nothing_written(self.customer, before)
+        self.assert_refused_incomplete(response, self.customer, before)
 
     def test_the_export_of_a_caller_with_the_support_role_only_in_the_branch_has_the_branch_rows(self):
         ticket = self.seed(self.branch)
