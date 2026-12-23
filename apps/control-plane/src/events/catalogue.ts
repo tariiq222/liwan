@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { calendarDateSchema, utcTimestampSchema } from './envelope.js'
 
 // The `data` schemas of catalogue v1 that the control plane handles (contract sections 6 and 7), proven on the shared fixtures.
-// Every key is always present; "or null" means present with null. `crm.lead.created` is provisional and has no schema here.
+// Every key is always present; "or null" means present with null.
 
 const text = z.string()
 const nullableText = z.string().nullable()

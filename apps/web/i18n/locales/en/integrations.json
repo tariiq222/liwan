@@ -583,7 +583,7 @@
           "leads": {
             "create": "Create leads from a form",
             "reference": {
-              "write": "Write a lead's reference (provisional)"
+              "write": "Write a lead's reference"
             }
           }
         },
@@ -690,7 +690,6 @@
       "neverSucceeded": "Nothing delivered yet",
       "owner": {
         "liwan_finance": "Finance",
-        "liwan_crm": "CRM",
         "liwan_subscriptions": "Subscriptions"
       },
       "eventType": {
@@ -702,11 +701,6 @@
         "finance": {
           "invoice": {
             "paid": "Invoice paid"
-          }
-        },
-        "crm": {
-          "lead": {
-            "created": "Lead created"
           }
         }
       },
