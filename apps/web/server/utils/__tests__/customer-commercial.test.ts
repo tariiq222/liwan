@@ -86,6 +86,14 @@ describe('customer commercial BFF', () => {
     vi.mocked($fetch).mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode }))
     await expect(customerPrincipal({} as never, config)).rejects.toMatchObject({ statusCode: 401, data: { code: 'unauthorized' } })
   })
+  it.each([
+    ['demo_expired', 403, 'demo_expired'],
+    ['tenant_suspended', 401, 'unauthorized'],
+  ])('answers a 403 %s principal refusal with %s %s', async (refusal, statusCode, code) => {
+    setup()
+    vi.mocked($fetch).mockRejectedValueOnce(Object.assign(new Error('refused'), { statusCode: 403, data: { code: refusal } }))
+    await expect(customerPrincipal({} as never, config)).rejects.toMatchObject({ statusCode, data: { code } })
+  })
   it('is 404 when disabled and never calls upstream', async () => {
     const raw = setup({ cfg: { customerCommercialEnabled: false } })
     expect(customerCommercialEnabled({ customerCommercialEnabled: 'false' })).toBe(false)
@@ -117,6 +125,15 @@ describe('customer commercial BFF', () => {
     vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: false, demo_expires_at: null, state: 'payment_suspended', valid_until: null, read_only: true, readable_features: [], writable_features: [] } })
     await forwardCustomerRequest({} as never)
     expect(raw).toHaveBeenCalledOnce()
+  })
+  it.each([
+    ['GET', 'subscription', undefined],
+    ['POST', 'quotes', '{}'],
+  ] as const)('answers 404 to %s %s inside a demo workspace, before anything reaches the control plane', async (method, rest, body) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(['settings.branding.manage']), platform: { schema_version: 1, policy_revision: 3, is_demo: true, demo_expires_at: '2026-12-24T10:00:00Z', state: 'active', valid_until: null, read_only: false, readable_features: [], writable_features: [] } })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 404, data: { code: 'not_found' } })
+    expect(raw).not.toHaveBeenCalled()
   })
   it('does not forward commercial writes by a read-only account', async () => {
     const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/orders/abc/payment-attempts', body: '{}' })

@@ -86,6 +86,13 @@ describe('login error classification', () => {
     expect(response.body.data).toEqual({ code: 'tenant_suspended' })
   })
 
+  it('maps LiwanDemoExpired to 403 demo_expired', async () => {
+    answer = { status: 200, body: rpcError('odoo.addons.liwan_platform.models.entitlement_service.LiwanDemoExpired', 'Expired') }
+    const response = await signIn()
+    expect(response.status).toBe(403)
+    expect(response.body.data).toEqual({ code: 'demo_expired' })
+  })
+
   it('maps HTTP 429 with Retry-After header to 429 rate_limited and preserves retry_after even for non-JSON bodies', async () => {
     answer = { status: 429, headers: { 'content-type': 'text/plain', 'retry-after': '45' }, body: 'Too Many Requests' }
     const response = await signIn()
