@@ -87,8 +87,8 @@ The order is the abuse defence:
 
 The route runs as the machine identity (`group_integration_key`) and uses no `sudo()`. Its rows and rules, all in this addon:
 `crm.lead` read, write and create (no unlink) with the global visibility rules narrowed for this identity to the OPEN leads of
-the request's company, plus reading only the closed ones an intake created or matched (`security/crm_rules.xml`), so dedup
-matches and merges without elevation and never reaches another company's lead; read, create and write on
+the request's company, plus reading only the closed ones an intake created or matched, and no lead of an erased customer
+(`security/crm_rules.xml`), so dedup matches and merges without elevation and never reaches another company's lead; read, create and write on
 `liwan.crm.lead.reference` of the request's company; read on `crm.lead.intake`, `crm.tag`, `liwan.crm.settings`, `crm.stage` (the start stage); read on
 `liwan.integration.connection` and `liwan.integration.secret` limited by a group rule to the connected Turnstile connection of the
 company and its secrets (`security/crm_settings_rules.xml`); read on `res.partner` limited by a group rule to its own partner (the
@@ -102,8 +102,11 @@ settings page needs the Turnstile site key), as the inbox groups do; secrets sta
 `PUT /api/v1/integration/crm/leads/<id>/reference`, scope `crm.leads.reference.write` (secret keys, bound to an intake;
 `controllers/lead_references.py`). It attaches one external record per `kind` to a lead (`liwan.crm.lead.reference`), and the
 opportunity carries them as `references`. The body, the answer and the last-write rule are in the spec, section 12. The key
-writes only on a lead its intake created or matched, open or closed; any other lead is the single 404. CRM shows `title` and
-`detail` as sent. Users read a reference where they read the lead and nobody writes one in the product.
+writes only on a lead its intake created or matched, open or closed, whose customer was not erased; any other lead is the
+single 404. CRM shows `title` and
+`detail` as sent. Users read a reference where they read the lead and nobody writes one in the product. The key's text can
+hold personal data, so the customer privacy export carries the references of the customer's leads and the erase deletes
+them (`models/privacy_hooks.py`); only the erase capability may delete one, and only where the caller reads the lead.
 
 ### Who takes a new lead
 
